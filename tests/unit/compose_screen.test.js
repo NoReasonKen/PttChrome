@@ -243,9 +243,12 @@ describe("source-only screens", () => {
     expect(kindOf(24, { 23: " ◆ 結束但不儲存 [y/N]? " })).toBe("abortConfirm");
   });
 
-  test("too much quoted text", () => {
+  test("too much quoted text, drawn over the save menu", () => {
     expect(
       kindOf(24, {
+        0: "【檔案處理】",
+        1: "[S/V]發文 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔",
+        2: "確定要儲存檔案嗎？ s",
         4: "本篇文章的引言比例超過 80%，請您做些微的修正：",
         12: "            (E)繼續編輯 (W)強制寫入？[E]",
       }),

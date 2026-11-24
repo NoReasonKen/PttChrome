@@ -219,4 +219,75 @@ export const SCENES = [
       { keys: '\x12', name: 'ofo-3' },
     ],
   },
+  {
+    // Post from the article list (#208, bbs.c#do_post_article): ^P → category →
+    // title prefilled with the category → editor → ^X save menu → save →
+    // result and pause → back on the list.
+    file: 'compose_post',
+    entry: 'read:Test',
+    rows: 24,
+    steps: [
+      { name: 'list' },
+      { keys: '\x10', name: 'category' },
+      { keys: '1\r', name: 'title' },
+      { keys: 'Hello\r', name: 'editor' },
+      { keys: 'text', name: 'editor-typed' },
+      { keys: '\x18', name: 'save-menu' },
+      { keys: 's\r', name: 'posted' },
+      { keys: ' ', name: 'list-after' },
+    ],
+  },
+  {
+    // A moderator-only category chosen by a reader who is not one.
+    file: 'compose_post_reserved',
+    entry: 'read:Test',
+    rows: 24,
+    steps: [{ name: 'list' }, { keys: '\x10' }, { keys: '8\r', name: 'reserved' }],
+  },
+  {
+    // Reply from inside the article (bbs.c#do_reply): destination → keep the
+    // title → quote (default Y: the editor opens holding the quote) → ^X →
+    // save → result and pause → the article list, not the article.
+    file: 'compose_reply',
+    entry: 'read:Test',
+    rows: 24,
+    steps: [
+      { name: 'list' },
+      { keys: '1' },
+      { keys: '\r' },
+      { keys: '\r', name: 'article' },
+      { keys: 'y', name: 'destination' },
+      { keys: '\r', name: 'keep-title' },
+      { keys: '\r', name: 'quote' },
+      { keys: '\r', name: 'editor' },
+      { keys: '\x18', name: 'save-menu' },
+      { keys: 's\r', name: 'posted' },
+      { keys: ' ', name: 'list-after' },
+    ],
+  },
+  {
+    // Reply from the list with a new title and no quote, then text that is all
+    // quote: the quote-ratio warning (edit.c#check_quote) → back to the editor
+    // → ^Q abort → confirm → pause → the list.
+    file: 'compose_reply_abort',
+    entry: 'read:Test',
+    rows: 24,
+    steps: [
+      { name: 'list' },
+      { keys: '1' },
+      { keys: '\r' },
+      { keys: 'y' },
+      { keys: '\r' },
+      { keys: 'n\r', name: 'new-title' },
+      { keys: '\r', name: 'quote' },
+      { keys: 'n\r', name: 'editor' },
+      { keys: ': q\r'.repeat(9), name: 'editor-typed' },
+      { keys: '\x18' },
+      { keys: 's\r', name: 'quote-ratio' },
+      { keys: 'e\r', name: 'editor-again' },
+      { keys: '\x11', name: 'abort-confirm' },
+      { keys: 'y', name: 'aborted' },
+      { keys: ' ', name: 'list-after' },
+    ],
+  },
 ];

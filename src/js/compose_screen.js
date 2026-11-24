@@ -221,9 +221,10 @@ export function classifyComposeScreen(rowTexts) {
     return { kind: 'refused', message: vmsg };
   }
 
+  // check_quote draws over the save menu, whose top rows stay on screen.
+  if (rows.some((t) => String(t || '').indexOf(QUOTE_RATIO) >= 0)) return { kind: 'quoteRatio' };
   const save = classifySaveMenu(rows);
   if (save) return save;
-  if (rows.some((t) => String(t || '').indexOf(QUOTE_RATIO) >= 0)) return { kind: 'quoteRatio' };
   const signature = classifySignature(rows);
   if (signature) return signature;
 

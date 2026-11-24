@@ -22,7 +22,7 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 ```
 
 - 不架站、不登入、不需要 logind／Go 服務。`generate.sh` exit 2＝build／driver／場景問題（不是解析器壞）。
-- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs babcbce921843cfb535a6173cc78355ac31cfdec）；nightly 換成 upstream HEAD 產的。
+- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs 99854388；之前的場景自 babcbce9 起逐位元組未變）；nightly 換成 upstream HEAD 產的。
 - **輸出可重現**：driver 定義自己的 `time()`（執行檔的符號蓋過 libc），時間釘在 `FIXED_NOW`；同一份
   upstream 跑兩次 fixture 逐位元組相同。所以 fixture 有 diff＝upstream 改了畫面。
 
@@ -74,6 +74,10 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 | `goodbye` | `menu`／24 | `G⏎` `y⏎` | 一鍵登出：主功能表不送逃生鍵、確認 prompt（`isGoodbyeConfirm`）、停留時間是 pressanykey（`isAnyKeyPause`） |
 | `waterball_default` | `wmsg:default`／24 | ^R ×4 | `classifyReplyScreen`：第一下 prompt、之後訊息回顧選中 carol → bob → alice；`nextReplyStep` |
 | `waterball_ofo` | `wmsg:ofo`／24 | ^R ×3 | `classifyReplyScreen`：一對一名單選中 carol → bob → alice；主功能表幀認不出 |
+| `compose_post` | `read:Test`／24 | ^P `1⏎` `Hello⏎` `text` ^X `s⏎` 空白 | #208 發文每一步的 `classifyComposeScreen`：category（板的類別）、title（帶類別前綴）、editor（旗標＋行列）、saveMenu post、posted、回到列表 |
+| `compose_post_reserved` | `read:Test`／24 | ^P `8⏎` | 非板主選「公告」⇒ reservedCategory |
+| `compose_reply` | `read:Test`／24 | `1` ⏎ ⏎ `y` ⏎ ⏎ ⏎ ^X `s⏎` 空白 | 文章內回文：replyDestination、keepTitle、quote、editor、saveMenu reply、posted、回到列表；`compose_text.buildQuote` 從文章畫面組的引言＝PTT 放進編輯器的那幾行 |
+| `compose_reply_abort` | `read:Test`／24 | `1` ⏎ `y` ⏎ `n⏎` ⏎ `n⏎` 九行引言 ^X `s⏎` `e⏎` ^Q `y` 空白 | newTitle、quoteRatio（畫在存檔選單上，選單上半還在）、回編輯器、abortConfirm、pause、回到列表 |
 
 **加場景**：`scenes.mjs` 加一筆（第一步不送鍵；要斷言的幀取 name）→ 必要時 seed／driver 入口 →
 `sh tools/ptt-src-screens/generate.sh` → 在 test 加 describe。鍵只用 upstream 鍵表裡的鍵。
@@ -101,6 +105,7 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
   as `_GNU_SOURCE` take effect before system headers. Declaration diagnostics remain enabled.
 - 連結的物件檔：排除 `mbbsd.o`（用改名過的那份）、`vers.o`（重編）、`screen.o`（非 pfterm 畫面層），
   以及**任何自帶 `main` 的物件**（`nm` 偵測；upstream 的 `test_*.o`／`testsz.o` 這類小程式，新增的也自動排除）。
+- 發文先寫進 `tmp/post.<pid>.<n>`（`post.c#post_draft_path`）再交給 bof 命名 ⇒ driver 要先建 BBSHOME 的 `tmp/`，否則「系統錯誤: 無法寫入檔案。」。
 - driver 要先 `init_io()`（否則 pfterm 沒輸出緩衝）、`currboard` 先清空再 `enter_board`（`brc_initial_board`
   同名會走捷徑不設 `currbid`）。
 - driver.c 本身是 UTF-8：要寫 Big5 字串用跳脫序列，且拆開寫（`"\xc3" "D"`，否則 `\xc3D` 被吃成一個跳脫）。

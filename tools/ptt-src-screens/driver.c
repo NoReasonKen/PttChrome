@@ -293,7 +293,8 @@ int main(int argc, char *argv[])
     char home[PATHLEN];
     sethomepath(home, "tester");
     char cmd[PATHLEN * 2];
-    snprintf(cmd, sizeof(cmd), "mkdir -p %s", home);
+    // tmp/: post_draft_path writes a new post there before bof names it.
+    snprintf(cmd, sizeof(cmd), "mkdir -p %s tmp", home);
     if (system(cmd)) die("mkdir home");
 
     seed(argv[2]);

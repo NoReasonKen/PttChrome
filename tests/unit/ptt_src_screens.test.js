@@ -6,7 +6,7 @@
 // 這裡的每一個位元組都是 upstream 程式碼吐的。
 //
 // fixture 由 tools/ptt-src-screens/generate.sh 重產（場景表 scenes.mjs、種子 seed.tsv）。
-// Checked-in snapshots come from pttbbs babcbce921843cfb535a6173cc78355ac31cfdec;
+// Checked-in snapshots come from pttbbs 99854388 (earlier scenes unchanged since babcbce9);
 // the nightly workflow replaces them with screens generated from upstream HEAD.
 import { TermBuf } from "../../src/js/term_buf";
 import { AnsiParser } from "../../src/js/ansi_parser";
@@ -71,6 +71,12 @@ import { markReadPromptShown } from "../../src/js/mark_read_prompt";
 import { resolveDismiss, DISMISS_INPUT } from "../../src/js/screen_dismiss";
 import { isGoodbyeConfirm, isAnyKeyPause, logoutEscapeKey } from "../../src/js/logout_session";
 import { parseFunctionKeys } from "../../src/js/footer_keys";
+import { classifyComposeScreen } from "../../src/js/compose_screen";
+import { buildQuote } from "../../src/js/compose_text";
+import composePostFx from "./fixtures/ptt_src_screens/compose_post.json";
+import composePostReservedFx from "./fixtures/ptt_src_screens/compose_post_reserved.json";
+import composeReplyFx from "./fixtures/ptt_src_screens/compose_reply.json";
+import composeReplyAbortFx from "./fixtures/ptt_src_screens/compose_reply_abort.json";
 
 loadBig5Tables();
 
@@ -614,5 +620,82 @@ describe("upstream pttbbs 產的離站流程（xyz.c#Goodbye）", () => {
     const { screen, rowTexts } = facts("pause");
     expect(isAnyKeyPause(screen.lastRowText)).toBe(true);
     expect(isGoodbyeConfirm(rowTexts)).toBe(false);
+  });
+});
+
+// #208: every step of posting and replying, as compose_screen must see it. A
+// wrong kind makes the compose session type into the wrong prompt.
+describe("upstream pttbbs compose screens (bbs.c#do_post_article, #do_reply, edit.c)", () => {
+  const classify = (fx, name) => classifyComposeScreen(screenAt(fx, name).rowTexts);
+
+  test("post: category, title, editor, save menu, result", () => {
+    expect(classify(composePostFx, "list").kind).toBe("other");
+    expect(classify(composePostFx, "category")).toEqual({
+      kind: "category",
+      labels: ["問題", "建議", "討論", "心得", "閒聊", "請益", "情報", "公告"],
+    });
+    expect(classify(composePostFx, "title")).toEqual({ kind: "title", value: "[問題]" });
+    expect(classify(composePostFx, "editor")).toMatchObject({
+      kind: "editor",
+      insert: true,
+      autoIndent: false,
+      line: 1,
+      col: 1,
+    });
+    expect(classify(composePostFx, "editor-typed")).toMatchObject({ kind: "editor", line: 1, col: 5 });
+    expect(classify(composePostFx, "save-menu")).toEqual({
+      kind: "saveMenu",
+      action: "發文",
+      target: "post",
+      canChangeTitle: true,
+      noSelfDelete: false,
+    });
+    expect(classify(composePostFx, "posted")).toEqual({ kind: "posted", credited: false });
+    expect(classify(composePostFx, "list-after").kind).toBe("other");
+  });
+
+  test("post: a moderator-only category", () => {
+    expect(classify(composePostReservedFx, "reserved").kind).toBe("reservedCategory");
+  });
+
+  test("reply from the article: destination, title, quote, save menu, result", () => {
+    expect(classify(composeReplyFx, "article").kind).toBe("other");
+    expect(classify(composeReplyFx, "destination")).toEqual({
+      kind: "replyDestination",
+      board: true,
+      mail: true,
+      both: true,
+      boardBlocked: false,
+    });
+    expect(classify(composeReplyFx, "keep-title")).toEqual({
+      kind: "keepTitle",
+      original: "Re: [問題] 第一篇測試文章",
+    });
+    expect(classify(composeReplyFx, "quote").kind).toBe("quote");
+    expect(classify(composeReplyFx, "editor").kind).toBe("editor");
+    expect(classify(composeReplyFx, "save-menu")).toMatchObject({ kind: "saveMenu", target: "reply" });
+    expect(classify(composeReplyFx, "posted").kind).toBe("posted");
+    expect(classify(composeReplyFx, "list-after").kind).toBe("other");
+  });
+
+  test("the quote built from the article equals the one PTT puts in the editor", () => {
+    const article = screenAt(composeReplyFx, "article").rowTexts;
+    const quote = buildQuote(article.slice(0, -1), "quote");
+    const editor = screenAt(composeReplyFx, "editor").rowTexts.map((t) => t.replace(/\s+$/, ""));
+    expect(quote).toEqual(["※ 引述《alice (alice)》之銘言：", ": body"]);
+    expect(editor.slice(0, quote.length)).toEqual(quote);
+  });
+
+  test("reply: new title, quote ratio, abort", () => {
+    const kind = (name) => classify(composeReplyAbortFx, name).kind;
+    expect(kind("new-title")).toBe("newTitle");
+    expect(kind("quote")).toBe("quote");
+    expect(kind("editor")).toBe("editor");
+    expect(classify(composeReplyAbortFx, "editor-typed")).toMatchObject({ kind: "editor", line: 10 });
+    expect(kind("quote-ratio")).toBe("quoteRatio");
+    expect(kind("editor-again")).toBe("editor");
+    expect(kind("abort-confirm")).toBe("abortConfirm");
+    expect(kind("aborted")).toBe("pause");
+    expect(kind("list-after")).toBe("other");
   });
 });
