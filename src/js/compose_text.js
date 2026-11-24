@@ -92,6 +92,29 @@ export function toEditorKeys(text) {
   return { keys, lines, dropped, longLines };
 }
 
+// The writing page shows each ESC as this mark (U+241B, the symbol for escape),
+// since a text field draws the control character as nothing. The mark itself is
+// a character PTT cannot draw (symbol_table.js lists it), so in the writing
+// page's text it always stands for ESC.
+export const ESC_MARK = '␛';
+
+export function escToMarks(text) {
+  return String(text == null ? '' : text).split(ESC).join(ESC_MARK);
+}
+
+export function marksToEsc(text) {
+  return String(text == null ? '' : text).split(ESC_MARK).join(ESC);
+}
+
+// bbs.c#do_reply_title: `Re: ` and the subject, which is the title without its
+// leading `Re:` and `Fw:` marks (common/bbs/string.c#subject_ex: any number,
+// any case, each with one optional space after it).
+export function replyTitle(title) {
+  let t = String(title == null ? '' : title).trim();
+  for (let m; (m = /^(?:re|fw):\s?/i.exec(t)); ) t = t.slice(m[0].length);
+  return 'Re: ' + t;
+}
+
 // Does a text of this many lines fit the editor? large: the board allows long
 // posts (MAX_EDIT_LINE_LARGE).
 export function fitsLineLimit(lineCount, large) {

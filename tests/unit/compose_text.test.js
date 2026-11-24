@@ -11,6 +11,9 @@ import {
   splitArticle,
   buildQuote,
   WRAP_MARGIN,
+  replyTitle,
+  escToMarks,
+  marksToEsc,
 } from "../../src/js/compose_text";
 
 beforeAll(() => loadBig5Tables());
@@ -145,5 +148,23 @@ describe("buildQuote", () => {
       "※ 引述《someone》之銘言：",
       ": body",
     ]);
+  });
+});
+
+describe("replyTitle (bbs.c#do_reply_title, string.c#subject_ex)", () => {
+  test.each([
+    ["[測試] Hello", "Re: [測試] Hello"],
+    ["Re: [測試] Hello", "Re: [測試] Hello"],
+    ["Fw: [新聞] News", "Re: [新聞] News"],
+    ["RE:Re: x", "Re: x"],
+  ])("%j → %j", (title, reply) => {
+    expect(replyTitle(title)).toBe(reply);
+  });
+});
+
+describe("colour marks", () => {
+  test("ESC and its mark convert both ways", () => {
+    expect(escToMarks("\x1b[1;31mx\x1b[m")).toBe("␛[1;31mx␛[m");
+    expect(marksToEsc("␛[m")).toBe("\x1b[m");
   });
 });

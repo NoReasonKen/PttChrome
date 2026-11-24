@@ -611,12 +611,15 @@ function sendColorCommand({ fg, bg, isBlink }, onCmdSend, type) {
 
 const stopClick = (e) => e.stopPropagation();
 
+// initialPos: where the panel opens ({ top, left }); a narrow screen (the
+// writing page on a phone) passes one that fits.
 export const InputHelperModal = ({
   show,
   onReset,
   onHide,
   onCmdSend,
   onConvSend,
+  initialPos,
 }) => {
   const [fg, setFg] = useState(7);
   const [bg, setBg] = useState(0);
@@ -663,7 +666,7 @@ export const InputHelperModal = ({
 
   // 拖曳：位置存 state（React 控制 inline top/left → re-render 不會跑位），只從
   // 標題列拖動。pointerdown 後掛 window 監聽追蹤位移，pointerup 卸載。
-  const [pos, setPos] = useState({ top: 80, left: 360 });
+  const [pos, setPos] = useState(initialPos || { top: 80, left: 360 });
   const dragRef = useRef(null);
   const onHeaderPointerDown = useCallback((e) => {
     e.preventDefault();
