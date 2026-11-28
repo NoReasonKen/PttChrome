@@ -1,0 +1,239 @@
+# Replying and posting (compose)
+
+Easy reading's entrance for replying to an article and posting a new one (#208). The reader writes the text on PttChrome's own
+writing page while PTT sits idle; on send, PttChrome answers each of PTT's prompts and types the text into PTT's editor. PTT's
+native prompts and editor never show. This is the long-comment model (`docs/long-push.md`): **probe, write, send**.
+
+Read this before changing `src/js/compose_*.js`, `src/components/ComposePage/**` or an entrance that calls `core.openCompose`.
+The PTT side (every prompt, its rows, each refusal) is in issue #208's first comment, derived from upstream pttbbs and confirmed
+by the owner's recordings of one post and one reply on the Test board. The upstream screens themselves are the `compose_*`
+scenes of `docs/ptt-src-screens.md`.
+
+## File map
+
+| File | Responsibility |
+| --- | --- |
+| `src/js/compose_screen.js` | `classifyComposeScreen(rowTexts)`: pure recognition of every screen of the reply and post flow, matched by row role and text (prompts sit at fixed rows 19-22 or at b_lines-1, not on the last row of a tall terminal) |
+| `src/js/compose_flow.js` | `composePlan`, `nextComposeKeys` (the answer at each screen), `abortKeys` (the way out of each screen), `FLOW_FAIL` |
+| `src/js/compose_text.js` | `toEditorKeys` (local text to the editor's keystrokes, dropped characters, wrapped lines), `buildQuote`, `replyTitle`, colour marks, line limits |
+| `src/js/compose_draft.js` | Local drafts (`pttchrome.compose.drafts.v1`) |
+| `src/js/compose_session.js` | `ComposeSession`: `probe` / `start` / `cancel` / `reset` over the shared `CommandQueue`; the reading-record entry and the article hold |
+| `src/js/compose_controller.js` | `ComposeController`: the entrance (`open(kind)`), the modes the React layer shows, the reader's messages (`composeMessage`) |
+| `src/components/ComposePage/index.jsx` | The writing page (full screen on the phone, a large dialog on desktop) |
+| `src/components/ComposePage/ComposeLayer.jsx` | The page, the progress overlay and the notice, rendered from the controller's snapshots; mounted beside the other app dialogs (ContextMenu) |
+| `src/js/pttchrome.jsx` | `this.compose` / `this.composeController`, `App.openCompose(kind)`, the footer button in `onFunctionKey`, `onClose` reset |
+| `src/js/reading_record.js` | The `compose-reply` and `compose-post` rows (`docs/reading-record.md`) |
+| Switch | Easy reading (`enableEasyReading`): compose is an easy-reading behaviour with no switch of its own |
+
+## Entrances
+
+Every entrance calls `core.openCompose(kind)` (`App.openCompose` → `ComposeController.open`). `true` means the compose screens
+took the action; `false` means nothing was done and the caller keeps its own route.
+
+| Entrance | Kind | Where it is caught | When `openCompose` declines |
+| --- | --- | --- | --- |
+| `y` `Y` `r` `R` in an easy-reading article | reply | `easy_reading.openReplyCompose` from `_leftoverKey` (keyboard) and `noteTextInput` (IME text, not a paste) | PTT's own reply route (`enterNativeRoute`) |
+| The article footer's `(y)回應` button | reply | `App.onFunctionKey` → `EasyReading.openReplyCompose(bytes)` | The button sends its key as before |
+| Mobile toolbar reply | reply | `mobile_toolbar.openToolbarCompose` from `MobileToolbar.sendAction` | The button sends its key as before |
+| Mobile toolbar post | post | Same | The button sends `Alt-P`, which list easy reading refuses |
+| `Ctrl-P` over an easy-reading article list | post | `list_session` key class `compose-post` | Refused with the unsupported-key message |
+
+Not an entrance:
+
+- **List `y`** (reply to the article under the cursor) stays refused. The quote is built from the article easy reading holds and
+  the article's identity is taken from its header (see below); neither exists on the list.
+- **A mail** (`y` over a mail, the mailbox's `Ctrl-P`): mail replies run PTT's mail flow, which belongs to #196 and #230.
+
+`ComposeController.open` declines when there is no compose layer mounted, a compose screen is already shown, the session or
+another serialized operation holds the wire (`serializedOpHint`), or the page is not one the kind starts from:
+
+- **reply** (`replyTarget`): an easy-reading article of a board (`articlePresented`), not a mail, and
+  `aidNavigation.readingBoard()` proves PTT's pager is in READING. The request carries the board, the AID when the post's
+  URL line names this board, the title, the author and the article's rows as easy reading holds them (its accumulated page).
+- **post** (`postTarget`): easy reading is switched on (`enableEasyReading`) and list easy reading presents a board's full
+  article list (`listSession.aidJumpBoard()`: active, not search results, the digest, the mailbox or the user list). Not
+  `view.useEasyReadingMode`: that is set when an article opens in easy reading and stays latched, so it is false on a list
+  reached before any article.
+
+## Flow
+
+```
+entrance → ComposeController.open(kind)
+  probe     ComposeSession.probe: the entry key, PTT's first answer, back out
+              refused  → notice with PTT's own words                         [end]
+              allowed  → categories (post) / the mail destination (reply)
+  writing   ComposePage: the wire is idle, the draft is saved on every change
+              cancel / Back → idle, draft kept                                [end]
+  sending   ComposeSession.start: every step checks the screen, then sends
+              done     → hint, draft cleared, PTT on the article list         [end]
+              cancel   → back to the page on its draft
+              failure  → notice; "Back to editing" reopens the page on its draft
+```
+
+`ComposeController` modes: `idle`, `probe` (progress overlay over the article or list), `writing`, `sending` (progress overlay;
+the page stays mounted underneath) and `notice`. While any of them is shown the modal source `compose` is held
+(`App.setModalOpen('compose', true)`), so terminal input belongs to the compose screens.
+
+Each session step is one `CommandQueue` command: send the keys, wait for a settled frame that differs from the one they were sent
+on, classify it, ask `compose_flow` for the next answer. Completion is read from the screen, never from timing. The step times out
+after 5 s without a new frame (12 s hard cap, plus 2 s per KB while the text is typed). There is no `Ctrl-L` and no queue probe:
+a stray key in PTT's editor is text in a public post, so a timeout is a failure.
+
+### Probe
+
+Before the writing page opens, the session asks PTT whether the reader can write here, so a refusal costs no typing:
+
+| Kind | Sent | Allowed when | Learned | Way back |
+| --- | --- | --- | --- | --- |
+| reply | `y` (for every reply key) | The destination prompt offers the board | `mail`: PTT offers board plus the author's mailbox | `q⏎` → PTT's article list → `⏎` opens the article again |
+| post | `Ctrl-P` | The category prompt (or the title prompt, on a board without categories) | The board's own category labels, read from the prompt | `Ctrl-C` (no category) → `Ctrl-C` (empty title: `do_post_article` gives up) → the list |
+
+Any other answer is a refusal: PTT's own words when it showed them (`refused`, `noReply`, `closedReply`), `notAllowed` when PTT
+went straight back to the list (`do_reply`'s silent permission checks, a group board), or `unknownScreen`. Nothing is typed into
+any field during the probe.
+
+### Writing page
+
+- **Always visible**: send, cancel, title, text. **One tap away** under "More options": the post's category (the board's labels,
+  shown as the title's prefix), the reply destination (board, or board plus the author's mailbox, only when PTT offered it), the
+  signature, the colour and symbol helper (the existing input helper), image upload (the existing feature) and, for a reply,
+  inserting the quote or the whole article.
+- **Quote mode first**: a new reply with the article's rows asks quote, no quote or the whole article before writing starts. The
+  quote is built by `compose_text.buildQuote` from the rows easy reading holds and put into the text, where the reader edits it
+  freely. A restored draft skips the question.
+- **Title**: a reply starts with `Re: ` and the article's subject (`replyTitle`, as `bbs.c#do_reply_title`).
+- **Colour codes** are kept as the ESC character and shown as a `␛` mark; there is no coloured preview yet.
+- **Checks before sending**: characters PTT cannot draw are listed and left out (`toEditorKeys.dropped`), lines PTT will wrap are
+  counted, and a text over the line limit cannot be sent.
+- `Ctrl+Enter` (`⌘+Enter`) sends, as in the long-comment box. A tap outside the page does not close it; cancel or Back does.
+
+### Send: the answer at each screen
+
+`compose_flow.nextComposeKeys` answers every prompt **explicitly**. PTT's defaults depend on the reader's last choices (the
+signature) or on the board, so an Enter for a default could send something the reader did not choose.
+
+| Screen | Answer | Why |
+| --- | --- | --- |
+| Reply destination | `f⏎` (board) or `b⏎` (board and mailbox) | Fails with `mailNotOffered` / `boardBlocked` when the option is missing |
+| Category | The label's number and `⏎`, or `⏎` for none | The number is the label's position in the board's own list read by the probe |
+| Title / new title | `Ctrl-Y`, then the whole title; `⏎` only once the field reads exactly that title | `vgetstring`'s `Ctrl-Y` clears the field PTT prefilled (the category prefix, the old title). A second mismatch means PTT cut or refused it (`titleRefused`) |
+| Keep the reply title? | `y⏎` when PTT's proposed title is ours, else `n⏎` (then the new-title field) | |
+| Quote the original? | Always `n⏎` | The quote the reader wanted is in the text already; PTT's would come twice |
+| Editor, before typing | Checks insert mode, auto-indent off, cursor at 1:1 and an empty text, then types the whole text | Anything else would shift or mix the typed lines (`editorNotReady`, nothing typed). Lines are joined with Enter, each ESC is typed as `Ctrl-U`, tabs are expanded |
+| Editor, after typing | Waits until the status line's line number reaches the text's line count, then `Ctrl-X` | Fewer lines means PTT did not take all of it (`textIncomplete`) |
+| Save menu | Checks the notice names the expected target (post, reply, reply plus mail), then `s⏎` | `wrongTarget` otherwise. From here the post cannot be taken back |
+| Quote-ratio warning | Fails with `tooMuchQuote` | The reader trims the quote on the page; PTT's editor is left |
+| Signature | The chosen number, `0` or `x`; for "as last chosen" the default PTT shows, typed explicitly | PTT's default is the reader's last choice |
+| Result, pause | Space | |
+| Back on a list after the result | Done | |
+
+PTT's own refusals on the way (`noReply`, `closedReply`, `reservedCategory`, a `refused` banner) end the run with PTT's words.
+Any screen the flow does not expect is `unknownScreen`: nothing is sent there.
+
+### Leaving PTT's flow
+
+After a probe, a cancel or a failure, the session leaves PTT's flow screen by screen with `compose_flow.abortKeys`, asking again at
+each screen (at most six steps):
+
+| Screen | Keys |
+| --- | --- |
+| Reply destination | `q⏎` |
+| No replies on this board (offers mail) | `n⏎` |
+| Closed post confirmation | `n` |
+| Category, reserved category, title, new title, keep title, quote | `Ctrl-C` (an empty field: no category, or no title, which ends the post) |
+| Editor | `Ctrl-Q`, then `y` at its confirmation |
+| Save menu | `a⏎` |
+| Quote-ratio warning | `e⏎` (back to the editor, then `Ctrl-Q`) |
+| Refusal banner, not saved, pause, result | Space |
+| Anything else | Nothing: the session stops there |
+
+The overlay's **Cancel** flushes the step in flight and leaves this way. It is disabled once PTT reached the save menu
+(`SAVED_SCREENS`) and while leaving.
+
+### Back on the article, and the reading record
+
+`bbs.c#do_reply` always returns to the article list, also when the reply is refused or left.
+
+| Outcome | Where the reader lands | Reading record |
+| --- | --- | --- |
+| Reply sent | PTT's article list, its cursor on the replied article; list easy reading presents it, and the reply is at the list's end | `compose-reply` done: no restore |
+| Reply probed, cancelled or failed (PTT on the list) | The session sends `⏎` to open the article again, checks it is the same one (`long_push_anchor.articleAnchor`: author and title from the header), and the reading record puts the reader back on their row | `compose-reply` cancel/fail: the article's origin row |
+| The reopened article is another one | Stops on the list with `articleMoved` | |
+| Post sent | The list, with the new article at its end | `compose-post` done: no restore |
+| Post probed, cancelled or failed | The list | `compose-post` cancel/fail: the list's origin |
+
+When the last frame a step verified is PTT's article list (every post outcome, a sent reply), the session releases the list
+sessions with `landed` (`reading_record.releaseExternal({ landed: true })`), so list easy reading presents that frame at once.
+Waiting for the idle resume probe would leave PTT's own list on the grid in between, which the native grid guard catches (the
+same rule as the board switch, #262).
+
+While the session runs, the article stays on screen (`ArticleHold.run('compose')`, #209), easy reading's native mirror and the
+list sessions are parked (`_enterFunctionMode`, `beginExternalNavigation`). At the end, a failure the client names itself (other
+than a cancel) holds the article with `composePage_held`; PTT's own refusal, a cancel, a probe answer and a post that is out
+release it.
+
+## Drafts
+
+`compose_draft.js` replaces PTT's temporary files. Drafts live under their own localStorage key, `pttchrome.compose.drafts.v1`,
+outside `pttchrome.pref.v1`: they are what the reader wrote, not preferences, and never travel with cloud sync or a settings
+export (the same rule as the long-comment draft).
+
+- One draft per target: a reply belongs to its article (board and AID, or the title when the AID is unknown), a post to its
+  board. The 20 most recent are kept.
+- Saved on every change (no debounce), with the page's choices (destination, category, signature).
+- Cleared only when the text was sent. Cancelling, a failed send and a lost connection keep it; the page says when it opened on a
+  draft and offers to discard it.
+
+## Failure reasons and messages
+
+The session reports reasons, not sentences. `composeMessage` shows PTT's own words when PTT gave them (`source: 'ptt'`), else
+the client's sentence `composePage_reason_<reason>`. The notice names the source. After a failed send the notice offers "Back to
+editing", which reopens the page on its draft.
+
+| Reason | Source | When |
+| --- | --- | --- |
+| `noReply`, `closedReply`, `reservedCategory`, `refused` | PTT | PTT's own refusal screens, its words passed through |
+| `notAllowed` | client | PTT went back to the list without asking anything |
+| `noResponse` | client | A step timed out |
+| `screenChanged` | client | The step in flight was flushed by something else |
+| `articleMoved` | client | The article opened again is not the one replied to |
+| `mailNotOffered`, `boardBlocked` | client | The chosen reply destination is not offered |
+| `titleRefused` | client | PTT cut or refused the title |
+| `editorNotReady`, `textIncomplete` | client | PTT's editor was not empty and in insert mode, or did not take every line |
+| `wrongTarget` | client | The save menu's notice is not the expected kind of post |
+| `tooMuchQuote` | client | PTT's quote-ratio warning |
+| `unknownScreen` | client | A screen the flow does not know |
+| `cancelled` | client | The reader stopped it (no notice: back to the page) |
+| `disconnected` | client | The connection closed with text written (`ComposeController.reset`) |
+
+While a key sequence is on the wire, `compose.active` swallows the reader's keys with `composePage_busy`
+(`serialized_op_gate.js`), and `compose.busy` keeps easy reading's auto-paging, the back-pause hold, the board-note skip, the
+help menu and article comparison from sending anything.
+
+## Limits
+
+- **The large-post limit is not known before the editor**: `largeBoard` is always `false`, so every board gets
+  `MAX_EDIT_LINE` (2048 lines) even where PTT allows 32000 (the Test board among them).
+- **The quote comes from the rows easy reading holds**: its accumulated page, else the screen. pmore shows a line longer than the
+  screen on several rows, and each row is quoted as its own line.
+- **The signature is chosen by number** (0 none, 1-9, random, or PTT's last choice) at send time, and PTT appends it. Inserting
+  the signature text into the editor is a later slice: PTT shows signatures only at the save-time prompt.
+- **Left out**: the mailbox-only destination (#196), PTT's raw repost quote mode, templates, block operations and search inside
+  the text, phone and table input, and a coloured preview.
+- **Source only**: the quote-ratio warning did not appear in the owner's recordings (short texts); its handling follows the
+  upstream source.
+
+## Tests
+
+- Unit: `tests/unit/compose_screen.test.js`, `compose_flow.test.js`, `compose_text.test.js`, `compose_draft.test.js`,
+  `compose_session.test.js` (the session against the upstream scenes: an answer only for the keys the scene sent),
+  `compose_controller.test.js`, `compose_page.test.jsx`, `compose_layer.test.jsx`.
+- Upstream screens: the `compose_*` scenes of `tools/ptt-src-screens` (`docs/ptt-src-screens.md`), fixtures under
+  `tests/unit/fixtures/ptt_src_screens/`.
+- Offline e2e: `tests/e2e/offline/mobile_compose.offline.spec.js` replays those scenes behind the stub WebSocket, answering a
+  send only when it equals the scene's next keys: a reply from the toolbar through every reply screen, a post from the list
+  toolbar with a category (the new article in the list afterwards), a post from a list reached before any article, and `y`
+  in the article cancelled from the page. The native grid guard judges every frame on `offline-mobile`, so a native screen
+  showing fails the case.
+- The native reply route that remains (a mail, or the page declining): `er_function_mode.offline.spec.js`, with
+  `openCompose` declining.

@@ -110,10 +110,15 @@ test.describe('好讀 functionMode（scenario 重放）', () => {
     expect(await pageUnder()).toEqual(under);
   });
 
-  test('r → 「回應至」（functionMode）→ q 取消，乾淨退出不卡死', async ({ page }) => {
+  test('好讀回文頁不接手時 r → 「回應至」（functionMode）→ q 取消，乾淨退出不卡死', async ({ page }) => {
     test.skip(!reply, '缺 scn-er-reply（需帳號錄製）');
     await bootScenario(page, ptt, reply);
     const fed = await openAndAccumulate(page, reply);
+    // r 平常開好讀的回文頁（#208，mobile_compose.offline.spec.js）；它不接手時
+    // （沒有掛上回文頁、線上忙）才走這條 PTT 原生回文路線，信件的回覆也是這條。
+    await page.evaluate(() => {
+      window.__app.openCompose = () => false;
+    });
 
     // 舊 bug：選單被好讀 footer 蓋住、看不到 prompt。
     await ptt.sendKey(page, 'r');

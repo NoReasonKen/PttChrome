@@ -146,6 +146,17 @@ export class ComposeSession {
     this._leave({ kind: 'cancel', source: 'client', reason: COMPOSE_FAIL.cancelled, message: '' });
   }
 
+  // The connection closed: drop the run without a key, a hold or a report. The
+  // App's disconnect resets the holds, the list sessions and the queue itself;
+  // without this, the queue's flush would finish the run as a failure and
+  // hold the article on the next connection.
+  reset() {
+    if (!this.active) return;
+    this.active = false;
+    this._emit(null);
+    this._reset();
+  }
+
   _begin(kind, phase, report) {
     if (this.active || !ENTRY_KEYS[kind]) return false;
     // A reply starts in the article PTT shows; a post on the list.
@@ -346,10 +357,14 @@ export class ComposeSession {
     const core = this._core;
     const kind = this._kind;
     const bookmark = this._bookmark;
+    // The last frame a step verified is PTT's article list (a post, a sent
+    // reply): list easy reading presents it at once (landed). Waiting for the
+    // idle probe would leave PTT's own list on the grid in between.
+    const onList = !!(this._frame && this._frame.listKind === 'clean-list');
     this.active = false;
     this._emit(null);
     this._reset();
-    recordFor(core).releaseExternal();
+    recordFor(core).releaseExternal(onList ? { landed: true } : undefined);
     // A post: the list goes back to where it was unless the post is out.
     if (kind === 'post' && outcome.kind !== 'done')
       recordFor(core).end(bookmark, outcome.kind === 'fail' ? 'fail' : 'cancel', { only: 'list' });

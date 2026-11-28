@@ -79,7 +79,7 @@ export class ArticleComparisonSession {
   pump() {
     const { core, comparison } = this;
     if (this.cancelled || !core.commandQueue.idle || this.waitForWrites != null ||
-        serializedOpHint(core) || core.longPush?.busy || core.buf.easyReadingFunctionMode) return;
+        serializedOpHint(core) || core.longPush?.busy || core.compose?.busy || core.buf.easyReadingFunctionMode) return;
     if (this.deferred.length) {
       this.releaseSends(true);
       return;
@@ -178,7 +178,7 @@ export class ArticleComparisonSession {
 
   settled() {
     if (this.sendingPage) return;
-    if (this.core.longPush?.busy) {
+    if (this.core.longPush?.busy || this.core.compose?.busy) {
       this.interruptedByComment = true;
       return;
     }

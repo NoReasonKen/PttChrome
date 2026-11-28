@@ -17,6 +17,7 @@ import LongPushErrorModal from "./LongPushErrorModal";
 import AidBoardChoiceModal from "./AidBoardChoiceModal";
 import PostInfoModal from "./PostInfoModal";
 import BoardInfoModal from "./BoardInfoModal";
+import ComposeLayer, { useComposeSnapshot } from "../ComposePage/ComposeLayer";
 import WhereAmIModal from "./WhereAmIModal";
 import FavSortModal from "./FavSortModal";
 import MarkReadChoiceModal from "./MarkReadChoiceModal";
@@ -533,6 +534,9 @@ export const ContextMenu = ({ pttchrome }) => {
     state.showsAidJump ||
     !!state.longPushProgress ||
     !!state.longPushError;
+  // The compose screens (#208) hold their own modal source; the toolbar only
+  // hides under them.
+  const composeShown = useComposeSnapshot(pttchrome).mode !== "idle";
   useEffect(() => {
     pttchrome.setModalOpen("contextMenu", modalOpen);
     if (!modalOpen && backWhenPaletteCloses.current) {
@@ -2160,6 +2164,7 @@ export const ContextMenu = ({ pttchrome }) => {
         pttchrome={pttchrome}
       />
       <HelpMenu pttchrome={pttchrome} mobile={mobile} />
+      <ComposeLayer pttchrome={pttchrome} mobile={mobile} />
       <Suspense fallback={null}>
         <PrefModal
           show={showsSettings}
@@ -2201,7 +2206,7 @@ export const ContextMenu = ({ pttchrome }) => {
       <MessageInbox pttchrome={pttchrome} />
       <MobileToolbar
         pttchrome={pttchrome}
-        hidden={modalOpen}
+        hidden={modalOpen || composeShown}
         onOpenSearch={onToolbarSearch}
         onOpenFilter={onToolbarFilter}
         onOpenSettings={onToolbarSettings}

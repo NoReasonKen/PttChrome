@@ -33,6 +33,7 @@ function harness({ enabled = true, startedEasyReading = true } = {}) {
     enterNativeRoute: EasyReading.prototype.enterNativeRoute,
     refuseText: EasyReading.prototype.refuseText,
     _readingMail: EasyReading.prototype._readingMail,
+    openReplyCompose: EasyReading.prototype.openReplyCompose,
     _refuseUnsupported: EasyReading.prototype._refuseUnsupported
   };
   Object.defineProperty(ctx, "_functionMode", {
@@ -54,6 +55,17 @@ test("a reply character opens the native mirror and is not refused", () => {
   expect(h.ctx._savedScrollTop).toBe(120); // 'resume' scrolls back with it
   expect(h.buf.notifyCalls).toBe(1);
   expect(h.ctx._view.hints).toEqual([]);
+});
+
+test("a typed reply character opens the compose page when the core takes it (#208)", () => {
+  const h = harness();
+  h.ctx._core = { openCompose: vi.fn(() => true) };
+  expect(noteTextInput(h.ctx, "y")).toBe(true);
+  expect(h.ctx._core.openCompose).toHaveBeenCalledWith("reply");
+  expect(h.buf.easyReadingFunctionMode).toBe(false);
+  h.ctx._core.openCompose = vi.fn(() => false);
+  expect(noteTextInput(h.ctx, "y")).toBe(false);
+  expect(h.buf.easyReadingFunctionMode).toBe(true);
 });
 
 test("typed text is refused with a message and the article stays", () => {

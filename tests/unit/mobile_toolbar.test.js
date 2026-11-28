@@ -8,6 +8,7 @@ import {
   toolbarSlots,
   TOOLBAR_SLOT_COUNT,
   hasHelpHint,
+  openToolbarCompose,
 } from "../../src/js/mobile_toolbar";
 import { KeyMap } from "../../src/js/term_keyboard";
 
@@ -274,4 +275,27 @@ test("sameToolbarContext：內容相同就相同（不必每次 settle 重 rende
   expect(
     sameToolbarContext({ push: false, search: [], appBar: bar("A") }, { push: false, search: [], appBar: bar("B") })
   ).toBe(false);
+});
+
+describe("openToolbarCompose (reply and post open the compose page, #208)", () => {
+  test("reply and post call openCompose with their kind and report it taken", () => {
+    const core = { openCompose: vi.fn(() => true) };
+    expect(openToolbarCompose(core, "reply")).toBe(true);
+    expect(openToolbarCompose(core, "post")).toBe(true);
+    expect(core.openCompose.mock.calls).toEqual([["reply"], ["post"]]);
+  });
+
+  test("a declined compose, or none, falls back to the key", () => {
+    const core = { openCompose: vi.fn(() => false) };
+    expect(openToolbarCompose(core, "reply")).toBe(false);
+    expect(openToolbarCompose(core, "post")).toBe(false);
+    expect(openToolbarCompose({}, "reply")).toBe(false);
+    expect(openToolbarCompose(null, "post")).toBe(false);
+  });
+
+  test("other buttons never ask for compose", () => {
+    const core = { openCompose: vi.fn(() => true) };
+    for (const n of ["push", "end", "help", "userListToggle"]) expect(openToolbarCompose(core, n)).toBe(false);
+    expect(core.openCompose).not.toHaveBeenCalled();
+  });
 });

@@ -489,7 +489,7 @@ export const ComposePage = ({
       >
         {i18n("composePage_more")}
       </Button>
-      <Collapse in={moreOpen}>{more}</Collapse>
+      <Collapse expanded={moreOpen}>{more}</Collapse>
     </Stack>
   );
 

@@ -31,6 +31,8 @@ export function serializedOpHint(core) {
   // 提示字隨階段不同（探路／送出），由 session 自己給——active 為真時一定有值。
   if (core.longPush && core.longPush.active)
     return core.longPush.opHint || '長推文送出中，請稍候…';
+  // A reply or post typed into PTT's screens (compose_session.js, #208).
+  if (core.compose?.active) return i18n('composePage_busy');
   if (core.logout && core.logout.active)
     return core.logout.opHint || '登出中，請稍候…';
   // 跳過進板畫面：代按的那一鍵在線上。使用者此時自己按鍵會先收掉畫面，我們的鍵

@@ -172,3 +172,22 @@ test("a reply is only started in an article", () => {
   expect(sessionOn(ptt).probe("reply", () => {})).toBe(false);
   expect(ptt.sent).toEqual([]);
 });
+
+test("a reset on disconnect drops the run without a key, a hold or a report", () => {
+  const ptt = replay(abortFx, "list");
+  ptt.core.articleHold = { run: vi.fn(), done: vi.fn(), fail: vi.fn() };
+  const onResult = vi.fn();
+  const onChange = vi.fn();
+  const session = sessionOn(ptt);
+  session.onChange = onChange;
+  session.start({ kind: "post", title: "x", text: "x", category: "1" }, { categories: ["問題"] }, onResult);
+  expect(ptt.sent).toEqual(["\x10", "1\r"]);
+  session.reset();
+  expect(session.active).toBe(false);
+  expect(onChange).toHaveBeenLastCalledWith(null);
+  // The App flushes the queue after the reset: the step in flight gives way.
+  ptt.queue.flush();
+  expect(ptt.sent).toEqual(["\x10", "1\r"]);
+  expect(onResult).not.toHaveBeenCalled();
+  expect(ptt.core.articleHold.fail).not.toHaveBeenCalled();
+});

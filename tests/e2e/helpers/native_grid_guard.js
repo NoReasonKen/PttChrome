@@ -241,10 +241,13 @@ const ALLOWED = [
   // the areas easy reading does not present have no entrance (#231,
   // docs/easy-reading.md), and the mailbox (#196) and the online user list
   // (#199) are shown by easy reading through the home dashboard.
-  // A reply key over an article opens PTT's reply flow natively. A help key
-  // opens the help sheet (#222), and PttChrome's own operations hold the
-  // article (#209): neither is allowed.
-  { issue: 208, why: 'native reply flow under an open article',
+  // A reply key over a mail opens PTT's mail reply natively (#196). Over a
+  // board's article it opens the compose page (#208, mobile_compose), which
+  // drives PTT under the held article, so such a hit is a regression unless
+  // the page declined (no compose layer, a busy wire). A help key opens the
+  // help sheet (#222), and PttChrome's own operations hold the article (#209):
+  // neither is allowed.
+  { issue: 196, why: 'native reply flow under an open mail',
     match: (hit) => hit.functionMode && !!hit.nativeKey && !'hH?'.includes(hit.nativeKey) },
   // A fixture's frame, not real PTT: no issue removes it. The dashboard covers
   // only a main menu that offers My Favorites (home_dashboard.isHomeScreen,
