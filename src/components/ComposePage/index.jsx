@@ -640,9 +640,12 @@ export const ComposePage = ({
         </Alert>
       )}
       {tools}
-      <Text size="xs" c="dimmed" display={compact ? "none" : undefined}>
-        {i18n("composePage_colorNote")}
-      </Text>
+      {/* The phone's colour helper carries this note itself. */}
+      {!mobile && (
+        <Text size="xs" c="dimmed">
+          {i18n("composePage_colorNote")}
+        </Text>
+      )}
     </Stack>
   );
 
@@ -713,6 +716,7 @@ export const ComposePage = ({
               insertAtCursor(escToMarks(cmd.split("\x15").join("\x1b")))
             }
             onReset={() => insertAtCursor(escToMarks("\x1b[m"))}
+            onInsert={insertAtCursor}
             onClose={() => setHelperOpen(false)}
           />
         )}

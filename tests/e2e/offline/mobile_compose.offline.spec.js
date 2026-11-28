@@ -317,10 +317,15 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     await allAnswered(page);
     const text = page$.text(page);
     await expect(page$.title(page)).toBeFocused();
+    // A phone's real height with its keyboard up: the project's short viewport
+    // leaves too little above a 320px keyboard for the text and the helper.
+    // Set once the page is open: the list under it was presented at the
+    // project's size.
+    await page.setViewportSize({ width: 412, height: 839 });
 
     await text.fill('ab');
     await text.tap();
-    await page.evaluate(() => document.documentElement.style.setProperty('--vv-kb-inset', '200px'));
+    await page.evaluate(() => document.documentElement.style.setProperty('--vv-kb-inset', '320px'));
     await expect(text).toBeFocused();
     await page.getByRole('button', { name: await label(page, 'composePage_colorsOnly') }).tap();
     const helper = page.getByTestId('composeColorHelper');
@@ -333,6 +338,15 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     await helper.getByRole('button', { name: (await label(page, 'composePage_helperSwatch')).replace('#n#', '1'), exact: true }).tap();
     await expect(text).toBeFocused();
     await expect(text).toHaveValue('ab\u241b[0;31m');
+    // Symbols: a group, then one of its symbols, inserted at the caret.
+    await helper.getByRole('button', { name: await label(page, 'symTitle'), exact: true }).tap();
+    const symbol = helper.getByTestId('composeHelperItems').getByRole('button').first();
+    const sym = await symbol.textContent();
+    await symbol.tap();
+    await expect(text).toBeFocused();
+    await expect(text).toHaveValue('ab\u241b[0;31m' + sym);
+    const panel = await helper.boundingBox();
+    expect(panel.y + panel.height).toBeLessThanOrEqual(dialog.y + dialog.height + 1);
     await helper.getByRole('button', { name: await label(page, 'composePage_helperClose') }).tap();
     await expect(helper).toBeHidden();
     expect(await guardHits(page)).toBe(0);

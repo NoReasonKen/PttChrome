@@ -439,7 +439,10 @@ describe("colour helper", () => {
 
   test("on the phone a docked panel inserts the codes and the text keeps the focus", async () => {
     open({ mobile: true });
-    expect(screen.getByTestId("composeColorHelper")).toBeTruthy();
+    const helper = screen.getByTestId("composeColorHelper");
+    // What ␛ means is said in the panel itself, not under the text.
+    expect(helper.textContent).toContain(i18n("composePage_colorNote"));
+    expect(screen.getAllByText(i18n("composePage_colorNote"))).toHaveLength(1);
     const text = field("composeText");
     type("composeText", "ab");
     text.focus();
@@ -464,6 +467,26 @@ describe("colour helper", () => {
     fireEvent.click(screen.getByRole("button", { name: i18n("composePage_helperReset") }));
     expect(text.value).toContain("␛[m");
     expect(document.activeElement).toBe(text);
+  });
+
+  test("on the phone the panel also inserts symbols and emoticons by group", () => {
+    open({ mobile: true });
+    const text = field("composeText");
+    text.focus();
+    fireEvent.click(screen.getByRole("button", { name: i18n("symTitle") }));
+    // The colour switches give way to the symbol groups.
+    expect(screen.queryByRole("button", { name: i18n("composePage_helperBold") })).toBe(null);
+    fireEvent.click(screen.getByRole("button", { name: i18n("symTitle_general") }));
+    const items = screen.getByTestId("composeHelperItems");
+    const first = items.querySelector("button");
+    expect(fireEvent.pointerDown(first)).toBe(false);
+    fireEvent.click(first);
+    expect(text.value).toBe(first.textContent);
+    expect(document.activeElement).toBe(text);
+    fireEvent.click(screen.getByRole("button", { name: i18n("emoTitle") }));
+    const emoticon = screen.getByTestId("composeHelperItems").querySelector("button");
+    fireEvent.click(emoticon);
+    expect(text.value).toBe(first.textContent + emoticon.textContent);
   });
 
   test("the close button hides the panel", () => {
