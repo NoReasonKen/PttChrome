@@ -1792,6 +1792,7 @@
   "articleHold_retryTimeout": { "message": "重新整理逾時，下拉重新整理以重試。" },
   "articleHold_unpresented": { "message": "PTT 停在無法以好讀呈現的畫面：下拉重新整理以重試。" },
   "longPush_held": { "message": "長推文未完成：下拉重新整理以重試。" },
+  "composePage_held": { "message": "回文／發文未完成，草稿還留著：下拉重新整理後再送一次。" },
   "listResize_failed": { "message": "文章列表未能適應新的畫面尺寸，下拉重新整理以重試。" },
   "articleShortcutSearch_results": { "message": "同作者搜尋結果；返回可回到原文章。" },
   "articleShortcutSearch_empty": { "message": "找不到符合條件的文章，已返回原文。" },

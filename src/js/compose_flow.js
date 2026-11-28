@@ -118,7 +118,8 @@ export function nextComposeKeys(plan, screen, progress, rowTexts) {
         return keys(plan.editor.keys, p, { typed: true });
       }
       if (p.saved) return fail(FLOW_FAIL.unknownScreen);
-      if (s.line !== plan.editor.lines.length) return fail(FLOW_FAIL.textIncomplete);
+      // PTT wraps a line past its margin, so the text can take more lines.
+      if (s.line < plan.editor.lines.length) return fail(FLOW_FAIL.textIncomplete);
       return keys(EDITOR_SAVE, p);
     case 'saveMenu': {
       const want = plan.kind === 'post' ? 'post' : plan.destination === 'both' ? 'replyAndMail' : 'reply';

@@ -1777,6 +1777,7 @@ export const en_US = {
   "articleHold_retryTimeout": { "message": "The refresh timed out. Pull down to refresh and retry." },
   "articleHold_unpresented": { "message": "PTT stopped on a screen easy reading cannot show. Pull down to refresh and retry." },
   "longPush_held": { "message": "The long comment did not finish. Pull down to refresh and retry." },
+  "composePage_held": { "message": "The reply or post did not finish; the draft is kept. Pull down to refresh, then send again." },
   "listResize_failed": { "message": "The article list could not adapt to the new screen size. Pull down to refresh and retry." },
   "articleShortcutSearch_results": { "message": "Same-author search results. Back returns to the source article." },
   "articleShortcutSearch_empty": { "message": "No matching articles. Returned to the source article." },

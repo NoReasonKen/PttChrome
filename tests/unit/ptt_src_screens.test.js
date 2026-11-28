@@ -8,8 +8,7 @@
 // fixture 由 tools/ptt-src-screens/generate.sh 重產（場景表 scenes.mjs、種子 seed.tsv）。
 // Checked-in snapshots come from pttbbs 99854388 (earlier scenes unchanged since babcbce9);
 // the nightly workflow replaces them with screens generated from upstream HEAD.
-import { TermBuf } from "../../src/js/term_buf";
-import { AnsiParser } from "../../src/js/ansi_parser";
+import { screenAt } from "./helpers/src_screens";
 import { classifyListScreen } from "../../src/js/list_session";
 import { boardEntryArms, boardNoteDecision } from "../../src/js/board_note_skip";
 import {
@@ -88,40 +87,6 @@ import {
 } from "../../src/js/compose_flow";
 
 loadBig5Tables();
-
-// 場景的第 0..i 幀依序餵進同一個 TermBuf（每幀只是上一幀之後 server 多吐的位元組），
-// 拍下「名為 name 的那一幀畫完」的畫面。
-function screenAt(fx, name) {
-  const idx = fx.frames.findIndex((f) => f.name === name);
-  if (idx < 0) throw new Error(`fixture 沒有名為 ${name} 的幀`);
-  const buf = new TermBuf(fx.cols, fx.rows);
-  buf.setView({
-    update() {},
-    updateCursorPos() {},
-    refreshCursorVisibility() {},
-    blinkOn: false,
-  });
-  buf.useMouseBrowsing = false;
-  const parser = new AnsiParser(buf);
-  for (let i = 0; i <= idx; ++i) parser.feed(fx.frames[i].bytes);
-  buf.notify(); // updateCharAttr＋pageState
-  clearTimeout(buf.timerUpdate);
-  if (buf._settleTimer) clearTimeout(buf._settleTimer);
-  const rowTexts = Array.from({ length: buf.rows }, (_, y) => buf.getRowText(y, 0, buf.cols));
-  return {
-    buf,
-    rowTexts,
-    facts: {
-      rowTexts,
-      rows: buf.rows,
-      curX: buf.cur_x,
-      curY: buf.cur_y,
-      // 同 easy_reading.js／board_note_skip.js 的呼叫端
-      row0Reversed: buf.isUnicolor(0, 0, 29),
-      row2Reversed: buf.isUnicolor(2, 0, buf.cols - 10),
-    },
-  };
-}
 
 // tools/ptt-src-screens/seed.tsv 的 Test 板（依 .DIR 順序）。
 const LONG_TITLE =
