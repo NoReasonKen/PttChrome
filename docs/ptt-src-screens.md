@@ -78,6 +78,9 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 | `compose_post_reserved` | `read:Test`／24 | ^P `8⏎` | 非板主選「公告」⇒ reservedCategory |
 | `compose_reply` | `read:Test`／24 | `1` ⏎ ⏎ `y` ⏎ ⏎ ⏎ ^X `s⏎` 空白 | 文章內回文：replyDestination、keepTitle、quote、editor、saveMenu reply、posted、回到列表；`compose_text.buildQuote` 從文章畫面組的引言＝PTT 放進編輯器的那幾行 |
 | `compose_reply_abort` | `read:Test`／24 | `1` ⏎ `y` ⏎ `n⏎` ⏎ `n⏎` 九行引言 ^X `s⏎` `e⏎` ^Q `y` 空白 | newTitle、quoteRatio（畫在存檔選單上，選單上半還在）、回編輯器、abortConfirm、pause、回到列表 |
+| `compose_flow_post` | `read:Test`／24 | ^P `1⏎` ^Y`[問題] Hello` ⏎ 兩行 ^X `s⏎` 空白 | `compose_flow.nextComposeKeys` 在每一幀的答案＝下一幀送的鍵（場景就是照 flow 的答案錄的，PTT 全收）；標題清空重打、看到值相符才 ⏎ |
+| `compose_flow_reply` | `read:Test`／24 | `1` ⏎ ⏎ `y` `f⏎` `y⏎` `n⏎` `answer` ^X `s⏎` 空白 | 同上，回文到看板：每個答案都明講（不靠預設）、不要 PTT 的引言、編輯器是空的才打字 |
+| `compose_flow_abort` | `read:Test`／24 | ^P ^C ^C `1` ⏎ ⏎ `y` `q⏎` | `compose_flow.abortKeys`：類別、標題的 ^C 放棄發文；回文目的地 `q⏎`；兩者都回到列表（回文也不回文章） |
 
 **加場景**：`scenes.mjs` 加一筆（第一步不送鍵；要斷言的幀取 name）→ 必要時 seed／driver 入口 →
 `sh tools/ptt-src-screens/generate.sh` → 在 test 加 describe。鍵只用 upstream 鍵表裡的鍵。

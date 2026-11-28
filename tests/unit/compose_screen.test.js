@@ -192,10 +192,12 @@ describe("reply (y), as recorded", () => {
     expect(r).toEqual({ kind: "keepTitle", original: "Re: [測試] Hello World" });
   });
 
-  test("a new title after n", () => {
+  test("a new title after n, prefilled with the proposed one", () => {
     expect(
-      kindOf(24, { ...POST_NOTE, 20: "原標題: Re: x", 21: "採用原標題[Y/n]? n", 22: "新標題：" }),
-    ).toBe("newTitle");
+      classifyComposeScreen(
+        screen(24, { ...POST_NOTE, 20: "原標題: Re: x", 21: "新標題：Re: x" }),
+      ),
+    ).toEqual({ kind: "newTitle", value: "Re: x" });
   });
 
   test("quote prompt below the title rows", () => {

@@ -143,7 +143,11 @@ function classifySignature(rows) {
 
 function classifyTitleSteps(rows) {
   const at = (needle) => findRow(rows, TITLE_ROWS, (t) => t.indexOf(needle) >= 0);
-  if (at(NEW_TITLE) >= 0) return { kind: 'newTitle' };
+  const fresh = at(NEW_TITLE);
+  if (fresh >= 0) {
+    const row = text(rows, fresh);
+    return { kind: 'newTitle', value: row.slice(row.indexOf(NEW_TITLE) + NEW_TITLE.length).trim() };
+  }
   if (at(KEEP_TITLE) >= 0) {
     const row = text(rows, at(ORIGINAL_TITLE));
     const i = row.indexOf(ORIGINAL_TITLE);
@@ -182,7 +186,7 @@ function classifyDestination(prompt) {
 //   reservedCategory  the chosen category is for moderators only
 //   title             the title field (value: what it holds now)
 //   keepTitle         keep the reply title? (original: the title PTT proposes)
-//   newTitle          the new-title field
+//   newTitle          the new-title field (value: what it holds now)
 //   quote             quote the original? (Y/N/All/Repost)
 //   editor            insert, ansi, autoIndent, phone, raw, line, col
 //   abortConfirm      leave without saving?

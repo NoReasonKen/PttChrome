@@ -290,4 +290,63 @@ export const SCENES = [
       { keys: ' ', name: 'list-after' },
     ],
   },
+  {
+    // #208: the keys compose_flow.js sends for a post with a category. Every
+    // answer is explicit; the title field is cleared (^Y) and typed whole, then
+    // checked before Enter. The title is Big5 bytes ([問題] Hello).
+    file: 'compose_flow_post',
+    entry: 'read:Test',
+    rows: 24,
+    steps: [
+      { name: 'list' },
+      { keys: '\x10', name: 'category' },
+      { keys: '1\r', name: 'title' },
+      { keys: '\x19[\xb0\xdd\xc3D] Hello', name: 'title-typed' },
+      { keys: '\r', name: 'editor' },
+      { keys: 'line one\rline two', name: 'editor-typed' },
+      { keys: '\x18', name: 'save-menu' },
+      { keys: 's\r', name: 'posted' },
+      { keys: ' ', name: 'list-after' },
+    ],
+  },
+  {
+    // #208: the keys compose_flow.js sends for a reply to the board without
+    // PTT's quote (the quote is in the reader's text already).
+    file: 'compose_flow_reply',
+    entry: 'read:Test',
+    rows: 24,
+    steps: [
+      { name: 'list' },
+      { keys: '1' },
+      { keys: '\r' },
+      { keys: '\r', name: 'article' },
+      { keys: 'y', name: 'destination' },
+      { keys: 'f\r', name: 'keep-title' },
+      { keys: 'y\r', name: 'quote' },
+      { keys: 'n\r', name: 'editor' },
+      { keys: 'answer', name: 'editor-typed' },
+      { keys: '\x18', name: 'save-menu' },
+      { keys: 's\r', name: 'posted' },
+      { keys: ' ', name: 'list-after' },
+    ],
+  },
+  {
+    // #208: compose_flow.js#abortKeys leaving before the editor: ^C at the
+    // category (none) and at the title (empty: do_post_article gives up), then
+    // q at a reply's destination.
+    file: 'compose_flow_abort',
+    entry: 'read:Test',
+    rows: 24,
+    steps: [
+      { name: 'list' },
+      { keys: '\x10', name: 'category' },
+      { keys: '\x03', name: 'title' },
+      { keys: '\x03', name: 'post-left' },
+      { keys: '1' },
+      { keys: '\r' },
+      { keys: '\r', name: 'article' },
+      { keys: 'y', name: 'destination' },
+      { keys: 'q\r', name: 'reply-left' },
+    ],
+  },
 ];

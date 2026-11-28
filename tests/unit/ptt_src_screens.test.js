@@ -21,7 +21,7 @@ import {
 } from "../../src/js/board_list_parse";
 import { parseHelpMenuScreen } from "../../src/js/help_menu";
 import { isHomeScreen, parseFavRow } from "../../src/js/home_dashboard";
-import { parseStatusRow } from "../../src/js/string_util";
+import { parseStatusRow, u2b } from "../../src/js/string_util";
 import { subjectMatches } from "../../src/js/long_push_anchor";
 import {
   articleContextFromScreen,
@@ -77,6 +77,15 @@ import composePostFx from "./fixtures/ptt_src_screens/compose_post.json";
 import composePostReservedFx from "./fixtures/ptt_src_screens/compose_post_reserved.json";
 import composeReplyFx from "./fixtures/ptt_src_screens/compose_reply.json";
 import composeReplyAbortFx from "./fixtures/ptt_src_screens/compose_reply_abort.json";
+import composeFlowPostFx from "./fixtures/ptt_src_screens/compose_flow_post.json";
+import composeFlowReplyFx from "./fixtures/ptt_src_screens/compose_flow_reply.json";
+import composeFlowAbortFx from "./fixtures/ptt_src_screens/compose_flow_abort.json";
+import {
+  composePlan,
+  initialProgress,
+  nextComposeKeys,
+  abortKeys,
+} from "../../src/js/compose_flow";
 
 loadBig5Tables();
 
@@ -697,5 +706,94 @@ describe("upstream pttbbs compose screens (bbs.c#do_post_article, #do_reply, edi
     expect(kind("abort-confirm")).toBe("abortConfirm");
     expect(kind("aborted")).toBe("pause");
     expect(kind("list-after")).toBe("other");
+  });
+});
+
+// #208: compose_flow.js answers each upstream screen with exactly the keys the
+// scene sent next, so PTT accepted every one of them (the scenes were made from
+// the flow's own answers). Keys reach PTT as Big5, as the session sends them.
+describe("compose_flow against upstream screens", () => {
+  const frameIndex = (fx, name) => fx.frames.findIndex((f) => f.name === name);
+
+  // From the frame named `from` to the end: each answer is the next frame's keys,
+  // and the flow is done on the last frame.
+  const walk = (fx, from, plan) => {
+    let progress = initialProgress();
+    const start = frameIndex(fx, from);
+    for (let i = start; i < fx.frames.length - 1; ++i) {
+      const { rowTexts } = screenAt(fx, fx.frames[i].name);
+      const answer = nextComposeKeys(plan, classifyComposeScreen(rowTexts), progress, rowTexts);
+      expect({ frame: fx.frames[i].name, keys: answer.keys && u2b(answer.keys) }).toEqual({
+        frame: fx.frames[i].name,
+        keys: fx.frames[i + 1].keys,
+      });
+      progress = answer.progress;
+    }
+    const { rowTexts } = screenAt(fx, fx.frames[fx.frames.length - 1].name);
+    return nextComposeKeys(plan, classifyComposeScreen(rowTexts), progress, rowTexts);
+  };
+
+  test("post with a category: category, title typed and checked, text, save, result", () => {
+    const labels = classifyComposeScreen(screenAt(composeFlowPostFx, "category").rowTexts).labels;
+    const plan = composePlan(
+      { kind: "post", title: "Hello", text: "line one\nline two", category: "1" },
+      labels,
+    );
+    expect(plan.title).toBe("[問題] Hello");
+    expect(walk(composeFlowPostFx, "category", plan)).toEqual({ done: true });
+  });
+
+  test("reply to the board: explicit answers, no PTT quote, an empty editor", () => {
+    const plan = composePlan({
+      kind: "reply",
+      title: "Re: [問題] 第一篇測試文章",
+      text: "answer",
+      destination: "board",
+    });
+    expect(walk(composeFlowReplyFx, "destination", plan)).toEqual({ done: true });
+  });
+
+  test("the editor holding PTT's quote is not typed into", () => {
+    const { rowTexts } = screenAt(composeReplyFx, "editor");
+    const plan = composePlan({ kind: "reply", title: "x", text: "answer" });
+    const answer = nextComposeKeys(plan, classifyComposeScreen(rowTexts), initialProgress(), rowTexts);
+    expect(answer.fail.reason).toBe("editorNotReady");
+  });
+
+  test("a title PTT does not take as typed fails instead of looping", () => {
+    const { rowTexts } = screenAt(composeFlowPostFx, "title-typed");
+    const plan = composePlan({ kind: "post", title: "Other", text: "x" });
+    const answer = nextComposeKeys(plan, classifyComposeScreen(rowTexts), {
+      ...initialProgress(),
+      titleTyped: true,
+    });
+    expect(answer.fail.reason).toBe("titleRefused");
+  });
+
+  test("a moderator-only category fails with PTT's screen", () => {
+    const { rowTexts } = screenAt(composePostReservedFx, "reserved");
+    const plan = composePlan({ kind: "post", title: "x", text: "x", category: "8" }, ["a"]);
+    expect(nextComposeKeys(plan, classifyComposeScreen(rowTexts)).fail).toMatchObject({
+      reason: "reservedCategory",
+      source: "ptt",
+    });
+  });
+
+  test("abortKeys leave a post before the editor and a reply at its destination", () => {
+    const abortAt = (fx, name) => abortKeys(classifyComposeScreen(screenAt(fx, name).rowTexts));
+    const next = (fx, name) => fx.frames[frameIndex(fx, name) + 1].keys;
+    for (const name of ["category", "title", "destination"])
+      expect([name, abortAt(composeFlowAbortFx, name)]).toEqual([name, next(composeFlowAbortFx, name)]);
+    expect(abortAt(composeFlowAbortFx, "post-left")).toBe(null);
+    expect(abortAt(composeFlowAbortFx, "reply-left")).toBe(null);
+  });
+
+  test("abortKeys leave the editor: ^Q, confirm, pause", () => {
+    const abortAt = (name) =>
+      abortKeys(classifyComposeScreen(screenAt(composeReplyAbortFx, name).rowTexts));
+    expect(abortAt("editor-again")).toBe("\x11");
+    expect(abortAt("abort-confirm")).toBe("y");
+    expect(abortAt("aborted")).toBe(" ");
+    expect(abortAt("list-after")).toBe(null);
   });
 });
