@@ -8,23 +8,29 @@ import { loadBig5Tables } from "./helpers/load_big5_tables";
 import { screenAt } from "./helpers/src_screens";
 import { ComposeSession, COMPOSE_FAIL } from "../../src/js/compose_session";
 import { classifyComposeScreen } from "../../src/js/compose_screen";
+import { classifyListScreen } from "../../src/js/list_session";
 import postFx from "./fixtures/ptt_src_screens/compose_flow_post.json";
 import replyFx from "./fixtures/ptt_src_screens/compose_flow_reply.json";
 import abortFx from "./fixtures/ptt_src_screens/compose_flow_abort.json";
 import reservedFx from "./fixtures/ptt_src_screens/compose_post_reserved.json";
+import replyCancelFx from "./fixtures/ptt_src_screens/compose_flow_reply_cancel.json";
 
 beforeAll(() => loadBig5Tables());
 
 // PTT replaying a scene from the frame named `from`.
 function replay(fx, from) {
   let at = fx.frames.findIndex((f) => f.name === from);
-  let rows = screenAt(fx, at).rowTexts;
+  let shown = screenAt(fx, at);
   const sent = [];
   let pending = null;
+  const facts = () => ({ ...shown.facts, kind: classifyListScreen(shown.facts).kind });
   const buf = {
     rows: fx.rows,
     cols: fx.cols,
-    getRowText: (i) => rows[i] || "",
+    getRowText: (i) => shown.rowTexts[i] || "",
+    get pageState() {
+      return facts().kind === "article" ? 3 : 2;
+    },
   };
   const queue = {
     enqueue(cmd) {
@@ -36,8 +42,8 @@ function replay(fx, from) {
         return;
       }
       at += 1;
-      rows = screenAt(fx, at).rowTexts;
-      const result = cmd.expect(null, { rowTexts: rows });
+      shown = screenAt(fx, at);
+      const result = cmd.expect(null, facts());
       if (result) cmd.onDone(result);
       else cmd.onFail("timeout");
     },
@@ -83,7 +89,7 @@ test("a reply from the article goes to the board", () => {
 test("the probe reads the board's categories and leaves PTT's flow", () => {
   const ptt = replay(abortFx, "list");
   const onAnswer = vi.fn();
-  sessionOn(ptt).probe(onAnswer);
+  sessionOn(ptt).probe("post", onAnswer);
   expect(ptt.sent).toEqual(["\x10", "\x03", "\x03"]);
   expect(onAnswer).toHaveBeenCalledWith({
     blocked: false,
@@ -130,5 +136,39 @@ test("a second start while one runs is refused", () => {
   const session = sessionOn(ptt);
   session.start({ kind: "post", title: "x", text: "x" }, {}, () => {});
   expect(session.start({ kind: "post", title: "y", text: "y" }, {}, () => {})).toBe(false);
-  expect(session.probe(() => {})).toBe(false);
+  expect(session.probe("post", () => {})).toBe(false);
+});
+
+test("the reply probe reads the destinations and opens the article again", () => {
+  const ptt = replay(abortFx, "article");
+  const onAnswer = vi.fn();
+  const session = sessionOn(ptt);
+  session.probe("reply", onAnswer);
+  expect(ptt.sent).toEqual(["y", "q\r", "\r"]);
+  expect(onAnswer).toHaveBeenCalledWith({ blocked: false, mail: true });
+  expect(ptt.frame()).toBe("reopened");
+  expect(session.active).toBe(false);
+});
+
+test("a reply cancelled in the editor leaves PTT's flow and opens the article again", () => {
+  const ptt = replay(replyCancelFx, "article");
+  const onResult = vi.fn();
+  const session = sessionOn(ptt);
+  session.start(
+    { kind: "reply", title: "Re: [問題] 第一篇測試文章", text: "answer", destination: "board" },
+    {},
+    onResult,
+  );
+  // The text is in; the save (^X) has no answer yet.
+  expect(ptt.sent.slice(-2)).toEqual(["answer", "\x18"]);
+  session.cancel();
+  expect(ptt.sent.slice(-4)).toEqual(["\x11", "y", " ", "\r"]);
+  expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ kind: "cancel" }));
+  expect(ptt.frame()).toBe("reopened");
+});
+
+test("a reply is only started in an article", () => {
+  const ptt = replay(abortFx, "list");
+  expect(sessionOn(ptt).probe("reply", () => {})).toBe(false);
+  expect(ptt.sent).toEqual([]);
 });

@@ -347,6 +347,29 @@ export const SCENES = [
       { keys: '\r', name: 'article' },
       { keys: 'y', name: 'destination' },
       { keys: 'q\r', name: 'reply-left' },
+      { keys: '\r', name: 'reopened' },
+    ],
+  },
+  {
+    // #208: a reply cancelled in the editor, as compose_session leaves it:
+    // ^Q, confirm, the pause, then the article opened again from the list.
+    file: 'compose_flow_reply_cancel',
+    entry: 'read:Test',
+    rows: 24,
+    steps: [
+      { name: 'list' },
+      { keys: '1' },
+      { keys: '\r' },
+      { keys: '\r', name: 'article' },
+      { keys: 'y', name: 'destination' },
+      { keys: 'f\r', name: 'keep-title' },
+      { keys: 'y\r', name: 'quote' },
+      { keys: 'n\r', name: 'editor' },
+      { keys: 'answer', name: 'editor-typed' },
+      { keys: '\x11', name: 'abort-confirm' },
+      { keys: 'y', name: 'aborted' },
+      { keys: ' ', name: 'list-after' },
+      { keys: '\r', name: 'reopened' },
     ],
   },
 ];
