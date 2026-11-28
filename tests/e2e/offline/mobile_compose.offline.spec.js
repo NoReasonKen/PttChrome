@@ -29,6 +29,9 @@ const postFx = scene('compose_flow_post');
 // The probe's way back: q at the reply destination then Enter to the article;
 // Ctrl-C at the category and at the empty title for a post.
 const abortFx = scene('compose_flow_abort');
+// The quote PTT's own editor makes (stage 2, right after the probe): the reply
+// again with y⏎ at the quote question, read, then left without saving.
+const quoteFx = scene('compose_quote_reply');
 
 // A frame by its name, or by its index for the scene's unnamed frames.
 const frameIndex = (fx, name) => {
@@ -159,6 +162,14 @@ async function openArticle(page) {
 // The probe of a reply as PTT answers it: the destinations, q back to the
 // list, Enter to the article again.
 const replyProbe = () => stepsOf(abortFx, 'article', 'reopened');
+// The Y quote fetched from PTT's editor once the writing page is open.
+const replyQuote = () => stepsOf(quoteFx, 'article', 'reopened');
+
+// Send opens the options step; its confirm hands the text to the session.
+const sendThroughStep = async (page) => {
+  await page.getByRole('button', { name: await label(page, 'composePage_send') }).tap();
+  await page.getByRole('button', { name: await label(page, 'composePage_sendConfirm') }).tap();
+};
 
 const page$ = {
   text: (page) => page.locator('textarea[name="composeText"]'),
@@ -170,25 +181,30 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     await boot(page);
     await openArticle(page);
     const probe = replyProbe();
+    const quote = replyQuote();
     const send = stepsOf(replyFx, 'article', 'list-after');
-    await arm(page, probe);
+    await arm(page, [...probe, ...quote]);
 
     await byKey(page, '__reply').tap();
-    // The writing page opens once PTT has answered and is back on the article.
+    // The writing page opens once PTT has answered and is back on the article;
+    // the page then fetches PTT's own quote from its editor.
+    const quoteYes = page.getByRole('button', { name: await label(page, 'composePage_quote'), exact: true });
+    await expect(quoteYes).toBeVisible();
     await allAnswered(page);
-    const quoteNone = page.getByRole('button', { name: await label(page, 'composePage_quoteNone') });
-    await expect(quoteNone).toBeVisible();
-    expect((await fake(page)).matched).toEqual(keysOf(probe));
-    await quoteNone.tap();
+    expect((await fake(page)).matched).toEqual([...keysOf(probe), ...keysOf(quote)]);
+    await quoteYes.tap();
+    // PTT's quote, as its editor showed it: the attribution and ": " lines.
+    await expect(page$.text(page)).toHaveValue(/之銘言/);
+    await expect(page$.text(page)).toHaveValue(/^: /m);
     await expect(page$.title(page)).toHaveValue('Re: [問題] 第一篇測試文章');
     await page$.text(page).fill('answer');
 
     await arm(page, send);
-    await page.getByRole('button', { name: await label(page, 'composePage_send') }).tap();
+    await sendThroughStep(page);
     await allAnswered(page);
     // Board (f), keep PTT's title (y), PTT's own quote no (n), the text, save,
     // the result's key: the keys the upstream scene was made with.
-    expect((await fake(page)).matched).toEqual([...keysOf(probe), ...keysOf(send)]);
+    expect((await fake(page)).matched).toEqual([...keysOf(probe), ...keysOf(quote), ...keysOf(send)]);
     expect(keysOf(send)).toEqual(['y', 'f\r', 'y\r', 'n\r', 'answer', '\x18', 's\r', ' ']);
     await expect(page.locator('.ListHint')).toContainText(await label(page, 'composePage_doneReply'));
     // PTT returns to the article list, which list easy reading presents.
@@ -215,13 +231,14 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     expect(await guardHits(page)).toBe(0);
     await page$.title(page).fill('Hello');
     await text.fill('line one\nline two');
-    await page.getByRole('button', { name: await label(page, 'composePage_more') }).tap();
+    // The category is chosen in the send step, which opens as a bottom sheet.
+    await page.getByRole('button', { name: await label(page, 'composePage_send') }).tap();
     await page.getByRole('combobox', { name: await label(page, 'composePage_category') }).tap();
     await page.getByRole('option', { name: '1. 問題' }).tap();
     await expect(page.getByTestId('composeCategoryPrefix')).toHaveText('[問題]');
 
     await arm(page, send);
-    await page.getByRole('button', { name: await label(page, 'composePage_send') }).tap();
+    await page.getByRole('button', { name: await label(page, 'composePage_sendConfirm') }).tap();
     await allAnswered(page);
     expect(await guardHits(page)).toBe(0);
     const matched = (await fake(page)).matched.slice(probe.length);
@@ -252,7 +269,7 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     expect(await guardHits(page)).toBe(0);
   });
 
-  test('while the soft keyboard is up and the text has focus, the title and more fold away and the page shrinks by the inset', async ({ page }) => {
+  test('while the soft keyboard is up and the text has focus, the title folds away and the page shrinks by the inset', async ({ page }) => {
     await boot(page);
     await installPtt(page, screenOf(postFx, 'list'));
     await listActive(page);
@@ -266,8 +283,8 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     await expect(title).toBeVisible();
     const fullHeight = (await dialog.boundingBox()).height;
 
-    // The page opens with the text focused: move the focus to the title first.
-    await title.tap();
+    // An empty post opens on the title; nothing folds while the title has the focus.
+    await expect(title).toBeFocused();
     await expect(text).not.toBeFocused();
     // The keyboard is simulated by the variable the app's viewport tracking sets.
     await page.evaluate(() => document.documentElement.style.setProperty('--vv-kb-inset', '200px'));
@@ -291,11 +308,42 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     expect(await guardHits(page)).toBe(0);
   });
 
+  test('a post opens with the title focused; the colour helper docks above the keyboard and inserts at the caret without taking the focus', async ({ page }) => {
+    await boot(page);
+    await installPtt(page, screenOf(postFx, 'list'));
+    await listActive(page);
+    await arm(page, stepsOf(abortFx, 'list', 'post-left'));
+    await byKey(page, '__post').tap();
+    await allAnswered(page);
+    const text = page$.text(page);
+    await expect(page$.title(page)).toBeFocused();
+
+    await text.fill('ab');
+    await text.tap();
+    await page.evaluate(() => document.documentElement.style.setProperty('--vv-kb-inset', '200px'));
+    await expect(text).toBeFocused();
+    await page.getByRole('button', { name: await label(page, 'composePage_colorsOnly') }).tap();
+    const helper = page.getByTestId('composeColorHelper');
+    await expect(helper).toBeVisible();
+    // The panel is inside the page, which ends at the keyboard.
+    const box = await helper.boundingBox();
+    const dialog = await page.locator('[role="dialog"]').boundingBox();
+    expect(box.y + box.height).toBeLessThanOrEqual(dialog.y + dialog.height + 1);
+    // The press must not move the focus: the text keeps the caret and the keyboard.
+    await helper.getByRole('button', { name: (await label(page, 'composePage_helperSwatch')).replace('#n#', '1'), exact: true }).tap();
+    await expect(text).toBeFocused();
+    await expect(text).toHaveValue('ab\u241b[0;31m');
+    await helper.getByRole('button', { name: await label(page, 'composePage_helperClose') }).tap();
+    await expect(helper).toBeHidden();
+    expect(await guardHits(page)).toBe(0);
+  });
+
   test('y in the article opens the writing page; cancelling it keeps the article and sends nothing more', async ({ page }) => {
     await boot(page);
     await openArticle(page);
     const probe = replyProbe();
-    await arm(page, probe);
+    const quote = replyQuote();
+    await arm(page, [...probe, ...quote]);
 
     await ptt.sendKey(page, 'y');
     await allAnswered(page);
@@ -312,7 +360,7 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     await quiet(page);
     await articleShown(page);
     const after = await fake(page);
-    expect(after.matched).toEqual(keysOf(probe));
+    expect(after.matched).toEqual([...keysOf(probe), ...keysOf(quote)]);
     expect(after.other).toEqual(before.other);
     expect(await page.evaluate(() => window.__app.modalShown)).toBe(false);
     // The text stays as a draft for the next reply to this article.

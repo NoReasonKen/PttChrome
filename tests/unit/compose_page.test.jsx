@@ -19,22 +19,18 @@ beforeAll(() => {
 
 beforeEach(() => localStorage.clear());
 
-const ARTICLE = [
-  " 作者  someone (Some One)                                    看板  Test",
-  " 標題  [測試] Hello World",
-  " 時間  Mon Nov 23 21:00:00 2026",
-  "─".repeat(39),
-  "first line",
-  "--",
-  "※ 發信站: 批踢踢實業坊(ptt.cc)",
-];
+// PTT's own quote as the compose controller fetched it (snapshot().quote).
+const QUOTE = "※ 引述《someone (Some One)》之銘言：\n: first line\n";
+const IDLE = { status: "idle", text: "", message: "" };
+const quoteState = (quote, all = IDLE) => ({ quote, all });
+const READY = quoteState({ status: "ready", text: QUOTE, message: "" });
+const LOADING = quoteState({ status: "loading", text: "", message: "" });
 
 const REPLY = {
   kind: "reply",
   board: "Test",
   aid: "#1AbCdEfG",
   title: "[測試] Hello World",
-  articleRows: ARTICLE,
   mailAllowed: true,
 };
 const POST = { kind: "post", board: "Test", categories: ["問題", "建議", "公告"] };
@@ -42,7 +38,7 @@ const POST = { kind: "post", board: "Test", categories: ["問題", "建議", "�
 const renderPage = (request, props = {}) => {
   const onSend = vi.fn();
   const onCancel = vi.fn();
-  const tree = (show) => (
+  const tree = (show, more) => (
     <MantineProvider>
       <ComposePage
         show={show}
@@ -50,21 +46,34 @@ const renderPage = (request, props = {}) => {
         onSend={onSend}
         onCancel={onCancel}
         {...props}
+        {...more}
       />
     </MantineProvider>
   );
   const utils = render(tree(true));
-  return { ...utils, onSend, onCancel, show: (v) => utils.rerender(tree(v)) };
+  return {
+    ...utils,
+    onSend,
+    onCancel,
+    show: (v) => utils.rerender(tree(v)),
+    // New props on the open page (the controller's next snapshot).
+    props: (more) => utils.rerender(tree(true, more)),
+  };
 };
 
 const field = (name) => document.querySelector(`[name="${name}"]`);
 const type = (name, value) => fireEvent.change(field(name), { target: { value } });
 const sendButton = () => screen.getByRole("button", { name: i18n("composePage_send") });
 const submit = () => fireEvent.submit(field("composeText").closest("form"));
+// Sending opens the options step first; its confirm button hands the page to onSend.
+const confirmSend = async () =>
+  fireEvent.click(await screen.findByRole("button", { name: i18n("composePage_sendConfirm") }));
+const sendStep = () => screen.findByTestId("composeSendStep");
+const sendStepGone = () => waitFor(() => expect(screen.queryByTestId("composeSendStep")).toBe(null));
 
 describe("reply", () => {
-  test("asks for the quote first; quoting puts PTT's quote into the text", () => {
-    const { onSend } = renderPage(REPLY);
+  test("asks for the quote first; quoting puts PTT's quote into the text", async () => {
+    const { onSend } = renderPage(REPLY, { quote: READY });
     expect(screen.getByTestId("composeQuoteAsk")).toBeTruthy();
     expect(field("composeText")).toBe(null);
     fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quote") }));
@@ -74,6 +83,7 @@ describe("reply", () => {
     );
     type("composeText", field("composeText").value + "my answer");
     submit();
+    await confirmSend();
     expect(onSend).toHaveBeenCalledWith({
       kind: "reply",
       draftKey: "reply:test:#1AbCdEfG",
@@ -110,21 +120,99 @@ describe("reply", () => {
     expect(screen.getByTestId("composeQuoteAsk")).toBeTruthy();
   });
 
-  test("mailbox as well, only when PTT offers it", () => {
+  test("mailbox as well, chosen in the send step, only when PTT offers it", async () => {
     const { onSend } = renderPage(REPLY);
     fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quoteNone") }));
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_more") }));
-    fireEvent.click(document.querySelector('input[name="composeDestination"][value="both"]'));
     type("composeText", "x");
     submit();
+    await sendStep();
+    fireEvent.click(document.querySelector('input[name="composeDestination"][value="both"]'));
+    await confirmSend();
     expect(onSend.mock.calls[0][0].destination).toBe("both");
+    expect(readComposeDraft("reply:test:#1AbCdEfG").destination).toBe("both");
   });
 
-  test("without mail permission there is no destination choice", () => {
+  test("the send step preselects the saved destination and signature", async () => {
+    writeComposeDraft({
+      key: "reply:test:#1AbCdEfG",
+      kind: "reply",
+      title: "Re: t",
+      text: "kept",
+      destination: "both",
+      signature: "3",
+    });
+    const { onSend } = renderPage(REPLY);
+    submit();
+    await sendStep();
+    expect(document.querySelector('input[name="composeDestination"][value="both"]').checked).toBe(true);
+    expect(field("composeSignature").value).toBe("3");
+    expect(field("composeCategory")).toBe(null);
+    await confirmSend();
+    expect(onSend.mock.calls[0][0]).toMatchObject({ destination: "both", signature: "3", category: "0" });
+  });
+
+  test("without mail permission there is no destination choice", async () => {
     renderPage({ ...REPLY, mailAllowed: false });
     fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quoteNone") }));
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_more") }));
+    type("composeText", "x");
+    submit();
+    await sendStep();
     expect(document.querySelector('input[name="composeDestination"]')).toBe(null);
+  });
+});
+
+describe("PTT's quote on its way", () => {
+  test("quoting before it arrives says so; it goes in above the text, then Send is on", async () => {
+    const onQuote = vi.fn();
+    const page = renderPage(REPLY, { quote: LOADING, onQuote });
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quote") }));
+    expect(onQuote).toHaveBeenCalledWith("quote");
+    expect(screen.getByTestId("composeQuoteLoading")).toHaveTextContent(i18n("composePage_quoteLoading"));
+    // The reader writes meanwhile; Send waits for the quote.
+    const text = field("composeText");
+    text.focus();
+    type("composeText", "my answer");
+    text.setSelectionRange(3, 3);
+    expect(sendButton()).toBeDisabled();
+    page.props({ quote: READY, onQuote });
+    expect(field("composeText").value).toBe(QUOTE + "my answer");
+    expect(screen.queryByTestId("composeQuoteLoading")).toBe(null);
+    // The caret stays in the reader's own text.
+    expect(field("composeText").selectionStart).toBe(QUOTE.length + 3);
+    expect(sendButton()).toBeEnabled();
+  });
+
+  test("a failed fetch says why, and offers to try again or go without", () => {
+    const onQuote = vi.fn();
+    const failed = quoteState({ status: "failed", text: "", message: "PTT 沒有回應。" });
+    renderPage(REPLY, { quote: failed, onQuote });
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quote") }));
+    const alert = screen.getByTestId("composeQuoteFailed");
+    expect(alert).toHaveTextContent(i18n("composePage_quoteFailed"));
+    expect(alert).toHaveTextContent("PTT 沒有回應。");
+    onQuote.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quoteRetry") }));
+    expect(onQuote).toHaveBeenCalledWith("quote");
+    type("composeText", "my answer");
+    expect(sendButton()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quoteNone") }));
+    expect(screen.queryByTestId("composeQuoteFailed")).toBe(null);
+    expect(field("composeText").value).toBe("my answer");
+    expect(sendButton()).toBeEnabled();
+  });
+
+  test("the insert buttons use PTT's quote, All fetched on request", () => {
+    const onQuote = vi.fn();
+    const page = renderPage(REPLY, { quote: READY, onQuote });
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quoteNone") }));
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_insertQuote") }));
+    expect(field("composeText").value).toBe(QUOTE);
+    expect(onQuote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_insertQuoteAll") }));
+    expect(onQuote).toHaveBeenCalledWith("all");
+    expect(screen.getByTestId("composeQuoteLoading")).toBeTruthy();
+    page.props({ quote: quoteState(READY.quote, { status: "ready", text: "all\n", message: "" }), onQuote });
+    expect(field("composeText").value).toBe(QUOTE + "all\n");
   });
 });
 
@@ -149,11 +237,12 @@ describe("post", () => {
     expect(sendButton()).not.toBeDisabled();
   });
 
-  test("colour marks are sent as ESC", () => {
+  test("colour marks are sent as ESC", async () => {
     const { onSend } = renderPage(POST);
     type("composeTitle", "Hello");
     type("composeText", "␛[1;31m紅␛[m");
     submit();
+    await confirmSend();
     expect(onSend.mock.calls[0][0].text).toBe("\x1b[1;31m紅\x1b[m");
   });
 
@@ -171,12 +260,74 @@ describe("post", () => {
     expect(sendButton()).toBeDisabled();
   });
 
-  test("Ctrl+Enter sends", () => {
+  test("Ctrl+Enter opens the send step; its confirm sends", async () => {
     const { onSend } = renderPage(POST);
     type("composeTitle", "Hello");
     type("composeText", "body");
     fireEvent.keyDown(field("composeText"), { key: "Enter", ctrlKey: true });
+    await sendStep();
+    expect(onSend).not.toHaveBeenCalled();
+    await confirmSend();
     expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  test("the send step holds category and signature; they are sent and saved", async () => {
+    writeComposeDraft({
+      key: "post:test",
+      kind: "post",
+      title: "Hello",
+      text: "body",
+      category: "2",
+      signature: "x",
+    });
+    const { onSend } = renderPage(POST);
+    expect(screen.queryByText("更多選項")).toBe(null);
+    expect(field("composeCategory")).toBe(null);
+    submit();
+    await sendStep();
+    expect(field("composeCategory").value).toBe("2");
+    expect(field("composeSignature").value).toBe("x");
+    expect(document.querySelector('input[name="composeDestination"]')).toBe(null);
+    await confirmSend();
+    expect(onSend).toHaveBeenCalledWith({
+      kind: "post",
+      draftKey: "post:test",
+      title: "Hello",
+      text: "body",
+      category: "2",
+      destination: "board",
+      signature: "x",
+    });
+  });
+
+  test("return to editing closes the step and sends nothing", async () => {
+    const { onSend } = renderPage(POST);
+    type("composeTitle", "Hello");
+    type("composeText", "body");
+    submit();
+    await sendStep();
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_backToEdit") }));
+    await sendStepGone();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field("composeText").value).toBe("body");
+  });
+
+  test("a failed check never opens the step", async () => {
+    renderPage(POST);
+    type("composeText", "body");
+    submit();
+    fireEvent.keyDown(field("composeText"), { key: "Enter", ctrlKey: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("composeSendStep")).toBe(null);
+  });
+
+  test("an empty post opens on the title; a restored title opens on the text", async () => {
+    const first = renderPage(POST);
+    await waitFor(() => expect(document.activeElement).toBe(field("composeTitle")));
+    first.unmount();
+    writeComposeDraft({ key: "post:test", kind: "post", title: "Hello", text: "body" });
+    renderPage(POST);
+    await waitFor(() => expect(document.activeElement).toBe(field("composeText")));
   });
 });
 
@@ -270,5 +421,60 @@ describe("mobile keyboard", () => {
     fireEvent.focus(field("composeText"));
     await new Promise((r) => setTimeout(r, 20));
     expect(field("composeTitle").closest('[style*="display: none"]')).toBe(null);
+  });
+});
+
+// real-input: tests/e2e/offline/mobile_compose.offline.spec.js
+describe("colour helper", () => {
+  const open = (props) => {
+    const utils = renderPage(POST, props);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: i18n(props && props.mobile ? "composePage_colorsOnly" : "composePage_colors"),
+      }),
+    );
+    return utils;
+  };
+  const swatch = (n) => screen.getByRole("button", { name: i18n("composePage_helperSwatch").replace("#n#", n) });
+
+  test("on the phone a docked panel inserts the codes and the text keeps the focus", async () => {
+    open({ mobile: true });
+    expect(screen.getByTestId("composeColorHelper")).toBeTruthy();
+    const text = field("composeText");
+    type("composeText", "ab");
+    text.focus();
+    text.setSelectionRange(1, 1);
+    // A press on the panel must not take the focus from the text.
+    expect(fireEvent.mouseDown(swatch(1))).toBe(false);
+    expect(fireEvent.pointerDown(swatch(1))).toBe(false);
+    fireEvent.click(swatch(1));
+    expect(text.value).toBe("a␛[0;31mb");
+    expect(document.activeElement).toBe(text);
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_helperBold") }));
+    fireEvent.click(swatch(2));
+    expect(text.value).toContain("␛[1;32m");
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_helperBold") }));
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_helperBlink") }));
+    fireEvent.click(swatch(3));
+    expect(text.value).toContain("␛[0;5;33m");
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_helperBg") }));
+    expect(swatch(9)).toBeDisabled();
+    fireEvent.click(swatch(4));
+    expect(text.value).toContain("␛[44m");
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_helperReset") }));
+    expect(text.value).toContain("␛[m");
+    expect(document.activeElement).toBe(text);
+  });
+
+  test("the close button hides the panel", () => {
+    open({ mobile: true });
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_helperClose") }));
+    expect(screen.queryByTestId("composeColorHelper")).toBe(null);
+  });
+
+  test("desktop keeps the floating input helper", async () => {
+    open();
+    expect((await screen.findAllByText(i18n("colorTitle"))).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("composeColorHelper")).toBe(null);
   });
 });

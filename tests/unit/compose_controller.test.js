@@ -11,6 +11,7 @@ import {
 import { HINT_ERROR } from "../../src/js/status_hint";
 import { COMPOSE_FAIL } from "../../src/js/compose_session";
 import { FLOW_FAIL } from "../../src/js/compose_flow";
+import { QUOTE_FAIL } from "../../src/js/compose_quote";
 import { setupI18n, i18n } from "../../src/js/i18n";
 import { zh_TW as zh } from "../../src/js/zh_TW_messages";
 import { en_US as en } from "../../src/js/en_US_messages";
@@ -38,6 +39,7 @@ function fakeSession() {
     },
     probe: vi.fn((kind, onAnswer) => s._begin("probe", onAnswer)),
     start: vi.fn((payload, request, onResult) => s._begin("sending", onResult)),
+    fetchQuote: vi.fn((mode, onResult) => s._begin("quote", onResult)),
     cancel: vi.fn(),
     _begin(phase, report) {
       if (s.active) return false;
@@ -114,14 +116,18 @@ const REPLY_PAYLOAD = {
   signature: "default",
 };
 
+const QUOTE = "※ 引述《someone (Some One)》之銘言：\n: first line\n";
+
+// The writing page open. A new reply's page starts with PTT's quote on its
+// way (fetchQuote): quote 'fetching' leaves that fetch running, otherwise it
+// is answered with QUOTE.
 function writing(opts) {
   const t = setup(opts);
-  t.ctrl.open(opts && opts.on === "list" ? "post" : "reply");
-  t.session.answer(
-    opts && opts.on === "list"
-      ? { blocked: false, categories: ["問題", "建議"] }
-      : { blocked: false, mail: true },
-  );
+  const post = opts && opts.on === "list";
+  t.ctrl.open(post ? "post" : "reply");
+  t.session.answer(post ? { blocked: false, categories: ["問題", "建議"] } : { blocked: false, mail: true });
+  if (!post && !(opts && opts.quote === "fetching"))
+    t.session.answer({ kind: "done", mode: "quote", text: QUOTE });
   return t;
 }
 
@@ -141,8 +147,6 @@ describe("openCompose", () => {
       board: "Test",
       aid: "1AbCdEfG",
       title: "[問題] Hello",
-      author: "someone",
-      articleRows: ARTICLE,
       categories: [],
       mailAllowed: true,
       largeBoard: false,
@@ -428,6 +432,115 @@ describe("the writing page", () => {
   });
 });
 
+describe("PTT's quote (stage 2)", () => {
+  test("a new reply's page opens with PTT's Y quote on its way, then has it", () => {
+    const { ctrl, session } = writing({ quote: "fetching" });
+    expect(session.fetchQuote).toHaveBeenCalledWith("quote", expect.any(Function));
+    expect(ctrl.snapshot()).toMatchObject({
+      mode: "writing",
+      quote: { quote: { status: "loading" }, all: { status: "idle" } },
+    });
+    // The fetch runs under the page: its progress is not the overlay's.
+    session.progress({ phase: "quote", screen: "editor" });
+    expect(ctrl.snapshot().progress).toBeNull();
+    session.answer({ kind: "done", mode: "quote", text: QUOTE });
+    expect(ctrl.snapshot().quote.quote).toEqual({ status: "ready", text: QUOTE, message: "" });
+    expect(ctrl.mode).toBe("writing");
+  });
+
+  test("a reply with a draft fetches nothing as it opens", () => {
+    const t = setup();
+    writeComposeDraft({ key: REPLY_PAYLOAD.draftKey, kind: "reply", text: "kept" });
+    t.ctrl.open("reply");
+    t.session.answer({ blocked: false, mail: true });
+    expect(t.session.fetchQuote).not.toHaveBeenCalled();
+    expect(t.ctrl.snapshot().quote.quote.status).toBe("idle");
+  });
+
+  test("a post fetches no quote", () => {
+    const { session } = writing({ on: "list" });
+    expect(session.fetchQuote).not.toHaveBeenCalled();
+  });
+
+  test("All is fetched on request, after the fetch on the wire", () => {
+    const { ctrl, session } = writing({ quote: "fetching" });
+    ctrl.fetchQuote("all");
+    expect(ctrl.snapshot().quote.all.status).toBe("loading");
+    expect(session.fetchQuote).toHaveBeenCalledTimes(1);
+    session.answer({ kind: "done", mode: "quote", text: QUOTE });
+    expect(session.fetchQuote).toHaveBeenLastCalledWith("all", expect.any(Function));
+    session.answer({ kind: "done", mode: "all", text: "all of it\n" });
+    expect(ctrl.snapshot().quote.all).toMatchObject({ status: "ready", text: "all of it\n" });
+    // A mode fetched once is not fetched again.
+    ctrl.fetchQuote("all");
+    expect(session.fetchQuote).toHaveBeenCalledTimes(2);
+  });
+
+  test("a failed fetch says why and is fetched again on request", () => {
+    const { ctrl, session } = writing({ quote: "fetching" });
+    session.answer({ kind: "fail", source: "client", reason: QUOTE_FAIL.unreadable, message: "" });
+    expect(ctrl.snapshot().quote.quote).toEqual({
+      status: "failed",
+      text: "",
+      message: i18n("composePage_reason_quoteUnreadable"),
+    });
+    ctrl.fetchQuote("quote");
+    expect(session.fetchQuote).toHaveBeenCalledTimes(2);
+    expect(ctrl.snapshot().quote.quote.status).toBe("loading");
+  });
+
+  test("a fetch the wire is too busy for fails at once with the hint", () => {
+    const { ctrl, session, core } = writing();
+    core.articleHold = { held: true };
+    ctrl.fetchQuote("all");
+    expect(session.fetchQuote).toHaveBeenCalledTimes(1);
+    expect(ctrl.snapshot().quote.all).toMatchObject({ status: "failed", message: i18n("articleHold_keys") });
+  });
+
+  test("cancelling the page during a fetch leaves PTT's editor first, then closes", () => {
+    const { ctrl, session, core } = writing({ quote: "fetching" });
+    ctrl.cancelPage();
+    expect(session.cancel).toHaveBeenCalled();
+    expect(ctrl.snapshot()).toMatchObject({ mode: "leaving", progress: { phase: "leaving" }, canCancel: false });
+    expect(lastModal(core)).toEqual(["compose", true]);
+    session.answer({ kind: "cancel", source: "client", reason: COMPOSE_FAIL.cancelled, message: "" });
+    expect(ctrl.mode).toBe("idle");
+    expect(lastModal(core)).toEqual(["compose", false]);
+  });
+
+  test("a send during a fetch stops the fetch, then sends", () => {
+    const { ctrl, session } = writing({ quote: "fetching" });
+    expect(ctrl.send(REPLY_PAYLOAD)).toBe(true);
+    expect(session.cancel).toHaveBeenCalled();
+    expect(session.start).not.toHaveBeenCalled();
+    expect(ctrl.snapshot()).toMatchObject({ mode: "sending", progress: { phase: "sending" } });
+    session.answer({ kind: "cancel", source: "client", reason: COMPOSE_FAIL.cancelled, message: "" });
+    expect(session.start).toHaveBeenCalledWith(REPLY_PAYLOAD, ctrl.snapshot().request, expect.any(Function));
+    expect(ctrl.snapshot().quote.quote.status).toBe("idle");
+    session.answer({ kind: "done" });
+    expect(ctrl.mode).toBe("idle");
+  });
+
+  test("a send waiting for the fetch can be stopped: back to the page, nothing sent", () => {
+    const { ctrl, session } = writing({ quote: "fetching" });
+    ctrl.send(REPLY_PAYLOAD);
+    ctrl.cancelRun();
+    expect(ctrl.mode).toBe("writing");
+    session.answer({ kind: "cancel", source: "client", reason: COMPOSE_FAIL.cancelled, message: "" });
+    expect(session.start).not.toHaveBeenCalled();
+    expect(ctrl.mode).toBe("writing");
+  });
+
+  test("a disconnect during a fetch keeps the text in its draft and tells the reader", () => {
+    const { ctrl } = writing({ quote: "fetching" });
+    ctrl.reset();
+    expect(ctrl.snapshot()).toMatchObject({
+      mode: "notice",
+      notice: { message: i18n("composePage_reason_disconnected"), editable: false },
+    });
+  });
+});
+
 describe("disconnect", () => {
   test("a probe goes quietly", () => {
     const { ctrl, core } = setup();
@@ -470,6 +583,7 @@ describe("composeMessage", () => {
     const reasons = [
       ...Object.values(COMPOSE_FAIL),
       ...Object.values(FLOW_FAIL),
+      ...Object.values(QUOTE_FAIL),
       "noReply",
       "closedReply",
       "reservedCategory",

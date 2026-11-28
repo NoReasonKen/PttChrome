@@ -15,7 +15,8 @@ scenes of `docs/ptt-src-screens.md`.
 | --- | --- |
 | `src/js/compose_screen.js` | `classifyComposeScreen(rowTexts)`: pure recognition of every screen of the reply and post flow, matched by row role and text (prompts sit at fixed rows 19-22 or at b_lines-1, not on the last row of a tall terminal) |
 | `src/js/compose_flow.js` | `composePlan`, `nextComposeKeys` (the answer at each screen), `abortKeys` (the way out of each screen), `FLOW_FAIL` |
-| `src/js/compose_text.js` | `toEditorKeys` (local text to the editor's keystrokes, dropped characters, wrapped lines), `buildQuote`, `replyTitle`, colour marks, line limits |
+| `src/js/compose_quote.js` | `QuoteReader` (PTT's quote read from PTT's editor: margins, paging, the `~` end), `quoteKeys`, `editorView` |
+| `src/js/compose_text.js` | `toEditorKeys` (local text to the editor's keystrokes, dropped characters, wrapped lines), `replyTitle`, colour marks, line limits |
 | `src/js/compose_draft.js` | Local drafts (`pttchrome.compose.drafts.v1`) |
 | `src/js/compose_session.js` | `ComposeSession`: `probe` / `start` / `cancel` / `reset` over the shared `CommandQueue`; the reading-record entry and the article hold |
 | `src/js/compose_controller.js` | `ComposeController`: the entrance (`open(kind)`), the modes the React layer shows, the reader's messages (`composeMessage`) |
@@ -50,7 +51,7 @@ caller keeps its native route. With a target, `open` handles two cases itself an
 
 Not an entrance:
 
-- **List `y`** (reply to the article under the cursor) stays refused. The quote is built from the article easy reading holds and
+- **List `y`** (reply to the article under the cursor) stays refused. The probe and the quote fetch start from the article, and
   the article's identity is taken from its header (see below); neither exists on the list.
 - **A mail** (`y` over a mail, the mailbox's `Ctrl-P`): mail replies run PTT's mail flow, which belongs to #196 and #230.
 
@@ -104,13 +105,44 @@ any field during the probe.
 
 ### Writing page
 
-- **Always visible**: send, cancel, title, text. **One tap away** under "More options": the post's category (the board's labels,
-  shown as the title's prefix), the reply destination (board, or board plus the author's mailbox, only when PTT offered it), the
-  signature, the colour and symbol helper (the existing input helper), image upload (the existing feature) and, for a reply,
-  inserting the quote or the whole article.
-- **Quote mode first**: a new reply with the article's rows asks quote, no quote or the whole article before writing starts. The
-  quote is built by `compose_text.buildQuote` from the rows easy reading holds and put into the text, where the reader edits it
-  freely. A restored draft skips the question.
+- **On the page**: send, cancel, title, text and a compact tools row under the text box (small buttons): for a reply, insert the
+  quote or the whole article; the colour helper; image upload (the existing feature). The send options are not on the page.
+- **Send options at send time**: send (or `Ctrl+Enter`) first runs the checks that block sending (empty title or text, too many
+  lines), then opens a confirm step: a bottom sheet on the phone, a modal on desktop. It holds the post's category (the board's
+  labels, none included; the chosen label shows as the title's prefix), the reply destination (board, or board plus the author's
+  mailbox, only when PTT offered it) and the signature, with "Send now" (primary) and "Back to editing". The values stay saved in
+  the draft and are preselected the next time. `onSend`'s payload does not change.
+- **Focus at open**: a post with an empty title opens on the title (the soft keyboard pushes the page, so the title would be out
+  of view otherwise). A reply, or a post whose restored draft has a title, opens on the text.
+- **Colour helper**: desktop opens the existing floating input helper (colours, symbols, emoticons). On the phone a compact panel
+  is docked under the text box, above the keyboard (the page already ends there): text/background toggle, bold, blink, reset,
+  close, and a scrolling row of the 16 swatches. A tap inserts the same code the desktop helper builds
+  (`ContextMenu/colorCommand.js`) at the caret; presses on the panel and the tools keep the focus (pointer and mouse down are
+  default-prevented), so the keyboard stays up. Bold uses the bright half of the palette (the code's `1;`); the background has
+  only the 8 dark colours, so swatches 9-16 are off in that mode. Left out on the phone: the symbol and emoticon tabs, the
+  preview and the combined foreground and background code.
+- **Quote mode first**: a new reply asks quote, no quote or the whole article before writing starts. A restored draft skips the
+  question. The quote is PTT's own, never built locally (see "PTT's quote" below); it goes in at the top of the text, where the
+  reader edits it freely. Until it is here the page shows 「正在跟 PTT 拿引文…」 in its place and Send stays off; the reader may
+  write meanwhile, and the quote goes in above their text without moving their caret. A failed fetch shows the reason with
+  retry and 不引用. The More options buttons insert the fetched quote at the caret.
+
+### PTT's quote (stage 2)
+
+Right after the probe opens the writing page of a new reply, the session runs the reply again in the background
+(`ComposeSession.fetchQuote`): `y`, `f⏎`, `y⏎` (keep PTT's title), `y⏎` (quote) or `a⏎` (all), reads the editor
+(`compose_quote.QuoteReader`), then leaves without saving: `Ctrl-Q`, `y`, space, `⏎` back to the article, with the probe's
+anchor check. The Y quote is fetched at once; All only when the reader asks for it (a second run).
+
+- **Reading**: each row shows 79 columns from `edit_margin`. While a row shows text in its last column, the cursor moves past the
+  edge (`Ctrl-A`, Up/Down, Right) so the editor shows the next margin (72, 144, …); the views are stitched, dropping the `?` and
+  `<` pfterm draws for a wide character cut at an edge. Then `Ctrl-A Ctrl-F` pages until a row that is exactly `~` shows the end.
+  ANSI, phone or raw mode fails with `quoteUnreadable`.
+- **Latency**: 8 round trips for a quote that fits one screen (4 in, 4 out), plus one per further screen (10 for three screens)
+  and one per margin move on long lines.
+- **Cancel and send during a fetch**: cancelling the page leaves PTT first (mode `leaving`); Send waits for the chosen quote, so a
+  send during a fetch of a mode not chosen ends the fetch cleanly before sending. `ComposeSession.reset()` drops the run on a
+  disconnect. The reading record and ArticleHold cover the run as they do the probe.
 - **Title**: a reply starts with `Re: ` and the article's subject (`replyTitle`, as `bbs.c#do_reply_title`).
 - **Colour codes** are kept as the ESC character and shown as a `␛` mark; there is no coloured preview yet.
 - **Checks before sending**: characters PTT cannot draw are listed and left out (`toEditorKeys.dropped`), lines PTT will wrap are
@@ -118,7 +150,7 @@ any field during the probe.
 - **Soft keyboard (phone)**: the keyboard floats over the page, so the page is exactly the visible area, `100dvh` minus
   `--vv-kb-inset`, and never reaches above the screen top. The action bar stays at the top and the text box fills the rest
   (no autosize, it scrolls inside), so the caret line stays visible. While the keyboard is up (`--vv-kb-inset` above 0) and the
-  text has the focus, the title and "More options" fold away; they return when the keyboard goes down or the focus leaves the
+  text has the focus, the title folds away (with the title focused nothing folds); they return when the keyboard goes down or the focus leaves the
   text. `--vv-kb-inset` is written by `App._onVisualViewport` from the visual viewport and the APK's native keyboard height
   for any focused field, not only the terminal keypad's button, and does not change the terminal geometry. Desktop keeps the
   autosized box.
@@ -234,8 +266,8 @@ help menu and article comparison from sending anything.
 
 - **The large-post limit is not known before the editor**: `largeBoard` is always `false`, so every board gets
   `MAX_EDIT_LINE` (2048 lines) even where PTT allows 32000 (the Test board among them).
-- **The quote comes from the rows easy reading holds**: its accumulated page, else the screen. pmore shows a line longer than the
-  screen on several rows, and each row is quoted as its own line.
+- **A quote line whose column (margin + 78) is a space**, on a window where no other line reaches that column, looks ended there
+  and the rest of it is lost; telling the cases apart would take a key per line.
 - **The signature is chosen by number** (0 none, 1-9, random, or PTT's last choice) at send time, and PTT appends it. Inserting
   the signature text into the editor is a later slice: PTT shows signatures only at the save-time prompt.
 - **Left out**: the mailbox-only destination (#196), PTT's raw repost quote mode, templates, block operations and search inside

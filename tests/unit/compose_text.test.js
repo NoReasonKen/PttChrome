@@ -1,15 +1,11 @@
 // @unit-env browser
-// Local text → PTT editor keys, and the quote (src/js/compose_text.js). The
-// quote rules follow upstream pttbbs edit.c#do_quote and #garbage_line; names
-// are invented.
+// Local text → PTT editor keys (src/js/compose_text.js). Names are invented.
+// The quote is PTT's own, read from PTT's editor (compose_quote.test.js).
 
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import {
   toEditorKeys,
   fitsLineLimit,
-  isGarbageLine,
-  splitArticle,
-  buildQuote,
   WRAP_MARGIN,
   replyTitle,
   escToMarks,
@@ -61,93 +57,6 @@ describe("toEditorKeys", () => {
     expect(fitsLineLimit(2048, false)).toBe(true);
     expect(fitsLineLimit(2049, false)).toBe(false);
     expect(fitsLineLimit(2049, true)).toBe(true);
-  });
-});
-
-describe("isGarbageLine (edit.c#garbage_line)", () => {
-  test.each([
-    ["", true],
-    ["   ", true],
-    [": ", true],
-    [": : quote of a quote", true],
-    ["> > quote of a quote", true],
-    [": ※ 引述《someone (Someone)》之銘言：", true],
-    [": ==> someone 提到", true],
-    [": someone (Someone) 提到:", true],
-    [": a quoted line", false],
-    ["※ 引述 in the text itself", false],
-    ["text", false],
-  ])("%j → %s", (line, garbage) => {
-    expect(isGarbageLine(line)).toBe(garbage);
-  });
-});
-
-// Rows as easy reading holds them: pmore's header, its rule, then the file.
-const ARTICLE = [
-  " 作者  someone (Some One)                                    看板  Test",
-  " 標題  [測試] Hello World",
-  " 時間  Mon Nov 23 21:00:00 2026",
-  "─".repeat(39),
-  "first line",
-  "",
-  ": an older quote",
-  ": : older still",
-  "last line   ",
-  "--",
-  "※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 192.0.2.1 (臺灣)",
-  "推 other: nice                                         11/23 21:05",
-];
-
-describe("splitArticle", () => {
-  test("pmore's header and rule", () => {
-    const { header, body } = splitArticle(ARTICLE);
-    expect(header).toEqual({
-      byline: "someone (Some One)",
-      board: "Test",
-      title: "[測試] Hello World",
-      time: "Mon Nov 23 21:00:00 2026",
-    });
-    expect(body[0]).toBe("first line");
-  });
-
-  test("an article without a header is all body", () => {
-    expect(splitArticle(["just text"])).toEqual({ header: null, body: ["just text"] });
-  });
-});
-
-describe("buildQuote", () => {
-  test("quote: the body up to the signature, without quotes of quotes or empty lines", () => {
-    expect(buildQuote(ARTICLE, "quote")).toEqual([
-      "※ 引述《someone (Some One)》之銘言：",
-      ": first line",
-      ": : an older quote",
-      ": last line",
-    ]);
-  });
-
-  test("all: the header as the file stores it, then every row", () => {
-    const q = buildQuote(ARTICLE, "all");
-    expect(q.slice(0, 6)).toEqual([
-      "※ 引述《someone (Some One)》之銘言：",
-      ": 作者: someone (Some One) 看板: Test",
-      ": 標題: [測試] Hello World",
-      ": 時間: Mon Nov 23 21:00:00 2026",
-      ":",
-      ": first line",
-    ]);
-    expect(q[q.length - 1]).toBe(": 推 other: nice                                         11/23 21:05");
-    expect(q).toContain(": --");
-  });
-
-  test("none quotes nothing", () => {
-    expect(buildQuote(ARTICLE, "none")).toEqual([]);
-  });
-
-  test("without a header the author id names the quote", () => {
-    expect(buildQuote(["body"], "quote", "someone")).toEqual([
-      "※ 引述《someone》之銘言：",
-      ": body",
-    ]);
   });
 });
 

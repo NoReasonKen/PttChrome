@@ -71,7 +71,7 @@ import { resolveDismiss, DISMISS_INPUT } from "../../src/js/screen_dismiss";
 import { isGoodbyeConfirm, isAnyKeyPause, logoutEscapeKey } from "../../src/js/logout_session";
 import { parseFunctionKeys } from "../../src/js/footer_keys";
 import { classifyComposeScreen } from "../../src/js/compose_screen";
-import { buildQuote } from "../../src/js/compose_text";
+import { QuoteReader, editorView } from "../../src/js/compose_quote";
 import composePostFx from "./fixtures/ptt_src_screens/compose_post.json";
 import composePostReservedFx from "./fixtures/ptt_src_screens/compose_post_reserved.json";
 import composeReplyFx from "./fixtures/ptt_src_screens/compose_reply.json";
@@ -652,12 +652,11 @@ describe("upstream pttbbs compose screens (bbs.c#do_post_article, #do_reply, edi
     expect(classify(composeReplyFx, "list-after").kind).toBe("other");
   });
 
-  test("the quote built from the article equals the one PTT puts in the editor", () => {
-    const article = screenAt(composeReplyFx, "article").rowTexts;
-    const quote = buildQuote(article.slice(0, -1), "quote");
-    const editor = screenAt(composeReplyFx, "editor").rowTexts.map((t) => t.replace(/\s+$/, ""));
-    expect(quote).toEqual(["※ 引述《alice (alice)》之銘言：", ": body"]);
-    expect(editor.slice(0, quote.length)).toEqual(quote);
+  test("the quote is read from the editor PTT puts it in", () => {
+    const shown = screenAt(composeReplyFx, "editor");
+    const status = classifyComposeScreen(shown.rowTexts);
+    const r = new QuoteReader().next(editorView(shown.buf, status, shown.facts.curY));
+    expect(r).toEqual({ text: "※ 引述《alice (alice)》之銘言：\n: body\n" });
   });
 
   test("reply: new title, quote ratio, abort", () => {

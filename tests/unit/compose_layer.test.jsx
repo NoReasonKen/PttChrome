@@ -86,6 +86,8 @@ test("the page opens after the probe and its send goes to the session", async ()
   fireEvent.change(title, { target: { value: "Hello" } });
   fireEvent.change(text, { target: { value: "body" } });
   fireEvent.click(screen.getByRole("button", { name: i18n("composePage_send") }));
+  // Send opens the options step; its confirm hands the text to the session.
+  fireEvent.click(await screen.findByRole("button", { name: i18n("composePage_sendConfirm") }));
   expect(core.compose.start).toHaveBeenCalledWith(
     expect.objectContaining({ kind: "post", title: "Hello", text: "body", draftKey: "post:test" }),
     expect.objectContaining({ kind: "post", board: "Test" }),

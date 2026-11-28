@@ -19,12 +19,11 @@ import {
   Alert,
   Select,
   SegmentedControl,
-  Collapse,
+  Drawer,
   Box,
 } from "@mantine/core";
 import { i18n } from "../../js/i18n";
 import {
-  buildQuote,
   toEditorKeys,
   fitsLineLimit,
   marksToEsc,
@@ -40,6 +39,8 @@ import {
   clearComposeDraft,
 } from "../../js/compose_draft";
 import { useDialogBack } from "../useDialogBack";
+import MobileColorHelper from "./MobileColorHelper";
+import { useReplyQuote } from "./useReplyQuote";
 
 const InputHelperModal = lazy(() => import("../ContextMenu/InputHelperModal"));
 
@@ -53,8 +54,6 @@ const InputHelperModal = lazy(() => import("../ContextMenu/InputHelperModal"));
 //   board         the board name
 //   aid           the article's AID (reply), for the draft key
 //   title         the article's title (reply)
-//   articleRows   the article as easy reading holds it (reply), for the quote
-//   author        the article's author id (reply), when it has no header
 //   categories    the board's category labels (post), in PTT's order
 //   mailAllowed   the destination prompt offers the author's mailbox (reply)
 //   largeBoard    the board allows long posts (MAX_EDIT_LINE_LARGE)
@@ -119,6 +118,9 @@ function useKeyboardUp(enabled) {
   return up;
 }
 
+// A tap on a tool must not move the focus: the keyboard stays up and the caret stays.
+const keepFocus = (event) => event.preventDefault();
+
 const replaceI18n = (id, replacements) =>
   i18n(id)
     .split(/#(\S+)#/gi)
@@ -161,6 +163,8 @@ export const ComposePage = ({
   imageUpload,
   onCancel,
   onSend,
+  quote,
+  onQuote,
 }) => {
   const req = request || { kind: "post" };
   const reply = req.kind === "reply";
@@ -182,8 +186,12 @@ export const ComposePage = ({
   // already has its text.
   const [askQuote, setAskQuote] = useState(false);
   const [restored, setRestored] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [helperOpen, setHelperOpen] = useState(false);
+  // The send options step (category, destination, signature) opens on send.
+  const [sendOpen, setSendOpen] = useState(false);
+  // A post with no title yet opens on the title: the soft keyboard pushes the
+  // page, so the title would otherwise be out of view.
+  const [focusTitle, setFocusTitle] = useState(req.kind !== "reply");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [textFocused, setTextFocused] = useState(false);
   const textareaRef = useRef(null);
@@ -225,10 +233,9 @@ export const ComposePage = ({
     const draft = readComposeDraft(draftKey);
     setForm(initialForm(req, draft));
     setRestored(!!draft);
-    setAskQuote(
-      !draft && reply && !!(req.articleRows && req.articleRows.length),
-    );
-    setMoreOpen(false);
+    setAskQuote(!draft && reply);
+    setFocusTitle(!reply && !(draft && draft.title && draft.title.trim()));
+    setSendOpen(false);
     setHelperOpen(false);
     setConfirmOpen(false);
     setTextFocused(false);
@@ -260,7 +267,7 @@ export const ComposePage = ({
     formRef.current = fresh;
     setForm(fresh);
     setRestored(false);
-    setAskQuote(reply && !!(req.articleRows && req.articleRows.length));
+    setAskQuote(reply);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey, reply]);
 
@@ -289,24 +296,24 @@ export const ComposePage = ({
     el.setSelectionRange(caret, caret);
   }, [form.text]);
 
-  const quoteText = useCallback(
-    (mode) => {
-      const lines = buildQuote(req.articleRows || [], mode, req.author);
-      return lines.length ? lines.join("\n") + "\n" : "";
-    },
-    [req.articleRows, req.author],
-  );
-
+  // PTT's own quote (quote, onQuote: the compose controller's fetch).
+  const replyQuote = useReplyQuote({
+    show,
+    quote,
+    onQuote,
+    formRef,
+    formText: form.text,
+    update,
+    textareaRef,
+    caretRef,
+    insertAtCursor,
+  });
   const onChooseQuote = useCallback(
     (mode) => {
       setAskQuote(false);
-      const quote = mode === "none" ? "" : escToMarks(quoteText(mode));
-      if (quote) {
-        caretRef.current = quote.length;
-        update({ text: quote + formRef.current.text });
-      }
+      replyQuote.choose(mode);
     },
-    [quoteText, update],
+    [replyQuote.choose],
   );
 
   const uploadEnabled = !!(
@@ -335,9 +342,20 @@ export const ComposePage = ({
   const maxLines = req.largeBoard ? MAX_EDIT_LINE_LARGE : MAX_EDIT_LINE;
   const tooManyLines = !fitsLineLimit(parsed.lines.length, req.largeBoard);
   const canSend =
-    !askQuote && !!form.title.trim() && !!form.text.trim() && !tooManyLines;
+    !askQuote &&
+    !replyQuote.waiting &&
+    !!form.title.trim() &&
+    !!form.text.trim() &&
+    !tooManyLines;
 
+  // Send validates first, then opens the options step; the step's confirm sends.
   const trySend = useCallback(() => {
+    if (!canSend) return;
+    setSendOpen(true);
+  }, [canSend]);
+
+  const doSend = useCallback(() => {
+    setSendOpen(false);
     if (!canSend) return;
     const f = formRef.current;
     onSend({
@@ -350,6 +368,9 @@ export const ComposePage = ({
       signature: f.signature,
     });
   }, [canSend, onSend, req.kind, draftKey, reply]);
+
+  const backToEdit = useCallback(() => setSendOpen(false), []);
+  useDialogBack(pttchrome, show && sendOpen, backToEdit);
 
   const onSubmit = useCallback(
     (event) => {
@@ -394,7 +415,7 @@ export const ComposePage = ({
     </Group>
   );
 
-  const more = (
+  const sendOptions = (
     <Stack gap="xs">
       {!reply && categories.length > 0 && (
         <Select
@@ -437,42 +458,83 @@ export const ComposePage = ({
           label: signatureLabel(value),
         }))}
       />
-      <Group gap="xs">
-        {reply && req.articleRows && req.articleRows.length > 0 && (
-          <>
-            <Button
-              variant="default"
-              size="xs"
-              onClick={() => insertAtCursor(escToMarks(quoteText("quote")))}
-            >
-              {i18n("composePage_insertQuote")}
-            </Button>
-            <Button
-              variant="default"
-              size="xs"
-              onClick={() => insertAtCursor(escToMarks(quoteText("all")))}
-            >
-              {i18n("composePage_insertQuoteAll")}
-            </Button>
-          </>
-        )}
-        <Button variant="default" size="xs" onClick={() => setHelperOpen(true)}>
-          {i18n("composePage_colors")}
-        </Button>
-        {uploadEnabled && (
-          <Button
-            variant="default"
-            size="xs"
-            onClick={() => imageUpload.openFilePicker()}
-          >
-            {i18n("composePage_upload")}
-          </Button>
-        )}
-      </Group>
-      <Text size="xs" c="dimmed">
-        {i18n("composePage_colorNote")}
-      </Text>
     </Stack>
+  );
+
+  const tools = (
+    <Group gap={6} data-testid="composeTools">
+      {reply && (
+        <>
+          <Button
+            onMouseDown={keepFocus}
+            onPointerDown={keepFocus}
+            variant="default"
+            size="compact-sm"
+            onClick={() => replyQuote.insert("quote")}
+          >
+            {i18n("composePage_insertQuote")}
+          </Button>
+          <Button
+            onMouseDown={keepFocus}
+            onPointerDown={keepFocus}
+            variant="default"
+            size="compact-sm"
+            onClick={() => replyQuote.insert("all")}
+          >
+            {i18n("composePage_insertQuoteAll")}
+          </Button>
+        </>
+      )}
+      <Button
+        onMouseDown={keepFocus}
+        onPointerDown={keepFocus}
+        variant="default"
+        size="compact-sm"
+        onClick={() => setHelperOpen((v) => !v)}
+      >
+        {i18n(mobile ? "composePage_colorsOnly" : "composePage_colors")}
+      </Button>
+      {uploadEnabled && (
+        <Button
+          onMouseDown={keepFocus}
+          onPointerDown={keepFocus}
+          variant="default"
+          size="compact-sm"
+          onClick={() => imageUpload.openFilePicker()}
+        >
+          {i18n("composePage_upload")}
+        </Button>
+      )}
+    </Group>
+  );
+
+  const sendBody = (
+    <Stack gap="sm" data-testid="composeSendStep">
+      {sendOptions}
+      <Button data-autofocus onClick={doSend}>
+        {i18n("composePage_sendConfirm")}
+      </Button>
+      <Button variant="default" onClick={backToEdit}>
+        {i18n("composePage_backToEdit")}
+      </Button>
+    </Stack>
+  );
+  // A bottom sheet on the phone (reachable by thumb), a modal on desktop.
+  const sendStepProps = {
+    opened: show && sendOpen,
+    onClose: backToEdit,
+    title: i18n("composePage_sendTitle"),
+    closeOnClickOutside: false,
+    withCloseButton: false,
+  };
+  const sendStep = mobile ? (
+    <Drawer {...sendStepProps} position="bottom" size="auto">
+      {sendBody}
+    </Drawer>
+  ) : (
+    <Modal {...sendStepProps} centered size="sm">
+      {sendBody}
+    </Modal>
   );
 
   const body = askQuote ? (
@@ -494,6 +556,7 @@ export const ComposePage = ({
     <Stack gap="xs" style={mobile ? { flex: 1, minHeight: 0 } : undefined}>
       <Box display={compact ? "none" : undefined}>
         <TextInput
+          data-autofocus={focusTitle || undefined}
           label={i18n("composePage_subject")}
           name="composeTitle"
           value={form.title}
@@ -508,8 +571,9 @@ export const ComposePage = ({
           leftSectionWidth={!reply && form.category !== "0" ? 64 : undefined}
         />
       </Box>
+      {replyQuote.status}
       <Textarea
-        data-autofocus
+        data-autofocus={!focusTitle || undefined}
         ref={textareaRef}
         label={i18n("composePage_text")}
         name="composeText"
@@ -529,8 +593,9 @@ export const ComposePage = ({
                 root: {
                   flex: 1,
                   // Keeps a few lines when the room above the keyboard is small; the
-                  // page body scrolls instead.
-                  minHeight: "6rem",
+                  // page body scrolls instead. The colour helper's two rows take
+                  // some of them.
+                  minHeight: helperOpen ? "3rem" : "6rem",
                   display: "flex",
                   flexDirection: "column",
                 },
@@ -574,17 +639,10 @@ export const ComposePage = ({
           })}
         </Alert>
       )}
-      <Box display={compact ? "none" : undefined}>
-        <Button
-          variant="subtle"
-          size="compact-sm"
-          onClick={() => setMoreOpen((v) => !v)}
-          aria-expanded={moreOpen}
-        >
-          {i18n("composePage_more")}
-        </Button>
-        <Collapse expanded={moreOpen}>{more}</Collapse>
-      </Box>
+      {tools}
+      <Text size="xs" c="dimmed" display={compact ? "none" : undefined}>
+        {i18n("composePage_colorNote")}
+      </Text>
     </Stack>
   );
 
@@ -595,7 +653,7 @@ export const ComposePage = ({
       <Modal
         opened={show}
         onClose={requestCancel}
-        closeOnEscape={!confirmOpen}
+        closeOnEscape={!confirmOpen && !sendOpen}
         fullScreen={mobile}
         size="xl"
         withCloseButton={false}
@@ -649,7 +707,17 @@ export const ComposePage = ({
             {body}
           </Stack>
         </form>
+        {mobile && helperOpen && (
+          <MobileColorHelper
+            onCmdSend={(cmd) =>
+              insertAtCursor(escToMarks(cmd.split("\x15").join("\x1b")))
+            }
+            onReset={() => insertAtCursor(escToMarks("\x1b[m"))}
+            onClose={() => setHelperOpen(false)}
+          />
+        )}
       </Modal>
+      {sendStep}
       <Modal
         opened={show && confirmOpen}
         onClose={continueEditing}
@@ -671,7 +739,7 @@ export const ComposePage = ({
         </Stack>
       </Modal>
       <Suspense fallback={null}>
-        {show && helperOpen && (
+        {show && helperOpen && !mobile && (
           <InputHelperModal
             show={helperOpen}
             initialPos={mobile ? { top: 56, left: 8 } : undefined}

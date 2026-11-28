@@ -14,6 +14,14 @@
 //            stays mounted under it, hidden, its draft saved)
 //   notice   why nothing was sent (PTT's own words, or the client's reason);
 //            after a failed send it offers the page again (the draft is kept)
+//   leaving  the page was cancelled while PTT's quote was being fetched: the
+//            session leaves PTT's editor first (progress overlay)
+//
+// A reply's quote is PTT's own (stage 2): as the page opens on a new reply
+// the session fetches PTT's Y quote in the background (ComposeSession
+// .fetchQuote); PTT's All quote is fetched when the reader asks for it. The
+// page shows each mode's state (snapshot().quote) and inserts the text once
+// it is there.
 //
 // Terminal input belongs to the compose screens while any of them is shown
 // (App.setModalOpen('compose')).
@@ -22,9 +30,10 @@ import { HINT_ERROR } from './status_hint';
 import { serializedOpHint } from './serialized_op_gate';
 import { articlePresented } from './article_hold';
 import { boardNameFromKey, sameBoard } from './screen_titles';
-import { clearComposeDraft } from './compose_draft';
+import { clearComposeDraft, composeDraftKey, readComposeDraft } from './compose_draft';
 import { COMPOSE_FAIL } from './compose_session';
 import { FLOW_FAIL } from './compose_flow';
+import { QUOTE_FAIL } from './compose_quote';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 
 const MODAL_SOURCE = 'compose';
@@ -43,6 +52,7 @@ const KNOWN_REASONS = new Set([
   ...Object.values(COMPOSE_FAIL),
   ...Object.values(FLOW_FAIL),
   ...PTT_REASONS,
+  ...Object.values(QUOTE_FAIL),
   DISCONNECTED
 ]);
 
@@ -53,19 +63,6 @@ export function composeMessage(outcome) {
   if (o.source === 'ptt' && o.message) return String(o.message);
   const key = KNOWN_REASONS.has(o.reason) ? 'composePage_reason_' + o.reason : 'composePage_reason_unknown';
   return i18n(key) || '';
-}
-
-// The article's rows as easy reading holds them, for the quote: its
-// accumulated page, else the screen.
-function articleRows(buf) {
-  const acc = buf.pageLines;
-  const rows = [];
-  if (acc && acc.length) {
-    for (let r = 0; r < acc.length; ++r) rows.push(buf.getRowText(r, 0, buf.cols, acc));
-  } else {
-    for (let r = 0; r < buf.rows - 1; ++r) rows.push(buf.getRowText(r, 0, buf.cols));
-  }
-  return rows;
 }
 
 // A reply's target: an easy-reading article of a board (PTT's READING state),
@@ -87,9 +84,7 @@ export function replyTarget(core) {
     kind: 'reply',
     board,
     aid: post && post.aid && sameBoard(post.board, board) ? post.aid : null,
-    title: view._articleTitle || '',
-    author: view._articleAuthor || null,
-    articleRows: articleRows(core.buf)
+    title: view._articleTitle || ''
   };
 }
 
@@ -130,13 +125,30 @@ function stillThere(core, request) {
   return board.toLowerCase() === String(request.board || '').toLowerCase();
 }
 
-const IDLE = Object.freeze({ mode: 'idle', kind: null, request: null, progress: null, notice: null });
+// The quote modes PTT's quote prompt offers (compose_quote.QUOTE_ANSWERS),
+// each { status: 'idle'|'loading'|'ready'|'failed', text, message }.
+const QUOTE_MODES = ['quote', 'all'];
+const QUOTE_IDLE = Object.freeze({ status: 'idle', text: '', message: '' });
+const NO_QUOTES = Object.freeze({ quote: QUOTE_IDLE, all: QUOTE_IDLE });
+
+const IDLE = Object.freeze({
+  mode: 'idle',
+  kind: null,
+  request: null,
+  progress: null,
+  notice: null,
+  quote: NO_QUOTES
+});
 
 export class ComposeController {
   constructor(core) {
     this.core = core;
     this._state = IDLE;
     this._listeners = new Set();
+    // The quote mode the session is fetching now, and a send waiting for
+    // that fetch to give PTT back.
+    this._quoteRun = null;
+    this._pendingSend = null;
     const session = core && core.compose;
     if (session) session.onChange = (progress) => this._progressed(progress);
   }
@@ -150,11 +162,12 @@ export class ComposeController {
     return this._state.mode !== 'idle';
   }
 
-  // { mode, kind, request, progress, notice, canCancel }
+  // { mode, kind, request, progress, notice, quote, canCancel }
   //   request   the writing page's request (kept while sending and after a
   //             failed send, so the page opens again on its draft)
   //   progress  { phase, screen } while PTT is driven
   //   notice    { title, message, source, editable }
+  //   quote     { quote, all }: PTT's quote for each mode (a reply)
   snapshot() {
     const s = this._state;
     const p = s.progress;
@@ -184,6 +197,8 @@ export class ComposeController {
   // follows at once and sets the next mode.
   _progressed(progress) {
     const mode = this._state.mode;
+    // A quote fetch runs under the page (or under a send waiting for it).
+    if (this._quoteRun) return;
     if (!progress || (mode !== 'probe' && mode !== 'sending')) return;
     this._set({ progress });
   }
@@ -221,7 +236,14 @@ export class ComposeController {
       this._hint(i18n('composePage_noBoardName'), HINT_ERROR);
       return true;
     }
-    this._set({ mode: 'probe', kind, request: null, notice: null, progress: { phase: 'probe', screen: null } });
+    this._set({
+      mode: 'probe',
+      kind,
+      request: null,
+      notice: null,
+      quote: NO_QUOTES,
+      progress: { phase: 'probe', screen: null }
+    });
     let answered = false;
     const started = session.probe(kind, (answer) => {
       answered = true;
@@ -245,7 +267,11 @@ export class ComposeController {
         // Not known before the editor: the smaller limit holds.
         largeBoard: false
       };
-      return this._set({ mode: 'writing', request, progress: null });
+      this._set({ mode: 'writing', request, progress: null, quote: NO_QUOTES });
+      // The page asks a new reply for its quote mode first: PTT's Y quote is
+      // on its way meanwhile. A restored draft has its text already.
+      if (kind === 'reply' && !readComposeDraft(composeDraftKey(request))) this.fetchQuote('quote');
+      return;
     }
     // The reader stopped the probe.
     if (a.kind === 'cancel' || a.reason === COMPOSE_FAIL.cancelled) return this._set(IDLE);
@@ -266,9 +292,76 @@ export class ComposeController {
   // The writing page and the overlays
   // ---------------------------------------------------------------------------
 
-  // The page's cancel (or Back): nothing is sent; the draft stays.
+  // The page's cancel (or Back): nothing is sent; the draft stays. A quote
+  // fetch in PTT's editor is left first.
   cancelPage() {
-    if (this._state.mode === 'writing') this._set(IDLE);
+    if (this._state.mode !== 'writing') return;
+    if (!this._quoteRun) return this._set(IDLE);
+    this._set({ mode: 'leaving', progress: { phase: 'leaving', screen: null } });
+    this.core.compose?.cancel();
+  }
+
+  // PTT's own quote for the reply, mode 'quote' (Y) or 'all': fetched once per
+  // mode while the page is open (a failed one again on request). One fetch at
+  // a time; another mode waits for its turn.
+  fetchQuote(mode) {
+    const s = this._state;
+    if (s.mode !== 'writing' || s.kind !== 'reply' || !QUOTE_MODES.includes(mode)) return;
+    const status = s.quote[mode].status;
+    if (status === 'loading' || status === 'ready') return;
+    this._setQuote(mode, { status: 'loading', text: '', message: '' });
+    this._nextQuote();
+  }
+
+  _setQuote(mode, q) {
+    this._set({ quote: { ...this._state.quote, [mode]: q } });
+  }
+
+  _quoteFailed(mode, message) {
+    this._setQuote(mode, { status: 'failed', text: '', message });
+  }
+
+  _nextQuote() {
+    const s = this._state;
+    const core = this.core;
+    const session = core.compose;
+    if (s.mode !== 'writing' || this._quoteRun || !session || session.busy) return;
+    const mode = QUOTE_MODES.find((m) => s.quote[m].status === 'loading');
+    if (!mode) return;
+    const busy = serializedOpHint(core);
+    if (busy) return this._quoteFailed(mode, busy);
+    // No stillThere here: the fetch right after the probe starts while easy
+    // reading may still mirror the article the probe opened again. The session
+    // starts only on PTT's article, as the probe does.
+    this._quoteRun = mode;
+    let reported = false;
+    const started = session.fetchQuote(mode, (result) => {
+      reported = true;
+      this._quoted(mode, result);
+    });
+    if (!started && !reported) {
+      this._quoteRun = null;
+      this._quoteFailed(mode, i18n('composePage_notReady'));
+    }
+  }
+
+  _quoted(mode, result) {
+    this._quoteRun = null;
+    const r = result || {};
+    const s = this._state;
+    // The page was cancelled meanwhile: PTT is left, nothing else to do.
+    if (s.mode === 'leaving') return this._set(IDLE);
+    if (r.kind === 'done') this._setQuote(mode, { status: 'ready', text: r.text || '', message: '' });
+    // Cancelled for a send: asked again if the reader still wants it.
+    else if (r.kind === 'cancel') this._setQuote(mode, QUOTE_IDLE);
+    else this._quoteFailed(mode, composeMessage(r));
+    const payload = this._pendingSend;
+    if (payload && this._state.mode === 'sending') {
+      this._pendingSend = null;
+      this._sendNow(payload);
+      return;
+    }
+    this._nextQuote();
   }
 
   // The page's send: payload as ComposePage's onSend.
@@ -276,16 +369,31 @@ export class ComposeController {
     const s = this._state;
     if (s.mode !== 'writing' || !payload) return false;
     const core = this.core;
+    // A quote fetch no longer needed (the page waits for a quote it shows):
+    // the send follows once the fetch gave PTT back.
+    if (this._quoteRun) {
+      this._pendingSend = payload;
+      this._set({ mode: 'sending', progress: { phase: 'sending', screen: null } });
+      core.compose.cancel();
+      return true;
+    }
+    return this._sendNow(payload);
+  }
+
+  // Checks, then the session's start. From the page, or from a send that
+  // waited for a quote fetch (mode 'sending' already).
+  _sendNow(payload) {
+    const s = this._state;
+    const core = this.core;
     const session = core.compose;
+    const back = (hint) => {
+      if (this._state.mode === 'sending') this._set({ mode: 'writing', progress: null });
+      this._hint(hint, HINT_ERROR);
+      return false;
+    };
     const busy = serializedOpHint(core);
-    if (busy) {
-      this._hint(busy, HINT_ERROR);
-      return false;
-    }
-    if (!stillThere(core, s.request)) {
-      this._hint(i18n('composePage_notReady'), HINT_ERROR);
-      return false;
-    }
+    if (busy) return back(busy);
+    if (!stillThere(core, s.request)) return back(i18n('composePage_notReady'));
     this._set({ mode: 'sending', progress: { phase: 'sending', screen: null } });
     let reported = false;
     const started = session.start(payload, s.request, (result) => {
@@ -332,6 +440,11 @@ export class ComposeController {
   // flow and reports a cancel).
   cancelRun() {
     if (!this.snapshot().canCancel) return;
+    // A send still waiting for the quote fetch: nothing of it is sent yet.
+    if (this._pendingSend) {
+      this._pendingSend = null;
+      return this._set({ mode: 'writing', progress: null });
+    }
     this.core.compose?.cancel();
   }
 
@@ -348,6 +461,8 @@ export class ComposeController {
   // overlays go; a written text stays in its draft, and the reader is told.
   reset() {
     const s = this._state;
+    this._quoteRun = null;
+    this._pendingSend = null;
     if (s.mode === 'idle') return;
     const written = s.mode === 'writing' || s.mode === 'sending' || (s.notice && s.notice.editable);
     if (!written) return this._set(IDLE);

@@ -26,6 +26,7 @@ const IDLE = {
   request: null,
   progress: null,
   notice: null,
+  quote: null,
   canCancel: false,
 };
 
@@ -49,7 +50,10 @@ const progressText = (snap) => {
 };
 
 const ComposeProgress = ({ pttchrome, snap, onCancel }) => {
-  const opened = snap.mode === "probe" || snap.mode === "sending";
+  // leaving: the page was cancelled during a quote fetch (PTT's editor is
+  // left first).
+  const opened =
+    snap.mode === "probe" || snap.mode === "sending" || snap.mode === "leaving";
   useDialogBack(pttchrome, opened);
   const sending = snap.mode === "sending";
   return (
@@ -146,6 +150,7 @@ export const ComposeLayer = ({ pttchrome, mobile }) => {
   const ctrl = pttchrome ? pttchrome.composeController : null;
   const onCancel = useCallback(() => ctrl && ctrl.cancelPage(), [ctrl]);
   const onSend = useCallback((payload) => ctrl && ctrl.send(payload), [ctrl]);
+  const onQuote = useCallback((mode) => ctrl && ctrl.fetchQuote(mode), [ctrl]);
   const onCancelRun = useCallback(() => ctrl && ctrl.cancelRun(), [ctrl]);
   const onCloseNotice = useCallback(
     (edit) => ctrl && ctrl.closeNotice(edit),
@@ -164,6 +169,8 @@ export const ComposeLayer = ({ pttchrome, mobile }) => {
             imageUpload={pttchrome.imageUpload}
             onCancel={onCancel}
             onSend={onSend}
+            quote={snap.quote}
+            onQuote={onQuote}
           />
         </Suspense>
       )}

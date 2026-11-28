@@ -13,6 +13,7 @@ import {
 import cx from "classnames";
 
 import { i18n } from "../../js/i18n";
+import { sendColorCommand } from "./colorCommand";
 import "./InputHelperModal.css";
 
 // 顏色預覽方塊。核心渲染鏈 2026-08 去 React 化後 <ColorSpan> 不再存在（純 JS 版在
@@ -585,29 +586,6 @@ const EMOTICONS = {
     'o(‧"‧)o',
   ],
 };
-
-function sendColorCommand({ fg, bg, isBlink }, onCmdSend, type) {
-  let lightColor = "0;";
-  if (fg > 7) {
-    fg %= 8;
-    lightColor = "1;";
-  }
-  fg += 30;
-  bg += 40;
-  let blink = "";
-  if (isBlink) {
-    blink = "5;";
-  }
-  let cmd = "\x15[";
-  if (type == "foreground") {
-    cmd += lightColor + blink + fg + "m";
-  } else if (type == "background") {
-    cmd += bg + "m";
-  } else {
-    cmd += lightColor + blink + fg + ";" + bg + "m";
-  }
-  onCmdSend(cmd);
-}
 
 const stopClick = (e) => e.stopPropagation();
 

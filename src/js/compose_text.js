@@ -1,12 +1,11 @@
 // Text for PTT's editor (#208): the reader's local text turned into the keys
-// typed into PTT's editor, and the quote built from the article easy reading
-// already holds. Pure: no DOM, no keys sent; the compose session sends the
-// result and checks the editor's line count against it.
+// typed into PTT's editor. Pure: no DOM, no keys sent; the compose session
+// sends the result and checks the editor's line count against it. The quote
+// is PTT's own, read from PTT's editor (compose_quote.js).
 //
-// Sources: upstream pttbbs edit.c (do_quote, garbage_line,
-// quote_strip_ansi_inline, edit_cmd_esc_char, the WRAPMARGIN wrap in
-// insert_char), include/config.h (WRAPMARGIN, MAX_EDIT_LINE) and
-// include/common.h (STR_POST_MARK). Function names are the anchors.
+// Sources: upstream pttbbs edit.c (edit_cmd_esc_char, the WRAPMARGIN wrap in
+// insert_char) and include/config.h (WRAPMARGIN, MAX_EDIT_LINE). Function
+// names are the anchors.
 
 import { isPttDrawable, charCells } from './string_util';
 
@@ -121,98 +120,3 @@ export function fitsLineLimit(lineCount, large) {
   return lineCount <= (large ? MAX_EDIT_LINE_LARGE : MAX_EDIT_LINE);
 }
 
-// ---------------------------------------------------------------------------
-// Quote
-// ---------------------------------------------------------------------------
-
-// include/common.h STR_POST_MARK, and the header line do_quote writes.
-const POST_MARK = '※ ';
-const QUOTE_PREFIX = ': ';
-const SIGNATURE_SEPARATOR = '--';
-
-// The header as pmore shows it on the article's first rows: label, then value.
-const HEADER_ROW = /^\s*(作者|標題|時間|轉信)[:：]?\s+(.*?)\s*$/;
-// The 作者 row ends with the board: `作者  id (nick)    看板  Board`.
-const AUTHOR_BOARD = /^(.*?)\s+看板[:：]?\s+(\S+)$/;
-// pmore draws a rule in place of the blank line that ends the header.
-const HEADER_RULE = /^\s*─+\s*$/;
-
-// edit.c#garbage_line, on a line without its newline: a quote of a quote, the
-// quoted header of a quote, or an empty line is left out of a normal quote.
-export function isGarbageLine(line) {
-  let s = String(line || '');
-  let level = 0;
-  while (s.charAt(0) === ':' || s.charAt(0) === '>') {
-    s = s.slice(1);
-    if (s.charAt(0) === ' ') s = s.slice(1);
-    if (level++ >= 1) return true;
-  }
-  s = s.replace(/^[ \t]+/, '');
-  if (level >= 1 && (s.indexOf(POST_MARK) === 0 || s.indexOf('==>') === 0 || /\) 提到:$/.test(s)))
-    return true;
-  return s.replace(/\s+$/, '') === '';
-}
-
-// Article rows as easy reading holds them (one plain-text string per row, the
-// pmore header first) → { header, body }. header: { byline, board, title, time,
-// relay } or null for an article without one; body: the rows after the header.
-export function splitArticle(rows) {
-  const t = (rows || []).map((r) => String(r == null ? '' : r).replace(/\s+$/, ''));
-  const header = {};
-  let i = 0;
-  for (; i < t.length; ++i) {
-    const m = HEADER_ROW.exec(t[i]);
-    if (!m) break;
-    const key = { 作者: 'byline', 標題: 'title', 時間: 'time', 轉信: 'relay' }[m[1]];
-    if (header[key] !== undefined) break;
-    if (key === 'byline') {
-      const b = AUTHOR_BOARD.exec(m[2]);
-      header.byline = b ? b[1] : m[2];
-      if (b) header.board = b[2];
-    } else header[key] = m[2];
-  }
-  if (header.byline === undefined) return { header: null, body: t };
-  if (i < t.length && (HEADER_RULE.test(t[i]) || t[i] === '')) ++i;
-  return { header, body: t.slice(i) };
-}
-
-// do_quote's first line: the 作者 field up to its last ')' (`id (nick)`).
-function quotedBy(header, author) {
-  const byline = header && header.byline;
-  if (!byline) return author || '';
-  const close = byline.lastIndexOf(')');
-  return close >= 0 ? byline.slice(0, close + 1) : byline;
-}
-
-// The quote do_quote would insert, built from the rows easy reading holds.
-//   mode 'quote': the body up to the signature separator, without quotes of
-//                 quotes or empty lines (PTT's default answer)
-//   mode 'all':   the header as the file stores it, then every row, comments
-//                 included
-//   mode 'none':  nothing
-// author: the article's author id, used when the article has no header.
-// Returns the lines to put into the text, the `※ 引述《…》之銘言：` line first;
-// [] for 'none'. pmore shows a line longer than the screen on several rows, and
-// each row is quoted as its own line.
-export function buildQuote(rows, mode, author) {
-  if (mode !== 'quote' && mode !== 'all') return [];
-  const { header, body } = splitArticle(rows);
-  const out = [POST_MARK + '引述《' + quotedBy(header, author) + '》之銘言：'];
-  const quote = (line) => out.push((QUOTE_PREFIX + line).replace(/\s+$/, ''));
-  if (mode === 'all') {
-    if (header) {
-      quote('作者: ' + header.byline + (header.board ? ' 看板: ' + header.board : ''));
-      if (header.title !== undefined) quote('標題: ' + header.title);
-      if (header.time !== undefined) quote('時間: ' + header.time);
-      if (header.relay !== undefined) quote('轉信: ' + header.relay);
-      quote('');
-    }
-    body.forEach(quote);
-    return out;
-  }
-  for (const line of body) {
-    if (line === SIGNATURE_SEPARATOR) break;
-    if (!isGarbageLine(line)) quote(line);
-  }
-  return out;
-}

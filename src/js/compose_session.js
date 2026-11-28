@@ -6,12 +6,15 @@
 // classify it (compose_screen.js) → ask compose_flow.js what to send there.
 // Completion is read from the screen, never from timing.
 //
-// Two entry points, as for a long comment (probe, write, send):
-//   probe   before the writing page opens: send the entry key (y in an
-//           article, Ctrl-P on the list), read PTT's first answer (the reply
-//           destinations, the board's categories, or a refusal in PTT's own
-//           words), then leave PTT's flow again.
-//   start   send what was written, from the entry key to PTT's list.
+// Three entry points, as for a long comment (probe, write, send):
+//   probe       before the writing page opens: send the entry key (y in an
+//               article, Ctrl-P on the list), read PTT's first answer (the
+//               reply destinations, the board's categories, or a refusal in
+//               PTT's own words), then leave PTT's flow again.
+//   fetchQuote  while the writing page is open (a reply): run the reply up to
+//               PTT's editor answering the quote prompt, read the quote PTT
+//               put there (compose_quote.js), then leave without saving.
+//   start       send what was written, from the entry key to PTT's list.
 //
 // Where PTT leaves the reader: bbs.c#do_reply always returns to the article
 // list (FULLUPDATE), also when the reply is refused or left. A reply that is
@@ -34,7 +37,8 @@
 
 import { u2b } from './string_util';
 import { classifyComposeScreen } from './compose_screen';
-import { composePlan, initialProgress, nextComposeKeys, abortKeys } from './compose_flow';
+import { composePlan, initialProgress, nextComposeKeys, abortKeys, FLOW_FAIL } from './compose_flow';
+import { QUOTE_ANSWERS, QuoteReader, editorView, quoteKeys } from './compose_quote';
 import { articleAnchor } from './long_push_anchor';
 import { recordFor } from './reading_record';
 
@@ -72,6 +76,7 @@ const frameOf = (facts) => ({
   listKind: facts.kind || null
 });
 const sameFrame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const CANCELLED = Object.freeze({ kind: 'cancel', source: 'client', reason: COMPOSE_FAIL.cancelled, message: '' });
 
 export class ComposeSession {
   constructor(core, view, termBuf, queue) {
@@ -85,11 +90,17 @@ export class ComposeSession {
     // Progress for an overlay: { phase: 'probe'|'sending'|'leaving', screen }
     // or null once the session has ended.
     this.onChange = null;
+    // A reply run's reading position and article, for a run its report starts
+    // (set only while the report runs, see _finish).
+    this._carry = null;
     this._reset();
   }
 
   _reset() {
     this._phase = 'idle';
+    // What this run is for: 'probe', 'quote' or 'sending' (phase becomes
+    // 'leaving' on the way out; the run stays).
+    this._run = null;
     this._kind = null;
     this._plan = null;
     this._progress = initialProgress();
@@ -100,10 +111,21 @@ export class ComposeSession {
     this._anchor = null;
     this._bookmark = null;
     this._readLineIndex = null;
+    // A quote fetch: { mode, answered, reader }.
+    this._quote = null;
+    // A cancel during a quote fetch, taken at the next frame (see cancel).
+    this._cancelRequested = false;
   }
 
   get busy() {
     return this.active;
+  }
+
+  // term_view holds PTT's frames under the list while a post runs
+  // (_navigationHeld): its category prompt and editor never show on the grid.
+  // A reply runs over the article, which the article hold keeps on screen.
+  get holding() {
+    return this.active && this._kind === 'post';
   }
 
   get phase() {
@@ -124,6 +146,17 @@ export class ComposeSession {
     return true;
   }
 
+  // Fetch PTT's own quote for the reply from the article PTT shows. mode:
+  // 'quote' (PTT's Y) or 'all' (PTT's All). onResult({ kind: 'done', mode,
+  // text }) or onResult({ kind: 'fail' | 'cancel', source, reason, message }).
+  fetchQuote(mode, onResult) {
+    if (!QUOTE_ANSWERS[mode]) return false;
+    if (!this._begin('reply', 'quote', onResult)) return false;
+    this._quote = { mode, answered: false, reader: null };
+    this._step(ENTRY_KEYS.reply, (frame, rows, curY) => this._quoteAnswer(frame, curY));
+    return true;
+  }
+
   // Send what was written. payload: ComposePage's onSend; request: the page's
   // request (categories for a post). onResult({ kind: 'done' }) or
   // onResult({ kind: 'fail' | 'cancel', source, reason, message }).
@@ -140,6 +173,14 @@ export class ComposeSession {
   cancel() {
     if (!this.active || this._cancelling || this._phase === 'leaving') return;
     if (this._progress.saved) return;
+    // A quote fetch takes its cancel at the next frame instead of flushing:
+    // the editor would otherwise be left from a screen read before the
+    // keys on the wire took effect (a Ctrl-C meant for the quote prompt
+    // landing in the editor). Its steps are short.
+    if (this._run === 'quote') {
+      this._cancelRequested = true;
+      return;
+    }
     this._cancelling = true;
     // flush drops the in-flight step too (its onFlushed gives way to us).
     this._queue.flush();
@@ -164,6 +205,7 @@ export class ComposeSession {
     this._reset();
     this._kind = kind;
     this._phase = phase;
+    this._run = phase;
     this._done = report;
     this.active = true;
     this._prologue();
@@ -181,8 +223,14 @@ export class ComposeSession {
     const bm = recordFor(core).begin('compose-' + this._kind, { view: this._view, buf: this._termBuf });
     this._bookmark = bm;
     if (this._kind === 'reply') {
-      this._readLineIndex = bm.article && bm.article.lineIndex != null ? bm.article.lineIndex : null;
-      this._anchor = articleAnchor(this._articleHeadRows());
+      // A run started from the previous run's report (the quote fetch right
+      // after the probe) keeps that run's reading position and article: easy
+      // reading may not have put the reader back on their row yet.
+      const carry = this._carry;
+      this._readLineIndex = carry
+        ? carry.lineIndex
+        : bm.article && bm.article.lineIndex != null ? bm.article.lineIndex : null;
+      this._anchor = carry ? carry.anchor : articleAnchor(this._articleHeadRows());
     }
     core.articleHold?.run(HOLD_SOURCE);
     const er = core.easyReading;
@@ -253,6 +301,50 @@ export class ComposeSession {
     this._step(r.keys, (next, rows) => this._answer(next, rows), typing);
   }
 
+  // A quote fetch up to the editor: the destination (board), PTT's title, the
+  // quote prompt answered with the fetch's mode, then the editor's reading.
+  _quoteAnswer(frame, curY) {
+    if (this._cancelRequested) return this._leave(CANCELLED);
+    const screen = frame.screen;
+    const q = this._quote;
+    if (screen.kind === 'editor' && q.answered) {
+      q.reader = new QuoteReader();
+      return this._readQuote(screen, curY);
+    }
+    const keys = quoteKeys(q.mode, screen, q.answered);
+    if (keys === null) return this._leave({ kind: 'fail', ...this._refusal(screen) });
+    if (screen.kind === 'quote') q.answered = true;
+    this._emit({ screen: screen.kind });
+    this._step(keys, (next, rows, y) => this._quoteAnswer(next, y));
+  }
+
+  // Read the editor PTT shows now; page or move its margin until every line
+  // is read, then leave without saving.
+  _readQuote(screen, curY) {
+    const q = this._quote;
+    const r = q.reader.next(editorView(this._termBuf, screen, curY));
+    if (r.fail) return this._leave({ kind: 'fail', source: 'client', reason: r.fail, message: '' });
+    if (r.text !== undefined) return this._leave({ kind: 'done', mode: q.mode, text: r.text });
+    // The editor counts once its status line shows the cursor where the
+    // keys put it (the status line is drawn last); any other screen answers
+    // the keys too, and stops the fetch.
+    const arrive = (frame, facts) =>
+      frame.screen.kind === 'editor' ? r.until(frame.screen, facts.curY) : !sameFrame(this._frame, frame);
+    this._enqueue(
+      'compose',
+      u2b(r.keys),
+      STEP_HARD_TIMEOUT_MS,
+      (frame, rows, y) => {
+        if (this._cancelRequested) return this._leave(CANCELLED);
+        if (frame.screen.kind !== 'editor')
+          return this._leave({ kind: 'fail', source: 'client', reason: FLOW_FAIL.unknownScreen, message: '' });
+        this._readQuote(frame.screen, y);
+      },
+      (why) => this._stepFailed(why),
+      arrive
+    );
+  }
+
   // The frame that answers keys sent on the current one: a frame that differs
   // from it. While the text is typed, the editor counts only once its cursor
   // reached the last line (PTT may settle part way through a long text).
@@ -265,7 +357,8 @@ export class ComposeSession {
     return true;
   }
 
-  _enqueue(kind, keys, hard, onFrame, onFail) {
+  // arrive(frame, facts): when given, decides instead of _arrived.
+  _enqueue(kind, keys, hard, onFrame, onFail, arrive) {
     this._queue.enqueue({
       kind,
       keys,
@@ -275,13 +368,14 @@ export class ComposeSession {
       hardTimeoutMs: hard,
       expect: (snapshot, facts) => {
         const frame = frameOf(facts);
-        if (!this._arrived(frame)) return false;
-        return { frame, rowTexts: facts.rowTexts };
+        if (!(arrive ? arrive(frame, facts) : this._arrived(frame))) return false;
+        return { frame, rowTexts: facts.rowTexts, curY: facts.curY };
       },
+      // Called at once after expect: the terminal still shows that frame.
       onDone: (result) => {
         if (!this.active) return;
         this._frame = result.frame;
-        onFrame(result.frame, result.rowTexts);
+        onFrame(result.frame, result.rowTexts, result.curY);
       },
       onFail: () => {
         if (this.active) onFail('fail');
@@ -297,11 +391,12 @@ export class ComposeSession {
     const hard = typing
       ? STEP_HARD_TIMEOUT_MS + Math.ceil(sent.length / 1024) * TYPE_HARD_MS_PER_KB
       : STEP_HARD_TIMEOUT_MS;
-    this._enqueue('compose', sent, hard, onFrame, (why) =>
-      why === 'flush'
-        ? this._finish(this._failure(COMPOSE_FAIL.screenChanged))
-        : this._leave(this._failure(COMPOSE_FAIL.noResponse))
-    );
+    this._enqueue('compose', sent, hard, onFrame, (why) => this._stepFailed(why));
+  }
+
+  _stepFailed(why) {
+    if (why === 'flush') return this._finish(this._failure(COMPOSE_FAIL.screenChanged));
+    this._leave(this._failure(COMPOSE_FAIL.noResponse));
   }
 
   _failure(reason) {
@@ -328,9 +423,10 @@ export class ComposeSession {
   }
 
   // PTT's flow is left. A reply's flow always ends on the article list: open
-  // the article again, unless the reply is out.
+  // the article again, unless the reply is out (a fetched quote is not).
   _afterLeaving(outcome) {
-    if (this._kind !== 'reply' || outcome.kind === 'done' || this._frame.listKind !== 'clean-list')
+    const out = outcome.kind === 'done' && this._run !== 'quote';
+    if (this._kind !== 'reply' || out || this._frame.listKind !== 'clean-list')
       return this._finish(outcome);
     this._enqueue(
       'compose-reopen',
@@ -361,10 +457,12 @@ export class ComposeSession {
     // reply): list easy reading presents it at once (landed). Waiting for the
     // idle probe would leave PTT's own list on the grid in between.
     const onList = !!(this._frame && this._frame.listKind === 'clean-list');
+    const carry = kind === 'reply' ? { lineIndex: this._readLineIndex, anchor: this._anchor } : null;
     this.active = false;
     this._emit(null);
     this._reset();
     recordFor(core).releaseExternal(onList ? { landed: true } : undefined);
+    if (kind === 'post') core.view?.navigationEnded?.();
     // A post: the list goes back to where it was unless the post is out.
     if (kind === 'post' && outcome.kind !== 'done')
       recordFor(core).end(bookmark, outcome.kind === 'fail' ? 'fail' : 'cancel', { only: 'list' });
@@ -374,9 +472,17 @@ export class ComposeSession {
       (outcome.kind === 'fail' || outcome.blocked);
     if (held) core.articleHold?.fail(HOLD_SOURCE, { reason: outcome.reason, message: 'composePage_held' });
     else core.articleHold?.done(HOLD_SOURCE);
+    // The report first: it may start the next run at once (the quote fetch
+    // right after the probe), which easy reading's idle pass must not race
+    // with a key of its own. That run's own end resumes easy reading.
+    this._carry = carry;
+    try {
+      if (done) done(outcome);
+    } finally {
+      this._carry = null;
+    }
     const er = core.easyReading;
-    if (er && er.onWireIdle) er.onWireIdle({ force: true });
-    if (done) done(outcome);
+    if (!this.active && er && er.onWireIdle) er.onWireIdle({ force: true });
   }
 }
 

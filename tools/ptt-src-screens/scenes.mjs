@@ -10,6 +10,63 @@
 //     那正是要抓的。
 export const COLS = 80;
 
+// #208 stage 2 (compose_quote.js): reply, keep the title, answer the quote
+// prompt, read the editor (`reading` holds the keys that page or move the
+// margin), then leave without saving and open the article again.
+function quoteFetch(answer, reading = []) {
+  return [
+    { keys: 'y', name: 'destination' },
+    { keys: 'f\r', name: 'keep-title' },
+    { keys: 'y\r', name: 'quote' },
+    { keys: answer, name: 'editor' },
+    ...reading,
+    { keys: '\x11', name: 'abort-confirm' },
+    { keys: 'y', name: 'aborted' },
+    { keys: ' ', name: 'list-after' },
+    { keys: '\r', name: 'reopened' },
+  ];
+}
+
+// Board Quote, only for the compose_quote scenes (a scene's own seed keeps
+// every other fixture as it was). Article 1 runs past three editor windows;
+// article 2 has lines wider than the screen (the quote adds ": ", so a body
+// column c is editor column c + 2).
+const LONG_BODY = Array.from({ length: 50 }, (_, i) => {
+  const n = i + 1;
+  if (n === 10) return '';
+  if (n === 20) return ': an earlier quote';
+  if (n === 21) return ': : a quote two levels up';
+  return `第 ${n} 行：引文要一字不差。`;
+});
+const WIDE_BODY = [
+  'wide lines',
+  '0123456789'.repeat(10),
+  'b'.repeat(76) + '中文寬字跨過畫面右緣的一行',
+  'c'.repeat(69) + '中文跨過第七十二欄的邊界還要再長一點才會超過八十欄',
+  'd'.repeat(76) + ' a space at the edge and more words after it',
+  'f'.repeat(141) + '長'.repeat(28),
+  'the end',
+];
+const QUOTE_SEED = [
+  'B\tQuote\t測試\t引文測試\tsysop',
+  'A\tquinn\t10/08\t0\t\t[問題] 很長的一篇',
+  ...LONG_BODY.map((l) => `L\t${l}`),
+  'L\t--',
+  'L\tquinn 的簽名檔',
+  'A\tquinn\t10/09\t0\t\t[問題] 很寬的一篇',
+  ...WIDE_BODY.map((l) => `L\t${l}`),
+];
+// The cursor moves compose_quote.js makes on the wide article's editor.
+const DOWN = '\x1b[B';
+const RIGHT = '\x1b[C';
+const WIDE_MOVES = [
+  // Line 3 (the digits) shows text in column 78: the cursor goes to column 79.
+  { keys: '\x01' + DOWN.repeat(2) + RIGHT.repeat(79), name: 'margin-72' },
+  // Line 7 still shows text in the margin's last column: past column 144,
+  // over the wide character cut at that margin (columns 143-144).
+  { keys: '\x01' + DOWN.repeat(4) + RIGHT.repeat(144), name: 'margin-144' },
+];
+
 export const SCENES = [
   {
     // 文章列表：一般列、m 標記、Re:、長標題截斷、置底 ★。
@@ -372,4 +429,68 @@ export const SCENES = [
       { keys: '\r', name: 'reopened' },
     ],
   },
+  {
+    // #208 stage 2: compose_quote.js fetching PTT's own Y quote. The reply runs
+    // to the editor answering the quote prompt y, the editor holds the quote,
+    // then the run leaves without saving and opens the article again.
+    file: 'compose_quote_reply',
+    entry: 'read:Test',
+    rows: 24,
+    steps: [
+      { name: 'list' },
+      { keys: '1' },
+      { keys: '\r' },
+      { keys: '\r', name: 'article' },
+      ...quoteFetch('y\r'),
+    ],
+  },
+  {
+    // #208 stage 2: the same with PTT's All quote (a): the header and the
+    // signature are quoted too.
+    file: 'compose_quote_all',
+    entry: 'read:Test',
+    rows: 24,
+    steps: [
+      { name: 'list' },
+      { keys: '1' },
+      { keys: '\r' },
+      { keys: '\r', name: 'article' },
+      ...quoteFetch('a\r'),
+    ],
+  },
+  {
+    // #208 stage 2: a quote longer than the editor window. compose_quote.js
+    // pages with ^A^F until a ~ row shows the end of the text.
+    file: 'compose_quote_long',
+    entry: 'read:Quote',
+    rows: 24,
+    seed: QUOTE_SEED,
+    steps: [
+      { name: 'list' },
+      { keys: '1' },
+      { keys: '\r' },
+      { keys: '\r', name: 'article' },
+      ...quoteFetch('y\r', [
+        { keys: '\x01\x06', name: 'page-2' },
+        { keys: '\x01\x06', name: 'page-3' },
+      ]),
+    ],
+  },
+  {
+    // #208 stage 2: quote lines wider than the screen. The editor shows 79
+    // columns from a margin that follows the cursor (edit.c#edit_margin), so
+    // compose_quote.js moves the cursor past the edge to see each next margin.
+    file: 'compose_quote_wide',
+    entry: 'read:Quote',
+    rows: 24,
+    seed: QUOTE_SEED,
+    steps: [
+      { name: 'list' },
+      { keys: '2' },
+      { keys: '\r' },
+      { keys: '\r', name: 'article' },
+      ...quoteFetch('y\r', WIDE_MOVES),
+    ],
+  },
 ];
+

@@ -1,0 +1,77 @@
+{
+ "cols": 80,
+ "rows": 24,
+ "entry": "read:Quote",
+ "frames": [
+  {
+   "name": "list",
+   "keys": "",
+   "bytes": "\u001b[?7l\u001b[?2026h\u001b[H\u001b[2J\u001b[H\u001b[2J\u001b[H\u001b[2J\u001b[1;37;46m¡iªO¥D:sysop¡j                     \u001b[33m¤Þ¤å´ú¸Õ\u001b[0;1;37;46m                       ¬ÝªO¡mQuote¡n\r\n\u001b[m[¡÷]¾\\Åª [z]ºëµØ°Ï [Tab]¤åºK [s]¿ï¾Ü¬ÝªO [b]¶iªO [i]¬ÝªO³]©w [^X]Âà¿ý [/]·j´M\r\n\u001b[30;47m   ½s¸¹    ¤é ´Á §@  ªÌ       ¤å  ³¹  ¼Ð  ÃD                            ¤H®ð:42 \u001b[4;7H\u001b[m1 +\u001b[1;30m  \u001b[m10/08 quinn\u001b[4;31H¡¼ [°ÝÃD] «Üªøªº¤@½g\r\n>     2 +\u001b[1;30m  \u001b[m10/09 quinn\u001b[5;31H¡¼ [°ÝÃD] «Ü¼eªº¤@½g\r\u001b[24;1H\u001b[34;46m ¤å³¹¦Cªí \u001b[30;47m \u001b[31m(^P)\u001b[30mµoªí \u001b[31m(y)\u001b[30m¦^À³ \u001b[31m(X)\u001b[30m±À¤å \u001b[31m(d)\u001b[30m§R°£ \u001b[31m(¡÷)\u001b[30m¾\\Åª \u001b[31m(b)\u001b[30m¶iªO  \u001b[31m(¡ö)\u001b[30mÂ÷¶} \u001b[31m(h)\u001b[30m»¡©ú \u001b[m\u001b[5;1H\u001b[?2026l"
+  },
+  {
+   "name": null,
+   "keys": "2",
+   "bytes": "\u001b[24;1H ¸õ¦Ü²Ä´X¶µ: \u001b[30;47m2        \u001b[m\u001b[K\u001b[24;15H"
+  },
+  {
+   "name": null,
+   "keys": "\r",
+   "bytes": "\u001b[?2026h\r\u001b[34;46m ¤å³¹¦Cªí \u001b[30;47m \u001b[31m(^P)\u001b[30mµoªí \u001b[31m(y)\u001b[30m¦^À³ \u001b[31m(X)\u001b[30m±À¤å \u001b[31m(d)\u001b[30m§R°£ \u001b[31m(¡÷)\u001b[30m¾\\Åª \u001b[31m(b)\u001b[30m¶iªO  \u001b[31m(¡ö)\u001b[30mÂ÷¶} \u001b[31m(h)\u001b[30m»¡©ú \u001b[m\u001b[5;1H\u001b[?2026l"
+  },
+  {
+   "name": "article",
+   "keys": "\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[34;47m §@ªÌ \u001b[0;44m quinn (quinn)                                             \u001b[34;47m ¬ÝªO \u001b[0;44m Quote \u001b[m\u001b[K\r\n\u001b[34;47m ¼ÐÃD \u001b[0;44m [°ÝÃD] «Ü¼eªº¤@½g                                                      \r\n\u001b[34;47m ®É¶¡ \u001b[0;44m Sun Sep 27 12:00:00 2026                                               \u001b[m\u001b[K\r\n\u001b[36m¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w\r\n\u001b[m\u001b[K\nwide lines\r\n012345678901234567890123456789012345678901234567890123456789012345678901234567\u001b[1;37m\\\r\n\u001b[m8901234567890123456789\r\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb¤¤\u001b[1;37m\\\r\n\u001b[m¤å¼e¦r¸ó¹Lµe­±¥k½tªº¤@¦æ\r\nccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc¤¤¤å¸ó¹L\u001b[1;37m\\\r\n\u001b[m²Ä¤C¤Q¤GÄæªºÃä¬ÉÁÙ­n¦Aªø¤@ÂI¤~·|¶W¹L¤K¤QÄæ\r\ndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd a\u001b[1;37m\\\u001b[14;2H\u001b[mspace at the edge and more words after it\r\nffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\u001b[1;37m\\\r\n\u001b[mfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffªøªøªøªøªøªøªø\u001b[1;37m\\\r\n\u001b[mªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªø\r\nthe end\r\n\n\n\n\n\n\u001b[44m  ÂsÄý ²Ä 1/1 ­¶ (100%) \u001b[1;30;47m ¥Ø«eÅã¥Ü: ²Ä 01~11 ¦æ\u001b[0;30;47m \u001b[31m(y)\u001b[30m¦^À³\u001b[31m(X)\u001b[30m±À¤å  \u001b[31m(¡ö)\u001b[30mÂ÷¶}\u001b[m\u001b[24;80H\u001b[?2026l"
+  },
+  {
+   "name": "destination",
+   "keys": "y",
+   "bytes": "\u001b[?2026h\u001b[23;1H¡¶ ¦^À³¦Ü (F)¬ÝªO (M)§@ªÌ«H½c (B)¤GªÌ¬Ò¬O (Q)¨ú®ø¡H[F] \u001b[30;47m   \u001b[m\b\b\b\u001b[?2026l"
+  },
+  {
+   "name": "keep-title",
+   "keys": "f\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\nµoªí¤å³¹©ó¡i\u001b[33m Quote \u001b[m¡j \u001b[32m¤Þ¤å´ú¸Õ \u001b[m¬ÝªO\r\n­ì¼ÐÃD: Re: [°ÝÃD] «Ü¼eªº¤@½g\r\n±Ä¥Î­ì¼ÐÃD[Y/n]? \u001b[30;47m   \r\n\u001b[m\u001b[K\n\u001b[K\u001b[22;18H\u001b[?2026l"
+  },
+  {
+   "name": "quote",
+   "keys": "y\r",
+   "bytes": "\u001b[?2026h\u001b[30;47my\r\n\u001b[m½Ð°Ý­n¤Þ¥Î­ì¤å¶Ü(Y/N/All/Repost)¡H[Y] \u001b[30;47m   \u001b[m\b\b\b\u001b[?2026l"
+  },
+  {
+   "name": "editor",
+   "keys": "y\r",
+   "bytes": "\u001b[?2026h\u001b[H¡° ¤Þ­z¡mquinn (quinn)¡n¤§»Ê¨¥¡G\r\n: wide lines\r\n: 01234567890123456789012345678901234567890123456789012345678901234567890123456\r\n: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?\r\n: ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc¤¤¤å¸ó¹L\r\n: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\r\n: fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\r\n: the end\r\n\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\u001b[K\r\n~\u001b[K\r\n~\u001b[K\r\n~\u001b[K\r\n\u001b[34;46m ½s¿è¤å³¹ \u001b[30;47m \u001b[31m(^X)\u001b[30m¦sÀÉ \u001b[31m(^C)\u001b[30m¦â½X         \u001b[31m(Esc-h)\u001b[30m«öÁä \u001b[31m(^Z)\u001b[30m»¡©úùø´¡¤J¢xaiprùø  1:  1 \u001b[m\u001b[H\u001b[?2026l"
+  },
+  {
+   "name": "margin-72",
+   "keys": "\u0001\u001b[B\u001b[B\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C",
+   "bytes": "\u001b[24;74H\u001b[30;47m3: 4\u001b[m\u001b[3;41H\u001b[?2026h\u001b[H\u001b[K\n\u001b[K\n012345678901234567890123456789\u001b[K\r\nbbbbbb¤¤¤å¼e¦r¸ó¹Lµe­±¥k½tªº¤@¦æ\u001b[K\r\n\u001b[1;37m<\u001b[m¤å¸ó¹L²Ä¤C¤Q¤GÄæªºÃä¬ÉÁÙ­n¦Aªø¤@ÂI¤~·|¶W¹L¤K¤QÄæ\u001b[K\r\ndddddd a space at the edge and more words after it\u001b[K\r\nff\u001b[7;72Hªøªøªøªø\r\n\u001b[K\u001b[24;77H\u001b[30;47m80\u001b[m\u001b[3;8H\u001b[?2026l"
+  },
+  {
+   "name": "margin-144",
+   "keys": "\u0001\u001b[B\u001b[B\u001b[B\u001b[B\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C",
+   "bytes": "\u001b[?2026h\u001b[H¡° ¤Þ­z¡mquinn (quinn)¡n¤§»Ê¨¥¡G\r\n: wide lines\r\n: 01234567890123456789012345678901234567890123456789012345678901234567890123456\r\n: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?\r\n: ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc¤¤¤å¸ó¹L\r\n: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\r\n: \u001b[7;72Hffffffff\r\n: the end\u001b[24;74H\u001b[30;47m7: 39\u001b[m\u001b[7;39H\u001b[?2026l\u001b[?2026h\u001b[H\u001b[K\n\u001b[K\n012345678901234567890123456789\u001b[K\r\nbbbbbb¤¤¤å¼e¦r¸ó¹Lµe­±¥k½tªº¤@¦æ\u001b[K\r\n\u001b[1;37m<\u001b[m¤å¸ó¹L²Ä¤C¤Q¤GÄæªºÃä¬ÉÁÙ­n¦Aªø¤@ÂI¤~·|¶W¹L¤K¤QÄæ\u001b[K\r\ndddddd a space at the edge and more words after it\u001b[K\r\nff\u001b[7;72Hªøªøªøªø\r\n\u001b[K\u001b[24;77H\u001b[30;47m81\u001b[m\u001b[7;9H\u001b[?2026l\u001b[24;76H\u001b[30;47m123\u001b[m\u001b[7;51H\u001b[?2026h\u001b[3;1H\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[1;37m<\u001b[mªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªø\u001b[K\u001b[24;77H\u001b[30;47m46\u001b[m\u001b[7;2H\u001b[?2026l"
+  },
+  {
+   "name": "abort-confirm",
+   "keys": "\u0011",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;30m                                                                                \r\n                                                                                \r\n                                                                                \r\n                                                                                \r\n                                                                                \r\n                                                                                \r\n<ªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªø                         \r\n                                                                                \r\n                                                                                \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n\u001b[36;44m ¡» µ²§ô¦ý¤£Àx¦s [y/N]?                                        \u001b[33;46m [«ö¥ô·NÁäÄ~Äò] \u001b[m\u001b[?2026l"
+  },
+  {
+   "name": "aborted",
+   "keys": "y",
+   "bytes": "\u001b[?2026h\r\u001b[1;34;44m ¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e\u001b[0;1;37;44m ½Ð«ö¥ô·NÁäÄ~Äò \u001b[34m¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e¢e  \u001b[m\u001b[?2026l"
+  },
+  {
+   "name": "list-after",
+   "keys": " ",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m¡iªO¥D:sysop¡j                     \u001b[33m¤Þ¤å´ú¸Õ\u001b[0;1;37;46m                       ¬ÝªO¡mQuote¡n\u001b[m\u001b[K\r\n[¡÷]¾\\Åª [z]ºëµØ°Ï [Tab]¤åºK [s]¿ï¾Ü¬ÝªO [b]¶iªO [i]¬ÝªO³]©w [^X]Âà¿ý [/]·j´M\u001b[K\r\n\u001b[30;47m   ½s¸¹    ¤é ´Á §@  ªÌ       ¤å  ³¹  ¼Ð  ÃD                            ¤H®ð:42 \r\n\u001b[m      1 +  10/08 quinn        ¡¼ [°ÝÃD] «Üªøªº¤@½g\u001b[K\r\n>     2    10/09 quinn        \u001b[1;31m¡¼ [°ÝÃD] «Ü¼eªº¤@½g\u001b[m\u001b[K\r\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[34;46m ¤å³¹¦Cªí \u001b[30;47m \u001b[31m(^P)\u001b[30mµoªí \u001b[31m(y)\u001b[30m¦^À³ \u001b[31m(X)\u001b[30m±À¤å \u001b[31m(d)\u001b[30m§R°£ \u001b[31m(¡÷)\u001b[30m¾\\Åª \u001b[31m(b)\u001b[30m¶iªO  \u001b[31m(¡ö)\u001b[30mÂ÷¶} \u001b[31m(h)\u001b[30m»¡©ú \u001b[m\u001b[5;1H\u001b[?2026l"
+  },
+  {
+   "name": "reopened",
+   "keys": "\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[34;47m §@ªÌ \u001b[0;44m quinn (quinn)                                             \u001b[34;47m ¬ÝªO \u001b[0;44m Quote \u001b[m\u001b[K\r\n\u001b[34;47m ¼ÐÃD \u001b[0;44m [°ÝÃD] «Ü¼eªº¤@½g                                                      \r\n\u001b[34;47m ®É¶¡ \u001b[0;44m Sun Sep 27 12:00:00 2026                                               \u001b[m\u001b[K\r\n\u001b[36m¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w\r\n\u001b[m\u001b[K\nwide lines\r\n012345678901234567890123456789012345678901234567890123456789012345678901234567\u001b[1;37m\\\r\n\u001b[m8901234567890123456789\r\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb¤¤\u001b[1;37m\\\r\n\u001b[m¤å¼e¦r¸ó¹Lµe­±¥k½tªº¤@¦æ\r\nccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc¤¤¤å¸ó¹L\u001b[1;37m\\\r\n\u001b[m²Ä¤C¤Q¤GÄæªºÃä¬ÉÁÙ­n¦Aªø¤@ÂI¤~·|¶W¹L¤K¤QÄæ\r\ndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd a\u001b[1;37m\\\u001b[14;2H\u001b[mspace at the edge and more words after it\r\nffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\u001b[1;37m\\\r\n\u001b[mfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffªøªøªøªøªøªøªø\u001b[1;37m\\\r\n\u001b[mªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªøªø\r\nthe end\r\n\n\n\n\n\n\u001b[44m  ÂsÄý ²Ä 1/1 ­¶ (100%) \u001b[1;30;47m ¥Ø«eÅã¥Ü: ²Ä 01~11 ¦æ\u001b[0;30;47m \u001b[31m(y)\u001b[30m¦^À³\u001b[31m(X)\u001b[30m±À¤å  \u001b[31m(¡ö)\u001b[30mÂ÷¶}\u001b[m\u001b[24;80H\u001b[?2026l"
+  }
+ ]
+}
