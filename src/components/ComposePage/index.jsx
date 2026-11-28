@@ -20,6 +20,7 @@ import {
   Select,
   SegmentedControl,
   Collapse,
+  Box,
 } from "@mantine/core";
 import { i18n } from "../../js/i18n";
 import {
@@ -64,7 +65,7 @@ const InputHelperModal = lazy(() => import("../ContextMenu/InputHelperModal"));
 //   destination   'board' or 'both' (reply)
 //   signature     'default' (PTT's own default), '0' none, '1'-'9', 'x' random
 // The draft stays until the caller clears it after a successful send
-// (clearComposeDraft(draftKey)); cancelling keeps it.
+// (clearComposeDraft(draftKey)); cancelling asks first (keep, discard or continue); keeping leaves it.
 
 const SIGNATURES = [
   "default",
@@ -80,6 +81,43 @@ const SIGNATURES = [
   "9",
   "x",
 ];
+
+// The soft keyboard floats over the page: App._onVisualViewport writes its
+// height to --vv-kb-inset (also for a textarea inside a dialog, and from the
+// APK's native report), so the page watches that variable.
+const KB_INSET_VAR = "--vv-kb-inset";
+const readKeyboardInset = () => {
+  try {
+    return (
+      parseFloat(
+        document.documentElement.style.getPropertyValue(KB_INSET_VAR),
+      ) || 0
+    );
+  } catch {
+    return 0;
+  }
+};
+
+function useKeyboardUp(enabled) {
+  const [up, setUp] = useState(() => enabled && readKeyboardInset() > 0);
+  useEffect(() => {
+    if (!enabled) {
+      setUp(false);
+      return undefined;
+    }
+    const sync = () => setUp(readKeyboardInset() > 0);
+    sync();
+    // The variable is an inline style on <html>: a style mutation is the one
+    // signal that works for the web (visualViewport) and the APK (native IME).
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+    return () => observer.disconnect();
+  }, [enabled]);
+  return up;
+}
 
 const replaceI18n = (id, replacements) =>
   i18n(id)
@@ -146,10 +184,39 @@ export const ComposePage = ({
   const [restored, setRestored] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [helperOpen, setHelperOpen] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [textFocused, setTextFocused] = useState(false);
   const textareaRef = useRef(null);
   const caretRef = useRef(null);
 
-  useDialogBack(pttchrome, show, onCancel);
+  // While the keyboard is up and the text has the focus, the fields above the
+  // text fold away so the text gets the room.
+  const keyboardUp = useKeyboardUp(!!mobile && show);
+  const compact = !!mobile && keyboardUp && textFocused;
+
+  // Cancel, Back and Escape ask first when there is text; an empty page just
+  // closes. The draft is already saved on every change.
+  const confirmOpenRef = useRef(false);
+  confirmOpenRef.current = confirmOpen;
+  const requestCancel = useCallback(() => {
+    if (confirmOpenRef.current) return;
+    if (formRef.current.text.trim()) setConfirmOpen(true);
+    else onCancel();
+  }, [onCancel]);
+  const keepDraft = useCallback(() => {
+    setConfirmOpen(false);
+    onCancel();
+  }, [onCancel]);
+  const discardDraft = useCallback(() => {
+    clearComposeDraft(draftKey);
+    setConfirmOpen(false);
+    onCancel();
+  }, [draftKey, onCancel]);
+  const continueEditing = useCallback(() => setConfirmOpen(false), []);
+
+  useDialogBack(pttchrome, show, requestCancel);
+  // Registered after the page's own entry, so Back reaches it first.
+  useDialogBack(pttchrome, show && confirmOpen, continueEditing);
 
   // The page stays mounted across opens: load the draft, or start afresh, each
   // time it opens or its target changes.
@@ -163,6 +230,8 @@ export const ComposePage = ({
     );
     setMoreOpen(false);
     setHelperOpen(false);
+    setConfirmOpen(false);
+    setTextFocused(false);
     // req is read only at open; draftKey covers the target.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [show, draftKey]);
@@ -307,7 +376,7 @@ export const ComposePage = ({
 
   const actions = (
     <Group justify="space-between" wrap="nowrap" data-testid="composeActions">
-      <Button variant="default" onClick={onCancel}>
+      <Button variant="default" onClick={requestCancel}>
         {i18n("composePage_cancel")}
       </Button>
       <Text fw={600} truncate>
@@ -422,33 +491,58 @@ export const ComposePage = ({
       </Group>
     </Stack>
   ) : (
-    <Stack gap="xs">
-      <TextInput
-        label={i18n("composePage_subject")}
-        name="composeTitle"
-        value={form.title}
-        onChange={(event) => update({ title: event.target.value })}
-        leftSection={
-          !reply && form.category !== "0" && categories[form.category - 1] ? (
-            <Text size="sm" c="dimmed" data-testid="composeCategoryPrefix">
-              [{categories[form.category - 1]}]
-            </Text>
-          ) : null
-        }
-        leftSectionWidth={!reply && form.category !== "0" ? 64 : undefined}
-      />
+    <Stack gap="xs" style={mobile ? { flex: 1, minHeight: 0 } : undefined}>
+      <Box display={compact ? "none" : undefined}>
+        <TextInput
+          label={i18n("composePage_subject")}
+          name="composeTitle"
+          value={form.title}
+          onChange={(event) => update({ title: event.target.value })}
+          leftSection={
+            !reply && form.category !== "0" && categories[form.category - 1] ? (
+              <Text size="sm" c="dimmed" data-testid="composeCategoryPrefix">
+                [{categories[form.category - 1]}]
+              </Text>
+            ) : null
+          }
+          leftSectionWidth={!reply && form.category !== "0" ? 64 : undefined}
+        />
+      </Box>
       <Textarea
         data-autofocus
         ref={textareaRef}
         label={i18n("composePage_text")}
         name="composeText"
-        autosize
-        minRows={mobile ? 8 : 14}
-        maxRows={mobile ? 16 : 28}
+        // Desktop grows with the text; the phone's box fills the room above the
+        // keyboard and scrolls inside, so the caret line stays visible.
+        autosize={!mobile}
+        minRows={mobile ? 3 : 14}
+        maxRows={mobile ? undefined : 28}
         value={form.text}
         onChange={(event) => update({ text: event.target.value })}
         onPaste={onPaste}
-        styles={{ input: { fontFamily: "monospace" } }}
+        onFocus={() => setTextFocused(true)}
+        onBlur={() => setTextFocused(false)}
+        styles={
+          mobile
+            ? {
+                root: {
+                  flex: 1,
+                  // Keeps a few lines when the room above the keyboard is small; the
+                  // page body scrolls instead.
+                  minHeight: "6rem",
+                  display: "flex",
+                  flexDirection: "column",
+                },
+                wrapper: { flex: 1, minHeight: 0 },
+                input: {
+                  fontFamily: "monospace",
+                  height: "100%",
+                  resize: "none",
+                },
+              }
+            : { input: { fontFamily: "monospace" } }
+        }
       />
       {restored && (
         <Group gap="xs" align="center" data-testid="composeDraftNote">
@@ -480,16 +574,17 @@ export const ComposePage = ({
           })}
         </Alert>
       )}
-      <Button
-        variant="subtle"
-        size="compact-sm"
-        onClick={() => setMoreOpen((v) => !v)}
-        aria-expanded={moreOpen}
-        style={{ alignSelf: "flex-start" }}
-      >
-        {i18n("composePage_more")}
-      </Button>
-      <Collapse expanded={moreOpen}>{more}</Collapse>
+      <Box display={compact ? "none" : undefined}>
+        <Button
+          variant="subtle"
+          size="compact-sm"
+          onClick={() => setMoreOpen((v) => !v)}
+          aria-expanded={moreOpen}
+        >
+          {i18n("composePage_more")}
+        </Button>
+        <Collapse expanded={moreOpen}>{more}</Collapse>
+      </Box>
     </Stack>
   );
 
@@ -499,7 +594,8 @@ export const ComposePage = ({
     <>
       <Modal
         opened={show}
-        onClose={onCancel}
+        onClose={requestCancel}
+        closeOnEscape={!confirmOpen}
         fullScreen={mobile}
         size="xl"
         withCloseButton={false}
@@ -507,13 +603,72 @@ export const ComposePage = ({
         // not throw away what was written; leaving is the cancel button or back.
         closeOnClickOutside={false}
         padding={mobile ? "sm" : "md"}
+        // The phone page is exactly the area above the keyboard (the layout
+        // does not shrink for it) and never reaches above the screen top.
+        styles={
+          mobile
+            ? {
+                content: {
+                  height: "calc(100dvh - var(--vv-kb-inset, 0px))",
+                  maxHeight: "calc(100dvh - var(--vv-kb-inset, 0px))",
+                  display: "flex",
+                  flexDirection: "column",
+                  overflow: "hidden",
+                },
+                body: {
+                  flex: 1,
+                  minHeight: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  overflowY: "auto",
+                },
+              }
+            : undefined
+        }
       >
-        <form id={formId} onSubmit={onSubmit} onKeyDown={onKeyDown}>
-          <Stack gap="sm">
+        <form
+          id={formId}
+          onSubmit={onSubmit}
+          onKeyDown={onKeyDown}
+          style={
+            mobile
+              ? {
+                  flex: 1,
+                  minHeight: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                }
+              : undefined
+          }
+        >
+          <Stack
+            gap="sm"
+            style={mobile ? { flex: 1, minHeight: 0 } : undefined}
+          >
             {actions}
             {body}
           </Stack>
         </form>
+      </Modal>
+      <Modal
+        opened={show && confirmOpen}
+        onClose={continueEditing}
+        title={i18n("composePage_confirmTitle")}
+        centered
+        size="sm"
+        withCloseButton={false}
+        closeOnClickOutside={false}
+      >
+        <Stack gap="sm" data-testid="composeConfirm">
+          <Text size="sm">{i18n("composePage_confirmText")}</Text>
+          <Button onClick={keepDraft}>{i18n("composePage_keepDraft")}</Button>
+          <Button variant="default" onClick={discardDraft}>
+            {i18n("composePage_discardDraft")}
+          </Button>
+          <Button variant="default" onClick={continueEditing}>
+            {i18n("composePage_continueEditing")}
+          </Button>
+        </Stack>
       </Modal>
       <Suspense fallback={null}>
         {show && helperOpen && (

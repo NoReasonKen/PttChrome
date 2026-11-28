@@ -28,7 +28,17 @@ scenes of `docs/ptt-src-screens.md`.
 ## Entrances
 
 Every entrance calls `core.openCompose(kind)` (`App.openCompose` → `ComposeController.open`). `true` means the compose screens
-took the action; `false` means nothing was done and the caller keeps its own route.
+took the action, or refused it themselves with an error-level hint and sent nothing (below); `false` means nothing was done and
+the caller keeps its own route.
+
+`open` works out the target first (the page the kind starts from), and only then judges the wire. No target (a mail, the digest, a
+native pager, another page, no compose layer mounted, compose already shown) is `false` even while the wire is busy, so the
+caller keeps its native route. With a target, `open` handles two cases itself and returns `true`:
+
+- **Busy**: another sequence holds the wire (`serializedOpHint(core)` non-empty, or the compose session is busy). The hint is the
+  `serializedOpHint` text, else `composePage_busy`.
+- **No board name on a post**: the list's title row has no board name (`boardNameFromKey` is null). Every such board would share
+  the draft key `post:`, so the writing page does not open; the hint is `composePage_noBoardName`.
 
 | Entrance | Kind | Where it is caught | When `openCompose` declines |
 | --- | --- | --- | --- |
@@ -63,7 +73,7 @@ entrance → ComposeController.open(kind)
               refused  → notice with PTT's own words                         [end]
               allowed  → categories (post) / the mail destination (reply)
   writing   ComposePage: the wire is idle, the draft is saved on every change
-              cancel / Back → idle, draft kept                                [end]
+              cancel / Back → (text? asks) → idle, draft kept or discarded                               [end]
   sending   ComposeSession.start: every step checks the screen, then sends
               done     → hint, draft cleared, PTT on the article list         [end]
               cancel   → back to the page on its draft
@@ -105,6 +115,16 @@ any field during the probe.
 - **Colour codes** are kept as the ESC character and shown as a `␛` mark; there is no coloured preview yet.
 - **Checks before sending**: characters PTT cannot draw are listed and left out (`toEditorKeys.dropped`), lines PTT will wrap are
   counted, and a text over the line limit cannot be sent.
+- **Soft keyboard (phone)**: the keyboard floats over the page, so the page is exactly the visible area, `100dvh` minus
+  `--vv-kb-inset`, and never reaches above the screen top. The action bar stays at the top and the text box fills the rest
+  (no autosize, it scrolls inside), so the caret line stays visible. While the keyboard is up (`--vv-kb-inset` above 0) and the
+  text has the focus, the title and "More options" fold away; they return when the keyboard goes down or the focus leaves the
+  text. `--vv-kb-inset` is written by `App._onVisualViewport` from the visual viewport and the APK's native keyboard height
+  for any focused field, not only the terminal keypad's button, and does not change the terminal geometry. Desktop keeps the
+  autosized box.
+- **Cancel asks first**: cancel, Back and Escape on a page with text show a dialog: keep the draft (close; primary), discard the
+  draft (`clearComposeDraft`, close) or keep editing. Back or Escape inside the dialog is keep editing. An empty text closes at
+  once.
 - `Ctrl+Enter` (`⌘+Enter`) sends, as in the long-comment box. A tap outside the page does not close it; cancel or Back does.
 
 ### Send: the answer at each screen
@@ -181,7 +201,7 @@ export (the same rule as the long-comment draft).
 - One draft per target: a reply belongs to its article (board and AID, or the title when the AID is unknown), a post to its
   board. The 20 most recent are kept.
 - Saved on every change (no debounce), with the page's choices (destination, category, signature).
-- Cleared only when the text was sent. Cancelling, a failed send and a lost connection keep it; the page says when it opened on a
+- Cleared only when the text was sent. Cancelling keeps it unless the reader discards it in the confirm dialog; a failed send and a lost connection keep it; the page says when it opened on a
   draft and offers to discard it.
 
 ## Failure reasons and messages

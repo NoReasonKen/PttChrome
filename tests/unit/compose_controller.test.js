@@ -8,6 +8,7 @@ import {
   composeMessage,
   DISCONNECTED,
 } from "../../src/js/compose_controller";
+import { HINT_ERROR } from "../../src/js/status_hint";
 import { COMPOSE_FAIL } from "../../src/js/compose_session";
 import { FLOW_FAIL } from "../../src/js/compose_flow";
 import { setupI18n, i18n } from "../../src/js/i18n";
@@ -170,8 +171,6 @@ describe("openCompose", () => {
     ["a mirrored native prompt", {}, (core) => (core.buf.easyReadingFunctionMode = true)],
     ["the digest or no READING state", {}, (core) => core.aidNavigation.readingBoard.mockReturnValue(null)],
     ["the article list", {}, (core) => (core.buf.pageState = 2)],
-    ["compose already running", {}, (core) => (core.compose.active = true)],
-    ["another sequence on the wire", {}, (core) => (core.logout = { active: true })],
   ])("a reply does nothing over %s", (_, opts, arrange) => {
     const { ctrl, core, session } = setup(opts);
     arrange(core);
@@ -196,6 +195,60 @@ describe("openCompose", () => {
     arrange(core);
     expect(ctrl.open("post")).toBe(false);
     expect(session.probe).not.toHaveBeenCalled();
+  });
+
+  test("a post over search results stays with the caller even while the wire is busy", () => {
+    const { ctrl, core, session } = setup({ on: "list" });
+    core.listSession.aidJumpBoard.mockReturnValue(null);
+    core.logout = { active: true };
+    expect(ctrl.open("post")).toBe(false);
+    expect(core.view.flashListHint).not.toHaveBeenCalled();
+    expect(session.probe).not.toHaveBeenCalled();
+  });
+
+  test("a reply over a mail stays with the caller even while the wire is busy", () => {
+    const { ctrl, core, session } = setup();
+    core.easyReading._readingMail.mockReturnValue(true);
+    core.compose.active = true;
+    expect(ctrl.open("reply")).toBe(false);
+    expect(core.view.flashListHint).not.toHaveBeenCalled();
+    expect(session.probe).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["an article", "reply", { on: "article" }],
+    ["a post list", "post", { on: "list" }],
+  ])("a busy wire over %s is handled here with the hint, nothing sent", (_, kind, opts) => {
+    const t = setup(opts);
+    t.core.logout = { active: true };
+    expect(t.ctrl.open(kind)).toBe(true);
+    expect(t.core.view.flashListHint).toHaveBeenCalledTimes(1);
+    expect(t.core.view.flashListHint.mock.calls[0][0]).toBeTruthy();
+    expect(t.core.view.flashListHint.mock.calls[0][2]).toBe(HINT_ERROR);
+    expect(t.session.probe).not.toHaveBeenCalled();
+    expect(t.ctrl.mode).toBe("idle");
+    expect(t.core.setModalOpen).not.toHaveBeenCalled();
+  });
+
+  test("a running compose session without another sequence shows the busy message", () => {
+    const { ctrl, core, session } = setup();
+    core.compose.active = true;
+    expect(ctrl.open("reply")).toBe(true);
+    expect(core.view.flashListHint).toHaveBeenCalledWith(i18n("composePage_busy"), expect.any(Number), HINT_ERROR);
+    expect(session.probe).not.toHaveBeenCalled();
+  });
+
+  test("a post list whose title has no board name is refused with a hint, nothing sent", () => {
+    const { ctrl, core, session } = setup({ on: "list" });
+    core.listSession.aidJumpBoard.mockReturnValue("【板主：someone】");
+    expect(ctrl.open("post")).toBe(true);
+    expect(core.view.flashListHint).toHaveBeenCalledWith(
+      i18n("composePage_noBoardName"),
+      expect.any(Number),
+      HINT_ERROR,
+    );
+    expect(session.probe).not.toHaveBeenCalled();
+    expect(ctrl.mode).toBe("idle");
   });
 
   test("a post from a list reached before any article opened in easy reading", () => {

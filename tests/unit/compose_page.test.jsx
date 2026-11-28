@@ -2,7 +2,7 @@
 // The writing page for replies and posts (src/components/ComposePage), against
 // a fake compose session: it only receives onSend / onCancel.
 import mantineCss from "@mantine/core/styles.css?raw";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import ComposePage from "../../src/components/ComposePage";
@@ -129,12 +129,14 @@ describe("reply", () => {
 });
 
 describe("post", () => {
-  test("every change is saved as a draft at once; cancelling keeps it", () => {
+  test("every change is saved as a draft at once; cancelling keeps it", async () => {
     const { onCancel } = renderPage(POST);
     type("composeTitle", "Hello");
     type("composeText", "body");
     expect(readComposeDraft("post:test")).toMatchObject({ title: "Hello", text: "body" });
     fireEvent.click(screen.getByRole("button", { name: i18n("composePage_cancel") }));
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(await confirmButton("composePage_keepDraft"));
     expect(onCancel).toHaveBeenCalled();
     expect(readComposeDraft("post:test")).toMatchObject({ text: "body" });
   });
@@ -175,5 +177,98 @@ describe("post", () => {
     type("composeText", "body");
     fireEvent.keyDown(field("composeText"), { key: "Enter", ctrlKey: true });
     expect(onSend).toHaveBeenCalledTimes(1);
+  });
+});
+
+const cancelButton = () => screen.getByRole("button", { name: i18n("composePage_cancel") });
+const confirmButton = (key) => screen.findByRole("button", { name: i18n(key) });
+
+describe("cancel confirmation", () => {
+  test("empty text closes at once, with no dialog", () => {
+    const { onCancel } = renderPage(POST);
+    fireEvent.click(cancelButton());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("composeConfirm")).toBe(null);
+  });
+
+  test("discard clears the draft and closes", async () => {
+    const { onCancel } = renderPage(POST);
+    type("composeText", "body");
+    fireEvent.click(cancelButton());
+    fireEvent.click(await confirmButton("composePage_discardDraft"));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(readComposeDraft("post:test")).toBe(null);
+  });
+
+  test("keep editing closes only the dialog", async () => {
+    const { onCancel } = renderPage(POST);
+    type("composeText", "body");
+    fireEvent.click(cancelButton());
+    fireEvent.click(await confirmButton("composePage_continueEditing"));
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(readComposeDraft("post:test")).toMatchObject({ text: "body" });
+    expect(field("composeText").value).toBe("body");
+  });
+
+  test("Back asks, a second Back continues editing", async () => {
+    const dismissers = [];
+    const pttchrome = {
+      registerSheetDismiss: (fn) => {
+        dismissers.push(fn);
+        return () => dismissers.splice(dismissers.indexOf(fn), 1);
+      },
+    };
+    const { onCancel } = renderPage(POST, { pttchrome });
+    type("composeText", "body");
+    act(() => dismissers[dismissers.length - 1]());
+    expect(await screen.findByTestId("composeConfirm")).toBeTruthy();
+    expect(onCancel).not.toHaveBeenCalled();
+    act(() => dismissers[dismissers.length - 1]());
+    await waitFor(() => expect(screen.queryByTestId("composeConfirm")).toBe(null));
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  test("Escape asks; Escape in the dialog continues editing", async () => {
+    const { onCancel } = renderPage(POST);
+    type("composeText", "body");
+    fireEvent.keyDown(document.activeElement || document.body, { key: "Escape" });
+    expect(await screen.findByTestId("composeConfirm")).toBeTruthy();
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.activeElement || document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("composeConfirm")).toBe(null));
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+});
+
+// real-input: tests/e2e/offline/mobile_compose.offline.spec.js
+describe("mobile keyboard", () => {
+  afterEach(() => document.documentElement.style.removeProperty("--vv-kb-inset"));
+
+  test("the page is the area above the keyboard; fields fold while typing", async () => {
+    renderPage(POST, { mobile: true });
+    const content = document.querySelector('[role="dialog"]');
+    expect(content.style.height).toContain("var(--vv-kb-inset");
+    expect(content.style.height).toContain("100dvh");
+    expect(field("composeText").getAttribute("style") || "").not.toContain("max-height");
+    const hidden = () => field("composeTitle").closest('[style*="display: none"]');
+    expect(hidden()).toBe(null);
+    fireEvent.focus(field("composeText"));
+    expect(hidden()).toBe(null);
+    act(() => document.documentElement.style.setProperty("--vv-kb-inset", "300px"));
+    await waitFor(() => expect(hidden()).not.toBe(null));
+    fireEvent.blur(field("composeText"));
+    await waitFor(() => expect(hidden()).toBe(null));
+    fireEvent.focus(field("composeText"));
+    await waitFor(() => expect(hidden()).not.toBe(null));
+    act(() => document.documentElement.style.setProperty("--vv-kb-inset", "0px"));
+    await waitFor(() => expect(hidden()).toBe(null));
+  });
+
+  test("the desktop page ignores the keyboard variable", async () => {
+    renderPage(POST);
+    act(() => document.documentElement.style.setProperty("--vv-kb-inset", "300px"));
+    fireEvent.focus(field("composeText"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(field("composeTitle").closest('[style*="display: none"]')).toBe(null);
   });
 });

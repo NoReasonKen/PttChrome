@@ -252,6 +252,45 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     expect(await guardHits(page)).toBe(0);
   });
 
+  test('while the soft keyboard is up and the text has focus, the title and more fold away and the page shrinks by the inset', async ({ page }) => {
+    await boot(page);
+    await installPtt(page, screenOf(postFx, 'list'));
+    await listActive(page);
+    await arm(page, stepsOf(abortFx, 'list', 'post-left'));
+    await byKey(page, '__post').tap();
+    await allAnswered(page);
+    const text = page$.text(page);
+    const title = page$.title(page);
+    const dialog = page.locator('[role="dialog"]');
+    await expect(text).toBeVisible();
+    await expect(title).toBeVisible();
+    const fullHeight = (await dialog.boundingBox()).height;
+
+    // The page opens with the text focused: move the focus to the title first.
+    await title.tap();
+    await expect(text).not.toBeFocused();
+    // The keyboard is simulated by the variable the app's viewport tracking sets.
+    await page.evaluate(() => document.documentElement.style.setProperty('--vv-kb-inset', '200px'));
+    // Not folded until the text has focus.
+    await expect(title).toBeVisible();
+    await text.tap();
+    await expect(text).toBeFocused();
+    await expect(title).toBeHidden();
+    await expect.poll(async () => Math.round(fullHeight - (await dialog.boundingBox()).height)).toBe(200);
+
+    // A real tap on the page's padding blurs the text and the fields come back.
+    await dialog.tap({ position: { x: 2, y: 2 } });
+    await expect(text).not.toBeFocused();
+    await expect(title).toBeVisible();
+
+    // Focus again, then the keyboard going away unfolds the fields too.
+    await text.tap();
+    await expect(title).toBeHidden();
+    await page.evaluate(() => document.documentElement.style.setProperty('--vv-kb-inset', '0px'));
+    await expect(title).toBeVisible();
+    expect(await guardHits(page)).toBe(0);
+  });
+
   test('y in the article opens the writing page; cancelling it keeps the article and sends nothing more', async ({ page }) => {
     await boot(page);
     await openArticle(page);
@@ -267,6 +306,8 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     const before = await fake(page);
 
     await page.getByRole('button', { name: await label(page, 'composePage_cancel') }).first().tap();
+    // The page has text, so cancelling asks; keeping the draft closes it.
+    await page.getByRole('button', { name: await label(page, 'composePage_keepDraft') }).tap();
     await expect(page$.text(page)).toHaveCount(0);
     await quiet(page);
     await articleShown(page);

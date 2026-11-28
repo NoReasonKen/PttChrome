@@ -111,6 +111,7 @@ function postBoardKey(core) {
 export function postTarget(core) {
   const key = postBoardKey(core);
   // A list whose title omits the board name is still the board's list.
+  // The board is '' when the title row has no board name: open() refuses that.
   return key == null ? null : { kind: 'post', board: boardNameFromKey(key) || '' };
 }
 
@@ -193,19 +194,33 @@ export class ComposeController {
 
   // core.openCompose(kind), kind 'reply' (an easy-reading article) or 'post'
   // (an easy-reading article list). true: the compose screens took the
-  // action (PTT is asked first). false: nothing was done, and the caller keeps
-  // its own route (the native key, a refusal hint): no compose session, the
-  // page is not the one the kind starts from, compose screens already shown,
-  // another sequence holds the wire, or no compose layer is mounted.
+  // action (PTT is asked first), or refused it here with a hint (the wire is
+  // busy, a post list without a board name): nothing is sent and the caller
+  // does nothing further. false: nothing was done, and the caller keeps its
+  // own route (the native key, a refusal hint): no compose session, the page
+  // is not the one the kind starts from, compose screens already shown, or no
+  // compose layer is mounted.
   open(kind) {
     const core = this.core;
     const session = core && core.compose;
     if ((kind !== 'reply' && kind !== 'post') || !session) return false;
     // No compose layer mounted (ContextMenu): nowhere to show the page.
     if (!this._listeners.size) return false;
-    if (this.shown || session.busy || serializedOpHint(core)) return false;
+    if (this.shown) return false;
+    // The target first: a busy wire over a page the kind does not start from
+    // (a mail, the digest) still leaves the caller its native route.
     const target = targetFor(core, kind);
     if (!target) return false;
+    const busy = serializedOpHint(core);
+    if (busy || session.busy) {
+      this._hint(busy || i18n('composePage_busy'), HINT_ERROR);
+      return true;
+    }
+    if (kind === 'post' && !target.board) {
+      // One draft key (`post:`) would serve every such board.
+      this._hint(i18n('composePage_noBoardName'), HINT_ERROR);
+      return true;
+    }
     this._set({ mode: 'probe', kind, request: null, notice: null, progress: { phase: 'probe', screen: null } });
     let answered = false;
     const started = session.probe(kind, (answer) => {
