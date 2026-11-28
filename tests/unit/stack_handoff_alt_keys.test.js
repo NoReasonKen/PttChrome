@@ -46,7 +46,7 @@ describe("Handoff.takeKey: an Alt remap on the article list is its Ctrl key", ()
   });
 
   test("an Alt letter the list does not present is refused with the hint, like its Ctrl key", () => {
-    for (const key of ["t", "j", "p"]) {
+    for (const key of ["t", "j", "k"]) {
       const alt = handoff();
       expect(alt.h.takeKey(keyEvent(key, { altKey: true, code: "Key" + key.toUpperCase() }))).toBe("refusedOnLayer");
       expect(alt.hints).toHaveLength(1);

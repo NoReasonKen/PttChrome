@@ -1607,6 +1607,24 @@ export function articleLeftoverKey(e, opts) {
   return 'refuse';
 }
 
+const ARTICLE_REPLY_KEYS = 'yYrR';
+
+// The reply keys open the compose page (#208) where the core takes the action;
+// false (no compose, or it declined) keeps the native route. Never over a mail
+// (#196) or while a native prompt is already mirrored.
+export function openReplyCompose(er, ch) {
+  if (typeof ch !== 'string' || ch.length !== 1 || ARTICLE_REPLY_KEYS.indexOf(ch) < 0) return false;
+  if (!er._enabled || !er.startedEasyReading || er._functionMode) return false;
+  if (er._readingMail && er._readingMail()) return false;
+  return !!er._core?.openCompose?.('reply');
+}
+
+// A reply from outside the keys (the article footer's button, the toolbar's):
+// true when the compose page took it.
+EasyReading.prototype.openReplyCompose = function(ch) {
+  return openReplyCompose(this, ch == null ? 'y' : ch);
+};
+
 // The article on screen is a mail (#196): it was opened from the mailbox's
 // list, which waits suspended while it is read.
 EasyReading.prototype._readingMail = function() {
@@ -1701,6 +1719,7 @@ EasyReading.prototype.noteTextInput = function(text, isPasting) {
   if (this.refuseText(text, isPasting ? 'paste' : 'text'))
     return true;
   if (this._functionMode) return false;
+  if (!isPasting && openReplyCompose(this, text)) return true;
   this.enterNativeRoute(text);
   return false;
 };
@@ -1969,6 +1988,9 @@ EasyReading.prototype._wireBusy = function() {
   // 會讓自動翻頁插進線路 —— 而且探路收尾按 ⏎ 回文章那一幀正好會讓 functionMode
   // 退出，等於把翻頁重新打開。所以這裡問的是 busy 不是 active。
   if (core.longPush && core.longPush.busy) return true;
+  // A reply or post drives PTT's screens (#208); its end wakes paging again
+  // (ComposeSession._finish → onWireIdle).
+  if (core.compose && core.compose.busy) return true;
   // A failed article operation holds the article: nothing is sent (#193).
   if (core.articleHold && core.articleHold.held) return true;
   return false;
@@ -2741,6 +2763,7 @@ EasyReading.prototype._leftoverKey = function(e) {
     return true;
   }
   if (what === 'native') {
+    if (openReplyCompose(this, e.key)) return true;
     this.enterNativeRoute(e.key);
     // The help sheet opens at this keypress (help_menu.expect, #222) and is a
     // modal before the key's own keypress arrives, which is a separate event

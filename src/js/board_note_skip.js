@@ -217,6 +217,7 @@ BoardNoteSkip.prototype = {
     return !!(
       (c.aidNavigation && c.aidNavigation.active) ||
       (c.longPush && c.longPush.busy) ||
+      (c.compose && c.compose.busy) ||
       (c.logout && c.logout.active)
     );
   },

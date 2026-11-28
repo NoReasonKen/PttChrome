@@ -151,6 +151,14 @@ static void seed_moderators(boardheader_t *bh, const char *list)
     }
 }
 
+static void append_body(const char *fpath, const char *text)
+{
+    FILE *af = fopen(fpath, "a");
+    if (!af) die("body open");
+    fprintf(af, "%s\n", text);
+    fclose(af);
+}
+
 static void seed(const char *path)
 {
     FILE *fp = fopen(path, "r");
@@ -159,8 +167,15 @@ static void seed(const char *path)
     int bid = 0;
     char bname[IDLEN + 1] = "";
     int serial = 0, bottoms = 0;
+    // The last A article: its body is the L lines after it, or "body" when none follow.
+    char art[PATHLEN] = "";
+    int art_lines = 0;
     while (fgets(line, sizeof(line), fp)) {
         line[strcspn(line, "\n")] = 0;
+        if (art[0] && line[0] != 'L') {
+            if (!art_lines) append_body(art, "body");
+            art[0] = 0;
+        }
         char *f[8] = {0};
         int n = 0;
         for (char *p = line; n < 8; ) {
@@ -238,9 +253,11 @@ static void seed(const char *path)
                 fprintf(af, STR_AUTHOR1 " %s (%s) " STR_POST1 " %s\n", fh.owner, fh.owner, bname);
                 fprintf(af, "\xbc\xd0\xc3" "D: %s\n", fh.title);
                 fprintf(af, "\xae\xc9\xb6\xa1: Sun Sep 27 12:00:00 2026\n");
-                fprintf(af, "\nbody\n");
+                fprintf(af, "\n");
                 fclose(af);
             }
+            STRLCPY(art, fpath);
+            art_lines = 0;
             setbdir(dir, bname);
             if (append_record(dir, &fh, sizeof(fh)) < 0) die("append_record");
         } else if (f[0][0] == 'N' && n >= 2) {
@@ -262,8 +279,14 @@ static void seed(const char *path)
             STRLCPY(wb_from[wb_count], f[1]);
             STRLCPY(wb_text[wb_count], f[2]);
             wb_count++;
+        } else if (f[0][0] == 'L' && n >= 2) {
+            // One body line of the last A article (a long quote, a line wider than the screen).
+            if (!art[0]) die("L before A");
+            append_body(art, f[1]);
+            art_lines++;
         }
     }
+    if (art[0] && !art_lines) append_body(art, "body");
     fclose(fp);
     // getbnum 對 bsorted 做二分搜尋：用 upstream 自己的排序（板名／分類兩份）。
     sort_bcache();
@@ -297,7 +320,8 @@ int main(int argc, char *argv[])
     char home[PATHLEN];
     sethomepath(home, "tester");
     char cmd[PATHLEN * 2];
-    snprintf(cmd, sizeof(cmd), "mkdir -p %s", home);
+    // tmp/: post_draft_path writes a new post there before bof names it.
+    snprintf(cmd, sizeof(cmd), "mkdir -p %s tmp", home);
     if (system(cmd)) die("mkdir home");
 
     seed(argv[2]);

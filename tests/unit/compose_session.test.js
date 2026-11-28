@@ -1,0 +1,366 @@
+// @unit-env browser
+// The compose session (src/js/compose_session.js) against upstream pttbbs
+// screens: a fake queue answers each key sequence with the scene's next frame
+// when the keys are the ones the scene sent, so a session that sends anything
+// else gets no answer.
+
+import { loadBig5Tables } from "./helpers/load_big5_tables";
+import { screenAt } from "./helpers/src_screens";
+import { ComposeSession, COMPOSE_FAIL } from "../../src/js/compose_session";
+import { classifyComposeScreen } from "../../src/js/compose_screen";
+import { classifyListScreen } from "../../src/js/list_session";
+import postFx from "./fixtures/ptt_src_screens/compose_flow_post.json";
+import replyFx from "./fixtures/ptt_src_screens/compose_flow_reply.json";
+import abortFx from "./fixtures/ptt_src_screens/compose_flow_abort.json";
+import reservedFx from "./fixtures/ptt_src_screens/compose_post_reserved.json";
+import replyCancelFx from "./fixtures/ptt_src_screens/compose_flow_reply_cancel.json";
+import quoteFx from "./fixtures/ptt_src_screens/compose_quote_reply.json";
+import quoteAllFx from "./fixtures/ptt_src_screens/compose_quote_all.json";
+import quoteLongFx from "./fixtures/ptt_src_screens/compose_quote_long.json";
+import quoteWideFx from "./fixtures/ptt_src_screens/compose_quote_wide.json";
+
+beforeAll(() => loadBig5Tables());
+
+// PTT replaying a scene from the frame named `from`. holdBefore: the frame
+// whose answer waits until release() (keys on the wire, no answer yet).
+function replay(fx, from, { holdBefore } = {}) {
+  let at = fx.frames.findIndex((f) => f.name === from);
+  let shown = screenAt(fx, at);
+  const sent = [];
+  let pending = null;
+  let held = null;
+  const facts = () => ({ ...shown.facts, kind: classifyListScreen(shown.facts).kind });
+  // The scene's real TermBuf for what the session reads cell by cell (the
+  // quote in PTT's editor).
+  const buf = {
+    rows: fx.rows,
+    cols: fx.cols,
+    getRowText: (i, a = 0, b = fx.cols) => shown.buf.getRowText(i, a, b),
+    get lines() {
+      return shown.buf.lines;
+    },
+    get pageState() {
+      return facts().kind === "article" ? 3 : 2;
+    },
+  };
+  const answer = (cmd) => {
+    at += 1;
+    shown = screenAt(fx, at);
+    const result = cmd.expect(null, facts());
+    if (result) cmd.onDone(result);
+    else cmd.onFail("timeout");
+  };
+  const queue = {
+    enqueue(cmd) {
+      sent.push(cmd.keys);
+      const next = fx.frames[at + 1];
+      if (!next) return cmd.onFail("timeout");
+      if (next.keys !== cmd.keys) {
+        pending = cmd;
+        return;
+      }
+      if (next.name === holdBefore && !held) {
+        held = cmd;
+        return;
+      }
+      answer(cmd);
+    },
+    flush() {
+      const cmd = pending;
+      pending = null;
+      if (cmd && cmd.onFlushed) cmd.onFlushed();
+    },
+  };
+  const release = () => answer(held);
+  const core = { buf };
+  return { core, buf, queue, sent, release, frame: () => fx.frames[at].name };
+}
+
+const sessionOn = (ptt) => new ComposeSession(ptt.core, null, ptt.buf, ptt.queue);
+
+test("a post goes through every screen to the list", () => {
+  const ptt = replay(postFx, "list");
+  const onResult = vi.fn();
+  const labels = classifyComposeScreen(screenAt(postFx, "category").rowTexts).labels;
+  const session = sessionOn(ptt);
+  session.start(
+    { kind: "post", title: "Hello", text: "line one\nline two", category: "1" },
+    { categories: labels },
+    onResult,
+  );
+  expect(onResult).toHaveBeenCalledWith({ kind: "done" });
+  expect(ptt.frame()).toBe("list-after");
+  expect(session.active).toBe(false);
+});
+
+test("a post holds PTT's frames under the list until it is back", () => {
+  const ptt = replay(postFx, "list", { holdBefore: "category" });
+  ptt.core.view = { navigationEnded: vi.fn() };
+  const labels = classifyComposeScreen(screenAt(postFx, "category").rowTexts).labels;
+  const session = sessionOn(ptt);
+  session.start(
+    { kind: "post", title: "Hello", text: "line one\nline two", category: "1" },
+    { categories: labels },
+    () => {},
+  );
+  expect(session.holding).toBe(true);
+  expect(ptt.core.view.navigationEnded).not.toHaveBeenCalled();
+  ptt.release();
+  expect(ptt.frame()).toBe("list-after");
+  expect(session.holding).toBe(false);
+  expect(ptt.core.view.navigationEnded).toHaveBeenCalledTimes(1);
+});
+
+test("a reply holds nothing itself: the article hold keeps the article", () => {
+  const ptt = replay(replyFx, "article", { holdBefore: replyFx.frames[1].name });
+  const session = sessionOn(ptt);
+  session.start({ kind: "reply", title: "Re: x", text: "answer", destination: "board" }, {}, () => {});
+  expect(session.active).toBe(true);
+  expect(session.holding).toBe(false);
+});
+
+test("a reply from the article goes to the board", () => {
+  const ptt = replay(replyFx, "article");
+  const onResult = vi.fn();
+  sessionOn(ptt).start(
+    { kind: "reply", title: "Re: [問題] 第一篇測試文章", text: "answer", destination: "board" },
+    {},
+    onResult,
+  );
+  expect(onResult).toHaveBeenCalledWith({ kind: "done" });
+  expect(ptt.frame()).toBe("list-after");
+});
+
+test("the probe reads the board's categories and leaves PTT's flow", () => {
+  const ptt = replay(abortFx, "list");
+  const onAnswer = vi.fn();
+  sessionOn(ptt).probe("post", onAnswer);
+  expect(ptt.sent).toEqual(["\x10", "\x03", "\x03"]);
+  expect(onAnswer).toHaveBeenCalledWith({
+    blocked: false,
+    categories: ["問題", "建議", "討論", "心得", "閒聊", "請益", "情報", "公告"],
+  });
+  expect(ptt.frame()).toBe("post-left");
+});
+
+test("PTT's refusal is passed on in its own words, after leaving", () => {
+  const ptt = replay(reservedFx, "list");
+  const onResult = vi.fn();
+  sessionOn(ptt).start(
+    { kind: "post", title: "x", text: "x", category: "8" },
+    { categories: ["問題", "建議", "討論", "心得", "閒聊", "請益", "情報", "公告"] },
+    onResult,
+  );
+  expect(ptt.sent).toEqual(["\x10", "8\r", "\x03"]);
+  expect(onResult).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "fail", source: "ptt", reason: "reservedCategory" }),
+  );
+});
+
+test("cancel before PTT answers leaves from the screen shown", () => {
+  const ptt = replay(abortFx, "list");
+  const onResult = vi.fn();
+  const session = sessionOn(ptt);
+  session.start({ kind: "post", title: "x", text: "x", category: "1" }, { categories: ["問題"] }, onResult);
+  // PTT shows the category; the answer to "1⏎" has not come.
+  expect(ptt.sent).toEqual(["\x10", "1\r"]);
+  expect(session.active).toBe(true);
+  session.cancel();
+  expect(ptt.sent).toEqual(["\x10", "1\r", "\x03", "\x03"]);
+  expect(onResult).toHaveBeenCalledWith({
+    kind: "cancel",
+    source: "client",
+    reason: COMPOSE_FAIL.cancelled,
+    message: "",
+  });
+  expect(session.active).toBe(false);
+});
+
+test("a second start while one runs is refused", () => {
+  const ptt = replay(abortFx, "list");
+  const session = sessionOn(ptt);
+  session.start({ kind: "post", title: "x", text: "x" }, {}, () => {});
+  expect(session.start({ kind: "post", title: "y", text: "y" }, {}, () => {})).toBe(false);
+  expect(session.probe("post", () => {})).toBe(false);
+});
+
+test("the reply probe reads the destinations and opens the article again", () => {
+  const ptt = replay(abortFx, "article");
+  const onAnswer = vi.fn();
+  const session = sessionOn(ptt);
+  session.probe("reply", onAnswer);
+  expect(ptt.sent).toEqual(["y", "q\r", "\r"]);
+  expect(onAnswer).toHaveBeenCalledWith({ blocked: false, mail: true });
+  expect(ptt.frame()).toBe("reopened");
+  expect(session.active).toBe(false);
+});
+
+test("a reply cancelled in the editor leaves PTT's flow and opens the article again", () => {
+  const ptt = replay(replyCancelFx, "article");
+  const onResult = vi.fn();
+  const session = sessionOn(ptt);
+  session.start(
+    { kind: "reply", title: "Re: [問題] 第一篇測試文章", text: "answer", destination: "board" },
+    {},
+    onResult,
+  );
+  // The text is in; the save (^X) has no answer yet.
+  expect(ptt.sent.slice(-2)).toEqual(["answer", "\x18"]);
+  session.cancel();
+  expect(ptt.sent.slice(-4)).toEqual(["\x11", "y", " ", "\r"]);
+  expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ kind: "cancel" }));
+  expect(ptt.frame()).toBe("reopened");
+});
+
+test("a reply is only started in an article", () => {
+  const ptt = replay(abortFx, "list");
+  expect(sessionOn(ptt).probe("reply", () => {})).toBe(false);
+  expect(ptt.sent).toEqual([]);
+});
+
+test("a reset on disconnect drops the run without a key, a hold or a report", () => {
+  const ptt = replay(abortFx, "list");
+  ptt.core.articleHold = { run: vi.fn(), done: vi.fn(), fail: vi.fn() };
+  const onResult = vi.fn();
+  const onChange = vi.fn();
+  const session = sessionOn(ptt);
+  session.onChange = onChange;
+  session.start({ kind: "post", title: "x", text: "x", category: "1" }, { categories: ["問題"] }, onResult);
+  expect(ptt.sent).toEqual(["\x10", "1\r"]);
+  session.reset();
+  expect(session.active).toBe(false);
+  expect(onChange).toHaveBeenLastCalledWith(null);
+  // The App flushes the queue after the reset: the step in flight gives way.
+  ptt.queue.flush();
+  expect(ptt.sent).toEqual(["\x10", "1\r"]);
+  expect(onResult).not.toHaveBeenCalled();
+  expect(ptt.core.articleHold.fail).not.toHaveBeenCalled();
+});
+
+// ---------------------------------------------------------------------------
+// The quote fetch (stage 2): PTT's own quote, read from PTT's editor
+// ---------------------------------------------------------------------------
+
+const RIGHT = "\x1b[C";
+const DOWN = "\x1b[B";
+// Up to the editor, then out without saving and into the article again.
+const TO_EDITOR = (answer) => ["y", "f\r", "y\r", answer];
+const LEAVE = ["\x11", "y", " ", "\r"];
+
+test("a quote fetch reads PTT's Y quote and opens the article again", () => {
+  const ptt = replay(quoteFx, "article");
+  ptt.core.articleHold = { run: vi.fn(), done: vi.fn(), fail: vi.fn() };
+  const onResult = vi.fn();
+  const session = sessionOn(ptt);
+  expect(session.fetchQuote("quote", onResult)).toBe(true);
+  expect(ptt.sent).toEqual([...TO_EDITOR("y\r"), ...LEAVE]);
+  expect(onResult).toHaveBeenCalledWith({
+    kind: "done",
+    mode: "quote",
+    text: "※ 引述《alice (alice)》之銘言：\n: body\n",
+  });
+  expect(ptt.frame()).toBe("reopened");
+  expect(session.active).toBe(false);
+  // The article is held while PTT's flow is on screen, as for the probe.
+  expect(ptt.core.articleHold.run).toHaveBeenCalledWith("compose");
+  expect(ptt.core.articleHold.done).toHaveBeenCalledWith("compose");
+});
+
+test("a quote fetch answers PTT's All for the whole article", () => {
+  const ptt = replay(quoteAllFx, "article");
+  const onResult = vi.fn();
+  sessionOn(ptt).fetchQuote("all", onResult);
+  expect(ptt.sent).toEqual([...TO_EDITOR("a\r"), ...LEAVE]);
+  expect(onResult).toHaveBeenCalledWith({
+    kind: "done",
+    mode: "all",
+    text:
+      "※ 引述《alice (alice)》之銘言：\n" +
+      ": 標題: [問題] 第一篇測試文章\n" +
+      ": 時間: Sun Sep 27 12:00:00 2026\n" +
+      ":\n" +
+      ": body\n",
+  });
+});
+
+test("a quote longer than the editor window is read page by page", () => {
+  const ptt = replay(quoteLongFx, "article");
+  const onResult = vi.fn();
+  sessionOn(ptt).fetchQuote("quote", onResult);
+  expect(ptt.sent).toEqual([...TO_EDITOR("y\r"), "\x01\x06", "\x01\x06", ...LEAVE]);
+  // PTT's own rules: the blank line and the quote two levels up are dropped,
+  // the signature is cut at "--".
+  const lines = ["※ 引述《quinn (quinn)》之銘言："];
+  for (let n = 1; n <= 50; ++n) {
+    if (n === 10 || n === 21) continue;
+    lines.push(n === 20 ? ": : an earlier quote" : `: 第 ${n} 行：引文要一字不差。`);
+  }
+  expect(onResult).toHaveBeenCalledWith({ kind: "done", mode: "quote", text: lines.join("\n") + "\n" });
+  expect(ptt.frame()).toBe("reopened");
+});
+
+test("quote lines wider than the screen are read margin by margin", () => {
+  const ptt = replay(quoteWideFx, "article");
+  const onResult = vi.fn();
+  sessionOn(ptt).fetchQuote("quote", onResult);
+  expect(ptt.sent).toEqual([
+    ...TO_EDITOR("y\r"),
+    "\x01" + DOWN.repeat(2) + RIGHT.repeat(79),
+    "\x01" + DOWN.repeat(4) + RIGHT.repeat(144),
+    ...LEAVE,
+  ]);
+  expect(onResult).toHaveBeenCalledWith({
+    kind: "done",
+    mode: "quote",
+    text: [
+      "※ 引述《quinn (quinn)》之銘言：",
+      ": wide lines",
+      ": " + "0123456789".repeat(10),
+      ": " + "b".repeat(76) + "中文寬字跨過畫面右緣的一行",
+      ": " + "c".repeat(69) + "中文跨過第七十二欄的邊界還要再長一點才會超過八十欄",
+      ": " + "d".repeat(76) + " a space at the edge and more words after it",
+      ": " + "f".repeat(141) + "長".repeat(28),
+      ": the end",
+      "",
+    ].join("\n"),
+  });
+});
+
+test("a cancel during a quote fetch is taken at PTT's next frame, then PTT's flow is left", () => {
+  const ptt = replay(quoteFx, "article", { holdBefore: "editor" });
+  const onResult = vi.fn();
+  const session = sessionOn(ptt);
+  session.fetchQuote("quote", onResult);
+  // The quote prompt's answer is on the wire; PTT has not drawn the editor.
+  expect(ptt.sent).toEqual(TO_EDITOR("y\r"));
+  session.cancel();
+  expect(ptt.sent).toEqual(TO_EDITOR("y\r"));
+  expect(onResult).not.toHaveBeenCalled();
+  ptt.release();
+  // Left from the editor PTT then showed, not from the quote prompt.
+  expect(ptt.sent).toEqual([...TO_EDITOR("y\r"), ...LEAVE]);
+  expect(onResult).toHaveBeenCalledWith({
+    kind: "cancel",
+    source: "client",
+    reason: COMPOSE_FAIL.cancelled,
+    message: "",
+  });
+  expect(ptt.frame()).toBe("reopened");
+  expect(session.active).toBe(false);
+});
+
+test("a quote fetch reports before easy reading's idle pass", () => {
+  const ptt = replay(quoteFx, "article");
+  const onWireIdle = vi.fn();
+  ptt.core.easyReading = { onWireIdle, _enterFunctionMode: vi.fn() };
+  const idleAtReport = [];
+  sessionOn(ptt).fetchQuote("quote", () => idleAtReport.push(onWireIdle.mock.calls.length));
+  expect(idleAtReport).toEqual([0]);
+  expect(onWireIdle).toHaveBeenCalledWith({ force: true });
+});
+
+test("a quote fetch needs a mode PTT's quote prompt offers", () => {
+  const ptt = replay(quoteFx, "article");
+  expect(sessionOn(ptt).fetchQuote("none", () => {})).toBe(false);
+  expect(ptt.sent).toEqual([]);
+});

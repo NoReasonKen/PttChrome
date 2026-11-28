@@ -6,10 +6,9 @@
 // 這裡的每一個位元組都是 upstream 程式碼吐的。
 //
 // fixture 由 tools/ptt-src-screens/generate.sh 重產（場景表 scenes.mjs、種子 seed.tsv）。
-// Checked-in snapshots come from pttbbs babcbce921843cfb535a6173cc78355ac31cfdec;
+// Checked-in snapshots come from pttbbs 99854388 (earlier scenes unchanged since babcbce9);
 // the nightly workflow replaces them with screens generated from upstream HEAD.
-import { TermBuf } from "../../src/js/term_buf";
-import { AnsiParser } from "../../src/js/ansi_parser";
+import { screenAt } from "./helpers/src_screens";
 import { classifyListScreen } from "../../src/js/list_session";
 import { boardEntryArms, boardNoteDecision } from "../../src/js/board_note_skip";
 import {
@@ -21,7 +20,7 @@ import {
 } from "../../src/js/board_list_parse";
 import { parseHelpMenuScreen } from "../../src/js/help_menu";
 import { isHomeScreen, parseFavRow } from "../../src/js/home_dashboard";
-import { parseStatusRow } from "../../src/js/string_util";
+import { parseStatusRow, u2b } from "../../src/js/string_util";
 import { subjectMatches } from "../../src/js/long_push_anchor";
 import {
   articleContextFromScreen,
@@ -71,42 +70,23 @@ import { markReadPromptShown } from "../../src/js/mark_read_prompt";
 import { resolveDismiss, DISMISS_INPUT } from "../../src/js/screen_dismiss";
 import { isGoodbyeConfirm, isAnyKeyPause, logoutEscapeKey } from "../../src/js/logout_session";
 import { parseFunctionKeys } from "../../src/js/footer_keys";
+import { classifyComposeScreen } from "../../src/js/compose_screen";
+import { QuoteReader, editorView } from "../../src/js/compose_quote";
+import composePostFx from "./fixtures/ptt_src_screens/compose_post.json";
+import composePostReservedFx from "./fixtures/ptt_src_screens/compose_post_reserved.json";
+import composeReplyFx from "./fixtures/ptt_src_screens/compose_reply.json";
+import composeReplyAbortFx from "./fixtures/ptt_src_screens/compose_reply_abort.json";
+import composeFlowPostFx from "./fixtures/ptt_src_screens/compose_flow_post.json";
+import composeFlowReplyFx from "./fixtures/ptt_src_screens/compose_flow_reply.json";
+import composeFlowAbortFx from "./fixtures/ptt_src_screens/compose_flow_abort.json";
+import {
+  composePlan,
+  initialProgress,
+  nextComposeKeys,
+  abortKeys,
+} from "../../src/js/compose_flow";
 
 loadBig5Tables();
-
-// 場景的第 0..i 幀依序餵進同一個 TermBuf（每幀只是上一幀之後 server 多吐的位元組），
-// 拍下「名為 name 的那一幀畫完」的畫面。
-function screenAt(fx, name) {
-  const idx = fx.frames.findIndex((f) => f.name === name);
-  if (idx < 0) throw new Error(`fixture 沒有名為 ${name} 的幀`);
-  const buf = new TermBuf(fx.cols, fx.rows);
-  buf.setView({
-    update() {},
-    updateCursorPos() {},
-    refreshCursorVisibility() {},
-    blinkOn: false,
-  });
-  buf.useMouseBrowsing = false;
-  const parser = new AnsiParser(buf);
-  for (let i = 0; i <= idx; ++i) parser.feed(fx.frames[i].bytes);
-  buf.notify(); // updateCharAttr＋pageState
-  clearTimeout(buf.timerUpdate);
-  if (buf._settleTimer) clearTimeout(buf._settleTimer);
-  const rowTexts = Array.from({ length: buf.rows }, (_, y) => buf.getRowText(y, 0, buf.cols));
-  return {
-    buf,
-    rowTexts,
-    facts: {
-      rowTexts,
-      rows: buf.rows,
-      curX: buf.cur_x,
-      curY: buf.cur_y,
-      // 同 easy_reading.js／board_note_skip.js 的呼叫端
-      row0Reversed: buf.isUnicolor(0, 0, 29),
-      row2Reversed: buf.isUnicolor(2, 0, buf.cols - 10),
-    },
-  };
-}
 
 // tools/ptt-src-screens/seed.tsv 的 Test 板（依 .DIR 順序）。
 const LONG_TITLE =
@@ -619,5 +599,170 @@ describe("upstream pttbbs 產的離站流程（xyz.c#Goodbye）", () => {
     const { screen, rowTexts } = facts("pause");
     expect(isAnyKeyPause(screen.lastRowText)).toBe(true);
     expect(isGoodbyeConfirm(rowTexts)).toBe(false);
+  });
+});
+
+// #208: every step of posting and replying, as compose_screen must see it. A
+// wrong kind makes the compose session type into the wrong prompt.
+describe("upstream pttbbs compose screens (bbs.c#do_post_article, #do_reply, edit.c)", () => {
+  const classify = (fx, name) => classifyComposeScreen(screenAt(fx, name).rowTexts);
+
+  test("post: category, title, editor, save menu, result", () => {
+    expect(classify(composePostFx, "list").kind).toBe("other");
+    expect(classify(composePostFx, "category")).toEqual({
+      kind: "category",
+      labels: ["問題", "建議", "討論", "心得", "閒聊", "請益", "情報", "公告"],
+    });
+    expect(classify(composePostFx, "title")).toEqual({ kind: "title", value: "[問題]" });
+    expect(classify(composePostFx, "editor")).toMatchObject({
+      kind: "editor",
+      insert: true,
+      autoIndent: false,
+      line: 1,
+      col: 1,
+    });
+    expect(classify(composePostFx, "editor-typed")).toMatchObject({ kind: "editor", line: 1, col: 5 });
+    expect(classify(composePostFx, "save-menu")).toEqual({
+      kind: "saveMenu",
+      action: "發文",
+      target: "post",
+      canChangeTitle: true,
+      noSelfDelete: false,
+    });
+    expect(classify(composePostFx, "posted")).toEqual({ kind: "posted", credited: false });
+    expect(classify(composePostFx, "list-after").kind).toBe("other");
+  });
+
+  test("post: a moderator-only category", () => {
+    expect(classify(composePostReservedFx, "reserved").kind).toBe("reservedCategory");
+  });
+
+  test("reply from the article: destination, title, quote, save menu, result", () => {
+    expect(classify(composeReplyFx, "article").kind).toBe("other");
+    expect(classify(composeReplyFx, "destination")).toEqual({
+      kind: "replyDestination",
+      board: true,
+      mail: true,
+      both: true,
+      boardBlocked: false,
+    });
+    expect(classify(composeReplyFx, "keep-title")).toEqual({
+      kind: "keepTitle",
+      original: "Re: [問題] 第一篇測試文章",
+    });
+    expect(classify(composeReplyFx, "quote").kind).toBe("quote");
+    expect(classify(composeReplyFx, "editor").kind).toBe("editor");
+    expect(classify(composeReplyFx, "save-menu")).toMatchObject({ kind: "saveMenu", target: "reply" });
+    expect(classify(composeReplyFx, "posted").kind).toBe("posted");
+    expect(classify(composeReplyFx, "list-after").kind).toBe("other");
+  });
+
+  test("the quote is read from the editor PTT puts it in", () => {
+    const shown = screenAt(composeReplyFx, "editor");
+    const status = classifyComposeScreen(shown.rowTexts);
+    const r = new QuoteReader().next(editorView(shown.buf, status, shown.facts.curY));
+    expect(r).toEqual({ text: "※ 引述《alice (alice)》之銘言：\n: body\n" });
+  });
+
+  test("reply: new title, quote ratio, abort", () => {
+    const kind = (name) => classify(composeReplyAbortFx, name).kind;
+    expect(kind("new-title")).toBe("newTitle");
+    expect(kind("quote")).toBe("quote");
+    expect(kind("editor")).toBe("editor");
+    expect(classify(composeReplyAbortFx, "editor-typed")).toMatchObject({ kind: "editor", line: 10 });
+    expect(kind("quote-ratio")).toBe("quoteRatio");
+    expect(kind("editor-again")).toBe("editor");
+    expect(kind("abort-confirm")).toBe("abortConfirm");
+    expect(kind("aborted")).toBe("pause");
+    expect(kind("list-after")).toBe("other");
+  });
+});
+
+// #208: compose_flow.js answers each upstream screen with exactly the keys the
+// scene sent next, so PTT accepted every one of them (the scenes were made from
+// the flow's own answers). Keys reach PTT as Big5, as the session sends them.
+describe("compose_flow against upstream screens", () => {
+  const frameIndex = (fx, name) => fx.frames.findIndex((f) => f.name === name);
+
+  // From the frame named `from` to the end: each answer is the next frame's keys,
+  // and the flow is done on the last frame.
+  const walk = (fx, from, plan) => {
+    let progress = initialProgress();
+    const start = frameIndex(fx, from);
+    for (let i = start; i < fx.frames.length - 1; ++i) {
+      const { rowTexts } = screenAt(fx, fx.frames[i].name);
+      const answer = nextComposeKeys(plan, classifyComposeScreen(rowTexts), progress, rowTexts);
+      expect({ frame: fx.frames[i].name, keys: answer.keys && u2b(answer.keys) }).toEqual({
+        frame: fx.frames[i].name,
+        keys: fx.frames[i + 1].keys,
+      });
+      progress = answer.progress;
+    }
+    const { rowTexts } = screenAt(fx, fx.frames[fx.frames.length - 1].name);
+    return nextComposeKeys(plan, classifyComposeScreen(rowTexts), progress, rowTexts);
+  };
+
+  test("post with a category: category, title typed and checked, text, save, result", () => {
+    const labels = classifyComposeScreen(screenAt(composeFlowPostFx, "category").rowTexts).labels;
+    const plan = composePlan(
+      { kind: "post", title: "Hello", text: "line one\nline two", category: "1" },
+      labels,
+    );
+    expect(plan.title).toBe("[問題] Hello");
+    expect(walk(composeFlowPostFx, "category", plan)).toEqual({ done: true });
+  });
+
+  test("reply to the board: explicit answers, no PTT quote, an empty editor", () => {
+    const plan = composePlan({
+      kind: "reply",
+      title: "Re: [問題] 第一篇測試文章",
+      text: "answer",
+      destination: "board",
+    });
+    expect(walk(composeFlowReplyFx, "destination", plan)).toEqual({ done: true });
+  });
+
+  test("the editor holding PTT's quote is not typed into", () => {
+    const { rowTexts } = screenAt(composeReplyFx, "editor");
+    const plan = composePlan({ kind: "reply", title: "x", text: "answer" });
+    const answer = nextComposeKeys(plan, classifyComposeScreen(rowTexts), initialProgress(), rowTexts);
+    expect(answer.fail.reason).toBe("editorNotReady");
+  });
+
+  test("a title PTT does not take as typed fails instead of looping", () => {
+    const { rowTexts } = screenAt(composeFlowPostFx, "title-typed");
+    const plan = composePlan({ kind: "post", title: "Other", text: "x" });
+    const answer = nextComposeKeys(plan, classifyComposeScreen(rowTexts), {
+      ...initialProgress(),
+      titleTyped: true,
+    });
+    expect(answer.fail.reason).toBe("titleRefused");
+  });
+
+  test("a moderator-only category fails with PTT's screen", () => {
+    const { rowTexts } = screenAt(composePostReservedFx, "reserved");
+    const plan = composePlan({ kind: "post", title: "x", text: "x", category: "8" }, ["a"]);
+    expect(nextComposeKeys(plan, classifyComposeScreen(rowTexts)).fail).toMatchObject({
+      reason: "reservedCategory",
+      source: "ptt",
+    });
+  });
+
+  test("abortKeys leave a post before the editor and a reply at its destination", () => {
+    const abortAt = (fx, name) => abortKeys(classifyComposeScreen(screenAt(fx, name).rowTexts));
+    const next = (fx, name) => fx.frames[frameIndex(fx, name) + 1].keys;
+    for (const name of ["category", "title", "destination"])
+      expect([name, abortAt(composeFlowAbortFx, name)]).toEqual([name, next(composeFlowAbortFx, name)]);
+    expect(abortAt(composeFlowAbortFx, "post-left")).toBe(null);
+    expect(abortAt(composeFlowAbortFx, "reply-left")).toBe(null);
+  });
+
+  test("abortKeys leave the editor: ^Q, confirm, pause", () => {
+    const abortAt = (name) =>
+      abortKeys(classifyComposeScreen(screenAt(composeReplyAbortFx, name).rowTexts));
+    expect(abortAt("editor-again")).toBe("\x11");
+    expect(abortAt("abort-confirm")).toBe("y");
+    expect(abortAt("aborted")).toBe(" ");
+    expect(abortAt("list-after")).toBe(null);
   });
 });

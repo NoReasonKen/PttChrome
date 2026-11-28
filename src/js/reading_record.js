@@ -63,6 +63,11 @@ export const RESTORE_TABLE = {
     fail: cell('origin')
   },
   // AID 跳文：目的地就是結果（不還原）；返回的列由返回堆疊的錨帶（end 的 opts）。
+  // Replying and posting (#208): a reply that is out lands on PTT's list, whose
+  // end holds it; a probe, a cancel or a failure reopens the article at the
+  // reader's row. A post starts and ends on the list.
+  'compose-reply': { done: NONE, cancel: cell('origin'), fail: cell('origin') },
+  'compose-post': { done: NONE, cancel: cell(null, 'origin'), fail: cell(null, 'origin') },
   'aid-jump': { done: NONE, cancel: NONE, fail: NONE },
   'aid-back': { done: cell('origin'), cancel: NONE, fail: NONE },
   // 文章裡跳至文章代碼（#281，aid_navigation.jumpFromArticle）：落地就是結果；找不到

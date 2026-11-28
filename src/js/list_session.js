@@ -1766,6 +1766,7 @@ ListSession.prototype = {
     const searches = !this.isMailList() && !this.isUserList();
     if (!ctrl && searches && searchKeyOpensSheet(k.key, OWNER_ARTICLE_LIST)) return false;
     const c = this._classifyKey({ key: k.key, ctrlKey: ctrl, altKey: false, metaKey: false, shiftKey: false });
+    if (c.class === 'compose-post') return !(this._core && this._core.openCompose);
     return c.class === 'unsupported' || c.class === 'ignore';
   },
 
@@ -2114,6 +2115,13 @@ ListSession.prototype = {
 
     if (key.class === 'help') {
       this._beginHelp();
+      return;
+    }
+
+    if (key.class === 'compose-post') {
+      // openCompose drives PTT itself and returns whether it took the key.
+      const core = this._core;
+      if (!(core && core.openCompose && core.openCompose('post'))) this._refuseUnsupported('key');
       return;
     }
 
@@ -3536,7 +3544,12 @@ ListSession.prototype = {
     // list's table has them too, the mailbox has no board.
     if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === 'w' || e.key === 'y') && (page ? !mail : this._whereAmIList()))
       return { class: 'whereami', code: e.key === 'w' ? 23 : 25 };
-    if (e.ctrlKey) return { class: 'unsupported' }; // Ctrl-P 發文 etc.
+    // Ctrl-P posts: the compose screen takes it when the core offers one
+    // (core.openCompose); otherwise it is refused like the other Ctrl keys.
+    // The mailbox has no post.
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (e.key === 'p' || e.key === 'P') && !mail)
+      return { class: 'compose-post' };
+    if (e.ctrlKey) return { class: 'unsupported' }; // other Ctrl keys
     // The mailbox (#196) reads a mail with every key mail.c#mail_comms gives
     // mail_cmd_read (→ Enter r l L); its other commands (reply, forward,
     // delete, marks…) and the article list's in-place keys are refused below.

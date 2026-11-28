@@ -39,6 +39,7 @@ import {
 import {
   EMPTY_TOOLBAR_CONTEXT,
   TOOLBAR_KEYS,
+  openToolbarCompose,
   THREAD_NAV_KEYS,
   toolbarSlots,
 } from "../../js/mobile_toolbar";
@@ -216,6 +217,16 @@ export const MobileToolbar = ({
 
   const sendAction = useCallback(
     (name) => {
+      if (openToolbarCompose(pttchrome, name)) {
+        toolbarDiag(pttchrome, "action", {
+          step: "sendAction",
+          action: name,
+          outcome: "compose",
+        });
+        setPanel(null);
+        setConfirmLogout(false);
+        return;
+      }
       const k = TOOLBAR_KEYS[name];
       toolbarDiag(pttchrome, "action", {
         step: "sendAction",

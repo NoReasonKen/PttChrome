@@ -1590,3 +1590,60 @@ describe("ListSession on the online user list keeps only the keys easy reading p
     expect(ctx.s.markReadTargetAtRow(5)).toBe(null);
   });
 });
+
+// Ctrl-P (and Alt+P, its alias: the phone toolbar's post button) over the
+// article list asks the core to open the compose screen (core.openCompose,
+// 'post'). true = the core drove PTT itself, the key is consumed and the list
+// sends nothing; false or no openCompose keeps the #159 refusal.
+describe("Ctrl-P posts through core.openCompose", () => {
+  test.each([
+    ["p", { ctrlKey: true }],
+    ["P", { ctrlKey: true }],
+    ["p", { altKey: true, code: "KeyP" }],
+  ])("%s %j → openCompose('post') true: consumed, nothing sent, no hint", (key, mods) => {
+    const ctx = activeRefusalSession();
+    const openCompose = vi.fn(() => true);
+    ctx.s._core.openCompose = openCompose;
+    const e = keyEvent(key, mods);
+    ctx.s.onKeyDown(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(openCompose).toHaveBeenCalledTimes(1);
+    expect(openCompose).toHaveBeenCalledWith("post");
+    expect(ctx.sent).toEqual([]);
+    expect(ctx.enqueued).toEqual([]);
+    expect(ctx.s.state).toBe("active");
+    expect(ctx.hints).toEqual([]);
+  });
+
+  test("openCompose false → refused as before", () => {
+    const ctx = activeRefusalSession();
+    ctx.s._core.openCompose = vi.fn(() => false);
+    const e = keyEvent("p", { ctrlKey: true });
+    ctx.s.onKeyDown(e);
+    expect(ctx.s._core.openCompose).toHaveBeenCalledWith("post");
+    expectRefused(ctx, e);
+  });
+
+  test("no openCompose on the core → refused as before", () => {
+    const ctx = activeRefusalSession();
+    const e = keyEvent("p", { ctrlKey: true });
+    ctx.s.onKeyDown(e);
+    expectRefused(ctx, e);
+  });
+
+  test("the mailbox refuses Ctrl-P without asking the core", () => {
+    const ctx = activeRefusalSession();
+    ctx.s._boardName = MAIL_LIST_KEY;
+    ctx.s._core.openCompose = vi.fn(() => true);
+    ctx.s.onKeyDown(keyEvent("p", { ctrlKey: true }));
+    expect(ctx.s._core.openCompose).not.toHaveBeenCalled();
+    expect(ctx.hints).toEqual([[KEY_HINT, 4000, "error"]]);
+  });
+
+  test("wouldRefuse follows whether the core offers openCompose", () => {
+    const ctx = activeRefusalSession();
+    expect(ctx.s.wouldRefuse({ key: "p", ctrlKey: true })).toBe(true);
+    ctx.s._core.openCompose = () => false;
+    expect(ctx.s.wouldRefuse({ key: "p", ctrlKey: true })).toBe(false);
+  });
+});

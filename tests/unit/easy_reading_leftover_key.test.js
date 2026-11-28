@@ -317,3 +317,62 @@ describe("jump by code over an article (#281)", () => {
     expect(mail.hints).toHaveLength(1);
   });
 });
+
+// #208: the reply keys open the compose page first; the native route stays the
+// fallback when the core has none or declines.
+describe("reply keys over an article and the compose page", () => {
+  const article = (openCompose, { mail = false } = {}) => {
+    const er = Object.create(EasyReading.prototype);
+    er._enabled = true;
+    er.startedEasyReading = true;
+    er._functionMode = false;
+    er._core = { openCompose, listSession: mail ? { state: "suspended", isMailList: () => true } : null };
+    er._view = { flashListHint: vi.fn() };
+    er.enterNativeRoute = vi.fn();
+    return er;
+  };
+
+  test("a taken compose stops the key and skips the native route", () => {
+    for (const k of ["y", "Y", "r", "R"]) {
+      const openCompose = vi.fn(() => true);
+      const er = article(openCompose);
+      expect(er._leftoverKey(ev(k))).toBe(true);
+      expect(openCompose).toHaveBeenCalledWith("reply");
+      expect(er.enterNativeRoute).not.toHaveBeenCalled();
+    }
+  });
+
+  test("a declined or missing compose keeps the native route", () => {
+    for (const openCompose of [vi.fn(() => false), undefined]) {
+      const er = article(openCompose);
+      expect(er._leftoverKey(ev("y"))).toBe(false);
+      expect(er.enterNativeRoute).toHaveBeenCalledWith("y");
+    }
+  });
+
+  test("help keys never ask for compose", () => {
+    const openCompose = vi.fn(() => true);
+    const er = article(openCompose);
+    er._core.helpMenu = { phase: "idle" };
+    er._leftoverKey(ev("h"));
+    expect(openCompose).not.toHaveBeenCalled();
+  });
+
+  test("a mail never opens the compose page", () => {
+    const openCompose = vi.fn(() => true);
+    const er = article(openCompose, { mail: true });
+    expect(er._leftoverKey(ev("y"))).toBe(true);
+    expect(openCompose).not.toHaveBeenCalled();
+  });
+
+  test("openReplyCompose serves the footer button and is a no-op in a native mirror", () => {
+    const openCompose = vi.fn(() => true);
+    const er = article(openCompose);
+    expect(er.openReplyCompose("y")).toBe(true);
+    er._functionMode = true;
+    expect(er.openReplyCompose("y")).toBe(false);
+    er._functionMode = false;
+    expect(er.openReplyCompose("s")).toBe(false);
+    expect(openCompose).toHaveBeenCalledTimes(1);
+  });
+});

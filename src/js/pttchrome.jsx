@@ -26,6 +26,8 @@ import { BoardMarkRead } from './board_mark_read';
 import { installPullRefresh } from './pull_refresh';
 import { installPullNextArticle, installWheelNextArticle } from './pull_next_article';
 import { LongPushSession } from './long_push_session';
+import { ComposeSession } from './compose_session';
+import { ComposeController } from './compose_controller';
 import { LogoutSession } from './logout_session';
 import { BoardNoteSkip } from './board_note_skip';
 import { BackPauseHold } from './back_pause_hold';
@@ -244,6 +246,11 @@ export const App = function() {
   // 手機下拉重整（只在 mobile 版面起作用，被動監聽）。
   this._uninstallPullRefresh = installPullRefresh(this);
   this.longPush = new LongPushSession(this, this.view, this.buf, this.commandQueue);
+  // Replies and posts written on the compose page (#208): the session drives
+  // PTT's screens on the same CommandQueue, its `active` holding the reader's
+  // input as longPush's does; the controller is core.openCompose's entrance.
+  this.compose = new ComposeSession(this, this.view, this.buf, this.commandQueue);
+  this.composeController = new ComposeController(this);
   // 一鍵登出（手機按鍵列）：走 Goodbye → y → 任意鍵，由 server 自己關線。同一條
   // CommandQueue、同樣以 `active` 擋使用者輸入（serialized_op_gate）。
   this.logout = new LogoutSession(this, this.view, this.buf, this.commandQueue);
@@ -731,6 +738,11 @@ App.prototype.onClose = function() {
   // 長推文的探路成果同理：錨點是這條連線的列表游標（pttbbs getkeep），斷線就失效。
   // 不丟掉的話，重連後按下「送出」會拿舊錨點去比對新畫面。
   this.longPush.disarm();
+  // A reply or post mid-run belongs to the connection that closed: dropped
+  // before the queue's flush below could finish it as a failure (and hold the
+  // article on the next connection). The written text stays in its draft.
+  this.compose?.reset();
+  this.composeController?.reset();
   // A deep link waiting for login belongs to the session that is now gone: the
   // reconnect starts back at the login screen, and firing a jump into whatever
   // the user does next is worse than making them click the link again.
@@ -1204,6 +1216,16 @@ App.prototype.onDisableLiveHelperModalState = noop;
 App.prototype.openLongPushModal = noop;
 App.prototype.openPixivLookup = noop;
 
+// Reply or post on the compose page (#208, compose_controller.js). kind
+// 'reply' (an easy-reading article of a board) or 'post' (a board's
+// easy-reading article list). true: the compose screens took the action. false:
+// nothing was done and the caller keeps its native route (a mail, the digest, a
+// native pager or mirrored prompt, another page, compose already shown, or
+// another sequence on the wire).
+App.prototype.openCompose = function(kind) {
+  return !!(this.composeController && this.composeController.open(kind));
+};
+
 // 好讀文章底部常駐推文列按 Enter（comment_bar.js）：({ text, type }) → 探路 → 直接送，或
 // 退回長推文輸入框讓使用者看一眼。合約同上：noop ＝ ContextMenu 未 mount ⇒ 回 undefined。
 App.prototype.openQuickPush = noop;
@@ -1451,6 +1473,9 @@ App.prototype.onFunctionKey = function(bytes, label) {
     this.easyReading.switchBoard();
     return;
   }
+  // The footer's reply button: the compose page where it takes the reply
+  // (#208); otherwise PTT's own reply below.
+  if (this.view.useEasyReadingMode && this.buf.startedEasyReading && this.easyReading.openReplyCompose(bytes)) return;
   const plan = functionKeyClickPlan({
     bytes: bytes,
     mode:

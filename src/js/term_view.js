@@ -2239,6 +2239,7 @@ TermView.prototype = {
       (app.userQuery && app.userQuery.holding) ||
       (app.postInfo && app.postInfo.holding) ||
       (app.boardInfo && app.boardInfo.holding) ||
+      (app.compose && app.compose.holding) ||
       screenPageHolding(app) ||
       (app.whereAmI && app.whereAmI.holding)));
   },

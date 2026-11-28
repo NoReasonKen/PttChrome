@@ -496,7 +496,7 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
   logging out drive PTT through native screens. `ArticleHold.run(source)` keeps the article on screen meanwhile (every
   grid frame, the list on the way included, is held) with the App Bar locked; `done` lands back at the reading position,
   `fail` holds the article with the cause, as above. A failed logout keeps the article with 「登出失敗：…，下拉重新整理以重試。」.
-  Reply stays native (#208). Guarded by `tests/e2e/offline/mobile_article_operations.offline.spec.js` and
+  Replying runs the same way from the compose page (#208, `docs/compose.md`). Guarded by `tests/e2e/offline/mobile_article_operations.offline.spec.js` and
   `tests/unit/article_hold.test.js`.
 - **無返回鍵**（使用者定案）。AID 跳文的「返回原文」不屬 App Bar：是浮在 App Bar 正下方置中的 `components/AidBackButton`（桌機共用，見 `docs/easy-reading.md`「返回原文」UI）；**不可放底部**（會被工具列蓋掉，回歸守 `mobile_app_bar.offline.spec.js`）。事件規則同工具列（mousedown preventDefault＋stopPropagation）。z-index 150（低於 Mantine overlay 200）。
 - **點標題捲回頂端**（pref `mobileAppBarScrollTop`，預設開）：`app_bar_scroll_top.scrollContentToTop`，只綁在標題塊
