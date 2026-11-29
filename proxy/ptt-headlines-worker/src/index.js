@@ -12,7 +12,7 @@ export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(
       tick({ fetch, store: new D1Store(env.DB), log: (m) => console.log(m) }).then((r) => {
-        if (r.fetches !== undefined) console.log(`tick：${r.fetches} 個 ptt.cc 請求、${r.storeCalls} 次 D1，剩 ${r.job.queue.length} 個 task`);
+        if (r.fetches !== undefined) console.log(`tick：${r.fetches} 個 ptt.cc 請求（${Math.round(r.bytes / 1000)} KB）、${r.storeCalls} 次 D1，剩 ${r.job.queue.length} 個 task`);
       }),
     );
   },

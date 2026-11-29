@@ -3,6 +3,8 @@
   "name": "ptt-headlines",
   "main": "src/index.js",
   "compatibility_date": "2026-09-01",
+  // core.js 用 node:buffer 的原生 indexOf 在 bytes 上數推文標籤（不解碼成字串，省 CPU）。
+  "compatibility_flags": ["nodejs_compat"],
 
   // 每分鐘推進一點：免費方案一次最多 50 個 subrequest，一輪（約 470 個 ptt.cc 請求）
   // 要分十幾次 tick 做完。每 30 分鐘開新一輪（core.js ROUND_SEC）。

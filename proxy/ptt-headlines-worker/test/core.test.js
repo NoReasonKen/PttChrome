@@ -110,7 +110,12 @@ describe("純函式", () => {
   });
 
   test("數推／噓／→", () => {
-    expect(countTags(articleHtml({ push: 28, boo: 5, arrow: 48 }))).toEqual({ push: 28, boo: 5, arrow: 48 });
+    const bytes = new TextEncoder().encode(articleHtml({ push: 28, boo: 5, arrow: 48 }));
+    expect(countTags(bytes)).toEqual({ push: 28, boo: 5, arrow: 48 });
+    // subarray（不從 buffer 開頭）也要對
+    const padded = new Uint8Array(bytes.length + 7);
+    padded.set(bytes, 7);
+    expect(countTags(padded.subarray(7))).toEqual({ push: 28, boo: 5, arrow: 48 });
   });
 
   test("分數隨時間衰減，分子相同時新的高", () => {
@@ -128,7 +133,18 @@ describe("純函式", () => {
       { file: "b", nrec: 50, posted: now - 10 * 3600 },
       { file: "c", nrec: 12, posted: now - 600 },
     ];
-    expect(pickDetail(rows, now, 2)).toEqual(["bao-old", "a", "c"]);
+    expect(pickDetail(rows, now, now, 2)).toEqual(["bao-old", "a", "c"]);
+  });
+
+  test("超過 6 小時、1 小時內抓過內文的不重抓；6 小時內的每輪都抓", () => {
+    const now = 1_800_000_000;
+    const round = now;
+    const rows = [
+      { file: "old-fresh", nrec: 100, posted: now - 7 * 3600, detailRound: round - 2 * ROUND_SEC },
+      { file: "old-stale", nrec: 100, posted: now - 7 * 3600, detailRound: round - 3 * ROUND_SEC },
+      { file: "young", nrec: 100, posted: now - 3600, detailRound: round - ROUND_SEC },
+    ];
+    expect(pickDetail(rows, now, round)).toEqual(["old-stale", "young"]);
   });
 
   test("頭條合併：舊頭條 >24h 沿用分子，<24h 沒再搜到的移出", () => {
@@ -136,18 +152,20 @@ describe("純函式", () => {
     const round = now;
     const cands = [
       { file: file(now - 3600), title: "新", author: "u", posted: now - 3600, nrec: 30, push: 40, boo: 2, arrow: 10, detailRound: round },
-      { file: file(now - 7200), title: "列表", author: "u", posted: now - 7200, nrec: 20, push: 1, boo: 1, arrow: 1, detailRound: round - ROUND_SEC },
+      { file: file(now - 7200), title: "列表", author: "u", posted: now - 7200, nrec: 20, push: 1, boo: 1, arrow: 1, detailRound: round - 3 * ROUND_SEC },
+      { file: file(now - 8 * 3600), title: "沿用", author: "u", posted: now - 8 * 3600, nrec: 100, push: 200, boo: 0, arrow: 0, detailRound: round - 2 * ROUND_SEC },
     ];
     const prev = [
       { file: file(now - WINDOW_SEC - 60), title: "舊爆", posted: now - WINDOW_SEC - 60, num: 300 },
       { file: file(now - 5 * 3600), title: "掉出", posted: now - 5 * 3600, num: 500 },
     ];
     const items = buildHeadline({ cands, prev, size: 25, now, round });
-    expect(items.map((i) => i.title)).toEqual(["新", "列表", "舊爆"]);
+    expect(items.map((i) => i.title)).toEqual(["新", "沿用", "列表", "舊爆"]);
     expect(items[0]).toMatchObject({ rank: 1, detailed: true, num: 40 + 5 - 1 - 2, push: 40 });
-    // 上一輪抓的內文不用：本輪沒抓 ⇒ 用列表分數
-    expect(items[1]).toMatchObject({ detailed: false, num: 18, push: null });
-    expect(items[2]).toMatchObject({ cached: true, num: 300 });
+    // 內文計數 1 小時內 ⇒ 沿用；超過 1 小時 ⇒ 用列表分數
+    expect(items[1]).toMatchObject({ detailed: true, num: 198, push: 200 });
+    expect(items[2]).toMatchObject({ detailed: false, num: 18, push: null });
+    expect(items[3]).toMatchObject({ cached: true, num: 300 });
     expect(buildHeadline({ cands, prev, size: 1, now, round })).toHaveLength(1);
   });
 });
@@ -258,6 +276,17 @@ describe("tick", () => {
     expect(results.length).toBeGreaterThan(2);
     for (const r of results) expect(r.fetches + r.storeCalls).toBeLessThanOrEqual(10);
     expect((await store.headlines()).map((h) => h.board)).toEqual(["Stock", "Small"]);
+  });
+
+  test("讀取量預算：超過 byteBudget 就停，下個 tick 接著做", async () => {
+    const store = new MemoryStore();
+    const ptt = fakePtt(siteFor());
+    const cs = clockSleep(T0);
+    const results = await runRound(store, ptt, cs, { byteBudget: 3000 });
+    expect(results.length).toBeGreaterThan(3);
+    // 每次 tick 最多超過預算一個回應
+    for (const r of results) expect(r.fetches).toBeGreaterThan(0);
+    expect((await store.headlines())[0].items).toHaveLength(4);
   });
 
   test("同一輪做完後是 idle；下一個 30 分鐘開新一輪並沿用 >24h 的舊頭條", async () => {

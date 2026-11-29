@@ -15,10 +15,14 @@
 //
 // Workers 免費方案限制：一次執行最多 50 個 subrequest（ptt.cc 的 fetch 和 D1 呼叫都算，
 // 一個 db.batch 算 1 個）、CPU 10ms。所以一輪拆成一串 task 存在 job 裡，每次 tick 只做
-// 一小段（subrequestLimit 內、wallMs 內），每 flushEvery 個 task 寫一次 D1，被中斷最多重做幾個 task。
+// 一小段（subrequestLimit、byteBudget、wallMs 內），每 flushEvery 個 task 寫一次 D1，被中斷最多重做幾個 task。
+// CPU 幾乎全花在內文頁：2026-11-30 第一輪 Gossiping 的爆文頁 50–350 KB，一次 tick 抓 25 篇、
+// 用 text()＋字串 indexOf 數標籤 ⇒ 35–54ms。所以內文頁不轉字串、直接在 bytes 上找
+// （Buffer.indexOf 是原生的），每次 tick 限讀取量，超過 6 小時的文章內文 1 小時內不重抓。
 //
-// 這個檔只用 Web 標準 API，不 import 其他模組：wrangler 會把它打包進 Worker，
-// unit test 用 test/memory-store.js 代替 D1。
+// 這個檔只用 Web 標準 API ＋ node:buffer（Worker 開 nodejs_compat），不 import 其他模組：
+// wrangler 會把它打包進 Worker，unit test 用 test/memory-store.js 代替 D1。
+import { Buffer } from "node:buffer";
 
 export const PTT = "https://www.ptt.cc";
 export const HOT_URL = `${PTT}/bbs/hotboards.html`;
@@ -28,6 +32,10 @@ export const DETAIL_TOP = 40;
 export const ROUND_SEC = 30 * 60;
 export const GAP_MS = 1000;
 export const MAX_TRIES = 3;
+// 內文計數的有效期：這段時間內抓過的推／噓／→ 可以直接用。
+export const REUSE_SEC = 3600;
+// 發文超過這麼久的文章，有效期內的內文計數不重抓（推文增加得慢，排名幾乎不受影響）。
+export const STABLE_AGE_SEC = 6 * 3600;
 const MAX_SEARCH_PAGES = 30;
 const FETCH_TIMEOUT_MS = 15000;
 
@@ -111,18 +119,25 @@ export function parseSearch(html) {
   return { rows, hasOlder: OLDER_LINK.test(html) };
 }
 
-// 數內文頁的推文標籤。只用 indexOf，375 KB 的大串也 < 1ms。
-export function countTags(html) {
+// 數內文頁（UTF-8 bytes）的推文標籤。不解碼成字串：解碼是 CPU 的大宗。
+const TAG_KEY = Buffer.from('push-tag">');
+export function countTags(bytes) {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const counts = { push: 0, boo: 0, arrow: 0 };
-  const key = 'push-tag">';
-  for (let i = html.indexOf(key); i !== -1; i = html.indexOf(key, i + key.length)) {
-    const c = html[i + key.length];
-    if (c === "推") counts.push++;
-    else if (c === "噓") counts.boo++;
-    else if (c === "→") counts.arrow++;
+  const n = TAG_KEY.length;
+  for (let i = b.indexOf(TAG_KEY); i !== -1; i = b.indexOf(TAG_KEY, i + n)) {
+    const x = b[i + n];
+    const y = b[i + n + 1];
+    const z = b[i + n + 2];
+    if (x === 0xe6 && y === 0x8e && z === 0xa8) counts.push++; // 推
+    else if (x === 0xe5 && y === 0x99 && z === 0x93) counts.boo++; // 噓
+    else if (x === 0xe2 && y === 0x86 && z === 0x92) counts.arrow++; // →
   }
   return counts;
 }
+
+// 這篇的內文計數在 round 時還能不能用。
+export const detailFresh = (detailRound, round) => detailRound != null && round - detailRound <= REUSE_SEC;
 
 // 公式集中在這裡，調演算法只改這三個函式。
 export function detailNumerator({ push, boo, arrow }) {
@@ -138,8 +153,9 @@ export function score(num, posted, now) {
   return num / Math.pow(h + 1, 1.5);
 }
 
-// 要抓內文的文章：爆文全部，其餘依列表分數取前 DETAIL_TOP。
-export function pickDetail(rows, now, top = DETAIL_TOP) {
+// 要抓內文的文章：爆文全部，其餘依列表分數取前 DETAIL_TOP；
+// 發文超過 STABLE_AGE_SEC 且內文計數還有效的不重抓。
+export function pickDetail(rows, now, round, top = DETAIL_TOP) {
   const bao = rows.filter((r) => r.nrec >= 100);
   const rest = rows
     .filter((r) => r.nrec < 100)
@@ -147,14 +163,16 @@ export function pickDetail(rows, now, top = DETAIL_TOP) {
     .sort((a, b) => b.s - a.s)
     .slice(0, top)
     .map((x) => x.r);
-  return [...bao, ...rest].map((r) => r.file);
+  return [...bao, ...rest]
+    .filter((r) => !(now - r.posted >= STABLE_AGE_SEC && detailFresh(r.detailRound, round)))
+    .map((r) => r.file);
 }
 
-// cands：本輪搜尋到的文章（detailRound === round 代表本輪抓過內文）。
+// cands：本輪搜尋到的文章（detailRound 在 REUSE_SEC 內 ⇒ 用內文計數）。
 // prev：上一輪的頭條 items。回傳排好、截到 size 的 items。
 export function buildHeadline({ cands, prev = [], size, now, round }) {
   const items = cands.map((c) => {
-    const detailed = c.detailRound === round;
+    const detailed = detailFresh(c.detailRound, round);
     return {
       file: c.file,
       aid: fileToAid(c.file),
@@ -210,12 +228,14 @@ const HANDLERS = {
     };
   },
 
-  async search({ b, p }, { get, job }) {
+  async search({ b, p }, { get, job, read }) {
     const url = searchUrl(b, p);
     const res = await get(url);
     if (res.status === 404) return { next: [{ t: "pick", b }] };
     if (!res.ok) throw new HttpError(url, res.status);
-    const { rows, hasOlder } = parseSearch(await res.text());
+    const html = await res.text();
+    read(html.length * 2);
+    const { rows, hasOlder } = parseSearch(html);
     const cutoff = job.now - WINDOW_SEC;
     const fresh = rows.filter((r) => r.posted > cutoff);
     const more = hasOlder && rows.length > 0 && fresh.length === rows.length && p < MAX_SEARCH_PAGES;
@@ -227,16 +247,18 @@ const HANDLERS = {
 
   async pick({ b }, { store, job }) {
     const rows = await store.candidates(b, job.slot);
-    const files = pickDetail(rows, job.now);
+    const files = pickDetail(rows, job.now, job.slot);
     return { next: [...files.map((f) => ({ t: "detail", b, f })), { t: "finish", b }] };
   },
 
-  async detail({ b, f }, { get, job }) {
+  async detail({ b, f }, { get, job, read }) {
     const url = articleUrl(b, f);
     const res = await get(url);
     if (res.status === 404) return { ops: [{ type: "gone", board: b, file: f }] };
     if (!res.ok) throw new HttpError(url, res.status);
-    return { ops: [{ type: "detail", board: b, file: f, round: job.slot, counts: countTags(await res.text()) }] };
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    read(bytes.byteLength);
+    return { ops: [{ type: "detail", board: b, file: f, round: job.slot, counts: countTags(bytes) }] };
   },
 
   async finish({ b }, { store, job }) {
@@ -274,6 +296,8 @@ export async function tick({
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = () => {},
   subrequestLimit = 45,
+  // 每次 tick 最多讀多少 bytes 的 ptt.cc 回應（CPU 跟讀取量成正比；搜尋頁以字串長度×2 估）。
+  byteBudget = 1_500_000,
   wallMs = 40000,
   flushEvery = 5,
 }) {
@@ -305,6 +329,7 @@ export async function tick({
 
     let pending = [];
     let fetches = 0;
+    let bytes = 0;
     let lastFetch = 0;
     let sinceFlush = 0;
     const flush = async () => {
@@ -322,13 +347,13 @@ export async function tick({
       lastFetch = clock();
       return fetch(url, { headers: { cookie: "over18=1" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     };
-    const ctx = { get, store, job };
+    const ctx = { get, store, job, read: (n) => (bytes += n) };
 
     // 保留：最後一次 flush ＋ release ＋ pick／finish 自己的讀取。
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
-      if (fetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs) break;
+      if (fetches + storeCalls + RESERVE >= subrequestLimit || bytes >= byteBudget || clock() - t0 > wallMs) break;
       if (!FETCHING.has(task.t)) await flush(); // pick／finish 要讀到前面寫進 store 的資料
       job.queue.shift();
       dirty = true;
@@ -356,7 +381,7 @@ export async function tick({
       log(`本輪完成：${job.fetches} 個請求，${Object.keys(job.boards).length} 個看板`);
     }
     await flush();
-    return { job, fetches, storeCalls };
+    return { job, fetches, storeCalls, bytes };
   } finally {
     await store.release(lease);
   }

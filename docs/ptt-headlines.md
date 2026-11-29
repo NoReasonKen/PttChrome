@@ -34,8 +34,14 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
 - **D1 不用 KV**：KV 免費每天只能寫 1,000 次，而且最終一致（最多 60 秒）。每分鐘 tick 會讀到舊進度，
   重做 task。D1 強一致，所以 `lease` 表可以當鎖，防止兩個 tick 重疊。寫入量約每輪 550 列，
   一天約 2.6 萬列，免費上限是 10 萬列。
-- **CPU 10ms**：等待網路不算 CPU。實測解析 hotboards 約 0.9ms、搜尋頁約 0.5ms、數 32 KB 內文約 0.1ms
-  （都是冷啟動）。
+- **CPU 10ms**：等待網路不算 CPU，但讀進來的回應要處理。偶爾超過會被容忍，持續超過會被中止（錯誤 1102）。
+  - 第一版（2026-11-30）一次 tick 抓 25–30 頁，內文用 `text()` 解碼再數標籤，P90 35–54ms。
+    Gossiping 的爆文頁有 50–350 KB，CPU 跟讀取量成正比。
+  - 改成：
+    - 內文頁不解碼，用 `node:buffer` 的原生 `indexOf` 直接在 bytes 上找 `push-tag">`。本機 3.3 MB 約 7ms，
+      原本是解碼 10ms 加上數標籤 4ms。
+    - 每次 tick 的讀取量上限 `byteBudget` 1.5 MB。
+    - 發文超過 6 小時、1 小時內抓過內文的文章不重抓，計數 1 小時內都可以沿用（`REUSE_SEC`）。
 
 ## API（公開、唯讀）
 
@@ -64,5 +70,9 @@ npx wrangler deploy
 
 ## UNVERIFIED
 
-- 部署後的實際 CPU 時間：要在 Cloudflare dashboard 確認每次 tick < 10ms。超過的話先調小 `subrequestLimit`。
-- 從 Worker 抓 `search?q=recommend:11` 與帶 `over18` cookie 的內文頁：公告 bot 只驗過 atom feed。
+- 改版後的實際 CPU 時間：要在 Cloudflare dashboard 確認每次 tick < 10ms。超過的話先調小 `byteBudget`。
+
+## CONFIRMED
+
+- 2026-11-30 第一輪在 Cloudflare 上跑完：凌晨 26 板、381 個請求、14 分鐘、0 錯誤。Worker 抓得到
+  `search?q=recommend:11`，也抓得到帶 `over18` cookie 的內文頁。
