@@ -10,12 +10,12 @@
     "crons": ["* * * * *"]
   },
 
-  // database_id 由 `npx wrangler d1 create ptt-headlines` 產生後填入（不是 secret）。
+  // database_id 來自 `npx wrangler d1 create ptt-headlines`（不是 secret）。
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "ptt-headlines",
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "6dbaf569-71bc-456c-b8bb-f0ad63030eec"
     }
   ],
 
