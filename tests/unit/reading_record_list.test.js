@@ -756,12 +756,19 @@ describe("落地即回好讀：重新整理／搜尋／跳到未讀不切原生�
     const dismiss = step(h, "landing-dismiss");
     h.screen.rows[23] = list;
     h.screen.curY = 5;
+    // The reader's selection, away from PTT's cursor the notice returns to.
+    h.s._selectedNum = h.termBuf.listLineNums[1];
+    const selected = h.s._selectedNum;
     const rebuild = vi.spyOn(h.s, "_rebuild");
+    const reveal = vi.spyOn(h.s, "_scheduleReveal");
     dismiss.onDone(true);
     vi.advanceTimersByTime(300);
     expect(h.s.state).toBe("active");
     expect(h.s._renderMode).toBe("buffer");
     expect(rebuild).not.toHaveBeenCalled();
+    // Neither the selection nor the scroll follows PTT's cursor.
+    expect(h.s._selectedNum).toBe(selected);
+    expect(reveal).not.toHaveBeenCalled();
     expect(h.s._topNum).toBe(350010);
     expect(h.s._pendingViewport).toBe(null);
     expect(h.termBuf.listLineNums[0]).toBe(350000);

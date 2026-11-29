@@ -87,7 +87,7 @@ import { isArticleListFooter, isDigestListFooter, isMailListFooter, isSubListFoo
 import { recordFor, listRecordMatches, landingCursorNum } from './reading_record';
 import { parseUserListRow } from './user_list';
 import { markReadPromptShown } from './mark_read_prompt';
-import { readSearchResultsContext, recordSearchResults } from './search_results_context';
+import { readSearchResultsContext, recordSearchResults, validateSearchResultsContext } from './search_results_context';
 import { repeatSearch } from './repeat_search';
 import {
   windowVisibleSequence,
@@ -1424,6 +1424,12 @@ ListSession.prototype = {
     return !!(layer && layer.listPage.selectMode) && listModeOf(facts) !== 'select';
   },
 
+  // Whether the search of a revealed layer's results is running again in PTT
+  // (repeat-layer-search): PTT's frames until it ends are that search's.
+  repeatsLayerSearch: function() {
+    return !!this._layerSearch && !this._layerSearch.failed;
+  },
+
   // Whether the search of `layer`'s results can run again in PTT: 'repeatable',
   // 'running', or null once it ran and failed, or when there is no search.
   _layerSearchState: function(layer) {
@@ -2693,9 +2699,11 @@ ListSession.prototype = {
       if (hold.dismissed && this._showsSameList(now)) {
         // PTT took its box away from the page it showed before, as after a
         // search that found nothing: the list stays where the reader left it,
-        // with no reading position to restore.
+        // with no reading position to restore. PTT's cursor is wherever the
+        // last key left it, often the newest row while the reader scrolled
+        // up: neither the selection nor the scroll follows it.
         this._dropPendingViewport('same-list');
-        this._resumeInPlace(now);
+        this._resumeInPlace(now, { preserveSelection: true });
       } else {
         this._resumeBuffer(now);
         this._runAction('rebuild', now);
@@ -3322,8 +3330,12 @@ ListSession.prototype = {
       boardName: this._boardName,
       selectMode: this._selectMode,
       // The search that found these results, to run again when PTT has left
-      // them by the time Back shows them.
-      search: this._selectMode ? readSearchResultsContext(this._core, boardNameFromKey(this._boardName)) : null,
+      // them by the time Back shows them. One that cannot run again (a
+      // same-title search reads PTT's cursor row) is not kept: Back shows
+      // PTT's full list instead (#303).
+      search: this._selectMode
+        ? validateSearchResultsContext(readSearchResultsContext(this._core, boardNameFromKey(this._boardName)))
+        : null,
       edgeUp: this._edgeUp,
       edgeDown: this._edgeDown,
       stallUp: this._stallUp,
@@ -3379,9 +3391,12 @@ ListSession.prototype = {
       this._leaveHandoff === this._core.navigationStack?.handoff;
     if ((this.state !== 'suspended' && !leaving) || facts.kind !== 'clean-list' || !facts.nums) return false;
     const layer = this._keptLayer(facts.boardName);
-    // Numbers of another number space tell nothing of what is newer.
-    if (this._layerResultsLeft(facts, layer)) return false;
-    const newest = layer?.listPage.newestNum();
+    // Numbers of another number space tell nothing of what is newer: PTT's
+    // full list under the results a layer shows, or a frame of the results
+    // being left for the full list's layer (a cursor-sync jump settles on
+    // them before the leave goes out).
+    if (!layer || listModeOf(facts) !== (layer.listPage.selectMode ? 'select' : 'plain')) return false;
+    const newest = layer.listPage.newestNum();
     if (newest == null) return false;
     // A row the list hides (deleted, locked, blacklisted) is no new article
     // to the reader (#238).

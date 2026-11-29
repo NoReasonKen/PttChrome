@@ -27,7 +27,7 @@ vi.stubGlobal('document', { querySelector: () => null });
 function fakeCore() {
   const buf = Object.assign(new EventTarget(), { pageState: 2, rows: 0, cols: 80, getRowText: () => '' });
   return {
-    mobile: true, buf, view: {}, conn: { isConnected: true },
+    mobile: true, buf, view: {}, conn: Object.assign(new EventTarget(), { isConnected: true }),
     listSession: { _boardName: 'Test', listPage: () => ({}) }
   };
 }
@@ -127,6 +127,39 @@ test('a condition added to shortcut search results stacks over them like over an
   expect(kinds(stack).map(kind => kind.replace('+layer', ''))).toEqual(
     ['home', 'articleList', 'articleList:results', 'article', 'articleList:results', 'articleList:results']);
   expect(stack.revealable()).toBe(mock.layers[0]);
+});
+
+// Back from a condition reveals the results below it; when their search
+// cannot run again in PTT (a same-title `S`, a re-run PTT turns down), PTT's
+// full list is what the reader is shown, and the stack says so: the results
+// page goes, and Back from the full list reveals the page below it.
+test('results that could not be shown again give way to the full list below them', () => {
+  vi.useFakeTimers();
+  try {
+    const stack = onList();
+    const layer = () => ({ el: new EventTarget(), show: vi.fn(), hide: vi.fn(), alignReal: vi.fn(), fitViewport: () => true, destroy: vi.fn() });
+    const [home, full, first] = [layer(), layer(), layer()];
+    stack.stack = { pages: [
+      { kind: PAGE.HOME, board: 'Test', layer: true }, { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: true },
+      { kind: PAGE.ARTICLE_LIST, board: 'Test', results: true, layer: true },
+      { kind: PAGE.ARTICLE_LIST, board: 'Test', results: true }
+    ] };
+    stack.captured = [{ kind: PAGE.HOME, board: 'Test', layer: home }, { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: full },
+      { kind: PAGE.ARTICLE_LIST, board: 'Test', results: true, layer: first }];
+    stack.core.listSession.state = 'active';
+    expect(stack.begin({ level: PAGE.ARTICLE_LIST, send: () => true, finish: () => {}, cancel: () => {} })).toBe(true);
+    expect(stack.handoff.layer).toBe(first);
+    // PTT shows the full list: the results' search did not run again.
+    mock.results = false;
+    stack.pagePresented(PAGE.ARTICLE_LIST);
+    vi.runAllTimers();
+    expect(stack.handoff).toBeNull();
+    expect(kinds(stack)).toEqual(['home+layer', 'articleList']);
+    expect(full.destroy).toHaveBeenCalled();
+    expect(stack.revealable()).toBe(home);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('entering or leaving the digest drops every search page above the board list', () => {

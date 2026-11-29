@@ -294,11 +294,19 @@ export class Handoff {
   // PTT shows the board's full list, the handoff expects the last of them and
   // sends no more Left; a further one would leave the board. The legacy
   // caption proves no full list: those Backs are then followed one by one.
+  // So does Back from an article to the results it was opened from when PTT
+  // answers with the full list: the search was left on the way (an article
+  // reopened by its code, #49), and the later list Backs are covered as well.
+  // While the results' own search runs again behind their layer, PTT's next
+  // frames are that search's, not an answer: nothing is covered then.
   coverListLegs(board) {
     if (!this.legs.length || this.followTimer != null || this.presentedAt != null) return;
+    if (this.core.listSession?.repeatsLayerSearch?.()) return;
     const condition = leg => leg.level === PAGE.ARTICLE_LIST && leg.target === PAGE.ARTICLE_LIST &&
       !leg.jumpBack && sameBoard(leg.board, board);
-    if (!condition(this) || !this.legs.every(condition)) return;
+    const fromArticle = this.level === PAGE.ARTICLE && this.target === PAGE.ARTICLE_LIST && this.results &&
+      !this.jumpBack && sameBoard(this.board, board);
+    if (!(condition(this) || fromArticle) || !this.legs.every(condition)) return;
     if (!isFullBoardListFrame(searchGateFacts(this.core), board)) return;
     const covered = this.legs.length;
     Object.assign(this, this.legs.pop());

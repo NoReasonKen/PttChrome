@@ -27,6 +27,7 @@ import {
   messageOnSettle,
 } from "../../src/js/list_session";
 import { LIST_HEADER_ROWS } from "../../src/js/list_window";
+import { recordSearchResults } from "../../src/js/search_results_context";
 import { MAIL_LIST_KEY } from "../../src/js/screen_titles";
 import { LIST_CARD_ROWS } from "../../src/js/mobile_layout";
 
@@ -688,6 +689,31 @@ describe("the leave's revealing Back", () => {
     const left = leaving();
     left._dispatch(settle("menu", {}), null);
     expect(left._leaveHandoff).toBeNull();
+  });
+});
+
+// A results page's live layer keeps the search that found them, to run it
+// again when Back shows them after PTT left them (#303). A same-title search
+// (native S) reads PTT's cursor row and cannot run again: the layer keeps no
+// search, and Back lands on PTT's full list at once.
+describe("the search a results layer keeps", () => {
+  function results(filters) {
+    const core = {};
+    recordSearchResults(core, { board: "Test", filters });
+    const session = Object.assign(Object.create(ListSession.prototype), {
+      _core: core, _view: { snapshotListBuffer: () => ({}) }, _boardName: "Test", _selectMode: true,
+    });
+    return session.listPage().search;
+  }
+
+  test("a search that can run again is kept", () => {
+    expect(results([{ kind: "title", value: "Alpha" }, { kind: "author", value: "alice" }]))
+      .toEqual({ board: "Test", filters: [{ kind: "title", value: "Alpha" }, { kind: "author", value: "alice" }] });
+  });
+
+  test("a same-title search, alone or under a condition, is not", () => {
+    expect(results([{ kind: "sameTitle", value: "" }])).toBeNull();
+    expect(results([{ kind: "sameTitle", value: "" }, { kind: "title", value: "Re:" }])).toBeNull();
   });
 });
 

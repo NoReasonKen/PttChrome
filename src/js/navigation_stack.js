@@ -690,6 +690,19 @@ export class NavigationStack {
     return !!h && h.level === PAGE.ARTICLE_LIST && h.target === PAGE.ARTICLE_LIST && h.results;
   }
 
+  // Whether the Back being answered leaves search results for the article
+  // below them (#49). PTT may show its full list by then, when an earlier
+  // quick Back left a condition added to those results (#303).
+  returnsToArticle() {
+    const h = this.handoff;
+    return !!h && h.level === PAGE.ARTICLE_LIST && h.target === PAGE.ARTICLE;
+  }
+
+  // Whether a Back is being answered (#120).
+  answeringBack() {
+    return !!this.handoff;
+  }
+
   // Whether the stack holds shortcut search results: results opened from an
   // article (#49).
   holdsShortcutResults() {
@@ -818,6 +831,14 @@ export class NavigationStack {
     this.handoff = null;
     this.captured.length = Math.max(0, this.stack.pages.length - 2);
     this.stack = popPage(this.stack).stack;
+    // Results revealed by Back from a condition whose search could not run
+    // again (a same-title `S`, a re-run PTT turned down): PTT shows the full
+    // list below them, which is the real page now (#303).
+    const board = listBoard(core);
+    if (how === 'presented' && h.target === PAGE.ARTICLE_LIST && h.results && board &&
+        core.buf.pageState === 2 && !this._showsSearchResults()) {
+      this._shown({ kind: PAGE.ARTICLE_LIST, board });
+    }
     // PTT left the route the stack describes, or never confirmed it: nothing
     // below is known to be the way back. A pause on the way (#189) is such a
     // detour too.
