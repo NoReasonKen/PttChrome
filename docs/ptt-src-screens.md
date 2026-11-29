@@ -34,6 +34,7 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 | `fav` | `fav_load`＋`fav_add_board`（seed 的 F 列）＋`Favorite()` | 看板列表（我的最愛） |
 | `menu` | `main_menu()` | 主功能表 |
 | `menu:newmail` | `currutmp->alerts \|= ALERT_NEW_MAIL`＋`main_menu()` | 有新信的主功能表 |
+| `mail` | 註冊 tester 與 seed 的 U 列使用者（`SHM->userid`＋雜湊、passwd 記錄）後 `m_read()` | #230 信箱：寫信（^P）、回信（y）都走 upstream 的 `m_send`／`mailbox_reply`。信箱裡的信是 seed 的 M 列；只有這個入口給 tester `PERM_READMAIL` |
 | `wmsg:default`／`wmsg:ofo` | 收下 seed 的 W 列水球（`write_request`）＋`main_menu()`；ofo 加 `UF_WMSG_OFO` | 回水球畫面（之後送 ^R）。寄件人各佔一個在線的 `SHM->uinfo`，訊息照 `write_message_full` 的欄位直接填進 `currutmp->msgs`（呼叫它會對自己送 SIGUSR2） |
 
 第 4 個參數是列數（欄數恆 80，見下「寬終端」）。
@@ -43,6 +44,7 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 `B` 開看板（之後的 A／G／N 屬於它）、`A` 一篇文章（flags `m` 標記、`b` 置底）、`G <count> <owner> <title>`
 批次產生、`N` 一列進板畫面、`F` 加進我的最愛、`W <userid> <text>` 一顆水球（只有 `wmsg` 入口會送進
 `currutmp`，其他場景的畫面不受影響）、`L <text>` 給上一篇 A 加一行內文（沒有 L 的文章內文仍是 `body`）。
+`U <userid>` 一個存在的使用者、`M <from> <date> <flags> <title>` tester 信箱裡的一封信（內文用 `L` 列；flags `r` 已讀、`m` 標記），都只有 `mail` 入口用。
 場景也能帶自己的 `seed` 列（`capture.mjs` 接在共用 seed 後面，只給那個場景用）。格式細節在 `driver.c` 檔頭。
 
 - **置底**：upstream 現行的置底是 `boardheader_t.bottom[]` 裡的 AID 參照（指回 `.DIR` 裡掛
@@ -86,6 +88,11 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 | `compose_quote_all` | `read:Test`／24 | 同上，引文答 `a⏎` | 全文引用（作者那行以外都留） |
 | `compose_quote_long` | `read:Quote`／24（場景 seed：五十行內文） | 同上，編輯器裡 ^A^F 兩次 | 引文超過一個畫面：翻頁、視窗重疊一行、`~` 列是結尾；二層引言、空行照 PTT 規則 |
 | `compose_quote_wide` | `read:Quote`／24（場景 seed：長行與中文寬字） | 同上，編輯器裡 ^A ↓↓ →×79、^A ↓×4 →×144 | 超過 79 欄的行：游標移過右緣讓 edit_margin 換到 72、144；寬字在右緣畫 `?`、在左緣畫 `<` |
+| `compose_mail_new` | `mail`／24（場景 seed：兩封信、使用者 alice／bob） | ^P `alice` ⏎ `Hello mail` ⏎ `answer` ^X `s⏎` `n⏎` 空白 | #230 新信每一步：recipient（`【站內寄信】`＋`請輸入使用者代號:`）、title（`主題：`）、editor、saveMenu（`寄出 私人信件`）、keepCopy（`自存底稿(Y/N)？[N]`）、`信件已寄出` 提示、回到信箱列表 |
+| `compose_mail_new_abort` | `mail`／24（同上） | ^P ^C ^P `nobody⏎` 空白 | recipient 的 ^C 靜默回列表；不存在的 ID ⇒ `這裡沒有這個人啦！` 提示（refused）、回列表 |
+| `compose_mail_reply` | `mail`／24（同上） | ⏎ `y` `y⏎` `n⏎` `answer` ^X `s⏎` `y⏎` 空白 | 讀信中回信：keepTitle（`【回  信】`）、quote、editor、saveMenu、keepCopy、`信件已寄出`、回到信箱列表（自存底稿多一封） |
+| `compose_mail_reply_abort` | `mail`／24（同上） | ⏎ `y` ^C ^C ^Q `y` 空白 ⏎ | keepTitle／quote 的 ^C（quote 的 ^C 取預設 Y，編輯器裡帶 PTT 的引文）、abortConfirm、`取消。`、回列表、再開同一封信 |
+| `compose_mail_quote` | `mail`／24（同上） | ⏎ `y` `y⏎` `y⏎` ^Q `y` 空白 ⏎ | 第二段拿引文：信的 PTT 引文進編輯器，^Q 不存離開、回到信箱列表再開信 |
 
 **加場景**：`scenes.mjs` 加一筆（第一步不送鍵；要斷言的幀取 name）→ 必要時 seed／driver 入口 →
 `sh tools/ptt-src-screens/generate.sh` → 在 test 加 describe。鍵只用 upstream 鍵表裡的鍵。
@@ -122,6 +129,10 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
 - Waterball setup uses `userinfo_t.wmsg = WMSG_ON` for senders and the recipient, and `UF_WMSG_OFO`
   for the one-to-one interface. Upstream renamed the former pager field and constants in `c4a7085f`;
   the generator follows upstream main, while committed screen fixtures retain parser coverage for older screens.
+- The mail entry reads accounts through `passwd_query`, which opens the absolute `BBSHOME/.PASSWDS` and exits when it is
+  missing. generate.sh links with `--wrap=passwd_query,--wrap=passwd_load_user` and driver.c answers from its own account
+  table (`passwd_load_user` calls `passwd_query` inside `passwd.o`, which a wrap cannot reach, so it is wrapped too).
+  The user hash is initialised to -1 first (a calloc'd SHM has every chain starting at slot 0).
 - generate.sh pins `TZ=UTC`: the status-bar clock renders in local time, so a local run in another timezone
   would rewrite every fixture with a shifted clock.
 - Local runs need a `python` executable (upstream generates `common/sys/big5.c` with it). On Ubuntu install

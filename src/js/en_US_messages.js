@@ -1,6 +1,8 @@
 export const en_US = {
   "composePage_titleReply": { "message": "Reply" },
   "composePage_titlePost": { "message": "New post" },
+  "composePage_titleMail": { "message": "Write mail" },
+  "composePage_titleMailReply": { "message": "Reply to mail" },
   "composePage_cancel": { "message": "Cancel" },
   "composePage_confirmTitle": { "message": "Leave the writing page?" },
   "composePage_confirmText": { "message": "What should happen to what you wrote?" },
@@ -9,6 +11,10 @@ export const en_US = {
   "composePage_continueEditing": { "message": "Keep editing" },
   "composePage_send": { "message": "Send" },
   "composePage_subject": { "message": "Title" },
+  "composePage_recipient": { "message": "To" },
+  "composePage_recipientPlaceholder": { "message": "PTT ID" },
+  "composePage_recipientInvalid": { "message": "A PTT ID starts with a letter and has 2 to 12 letters or digits." },
+  "composePage_keepCopy": { "message": "Keep a copy in my mailbox" },
   "composePage_text": { "message": "Text" },
   "composePage_sendTitle": { "message": "Send options" },
   "composePage_sendConfirm": { "message": "Send now" },
@@ -48,16 +54,22 @@ export const en_US = {
   "composePage_dropped": { "message": "PTT can't show these characters; they will be left out: #chars#" },
   "composePage_longLines": { "message": "#n# lines are longer than PTT allows; PTT will wrap them." },
   "composePage_tooManyLines": { "message": "The text has #n# lines, over this board's limit of #max#." },
-  "composePage_busy": { "message": "Sending the reply or post. Please wait…" },
+  "composePage_busy": { "message": "Sending the reply, post or mail. Please wait…" },
   "composePage_refusedReply": { "message": "Can't reply" },
   "composePage_refusedPost": { "message": "Can't post" },
   "composePage_failedReply": { "message": "The reply was not sent" },
   "composePage_failedPost": { "message": "The post was not sent" },
   "composePage_doneReply": { "message": "Reply sent" },
   "composePage_donePost": { "message": "Post sent" },
+  "composePage_refusedMail": { "message": "Can't write mail" },
+  "composePage_refusedMailReply": { "message": "Can't reply to this mail" },
+  "composePage_failedMail": { "message": "The mail was not sent" },
+  "composePage_failedMailReply": { "message": "The reply was not sent" },
+  "composePage_doneMail": { "message": "Mail sent" },
+  "composePage_doneMailReply": { "message": "Reply sent" },
   "composePage_stopped": { "message": "Sending stopped. The draft is kept." },
   "composePage_noBoardName": { "message": "Can't read the board name, so a post can't be started here." },
-  "composePage_notReady": { "message": "Can't send right now. Go back to the article or article list and try again." },
+  "composePage_notReady": { "message": "Can't send right now. Go back to the article, article list, mail or mailbox and try again." },
   "composePage_progressProbe": { "message": "Asking PTT whether you can write here…" },
   "composePage_progressSending": { "message": "Handing the text to PTT…" },
   "composePage_progressLeaving": { "message": "Leaving PTT's editor…" },
@@ -87,6 +99,7 @@ export const en_US = {
   "composePage_reason_closedReply": { "message": "Replies to this article are closed." },
   "composePage_reason_reservedCategory": { "message": "This category is for moderators only." },
   "composePage_reason_refused": { "message": "PTT refused this." },
+  "composePage_reason_recipientRefused": { "message": "PTT did not accept this recipient (no such user, or they can't receive mail)." },
   "composePage_reason_disconnected": { "message": "The connection closed; nothing was sent. What you wrote is kept as a draft." },
   "composePage_reason_unknown": { "message": "Not sent." },
   "appName": {
@@ -1836,7 +1849,7 @@ export const en_US = {
   "articleHold_retryTimeout": { "message": "The refresh timed out. Pull down to refresh and retry." },
   "articleHold_unpresented": { "message": "PTT stopped on a screen easy reading cannot show. Pull down to refresh and retry." },
   "longPush_held": { "message": "The long comment did not finish. Pull down to refresh and retry." },
-  "composePage_held": { "message": "The reply or post did not finish; the draft is kept. Pull down to refresh, then send again." },
+  "composePage_held": { "message": "The reply, post or mail did not finish; the draft is kept. Pull down to refresh, then send again." },
   "listResize_failed": { "message": "The article list could not adapt to the new screen size. Pull down to refresh and retry." },
   "articleShortcutSearch_results": { "message": "Same-author search results. Back returns to the source article." },
   "articleShortcutSearch_empty": { "message": "No matching articles. Returned to the source article." },
@@ -1980,6 +1993,9 @@ export const en_US = {
   },
   "mobileToolbar_post": {
     "message": "Post"
+  },
+  "mobileToolbar_postMail": {
+    "message": "Write"
   },
   "mobileToolbar_threadPrev": {
     "message": "Prev in thread"

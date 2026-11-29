@@ -296,3 +296,266 @@ describe("parseCategories", () => {
     expect(parseCategories("標題：x")).toBe(null);
   });
 });
+
+// Mail screens (#230), laid out as upstream mbbsd/mail.c draws them on 24 rows:
+// vs_hdr titles on row 0, getdata fields at the rows named in the source, vmsg
+// banners on the last row, hold_mail_prompt on b_lines-1.
+describe("mail (m_send, mail_reply, mailbox_reply, hold_mail_prompt)", () => {
+  const BANNER = (msg) => ` ◆ ${msg}                     [按任意鍵繼續]`;
+  const REPLY_HEAD = {
+    0: "【回  信】",
+    3: "原標題: Re: Hello",
+  };
+
+  test("recipient: the typed id after the prompt", () => {
+    expect(
+      classifyComposeScreen(screen(24, { 0: "【站內寄信】", 1: "請輸入使用者代號: alice" })),
+    ).toEqual({ kind: "recipient", value: "alice" });
+    expect(
+      classifyComposeScreen(screen(24, { 0: "【站內寄信】", 1: "請輸入使用者代號: " })),
+    ).toEqual({ kind: "recipient", value: "" });
+  });
+
+  test("recipient: the completion list below does not change the reading", () => {
+    expect(
+      classifyComposeScreen(
+        screen(24, { 0: "【站內寄信】", 1: "請輸入使用者代號: al", 3: "alice  alan  albert" }),
+      ),
+    ).toEqual({ kind: "recipient", value: "al" });
+  });
+
+  test("recipient: needs its own header", () => {
+    expect(kindOf(24, { 1: "請輸入使用者代號: alice" })).toBe("other");
+    expect(kindOf(24, { 0: "【檔案處理】", 1: "請輸入使用者代號: alice" })).toBe("other");
+  });
+
+  test("mail title: row 2 under the mail header, recipient row still above", () => {
+    expect(
+      classifyComposeScreen(
+        screen(24, { 0: "【站內寄信】", 1: "請輸入使用者代號: alice", 2: "主題：Hello" }),
+      ),
+    ).toEqual({ kind: "title", value: "Hello" });
+    expect(
+      classifyComposeScreen(
+        screen(24, { 0: "【站內寄信】", 1: "請輸入使用者代號: alice", 2: "主題：" }),
+      ),
+    ).toEqual({ kind: "title", value: "" });
+  });
+
+  test("mail title: not without the mail header", () => {
+    expect(kindOf(24, { 2: "主題：Hello" })).toBe("other");
+  });
+
+  test("mail reply: keep the title on rows 3-4 under 【回  信】", () => {
+    expect(
+      classifyComposeScreen(screen(24, { ...REPLY_HEAD, 4: "採用原標題[Y/n]? " })),
+    ).toEqual({ kind: "keepTitle", original: "Re: Hello" });
+  });
+
+  test("mail reply: the new title prefilled with the old one", () => {
+    expect(
+      classifyComposeScreen(screen(24, { ...REPLY_HEAD, 4: "新標題：Re: Hello" })),
+    ).toEqual({ kind: "newTitle", value: "Re: Hello" });
+  });
+
+  test("mail reply: the rows after the title step are not a prompt", () => {
+    expect(
+      kindOf(24, { ...REPLY_HEAD, 4: "採用原標題[Y/n]? y", 5: "收信人: alice", 6: "主  題: Re: Hello" }),
+    ).toBe("keepTitle");
+  });
+
+  test("mail reply: keepTitle and newTitle are not read without the 【回  信】 header", () => {
+    expect(kindOf(24, { 3: "原標題: Re: Hello", 4: "採用原標題[Y/n]? " })).toBe("other");
+    expect(kindOf(24, { 4: "新標題：Re: Hello" })).toBe("other");
+  });
+
+  test("mail reply: a board title on rows 19-22 still reads as before", () => {
+    expect(
+      classifyComposeScreen(
+        screen(24, { 0: "【回  信】", 20: "原標題: Re: x", 21: "採用原標題[Y/n]?" }),
+      ),
+    ).toEqual({ kind: "other" });
+    expect(kindOf(24, { ...POST_NOTE, 21: CATEGORY_ROW + "1", 22: "標題：[測試]" })).toBe("title");
+    expect(
+      classifyComposeScreen(
+        screen(24, { 20: "原標題: Re: x", 21: "採用原標題[Y/n]?" }),
+      ),
+    ).toEqual({ kind: "keepTitle", original: "Re: x" });
+  });
+
+  test("a board title step is not stolen by the mail rows", () => {
+    expect(
+      classifyComposeScreen(
+        screen(24, { 0: "【站內寄信】", 22: "標題：Hello" }),
+      ),
+    ).toEqual({ kind: "title", value: "Hello" });
+  });
+
+  test("group reply: the choice on row 2 under 【群組信件】", () => {
+    expect(
+      kindOf(24, {
+        0: "【群組信件】",
+        2: "請問要回信給原發信人(r)還是群組寄信(a)，或離開(q) [r/a/q]? ",
+      }),
+    ).toBe("groupReply");
+    expect(
+      kindOf(24, {
+        0: "【群組信件】",
+        2: "請問要回信給原發信者(r)還是全部的人(a)，或離開(q) [r/a/q]? ",
+      }),
+    ).toBe("groupReply");
+    expect(kindOf(24, { 2: "請問要回信給原發信人(r)還是群組寄信(a)，或離開(q) [r/a/q]? " })).toBe(
+      "other",
+    );
+  });
+
+  test("confirm recipient: the warning rows and the prompt", () => {
+    const r = classifyComposeScreen(
+      screen(24, {
+        0: "【回  信】",
+        2: "警告: 此篇文章的原作者帳號已被重新註冊，您的信可能被無關的新使用者收到",
+        3: "      由於 BBS 的帳號過期後可被重新註冊，",
+        7: "確定仍然要寄信給對方嗎[y/N]? ",
+      }),
+    );
+    expect(r.kind).toBe("confirmRecipient");
+    expect(r.message).toContain("警告: 此篇文章的原作者帳號已被重新註冊");
+    expect(r.message).toContain("確定仍然要寄信給對方嗎[y/N]?");
+    expect(kindOf(24, { 7: "確定仍然要寄信給此人嗎[y/N]? " })).toBe("confirmRecipient");
+  });
+
+  test("confirm recipient: only on rows 2-10", () => {
+    expect(kindOf(24, { 15: "確定仍然要寄信給此人嗎[y/N]? " })).toBe("other");
+    expect(kindOf(24, { 1: "確定仍然要寄信給此人嗎[y/N]? " })).toBe("other");
+  });
+
+  test("a missing author: the banner after the notice is a refusal", () => {
+    expect(
+      classifyComposeScreen(
+        screen(24, { 0: "【回  信】", 2: "已找不到此使用者。", [-1]: BANNER("取消寄信。") }),
+      ),
+    ).toEqual({ kind: "refused", message: "取消寄信。" });
+  });
+
+  test("mail fee prompt on b_lines-1", () => {
+    const r = classifyComposeScreen(
+      screen(24, {
+        0: "【站內寄信】",
+        22: "今日免費額度(5封)已滿，寄此封信需 5 Ptt幣，確定繼續？[y/N] ",
+      }),
+    );
+    expect(r).toEqual({
+      kind: "mailFee",
+      message: "今日免費額度(5封)已滿，寄此封信需 5 Ptt幣，確定繼續？[y/N]",
+    });
+    expect(
+      kindOf(45, { 0: "【回  信】", 43: "今日免費額度(5封)已滿，寄此封信需 5 Ptt幣，確定繼續？[y/N] " }),
+    ).toBe("mailFee");
+  });
+
+  test("mail fee: not above b_lines-1", () => {
+    expect(
+      kindOf(24, { 10: "今日免費額度(5封)已滿，寄此封信需 5 Ptt幣，確定繼續？[y/N] " }),
+    ).toBe("other");
+  });
+
+  test("recipient refusals are banners with PTT's own words", () => {
+    for (const msg of [
+      "這裡沒有這個人啦！",
+      "使用者 [bob] 無法收信",
+      "使用者 [bob] 信箱已滿，無法收信",
+      "使用者 [bob] 拒收您的信件",
+      "今日免費寄信額度(5封)已滿，寄信需 5 Ptt幣，您的現金不足！",
+      "取消。",
+      "取消寄信。",
+      "無法回信。",
+    ]) {
+      expect(classifyComposeScreen(screen(24, { 0: "【站內寄信】", [-1]: BANNER(msg) }))).toEqual({
+        kind: "refused",
+        message: msg,
+      });
+    }
+  });
+
+  test("keep a copy: the default in the brackets, a typed answer after them", () => {
+    expect(
+      classifyComposeScreen(screen(24, { 22: "已順利寄出，是否自存底稿(Y/N)？[N] " })),
+    ).toEqual({ kind: "keepCopy", defaultChoice: "N" });
+    expect(
+      classifyComposeScreen(screen(45, { 43: "已順利寄出，是否自存底稿(Y/N)？[Y] n" })),
+    ).toEqual({ kind: "keepCopy", defaultChoice: "Y" });
+  });
+
+  test("keep a copy: wins over the signature prompt still on row 0", () => {
+    expect(
+      kindOf(24, {
+        0: "請選擇簽名檔 (1-9, 0=不加 x=隨機)[x]: 1",
+        22: "已順利寄出，是否自存底稿(Y/N)？[N] ",
+      }),
+    ).toBe("keepCopy");
+  });
+
+  test("keep a copy: not from article text or the wrong rows", () => {
+    expect(kindOf(24, { 5: "已順利寄出，是否自存底稿(Y/N)？[N] " })).toBe("other");
+  });
+
+  // Text on b_lines-1 that only looks like either question: the editor (the
+  // reader's text, PTT's quote of a mail) and a mail read in the pager. The
+  // flow would type y or n plus Enter into it.
+  const KEEP_COPY_TEXT = "已順利寄出，是否自存底稿(Y/N)？[N] ";
+  const FEE_TEXT = "今日免費額度(5封)已滿，寄此封信需 5 Ptt幣，確定繼續？[y/N] ";
+  const PAGER_STATUS = "  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 01~22 行  (y)回應(X%)推文(h)說明(←)離開 ";
+
+  test.each([
+    ["keep a copy", KEEP_COPY_TEXT],
+    ["the mail fee", FEE_TEXT],
+  ])("an editor frame whose b_lines-1 holds %s is the editor", (_, line) => {
+    expect(kindOf(24, { 22: line, [-1]: EDITOR_STATUS })).toBe("editor");
+    expect(kindOf(24, { 0: "【站內寄信】", 22: ": " + line, [-1]: EDITOR_STATUS })).toBe("editor");
+    expect(kindOf(45, { 43: line, [-1]: EDITOR_STATUS })).toBe("editor");
+  });
+
+  test.each([
+    ["keep a copy", KEEP_COPY_TEXT],
+    ["the mail fee", FEE_TEXT],
+  ])("a mail in the pager whose b_lines-1 holds %s is no question", (_, line) => {
+    expect(
+      kindOf(24, { 0: " 作者  alice (Alice)", 1: " 標題  Hello", 22: line, [-1]: PAGER_STATUS }),
+    ).toBe("other");
+    expect(kindOf(24, { 3: "body", 22: line, [-1]: PAGER_STATUS })).toBe("other");
+  });
+
+  test("mail sent: the vmsg after the copy question", () => {
+    expect(
+      classifyComposeScreen(screen(24, { 22: "已順利寄出，是否自存底稿(Y/N)？[N] n", [-1]: BANNER("信件已寄出") })),
+    ).toEqual({ kind: "mailSent" });
+  });
+
+  test("a mail aborted in the editor or the save menu is a refusal banner", () => {
+    expect(classifyComposeScreen(screen(24, { [-1]: BANNER("取消。") })).kind).toBe("refused");
+  });
+
+  test("the save menu for a mail", () => {
+    expect(
+      classifyComposeScreen(
+        screen(24, {
+          0: "【檔案處理】",
+          1: "[S/V]發信 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔",
+          2: "確定要儲存檔案嗎？",
+          4: "注意：您即將 寄出 私人信件",
+        }),
+      ),
+    ).toMatchObject({ kind: "saveMenu", action: "發信", target: "mail" });
+  });
+
+  test("article or editor text holding mail strings is not a mail prompt", () => {
+    expect(
+      kindOf(24, {
+        0: "【站內寄信】 請輸入使用者代號: bob",
+        1: "已順利寄出，是否自存底稿(Y/N)？[N]",
+        2: "確定仍然要寄信給對方嗎[y/N]?",
+        [-1]: EDITOR_STATUS,
+      }),
+    ).toBe("editor");
+  });
+});

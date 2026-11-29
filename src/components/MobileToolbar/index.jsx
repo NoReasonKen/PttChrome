@@ -782,7 +782,9 @@ export const MobileToolbar = ({
         return navBtn(
           "__post",
           IconPencilPlus,
-          i18n("mobileToolbar_post"),
+          i18n(
+            context.postMail ? "mobileToolbar_postMail" : "mobileToolbar_post",
+          ),
           () => sendAction("post"),
         );
       case "refresh":

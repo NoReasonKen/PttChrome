@@ -161,6 +161,29 @@ describe('ArticleHold', () => {
     expect(hints.at(-1)).toEqual({ text: i18n('articleHold_retryTimeout'), level: HINT_ERROR });
   });
 
+  // A held failure over the mailbox or a mail (compose, #230): the hold's pull
+  // goes through article-retry before the mail refusal, so it is released and
+  // PTT's screen is presented, with no key sent.
+  describe.each([
+    ['a mail open in the pager', { 0: '作者 someone', 23: READ_ROW.replace('(y)回應', '(y)回信') }, 3],
+    ['PTT\'s mailbox list', { 0: '【郵件選單】                                         [容量]', 23: ' (h)說明 ' }, 2]
+  ])('a hold over %s', (_name, rows, pageState) => {
+    test('is offered the pull and the toolbar refresh, and a pull releases it without a key', () => {
+      const { core, show } = makeCore();
+      core.articleHold.hold({ source: 'composeSession', reason: 'client', message: 'composePage_held', cover: fakeCover() });
+      show(rows, pageState);
+      expect(core.screenRefresh.target()).toEqual({ kind: 'article-retry' });
+      expect(core.screenRefresh.topShown()).toBe(true);
+      expect(mobileToolbarContext(core).refresh).toBe(true);
+      expect(core.screenRefresh.refresh('pull')).toBe(true);
+      expect(core.articleHold.held).toBe(false);
+      expect(core.easyReading.settleFunctionMode).toHaveBeenCalled();
+      expect(core.listSession.endExternalNavigation).toHaveBeenCalledWith(undefined, true);
+      expect(core.commandQueue.enqueue).not.toHaveBeenCalled();
+      expect(core.aidNavigation.refresh).not.toHaveBeenCalled();
+    });
+  });
+
   test('a retry over a screen it cannot recognise keeps the hold and sends nothing', () => {
     const { core, show, hints, logs } = makeCore();
     const cover = fakeCover();

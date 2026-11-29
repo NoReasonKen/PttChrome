@@ -1,4 +1,4 @@
-// Drafts of replies and posts (#208): local drafts replace PTT's temporary
+// Drafts of replies, posts and mail (#208, #230): local drafts replace PTT's temporary
 // files, and are saved automatically while the reader writes.
 //
 // Kept under their own localStorage key, outside pttchrome.pref.v1, for the
@@ -13,9 +13,13 @@ const STORE_KEY = 'pttchrome.compose.drafts.v1';
 // The most recent drafts kept; older ones are dropped.
 export const MAX_DRAFTS = 20;
 
-// reply: { kind: 'reply', board, aid, title }; post: { kind: 'post', board }.
+// reply: { kind: 'reply', board, aid, title }; post: { kind: 'post', board };
+// mail: { kind: 'mail' } (one new-mail draft; its recipient is in the draft);
+// mailReply: { kind: 'mailReply', recipient, title }.
 export function composeDraftKey(target) {
   const t = target || {};
+  if (t.kind === 'mail') return 'mail:';
+  if (t.kind === 'mailReply') return 'mail-reply:' + (t.recipient || '') + ':' + (t.title || '');
   const board = String(t.board || '').toLowerCase();
   if (t.kind === 'post') return 'post:' + board;
   return 'reply:' + board + ':' + (t.aid || t.title || '');
@@ -51,7 +55,8 @@ export function readComposeDraft(key) {
 }
 
 // draft: { key, kind, board, title, text, ... } — any further fields the page
-// keeps (quote mode, destination, category, signature) are stored as given. A
+// keeps (quote mode, destination, category, signature, a mail's recipient and
+// keepCopy) are stored as given. A
 // draft without text is removed instead: a title alone (a reply's is always
 // filled in) is not worth keeping.
 export function writeComposeDraft(draft, now = Date.now()) {

@@ -29,7 +29,9 @@ export const USER_ID_COL_START = 10;
 export const USER_ID_COL_END = 22;
 // Bright cyan (getFg: 6 + 8).
 const FRIEND_FG = 14;
-const USER_ID_RE = /^[A-Za-z][A-Za-z0-9]{1,11}$/;
+// A PTT id: a letter, then letters or digits, 2-12 characters (also the
+// writing page's mail recipient check, #230).
+export const USER_ID_RE = /^[A-Za-z][A-Za-z0-9]{1,11}$/;
 const GONE_MARK = '離站中';
 
 // The text of cells [start, end): both ends fall between characters on a

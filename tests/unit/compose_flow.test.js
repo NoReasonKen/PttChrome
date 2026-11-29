@@ -118,3 +118,112 @@ describe("abortKeys", () => {
     expect(abortKeys({ kind })).toBe(keys);
   });
 });
+
+describe("mail (#230)", () => {
+  const mail = (over) =>
+    composePlan({ kind: "mail", recipient: " alice ", title: " Hi ", text: "a\nb", keepCopy: true, ...over });
+  const mailReply = (over) =>
+    composePlan({ kind: "mailReply", recipient: "alice", title: "Re: x", text: "a", ...over });
+  const typed = { ...initialProgress(), typed: true };
+
+  test("the plan: trimmed recipient, keepCopy, no category prefix", () => {
+    expect(mail()).toMatchObject({ kind: "mail", recipient: "alice", title: "Hi", keepCopy: true, category: "" });
+    expect(mail({ category: "1", keepCopy: undefined })).toMatchObject({
+      title: "Hi",
+      keepCopy: false,
+    });
+    expect(mailReply()).toMatchObject({ kind: "mailReply", recipient: "", keepCopy: false });
+    expect(reply().keepCopy).toBe(false);
+  });
+
+  test("recipient: Enter once the field reads it, typed first when empty", () => {
+    const empty = nextComposeKeys(mail(), { kind: "recipient", value: "" });
+    expect(empty.keys).toBe("alice");
+    expect(empty.progress.recipientTyped).toBe(true);
+    expect(nextComposeKeys(mail(), { kind: "recipient", value: "alice" }, empty.progress).keys).toBe("\r");
+  });
+
+  test("recipient: anything else, or empty after typing, is refused", () => {
+    expect(nextComposeKeys(mail(), { kind: "recipient", value: "bob" }).fail.reason).toBe(
+      FLOW_FAIL.recipientRefused,
+    );
+    const again = { ...initialProgress(), recipientTyped: true };
+    expect(nextComposeKeys(mail(), { kind: "recipient", value: "" }, again).fail.reason).toBe(
+      FLOW_FAIL.recipientRefused,
+    );
+    expect(
+      nextComposeKeys(mail({ recipient: "" }), { kind: "recipient", value: "" }).fail.reason,
+    ).toBe(FLOW_FAIL.recipientRefused);
+    expect(nextComposeKeys(reply(), { kind: "recipient", value: "" }).fail.reason).toBe(
+      FLOW_FAIL.unknownScreen,
+    );
+  });
+
+  test("mail title: cleared and typed, then Enter", () => {
+    const first = nextComposeKeys(mail(), { kind: "title", value: "" });
+    expect(first.keys).toBe("\x19Hi");
+    expect(nextComposeKeys(mail(), { kind: "title", value: "Hi" }, first.progress).keys).toBe("\r");
+  });
+
+  test("mail reply: group reply answers r, title and quote as a board reply", () => {
+    expect(nextComposeKeys(mailReply(), { kind: "groupReply" }).keys).toBe("r\r");
+    expect(nextComposeKeys(mail(), { kind: "groupReply" }).fail.reason).toBe(FLOW_FAIL.unknownScreen);
+    expect(nextComposeKeys(mailReply(), { kind: "keepTitle", original: "Re: x" }).keys).toBe("y\r");
+    expect(nextComposeKeys(mailReply(), { kind: "keepTitle", original: "Re: y" }).keys).toBe("n\r");
+    expect(nextComposeKeys(mailReply(), { kind: "quote" }).keys).toBe("n\r");
+  });
+
+  test("a board reply destination or category is not a mail screen", () => {
+    expect(
+      nextComposeKeys(mailReply(), { kind: "replyDestination", board: true }).fail.reason,
+    ).toBe(FLOW_FAIL.unknownScreen);
+    expect(nextComposeKeys(mail(), { kind: "category", labels: ["a"] }).fail.reason).toBe(
+      FLOW_FAIL.unknownScreen,
+    );
+  });
+
+  test("recipient confirmation and the fee stop the flow with PTT's words", () => {
+    expect(
+      nextComposeKeys(mailReply(), { kind: "confirmRecipient", message: "警告\n確定?" }).fail,
+    ).toEqual({ reason: "refused", source: "ptt", message: "警告\n確定?" });
+    expect(nextComposeKeys(mail(), { kind: "mailFee", message: "確定繼續？[y/N]" }).fail).toEqual({
+      reason: "refused",
+      source: "ptt",
+      message: "確定繼續？[y/N]",
+    });
+  });
+
+  test("the save menu must say mail for both mail kinds", () => {
+    const menu = (target) => ({ kind: "saveMenu", target });
+    expect(nextComposeKeys(mail(), menu("mail"), typed).keys).toBe("s\r");
+    expect(nextComposeKeys(mailReply(), menu("mail"), typed).keys).toBe("s\r");
+    expect(nextComposeKeys(mail(), menu("post"), typed).fail.reason).toBe(FLOW_FAIL.wrongTarget);
+    expect(nextComposeKeys(mailReply(), menu("reply"), typed).fail.reason).toBe(
+      FLOW_FAIL.wrongTarget,
+    );
+  });
+
+  test("keep a copy: answered explicitly, whatever PTT's default", () => {
+    const screen = { kind: "keepCopy", defaultChoice: "N" };
+    expect(nextComposeKeys(mail(), screen, saved).keys).toBe("y\r");
+    expect(nextComposeKeys(mail({ keepCopy: false }), { ...screen, defaultChoice: "Y" }, saved).keys).toBe(
+      "n\r",
+    );
+  });
+
+  test("mail sent: any key, then back on the list is done", () => {
+    const sent = nextComposeKeys(mail(), { kind: "mailSent" }, saved);
+    expect(sent.keys).toBe(" ");
+    expect(sent.progress.posted).toBe(true);
+    expect(nextComposeKeys(mail(), { kind: "other" }, sent.progress)).toEqual({ done: true });
+  });
+
+  test("abort keys for the mail screens", () => {
+    expect(abortKeys({ kind: "recipient" })).toBe("\x03");
+    expect(abortKeys({ kind: "groupReply" })).toBe("q\r");
+    expect(abortKeys({ kind: "confirmRecipient" })).toBe("n\r");
+    expect(abortKeys({ kind: "mailFee" })).toBe("n\r");
+    expect(abortKeys({ kind: "keepCopy" })).toBe("n\r");
+    expect(abortKeys({ kind: "mailSent" })).toBe(" ");
+  });
+});

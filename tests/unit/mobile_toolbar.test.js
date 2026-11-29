@@ -53,22 +53,25 @@ describe("toolbarContextFromFacts", () => {
     });
   });
   // #252: the mailbox is a list but not an article list; the title row names
-  // the board last visited, which must not make it one.
-  test("信箱列表 ⇒ 沒有發文／未讀／全部已讀／重整，到底與說明還在", () => {
+  // the board last visited, which must not make it one. Its post slot writes
+  // a new mail (#230, postMail).
+  test("信箱列表 ⇒ 發文格是寫信；沒有未讀／全部已讀／重整，到底與說明還在", () => {
     const ctx = toolbarContextFromFacts(frame(MAIL_LIST), 2, { connected: true });
     expect(ctx).toMatchObject({
-      post: false, unreadJump: false, markAllRead: false, refresh: false, search: [], end: true, help: true,
+      post: true, postMail: true, unreadJump: false, markAllRead: false, refresh: false, search: [], end: true, help: true,
+      digest: null, boardJump: false,
     });
     const owned = toolbarContextFromFacts({ ...frame(MAIL_LIST), listOwner: "article-list" }, 2, { connected: true });
-    expect(owned).toMatchObject({ post: false, unreadJump: false, markAllRead: false, refresh: false, end: true });
-    expect(toolbarSlots(owned)).toEqual([null, null, "refresh", "end", "keys", "more"]);
+    expect(owned).toMatchObject({ post: true, postMail: true, unreadJump: false, markAllRead: false, refresh: false, end: true });
+    expect(toolbarSlots(owned)).toEqual([null, "post", "refresh", "end", "keys", "more"]);
+    expect(toolbarContextFromFacts({ ...frame(MAIL_LIST), inputField: true }, 2).post).toBe(false);
   });
   test("信件 pager ⇒ 重整反灰（回信仍是鍵盤上被拒絕的入口）", () => {
     expect(toolbarContextFromFacts(frame({ 23: MAIL_ROW }), 3, { connected: true, articleBoard: "Test" }).refresh).toBe(false);
   });
   test("文章列表照舊：發文／未讀／全部已讀／重整都在", () => {
     expect(toolbarContextFromFacts(frame(LIST), 2, { connected: true })).toMatchObject({
-      post: true, unreadJump: true, markAllRead: true, refresh: true, end: true,
+      post: true, postMail: false, unreadJump: true, markAllRead: true, refresh: true, end: true,
     });
   });
   test("同一次計算帶出 App Bar 標題（mobile_app_bar.js）", () => {

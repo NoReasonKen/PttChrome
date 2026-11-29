@@ -36,6 +36,9 @@ test("before the editor: the board, PTT's title and the quote prompt's answer", 
   expect(quoteKeys("quote", { kind: "replyDestination", board: true })).toBe("f\r");
   expect(quoteKeys("quote", { kind: "replyDestination", board: false })).toBe(null);
   expect(quoteKeys("quote", { kind: "keepTitle", original: "Re: x" })).toBe("y\r");
+  expect(quoteKeys("quote", { kind: "groupReply" })).toBe("r\r");
+  expect(quoteKeys("all", { kind: "groupReply" })).toBe("r\r");
+  expect(quoteKeys("quote", { kind: "groupReply" }, true)).toBe(null);
   expect(quoteKeys("quote", { kind: "quote" })).toBe("y\r");
   expect(quoteKeys("all", { kind: "quote" })).toBe("a\r");
   // A screen a fetch does not answer, or anything once the prompt is answered.

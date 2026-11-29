@@ -21,7 +21,7 @@ import {
 import { parseHelpMenuScreen } from "../../src/js/help_menu";
 import { isHomeScreen, parseFavRow } from "../../src/js/home_dashboard";
 import { parseStatusRow, u2b } from "../../src/js/string_util";
-import { subjectMatches } from "../../src/js/long_push_anchor";
+import { articleAnchor, subjectMatches } from "../../src/js/long_push_anchor";
 import {
   articleContextFromScreen,
   isPinnedListRow,
@@ -79,6 +79,11 @@ import composeReplyAbortFx from "./fixtures/ptt_src_screens/compose_reply_abort.
 import composeFlowPostFx from "./fixtures/ptt_src_screens/compose_flow_post.json";
 import composeFlowReplyFx from "./fixtures/ptt_src_screens/compose_flow_reply.json";
 import composeFlowAbortFx from "./fixtures/ptt_src_screens/compose_flow_abort.json";
+import composeMailNewFx from "./fixtures/ptt_src_screens/compose_mail_new.json";
+import composeMailNewAbortFx from "./fixtures/ptt_src_screens/compose_mail_new_abort.json";
+import composeMailReplyFx from "./fixtures/ptt_src_screens/compose_mail_reply.json";
+import composeMailReplyAbortFx from "./fixtures/ptt_src_screens/compose_mail_reply_abort.json";
+import composeMailQuoteFx from "./fixtures/ptt_src_screens/compose_mail_quote.json";
 import {
   composePlan,
   initialProgress,
@@ -764,5 +769,132 @@ describe("compose_flow against upstream screens", () => {
     expect(abortAt("abort-confirm")).toBe("y");
     expect(abortAt("aborted")).toBe(" ");
     expect(abortAt("list-after")).toBe(null);
+  });
+});
+
+// #230: writing and replying to mail, as compose_screen and compose_flow see
+// upstream's mail.c screens.
+describe("upstream pttbbs mail compose screens (mail.c#m_send, #mail_reply)", () => {
+  const classify = (fx, name) => classifyComposeScreen(screenAt(fx, name).rowTexts);
+  const kind = (fx, name) => classify(fx, name).kind;
+  // The mail opened again with Enter after the reply was left: the pager on
+  // the same mail, by its header (as the session's anchor check reads it).
+  const expectMailAgain = (fx) => {
+    const { rowTexts, facts } = screenAt(fx, "reopened");
+    expect(classifyComposeScreen(rowTexts).kind).toBe("other");
+    expect(classifyListScreen(facts).kind).toBe("article");
+    const status = parseStatusRow(rowTexts[facts.rows - 1]);
+    const ctx = articleContextFromScreen(rowTexts[0], rowTexts[1], status, [rowTexts[2], rowTexts[3]]);
+    expect(ctx).toMatchObject({ author: "alice", title: "[問題] 想請教一件事" });
+    expect(articleAnchor(rowTexts.slice(0, 6))).toEqual({ author: "alice", subject: "[問題] 想請教一件事" });
+  };
+
+  test("new mail: recipient, title, editor, save menu, copy, sent", () => {
+    expect(kind(composeMailNewFx, "list")).toBe("other");
+    expect(classify(composeMailNewFx, "recipient")).toEqual({ kind: "recipient", value: "" });
+    expect(classify(composeMailNewFx, "recipient-typed")).toEqual({ kind: "recipient", value: "alice" });
+    expect(classify(composeMailNewFx, "title")).toEqual({ kind: "title", value: "" });
+    expect(classify(composeMailNewFx, "title-typed")).toEqual({ kind: "title", value: "Hello mail" });
+    expect(kind(composeMailNewFx, "editor")).toBe("editor");
+    expect(classify(composeMailNewFx, "editor-typed")).toMatchObject({ kind: "editor" });
+    expect(classify(composeMailNewFx, "save-menu")).toMatchObject({
+      kind: "saveMenu",
+      target: "mail",
+      action: "發信",
+    });
+    expect(classify(composeMailNewFx, "keep-copy")).toEqual({ kind: "keepCopy", defaultChoice: "N" });
+    expect(kind(composeMailNewFx, "sent")).toBe("mailSent");
+    expect(kind(composeMailNewFx, "list-after")).toBe("other");
+  });
+
+  test("new mail: an unknown recipient is PTT's refusal", () => {
+    expect(kind(composeMailNewAbortFx, "recipient")).toBe("recipient");
+    expect(kind(composeMailNewAbortFx, "cancelled")).toBe("other"); // back on the mailbox
+    expect(classify(composeMailNewAbortFx, "recipient-typed")).toEqual({ kind: "recipient", value: "nobody" });
+    const unknown = classify(composeMailNewAbortFx, "unknown");
+    expect(unknown.kind).toBe("refused");
+    expect(unknown.message).toContain("這裡沒有這個人啦");
+    expect(kind(composeMailNewAbortFx, "list-after")).toBe("other");
+  });
+
+  test("mail reply: keep title, quote, editor, save menu, copy, sent", () => {
+    expect(kind(composeMailReplyFx, "mail")).toBe("other");
+    expect(classify(composeMailReplyFx, "keep-title")).toMatchObject({ kind: "keepTitle" });
+    expect(classify(composeMailReplyFx, "keep-title").original).toMatch(/^Re: /);
+    expect(kind(composeMailReplyFx, "quote")).toBe("quote");
+    expect(kind(composeMailReplyFx, "editor")).toBe("editor");
+    expect(classify(composeMailReplyFx, "save-menu")).toMatchObject({ kind: "saveMenu", target: "mail" });
+    expect(classify(composeMailReplyFx, "keep-copy")).toEqual({ kind: "keepCopy", defaultChoice: "N" });
+    expect(kind(composeMailReplyFx, "sent")).toBe("mailSent");
+    expect(kind(composeMailReplyFx, "list-after")).toBe("other");
+  });
+
+  test("mail reply: quote, abort confirm, pause", () => {
+    expect(kind(composeMailQuoteFx, "keep-title")).toBe("keepTitle");
+    expect(kind(composeMailQuoteFx, "quote")).toBe("quote");
+    expect(kind(composeMailQuoteFx, "editor")).toBe("editor");
+    expect(kind(composeMailQuoteFx, "abort-confirm")).toBe("abortConfirm");
+    expect(kind(composeMailQuoteFx, "aborted")).toBe("refused");
+    expect(classify(composeMailQuoteFx, "aborted").message).toContain("取消。");
+    expect(kind(composeMailQuoteFx, "list-after")).toBe("other");
+    expectMailAgain(composeMailQuoteFx);
+  });
+
+  test("mail reply abort scene", () => {
+    expect(kind(composeMailReplyAbortFx, "keep-title")).toBe("keepTitle");
+    expect(kind(composeMailReplyAbortFx, "quote")).toBe("quote");
+    expect(kind(composeMailReplyAbortFx, "editor")).toBe("editor");
+    expect(kind(composeMailReplyAbortFx, "abort-confirm")).toBe("abortConfirm");
+    expect(kind(composeMailReplyAbortFx, "aborted")).toBe("refused");
+    expect(classify(composeMailReplyAbortFx, "aborted").message).toContain("取消。");
+    expect(kind(composeMailReplyAbortFx, "list-after")).toBe("other");
+    expectMailAgain(composeMailReplyAbortFx);
+  });
+});
+
+describe("compose_flow against upstream mail screens", () => {
+  const frameIndex = (fx, name) => fx.frames.findIndex((f) => f.name === name);
+  const walk = (fx, from, plan) => {
+    let progress = initialProgress();
+    for (let i = frameIndex(fx, from); i < fx.frames.length - 1; ++i) {
+      const { rowTexts } = screenAt(fx, fx.frames[i].name);
+      const answer = nextComposeKeys(plan, classifyComposeScreen(rowTexts), progress, rowTexts);
+      const sent = answer.keys && u2b(answer.keys);
+      expect({ frame: fx.frames[i].name, keys: sent }).toEqual({
+        frame: fx.frames[i].name,
+        keys: fx.frames[i + 1].keys,
+      });
+      progress = answer.progress;
+    }
+    const { rowTexts } = screenAt(fx, fx.frames[fx.frames.length - 1].name);
+    return nextComposeKeys(plan, classifyComposeScreen(rowTexts), progress, rowTexts);
+  };
+
+  test("new mail: recipient, title, text, save, no copy", () => {
+    const plan = composePlan({
+      kind: "mail",
+      recipient: "alice",
+      title: "Hello mail",
+      text: "answer",
+      keepCopy: false,
+    });
+    expect(walk(composeMailNewFx, "recipient", plan)).toEqual({ done: true });
+  });
+
+  test("mail reply: PTT's own Re: title kept, quote, text, save, keep a copy", () => {
+    const plan = composePlan({ kind: "mailReply", title: "Re: [問題] 想請教一件事", text: "answer", keepCopy: true });
+    expect(walk(composeMailReplyFx, "keep-title", plan)).toEqual({ done: true });
+  });
+
+  test("abortKeys leave the mail screens", () => {
+    const abortAt = (fx, name) => abortKeys(classifyComposeScreen(screenAt(fx, name).rowTexts));
+    expect(abortAt(composeMailNewAbortFx, "recipient")).toBe("\x03");
+    expect(abortAt(composeMailNewAbortFx, "list-after")).toBe(null);
+    expect(abortAt(composeMailReplyAbortFx, "keep-title")).toBe("\x03");
+    expect(abortAt(composeMailReplyAbortFx, "quote")).toBe("\x03");
+    expect(abortAt(composeMailReplyAbortFx, "editor")).toBe("\x11");
+    expect(abortAt(composeMailReplyAbortFx, "abort-confirm")).toBe("y");
+    expect(abortAt(composeMailReplyAbortFx, "aborted")).toBe(" ");
+    expect(abortAt(composeMailReplyAbortFx, "list-after")).toBe(null);
   });
 });

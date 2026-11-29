@@ -9,6 +9,8 @@
 //   fav          我的最愛（Favorite()，內容＝seed 的 F 列）
 //   menu         主功能表（main_menu()）
 //   menu:newmail 同上，但有新信（ALERT_NEW_MAIL）
+//   mail         the mailbox (m_read()): seed M rows are mails in tester's mailbox, U rows
+//                other existing users; Ctrl-P and y run upstream's m_send / mailbox_reply
 //   wmsg:<模式>  先收下 seed 的 W 列水球（write_request），再進主功能表；模式 default＝一般
 //                水球、ofo＝一對一（UF_WMSG_OFO）。之後送 ^R 就是 upstream 的回水球畫面。
 // seed 檔（Big5，tab 分隔）：
@@ -18,6 +20,8 @@
 //   N <text>                                              一列進板畫面（notes）
 //   F <brdname>                                           加進我的最愛
 //   W <userid> <text>                                     一顆水球（依序收，只有 wmsg 入口用）
+//   U <userid>                                            an existing user (can receive mail; mail entry only)
+//   M <from> <date> <flags> <title>                       a mail in tester's mailbox (body from L rows; flags: r=read m=marked)
 #include "bbs.h"
 #include <poll.h>
 #include <sys/select.h>
@@ -83,6 +87,32 @@ int __wrap_ipc_check_reconnect(void)
     return 0;
 }
 
+// The passwd file lives at an absolute BBSHOME path the driver cannot write, and
+// upstream exits when it is missing. The mail entry keeps the few accounts it
+// needs in a table and answers passwd_query/passwd_load_user (generate.sh wraps
+// both; passwd_load_user calls passwd_query inside passwd.o, which a wrap cannot
+// reach, so it is wrapped too).
+#define MAX_PW 32
+static userec_t pw_table[MAX_PW]; // indexed by uid - 1, like the passwd file
+static int pw_count = 0;      // highest uid with a record
+
+int __wrap_passwd_query(int num, userec_t *buf)
+{
+    if (num < 1 || num > pw_count)
+        return -1;
+    *buf = pw_table[num - 1];
+    return 0;
+}
+
+int __wrap_passwd_load_user(const char *userid, userec_t *buf)
+{
+    int unum = searchuser(userid, NULL);
+    if (unum < 1 || unum > pw_count)
+        return -1;
+    *buf = pw_table[unum - 1];
+    return unum;
+}
+
 // 輸出要可重現（fixture 進 repo，有 diff＝upstream 改了畫面）：時間釘死。
 // 執行檔自己定義的 time() 會蓋過 libc 的（動態連結的符號解析先找執行檔）。
 #define FIXED_NOW 1790500000 /* 2026-09-27 (UTC) */
@@ -132,9 +162,9 @@ static void inject_waterballs(void)
 
 // 板主是 bh->moderators 裡的 uid（1 起算），顯示時照 common/bbs/cache.c#board_format_moderators
 // 從 SHM->userid 查名字：同一個 ID 只登記一次，種子的 "a/b" 依序成為第 1、2 位板主。
+static int users = 0;
 static void seed_moderators(boardheader_t *bh, const char *list)
 {
-    static int users = 0;
     char buf[IDLEN * MAX_BMs + MAX_BMs];
     STRLCPY(buf, list);
     int m = 0;
@@ -150,6 +180,12 @@ static void seed_moderators(boardheader_t *bh, const char *list)
         bh->moderators[m++].unum = uid;
     }
 }
+
+// Mail entry: accounts that exist (U rows) and the mails of tester's mailbox (M rows).
+#define MAX_MAILUSERS 8
+static char mail_users[MAX_MAILUSERS][IDLEN + 1];
+static int mail_user_count = 0;
+static int mail_serial = 0;
 
 static void append_body(const char *fpath, const char *text)
 {
@@ -279,6 +315,35 @@ static void seed(const char *path)
             STRLCPY(wb_from[wb_count], f[1]);
             STRLCPY(wb_text[wb_count], f[2]);
             wb_count++;
+        } else if (f[0][0] == 'U' && n >= 2) {
+            if (mail_user_count >= MAX_MAILUSERS) die("too many users");
+            STRLCPY(mail_users[mail_user_count++], f[1]);
+        } else if (f[0][0] == 'M' && n >= 5) {
+            // A mail in tester's mailbox. The file has the header pmore reads from a mail
+            // (author, title, time; no board).
+            fileheader_t fh;
+            memset(&fh, 0, sizeof(fh));
+            snprintf(fh.filename, sizeof(fh.filename), "M.%d.A.%03X", 1790100000 + mail_serial, mail_serial);
+            mail_serial++;
+            STRLCPY(fh.owner, f[1]);
+            STRLCPY(fh.date, f[2]);
+            if (strchr(f[3], 'r')) fh.filemode |= FILE_READ;
+            if (strchr(f[3], 'm')) fh.filemode |= FILE_MARKED;
+            STRLCPY(fh.title, f[4]);
+            char fpath[PATHLEN];
+            sethomefile(fpath, "tester", fh.filename);
+            FILE *mf = fopen(fpath, "w");
+            if (!mf) die("mail open");
+            fprintf(mf, STR_AUTHOR1 " %s (%s)\n", fh.owner, fh.owner);
+            fprintf(mf, "\xbc\xd0\xc3" "D: %s\n", fh.title);
+            fprintf(mf, "\xae\xc9\xb6\xa1: Sun Sep 27 12:00:00 2026\n");
+            fprintf(mf, "\n");
+            fclose(mf);
+            STRLCPY(art, fpath);
+            art_lines = 0;
+            char mdir[PATHLEN];
+            sethomedir(mdir, "tester");
+            if (append_record(mdir, &fh, sizeof(fh)) < 0) die("append_record mail");
         } else if (f[0][0] == 'L' && n >= 2) {
             // One body line of the last A article (a long quote, a line wider than the screen).
             if (!art[0]) die("L before A");
@@ -292,6 +357,33 @@ static void seed(const char *path)
     sort_bcache();
     for (int i = 1; i <= bid; i++)
         setbtotal(i);
+}
+
+// Registers the accounts of the mail entry (tester first, then the U rows) the way
+// upstream finds them: SHM->userid plus the user hash, and a passwd record each.
+static void register_mail_users(void)
+{
+    memset(SHM->hash_head, 0xff, sizeof(SHM->hash_head));
+    memset(SHM->next_in_hash, 0xff, sizeof(SHM->next_in_hash));
+    for (int i = -1; i < mail_user_count; i++) {
+        const char *id = i < 0 ? "tester" : mail_users[i];
+        if (users >= MAX_PW) die("too many accounts");
+        int uid = ++users;
+        if (i < 0) usernum = uid;
+        add_to_uhash(uid - 1, id);
+        userec_t *u = &pw_table[uid - 1];
+        pw_count = uid;
+        memset(u, 0, sizeof(*u));
+        STRLCPY(u->userid, id);
+        u->userlevel = i < 0 ? pwcuser.userlevel : PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | PERM_LOGINOK | PERM_READMAIL;
+        u->firstlogin = 1000000;
+        u->numlogindays = 1000;
+        u->lastlogin = FIXED_NOW;
+        char home[PATHLEN], cmd[PATHLEN * 2];
+        sethomepath(home, id);
+        snprintf(cmd, sizeof(cmd), "mkdir -p %s", home);
+        if (system(cmd)) die("mkdir mail home");
+    }
 }
 
 int main(int argc, char *argv[])
@@ -346,6 +438,12 @@ int main(int argc, char *argv[])
             fav_add_board(bid);
         }
         Favorite();
+    } else if (strcmp(entry, "mail") == 0) {
+        // m_read needs PERM_READMAIL; only this entry gets it, so no other screen changes.
+        pwcuser.userlevel |= PERM_READMAIL;
+        register_mail_users();
+        currutmp->uid = usernum;
+        m_read();
     } else if (strcmp(entry, "menu") == 0) {
         main_menu();
     } else if (strcmp(entry, "menu:newmail") == 0) {

@@ -361,6 +361,36 @@ describe("依畫面的動作（文章／信件／文章列表）", () => {
     }
   });
 
+  // #230: the mailbox's post slot writes a mail; a mail's reply slot answers
+  // it. Both go through the compose page; a decline sends the button's key,
+  // whose own entrance (list easy reading's Ctrl-P, easy reading's reply)
+  // refuses it with the hint: the toolbar shows none of its own.
+  test("信箱列表：發文格是寫信，走寫信頁；不收時送鍵給列表好讀自己判斷", () => {
+    const core = makeCore({ context: { push: false, search: [], post: true, postMail: true } });
+    core.openCompose = vi.fn(() => true);
+    core.view.flashListHint = vi.fn();
+    renderBar(core);
+    expect(byKey("__post").textContent).toBe(i18n("mobileToolbar_postMail"));
+    fireEvent.click(byKey("__post"));
+    expect(core.openCompose).toHaveBeenLastCalledWith("post");
+    expect(core.view.sendKeyAsUser).not.toHaveBeenCalled();
+    core.openCompose.mockReturnValue(false);
+    fireEvent.click(byKey("__post"));
+    expect(core.view.sendKeyAsUser).toHaveBeenCalledWith("p", { altKey: true });
+    expect(core.view.flashListHint).not.toHaveBeenCalled();
+  });
+
+  test("信件 pager：回信走寫信頁；不收時送 y 給好讀自己判斷", () => {
+    const core = makeCore({ context: { ...ARTICLE, push: false, share: false, threadNav: false, mail: true } });
+    core.openCompose = vi.fn(() => false);
+    core.view.flashListHint = vi.fn();
+    renderBar(core);
+    fireEvent.click(byKey("__reply"));
+    expect(core.openCompose).toHaveBeenCalledWith("reply");
+    expect(core.view.sendKeyAsUser).toHaveBeenCalledWith("y");
+    expect(core.view.flashListHint).not.toHaveBeenCalled();
+  });
+
   test("文章列表：發文送 Ctrl+P（Alt remap，繞過瀏覽器的列印）", () => {
     const core = makeCore({ context: { push: false, search: ["title"], post: true } });
     renderBar(core);

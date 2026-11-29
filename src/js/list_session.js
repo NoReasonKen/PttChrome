@@ -1077,6 +1077,9 @@ export function ListSession(core, view, termBuf, queue) {
   // The board of the list a number-keeping route above it left (#123): its
   // live layer resumes the list although that route cleared _boardName.
   this._layerBoard = null;
+  // The external sequence that holds the list started over the mailbox or a
+  // mail (beginExternalNavigation, #230).
+  this._externalFromMail = false;
   // The search of results Back revealed, run again in PTT:
   // { layer, failed }. See _repeatLayerSearch.
   this._layerSearch = null;
@@ -1670,12 +1673,18 @@ ListSession.prototype = {
     // 舊的那份 —— 這時量到的是空的。
     const pos = this.readingPosition();
     if (pos && pos.board != null) recordFor(this._core).noteBehindList(pos);
+    // Started over the mailbox or a mail read from it, or chained right after
+    // such a sequence (the compose page's quote fetch starts from the probe's
+    // report, before the probe's reopened mail reaches the list): see
+    // _handoffArticle.
+    const fromMail = this.isMailList() || (this.returningFromExternal() && this._externalFromMail);
     this.state = 'functionMode';
     const board = this._boardName ?? this._layerBoard;
     // 'external'：**永不自動解除**（不變量 N1）。序列途中的 clean-list 幀很多，
     // 命令與命令之間 inFlightKind 也會是 null ⇒ 讓靜置探針看到就會把別人的序列
     // 從中間截斷（deep link 跳文、長推文）。
     this._enterFunctionMode(null, { hold: 'external' });
+    this._externalFromMail = fromMail;
     // A route that keeps the list's number space (the next-article pull in the
     // full list) leaves the list it left kept: its layer says which list it is (#123).
     if (opts && opts.keepsListing) this._layerBoard = board;
@@ -1791,6 +1800,13 @@ ListSession.prototype = {
   // kept for resumeAfterHelp.
   isMailList: function() {
     return (this._boardName ?? this._helpBoard) === MAIL_LIST_KEY;
+  },
+
+  // The mailbox list is presented and takes a command: a new mail starts
+  // here (#230, compose_controller.mailTarget). Not while a mail is read over
+  // it (suspended) or the help sheet holds it.
+  mailboxPresented: function() {
+    return this.state === 'active' && this._renderMode === 'buffer' && this._boardName === MAIL_LIST_KEY;
   },
 
   // The list held is a board's digest (文摘列表, MODE_DIGEST): its table
@@ -3546,8 +3562,8 @@ ListSession.prototype = {
       return { class: 'whereami', code: e.key === 'w' ? 23 : 25 };
     // Ctrl-P posts: the compose screen takes it when the core offers one
     // (core.openCompose); otherwise it is refused like the other Ctrl keys.
-    // The mailbox has no post.
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (e.key === 'p' || e.key === 'P') && !mail)
+    // Over the mailbox it writes a new mail (mail.c#m_send, #230).
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (e.key === 'p' || e.key === 'P'))
       return { class: 'compose-post' };
     if (e.ctrlKey) return { class: 'unsupported' }; // other Ctrl keys
     // The mailbox (#196) reads a mail with every key mail.c#mail_comms gives
@@ -4849,6 +4865,16 @@ ListSession.prototype = {
   // buffer maps are KEPT — coming back re-seeds from the server's landing
   // (suspended → clean-list → resume-buffer), no saved anchors needed (v5/M4).
   _handoffArticle: function() {
+    // An external sequence over a mail that ends on an article (the compose
+    // page's mail reply reopening its mail, #230) brings back a mail read from
+    // the mailbox: the list waits under it as when the reader opened it
+    // (isMailList, easy_reading._readingMail). Its rows are not trusted (the
+    // sequence cleared the board name for that), but which list it is, is
+    // known: PTT can only reopen a mail from the mailbox.
+    const held = this._holdReason === 'external' || this._holdReason === 'passthrough';
+    if (this._externalFromMail && held && this._boardName == null)
+      this._boardName = MAIL_LIST_KEY;
+    this._externalFromMail = false;
     this._dropPendingViewport('article');
     this._holdReason = null; // context change: the article releases the hold
     this._cancelResumeProbe();
@@ -4874,6 +4900,7 @@ ListSession.prototype = {
   _enterFunctionMode: function(facts, opts) {
     this._externalResumeNotice = null;
     this._layerBoard = null;
+    this._externalFromMail = false;
     // 閱讀紀錄凍結：下面會清掉看板身分、鏡像期間也沒有列表視口 ⇒ 之後任何人問
     // 「使用者在看哪裡」都拿這一刻的視野（reading_record.freeze）。
     const pos = this.readingPosition();
