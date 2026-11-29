@@ -107,21 +107,21 @@ describe("the help key while the help sheet opens", () => {
   });
 });
 
-// #196: a mail read in easy reading. Easy reading presents reading it, not
-// answering it (sending is #230): the reply keys of mail.c#mail_read_cmds
-// (y Y r R) are refused, and so are the same-thread jumps, which easy reading
-// presents for a board's articles only. Help keeps the native route.
+// #196: a mail read in easy reading. The reply keys of mail.c#mail_read_cmds
+// (y Y r R) open the mail reply's compose page (#230) and have no native
+// route; the same-thread jumps are refused, which easy reading presents for a
+// board's articles only. Help keeps the native route.
 describe("a mail open in easy reading", () => {
   const mail = { mail: true };
-  test("reply keys are refused, help keeps the native route", () => {
-    for (const k of ["y", "Y", "r", "R"]) expect([k, articleLeftoverKey(ev(k), mail)]).toEqual([k, "refuse"]);
+  test("reply keys answer the mail, help keeps the native route", () => {
+    for (const k of ["y", "Y", "r", "R"]) expect([k, articleLeftoverKey(ev(k), mail)]).toEqual([k, "mail-reply"]);
     for (const k of ["h", "H", "?"]) expect(articleLeftoverKey(ev(k), mail)).toBe("native");
   });
 
   test("the help sheet's rows follow (articleWouldRefuse)", () => {
     // Switch board is refused over a mail: RMAIL would take the board name's keys as shortcuts (#262).
-    for (const key of ["y", "r", "=", "[", "a", "f", "s"]) expect([key, articleWouldRefuse({ key }, {}, mail)]).toEqual([key, true]);
-    for (const key of ["ArrowDown", "PageDown", " ", "ArrowLeft", "End", "h"])
+    for (const key of ["=", "[", "a", "f", "s"]) expect([key, articleWouldRefuse({ key }, {}, mail)]).toEqual([key, true]);
+    for (const key of ["ArrowDown", "PageDown", " ", "ArrowLeft", "End", "h", "y", "r"])
       expect([key, articleWouldRefuse({ key }, {}, mail)]).toEqual([key, false]);
   });
 
@@ -135,7 +135,7 @@ describe("a mail open in easy reading", () => {
     expect(er._readingMail()).toBe(false);
   });
 
-  test("a reply key or a thread jump over a mail is refused with the hint", () => {
+  test("a reply key no compose page takes over a mail is refused with the hint, never native", () => {
     const hints = [];
     const er = Object.create(EasyReading.prototype);
     er._core = { listSession: { state: "suspended", isMailList: () => true } };
@@ -358,11 +358,36 @@ describe("reply keys over an article and the compose page", () => {
     expect(openCompose).not.toHaveBeenCalled();
   });
 
-  test("a mail never opens the compose page", () => {
-    const openCompose = vi.fn(() => true);
-    const er = article(openCompose, { mail: true });
-    expect(er._leftoverKey(ev("y"))).toBe(true);
-    expect(openCompose).not.toHaveBeenCalled();
+  test("a mail's reply keys open the compose page (#230)", () => {
+    for (const k of ["y", "Y", "r", "R"]) {
+      const openCompose = vi.fn(() => true);
+      const er = article(openCompose, { mail: true });
+      expect(er._leftoverKey(ev(k))).toBe(true);
+      expect(openCompose).toHaveBeenCalledWith("reply");
+      expect(er._view.flashListHint).not.toHaveBeenCalled();
+      expect(er.enterNativeRoute).not.toHaveBeenCalled();
+    }
+  });
+
+  test("a mail reply the core declines is refused with the hint, never PTT's native route", () => {
+    for (const openCompose of [vi.fn(() => false), undefined]) {
+      const er = article(openCompose, { mail: true });
+      expect(er._leftoverKey(ev("y"))).toBe(true);
+      expect(er._view.flashListHint).toHaveBeenCalledTimes(1);
+      expect(er.enterNativeRoute).not.toHaveBeenCalled();
+    }
+  });
+
+  test("the footer's reply button over a mail: the compose page or the hint", () => {
+    const er = article(vi.fn(() => false), { mail: true });
+    expect(er.openReplyCompose("y")).toBe(true);
+    expect(er._view.flashListHint).toHaveBeenCalledTimes(1);
+    const taken = article(vi.fn(() => true), { mail: true });
+    expect(taken.openReplyCompose("y")).toBe(true);
+    expect(taken._view.flashListHint).not.toHaveBeenCalled();
+    // A native mirror over a mail is PTT's: nothing is taken there.
+    taken._functionMode = true;
+    expect(taken.openReplyCompose("y")).toBe(false);
   });
 
   test("openReplyCompose serves the footer button and is a no-op in a native mirror", () => {

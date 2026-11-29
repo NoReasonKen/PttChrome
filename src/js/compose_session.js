@@ -1,4 +1,5 @@
-// Drives PTT through a reply or a post written on the writing page (#208).
+// Drives PTT through a reply, a post or a mail written on the writing page
+// (#208; mail #230).
 //
 // The text is written locally first (ComposePage); only then does this
 // session go through PTT's screens, one key sequence at a time on the shared
@@ -8,10 +9,13 @@
 //
 // Three entry points, as for a long comment (probe, write, send):
 //   probe       before the writing page opens: send the entry key (y in an
-//               article, Ctrl-P on the list), read PTT's first answer (the
-//               reply destinations, the board's categories, or a refusal in
-//               PTT's own words), then leave PTT's flow again.
-//   fetchQuote  while the writing page is open (a reply): run the reply up to
+//               article or a mail, Ctrl-P on the list or the mailbox), read
+//               PTT's first answer (the reply destinations, the board's
+//               categories, the recipient field, the mail reply's title
+//               question, or a refusal in PTT's own words), then leave PTT's
+//               flow again.
+//   fetchQuote  while the writing page is open (a reply, a mail reply): run
+//               the reply up to
 //               PTT's editor answering the quote prompt, read the quote PTT
 //               put there (compose_quote.js), then leave without saving.
 //   start       send what was written, from the entry key to PTT's list.
@@ -23,6 +27,12 @@
 // the same one (long_push_anchor.articleAnchor) and the reading record puts
 // the reader back on their row ('compose-reply'). A post starts and ends on
 // the list ('compose-post').
+//
+// Mail (#230) follows the same two shapes: mail.c#mail_reply leaves the
+// reader on the mailbox list (the mail is closed), so a mail reply is a reply
+// ('compose-mailReply': the mail opened again with Enter and checked by its
+// author and title); a new mail starts and ends on the mailbox list, as a
+// post does ('compose-mail').
 //
 // Deliberately conservative, as in long_push_session.js:
 //   - no Ctrl-L and no queue probe: a stray key in PTT's editor is text in a
@@ -38,6 +48,7 @@
 import { u2b } from './string_util';
 import { classifyComposeScreen } from './compose_screen';
 import { composePlan, initialProgress, nextComposeKeys, abortKeys, FLOW_FAIL } from './compose_flow';
+import { isReplyKind } from './compose_kind';
 import { QUOTE_ANSWERS, QuoteReader, editorView, quoteKeys } from './compose_quote';
 import { articleAnchor } from './long_push_anchor';
 import { recordFor } from './reading_record';
@@ -66,7 +77,8 @@ export const COMPOSE_FAIL = {
   articleMoved: 'articleMoved'
 };
 
-const ENTRY_KEYS = { reply: 'y', post: '\x10' };
+// mail.c: Ctrl-P in the mailbox list is m_send; y in a mail is mail_reply.
+const ENTRY_KEYS = { reply: 'y', post: '\x10', mail: '\x10', mailReply: 'y' };
 const ARTICLE_PAGE = 3;
 
 // A frame as the session compares it: compose_screen's reading plus the list
@@ -77,6 +89,18 @@ const frameOf = (facts) => ({
 });
 const sameFrame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const CANCELLED = Object.freeze({ kind: 'cancel', source: 'client', reason: COMPOSE_FAIL.cancelled, message: '' });
+
+// The article's (or the mail's) first rows, where its header is: easy
+// reading's accumulated page when it has one, else the screen.
+export function articleHeadRows(buf) {
+  if (!buf || typeof buf.getRowText !== 'function') return [];
+  const acc = buf.pageLines;
+  const useAcc = !!(acc && acc.length);
+  const n = Math.min(HEAD_ROWS, useAcc ? acc.length : buf.rows || 0);
+  const out = [];
+  for (let r = 0; r < n; ++r) out.push(useAcc ? buf.getRowText(r, 0, buf.cols, acc) : buf.getRowText(r, 0, buf.cols));
+  return out;
+}
 
 export class ComposeSession {
   constructor(core, view, termBuf, queue) {
@@ -124,8 +148,9 @@ export class ComposeSession {
   // term_view holds PTT's frames under the list while a post runs
   // (_navigationHeld): its category prompt and editor never show on the grid.
   // A reply runs over the article, which the article hold keeps on screen.
+  // A new mail runs over the mailbox list the same way.
   get holding() {
-    return this.active && this._kind === 'post';
+    return this.active && !!this._kind && !isReplyKind(this._kind);
   }
 
   get phase() {
@@ -136,24 +161,26 @@ export class ComposeSession {
   // Entry points
   // ---------------------------------------------------------------------------
 
-  // Ask PTT before the writing page opens. kind: 'reply' (from an article) or
-  // 'post' (from the article list). onAnswer({ blocked: false, categories }
-  // for a post, { blocked: false, mail } for a reply) or
-  // onAnswer({ blocked: true, source, reason, message }).
+  // Ask PTT before the writing page opens. kind: 'reply' (from an article),
+  // 'post' (from the article list), 'mail' (from the mailbox list) or
+  // 'mailReply' (from an open mail). onAnswer({ blocked: false, categories }
+  // for a post, { blocked: false, mail } for a reply, { blocked: false } for
+  // the mail kinds) or onAnswer({ blocked: true, source, reason, message }).
   probe(kind, onAnswer) {
     if (!this._begin(kind, 'probe', onAnswer)) return false;
     this._step(ENTRY_KEYS[kind], (frame) => this._afterProbe(frame.screen));
     return true;
   }
 
-  // Fetch PTT's own quote for the reply from the article PTT shows. mode:
-  // 'quote' (PTT's Y) or 'all' (PTT's All). onResult({ kind: 'done', mode,
-  // text }) or onResult({ kind: 'fail' | 'cancel', source, reason, message }).
-  fetchQuote(mode, onResult) {
-    if (!QUOTE_ANSWERS[mode]) return false;
-    if (!this._begin('reply', 'quote', onResult)) return false;
+  // Fetch PTT's own quote for the reply from the article (or the mail) PTT
+  // shows. mode: 'quote' (PTT's Y) or 'all' (PTT's All); kind: 'reply'
+  // (default) or 'mailReply'. onResult({ kind: 'done', mode, text }) or
+  // onResult({ kind: 'fail' | 'cancel', source, reason, message }).
+  fetchQuote(mode, onResult, kind = 'reply') {
+    if (!QUOTE_ANSWERS[mode] || !isReplyKind(kind)) return false;
+    if (!this._begin(kind, 'quote', onResult)) return false;
     this._quote = { mode, answered: false, reader: null };
-    this._step(ENTRY_KEYS.reply, (frame, rows, curY) => this._quoteAnswer(frame, curY));
+    this._step(ENTRY_KEYS[kind], (frame, rows, curY) => this._quoteAnswer(frame, curY));
     return true;
   }
 
@@ -200,8 +227,9 @@ export class ComposeSession {
 
   _begin(kind, phase, report) {
     if (this.active || !ENTRY_KEYS[kind]) return false;
-    // A reply starts in the article PTT shows; a post on the list.
-    if (kind === 'reply' && this._termBuf.pageState !== ARTICLE_PAGE) return false;
+    // A reply starts in the article (or the mail) PTT shows; a post and a new
+    // mail on the list.
+    if (isReplyKind(kind) && this._termBuf.pageState !== ARTICLE_PAGE) return false;
     this._reset();
     this._kind = kind;
     this._phase = phase;
@@ -209,7 +237,7 @@ export class ComposeSession {
     this._done = report;
     this.active = true;
     this._prologue();
-    this._frame = { screen: classifyComposeScreen(this._rows()), listKind: kind === 'reply' ? 'article' : 'clean-list' };
+    this._frame = { screen: classifyComposeScreen(this._rows()), listKind: isReplyKind(kind) ? 'article' : 'clean-list' };
     this._emit({ screen: null });
     return true;
   }
@@ -222,7 +250,7 @@ export class ComposeSession {
     const core = this._core;
     const bm = recordFor(core).begin('compose-' + this._kind, { view: this._view, buf: this._termBuf });
     this._bookmark = bm;
-    if (this._kind === 'reply') {
+    if (isReplyKind(this._kind)) {
       // A run started from the previous run's report (the quote fetch right
       // after the probe) keeps that run's reading position and article: easy
       // reading may not have put the reader back on their row yet.
@@ -239,16 +267,8 @@ export class ComposeSession {
     core.boardListSession?.beginExternalNavigation?.();
   }
 
-  // The article's first rows: easy reading's accumulated page when it has
-  // one, else the screen.
   _articleHeadRows() {
-    const buf = this._termBuf;
-    const acc = buf.pageLines;
-    const useAcc = !!(acc && acc.length);
-    const n = Math.min(HEAD_ROWS, useAcc ? acc.length : buf.rows);
-    const out = [];
-    for (let r = 0; r < n; ++r) out.push(useAcc ? buf.getRowText(r, 0, buf.cols, acc) : buf.getRowText(r, 0, buf.cols));
-    return out;
+    return articleHeadRows(this._termBuf);
   }
 
   _rows() {
@@ -268,12 +288,24 @@ export class ComposeSession {
   // ---------------------------------------------------------------------------
 
   _afterProbe(screen) {
-    if (this._kind === 'post') {
-      if (screen.kind === 'category') return this._leave({ blocked: false, categories: screen.labels });
-      // A board PTT asks no category for: the title comes first.
-      if (screen.kind === 'title') return this._leave({ blocked: false, categories: [] });
-    } else if (screen.kind === 'replyDestination' && screen.board) {
-      return this._leave({ blocked: false, mail: !!screen.both });
+    switch (this._kind) {
+      case 'post':
+        if (screen.kind === 'category') return this._leave({ blocked: false, categories: screen.labels });
+        // A board PTT asks no category for: the title comes first.
+        if (screen.kind === 'title') return this._leave({ blocked: false, categories: [] });
+        break;
+      case 'reply':
+        if (screen.kind === 'replyDestination' && screen.board)
+          return this._leave({ blocked: false, mail: !!screen.both });
+        break;
+      case 'mail':
+        // m_send asks for the recipient once the reader may send mail.
+        if (screen.kind === 'recipient') return this._leave({ blocked: false });
+        break;
+      case 'mailReply':
+        // mail_reply's title question; a group mail asks whom to answer first.
+        if (screen.kind === 'keepTitle' || screen.kind === 'groupReply') return this._leave({ blocked: false });
+        break;
     }
     this._leave({ blocked: true, ...this._refusal(screen) });
   }
@@ -422,11 +454,12 @@ export class ComposeSession {
     );
   }
 
-  // PTT's flow is left. A reply's flow always ends on the article list: open
-  // the article again, unless the reply is out (a fetched quote is not).
+  // PTT's flow is left. A reply's flow always ends on the article list (a
+  // mail reply's on the mailbox list): open the article or mail again, unless
+  // the reply is out (a fetched quote is not).
   _afterLeaving(outcome) {
     const out = outcome.kind === 'done' && this._run !== 'quote';
-    if (this._kind !== 'reply' || out || this._frame.listKind !== 'clean-list')
+    if (!isReplyKind(this._kind) || out || this._frame.listKind !== 'clean-list')
       return this._finish(outcome);
     this._enqueue(
       'compose-reopen',
@@ -453,18 +486,20 @@ export class ComposeSession {
     const core = this._core;
     const kind = this._kind;
     const bookmark = this._bookmark;
-    // The last frame a step verified is PTT's article list (a post, a sent
-    // reply): list easy reading presents it at once (landed). Waiting for the
-    // idle probe would leave PTT's own list on the grid in between.
+    // The last frame a step verified is PTT's article list or mailbox (a post
+    // or mail, a sent reply): list easy reading presents it at once (landed).
+    // Waiting for the idle probe would leave PTT's own list on the grid in
+    // between.
     const onList = !!(this._frame && this._frame.listKind === 'clean-list');
-    const carry = kind === 'reply' ? { lineIndex: this._readLineIndex, anchor: this._anchor } : null;
+    const reply = isReplyKind(kind);
+    const carry = reply ? { lineIndex: this._readLineIndex, anchor: this._anchor } : null;
     this.active = false;
     this._emit(null);
     this._reset();
     recordFor(core).releaseExternal(onList ? { landed: true } : undefined);
-    if (kind === 'post') core.view?.navigationEnded?.();
-    // A post: the list goes back to where it was unless the post is out.
-    if (kind === 'post' && outcome.kind !== 'done')
+    if (!reply) core.view?.navigationEnded?.();
+    // A post or a new mail: the list goes back to where it was unless it is out.
+    if (!reply && outcome.kind !== 'done')
       recordFor(core).end(bookmark, outcome.kind === 'fail' ? 'fail' : 'cancel', { only: 'list' });
     // PTT's own refusal, a cancel, a probe and a post that is out leave PTT on
     // a page easy reading presents. Any other failure is held (#209).

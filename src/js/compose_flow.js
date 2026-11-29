@@ -1,4 +1,4 @@
-// What to type at each of PTT's reply and post screens (#208). Pure: the
+// What to type at each of PTT's reply, post and mail screens (#208, #230). Pure: the
 // compose session classifies each settled frame (compose_screen.js), asks
 // here, sends the keys returned and waits for the next frame. Nothing is sent
 // on a screen this module does not expect: the answer is a failure, and the
@@ -9,9 +9,12 @@
 //
 // Sources: upstream pttbbs bbs.c (do_reply, do_post_article), edit.c
 // (do_quote, write_file, check_quote, addsignature, edit_cmd_abort) and
-// vtuikit.c#vgetstring (Ctrl-Y clears a field, Ctrl-C leaves it empty).
+// vtuikit.c#vgetstring (Ctrl-Y clears a field, Ctrl-C leaves it empty); mail:
+// mbbsd/mail.c (m_send, mail_reply, mailbox_reply, hold_mail_prompt,
+// mail_ui_send).
 
 import { toEditorKeys } from './compose_text';
+import { COMPOSE_KINDS, isMailKind } from './compose_kind';
 
 const ENTER = '\r';
 const CLEAR_FIELD = '\x19'; // Ctrl-Y
@@ -26,6 +29,7 @@ export const FLOW_FAIL = {
   mailNotOffered: 'mailNotOffered',
   boardBlocked: 'boardBlocked',
   titleRefused: 'titleRefused',
+  recipientRefused: 'recipientRefused',
   editorNotReady: 'editorNotReady',
   textIncomplete: 'textIncomplete',
   wrongTarget: 'wrongTarget',
@@ -34,13 +38,19 @@ export const FLOW_FAIL = {
 };
 
 // payload: the writing page's onSend; categories: the board's labels (post).
+// kind: 'reply' | 'post' (boards), 'mail' | 'mailReply' (mail, #230).
 export function composePlan(payload, categories) {
   const p = payload || {};
-  const reply = p.kind === 'reply';
+  const kind = COMPOSE_KINDS.includes(p.kind) ? p.kind : 'post';
+  const reply = kind === 'reply';
   const n = parseInt(p.category, 10);
-  const label = !reply && n > 0 && categories ? categories[n - 1] : null;
+  const label = kind === 'post' && n > 0 && categories ? categories[n - 1] : null;
   return {
-    kind: reply ? 'reply' : 'post',
+    kind,
+    // The new mail's recipient (a mail reply's is PTT's own: the author).
+    recipient: kind === 'mail' ? String(p.recipient || '').trim() : '',
+    // Keep a copy in the sender's mailbox (hold_mail_prompt); mail only.
+    keepCopy: isMailKind(kind) && !!p.keepCopy,
     destination: reply && p.destination === 'both' ? 'both' : 'board',
     category: label ? String(n) : '',
     // What PTT's title field holds once the title is typed: the category's
@@ -53,7 +63,18 @@ export function composePlan(payload, categories) {
 
 // The state the session keeps between frames; each answer returns the next.
 export function initialProgress() {
-  return { titleTyped: false, typed: false, saved: false, posted: false };
+  return { titleTyped: false, recipientTyped: false, typed: false, saved: false, posted: false };
+}
+
+// m_send's recipient field: Enter keeps the typed id, an empty Enter leaves.
+function answerRecipient(plan, screen, progress) {
+  if (plan.kind !== 'mail') return fail(FLOW_FAIL.unknownScreen);
+  if (!plan.recipient) return fail(FLOW_FAIL.recipientRefused);
+  if (screen.value === plan.recipient) return keys(ENTER, progress);
+  // Typed once and the field still differs: PTT cut it or the field is not
+  // the one expected. Typing again would loop.
+  if (screen.value !== '' || progress.recipientTyped) return fail(FLOW_FAIL.recipientRefused);
+  return keys(plan.recipient, progress, { recipientTyped: true });
 }
 
 // The editor holds nothing yet: every row above the status line is empty or
@@ -88,6 +109,14 @@ export function nextComposeKeys(plan, screen, progress, rowTexts) {
   const s = screen || { kind: 'other' };
   const p = progress || initialProgress();
   switch (s.kind) {
+    case 'recipient':
+      return answerRecipient(plan, s, p);
+    case 'groupReply':
+      // Reply to the original sender only; group sending is out of scope.
+      return plan.kind === 'mailReply' ? keys('r' + ENTER, p) : fail(FLOW_FAIL.unknownScreen);
+    case 'confirmRecipient':
+    case 'mailFee':
+      return fail('refused', 'ptt', s.message || '');
     case 'replyDestination':
       if (plan.kind !== 'reply') return fail(FLOW_FAIL.unknownScreen);
       if (plan.destination === 'both')
@@ -122,7 +151,13 @@ export function nextComposeKeys(plan, screen, progress, rowTexts) {
       if (s.line < plan.editor.lines.length) return fail(FLOW_FAIL.textIncomplete);
       return keys(EDITOR_SAVE, p);
     case 'saveMenu': {
-      const want = plan.kind === 'post' ? 'post' : plan.destination === 'both' ? 'replyAndMail' : 'reply';
+      const want = isMailKind(plan.kind)
+        ? 'mail'
+        : plan.kind === 'post'
+          ? 'post'
+          : plan.destination === 'both'
+            ? 'replyAndMail'
+            : 'reply';
       if (!p.typed || s.target !== want) return fail(FLOW_FAIL.wrongTarget);
       return keys('s' + ENTER, p, { saved: true });
     }
@@ -134,6 +169,12 @@ export function nextComposeKeys(plan, screen, progress, rowTexts) {
       return keys(choice + ENTER, p);
     }
     case 'posted':
+      return keys(ANY_KEY, p, { posted: true });
+    case 'keepCopy':
+      // Answered explicitly: the default follows the reader's own flag.
+      if (!isMailKind(plan.kind)) return fail(FLOW_FAIL.unknownScreen);
+      return keys((plan.keepCopy ? 'y' : 'n') + ENTER, p);
+    case 'mailSent':
       return keys(ANY_KEY, p, { posted: true });
     case 'pause':
       // The pause after the result was drawn over by a later frame.
@@ -160,8 +201,17 @@ export function abortKeys(screen) {
     case 'reservedCategory':
     case 'title':
     case 'newTitle':
-      // An empty category is none; an empty title ends do_post_article.
+    case 'recipient':
+      // An empty category is none; an empty title ends do_post_article; an
+      // empty recipient ends m_send.
       return ABORT_FIELD;
+    case 'groupReply':
+      return 'q' + ENTER;
+    case 'confirmRecipient':
+    case 'mailFee':
+    case 'keepCopy':
+      // Anything but y declines (the copy is not kept).
+      return 'n' + ENTER;
     case 'keepTitle':
     case 'quote':
       // Both lead on to the editor, which is left with Ctrl-Q.
@@ -178,6 +228,7 @@ export function abortKeys(screen) {
     case 'notSaved':
     case 'pause':
     case 'posted':
+    case 'mailSent':
       return ANY_KEY;
     default:
       return null;

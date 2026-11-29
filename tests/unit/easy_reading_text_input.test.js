@@ -68,6 +68,50 @@ test("a typed reply character opens the compose page when the core takes it (#20
   expect(h.buf.easyReadingFunctionMode).toBe(true);
 });
 
+// #230: over a mail the reply character opens the mail reply's compose page;
+// PTT's own mail reply screens have no native route.
+test("a typed reply character over a mail opens the compose page, or is refused", () => {
+  const h = harness();
+  h.ctx._core = { openCompose: vi.fn(() => true), listSession: { state: "suspended", isMailList: () => true } };
+  expect(noteTextInput(h.ctx, "r")).toBe(true);
+  expect(h.ctx._core.openCompose).toHaveBeenCalledWith("reply");
+  expect(h.buf.easyReadingFunctionMode).toBe(false);
+  h.ctx._core.openCompose = vi.fn(() => false);
+  expect(noteTextInput(h.ctx, "y")).toBe(true);
+  expect(h.buf.easyReadingFunctionMode).toBe(false);
+  expect(h.ctx._view.hints).toHaveLength(1);
+  expect(h.ctx._view.hints[0].level).toBe("error");
+});
+
+// The input helper's text (term_view.refusesHelperText) is sent by its caller
+// whenever refuseText says false: over a mail a reply character never is.
+test("a reply character from the input helper over a mail is never sent to PTT", () => {
+  const h = harness();
+  h.ctx._core = { openCompose: vi.fn(() => true), listSession: { state: "suspended", isMailList: () => true } };
+  expect(h.ctx.refuseText("y", "text")).toBe(true);
+  expect(h.ctx._core.openCompose).toHaveBeenCalledWith("reply");
+  h.ctx._core.openCompose = vi.fn(() => false);
+  expect(h.ctx.refuseText("R", "text")).toBe(true);
+  expect(h.ctx._view.hints).toHaveLength(1);
+  expect(h.ctx._view.hints[0].level).toBe("error");
+  expect(h.buf.easyReadingFunctionMode).toBe(false);
+  // Help keeps its native route; over a board article a reply character is
+  // the caller's to send, as before.
+  expect(h.ctx.refuseText("h", "text")).toBe(false);
+  const board = harness();
+  board.ctx._core = { openCompose: vi.fn(() => false) };
+  expect(board.ctx.refuseText("y", "text")).toBe(false);
+  expect(board.ctx._core.openCompose).not.toHaveBeenCalled();
+});
+
+test("a typed help character over a mail keeps the native route", () => {
+  const h = harness();
+  h.ctx._core = { openCompose: vi.fn(() => true), listSession: { state: "suspended", isMailList: () => true } };
+  expect(noteTextInput(h.ctx, "h")).toBe(false);
+  expect(h.ctx._core.openCompose).not.toHaveBeenCalled();
+  expect(h.buf.easyReadingFunctionMode).toBe(true);
+});
+
 test("typed text is refused with a message and the article stays", () => {
   const h = harness();
   expect(noteTextInput(h.ctx, "你好")).toBe(true);

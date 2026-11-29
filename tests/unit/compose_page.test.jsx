@@ -7,7 +7,7 @@ import { MantineProvider } from "@mantine/core";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import ComposePage from "../../src/components/ComposePage";
 import { setupI18n, i18n } from "../../src/js/i18n";
-import { readComposeDraft, writeComposeDraft } from "../../src/js/compose_draft";
+import { composeDraftKey, readComposeDraft, writeComposeDraft } from "../../src/js/compose_draft";
 
 beforeAll(() => {
   loadBig5Tables();
@@ -499,5 +499,118 @@ describe("colour helper", () => {
     open();
     expect((await screen.findAllByText(i18n("colorTitle"))).length).toBeGreaterThan(0);
     expect(screen.queryByTestId("composeColorHelper")).toBe(null);
+  });
+});
+
+describe("mail", () => {
+  const MAIL = { kind: "mail", recipient: "" };
+  const MAIL_REPLY = { kind: "mailReply", recipient: "someone", title: "Hello mail" };
+  const fillMail = (recipient = "friend") => {
+    type("composeRecipient", recipient);
+    type("composeTitle", "Hi");
+    type("composeText", "body");
+  };
+
+  test("a new mail asks for the recipient above the title and sends it with keepCopy", async () => {
+    const { onSend } = renderPage(MAIL);
+    expect(screen.getByText(i18n("composePage_titleMail"))).toBeTruthy();
+    expect(field("composeRecipient").value).toBe("");
+    expect(screen.queryByTestId("composeQuoteAsk")).toBe(null);
+    expect(field("composeCategory")).toBe(null);
+    fillMail();
+    expect(screen.getByText(i18n("composePage_titleMail") + " · friend")).toBeTruthy();
+    submit();
+    await sendStep();
+    expect(field("composeCategory")).toBe(null);
+    expect(document.querySelector('input[name="composeDestination"]')).toBe(null);
+    expect(field("composeKeepCopy").checked).toBe(false);
+    fireEvent.click(field("composeKeepCopy"));
+    await confirmSend();
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0][0]).toMatchObject({
+      kind: "mail",
+      title: "Hi",
+      text: "body",
+      signature: "default",
+      recipient: "friend",
+      keepCopy: true,
+    });
+    const draft = readComposeDraft(onSend.mock.calls[0][0].draftKey);
+    expect(draft).toMatchObject({ recipient: "friend", keepCopy: true });
+  });
+
+  test.each(["", "a", "1abc", "abc-def", "abcdefghijklm"])("recipient %j blocks sending", (value) => {
+    renderPage(MAIL);
+    fillMail(value);
+    expect(sendButton()).toBeDisabled();
+    if (value) expect(screen.getByText(i18n("composePage_recipientInvalid"))).toBeTruthy();
+  });
+
+  test("a valid recipient (letter, then 1-11 letters or digits) is accepted", () => {
+    renderPage(MAIL);
+    fillMail("ab");
+    expect(sendButton()).toBeEnabled();
+    type("composeRecipient", "A1234567890b");
+    expect(sendButton()).toBeEnabled();
+  });
+
+  test("focus: recipient when empty, then title, then text", async () => {
+    const first = renderPage(MAIL);
+    await waitFor(() => expect(document.activeElement).toBe(field("composeRecipient")));
+    first.unmount();
+    const second = renderPage({ kind: "mail", recipient: "friend" });
+    await waitFor(() => expect(document.activeElement).toBe(field("composeTitle")));
+    second.unmount();
+    writeComposeDraft({
+      key: composeDraftKey({ kind: "mail" }),
+      kind: "mail",
+      recipient: "friend",
+      title: "T",
+      text: "kept",
+      keepCopy: true,
+    });
+    const { onSend } = renderPage(MAIL);
+    await waitFor(() => expect(document.activeElement).toBe(field("composeText")));
+    expect(field("composeRecipient").value).toBe("friend");
+    submit();
+    await sendStep();
+    expect(field("composeKeepCopy").checked).toBe(true);
+    await confirmSend();
+    expect(onSend.mock.calls[0][0]).toMatchObject({ recipient: "friend", keepCopy: true });
+  });
+
+  test("a mail reply shows the recipient read-only, asks for the quote and focuses the text", async () => {
+    const { onSend } = renderPage(MAIL_REPLY, { quote: READY });
+    expect(screen.getByText(i18n("composePage_titleMailReply") + " · someone")).toBeTruthy();
+    expect(screen.getByTestId("composeQuoteAsk")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quote") }));
+    expect(field("composeRecipient").readOnly).toBe(true);
+    expect(field("composeRecipient").value).toBe("someone");
+    expect(field("composeTitle").value).toBe("Re: Hello mail");
+    expect(field("composeText").value).toBe(QUOTE);
+    await waitFor(() => expect(document.activeElement).toBe(field("composeText")));
+    type("composeText", QUOTE + "thanks");
+    submit();
+    await sendStep();
+    expect(document.querySelector('input[name="composeDestination"]')).toBe(null);
+    await confirmSend();
+    expect(onSend.mock.calls[0][0]).toMatchObject({
+      kind: "mailReply",
+      title: "Re: Hello mail",
+      recipient: "someone",
+      keepCopy: false,
+      category: "0",
+      destination: "board",
+    });
+  });
+
+  test("board payloads carry no recipient or keepCopy", async () => {
+    const { onSend } = renderPage(POST);
+    type("composeTitle", "t");
+    type("composeText", "x");
+    submit();
+    await confirmSend();
+    expect(onSend.mock.calls[0][0]).not.toHaveProperty("recipient");
+    expect(onSend.mock.calls[0][0]).not.toHaveProperty("keepCopy");
   });
 });

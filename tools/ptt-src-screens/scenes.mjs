@@ -56,6 +56,19 @@ const QUOTE_SEED = [
   'A\tquinn\t10/09\t0\t\t[問題] 很寬的一篇',
   ...WIDE_BODY.map((l) => `L\t${l}`),
 ];
+// #230: the mailbox of the mail entry. tester's mailbox holds an older mail from
+// tester itself and, last (under PTT's cursor), an ordinary mail from alice; alice
+// and bob exist, so they can be written to. Only the mail scenes carry these rows.
+const MAIL_SEED = [
+  'U\talice',
+  'U\tbob',
+  'M\ttester\t10/02\tr\t[備忘] 寄給自己的信',
+  'L\t記得買牛奶。',
+  'M\talice\t10/05\t\t[問題] 想請教一件事',
+  'L\t哈囉，',
+  'L\t想請教一件事，謝謝。',
+];
+
 // The cursor moves compose_quote.js makes on the wide article's editor.
 const DOWN = '\x1b[B';
 const RIGHT = '\x1b[C';
@@ -496,6 +509,101 @@ export const SCENES = [
       { keys: '\r' },
       { keys: '\r', name: 'article' },
       ...quoteFetch('y\r', WIDE_MOVES),
+    ],
+  },
+  {
+    // #230: a new mail, the keys compose_flow.js sends: ^P in the mailbox list, the
+    // recipient typed whole, the title, the text, the save menu, keep-copy answered.
+    file: 'compose_mail_new',
+    entry: 'mail',
+    rows: 24,
+    seed: MAIL_SEED,
+    steps: [
+      { name: 'list' },
+      { keys: '\x10', name: 'recipient' },
+      { keys: 'alice', name: 'recipient-typed' },
+      { keys: '\r', name: 'title' },
+      { keys: '\x19Hello mail', name: 'title-typed' },
+      { keys: '\r', name: 'editor' },
+      { keys: 'answer', name: 'editor-typed' },
+      { keys: '\x18', name: 'save-menu' },
+      { keys: 's\r', name: 'keep-copy' },
+      { keys: 'n\r', name: 'sent' },
+      { keys: ' ', name: 'list-after' },
+    ],
+  },
+  {
+    // #230: a new mail given up at the recipient prompt (^C), then an id nobody has.
+    file: 'compose_mail_new_abort',
+    entry: 'mail',
+    rows: 24,
+    seed: MAIL_SEED,
+    steps: [
+      { name: 'list' },
+      { keys: '\x10', name: 'recipient' },
+      { keys: '\x03', name: 'cancelled' },
+      { keys: '\x10', name: 'recipient-again' },
+      { keys: 'nobody', name: 'recipient-typed' },
+      { keys: '\r', name: 'unknown' },
+      { keys: ' ', name: 'list-after' },
+    ],
+  },
+  {
+    // #230: a reply to the mail being read, the keys compose_flow.js sends: the title
+    // kept, PTT's quote declined, the text, the save menu, a copy kept.
+    file: 'compose_mail_reply',
+    entry: 'mail',
+    rows: 24,
+    seed: MAIL_SEED,
+    steps: [
+      { name: 'list' },
+      { keys: '\r', name: 'mail' },
+      { keys: 'y', name: 'keep-title' },
+      { keys: 'y\r', name: 'quote' },
+      { keys: 'n\r', name: 'editor' },
+      { keys: 'answer', name: 'editor-typed' },
+      { keys: '\x18', name: 'save-menu' },
+      { keys: 's\r', name: 'keep-copy' },
+      { keys: 'y\r', name: 'sent' },
+      { keys: ' ', name: 'list-after' },
+    ],
+  },
+  {
+    // #230: compose_flow.js#abortKeys on a mail reply: ^C at the title question keeps
+    // the title, ^C at the quote question declines it, then ^Q and y in the editor.
+    file: 'compose_mail_reply_abort',
+    entry: 'mail',
+    rows: 24,
+    seed: MAIL_SEED,
+    steps: [
+      { name: 'list' },
+      { keys: '\r', name: 'mail' },
+      { keys: 'y', name: 'keep-title' },
+      { keys: '\x03', name: 'quote' },
+      { keys: '\x03', name: 'editor' },
+      { keys: '\x11', name: 'abort-confirm' },
+      { keys: 'y', name: 'aborted' },
+      { keys: ' ', name: 'list-after' },
+      { keys: '\r', name: 'reopened' },
+    ],
+  },
+  {
+    // #230: compose_quote.js fetching PTT's own quote of a mail: the editor holds it,
+    // then the run leaves without saving and opens the mail again.
+    file: 'compose_mail_quote',
+    entry: 'mail',
+    rows: 24,
+    seed: MAIL_SEED,
+    steps: [
+      { name: 'list' },
+      { keys: '\r', name: 'mail' },
+      { keys: 'y', name: 'keep-title' },
+      { keys: 'y\r', name: 'quote' },
+      { keys: 'y\r', name: 'editor' },
+      { keys: '\x11', name: 'abort-confirm' },
+      { keys: 'y', name: 'aborted' },
+      { keys: ' ', name: 'list-after' },
+      { keys: '\r', name: 'reopened' },
     ],
   },
 ];

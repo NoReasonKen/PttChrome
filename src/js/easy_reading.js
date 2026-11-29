@@ -1578,18 +1578,19 @@ EasyReading.prototype._teardownAccumulationOffArticle = function() {
 // every other PTT command is refused with a message instead of mirroring the
 // native prompt it would open. Two functions keep the native route: help
 // (h H ?), which the help menu sheet presents on top of the mirror, and reply
-// (y Y r R), which has no easy-reading entrance yet and still opens PTT's own
-// reply prompts.
+// (y Y r R), which opens the compose page (#208) and falls back to PTT's own
+// reply prompts when the page declines. Over a mail, reply has no native
+// route (#230): the compose page, or the unsupported hint.
 const ARTICLE_HELP_KEYS = 'hH?';
 export const ARTICLE_NATIVE_KEYS = ARTICLE_HELP_KEYS + 'yYrR';
 const UNSUPPORTED_PASTE_HINT = unsupportedPasteHint('文章');
 const UNSUPPORTED_TEXT_HINT = unsupportedTextHint('文章');
 
 // What a key the reading keys did not take means: 'native' (keeps the native
-// route), 'post-info' (the article information, #261), 'movie' (the article's
+// route), 'mail-reply' (a reply key over a mail: the compose page only, #230),
+// 'post-info' (the article information, #261), 'movie' (the article's
 // animation, #300), 'refuse', or null (not a PTT key: the browser or the app owns it).
-// opts.mail: a mail is open (#196). Easy reading presents reading a mail, not
-// answering it (sending is #230), so only help keeps the native route.
+// opts.mail: a mail is open (#196); only help keeps the native route there.
 export function articleLeftoverKey(e, opts) {
   const nativeKeys = opts?.mail ? ARTICLE_HELP_KEYS : ARTICLE_NATIVE_KEYS;
   // Copy, select all, paste and the browser's own Meta/Alt shortcuts.
@@ -1599,6 +1600,7 @@ export function articleLeftoverKey(e, opts) {
   // A key that sends PTT nothing (CapsLock, F-keys) is not a command.
   if (keyEventToBytes(e) == null) return null;
   if (!e.ctrlKey && e.key.length === 1 && nativeKeys.indexOf(e.key) >= 0) return 'native';
+  if (opts?.mail && !e.ctrlKey && e.key.length === 1 && ARTICLE_REPLY_KEYS.indexOf(e.key) >= 0) return 'mail-reply';
   // Q shows the article's information (#261, post_info.js); a mail has none.
   if (!opts?.mail && !e.ctrlKey && e.key === 'Q') return 'post-info';
   // p and P play the article as pmore's animation (#300, article_movie.js); a
@@ -1609,18 +1611,26 @@ export function articleLeftoverKey(e, opts) {
 
 const ARTICLE_REPLY_KEYS = 'yYrR';
 
-// The reply keys open the compose page (#208) where the core takes the action;
-// false (no compose, or it declined) keeps the native route. Never over a mail
-// (#196) or while a native prompt is already mirrored.
+const replyChar = (ch) => typeof ch === 'string' && ch.length === 1 && ARTICLE_REPLY_KEYS.indexOf(ch) >= 0;
+
+// The reply keys open the compose page (#208; over a mail the mail reply's,
+// #230) where the core takes the action. Never while a native prompt is
+// already mirrored. true when the compose page took it, or, over a mail, when
+// it was refused with the unsupported hint: a mail has no native reply route
+// (PTT's mail reply screens are not presented, #230). false (no compose, or
+// it declined over a board article) leaves the caller PTT's own reply route.
+// The one entrance for every reply: the keys, typed text and the article
+// footer's button; the mobile toolbar's reaches it through its key.
 export function openReplyCompose(er, ch) {
-  if (typeof ch !== 'string' || ch.length !== 1 || ARTICLE_REPLY_KEYS.indexOf(ch) < 0) return false;
+  if (!replyChar(ch)) return false;
   if (!er._enabled || !er.startedEasyReading || er._functionMode) return false;
-  if (er._readingMail && er._readingMail()) return false;
-  return !!er._core?.openCompose?.('reply');
+  if (er._core?.openCompose?.('reply')) return true;
+  if (!er._readingMail?.()) return false;
+  er._refuseUnsupported('key');
+  return true;
 }
 
-// A reply from outside the keys (the article footer's button, the toolbar's):
-// true when the compose page took it.
+// A reply from outside the keys (the article footer's button): ch defaults to y.
 EasyReading.prototype.openReplyCompose = function(ch) {
   return openReplyCompose(this, ch == null ? 'y' : ch);
 };
@@ -1641,15 +1651,20 @@ EasyReading.prototype._refuseUnsupported = function(what) {
 
 // Text that did not come from a key (a paste, an input method): true when the
 // article is on screen in easy reading and the text must not reach PTT. A
-// single help or reply character keeps its native route like the key does. A
-// pasted article code or PTT article link runs the jump by code (#281) where
-// `#` would.
+// single help or reply character takes the key's route: over a mail a reply
+// character opens the mail reply's compose page or is refused here (true);
+// otherwise false, and noteTextInput routes it (term_view.refusesHelperText
+// lets its caller send it). A pasted article code or PTT article link runs
+// the jump by code (#281) where `#` would.
 EasyReading.prototype.refuseText = function(text, what) {
   if (!this._enabled || !this.startedEasyReading || this._functionMode)
     return false;
-  if (what !== 'paste' && typeof text === 'string' && text.length === 1 &&
-      (this._readingMail() ? ARTICLE_HELP_KEYS : ARTICLE_NATIVE_KEYS).indexOf(text) >= 0)
-    return false;
+  if (what !== 'paste' && typeof text === 'string' && text.length === 1) {
+    // Over a mail a reply character has no native route (#230): the compose
+    // page or the unsupported hint, as its key; never sent to PTT.
+    if (this._readingMail() && replyChar(text)) return openReplyCompose(this, text);
+    if (ARTICLE_NATIVE_KEYS.indexOf(text) >= 0) return false;
+  }
   const board = what === 'paste' && parseArticlePaste(text) ? this.aidJumpBoard() : null;
   if (board) startArticleAidJump(this._core, board, text);
   else this._refuseUnsupported(what);
@@ -1710,8 +1725,9 @@ EasyReading.prototype.settleFunctionMode = function() {
 //
 // Easy reading presents nowhere to type over an article, so the text is refused
 // with a message (#160) and true is returned: the caller must not send it. A
-// single help or reply character takes the native route like its key, and once
-// a native prompt is mirrored the text belongs to PTT.
+// single help or reply character takes the route of its key (a reply: the
+// compose page, else PTT's own reply prompts, refused over a mail), and once a
+// native prompt is mirrored the text belongs to PTT.
 // Guard: tests/unit/easy_reading_text_input.test.js.
 EasyReading.prototype.noteTextInput = function(text, isPasting) {
   if (!this._enabled || !this.startedEasyReading)
@@ -2593,8 +2609,8 @@ export function articleReadingKey(e) {
 // article refuses it when typed. Push keys open the long-comment sheet before
 // the article sees them (term_view.onKeyDown); the find keys only point to the
 // browser's own find; reply and help keep the native route. opts.mail: over a
-// mail (#196) there is nothing to push, and reply and the same-thread jumps are
-// refused.
+// mail (#196) there is nothing to push, reply opens the mail reply's compose
+// page (#230), and the same-thread jumps are refused.
 export function articleWouldRefuse(k, prefs, opts) {
   const mail = !!opts?.mail;
   const e = { key: k.key, ctrlKey: !!k.ctrlKey, altKey: false, metaKey: false, shiftKey: false };
@@ -2605,7 +2621,7 @@ export function articleWouldRefuse(k, prefs, opts) {
   // A swallowed key does nothing in the article: a row for it would do nothing.
   if (reading) return reading === 'swallow';
   const what = articleLeftoverKey(e, opts);
-  return what !== 'native' && what !== 'post-info' && what !== 'movie';
+  return what !== 'native' && what !== 'mail-reply' && what !== 'post-info' && what !== 'movie';
 }
 
 EasyReading.prototype.wouldRefuse = function(k) {
@@ -2760,6 +2776,13 @@ EasyReading.prototype._leftoverKey = function(e) {
   }
   if (what === 'movie') {
     this._core.articleMovie?.start();
+    return true;
+  }
+  if (what === 'mail-reply') {
+    // The compose page or the hint (openReplyCompose decides); never PTT's
+    // mail reply screens. false only while easy reading does not take the
+    // reply at all: the key is still refused, never swallowed silently.
+    if (!openReplyCompose(this, e.key)) this._refuseUnsupported('key');
     return true;
   }
   if (what === 'native') {

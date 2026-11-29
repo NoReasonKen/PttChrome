@@ -15,6 +15,8 @@
 //            同表 'pager_common_cmds'。
 //   post   ：文章列表（列表好讀 session 持有，或 《看板》＋文章列表 footer），送 Ctrl+P
 //            （mbbsd/bbs.c 的 bbs_cmd_new_post）。游標在輸入欄（prompt 開著）時不給。
+//            Also on the mailbox list (postMail: labelled 寫信; Ctrl+P is mail.c#m_send, #230).
+//   postMail: the post slot writes a mail (the mailbox list).
 //   unreadJump：文章列表（同 post 的判準），「更多」裡的「跳到第一篇未讀」（unread_jump.js）。
 //   markAllRead：文章列表（同 post 的判準），「更多」裡的「已讀／未讀設定…」，開 `v` 的選擇 sheet（mark_all_read.ask，#299）。
 //   boardCountsSwitch / boardCounts / boardSort: the easy-reading board list puts
@@ -76,7 +78,7 @@ import { userListToggleTarget } from './user_list';
 import { screenPages } from './input_page';
 
 export const EMPTY_TOOLBAR_CONTEXT = Object.freeze({
-  push: false, reply: false, mail: false, share: false, threadNav: false, post: false,
+  push: false, reply: false, mail: false, share: false, threadNav: false, post: false, postMail: false,
   unreadJump: false, aidJump: false, markAllRead: false, boardCountsSwitch: false, boardCounts: false, boardSort: false, boardSortFavorites: false, help: false, contentTools: false, refresh: false, end: false,
   userListToggle: null, userQuery: false, postInfo: false, boardInfo: false, boardNotes: false, whereAmI: false, pollResults: false, articleMovie: false, queryPage: false, search: [], digest: null, boardJump: false, appBar: EMPTY_APP_BAR, locked: false
 });
@@ -98,6 +100,10 @@ const TOOLBAR_COMPOSE_KINDS = Object.freeze({ reply: 'reply', post: 'post' });
 
 // Reply and post open the compose page when the core takes the action; false
 // (no compose, or it declined) leaves the button to send its key as before.
+// That key reaches the entrance its keyboard key has, which owns what a
+// declined compose means: over a mail (easy_reading.openReplyCompose) or the
+// mailbox (list_session's 'compose-post') it is refused there with the
+// unsupported hint, never PTT's own mail screens (#230).
 export function openToolbarCompose(core, name) {
   const kind = TOOLBAR_COMPOSE_KINDS[name];
   if (!kind || !core || typeof core.openCompose !== 'function') return false;
@@ -115,6 +121,7 @@ export function hasHelpHint(lastRowText) {
 // 會讓同一顆按鈕在不同畫面跑到不同位置（使用者回報「搜尋／到底有時在中間有時在旁邊」）。
 //   第 1 格：主要動作 —— 文章＝推、列表／主功能表＝搜尋
 //   第 2 格：次要動作 —— 文章／信件＝回文（回信）、文章列表＝發文
+//            (the mailbox list: write a mail, 寫信, #230)
 //   第 3～6 格：重整、到底、按鍵、更多，**永遠都在**；不能用時反灰（不藏）。
 // null ＝這個畫面沒有這一格的動作，畫一個空格佔位（寬度照算）。
 export const TOOLBAR_SLOT_COUNT = 6;
@@ -161,6 +168,8 @@ export function toolbarContextFromFacts(facts, pageState, opts) {
   const userListToggle = pager ? null : userListToggleTarget(facts);
   // The user list (#199) is held like an article list, but has no posts.
   const articles = !pager && !userListToggle && isArticleList(facts);
+  // The mailbox's post slot writes a new mail (#230).
+  const mailbox = !pager && isMailList(facts);
   return {
     push: article,
     reply: pager,
@@ -168,7 +177,8 @@ export function toolbarContextFromFacts(facts, pageState, opts) {
     share: article,
     switchBoard: article,
     threadNav: article,
-    post: articles,
+    post: articles || mailbox,
+    postMail: mailbox,
     unreadJump: articles,
     // Needs the list session's say (mobileToolbarContext): a search result set
     // or the mailbox takes no jump by code.
@@ -252,7 +262,7 @@ export function mobileToolbarContext(core) {
 }
 
 const FLAGS = [
-  'push', 'reply', 'mail', 'share', 'switchBoard', 'threadNav', 'post', 'unreadJump', 'aidJump', 'markAllRead', 'boardCountsSwitch', 'boardCounts', 'boardSort', 'boardSortFavorites', 'help', 'contentTools', 'refresh', 'end',
+  'push', 'reply', 'mail', 'share', 'switchBoard', 'threadNav', 'post', 'postMail', 'unreadJump', 'aidJump', 'markAllRead', 'boardCountsSwitch', 'boardCounts', 'boardSort', 'boardSortFavorites', 'help', 'contentTools', 'refresh', 'end',
   'boardJump', 'userQuery', 'postInfo', 'boardInfo', 'boardNotes', 'whereAmI', 'pollResults', 'articleMovie', 'queryPage', 'locked'
 ];
 

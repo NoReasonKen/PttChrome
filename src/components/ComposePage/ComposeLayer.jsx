@@ -9,6 +9,7 @@ import {
   Alert,
 } from "@mantine/core";
 import { i18n } from "../../js/i18n";
+import { composeKindKey } from "../../js/compose_kind";
 import { useDialogBack } from "../useDialogBack";
 
 // The writing page pulls in Select / SegmentedControl, so it loads on first use
@@ -60,11 +61,7 @@ const ComposeProgress = ({ pttchrome, snap, onCancel }) => {
     <Modal
       opened={opened}
       onClose={() => {}}
-      title={i18n(
-        snap.kind === "post"
-          ? "composePage_titlePost"
-          : "composePage_titleReply",
-      )}
+      title={i18n(composeKindKey(snap.kind, "title"))}
       centered
       size="md"
       withCloseButton={false}

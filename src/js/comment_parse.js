@@ -335,10 +335,16 @@ export function isPusherHighlighted(ann, selectedPusher) {
 const ARTICLE_AUTHOR_RE = /^\s*作者[:：]?\s+([0-9A-Za-z]+)/;
 
 export function parseArticleAuthor(text) {
+  const id = parseArticleAuthorId(text);
+  return id && id.toLowerCase();
+}
+
+// The same id with its case kept, as the header writes it (the mail reply's
+// recipient shown on the writing page, #230).
+export function parseArticleAuthorId(text) {
   if (!text) return null;
   const m = text.match(ARTICLE_AUTHOR_RE);
-  if (!m) return null;
-  return m[1].toLowerCase();
+  return m ? m[1] : null;
 }
 
 // Same header line also carries "看板 board"; the board name is what an AID
