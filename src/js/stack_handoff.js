@@ -10,7 +10,8 @@ import { MAIL_LIST_KEY, USER_LIST_KEY, isUserListKey, sameBoard } from './screen
 import { handoffStep, PAGE, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS } from './page_stack';
 import { i18n } from './i18n';
 import { STACK_NOTICE_MS, LOCAL_INPUT, stopLocal } from './stack_layer';
-import { searchKindOfKey, withBoardJump } from './article_search';
+import { searchGateFacts, searchKindOfKey, withBoardJump } from './article_search';
+import { isFullBoardListFrame } from './search_results_screen';
 import { homeKeyAction } from './home_dashboard';
 import { articleLeftoverKey, articleReadingKey, handleArticleFindKey } from './easy_reading';
 import { ctrlAliasKey, isAltRemapEvent, isBrowserClipboardEvent, keyEventToBytes } from './term_keyboard';
@@ -287,6 +288,24 @@ export class Handoff {
     return layer?.el.contains(target) ? layer.entryAt?.(target) || null : null;
   }
 
+  // PTT's Left from list search results leaves every condition at once
+  // (read.c#read_cmd_quit → board_select): later Backs that only unwound more
+  // conditions of the same board (#303) are covered by that one Left. Once
+  // PTT shows the board's full list, the handoff expects the last of them and
+  // sends no more Left; a further one would leave the board. The legacy
+  // caption proves no full list: those Backs are then followed one by one.
+  coverListLegs(board) {
+    if (!this.legs.length || this.followTimer != null || this.presentedAt != null) return;
+    const condition = leg => leg.level === PAGE.ARTICLE_LIST && leg.target === PAGE.ARTICLE_LIST &&
+      !leg.jumpBack && sameBoard(leg.board, board);
+    if (!condition(this) || !this.legs.every(condition)) return;
+    if (!isFullBoardListFrame(searchGateFacts(this.core), board)) return;
+    const covered = this.legs.length;
+    Object.assign(this, this.legs.pop());
+    this.legs = [];
+    this.mark('covered', { legs: covered, results: this.results });
+  }
+
   // The live layer of `board`'s article list this Back revealed, before its
   // real page is presented, or null.
   keptListLayer(board) {
@@ -337,7 +356,7 @@ export class Handoff {
     const last = this.lastLeg();
     this.legs.push({
       level: left.kind, target: revealed?.page.kind || null, id: revealed?.page.id,
-      board: revealed?.jumpBack?.board || left.board, jumpBack: revealed?.jumpBack || null,
+      results: !!revealed?.page.results, board: revealed?.jumpBack?.board || left.board, jumpBack: revealed?.jumpBack || null,
       targetPost: revealed?.post || null, identity: left.kind === PAGE.ARTICLE ? last.id : null
     });
     this.layer = revealed?.layer || null;
@@ -460,6 +479,7 @@ export class Handoff {
       const board = listBoard(core);
       if (!board) return;
       if (!sameBoard(board, this.board)) return this.end('unexpected');
+      this.coverListLegs(board);
     }
     this.answered({ kind });
   }

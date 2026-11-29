@@ -469,6 +469,21 @@ export function listModeOf(facts) {
 // State machine (pure reducer)
 // ---------------------------------------------------------------------------
 
+// PTT answered a Back that revealed this list's live layer (#120, #303): the
+// real list keeps the layer's rows, selection and reading position instead of
+// PTT's landing page. When PTT left the layer's search results on the way
+// (their numbers name other articles on its list), their search runs again; a
+// search that cannot shows PTT's list now.
+function landOnLayer(event, stay) {
+  if (event.layerResultsLeft) {
+    if (event.inFlightKind || event.layerSearch === 'running') return stay;
+    return event.layerSearch === 'repeatable'
+      ? { next: 'suspended', actions: ['repeat-layer-search'] }
+      : { next: 'active', actions: ['resume-buffer', 'rebuild'] };
+  }
+  return { next: 'active', actions: ['resume-layer'] };
+}
+
 // States: idle → active ⇄ functionMode; active → opening → suspended → active.
 //   idle:         not engaged (native render, native keys).
 //   active:       buffer render (accumulated listLines), local navigation.
@@ -655,6 +670,10 @@ export function transitionListSession(state, event) {
             // 使用者原生翻一頁就會拿到有序號的幀再恢復好讀。An empty user
             // list resumes (invariant 17a).
             if (!event.hasNumberedRow && !event.emptyList) return stay;
+            // Back from search results revealed the live layer of the list
+            // they were searched from (#303): PTT's answer to the leave takes
+            // over from it, as after an article.
+            if (event.keepsLayer && event.boardNameMatch) return landOnLayer(event, stay);
             // Content-decided exit. If the landed cursor row is an article we
             // already hold AND we are on the same board, the page overwrite (in
             // redraw) is enough; otherwise rebuild from the current page
@@ -747,18 +766,7 @@ export function transitionListSession(state, event) {
             // Back revealed this list's live layer (#120): the real list keeps
             // the layer's rows, selection and reading position instead of
             // merging PTT's landing page; only the article read changes.
-            if (event.keepsLayer && event.boardNameMatch) {
-              // PTT left the layer's search results on the way: their
-              // numbers name other articles on its list. Their search runs
-              // again; a search that cannot shows PTT's list now.
-              if (event.layerResultsLeft) {
-                if (event.inFlightKind || event.layerSearch === 'running') return stay;
-                return event.layerSearch === 'repeatable'
-                  ? { next: 'suspended', actions: ['repeat-layer-search'] }
-                  : { next: 'active', actions: ['resume-buffer', 'rebuild'] };
-              }
-              return { next: 'active', actions: ['resume-layer'] };
-            }
+            if (event.keepsLayer && event.boardNameMatch) return landOnLayer(event, stay);
             return event.landedNumInBuffer && event.boardNameMatch
               ? { next: 'active', actions: ['resume-in-place'] }
               : { next: 'active', actions: ['resume-buffer', 'rebuild'] };
@@ -1370,12 +1378,20 @@ ListSession.prototype = {
 
   _settleEvent: function(facts, consumed) {
     let board = this._boardName ?? this._layerBoard;
-    let layer = this.state === 'suspended' && this._keptLayer(board);
+    // Back left an article for a revealed layer, or left search results for
+    // the layer of the list they were searched from (#303): only the leave
+    // sent from those results lands on it, not a route of other owners.
+    const leaving = this.state === 'suspended' || this.state === 'functionMode';
+    const layerForLeave = (key) => {
+      const layer = leaving ? this._keptLayer(key) : null;
+      return layer && (this.state === 'suspended' || this._leaveHandoff === this._core.navigationStack?.handoff) ? layer : null;
+    };
+    let layer = layerForLeave(board);
     // A route through PTT's own keys (a far jump, an article refresh, a search
-    // from the article) cleared the list's board; the layer Back revealed
-    // still says which list PTT's answer is (#127).
-    if (this.state === 'suspended' && board == null && facts.boardName != null) {
-      layer = this._keptLayer(facts.boardName);
+    // from the article) cleared the list's board, as leaving results does;
+    // the layer Back revealed still says which list PTT's answer is (#127).
+    if (leaving && board == null && facts.boardName != null) {
+      layer = layerForLeave(facts.boardName);
       if (layer) board = facts.boardName;
     }
     return {
@@ -1564,6 +1580,7 @@ ListSession.prototype = {
         from: this.state, event, to: r.next,
       });
     this.state = r.next;
+    if (r.next !== 'functionMode') this._leaveHandoff = null;
     for (let i = 0; i < r.actions.length; ++i) this._runAction(r.actions[i], facts);
   },
 
@@ -3013,6 +3030,10 @@ ListSession.prototype = {
   // (MODE_SELECT exit / thread hop landed back on a list). Timeout/miss =
   // explicit degrade to the native mirror (v5: failures are visible).
   _beginLeave: function() {
+    // The Back that revealed a live layer, if any: PTT's answer lands on the
+    // layer it shows by then (#303). The leave's own landing ends it
+    // (_dispatch), as do a failure and leaving the board.
+    this._leaveHandoff = this._keptLayer() ? this._core.navigationStack.handoff : null;
     this._freezeForTransaction();
     const num = this._selectedNum;
     const self = this;
@@ -4920,6 +4941,7 @@ ListSession.prototype = {
   // the default message.
   _fail: function(reason, opts) {
     if (this.failed()) return;
+    this._leaveHandoff = null;
     reportBug(this._core, 'articleList', reason, {
       state: this.state,
       inFlight: this._queue.inFlightKind || null
@@ -5142,6 +5164,7 @@ ListSession.prototype = {
 
   _cleanup: function() {
     this._core.listResize?.cancel();
+    this._leaveHandoff = null;
     this._externalResumeNotice = null;
     this._cancelScroll();
     this._holdReason = null;

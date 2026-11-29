@@ -432,7 +432,7 @@ describe("running a filter", () => {
     const { core, sent, settle } = nativeCore(list(RESULTS));
     recordSearchResults(core, { board: "Test", filters: [{ kind: "title", value: "foo" }] });
     core.articleShortcutSearch = { noteOtherSearch: vi.fn() };
-    core.navigationStack = { leaveSearchPages: vi.fn() };
+    core.navigationStack = { leaveSearchPages: vi.fn(), searchEnded: vi.fn() };
     expect(tryOpenSearchModal(core, "Tab", null)).toBe(true);
     expect(sent).toEqual(["\t\f"]);
     expect(core.navigationStack.leaveSearchPages).not.toHaveBeenCalled();
@@ -445,7 +445,7 @@ describe("running a filter", () => {
   test("Tab inside the digest leaves it for the full list and drops the searches made there", () => {
     const { core, sent, settle } = nativeCore(list(DIGEST));
     recordSearchResults(core, { board: "Test", filters: [{ kind: "digest", value: "" }, { kind: "title", value: "a" }] });
-    core.navigationStack = { leaveSearchPages: vi.fn() };
+    core.navigationStack = { leaveSearchPages: vi.fn(), searchEnded: vi.fn() };
     expect(tryOpenSearchModal(core, "Tab", null)).toBe(true);
     expect(sent).toEqual(["\t\f"]);
     settle(list(DIGEST));
@@ -457,7 +457,7 @@ describe("running a filter", () => {
   });
   test("a Tab that does not land leaves the stack alone", () => {
     const { core, queue } = nativeCore(list(FULL));
-    core.navigationStack = { leaveSearchPages: vi.fn() };
+    core.navigationStack = { leaveSearchPages: vi.fn(), searchEnded: vi.fn() };
     tryOpenSearchModal(core, "Tab", null);
     queue.flush();
     expect(core.navigationStack.leaveSearchPages).not.toHaveBeenCalled();

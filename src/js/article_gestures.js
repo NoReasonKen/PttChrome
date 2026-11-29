@@ -513,6 +513,12 @@ export class ArticleGestures {
       }
       // The page an open came from, presented again: nothing was entered.
       this.dropPendingLayer();
+    } else if (kind === PAGE.ARTICLE_LIST && this.stack.searchLanding()) {
+      // A list search's results, which PTT has already answered, slide in
+      // over the list searched and stack on it (#303).
+      this._beginEntry();
+      this.stack.pagePresented(kind);
+      return this.entry?.answered();
     } else if (this.entry?.loading && kind === PAGE.BOARD_LIST && this.stack.opensList()) {
       // The board list the dashboard opened (the class root, #229).
       this.stack.enterBoardList();

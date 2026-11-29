@@ -161,6 +161,26 @@ describe('search results', () => {
     const home = withLayer(pushPage(createPageStack(), { kind: 'home', board: 'C_Chat' }));
     expect(revealTarget(pushPage(home, results, { fromBelow: true }))).toBeNull();
   });
+
+  // #303: a list search pushes its results over the list it was made from,
+  // and an added condition pushes more results over those.
+  test('reveal the article list a list search was made from, one condition per Back', () => {
+    const full = pushPage(createPageStack(), list('C_Chat'));
+    const first = pushPage(full, results, { fromBelow: true });
+    expect(revealTarget(first)).toMatchObject({ kind: 'articleList', board: 'C_Chat' });
+    expect(revealTarget(first).results).toBeUndefined();
+    const added = pushPage(withLayer(first), results, { fromBelow: true });
+    expect(revealTarget(added)).toMatchObject({ kind: 'articleList', results: true });
+    const back = popPage(added);
+    expect(back.revealed).toMatchObject({ results: true });
+    expect(revealTarget(back.stack)).toMatchObject({ kind: 'articleList', board: 'C_Chat' });
+    expect(revealTarget(back.stack).results).toBeUndefined();
+  });
+
+  test('reveal no list of another board under results', () => {
+    const other = pushPage(createPageStack(), list('Gossiping'));
+    expect(revealTarget(pushPage(other, results, { fromBelow: true }))).toBeNull();
+  });
 });
 
 describe('live layer bound', () => {
