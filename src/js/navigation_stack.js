@@ -154,15 +154,14 @@ export class NavigationStack {
   // condition added to results. The list stays alive under the results, at its
   // reading position and selection. Returns the captured page, or null; the
   // search ends it with searchEnded. A shortcut search starts from an article,
-  // and the digest and a board jump are no searches: none comes here. A
-  // condition added to shortcut search results captures nothing: they keep
-  // the route back to their source article (#49, #83).
+  // and the digest and a board jump are no searches: none comes here.
+  // Shortcut search results are results like any other: a condition added to
+  // them stacks over them, and they keep their route back to their source
+  // article below (#49, #83).
   captureSearch() {
     const core = this.core;
     const board = listBoard(core);
     if (!core.mobile || !board || this.handoff || core.buf.pageState !== 2) return null;
-    const pages = this.stack.pages;
-    if (pages[pages.length - 1]?.results && pages[pages.length - 2]?.kind === PAGE.ARTICLE) return null;
     const session = core.listSession?.listPage?.();
     if (!session) return null;
     const results = this._showsSearchResults();
@@ -681,6 +680,21 @@ export class NavigationStack {
   keptListLayer(board) {
     this.handoff?.coverListLegs(board);
     return this.handoff?.keptListLayer(board) || null;
+  }
+
+  // Whether the Back being answered leaves an added condition for the results
+  // below it (#303): PTT's Left goes to the list, whatever route those results
+  // keep back to an article below them.
+  unwindsCondition() {
+    const h = this.handoff;
+    return !!h && h.level === PAGE.ARTICLE_LIST && h.target === PAGE.ARTICLE_LIST && h.results;
+  }
+
+  // Whether the stack holds shortcut search results: results opened from an
+  // article (#49).
+  holdsShortcutResults() {
+    const pages = this.stack.pages;
+    return pages.some((page, i) => page.results && pages[i - 1]?.kind === PAGE.ARTICLE);
   }
 
   // PTT's answer to Back shows content newer than the list a live layer shows

@@ -717,9 +717,12 @@ export function submitSearch(core, kind, text, cb) {
   // 見 list_session._beginLandingTransaction）。認不出（找不到的 vmsg、進板畫面）
   // 也不翻原生：凍著等靜置再判定（list_session._holdLanding，#206）。
   if (submitSerializedSteps(core, built, { kind: 'search', resumeOnLanding: true })) {
-    // An unrelated search replaces any search trail, whether
-    // it came from a key or from the search sheet.
-    if (core.articleShortcutSearch) core.articleShortcutSearch.noteOtherSearch();
+    // An unrelated search replaces any search trail, whether it came from a
+    // key or from the search sheet. A condition pushed over shortcut search
+    // results is not one: Back unwinds it to those results, which keep their
+    // route back to the source article (#49, #303).
+    const stacked = searchPage && core.navigationStack.holdsShortcutResults();
+    if (core.articleShortcutSearch && !stacked) core.articleShortcutSearch.noteOtherSearch();
     return true;
   }
   if (hold) hold.release();

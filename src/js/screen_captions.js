@@ -12,7 +12,7 @@
 //   board.c:1285   "  選擇看板  " —— 看板列表三變體（最愛／分類子層／全部）共用
 //   edit.c:470     " 編輯文章 "
 //
-// 新格式（CONFIRMED @ pttbbs origin/piaip.newui 7e35b24e；PTT2 09/20、PTT1 10/18 預定）：
+// 新格式（CONFIRMED @ pttbbs origin/piaip.newui 7e35b24e；PTT2 09/20、PTT1 10/18 預定；PTT1 已由 10-25 起的 cassette 確認上線）：
 //   read.c#i_read_caption    RMAIL→" 信件列表 "、MODE_DIGEST→" 文摘列表 "、
 //                            MODE_SELECT→" 系列文章 "、其餘→" 文章列表 "
 //   board.c#brdlist_caption  IN_CLASSROOT→" 分類看板 "、IN_FAVORITE→" 我的最愛 "、
@@ -25,6 +25,10 @@
 // 在 board_list_parse.js#boardListVariant。
 //
 // PTT1/PTT2 上線時間不同，兩種格式會並存 ⇒ **不要刪舊格式**。
+// The caption is chosen by the server build only, never by the board or a user
+// setting, so every board on one server shows the same format. PTT1 shows the new
+// captions: cassettes up to 10-08 are old, cassettes from 10-25 are new. PTT2 is
+// unverified and unreachable from PttChrome. Keep the old branch as a fallback.
 // 精華區 caption（announce.c）本專案沒有消費端（精華區靠 row 0【精華文章】），故不收。
 //
 // 只認**行首**第一個 token（允許前導空白）：caption 本來就從 col 0 起印；新版中段

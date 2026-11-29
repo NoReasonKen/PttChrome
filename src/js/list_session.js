@@ -2660,6 +2660,14 @@ ListSession.prototype = {
     this._scheduleLandingJudge();
   },
 
+  // Whether `facts` shows the list the buffer holds: its board and numbering
+  // space, with PTT's selection on a row the buffer has.
+  _showsSameList: function(facts) {
+    return facts.boardName != null && facts.boardName === this._boardName &&
+      listModeOf(facts) === (this._selectMode ? 'select' : 'plain') && facts.cursorRowNum != null &&
+      (this._termBuf.listLineNums || []).indexOf(facts.cursorRowNum) !== -1;
+  },
+
   _scheduleLandingJudge: function() {
     if (this._landingTimer) clearTimeout(this._landingTimer);
     const self = this;
@@ -2682,8 +2690,16 @@ ListSession.prototype = {
     if (landsOnList(now) && this._engageEligible()) {
       this._landingHold = null;
       this.state = 'active';
-      this._resumeBuffer(now);
-      this._runAction('rebuild', now);
+      if (hold.dismissed && this._showsSameList(now)) {
+        // PTT took its box away from the page it showed before, as after a
+        // search that found nothing: the list stays where the reader left it,
+        // with no reading position to restore.
+        this._dropPendingViewport('same-list');
+        this._resumeInPlace(now);
+      } else {
+        this._resumeBuffer(now);
+        this._runAction('rebuild', now);
+      }
       // An operation that explained the refusal itself keeps its own words.
       if (hold.message && !this._landingExplained && this._view.flashListHint)
         this._view.flashListHint(hold.message, 4000, HINT_ERROR);
@@ -3355,9 +3371,13 @@ ListSession.prototype = {
   // Whether PTT's answer to Back lists an article newer than the newest the
   // list's live layer shows (#128). The layer is the page the reader left,
   // whether the real list then keeps its rows or, its own rows given up on
-  // the way (a search from the article read), rebuilds from PTT.
+  // the way (a search from the article read), rebuilds from PTT. Back from
+  // search results is a leave of this list (functionMode) answered on the
+  // layer it revealed (#303).
   _landsNewerArticles: function(facts) {
-    if (this.state !== 'suspended' || facts.kind !== 'clean-list' || !facts.nums) return false;
+    const leaving = this.state === 'functionMode' && !!this._leaveHandoff &&
+      this._leaveHandoff === this._core.navigationStack?.handoff;
+    if ((this.state !== 'suspended' && !leaving) || facts.kind !== 'clean-list' || !facts.nums) return false;
     const layer = this._keptLayer(facts.boardName);
     // Numbers of another number space tell nothing of what is newer.
     if (this._layerResultsLeft(facts, layer)) return false;

@@ -287,6 +287,9 @@ export class ArticleShortcutSearch {
     if (step.kind === 'restore') {
       if (!LIST_BACK_KEYS.includes(event.key) || this._listShown(board) !== 'results') return false;
       if (this._revealBelow(event)) return true;
+      // Back from a condition added to the results reveals them (#303): its
+      // Left is the list's to answer, and the route waits below them.
+      if (core.navigationStack?.unwindsCondition()) return false;
       clearSearchResultsContext(core);
       this.pending = null;
       this._begin({ missing: returnMissing });
@@ -496,6 +499,9 @@ export class ArticleShortcutSearch {
       }
     }
     if (this.active || !this.trail) return;
+    // Back from a condition added to the results passes PTT's full list while
+    // their search runs again (#303); the results stay this trail's.
+    if (this.core.navigationStack?.unwindsCondition()) return;
     this.trail = observe(this.trail, this._screen());
   }
 

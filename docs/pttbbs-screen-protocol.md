@@ -991,7 +991,7 @@ step 2 的判定＝prompt 消失（打字回顯那一幀 prompt 還在）**或**
 - 以 §0 的 `build_origin` 讀碼；PTT 實跑的是私有 commit，差異不可見。`#ifdef`（COLORIZED_SAFEDEL、COLORDATE 等）影響著色不影響行列結構。
 - unknown：ws.ptt.cc 的 WS proxy 是否保留 server write 邊界（`daemon/wsproxy/wsproxy.lua` 是 nginx lua，實際部署設定不在 repo）。
 - unknown：私有 commit 與 upstream 的實際差異。已知線索——水球第二段顏色（§9）推得線上應為 `ANSI_COLOR(1;37;45)`，upstream 字面是 `ANSI_COLOR(37;45)`；推文列 `:` 與內容間的一格空白 upstream 字面（`":%-*s"`）沒有、實錄有 ⇒ client 兩種都收。
-- unknown：新格式推文（§11.11）、新版底列指令列（§11.10）、`read_cmd_num` 當場重畫底列（§4）在 PTT1／PTT2 的上線時間。
+- unknown：新格式推文（§11.11）、新版底列指令列（§11.10）、`read_cmd_num` 當場重畫底列（§4）在 PTT1／PTT2 的上線時間。（§11.10 的新版底列 caption 在 PTT1 已由 cassette 解決：10-08 仍是舊格式、10-25 起是新格式；只剩 PTT2 未知。）
 - 大字型 term（rows≠24）：`p_lines`/`b_lines` 相對式全部成立，但 client 端規則需寫成 rows-relative；未實測。
 
 ## 13. pmore 分頁不變量（文章好讀模式的確定性依據，2026-08 全部 CONFIRMED @ efc21a30）
@@ -1380,6 +1380,8 @@ server 的頁指標被移走而長頁不知道（症狀：翻頁跳格／重複�
 ## 11.10 動態指令列與看板資訊改版（CONFIRMED @ main）
 
 公告上線：PTT2 09/20、PTT1 10/18（預定）。實作一律「新舊都吃」。
+
+底列 caption 只由 server 版本決定（`read.c#i_read_caption` 只看 `currstat`／`currmode`，不看看板或使用者設定），所有看板同一格式。PTT1 依 cassette 在 10-08～10-25 之間切換到新格式（10-08 之前的錄製仍是「文章選讀」，10-25 起是新 caption）。PTT2 未驗證，PttChrome 只連 PTT1，所以也無從驗證。舊格式分支保留作 fallback。
 
 ### 指令列產生器：`psb.c#vs_cmd_bar(row_type, prompt, cmd_layers)`
 

@@ -115,14 +115,18 @@ test('no list is captured while Back is answered, nor off the phone', () => {
   expect(mock.layers).toHaveLength(0);
 });
 
-test('a condition added to shortcut search results keeps their route to the source article', () => {
+test('a condition added to shortcut search results stacks over them like over any results', () => {
   const stack = onList();
-  stack.stack = pushPage(pushPage(createPageStack(), { kind: PAGE.ARTICLE, board: 'Test', id: 'A', layer: true }),
-    { kind: PAGE.ARTICLE_LIST, board: 'Test', results: true }, { fromBelow: true });
+  let pages = pushPage(pushPage(createPageStack(), { kind: PAGE.HOME }, { fromBelow: true }),
+    { kind: PAGE.ARTICLE_LIST, board: 'Test' }, { fromBelow: true });
+  pages = pushPage(pages, { kind: PAGE.ARTICLE_LIST, board: 'Test', results: true }, { fromBelow: true });
+  pages = pushPage(pages, { kind: PAGE.ARTICLE, board: 'Test', id: 'A' }, { fromBelow: true });
+  stack.stack = pushPage(pages, { kind: PAGE.ARTICLE_LIST, board: 'Test', results: true }, { fromBelow: true });
   mock.results = true;
-  expect(stack.captureSearch()).toBeNull();
-  expect(mock.layers).toHaveLength(0);
-  expect(kinds(stack)).toEqual(['article+layer', 'articleList:results']);
+  search(stack);
+  expect(kinds(stack).map(kind => kind.replace('+layer', ''))).toEqual(
+    ['home', 'articleList', 'articleList:results', 'article', 'articleList:results', 'articleList:results']);
+  expect(stack.revealable()).toBe(mock.layers[0]);
 });
 
 test('entering or leaving the digest drops every search page above the board list', () => {

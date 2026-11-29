@@ -108,8 +108,10 @@ before the reader searched.
   cannot run again, give way to PTT's full list. A further Back made while PTT
   still answers that Left sends no Left of its own: once PTT shows the full
   list, the one Left covered it (`Handoff.coverListLegs`), and the list lands
-  on the last layer revealed. A condition added to shortcut search results
-  pushes no page: Back from them still returns to their source article.
+  on the last layer revealed. Shortcut search results are results like any
+  other: a condition added to them pushes its page over them, Back reveals them
+  and runs their search again behind the layer, and the next Back returns to
+  their source article as before (#49, #83).
 - Left (`read_cmd_quit`) inside a search made in the digest leaves only the search
   (back to the digest); Left again leaves the digest.
 - No real-screen evidence: every prompt, vmsg and caption above is from the pttbbs
