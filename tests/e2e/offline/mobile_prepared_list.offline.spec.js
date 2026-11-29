@@ -100,11 +100,13 @@ test('rotation prepares the list viewport at its new width before the next drag'
   const { width, height } = page.viewportSize();
   await page.setViewportSize({ width: height, height: width });
   await expect.poll(async () => (await page.locator(MAIN).boundingBox()).width).toBeCloseTo(height, 0);
+  // Compare border boxes: the layer covers the screen's box, and the article's
+  // reserved scrollbar gutter (#321) narrows only the article's client width.
   await page.waitForFunction(() => {
     const app = window.__app;
     const layer = document.querySelector('[data-stack-parked]');
     return !app.buf.easyReadingResizeInFlight && layer &&
-      layer.clientWidth === app.view.mainDisplay.clientWidth &&
+      layer.offsetWidth === app.view.mainDisplay.offsetWidth &&
       layer.querySelector('.listBodyView').clientHeight === app.view.listCardViewportPx();
   });
   const article = await waitRectStable(page, MAIN, { fullRect: true });
