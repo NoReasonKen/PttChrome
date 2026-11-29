@@ -65,3 +65,10 @@ describe("原生返回手勢不可以被 CSS 擋掉", () => {
     }
   );
 });
+
+describe("手機好讀長頁的捲軸寬度（#321）", () => {
+  test(".main.mobileReflow 預留捲軸槽，右滑凍結（overflow:hidden）時不重排", () => {
+    const decls = blocksFor(".main.mobileReflow").join("\n");
+    expect(decls).toMatch(/scrollbar-gutter\s*:\s*stable/);
+  });
+});

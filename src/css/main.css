@@ -1211,6 +1211,13 @@ span {
   width: 10px;
 }
 
+/* #321: keep the bar's 10px in the layout even where the page freezes `.main` with
+   overflow: hidden (a right swipe, stack_motion.freezeScroll), so the pre-wrap rows do
+   not re-wrap. Layer copies take `.main`'s classes (stack_layer.js). */
+.main.mobileReflow {
+  scrollbar-gutter: stable;
+}
+
 .main::-webkit-scrollbar-track {
   background: rgba(255, 255, 255, 0.1);
 }
