@@ -125,20 +125,26 @@ test.describe('easy-reading mail', () => {
     expect(await guardHits(page)).toEqual([]);
   });
 
-  test('over an open mail the reply and same-thread keys are refused, and nothing is sent', async ({ page }) => {
+  // y opens the writing page (#230, tests/e2e/offline/mobile_mail_compose); the
+  // keys easy reading still does not present are refused with nothing sent.
+  test('over an open mail y asks PTT to reply, and the same-thread keys are refused', async ({ page }) => {
     await bootMailbox(page);
     await page.locator('[data-home-mail]').tap();
     await mailListActive(page);
     await ptt.sendKey(page, 'Enter');
     await mailRead(page);
-    const before = await page.evaluate(() => window.__mailSent.length);
-    for (const key of ['y', 'r', '=', ']']) {
+    for (const key of ['=', ']']) {
+      const before = await page.evaluate(() => window.__mailSent.length);
       await ptt.sendKey(page, key);
       await expect(page.locator('.ListHint')).toHaveText(UNSUPPORTED_KEY);
+      expect(await page.evaluate(() => window.__mailSent.length)).toBe(before);
     }
-    expect(await page.evaluate(() => window.__mailSent.length)).toBe(before);
     expect(await mailSurface(page)).toBe('mail');
-    await expect(main(page)).toContainText('Mail body from erin.');
+    // y starts the reply probe: PTT is asked for the reply screen first.
+    const before = await page.evaluate(() => window.__mailSent.length);
+    await ptt.sendKey(page, 'y');
+    await expect.poll(() => page.evaluate(() => window.__mailSent.slice(-1)[0])).toBe('y');
+    expect(await page.evaluate(() => window.__mailSent.length)).toBeGreaterThan(before);
   });
 
   // Easy reading presents reading mail, not answering or managing it.
@@ -207,10 +213,11 @@ test.describe('easy-reading mail', () => {
     expect(await mailSurface(page)).toBe('list');
   });
 
-  test('the toolbar offers no refresh, post, jump to unread or mark all read on the mail list', async ({ page }) => {
+  test('the toolbar offers no refresh, jump to unread or mark all read on the mail list, and its post slot writes a mail', async ({ page }) => {
     await openMailList(page);
     await expect(page.locator('[data-key="__refresh"]')).toBeDisabled();
-    await expect(page.locator('[data-key="__post"]')).toHaveCount(0);
+    // The post slot is the write-mail slot here (#230).
+    await expect(page.locator('[data-key="__post"]')).toHaveAttribute('aria-label', await page.evaluate(() => window.__i18n('mobileToolbar_postMail')));
     await expect(page.locator('[data-key="__end"]')).toBeEnabled();
     await page.locator('[data-key="__more"]').tap();
     await expect(page.locator('[data-key="__help"]')).toBeVisible();

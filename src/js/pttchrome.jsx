@@ -1217,11 +1217,12 @@ App.prototype.openLongPushModal = noop;
 App.prototype.openPixivLookup = noop;
 
 // Reply or post on the compose page (#208, compose_controller.js). kind
-// 'reply' (an easy-reading article of a board) or 'post' (a board's
-// easy-reading article list). true: the compose screens took the action. false:
-// nothing was done and the caller keeps its native route (a mail, the digest, a
-// native pager or mirrored prompt, another page, compose already shown, or
-// another sequence on the wire).
+// 'reply' (an easy-reading article of a board, or a mail: a mail reply, #230)
+// or 'post' (a board's easy-reading article list, or the mailbox list: a new
+// mail). true: the compose screens took the action. false: nothing was done
+// and the caller keeps its own route (the digest, a native pager or mirrored
+// prompt, another page, compose already shown); over a mail or the mailbox
+// that route is the unsupported hint.
 App.prototype.openCompose = function(kind) {
   return !!(this.composeController && this.composeController.open(kind));
 };
@@ -1474,7 +1475,8 @@ App.prototype.onFunctionKey = function(bytes, label) {
     return;
   }
   // The footer's reply button: the compose page where it takes the reply
-  // (#208); otherwise PTT's own reply below.
+  // (#208); otherwise PTT's own reply below. Over a mail it is the mail
+  // reply's page or the unsupported hint, never PTT's reply (#230).
   if (this.view.useEasyReadingMode && this.buf.startedEasyReading && this.easyReading.openReplyCompose(bytes)) return;
   const plan = functionKeyClickPlan({
     bytes: bytes,

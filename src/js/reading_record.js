@@ -68,6 +68,11 @@ export const RESTORE_TABLE = {
   // reader's row. A post starts and ends on the list.
   'compose-reply': { done: NONE, cancel: cell('origin'), fail: cell('origin') },
   'compose-post': { done: NONE, cancel: cell(null, 'origin'), fail: cell(null, 'origin') },
+  // Mail (#230): a mail reply ends on the mailbox list as a reply ends on the
+  // article list (the mail reopened at the reader's row unless it is out); a
+  // new mail starts and ends on the mailbox list as a post does.
+  'compose-mailReply': { done: NONE, cancel: cell('origin'), fail: cell('origin') },
+  'compose-mail': { done: NONE, cancel: cell(null, 'origin'), fail: cell(null, 'origin') },
   'aid-jump': { done: NONE, cancel: NONE, fail: NONE },
   'aid-back': { done: cell('origin'), cancel: NONE, fail: NONE },
   // 文章裡跳至文章代碼（#281，aid_navigation.jumpFromArticle）：落地就是結果；找不到

@@ -1311,11 +1311,12 @@ describe("Ctrl-W / Ctrl-Y show where the board is (#293)", () => {
   });
 });
 
-// The mailbox (#196): easy reading presents reading mail, not answering or
-// managing it (sending is #230). It keeps the list's navigation, leaving,
+// The mailbox (#196): easy reading presents reading mail and writing a new one
+// (Ctrl-P, #230), not managing it. It keeps the list's navigation, leaving,
 // number jump and help, opens a mail with every key mail.c#mail_comms reads
-// with (→ Enter r l L), and refuses the rest of mail_comms — the in-place
-// article-list keys and the searches included.
+// with (→ Enter r l L), and refuses the rest of mail_comms — the reply keys
+// (a reply starts from the open mail), the in-place article-list keys and the
+// searches included.
 describe("ListSession on the mailbox keeps only the keys easy reading presents (#196)", () => {
   function mailSession() {
     const ctx = activeRefusalSession();
@@ -1343,7 +1344,7 @@ describe("ListSession on the mailbox keeps only the keys easy reading presents (
     ["d", {}], ["D", {}], // delete
     ["m", {}], ["M", {}], ["v", {}], ["V", {}], // marks
     ["z", {}], ["~", {}], ["c", {}], ["s", {}], ["u", {}], ["w", {}], ["O", {}],
-    ["Tab", {}], ["p", { ctrlKey: true }], ["x", { ctrlKey: true }],
+    ["Tab", {}], ["x", { ctrlKey: true }],
     ["=", {}], ["[", {}], ["]", {}], ["t", {}], ["-", {}], // in-place article-list keys
     ["/", {}], ["?", {}], ["a", {}], ["Z", {}], // searches
   ];
@@ -1361,8 +1362,11 @@ describe("ListSession on the mailbox keeps only the keys easy reading presents (
 
   test("the help sheet's rows follow the mailbox's keys (wouldRefuse)", () => {
     const ctx = mailSession();
-    for (const key of ["y", "d", "x", "/", "a", "s", "Z", "="]) expect([key, ctx.s.wouldRefuse({ key })]).toEqual([key, true]);
+    for (const key of ["y", "Y", "R", "d", "x", "/", "a", "s", "Z", "="]) expect([key, ctx.s.wouldRefuse({ key })]).toEqual([key, true]);
+    // Ctrl-P writes a mail where the core offers the compose page.
     expect(ctx.s.wouldRefuse({ key: "p", ctrlKey: true })).toBe(true);
+    ctx.s._core.openCompose = () => false;
+    expect(ctx.s.wouldRefuse({ key: "p", ctrlKey: true })).toBe(false);
     for (const key of ["r", "ArrowRight", "q", "h", "$"]) expect([key, ctx.s.wouldRefuse({ key })]).toEqual([key, false]);
   });
 
@@ -1631,13 +1635,39 @@ describe("Ctrl-P posts through core.openCompose", () => {
     expectRefused(ctx, e);
   });
 
-  test("the mailbox refuses Ctrl-P without asking the core", () => {
+  test("Ctrl-P over the mailbox asks the core too (a new mail, #230)", () => {
     const ctx = activeRefusalSession();
     ctx.s._boardName = MAIL_LIST_KEY;
     ctx.s._core.openCompose = vi.fn(() => true);
-    ctx.s.onKeyDown(keyEvent("p", { ctrlKey: true }));
-    expect(ctx.s._core.openCompose).not.toHaveBeenCalled();
+    const e = keyEvent("p", { ctrlKey: true });
+    ctx.s.onKeyDown(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(ctx.s._core.openCompose).toHaveBeenCalledWith("post");
+    expect(ctx.sent).toEqual([]);
+    expect(ctx.hints).toEqual([]);
+  });
+
+  test("Ctrl-P over the mailbox the core declines is refused with the hint", () => {
+    const ctx = activeRefusalSession();
+    ctx.s._boardName = MAIL_LIST_KEY;
+    ctx.s._core.openCompose = vi.fn(() => false);
+    const e = keyEvent("p", { ctrlKey: true });
+    ctx.s.onKeyDown(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(ctx.sent).toEqual([]);
+    expect(ctx.enqueued).toEqual([]);
+    expect(ctx.s.state).toBe("active");
+    expect(ctx.s._boardName).toBe(MAIL_LIST_KEY);
     expect(ctx.hints).toEqual([[KEY_HINT, 4000, "error"]]);
+  });
+
+  test("mailboxPresented: only the mailbox list easy reading presents and that takes a command", () => {
+    const ctx = activeRefusalSession();
+    expect(ctx.s.mailboxPresented()).toBe(false);
+    ctx.s._boardName = MAIL_LIST_KEY;
+    expect(ctx.s.mailboxPresented()).toBe(true);
+    ctx.s.state = "suspended";
+    expect(ctx.s.mailboxPresented()).toBe(false);
   });
 
   test("wouldRefuse follows whether the core offers openCompose", () => {

@@ -9,6 +9,9 @@
 // at "--", garbage_line, quote_strip_ansi_inline, the 511-byte line split)
 // are therefore never copied here.
 //
+// Mail replies (#230) run the same way: mbbsd/mail.c#mailbox_reply (the group
+// mail choice, answered `r`), mail_reply (title) and the shared do_quote.
+//
 // How the editor shows its text (upstream edit.c), which the reading follows:
 //   - the window is the rows above the status line; rows past the text's end
 //     show `~` (quote lines start with "※ " or ": ", or are empty, so a row
@@ -60,6 +63,9 @@ export function quoteKeys(mode, screen, answered) {
   switch (s.kind) {
     case 'replyDestination':
       return s.board ? 'f\r' : null;
+    case 'groupReply':
+      // mailbox_reply on a group mail: the original sender only.
+      return 'r\r';
     case 'keepTitle':
       // The title is the writing page's business; PTT's Re: title is kept here.
       return 'y\r';

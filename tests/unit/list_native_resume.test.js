@@ -12,6 +12,12 @@
 //   洞 3 一個回應 settle 兩次      → 時鐘從 max(server 活動, 使用者送 byte) 起算
 import fixture from "./fixtures/replay/cchat-list.page.json";
 import { ListSession, transitionListSession } from "../../src/js/list_session";
+import { MAIL_LIST_KEY } from "../../src/js/screen_titles";
+import { loadBig5Tables } from "./helpers/load_big5_tables";
+import { screenAt } from "./helpers/src_screens";
+import mailQuoteFx from "./fixtures/ptt_src_screens/compose_mail_quote.json";
+import mailReplyAbortFx from "./fixtures/ptt_src_screens/compose_mail_reply_abort.json";
+import mailReplyFx from "./fixtures/ptt_src_screens/compose_mail_reply.json";
 
 
 const listRows = fixture.pageScreens[0]; // 真實 C_Chat 一頁的 24 列
@@ -438,5 +444,121 @@ describe("切原生時的提示措辭", () => {
     h.s._selectedNum = null;
     h.s._beginPassthroughBytes("z");
     expect(h.banners.some((m) => m.includes("操作完成後自動恢復"))).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// An external sequence over a mail (#230): the compose page's probe, quote
+// fetch and cancel leave the mail through PTT's own screens and reopen it.
+// The article that comes back is still a mail read from the mailbox, as when
+// the reader opens it by hand (easy_reading._readingMail, stack_handoff's
+// layer board).
+// ---------------------------------------------------------------------------
+
+describe("an external sequence over a mail keeps the mailbox", () => {
+  beforeAll(() => loadBig5Tables());
+
+  // A session whose terminal is the scene's own TermBuf at frame `at`.
+  function onScene(fx, at) {
+    const { buf } = screenAt(fx, at);
+    const queue = {
+      idle: true,
+      inFlightKind: null,
+      flush() {},
+      flushPending() {},
+      flushPendingKind() {},
+      hasKind: () => false,
+      enqueue() {},
+      onSettle: () => null,
+    };
+    const view = {
+      hideCursor() {},
+      showCursor() {},
+      resetListAccumulation() {},
+      setListLoading() {},
+      flashListHint() {},
+      blacklist: new Set(),
+      titleBlacklist: [],
+    };
+    const s = new ListSession({ conn: { send() {} } }, view, buf, queue);
+    const settle = (frame) => {
+      const next = screenAt(fx, frame).buf;
+      for (let y = 0; y < buf.rows; ++y) buf.lines[y] = next.lines[y];
+      buf.cur_x = next.cur_x;
+      buf.cur_y = next.cur_y;
+      buf.settleSnapshot = { changedRows: new Set([0, buf.rows - 1]), cursorMoved: true, curX: next.cur_x, curY: next.cur_y };
+      s._onScreenSettled();
+    };
+    return { s, buf, queue, settle };
+  }
+
+  // The mail read from the mailbox: the list waits suspended under it.
+  function readingMail(h) {
+    h.s.state = "suspended";
+    h.s._boardName = MAIL_LIST_KEY;
+    h.s._renderMode = "native";
+    expect(h.s.isMailList()).toBe(true);
+  }
+
+  test("the reopened mail after a cancel is still a mail (the probe and case c)", () => {
+    const h = onScene(mailReplyAbortFx, "mail");
+    readingMail(h);
+    h.s.beginExternalNavigation();
+    h.settle("list-after");
+    h.s.endExternalNavigation();
+    h.settle("reopened");
+    expect(h.s.state).toBe("suspended");
+    expect(h.s.isMailList()).toBe(true);
+  });
+
+  test("a quote fetch started before the probe's reopened mail settles keeps it too", () => {
+    const h = onScene(mailQuoteFx, "mail");
+    readingMail(h);
+    h.s.beginExternalNavigation(); // the probe
+    h.settle("list-after");
+    h.s.endExternalNavigation(); // the probe's report starts the quote fetch at once
+    h.s.beginExternalNavigation();
+    h.queue.inFlightKind = "compose";
+    h.settle("reopened"); // the probe's reopened mail, under the fetch's first key
+    expect(h.s.state).toBe("functionMode");
+    h.queue.inFlightKind = null;
+    h.settle("reopened"); // the fetch's own reopened mail
+    expect(h.s.state).toBe("suspended");
+    expect(h.s.isMailList()).toBe(true);
+  });
+
+  test("a reply sent lands on the mailbox list, which easy reading takes back", () => {
+    const h = onScene(mailReplyFx, "mail");
+    readingMail(h);
+    h.s.beginExternalNavigation();
+    h.settle("list-after");
+    h.s.endExternalNavigation(null, true);
+    expect(h.s.state).toBe("active");
+    expect(h.s.isMailList()).toBe(true);
+  });
+
+  test("an article reopened after a sequence over a board article names no board", () => {
+    const h = onScene(mailReplyAbortFx, "mail");
+    h.s.state = "suspended";
+    h.s._boardName = "C_Chat";
+    h.s._renderMode = "native";
+    h.s.beginExternalNavigation();
+    h.settle("reopened");
+    expect(h.s.state).toBe("suspended");
+    expect(h.s._boardName).toBe(null);
+  });
+
+  test("a native excursion after a mail sequence ended does not carry the mailbox", () => {
+    const h = onScene(mailReplyAbortFx, "mail");
+    readingMail(h);
+    h.s.beginExternalNavigation();
+    h.settle("list-after");
+    h.s.endExternalNavigation(null, true);
+    expect(h.s.state).toBe("active");
+    h.s._enterFunctionMode();
+    h.s.state = "functionMode";
+    h.settle("reopened");
+    expect(h.s.state).toBe("suspended");
+    expect(h.s._boardName).toBe(null);
   });
 });

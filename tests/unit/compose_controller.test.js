@@ -62,33 +62,45 @@ function fakeSession() {
   return s;
 }
 
-// on: 'article' (an easy-reading article of board Test) or 'list' (Test's
-// easy-reading article list).
+// A mail from alice as easy reading holds it (#230).
+const MAIL = [
+  " 作者  Alice (Alice A.)",
+  " 標題  [問題] 想請教一件事",
+  " 時間  Mon Nov 23 21:00:00 2026",
+  "─".repeat(39),
+  "哈囉，",
+];
+
+// on: 'article' (an easy-reading article of board Test), 'list' (Test's
+// easy-reading article list), 'mail' (a mail open over the suspended mailbox)
+// or 'mailbox' (the easy-reading mailbox list).
 function setup({ on = "article", layer = true } = {}) {
   const session = fakeSession();
+  const mailbox = on === "mail" || on === "mailbox";
   const listSession = {
     aidJumpBoard: vi.fn(() => (on === "list" ? "Test" : null)),
     isUserList: vi.fn(() => false),
     isDigestList: vi.fn(() => false),
-    isMailList: vi.fn(() => false),
+    isMailList: vi.fn(() => mailbox),
+    mailboxPresented: vi.fn(() => on === "mailbox"),
   };
   const core = {
     view: {
       useEasyReadingMode: true,
-      _articleTitle: "[問題] Hello",
-      _articleAuthor: "someone",
+      _articleTitle: on === "mail" ? "[問題] 想請教一件事" : "[問題] Hello",
+      _articleAuthor: on === "mail" ? "alice" : "someone",
       flashListHint: vi.fn(),
     },
     buf: {
       startedEasyReading: true,
-      pageState: on === "article" ? 3 : 2,
+      pageState: on === "article" || on === "mail" ? 3 : 2,
       easyReadingFunctionMode: false,
       rows: 24,
       cols: 80,
-      pageLines: ARTICLE.map((t) => ({ t })),
+      pageLines: (on === "mail" ? MAIL : ARTICLE).map((t) => ({ t })),
       getRowText: (r, c0, c1, acc) => (acc ? acc[r].t : ""),
     },
-    easyReading: { _readingMail: vi.fn(() => false) },
+    easyReading: { _readingMail: vi.fn(() => on === "mail") },
     aidNavigation: {
       readingBoard: vi.fn(() => (on === "article" ? "Test" : null)),
       currentPostAid: vi.fn(() => ({ aid: "1AbCdEfG", board: "test" })),
@@ -123,9 +135,16 @@ const QUOTE = "※ 引述《someone (Some One)》之銘言：\n: first line\n";
 // is answered with QUOTE.
 function writing(opts) {
   const t = setup(opts);
-  const post = opts && opts.on === "list";
+  const on = opts && opts.on;
+  const post = on === "list" || on === "mailbox";
   t.ctrl.open(post ? "post" : "reply");
-  t.session.answer(post ? { blocked: false, categories: ["問題", "建議"] } : { blocked: false, mail: true });
+  t.session.answer(
+    on === "list"
+      ? { blocked: false, categories: ["問題", "建議"] }
+      : on === "mail" || on === "mailbox"
+        ? { blocked: false }
+        : { blocked: false, mail: true },
+  );
   if (!post && !(opts && opts.quote === "fetching"))
     t.session.answer({ kind: "done", mode: "quote", text: QUOTE });
   return t;
@@ -170,7 +189,6 @@ describe("openCompose", () => {
 
   test.each([
     ["no compose layer mounted", { layer: false }, () => {}],
-    ["a mail (#196)", {}, (core) => core.easyReading._readingMail.mockReturnValue(true)],
     ["a native pager", {}, (core) => (core.buf.startedEasyReading = false)],
     ["a mirrored native prompt", {}, (core) => (core.buf.easyReadingFunctionMode = true)],
     ["the digest or no READING state", {}, (core) => core.aidNavigation.readingBoard.mockReturnValue(null)],
@@ -185,7 +203,6 @@ describe("openCompose", () => {
   });
 
   test.each([
-    ["the mailbox", (core) => core.listSession.isMailList.mockReturnValue(true)],
     ["the digest list", (core) => core.listSession.isDigestList.mockReturnValue(true)],
     ["the user list", (core) => core.listSession.isUserList.mockReturnValue(true)],
     ["search results or a busy list", (core) => core.listSession.aidJumpBoard.mockReturnValue(null)],
@@ -210,18 +227,18 @@ describe("openCompose", () => {
     expect(session.probe).not.toHaveBeenCalled();
   });
 
-  test("a reply over a mail stays with the caller even while the wire is busy", () => {
-    const { ctrl, core, session } = setup();
-    core.easyReading._readingMail.mockReturnValue(true);
-    core.compose.active = true;
-    expect(ctrl.open("reply")).toBe(false);
-    expect(core.view.flashListHint).not.toHaveBeenCalled();
+  test("a post over a mailbox easy reading does not present stays with the caller", () => {
+    const { ctrl, core, session } = setup({ on: "mailbox" });
+    core.listSession.mailboxPresented.mockReturnValue(false);
+    expect(ctrl.open("post")).toBe(false);
     expect(session.probe).not.toHaveBeenCalled();
   });
 
   test.each([
     ["an article", "reply", { on: "article" }],
     ["a post list", "post", { on: "list" }],
+    ["a mail", "reply", { on: "mail" }],
+    ["the mailbox", "post", { on: "mailbox" }],
   ])("a busy wire over %s is handled here with the hint, nothing sent", (_, kind, opts) => {
     const t = setup(opts);
     t.core.logout = { active: true };
@@ -277,6 +294,118 @@ describe("openCompose", () => {
     expect(ctrl.open("reply")).toBe(false);
     expect(ctrl.mode).toBe("idle");
     expect(lastModal(core)).toEqual(["compose", false]);
+  });
+});
+
+describe("mail (#230)", () => {
+  test("a reply over an open mail is a mail reply to its author", () => {
+    const { ctrl, session } = setup({ on: "mail" });
+    expect(ctrl.open("reply")).toBe(true);
+    expect(session.probe).toHaveBeenCalledWith("mailReply", expect.any(Function));
+    expect(ctrl.snapshot().kind).toBe("mailReply");
+    session.answer({ blocked: false });
+    expect(ctrl.snapshot().request).toEqual({
+      kind: "mailReply",
+      recipient: "Alice",
+      author: "Alice",
+      title: "[問題] 想請教一件事",
+      categories: [],
+      mailAllowed: false,
+      largeBoard: false,
+    });
+    // PTT's quote of the mail is on its way.
+    expect(session.fetchQuote).toHaveBeenCalledWith("quote", expect.any(Function), "mailReply");
+  });
+
+  test("a post over the mailbox list is a new mail", () => {
+    const { ctrl, session } = setup({ on: "mailbox" });
+    expect(ctrl.open("post")).toBe(true);
+    expect(session.probe).toHaveBeenCalledWith("mail", expect.any(Function));
+    session.answer({ blocked: false });
+    expect(ctrl.snapshot().request).toEqual({
+      kind: "mail",
+      recipient: "",
+      categories: [],
+      mailAllowed: false,
+      largeBoard: false,
+    });
+    expect(session.fetchQuote).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["mail", "reply", "composePage_refusedMailReply"],
+    ["mailbox", "post", "composePage_refusedMail"],
+  ])("a refusal over the %s is titled for mail", (on, kind, title) => {
+    const { ctrl, session } = setup({ on });
+    ctrl.open(kind);
+    session.answer({ blocked: true, source: "ptt", reason: "refused", message: "無法回信。" });
+    expect(ctrl.snapshot().notice).toMatchObject({ title: i18n(title), message: "無法回信。", source: "ptt" });
+  });
+
+  test("a sent mail clears its draft and says so", () => {
+    const { ctrl, session, core } = writing({ on: "mailbox" });
+    const payload = { kind: "mail", draftKey: "mail:", recipient: "bob", title: "Hi", text: "x", keepCopy: false };
+    writeComposeDraft({ key: "mail:", kind: "mail", text: "x" });
+    expect(ctrl.send(payload)).toBe(true);
+    session.answer({ kind: "done" });
+    expect(readComposeDraft("mail:")).toBeNull();
+    expect(core.view.flashListHint).toHaveBeenCalledWith(i18n("composePage_doneMail"), expect.any(Number), undefined);
+  });
+
+  test("a failed mail reply keeps the page and is titled for mail", () => {
+    const { ctrl, session } = writing({ on: "mail" });
+    const payload = { kind: "mailReply", draftKey: "mail-reply:Alice:[問題] 想請教一件事", title: "Re: x", text: "x" };
+    ctrl.send(payload);
+    session.answer({ kind: "fail", source: "client", reason: COMPOSE_FAIL.articleMoved, message: "" });
+    expect(ctrl.snapshot().notice).toMatchObject({ title: i18n("composePage_failedMailReply"), editable: true });
+  });
+
+  test("a mail reply is sent only while that mail is still shown", () => {
+    const { ctrl, session, core } = writing({ on: "mail" });
+    core.easyReading._readingMail.mockReturnValue(false);
+    expect(ctrl.send({ kind: "mailReply", title: "Re: x", text: "x" })).toBe(false);
+    expect(session.start).not.toHaveBeenCalled();
+  });
+
+  // The same mail: its author (any case) and its title.
+  test("a mail reply is sent only to the mail it was written for", () => {
+    const sent = (change) => {
+      const { ctrl, session, core } = writing({ on: "mail" });
+      change(core);
+      const ok = ctrl.send({ kind: "mailReply", title: "Re: x", text: "x" });
+      return { ok, started: session.start.mock.calls.length };
+    };
+    expect(sent(() => {})).toEqual({ ok: true, started: 1 });
+    // Another mail from the same author.
+    expect(sent((core) => (core.view._articleTitle = "[問題] 另一封"))).toEqual({ ok: false, started: 0 });
+    // Another author: the header's id read again.
+    expect(
+      sent((core) => (core.buf.pageLines = core.buf.pageLines.map(({ t }) => ({ t: t.replace("Alice", "bob") })))),
+    ).toEqual({ ok: false, started: 0 });
+    // The same author written in another case is the same id.
+    expect(
+      sent((core) => (core.buf.pageLines = core.buf.pageLines.map(({ t }) => ({ t: t.replace("Alice", "ALICE") })))),
+    ).toEqual({ ok: true, started: 1 });
+  });
+
+  test("a new mail is sent only while the mailbox is still shown", () => {
+    const { ctrl, session, core } = writing({ on: "mailbox" });
+    core.listSession.mailboxPresented.mockReturnValue(false);
+    expect(ctrl.send({ kind: "mail", recipient: "bob", title: "x", text: "x" })).toBe(false);
+    expect(session.start).not.toHaveBeenCalled();
+  });
+
+  test.each(["keepCopy", "mailSent"])("no cancel once PTT sent the mail (%s)", (screen) => {
+    const { ctrl, session } = writing({ on: "mailbox" });
+    ctrl.send({ kind: "mail", recipient: "bob", title: "x", text: "x" });
+    session.progress({ phase: "sending", screen });
+    expect(ctrl.snapshot().canCancel).toBe(false);
+  });
+
+  test("a disconnect while writing a mail is titled for mail", () => {
+    const { ctrl } = writing({ on: "mailbox" });
+    ctrl.reset();
+    expect(ctrl.snapshot().notice.title).toBe(i18n("composePage_failedMail"));
   });
 });
 
@@ -435,7 +564,7 @@ describe("the writing page", () => {
 describe("PTT's quote (stage 2)", () => {
   test("a new reply's page opens with PTT's Y quote on its way, then has it", () => {
     const { ctrl, session } = writing({ quote: "fetching" });
-    expect(session.fetchQuote).toHaveBeenCalledWith("quote", expect.any(Function));
+    expect(session.fetchQuote).toHaveBeenCalledWith("quote", expect.any(Function), "reply");
     expect(ctrl.snapshot()).toMatchObject({
       mode: "writing",
       quote: { quote: { status: "loading" }, all: { status: "idle" } },
@@ -468,7 +597,7 @@ describe("PTT's quote (stage 2)", () => {
     expect(ctrl.snapshot().quote.all.status).toBe("loading");
     expect(session.fetchQuote).toHaveBeenCalledTimes(1);
     session.answer({ kind: "done", mode: "quote", text: QUOTE });
-    expect(session.fetchQuote).toHaveBeenLastCalledWith("all", expect.any(Function));
+    expect(session.fetchQuote).toHaveBeenLastCalledWith("all", expect.any(Function), "reply");
     session.answer({ kind: "done", mode: "all", text: "all of it\n" });
     expect(ctrl.snapshot().quote.all).toMatchObject({ status: "ready", text: "all of it\n" });
     // A mode fetched once is not fetched again.

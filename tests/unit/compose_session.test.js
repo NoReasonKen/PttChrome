@@ -9,6 +9,7 @@ import { screenAt } from "./helpers/src_screens";
 import { ComposeSession, COMPOSE_FAIL } from "../../src/js/compose_session";
 import { classifyComposeScreen } from "../../src/js/compose_screen";
 import { classifyListScreen } from "../../src/js/list_session";
+import { listHeaderReversed } from "../../src/js/screen_titles";
 import postFx from "./fixtures/ptt_src_screens/compose_flow_post.json";
 import replyFx from "./fixtures/ptt_src_screens/compose_flow_reply.json";
 import abortFx from "./fixtures/ptt_src_screens/compose_flow_abort.json";
@@ -18,6 +19,11 @@ import quoteFx from "./fixtures/ptt_src_screens/compose_quote_reply.json";
 import quoteAllFx from "./fixtures/ptt_src_screens/compose_quote_all.json";
 import quoteLongFx from "./fixtures/ptt_src_screens/compose_quote_long.json";
 import quoteWideFx from "./fixtures/ptt_src_screens/compose_quote_wide.json";
+import mailNewFx from "./fixtures/ptt_src_screens/compose_mail_new.json";
+import mailNewAbortFx from "./fixtures/ptt_src_screens/compose_mail_new_abort.json";
+import mailReplyFx from "./fixtures/ptt_src_screens/compose_mail_reply.json";
+import mailReplyAbortFx from "./fixtures/ptt_src_screens/compose_mail_reply_abort.json";
+import mailQuoteFx from "./fixtures/ptt_src_screens/compose_mail_quote.json";
 
 beforeAll(() => loadBig5Tables());
 
@@ -29,7 +35,12 @@ function replay(fx, from, { holdBefore } = {}) {
   const sent = [];
   let pending = null;
   let held = null;
-  const facts = () => ({ ...shown.facts, kind: classifyListScreen(shown.facts).kind });
+  // The list header check the app makes (the mailbox's capacity tag is drawn
+  // on another colour at the bar's right end).
+  const facts = () => {
+    const f = { ...shown.facts, row2Reversed: listHeaderReversed(shown.buf) };
+    return { ...f, kind: classifyListScreen(f).kind };
+  };
   // The scene's real TermBuf for what the session reads cell by cell (the
   // quote in PTT's editor).
   const buf = {
@@ -362,5 +373,136 @@ test("a quote fetch reports before easy reading's idle pass", () => {
 test("a quote fetch needs a mode PTT's quote prompt offers", () => {
   const ptt = replay(quoteFx, "article");
   expect(sessionOn(ptt).fetchQuote("none", () => {})).toBe(false);
+  expect(ptt.sent).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------
+// Mail (#230): a new mail from the mailbox list, a reply from an open mail
+// ---------------------------------------------------------------------------
+
+test("a new mail goes from the mailbox through every screen to the mailbox", () => {
+  const ptt = replay(mailNewFx, "list");
+  ptt.core.view = { navigationEnded: vi.fn() };
+  const onResult = vi.fn();
+  const session = sessionOn(ptt);
+  session.start(
+    { kind: "mail", recipient: "alice", title: "Hello mail", text: "answer", keepCopy: false },
+    {},
+    onResult,
+  );
+  expect(ptt.sent).toEqual(["\x10", "alice", "\r", "\x19Hello mail", "\r", "answer", "\x18", "s\r", "n\r", " "]);
+  expect(onResult).toHaveBeenCalledWith({ kind: "done" });
+  expect(ptt.frame()).toBe("list-after");
+  // Held under the mailbox list like a post, and handed back to it.
+  expect(ptt.core.view.navigationEnded).toHaveBeenCalledTimes(1);
+  expect(session.active).toBe(false);
+});
+
+test("a new mail holds PTT's frames under the mailbox list", () => {
+  const ptt = replay(mailNewFx, "list", { holdBefore: "recipient" });
+  const session = sessionOn(ptt);
+  session.start({ kind: "mail", recipient: "alice", title: "x", text: "x" }, {}, () => {});
+  expect(session.holding).toBe(true);
+});
+
+test("the new-mail probe finds the recipient field and leaves it empty", () => {
+  const ptt = replay(mailNewAbortFx, "list");
+  const onAnswer = vi.fn();
+  sessionOn(ptt).probe("mail", onAnswer);
+  expect(ptt.sent).toEqual(["\x10", "\x03"]);
+  expect(onAnswer).toHaveBeenCalledWith({ blocked: false });
+  expect(ptt.frame()).toBe("cancelled");
+});
+
+test("a recipient PTT does not know ends with PTT's words, back on the mailbox", () => {
+  const ptt = replay(mailNewAbortFx, "cancelled");
+  const onResult = vi.fn();
+  sessionOn(ptt).start({ kind: "mail", recipient: "nobody", title: "x", text: "x" }, {}, onResult);
+  expect(ptt.sent).toEqual(["\x10", "nobody", "\r", " "]);
+  expect(onResult).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "fail", source: "ptt", reason: "refused" }),
+  );
+  expect(onResult.mock.calls[0][0].message).toContain("這裡沒有這個人");
+  expect(ptt.frame()).toBe("list-after");
+});
+
+test("a mail reply goes from the open mail to the mailbox, a copy kept", () => {
+  const ptt = replay(mailReplyFx, "mail");
+  const onResult = vi.fn();
+  const session = sessionOn(ptt);
+  session.start(
+    { kind: "mailReply", title: "Re: [問題] 想請教一件事", text: "answer", keepCopy: true },
+    {},
+    onResult,
+  );
+  expect(ptt.sent).toEqual(["y", "y\r", "n\r", "answer", "\x18", "s\r", "y\r", " "]);
+  expect(onResult).toHaveBeenCalledWith({ kind: "done" });
+  // Out: no reopen, the reader stays on the mailbox list.
+  expect(ptt.frame()).toBe("list-after");
+  expect(session.holding).toBe(false);
+});
+
+test("a mail reply is only started in a mail", () => {
+  const ptt = replay(mailReplyFx, "list");
+  expect(sessionOn(ptt).probe("mailReply", () => {})).toBe(false);
+  expect(ptt.sent).toEqual([]);
+});
+
+test("the mail reply probe reaches the title question, leaves screen by screen and opens the mail again", () => {
+  const ptt = replay(mailReplyAbortFx, "mail");
+  const onAnswer = vi.fn();
+  const session = sessionOn(ptt);
+  session.probe("mailReply", onAnswer);
+  // Ctrl-C at the title question, Ctrl-C at the quote question, then the
+  // editor left without saving, PTT's banner, Enter on the mailbox.
+  expect(ptt.sent).toEqual(["y", "\x03", "\x03", "\x11", "y", " ", "\r"]);
+  expect(onAnswer).toHaveBeenCalledWith({ blocked: false });
+  expect(ptt.frame()).toBe("reopened");
+  expect(session.active).toBe(false);
+});
+
+test("a mail reply cancelled before PTT answers is left the same way, the mail opened again", () => {
+  const ptt = replay(mailReplyAbortFx, "mail", { holdBefore: "keep-title" });
+  const onResult = vi.fn();
+  const session = sessionOn(ptt);
+  session.start({ kind: "mailReply", title: "Re: [問題] 想請教一件事", text: "answer" }, {}, onResult);
+  expect(ptt.sent).toEqual(["y"]);
+  ptt.release();
+  // keepTitle answered y⏎: the scene left with Ctrl-C there, so no answer.
+  expect(ptt.sent).toEqual(["y", "y\r"]);
+  session.cancel();
+  expect(ptt.sent).toEqual(["y", "y\r", "\x03", "\x03", "\x11", "y", " ", "\r"]);
+  expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ kind: "cancel" }));
+  expect(ptt.frame()).toBe("reopened");
+});
+
+test("the reopened mail must be the one answered", () => {
+  const ptt = replay(mailReplyAbortFx, "mail");
+  const session = sessionOn(ptt);
+  const onAnswer = vi.fn();
+  // Another mail's header in the rows the session read its identity from.
+  const rows = ptt.buf.getRowText;
+  ptt.buf.getRowText = (i, a, b) => (i === 0 && ptt.frame() === "mail" ? " 作者  bob (Bob)" : rows(i, a, b));
+  session.probe("mailReply", onAnswer);
+  expect(ptt.frame()).toBe("reopened");
+  expect(onAnswer).toHaveBeenCalledWith(
+    expect.objectContaining({ blocked: true, reason: COMPOSE_FAIL.articleMoved }),
+  );
+});
+
+test("a quote fetch over a mail reads PTT's quote and opens the mail again", () => {
+  const ptt = replay(mailQuoteFx, "mail");
+  const onResult = vi.fn();
+  const session = sessionOn(ptt);
+  expect(session.fetchQuote("quote", onResult, "mailReply")).toBe(true);
+  expect(ptt.sent).toEqual(["y", "y\r", "y\r", "\x11", "y", " ", "\r"]);
+  expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ kind: "done", mode: "quote" }));
+  expect(onResult.mock.calls[0][0].text).toContain("想請教一件事，謝謝。");
+  expect(ptt.frame()).toBe("reopened");
+});
+
+test("a quote fetch needs a reply kind", () => {
+  const ptt = replay(mailQuoteFx, "mail");
+  expect(sessionOn(ptt).fetchQuote("quote", () => {}, "mail")).toBe(false);
   expect(ptt.sent).toEqual([]);
 });

@@ -19,6 +19,7 @@ import {
   Alert,
   Select,
   SegmentedControl,
+  Checkbox,
   Drawer,
   Box,
 } from "@mantine/core";
@@ -38,6 +39,8 @@ import {
   writeComposeDraft,
   clearComposeDraft,
 } from "../../js/compose_draft";
+import { composeKindKey, isMailKind, isReplyKind } from "../../js/compose_kind";
+import { USER_ID_RE } from "../../js/user_list";
 import { useDialogBack } from "../useDialogBack";
 import MobileColorHelper from "./MobileColorHelper";
 import { useReplyQuote } from "./useReplyQuote";
@@ -50,15 +53,18 @@ const InputHelperModal = lazy(() => import("../ContextMenu/InputHelperModal"));
 // prompts and types the text into PTT's editor.
 //
 // request (from the compose session's probe):
-//   kind          'reply' or 'post'
-//   board         the board name
+//   kind          'reply', 'post', 'mail' (new mail) or 'mailReply'
+//   board         the board name (board kinds)
+//   recipient     the PTT id: typed by the reader (mail), read-only (mailReply)
 //   aid           the article's AID (reply), for the draft key
 //   title         the article's title (reply)
 //   categories    the board's category labels (post), in PTT's order
 //   mailAllowed   the destination prompt offers the author's mailbox (reply)
 //   largeBoard    the board allows long posts (MAX_EDIT_LINE_LARGE)
 //
-// onSend({ kind, draftKey, title, text, category, destination, signature }):
+// onSend({ kind, draftKey, title, text, category, destination, signature }),
+// plus recipient and keepCopy (a boolean: keep a copy in my mailbox) for the
+// mail kinds:
 //   text          with colour codes as ESC (compose_text.toEditorKeys input)
 //   category      '0' none, or the 1-based number of the label (post)
 //   destination   'board' or 'both' (reply)
@@ -137,22 +143,38 @@ const signatureLabel = (value) => {
 };
 
 function initialForm(request, draft) {
-  const reply = request.kind === "reply";
+  const replyLike = isReplyKind(request.kind);
   const base = {
-    title: reply ? replyTitle(request.title) : "",
+    title: replyLike ? replyTitle(request.title) : "",
     text: "",
     category: "0",
     destination: "board",
     signature: "default",
   };
+  if (isMailKind(request.kind)) {
+    base.recipient = request.recipient || "";
+    base.keepCopy = false;
+  }
   if (draft)
     return {
       ...base,
       ...draft,
+      // A reply's recipient is the mail's author, not whatever a draft holds.
+      ...(request.kind === "mailReply" ? { recipient: base.recipient } : null),
       destination:
         draft.destination === "both" && request.mailAllowed ? "both" : "board",
     };
   return base;
+}
+
+// Which field takes the focus when the page opens: the first empty one above
+// the text (a reply starts on the text).
+function openFocus(request, form) {
+  if (isReplyKind(request.kind)) return "text";
+  if (request.kind === "mail" && !String(form.recipient || "").trim())
+    return "recipient";
+  if (!String(form.title || "").trim()) return "title";
+  return "text";
 }
 
 export const ComposePage = ({
@@ -167,7 +189,10 @@ export const ComposePage = ({
   onQuote,
 }) => {
   const req = request || { kind: "post" };
-  const reply = req.kind === "reply";
+  // A board reply or a mail reply: PTT's quote, the Re: title.
+  const replyLike = isReplyKind(req.kind);
+  const boardReply = req.kind === "reply";
+  const mail = isMailKind(req.kind);
   const draftKey = useMemo(
     () =>
       composeDraftKey({
@@ -175,8 +200,9 @@ export const ComposePage = ({
         board: req.board,
         aid: req.aid,
         title: req.title,
+        recipient: req.recipient,
       }),
-    [req.kind, req.board, req.aid, req.title],
+    [req.kind, req.board, req.aid, req.title, req.recipient],
   );
 
   const [form, setForm] = useState(() => initialForm(req, null));
@@ -189,9 +215,12 @@ export const ComposePage = ({
   const [helperOpen, setHelperOpen] = useState(false);
   // The send options step (category, destination, signature) opens on send.
   const [sendOpen, setSendOpen] = useState(false);
-  // A post with no title yet opens on the title: the soft keyboard pushes the
-  // page, so the title would otherwise be out of view.
-  const [focusTitle, setFocusTitle] = useState(req.kind !== "reply");
+  // A post with no title yet opens on the title (a new mail with no recipient,
+  // on the recipient): the soft keyboard pushes the page, so those fields
+  // would otherwise be out of view.
+  const [focusField, setFocusField] = useState(() =>
+    openFocus(req, initialForm(req, null)),
+  );
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [textFocused, setTextFocused] = useState(false);
   const textareaRef = useRef(null);
@@ -233,8 +262,8 @@ export const ComposePage = ({
     const draft = readComposeDraft(draftKey);
     setForm(initialForm(req, draft));
     setRestored(!!draft);
-    setAskQuote(!draft && reply);
-    setFocusTitle(!reply && !(draft && draft.title && draft.title.trim()));
+    setAskQuote(!draft && replyLike);
+    setFocusField(openFocus(req, initialForm(req, draft)));
     setSendOpen(false);
     setHelperOpen(false);
     setConfirmOpen(false);
@@ -251,6 +280,7 @@ export const ComposePage = ({
       formRef.current = next;
       setForm(next);
       setRestored(false);
+      // A mail draft keeps recipient and keepCopy (they are in the form).
       writeComposeDraft({
         key: draftKey,
         kind: req.kind,
@@ -267,9 +297,9 @@ export const ComposePage = ({
     formRef.current = fresh;
     setForm(fresh);
     setRestored(false);
-    setAskQuote(reply);
+    setAskQuote(replyLike);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftKey, reply]);
+  }, [draftKey, replyLike]);
 
   // Insert at the caret (symbols, colour codes, uploaded image links, quotes).
   const insertAtCursor = useCallback(
@@ -341,8 +371,11 @@ export const ComposePage = ({
   );
   const maxLines = req.largeBoard ? MAX_EDIT_LINE_LARGE : MAX_EDIT_LINE;
   const tooManyLines = !fitsLineLimit(parsed.lines.length, req.largeBoard);
+  const recipientValue = String(form.recipient || "").trim();
+  const recipientValid = !mail || USER_ID_RE.test(recipientValue);
   const canSend =
     !askQuote &&
+    recipientValid &&
     !replyQuote.waiting &&
     !!form.title.trim() &&
     !!form.text.trim() &&
@@ -363,11 +396,17 @@ export const ComposePage = ({
       draftKey,
       title: f.title.trim(),
       text: marksToEsc(f.text),
-      category: reply ? "0" : f.category,
-      destination: reply ? f.destination : "board",
+      category: replyLike ? "0" : f.category,
+      destination: boardReply ? f.destination : "board",
       signature: f.signature,
+      ...(mail
+        ? {
+            recipient: String(f.recipient || "").trim(),
+            keepCopy: !!f.keepCopy,
+          }
+        : null),
     });
-  }, [canSend, onSend, req.kind, draftKey, reply]);
+  }, [canSend, onSend, req.kind, draftKey, replyLike, boardReply, mail]);
 
   const backToEdit = useCallback(() => setSendOpen(false), []);
   useDialogBack(pttchrome, show && sendOpen, backToEdit);
@@ -401,8 +440,14 @@ export const ComposePage = ({
         {i18n("composePage_cancel")}
       </Button>
       <Text fw={600} truncate>
-        {i18n(reply ? "composePage_titleReply" : "composePage_titlePost")}
-        {req.board ? " · " + req.board : ""}
+        {i18n(composeKindKey(req.kind, "title"))}
+        {mail
+          ? recipientValue
+            ? " · " + recipientValue
+            : ""
+          : req.board
+            ? " · " + req.board
+            : ""}
       </Text>
       <Button
         type="submit"
@@ -417,7 +462,7 @@ export const ComposePage = ({
 
   const sendOptions = (
     <Stack gap="xs">
-      {!reply && categories.length > 0 && (
+      {req.kind === "post" && categories.length > 0 && (
         <Select
           label={i18n("composePage_category")}
           name="composeCategory"
@@ -433,7 +478,7 @@ export const ComposePage = ({
           ]}
         />
       )}
-      {reply && req.mailAllowed && (
+      {boardReply && req.mailAllowed && (
         <Stack gap={4}>
           <Text size="sm">{i18n("composePage_destination")}</Text>
           <SegmentedControl
@@ -458,12 +503,22 @@ export const ComposePage = ({
           label: signatureLabel(value),
         }))}
       />
+      {mail && (
+        <Checkbox
+          label={i18n("composePage_keepCopy")}
+          name="composeKeepCopy"
+          checked={!!form.keepCopy}
+          onChange={(event) =>
+            update({ keepCopy: event.currentTarget.checked })
+          }
+        />
+      )}
     </Stack>
   );
 
   const tools = (
     <Group gap={6} data-testid="composeTools">
-      {reply && (
+      {replyLike && (
         <>
           <Button
             onMouseDown={keepFocus}
@@ -555,25 +610,49 @@ export const ComposePage = ({
   ) : (
     <Stack gap="xs" style={mobile ? { flex: 1, minHeight: 0 } : undefined}>
       <Box display={compact ? "none" : undefined}>
+        {mail && (
+          <TextInput
+            data-autofocus={focusField === "recipient" || undefined}
+            label={i18n("composePage_recipient")}
+            placeholder={i18n("composePage_recipientPlaceholder")}
+            name="composeRecipient"
+            value={form.recipient || ""}
+            readOnly={req.kind === "mailReply"}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            mb="xs"
+            error={
+              req.kind === "mail" && recipientValue && !recipientValid
+                ? i18n("composePage_recipientInvalid")
+                : undefined
+            }
+            onChange={(event) => update({ recipient: event.target.value })}
+          />
+        )}
         <TextInput
-          data-autofocus={focusTitle || undefined}
+          data-autofocus={focusField === "title" || undefined}
           label={i18n("composePage_subject")}
           name="composeTitle"
           value={form.title}
           onChange={(event) => update({ title: event.target.value })}
           leftSection={
-            !reply && form.category !== "0" && categories[form.category - 1] ? (
+            !replyLike &&
+            form.category !== "0" &&
+            categories[form.category - 1] ? (
               <Text size="sm" c="dimmed" data-testid="composeCategoryPrefix">
                 [{categories[form.category - 1]}]
               </Text>
             ) : null
           }
-          leftSectionWidth={!reply && form.category !== "0" ? 64 : undefined}
+          leftSectionWidth={
+            !replyLike && form.category !== "0" ? 64 : undefined
+          }
         />
       </Box>
       {replyQuote.status}
       <Textarea
-        data-autofocus={!focusTitle || undefined}
+        data-autofocus={focusField === "text" || undefined}
         ref={textareaRef}
         label={i18n("composePage_text")}
         name="composeText"

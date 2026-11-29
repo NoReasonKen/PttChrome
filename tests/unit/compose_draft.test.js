@@ -22,6 +22,13 @@ describe("composeDraftKey", () => {
     );
     expect(composeDraftKey({ kind: "post", board: "Test", aid: "#x" })).toBe("post:test");
   });
+
+  test("one new-mail draft; a mail reply belongs to recipient and title", () => {
+    expect(composeDraftKey({ kind: "mail", recipient: "alice" })).toBe("mail:");
+    expect(composeDraftKey({ kind: "mailReply", recipient: "alice", title: "Hello" })).toBe(
+      "mail-reply:alice:Hello",
+    );
+  });
 });
 
 describe("the store", () => {
@@ -36,6 +43,14 @@ describe("the store", () => {
     });
     clearComposeDraft("post:test");
     expect(readComposeDraft("post:test")).toBe(null);
+  });
+
+  test("a mail draft keeps its recipient and keepCopy", () => {
+    writeComposeDraft(
+      { key: "mail:", kind: "mail", recipient: "alice", keepCopy: true, title: "t", text: "x" },
+      5,
+    );
+    expect(readComposeDraft("mail:")).toMatchObject({ recipient: "alice", keepCopy: true });
   });
 
   test("a draft without text is removed, a title alone is not kept", () => {

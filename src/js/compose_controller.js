@@ -2,6 +2,10 @@
 // (ComposeSession.probe), opens the writing page (ComposePage) with what easy
 // reading holds, and hands the finished text to ComposeSession.start.
 //
+// The entrances name what the reader asked for, 'reply' or 'post'; the page
+// under it decides the compose kind (#230): a reply over an open mail is a
+// mail reply ('mailReply'), a post over the mailbox list a new mail ('mail').
+//
 // Plain JS, as help_menu.js's controller: the React layer
 // (components/ComposePage/ComposeLayer.jsx) renders snapshot() and calls the
 // methods below; subscribe(fn) tells it each new snapshot.
@@ -31,7 +35,10 @@ import { serializedOpHint } from './serialized_op_gate';
 import { articlePresented } from './article_hold';
 import { boardNameFromKey, sameBoard } from './screen_titles';
 import { clearComposeDraft, composeDraftKey, readComposeDraft } from './compose_draft';
-import { COMPOSE_FAIL } from './compose_session';
+import { COMPOSE_FAIL, articleHeadRows } from './compose_session';
+import { composeKindKey, isReplyKind } from './compose_kind';
+import { parseArticleAuthorId } from './comment_parse';
+import { subjectKey } from './long_push_anchor';
 import { FLOW_FAIL } from './compose_flow';
 import { QUOTE_FAIL } from './compose_quote';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
@@ -40,8 +47,12 @@ const MODAL_SOURCE = 'compose';
 const HINT_MS = 3000;
 
 // Screens past PTT's save: the post is on its way and cannot be taken back
-// (ComposeSession.cancel ignores a cancel from there).
-const SAVED_SCREENS = ['saveMenu', 'signature', 'posted', 'pause'];
+// (ComposeSession.cancel ignores a cancel from there). A mail asks whether
+// to keep a copy after it went out (keepCopy, then mailSent).
+const SAVED_SCREENS = ['saveMenu', 'signature', 'posted', 'pause', 'keepCopy', 'mailSent'];
+
+// The reader's titles and hints for each compose kind (compose_kind.js).
+const kindMessage = (kind, outcome) => i18n(composeKindKey(kind, outcome));
 
 // PTT's own refusal kinds (compose_screen.js), worded by the client when the
 // screen gave no message.
@@ -65,14 +76,38 @@ export function composeMessage(outcome) {
   return i18n(key) || '';
 }
 
+// The article on screen is a mail opened from the mailbox list (#196).
+const readingMail = (core) => !!core?.easyReading?._readingMail?.();
+
 // A reply's target: an easy-reading article of a board (PTT's READING state),
-// neither a mail (#196), the digest, a native pager nor a mirrored native
-// prompt. null when the reply is not ours to take.
+// neither a mail (see mailReplyTarget), the digest, a native pager nor a
+// mirrored native prompt. null when the reply is not ours to take.
 function replyBoard(core) {
   if (!core || !articlePresented(core)) return null;
   const er = core.easyReading;
   if (er && er._readingMail && er._readingMail()) return null;
   return core.aidNavigation?.readingBoard?.() || null;
+}
+
+// The author's id as the mail's header writes it (its 作者 line), the case
+// kept for the page; PTT ids compare without it.
+function mailAuthor(core) {
+  for (const row of articleHeadRows(core.buf)) {
+    const id = parseArticleAuthorId(row);
+    if (id) return id;
+  }
+  return core.view?._articleAuthor || '';
+}
+
+// A mail reply's target (#230): an easy-reading mail opened from the mailbox
+// list. PTT answers its author (mail.c#mail_reply); the page shows that id
+// and the mail's subject. null when the article is no mail easy reading
+// presents, or its header names no author.
+export function mailReplyTarget(core) {
+  if (!core || !articlePresented(core) || !readingMail(core)) return null;
+  const recipient = mailAuthor(core);
+  if (!recipient) return null;
+  return { kind: 'mailReply', recipient, author: recipient, title: core.view?._articleTitle || '' };
 }
 
 export function replyTarget(core) {
@@ -110,11 +145,40 @@ export function postTarget(core) {
   return key == null ? null : { kind: 'post', board: boardNameFromKey(key) || '' };
 }
 
-const targetFor = (core, kind) => (kind === 'reply' ? replyTarget(core) : postTarget(core));
+// The easy-reading mailbox list is shown and takes a command (#230).
+function mailboxShown(core) {
+  const ls = core && core.listSession;
+  if (!ls || !easyReadingOn(readValuesWithDefault()) || !ls.mailboxPresented) return false;
+  if (typeof core.activeListSession === 'function' && core.activeListSession() !== ls) return false;
+  return !!ls.mailboxPresented();
+}
+
+// A new mail's target: the mailbox list (mail.c#m_send asks the recipient).
+export function mailTarget(core) {
+  return mailboxShown(core) ? { kind: 'mail', recipient: '' } : null;
+}
+
+// What the entrance's kind ('reply' or 'post') is on the page shown: the
+// compose target (its kind is the compose kind), or null.
+function targetFor(core, kind) {
+  if (kind === 'reply') return readingMail(core) ? mailReplyTarget(core) : replyTarget(core);
+  return mailboxShown(core) ? mailTarget(core) : postTarget(core);
+}
 
 // The page the kind starts from is still shown, on the request's board (the
 // page is modal, so only a reconnect could have moved it).
 function stillThere(core, request) {
+  if (request.kind === 'mailReply') {
+    // The same mail: its author and title, as the session's anchor check
+    // reads them (long_push_anchor.articleAnchor).
+    const now = mailReplyTarget(core);
+    return (
+      !!now &&
+      now.recipient.toLowerCase() === String(request.recipient || '').toLowerCase() &&
+      subjectKey(now.title) === subjectKey(request.title)
+    );
+  }
+  if (request.kind === 'mail') return mailboxShown(core);
   if (request.kind === 'reply') {
     const board = replyBoard(core);
     return !!board && sameBoard(board, request.board);
@@ -207,8 +271,9 @@ export class ComposeController {
   // The entrance
   // ---------------------------------------------------------------------------
 
-  // core.openCompose(kind), kind 'reply' (an easy-reading article) or 'post'
-  // (an easy-reading article list). true: the compose screens took the
+  // core.openCompose(kind), kind 'reply' (an easy-reading article or mail) or
+  // 'post' (an easy-reading article list or the mailbox list; see targetFor
+  // for the compose kind each becomes). true: the compose screens took the
   // action (PTT is asked first), or refused it here with a hint (the wire is
   // busy, a post list without a board name): nothing is sent and the caller
   // does nothing further. false: nothing was done, and the caller keeps its
@@ -223,31 +288,32 @@ export class ComposeController {
     if (!this._listeners.size) return false;
     if (this.shown) return false;
     // The target first: a busy wire over a page the kind does not start from
-    // (a mail, the digest) still leaves the caller its native route.
+    // (the digest, a native pager) still leaves the caller its own route.
     const target = targetFor(core, kind);
     if (!target) return false;
+    const composeKind = target.kind;
     const busy = serializedOpHint(core);
     if (busy || session.busy) {
       this._hint(busy || i18n('composePage_busy'), HINT_ERROR);
       return true;
     }
-    if (kind === 'post' && !target.board) {
+    if (composeKind === 'post' && !target.board) {
       // One draft key (`post:`) would serve every such board.
       this._hint(i18n('composePage_noBoardName'), HINT_ERROR);
       return true;
     }
     this._set({
       mode: 'probe',
-      kind,
+      kind: composeKind,
       request: null,
       notice: null,
       quote: NO_QUOTES,
       progress: { phase: 'probe', screen: null }
     });
     let answered = false;
-    const started = session.probe(kind, (answer) => {
+    const started = session.probe(composeKind, (answer) => {
       answered = true;
-      this._probed(kind, target, answer);
+      this._probed(composeKind, target, answer);
     });
     if (!started) {
       if (!answered) this._set(IDLE);
@@ -270,7 +336,7 @@ export class ComposeController {
       this._set({ mode: 'writing', request, progress: null, quote: NO_QUOTES });
       // The page asks a new reply for its quote mode first: PTT's Y quote is
       // on its way meanwhile. A restored draft has its text already.
-      if (kind === 'reply' && !readComposeDraft(composeDraftKey(request))) this.fetchQuote('quote');
+      if (isReplyKind(kind) && !readComposeDraft(composeDraftKey(request))) this.fetchQuote('quote');
       return;
     }
     // The reader stopped the probe.
@@ -280,7 +346,7 @@ export class ComposeController {
       progress: null,
       request: null,
       notice: {
-        title: i18n(kind === 'reply' ? 'composePage_refusedReply' : 'composePage_refusedPost'),
+        title: kindMessage(kind, 'refused'),
         message: composeMessage(a),
         source: a.source || 'client',
         editable: false
@@ -306,7 +372,7 @@ export class ComposeController {
   // a time; another mode waits for its turn.
   fetchQuote(mode) {
     const s = this._state;
-    if (s.mode !== 'writing' || s.kind !== 'reply' || !QUOTE_MODES.includes(mode)) return;
+    if (s.mode !== 'writing' || !isReplyKind(s.kind) || !QUOTE_MODES.includes(mode)) return;
     const status = s.quote[mode].status;
     if (status === 'loading' || status === 'ready') return;
     this._setQuote(mode, { status: 'loading', text: '', message: '' });
@@ -335,10 +401,14 @@ export class ComposeController {
     // starts only on PTT's article, as the probe does.
     this._quoteRun = mode;
     let reported = false;
-    const started = session.fetchQuote(mode, (result) => {
-      reported = true;
-      this._quoted(mode, result);
-    });
+    const started = session.fetchQuote(
+      mode,
+      (result) => {
+        reported = true;
+        this._quoted(mode, result);
+      },
+      s.kind
+    );
     if (!started && !reported) {
       this._quoteRun = null;
       this._quoteFailed(mode, i18n('composePage_notReady'));
@@ -415,7 +485,7 @@ export class ComposeController {
     if (r.kind === 'done') {
       clearComposeDraft(payload.draftKey);
       this._set(IDLE);
-      this._hint(i18n(s.kind === 'reply' ? 'composePage_doneReply' : 'composePage_donePost'));
+      this._hint(kindMessage(s.kind, 'done'));
       return;
     }
     // The reader stopped it: back to the page, on the draft.
@@ -428,7 +498,7 @@ export class ComposeController {
       mode: 'notice',
       progress: null,
       notice: {
-        title: i18n(s.kind === 'reply' ? 'composePage_failedReply' : 'composePage_failedPost'),
+        title: kindMessage(s.kind, 'failed'),
         message: composeMessage(r),
         source: r.source || 'client',
         editable: true
@@ -471,7 +541,7 @@ export class ComposeController {
       request: null,
       progress: null,
       notice: {
-        title: i18n(s.kind === 'reply' ? 'composePage_failedReply' : 'composePage_failedPost'),
+        title: kindMessage(s.kind, 'failed'),
         message: composeMessage({ source: 'client', reason: DISCONNECTED }),
         source: 'client',
         editable: false

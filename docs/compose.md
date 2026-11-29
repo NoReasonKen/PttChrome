@@ -1,40 +1,44 @@
-# Replying and posting (compose)
+# Replying, posting and mail (compose)
 
-Easy reading's entrance for replying to an article and posting a new one (#208). The reader writes the text on PttChrome's own
+Easy reading's entrance for replying to an article and posting a new one (#208), and for writing and answering mail (#230).
+The reader writes the text on PttChrome's own
 writing page while PTT sits idle; on send, PttChrome answers each of PTT's prompts and types the text into PTT's editor. PTT's
 native prompts and editor never show. This is the long-comment model (`docs/long-push.md`): **probe, write, send**.
 
 Read this before changing `src/js/compose_*.js`, `src/components/ComposePage/**` or an entrance that calls `core.openCompose`.
 The PTT side (every prompt, its rows, each refusal) is in issue #208's first comment, derived from upstream pttbbs and confirmed
-by the owner's recordings of one post and one reply on the Test board. The upstream screens themselves are the `compose_*`
-scenes of `docs/ptt-src-screens.md`.
+by the owner's recordings of one post and one reply on the Test board. The mail side is from upstream `mbbsd/mail.c`
+(`m_send`, `mail_reply`, `mailbox_reply`, `hold_mail_prompt`) and has no owner recording yet. The upstream screens themselves
+are the `compose_*` scenes of `docs/ptt-src-screens.md` (`compose_mail_*` for mail).
 
 ## File map
 
 | File | Responsibility |
 | --- | --- |
-| `src/js/compose_screen.js` | `classifyComposeScreen(rowTexts)`: pure recognition of every screen of the reply and post flow, matched by row role and text (prompts sit at fixed rows 19-22 or at b_lines-1, not on the last row of a tall terminal) |
+| `src/js/compose_screen.js` | `classifyComposeScreen(rowTexts)`: pure recognition of every screen of the reply, post and mail flow, matched by row role and text (prompts sit at fixed rows 19-22 or at b_lines-1, not on the last row of a tall terminal) |
+| `src/js/compose_kind.js` | The compose kinds (`reply`, `post`, `mail`, `mailReply`): `isReplyKind`, `isMailKind` and each kind's i18n keys (page title, refused, failed, done), used by the session, the flow, the controller and the page |
 | `src/js/compose_flow.js` | `composePlan`, `nextComposeKeys` (the answer at each screen), `abortKeys` (the way out of each screen), `FLOW_FAIL` |
 | `src/js/compose_quote.js` | `QuoteReader` (PTT's quote read from PTT's editor: margins, paging, the `~` end), `quoteKeys`, `editorView` |
 | `src/js/compose_text.js` | `toEditorKeys` (local text to the editor's keystrokes, dropped characters, wrapped lines), `replyTitle`, colour marks, line limits |
 | `src/js/compose_draft.js` | Local drafts (`pttchrome.compose.drafts.v1`) |
 | `src/js/compose_session.js` | `ComposeSession`: `probe` / `start` / `cancel` / `reset` over the shared `CommandQueue`; the reading-record entry and the article hold |
-| `src/js/compose_controller.js` | `ComposeController`: the entrance (`open(kind)`), the modes the React layer shows, the reader's messages (`composeMessage`) |
+| `src/js/compose_controller.js` | `ComposeController`: the entrance (`open(kind)`, which picks the compose kind from the page shown), the modes the React layer shows, the reader's messages (`composeMessage`) |
 | `src/components/ComposePage/index.jsx` | The writing page (full screen on the phone, a large dialog on desktop) |
 | `src/components/ComposePage/ComposeLayer.jsx` | The page, the progress overlay and the notice, rendered from the controller's snapshots; mounted beside the other app dialogs (ContextMenu) |
 | `src/js/pttchrome.jsx` | `this.compose` / `this.composeController`, `App.openCompose(kind)`, the footer button in `onFunctionKey`, `onClose` reset |
-| `src/js/reading_record.js` | The `compose-reply` and `compose-post` rows (`docs/reading-record.md`) |
+| `src/js/reading_record.js` | The `compose-reply`, `compose-post`, `compose-mailReply` and `compose-mail` rows (`docs/reading-record.md`) |
 | Switch | Easy reading (`enableEasyReading`): compose is an easy-reading behaviour with no switch of its own |
 
 ## Entrances
 
-Every entrance calls `core.openCompose(kind)` (`App.openCompose` → `ComposeController.open`). `true` means the compose screens
-took the action, or refused it themselves with an error-level hint and sent nothing (below); `false` means nothing was done and
-the caller keeps its own route.
+Every entrance calls `core.openCompose(kind)` (`App.openCompose` → `ComposeController.open`) with what the reader asked for,
+`reply` or `post`. The page shown decides the **compose kind**: `reply` over an open mail is `mailReply`, `post` over the
+mailbox list is `mail`; otherwise they stay `reply` and `post`. `true` means the compose screens took the action, or refused it
+themselves with an error-level hint and sent nothing (below); `false` means nothing was done and the caller keeps its own route.
 
-`open` works out the target first (the page the kind starts from), and only then judges the wire. No target (a mail, the digest, a
+`open` works out the target first (the page the kind starts from), and only then judges the wire. No target (the digest, a
 native pager, another page, no compose layer mounted, compose already shown) is `false` even while the wire is busy, so the
-caller keeps its native route. With a target, `open` handles two cases itself and returns `true`:
+caller keeps its own route. With a target, `open` handles two cases itself and returns `true`:
 
 - **Busy**: another sequence holds the wire (`serializedOpHint(core)` non-empty, or the compose session is busy). The hint is the
   `serializedOpHint` text, else `composePage_busy`.
@@ -44,16 +48,20 @@ caller keeps its native route. With a target, `open` handles two cases itself an
 | Entrance | Kind | Where it is caught | When `openCompose` declines |
 | --- | --- | --- | --- |
 | `y` `Y` `r` `R` in an easy-reading article | reply | `easy_reading.openReplyCompose` from `_leftoverKey` (keyboard) and `noteTextInput` (IME text, not a paste) | PTT's own reply route (`enterNativeRoute`) |
-| The article footer's `(y)回應` button | reply | `App.onFunctionKey` → `EasyReading.openReplyCompose(bytes)` | The button sends its key as before |
-| Mobile toolbar reply | reply | `mobile_toolbar.openToolbarCompose` from `MobileToolbar.sendAction` | The button sends its key as before |
-| Mobile toolbar post | post | Same | The button sends `Alt-P`, which list easy reading refuses |
-| `Ctrl-P` over an easy-reading article list | post | `list_session` key class `compose-post` | Refused with the unsupported-key message |
+| `y` `Y` `r` `R` in an easy-reading mail | mailReply | `easy_reading.openReplyCompose` from `_leftoverKey` (`articleLeftoverKey` answers `mail-reply`) and `refuseText` (IME text and the input helper's text, `term_view.refusesHelperText`) | Refused there with the unsupported-key message; never PTT's mail reply screens |
+| The article footer's `(y)回應` button (`(y)回信` over a mail) | reply / mailReply | `App.onFunctionKey` → `EasyReading.openReplyCompose(bytes)` | Over an article the button sends its key as before; over a mail it is refused with the unsupported-key message |
+| Mobile toolbar reply (回信 over a mail) | reply / mailReply | `mobile_toolbar.openToolbarCompose` from `MobileToolbar.sendAction` | The button sends its key, which takes the key's route: PTT's own reply over an article, the unsupported-key message from `easy_reading.openReplyCompose` over a mail |
+| Mobile toolbar post (寫信 over the mailbox, `postMail`) | post / mail | Same | The button sends `Alt-P`, which list easy reading's `compose-post` refuses with the unsupported-key message (an article list and the mailbox alike) |
+| `Ctrl-P` over an easy-reading article list or the mailbox list | post / mail | `list_session` key class `compose-post` | Refused with the unsupported-key message |
+
+With easy reading off the toolbar's buttons send their keys (PTT's own screens, as everywhere with easy reading off).
 
 Not an entrance:
 
-- **List `y`** (reply to the article under the cursor) stays refused. The probe and the quote fetch start from the article, and
-  the article's identity is taken from its header (see below); neither exists on the list.
-- **A mail** (`y` over a mail, the mailbox's `Ctrl-P`): mail replies run PTT's mail flow, which belongs to #196 and #230.
+- **List `y`** (reply to the article under the cursor) stays refused, and so do the mailbox's `y` `Y` `R`. The probe and the
+  quote fetch start from the article or mail, and its identity is taken from its header (see below); neither exists on the list.
+- **Group mail**: a mail sent to several people (`FILE_MULTI`) is answered to its original sender only (`r`); sending to the
+  group is not offered.
 
 `ComposeController.open` declines when there is no compose layer mounted, a compose screen is already shown, the session or
 another serialized operation holds the wire (`serializedOpHint`), or the page is not one the kind starts from:
@@ -65,6 +73,11 @@ another serialized operation holds the wire (`serializedOpHint`), or the page is
   article list (`listSession.aidJumpBoard()`: active, not search results, the digest, the mailbox or the user list). Not
   `view.useEasyReadingMode`: that is set when an article opens in easy reading and stays latched, so it is false on a list
   reached before any article.
+- **mailReply** (`mailReplyTarget`): an easy-reading article that is a mail (`easyReading._readingMail()`: opened from the
+  suspended mailbox list). The request carries `recipient` and `author` (the id on the header's 作者 line, its case kept) and
+  `title` (the mail's subject; the page proposes `Re: ` + subject). PTT itself fills the recipient in (`mail_reply`).
+- **mail** (`mailTarget`): easy reading is on and list easy reading presents the mailbox list and takes a command
+  (`listSession.mailboxPresented()`). The request is `{ kind: 'mail', recipient: '' }`; the reader types the recipient.
 
 ## Flow
 
@@ -98,10 +111,12 @@ Before the writing page opens, the session asks PTT whether the reader can write
 | --- | --- | --- | --- | --- |
 | reply | `y` (for every reply key) | The destination prompt offers the board | `mail`: PTT offers board plus the author's mailbox | `q⏎` → PTT's article list → `⏎` opens the article again |
 | post | `Ctrl-P` | The category prompt (or the title prompt, on a board without categories) | The board's own category labels, read from the prompt | `Ctrl-C` (no category) → `Ctrl-C` (empty title: `do_post_article` gives up) → the list |
+| mail | `Ctrl-P` | The recipient field (`【站內寄信】`, `m_send` checked `PERM_LOGINOK`) | Nothing | `Ctrl-C` (empty recipient: `m_send` gives up) → the mailbox list |
+| mailReply | `y` (for every reply key) | The title question under `【回  信】`, or the group mail's r/a/q question | Nothing | Title question `Ctrl-C` → quote question `Ctrl-C` → editor `Ctrl-Q`, `y` → `取消。` banner, space → the mailbox list → `⏎` opens the mail again (group mail: `q⏎` → the list → `⏎`) |
 
-Any other answer is a refusal: PTT's own words when it showed them (`refused`, `noReply`, `closedReply`), `notAllowed` when PTT
-went straight back to the list (`do_reply`'s silent permission checks, a group board), or `unknownScreen`. Nothing is typed into
-any field during the probe.
+Any other answer is a refusal: PTT's own words when it showed them (`refused`, `noReply`, `closedReply`; for a mail reply
+`無法回信。`, `取消寄信。` or the re-registered author's confirmation), `notAllowed` when PTT went straight back to the list
+(`do_reply`'s silent permission checks, a group board), or `unknownScreen`. Nothing is typed into any field during the probe.
 
 ### Writing page
 
@@ -127,12 +142,18 @@ any field during the probe.
   write meanwhile, and the quote goes in above their text without moving their caret. A failed fetch shows the reason with
   retry and 不引用. The More options buttons insert the fetched quote at the caret.
 
+- **Mail**: a new mail has a recipient field (a PTT id: a letter, then letters or digits, 2-12 characters, checked before
+  sending) above the title, and opens on the first empty one of recipient, title and text. A mail reply shows its recipient
+  read-only and has the reply's quote tools and quote-mode question. The send step offers 自存底稿 (keep a copy in my mailbox,
+  off by default, saved in the draft) instead of the category or destination.
+
 ### PTT's quote (stage 2)
 
 Right after the probe opens the writing page of a new reply, the session runs the reply again in the background
 (`ComposeSession.fetchQuote`): `y`, `f⏎`, `y⏎` (keep PTT's title), `y⏎` (quote) or `a⏎` (all), reads the editor
 (`compose_quote.QuoteReader`), then leaves without saving: `Ctrl-Q`, `y`, space, `⏎` back to the article, with the probe's
-anchor check. The Y quote is fetched at once; All only when the reader asks for it (a second run).
+anchor check. The Y quote is fetched at once; All only when the reader asks for it (a second run). A mail reply's run is the
+same without the destination (`y`, [`r⏎` for a group mail], `y⏎`, `y⏎` or `a⏎`), and ends with `⏎` on the mailbox list.
 
 - **Reading**: each row shows 79 columns from `edit_margin`. While a row shows text in its last column, the cursor moves past the
   edge (`Ctrl-A`, Up/Down, Right) so the editor shows the next margin (72, 144, …); the views are stitched, dropping the `?` and
@@ -167,16 +188,21 @@ signature) or on the board, so an Enter for a default could send something the r
 | Screen | Answer | Why |
 | --- | --- | --- |
 | Reply destination | `f⏎` (board) or `b⏎` (board and mailbox) | Fails with `mailNotOffered` / `boardBlocked` when the option is missing |
+| Mail recipient | The id, then `⏎` once the field reads exactly that id | Anything else in the field, or a second mismatch, is `recipientRefused`. PTT's own refusals of the id (no such user, mailbox full, refused) are banners passed through |
+| Group mail (r/a/q) | `r⏎` | The original sender only |
+| Re-registered author, daily mail fee | Fails with PTT's own words (`refused`) | The reader decides outside the flow; nothing is confirmed or paid for them |
 | Category | The label's number and `⏎`, or `⏎` for none | The number is the label's position in the board's own list read by the probe |
 | Title / new title | `Ctrl-Y`, then the whole title; `⏎` only once the field reads exactly that title | `vgetstring`'s `Ctrl-Y` clears the field PTT prefilled (the category prefix, the old title). A second mismatch means PTT cut or refused it (`titleRefused`) |
 | Keep the reply title? | `y⏎` when PTT's proposed title is ours, else `n⏎` (then the new-title field) | |
 | Quote the original? | Always `n⏎` | The quote the reader wanted is in the text already; PTT's would come twice |
 | Editor, before typing | Checks insert mode, auto-indent off, cursor at 1:1 and an empty text, then types the whole text | Anything else would shift or mix the typed lines (`editorNotReady`, nothing typed). Lines are joined with Enter, each ESC is typed as `Ctrl-U`, tabs are expanded |
 | Editor, after typing | Waits until the status line's line number reaches the text's line count, then `Ctrl-X` | Fewer lines means PTT did not take all of it (`textIncomplete`) |
-| Save menu | Checks the notice names the expected target (post, reply, reply plus mail), then `s⏎` | `wrongTarget` otherwise. From here the post cannot be taken back |
+| Save menu | Checks the notice names the expected target (post, reply, reply plus mail, mail for both mail kinds), then `s⏎` | `wrongTarget` otherwise. From here the post cannot be taken back |
 | Quote-ratio warning | Fails with `tooMuchQuote` | The reader trims the quote on the page; PTT's editor is left |
 | Signature | The chosen number, `0` or `x`; for "as last chosen" the default PTT shows, typed explicitly | PTT's default is the reader's last choice |
 | Result, pause | Space | |
+| Keep a copy (自存底稿) | `y⏎` or `n⏎`, as the reader chose | Never PTT's default, which follows the reader's own flag |
+| Mail sent (信件已寄出) | Space | |
 | Back on a list after the result | Done | |
 
 PTT's own refusals on the way (`noReply`, `closedReply`, `reservedCategory`, a `refused` banner) end the run with PTT's words.
@@ -192,19 +218,25 @@ each screen (at most six steps):
 | Reply destination | `q⏎` |
 | No replies on this board (offers mail) | `n⏎` |
 | Closed post confirmation | `n` |
-| Category, reserved category, title, new title, keep title, quote | `Ctrl-C` (an empty field: no category, or no title, which ends the post) |
+| Category, reserved category, title, new title, keep title, quote, mail recipient | `Ctrl-C` (an empty field: no category, or no title, which ends the post; no recipient, which ends `m_send`) |
+| Group mail question | `q⏎` |
+| Re-registered author, mail fee, keep a copy | `n⏎` |
 | Editor | `Ctrl-Q`, then `y` at its confirmation |
 | Save menu | `a⏎` |
 | Quote-ratio warning | `e⏎` (back to the editor, then `Ctrl-Q`) |
-| Refusal banner, not saved, pause, result | Space |
+| Refusal banner, not saved, pause, result, mail sent | Space |
 | Anything else | Nothing: the session stops there |
 
+The longest way out, a mail reply probed or cancelled from its title question (title question, quote question, editor, its
+confirmation, the `取消。` banner), takes five steps, within the cap.
+
 The overlay's **Cancel** flushes the step in flight and leaves this way. It is disabled once PTT reached the save menu
-(`SAVED_SCREENS`) and while leaving.
+(`SAVED_SCREENS`, which include the mail's keep-a-copy question and its sent banner) and while leaving.
 
 ### Back on the article, and the reading record
 
-`bbs.c#do_reply` always returns to the article list, also when the reply is refused or left.
+`bbs.c#do_reply` always returns to the article list, also when the reply is refused or left; `mail.c#mail_reply` likewise
+returns to the mailbox list (the mail is closed), and `m_send` starts and ends there.
 
 | Outcome | Where the reader lands | Reading record |
 | --- | --- | --- |
@@ -213,13 +245,18 @@ The overlay's **Cancel** flushes the step in flight and leaves this way. It is d
 | The reopened article is another one | Stops on the list with `articleMoved` | |
 | Post sent | The list, with the new article at its end | `compose-post` done: no restore |
 | Post probed, cancelled or failed | The list | `compose-post` cancel/fail: the list's origin |
+| Mail reply sent | The mailbox list (PTT's cursor on the mail answered); list easy reading presents it | `compose-mailReply` done: no restore |
+| Mail reply probed, cancelled or failed | The mail opened again with `⏎` and checked by author and title, as for a board reply; `articleMoved` when it is another one | `compose-mailReply` cancel/fail: the mail's origin row |
+| New mail sent | The mailbox list | `compose-mail` done: no restore |
+| New mail probed, cancelled or failed | The mailbox list | `compose-mail` cancel/fail: the list's origin |
 
-When the last frame a step verified is PTT's article list (every post outcome, a sent reply), the session releases the list
+When the last frame a step verified is PTT's article list or mailbox (every post and new-mail outcome, a sent reply), the
+session releases the list
 sessions with `landed` (`reading_record.releaseExternal({ landed: true })`), so list easy reading presents that frame at once.
 Waiting for the idle resume probe would leave PTT's own list on the grid in between, which the native grid guard catches (the
 same rule as the board switch, #262).
 
-While the session runs, the article stays on screen (`ArticleHold.run('compose')`, #209), easy reading's native mirror and the
+A new mail holds PTT's frames under the mailbox list as a post does (`ComposeSession.holding`). While the session runs, the article stays on screen (`ArticleHold.run('compose')`, #209), easy reading's native mirror and the
 list sessions are parked (`_enterFunctionMode`, `beginExternalNavigation`). At the end, a failure the client names itself (other
 than a cancel) holds the article with `composePage_held`; PTT's own refusal, a cancel, a probe answer and a post that is out
 release it.
@@ -231,16 +268,19 @@ outside `pttchrome.pref.v1`: they are what the reader wrote, not preferences, an
 export (the same rule as the long-comment draft).
 
 - One draft per target: a reply belongs to its article (board and AID, or the title when the AID is unknown), a post to its
-  board. The 20 most recent are kept.
-- Saved on every change (no debounce), with the page's choices (destination, category, signature).
+  board, a mail reply to its recipient and title (`mail-reply:<recipient>:<title>`), and there is one new-mail draft
+  (`mail:`, the recipient stored in it). The 20 most recent are kept.
+- Saved on every change (no debounce), with the page's choices (destination, category, signature, a mail's recipient and
+  keep-a-copy).
 - Cleared only when the text was sent. Cancelling keeps it unless the reader discards it in the confirm dialog; a failed send and a lost connection keep it; the page says when it opened on a
   draft and offers to discard it.
 
 ## Failure reasons and messages
 
 The session reports reasons, not sentences. `composeMessage` shows PTT's own words when PTT gave them (`source: 'ptt'`), else
-the client's sentence `composePage_reason_<reason>`. The notice names the source. After a failed send the notice offers "Back to
-editing", which reopens the page on its draft.
+the client's sentence `composePage_reason_<reason>`. The notice names the source; its title follows the compose kind (無法回文 / 無法發文 / 無法寫信 / 無法回信, and
+likewise for a failed send and the done hint). After a failed send the notice offers "Back to editing", which reopens the page
+on its draft.
 
 | Reason | Source | When |
 | --- | --- | --- |
@@ -248,9 +288,10 @@ editing", which reopens the page on its draft.
 | `notAllowed` | client | PTT went back to the list without asking anything |
 | `noResponse` | client | A step timed out |
 | `screenChanged` | client | The step in flight was flushed by something else |
-| `articleMoved` | client | The article opened again is not the one replied to |
+| `articleMoved` | client | The article (or mail) opened again is not the one replied to |
 | `mailNotOffered`, `boardBlocked` | client | The chosen reply destination is not offered |
 | `titleRefused` | client | PTT cut or refused the title |
+| `recipientRefused` | client | The mail's recipient field does not hold the id typed (empty id, or PTT changed it) |
 | `editorNotReady`, `textIncomplete` | client | PTT's editor was not empty and in insert mode, or did not take every line |
 | `wrongTarget` | client | The save menu's notice is not the expected kind of post |
 | `tooMuchQuote` | client | PTT's quote-ratio warning |
@@ -270,22 +311,35 @@ help menu and article comparison from sending anything.
   and the rest of it is lost; telling the cases apart would take a key per line.
 - **The signature is chosen by number** (0 none, 1-9, random, or PTT's last choice) at send time, and PTT appends it. Inserting
   the signature text into the editor is a later slice: PTT shows signatures only at the save-time prompt.
-- **Left out**: the mailbox-only destination (#196), PTT's raw repost quote mode, templates, block operations and search inside
-  the text, phone and table input, and a coloured preview.
+- **Left out**: the mailbox-only destination of a board reply (#196), sending to a group mail's whole group, PTT's raw repost
+  quote mode, templates, block operations and search inside the text, phone and table input, and a coloured preview.
+- **A reader who may not send mail**: `m_send` without `PERM_LOGINOK` ignores `Ctrl-P` and draws nothing, so the probe ends as
+  a step that timed out (`noResponse`), not with PTT's words.
+- **A held failure over the mailbox or a mail** asks for a pull-to-refresh (`composePage_held`). The pull and the toolbar refresh are offered
+  while held, and the hold is retried before the mail refusal (`screen_refresh.target()` returns `article-retry`, which
+  `ArticleHold.retry()` answers by releasing the hold and presenting what PTT shows, sending no key); the mailbox and a mail
+  themselves still have no refresh (`docs/easy-reading-list.md`).
+- **Mail is source only**: no owner recording of the mail screens yet; the mail fee and re-registered-author prompts are
+  matched from upstream text only.
 - **Source only**: the quote-ratio warning did not appear in the owner's recordings (short texts); its handling follows the
   upstream source.
 
 ## Tests
 
 - Unit: `tests/unit/compose_screen.test.js`, `compose_flow.test.js`, `compose_text.test.js`, `compose_draft.test.js`,
-  `compose_session.test.js` (the session against the upstream scenes: an answer only for the keys the scene sent),
+  `compose_session.test.js` (the session against the upstream scenes, `compose_mail_*` included: an answer only for the keys
+  the scene sent),
   `compose_controller.test.js`, `compose_page.test.jsx`, `compose_layer.test.jsx`.
 - Upstream screens: the `compose_*` scenes of `tools/ptt-src-screens` (`docs/ptt-src-screens.md`), fixtures under
   `tests/unit/fixtures/ptt_src_screens/`.
 - Offline e2e: `tests/e2e/offline/mobile_compose.offline.spec.js` replays those scenes behind the stub WebSocket, answering a
   send only when it equals the scene's next keys: a reply from the toolbar through every reply screen, a post from the list
   toolbar with a category (the new article in the list afterwards), a post from a list reached before any article, and `y`
-  in the article cancelled from the page. The native grid guard judges every frame on `offline-mobile`, so a native screen
+  in the article cancelled from the page. `tests/e2e/offline/mobile_mail_compose.offline.spec.js` does the same with the
+  `compose_mail_*` scenes: a new mail from the mailbox toolbar, a mail reply from the toolbar with PTT's quote and a copy
+  kept, and `y` in a mail cancelled from the page (the mail opened again). Both replay through
+  `tests/e2e/helpers/compose_scene.js`. The native grid guard judges every frame on `offline-mobile`, so a native screen
   showing fails the case.
-- The native reply route that remains (a mail, or the page declining): `er_function_mode.offline.spec.js`, with
-  `openCompose` declining.
+- The native reply route that remains (a board article whose page declines): `er_function_mode.offline.spec.js`, with
+  `openCompose` declining. The mail entrances (keys, footer, toolbar, `Ctrl-P`) and their refusals: `list_keys.test.js`,
+  `easy_reading_leftover_key.test.js`, `easy_reading_text_input.test.js`, `mobile_toolbar.test.js(x)`.
