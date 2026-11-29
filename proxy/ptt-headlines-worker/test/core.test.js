@@ -1,0 +1,309 @@
+import { describe, test, expect } from "vitest";
+import {
+  headlineSize,
+  fileToAid,
+  parseNrec,
+  parseHotboards,
+  parseSearch,
+  countTags,
+  pickDetail,
+  buildHeadline,
+  score,
+  tick,
+  WINDOW_SEC,
+  ROUND_SEC,
+} from "../src/core.js";
+import { MemoryStore } from "./memory-store.js";
+
+// ---- 假 ptt.cc 頁面（結構照 2026-11-29 實抓的 HTML） ----
+
+const hotHtml = (boards) =>
+  boards
+    .map(
+      ([b, n]) => `<div class="b-ent">
+            <a class="board" href="/bbs/${b}/index.html">
+                <div class="board-name">${b}</div>
+                <div class="board-nuser"><span class="hl f4">${n}</span></div>
+                <div class="board-class">綜合</div>
+                <div class="board-title">&#9678;${b} 板</div>
+            </a>
+        </div>`,
+    )
+    .join("\n");
+
+const nrecSpan = (n) => (n === 0 ? "" : `<span class="hl f3">${n >= 100 ? "爆" : n}</span>`);
+
+const searchHtml = (board, rows, { older = false } = {}) => `
+<div class="btn-group btn-group-paging">
+  ${older ? `<a class="btn wide" href="/bbs/${board}/search?page=2&amp;q=recommend%3A11">&lsaquo; 上頁</a>` : `<a class="btn wide disabled">&lsaquo; 上頁</a>`}
+</div>
+${rows
+  .map((r) =>
+    r.deleted
+      ? `<div class="r-ent"><div class="nrec"></div><div class="title">(本文已被刪除) [x]</div></div>`
+      : `<div class="r-ent">
+			<div class="nrec">${nrecSpan(r.nrec)}</div>
+			<div class="title">
+				<a href="/bbs/${board}/${r.file}.html">${r.title}</a>
+			</div>
+			<div class="meta">
+				<div class="author">${r.author ?? "someone"}</div>
+				<div class="date">11/29</div>
+			</div>
+		</div>`,
+  )
+  .join("\n")}`;
+
+const articleHtml = ({ push = 0, boo = 0, arrow = 0 }) =>
+  [
+    ...Array(push).fill('<div class="push"><span class="hl push-tag">推 </span></div>'),
+    ...Array(boo).fill('<div class="push"><span class="f1 hl push-tag">噓 </span></div>'),
+    ...Array(arrow).fill('<div class="push"><span class="f1 hl push-tag">→ </span></div>'),
+  ].join("\n");
+
+const file = (ts, hex = "ABC") => `M.${ts}.A.${hex}`;
+
+describe("純函式", () => {
+  test("頭條大小：≥1000 ⇒ 25，否則 人氣/100 四捨五入", () => {
+    expect([4437, 1000, 999, 949, 150, 149, 50, 49].map(headlineSize)).toEqual([25, 25, 10, 9, 2, 1, 1, 0]);
+  });
+
+  test("檔名轉 AID 可以反解回來", () => {
+    const B64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
+    const aid = fileToAid("M.1795953937.A.CA1");
+    expect(aid).toHaveLength(8);
+    let v = 0;
+    for (const c of aid) v = v * 64 + B64.indexOf(c);
+    expect(Math.floor(v / 4096)).toBe(1795953937);
+    expect(v % 4096).toBe(0xca1);
+  });
+
+  test("列表推文分數", () => {
+    expect(["", "7", "99", "爆", "X3", "XX"].map(parseNrec)).toEqual([0, 7, 99, 100, -30, -100]);
+  });
+
+  test("熱門看板頁", () => {
+    expect(parseHotboards(hotHtml([["Stock", 4437], ["C_Chat", 2691]]))).toEqual([
+      { board: "Stock", nuser: 4437, cls: "綜合", title: "◎Stock 板" },
+      { board: "C_Chat", nuser: 2691, cls: "綜合", title: "◎C_Chat 板" },
+    ]);
+  });
+
+  test("搜尋頁：略過被刪的列、讀出上頁連結、解 entity", () => {
+    const html = searchHtml(
+      "Stock",
+      [
+        { file: file(1795953937, "CA1"), nrec: 23, title: "[新聞] A&amp;B", author: "d8917936" },
+        { deleted: true },
+        { file: file(1795944328, "FAD"), nrec: 100, title: "[新聞] 爆文" },
+      ],
+      { older: true },
+    );
+    expect(parseSearch(html)).toEqual({
+      rows: [
+        { file: "M.1795953937.A.CA1", title: "[新聞] A&B", author: "d8917936", nrec: 23, posted: 1795953937 },
+        { file: "M.1795944328.A.FAD", title: "[新聞] 爆文", author: "someone", nrec: 100, posted: 1795944328 },
+      ],
+      hasOlder: true,
+    });
+    expect(parseSearch(searchHtml("Stock", [])).hasOlder).toBe(false);
+  });
+
+  test("數推／噓／→", () => {
+    expect(countTags(articleHtml({ push: 28, boo: 5, arrow: 48 }))).toEqual({ push: 28, boo: 5, arrow: 48 });
+  });
+
+  test("分數隨時間衰減，分子相同時新的高", () => {
+    const now = 1_800_000_000;
+    expect(score(100, now, now)).toBe(100);
+    expect(score(100, now - 3 * 3600, now)).toBeCloseTo(100 / 8);
+    expect(score(100, now + 60, now)).toBe(100); // 本輪開始後才發的文：年齡算 0
+  });
+
+  test("要抓內文的：爆文全部＋其餘依列表分數取前 N", () => {
+    const now = 1_800_000_000;
+    const rows = [
+      { file: "bao-old", nrec: 100, posted: now - 20 * 3600 },
+      { file: "a", nrec: 50, posted: now - 3600 },
+      { file: "b", nrec: 50, posted: now - 10 * 3600 },
+      { file: "c", nrec: 12, posted: now - 600 },
+    ];
+    expect(pickDetail(rows, now, 2)).toEqual(["bao-old", "a", "c"]);
+  });
+
+  test("頭條合併：舊頭條 >24h 沿用分子，<24h 沒再搜到的移出", () => {
+    const now = 1_800_000_000;
+    const round = now;
+    const cands = [
+      { file: file(now - 3600), title: "新", author: "u", posted: now - 3600, nrec: 30, push: 40, boo: 2, arrow: 10, detailRound: round },
+      { file: file(now - 7200), title: "列表", author: "u", posted: now - 7200, nrec: 20, push: 1, boo: 1, arrow: 1, detailRound: round - ROUND_SEC },
+    ];
+    const prev = [
+      { file: file(now - WINDOW_SEC - 60), title: "舊爆", posted: now - WINDOW_SEC - 60, num: 300 },
+      { file: file(now - 5 * 3600), title: "掉出", posted: now - 5 * 3600, num: 500 },
+    ];
+    const items = buildHeadline({ cands, prev, size: 25, now, round });
+    expect(items.map((i) => i.title)).toEqual(["新", "列表", "舊爆"]);
+    expect(items[0]).toMatchObject({ rank: 1, detailed: true, num: 40 + 5 - 1 - 2, push: 40 });
+    // 上一輪抓的內文不用：本輪沒抓 ⇒ 用列表分數
+    expect(items[1]).toMatchObject({ detailed: false, num: 18, push: null });
+    expect(items[2]).toMatchObject({ cached: true, num: 300 });
+    expect(buildHeadline({ cands, prev, size: 1, now, round })).toHaveLength(1);
+  });
+});
+
+// ---- tick：用假 ptt.cc 跑完整一輪 ----
+
+function fakePtt(site, { failOnce = new Set() } = {}) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    const u = String(url);
+    calls.push(u);
+    expect(init.headers.cookie).toBe("over18=1");
+    if (failOnce.has(u)) {
+      failOnce.delete(u);
+      return new Response("bad gateway", { status: 520 });
+    }
+    const body = site(u);
+    return body === undefined ? new Response("Not Found", { status: 404 }) : new Response(body);
+  };
+  return { fetch, calls };
+}
+
+function clockSleep(start) {
+  let t = start;
+  const sleeps = [];
+  return {
+    clock: () => t,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      t += ms;
+    },
+    advance: (ms) => (t += ms),
+    sleeps,
+  };
+}
+
+const T0 = Date.UTC(2026, 10, 29, 14, 0, 30); // 22:00:30 台灣
+const NOW = Math.floor(T0 / 1000);
+
+function siteFor() {
+  // Stock：爆文 1 篇、普通 3 篇、一篇超過 24h（第二頁）；Small：1 篇。
+  const stock1 = [
+    { file: file(NOW - 1800, "001"), nrec: 100, title: "爆文" },
+    { file: file(NOW - 3600, "002"), nrec: 40, title: "四十" },
+    { file: file(NOW - 7200, "003"), nrec: 15, title: "十五" },
+  ];
+  const stock2 = [
+    { file: file(NOW - 20 * 3600, "004"), nrec: 60, title: "二十小時" },
+    { file: file(NOW - 30 * 3600, "005"), nrec: 90, title: "超過一天" },
+  ];
+  const counts = {
+    "001": { push: 300, boo: 10, arrow: 100 },
+    "002": { push: 45, boo: 5, arrow: 20 },
+    "003": { push: 16, boo: 1, arrow: 3 },
+    "004": { push: 70, boo: 10, arrow: 5 },
+    "006": { push: 20, boo: 0, arrow: 0 },
+  };
+  return (u) => {
+    if (u === "https://www.ptt.cc/bbs/hotboards.html") return hotHtml([["Stock", 4437], ["Small", 140], ["Tiny", 30]]);
+    if (u === "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A11") return searchHtml("Stock", stock1, { older: true });
+    if (u === "https://www.ptt.cc/bbs/Stock/search?page=2&q=recommend%3A11") return searchHtml("Stock", stock2, { older: true });
+    if (u === "https://www.ptt.cc/bbs/Small/search?page=1&q=recommend%3A11")
+      return searchHtml("Small", [{ file: file(NOW - 600, "006"), nrec: 20, title: "小板" }]);
+    const m = /\/bbs\/\w+\/M\.\d+\.A\.(\w+)\.html$/.exec(u);
+    if (m && counts[m[1]]) return articleHtml(counts[m[1]]);
+    return undefined;
+  };
+}
+
+async function runRound(store, ptt, cs, opts = {}) {
+  const results = [];
+  for (let i = 0; i < 50; i++) {
+    const r = await tick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, ...opts });
+    results.push(r);
+    if (r.idle || r.job?.finishedAt) return results;
+    cs.advance(60_000);
+  }
+  throw new Error("一輪跑不完");
+}
+
+describe("tick", () => {
+  test("跑完整一輪：頭條大小、排序、略過人氣 < 50 的板、不抓第二頁以後", async () => {
+    const store = new MemoryStore();
+    const ptt = fakePtt(siteFor());
+    const cs = clockSleep(T0);
+    await runRound(store, ptt, cs);
+
+    const heads = await store.headlines();
+    expect(heads.map((h) => [h.board, h.size])).toEqual([["Stock", 25], ["Small", 1]]);
+    const stock = heads[0].items;
+    expect(stock.map((i) => i.title)).toEqual(["爆文", "四十", "十五", "二十小時"]);
+    expect(stock.every((i) => i.detailed)).toBe(true);
+    expect(stock[0]).toMatchObject({ push: 300, boo: 10, arrow: 100, aid: fileToAid(file(NOW - 1800, "001")) });
+    // 第二頁已有超過 24h 的文章 ⇒ 不抓第三頁；Tiny（人氣 30）完全不碰
+    expect(ptt.calls.some((u) => u.includes("page=3"))).toBe(false);
+    expect(ptt.calls.some((u) => u.includes("/Tiny/"))).toBe(false);
+    expect(ptt.calls).toHaveLength(1 + 2 + 4 + 1 + 1);
+    // 每個請求之間至少隔 1 秒
+    expect(cs.sleeps.every((ms) => ms <= 1000)).toBe(true);
+    expect(cs.sleeps.length).toBeGreaterThanOrEqual(ptt.calls.length - 2);
+  });
+
+  test("subrequest 預算：每次 tick 的 fetch＋store 呼叫不超過上限，分多次做完", async () => {
+    const store = new MemoryStore();
+    const ptt = fakePtt(siteFor());
+    const cs = clockSleep(T0);
+    const results = await runRound(store, ptt, cs, { subrequestLimit: 10 });
+    expect(results.length).toBeGreaterThan(2);
+    for (const r of results) expect(r.fetches + r.storeCalls).toBeLessThanOrEqual(10);
+    expect((await store.headlines()).map((h) => h.board)).toEqual(["Stock", "Small"]);
+  });
+
+  test("同一輪做完後是 idle；下一個 30 分鐘開新一輪並沿用 >24h 的舊頭條", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await runRound(store, fakePtt(siteFor()), cs);
+    const idle = await tick({ fetch: () => { throw new Error("不該抓"); }, store, clock: cs.clock, sleep: cs.sleep });
+    expect(idle.idle).toBe(true);
+
+    // 5 小時後：「二十小時」那篇已超過 24h，搜尋不會再回傳它，但要留在頭條（分子快取）。
+    cs.advance(5 * 3600 * 1000);
+    const later = Math.floor(cs.clock() / 1000);
+    const site = (u) => {
+      if (u.includes("hotboards")) return hotHtml([["Stock", 4437]]);
+      if (u.includes("/Stock/search?page=1"))
+        return searchHtml("Stock", [{ file: file(later - 600, "00A"), nrec: 12, title: "新文" }]);
+      if (u.includes("00A")) return articleHtml({ push: 12, boo: 0, arrow: 0 });
+      return undefined;
+    };
+    await runRound(store, fakePtt(site), cs);
+    const heads = await store.headlines();
+    expect(heads.map((h) => h.board)).toEqual(["Stock"]); // Small 這輪沒出現在熱門看板 ⇒ 移除
+    const titles = heads[0].items.map((i) => i.title);
+    expect(titles).toContain("新文");
+    expect(titles).toContain("二十小時");
+    expect(titles).not.toContain("四十"); // 24h 內但沒再搜到 ⇒ 移出
+    expect(heads[0].items.find((i) => i.title === "二十小時").cached).toBe(true);
+  });
+
+  test("ptt.cc 暫時錯誤：這個 tick 停下，下個 tick 重試成功", async () => {
+    const store = new MemoryStore();
+    const url = "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A11";
+    const ptt = fakePtt(siteFor(), { failOnce: new Set([url]) });
+    const cs = clockSleep(T0);
+    const results = await runRound(store, ptt, cs);
+    expect(results.length).toBeGreaterThanOrEqual(2);
+    expect(ptt.calls.filter((u) => u === url)).toHaveLength(2);
+    expect((await store.headlines())[0].items).toHaveLength(4);
+    expect(store.job.errors).toEqual([]);
+  });
+
+  test("lease 沒過期時第二個 tick 直接跳過", async () => {
+    const store = new MemoryStore();
+    store.leaseUntil = T0 + 30_000;
+    const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, clock: () => T0 });
+    expect(r.skipped).toBe(true);
+    expect(store.leaseUntil).toBe(T0 + 30_000);
+  });
+});

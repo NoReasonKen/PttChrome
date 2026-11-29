@@ -1,0 +1,17 @@
+{
+  "name": "ptt-headlines-worker",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Cloudflare Worker cron：PTT 熱門看板的頭條（仿 JPTT 頭條）",
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --test-scheduled",
+    "tail": "wrangler tail",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "^5.0.0",
+    "wrangler": "^4.149.0"
+  }
+}
