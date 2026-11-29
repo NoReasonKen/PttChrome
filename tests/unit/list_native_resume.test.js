@@ -410,15 +410,19 @@ describe("A 類鍵（凍結交易）：全程不切原生", () => {
     expect(h.enqueued.at(-1).kind).toBe("list-retry");
   });
 
-  test("Ctrl combos (incl. Ctrl-C ClearTagList) are never in-place keys: they stay unsupported", () => {
+  test("Ctrl combos (incl. Ctrl-C ClearTagList) are never in-place keys: they stay unsupported (Ctrl-P is compose-post)", () => {
     // Ctrl-C 是 FULLUPDATE 但**只重畫當前那一頁** ⇒ 緩衝裡其他頁的 tag 標記會
     // 殘留，所以刻意不進 INPLACE_KEYS。結構上由 _classifyKey 的 e.ctrlKey 分支
     // 先攔下（在 A 類判斷之前），這裡守護那個順序不被調換。
     const h = activeSession();
-    for (const k of ["c", "t", "p"])
+    for (const k of ["c", "t"])
       expect(h.s._classifyKey(keyEvent(k, { ctrlKey: true })).class).toBe(
         "unsupported"
       );
+    // Ctrl-P posts through the compose page (#208): its own class, still no in-place key.
+    expect(h.s._classifyKey(keyEvent("p", { ctrlKey: true })).class).toBe(
+      "compose-post"
+    );
   });
 });
 

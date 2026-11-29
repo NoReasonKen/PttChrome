@@ -8,7 +8,7 @@
 // 現在由 driver 自己說：它要阻塞等 stdin 時在 stdout 寫 WAIT_MARK（driver.c 以 --wrap 接住
 // upstream 的 read／select／poll），同一條 stdout 保證排在這一幀所有位元組之後。
 // 所以一幀＝送鍵之後到 WAIT_MARK 之前的位元組；沒等到 WAIT_MARK driver 就結束＝失敗。不靠任何計時。
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -104,11 +104,27 @@ export function runScene(cmd, seed, scene, timing = {}) {
   })();
 }
 
+// A scene's own seed lines (UTF-8, seed.tsv format) go after the shared seed in a
+// file of their own, so a board only that scene needs leaves every other fixture as it was.
+function sceneSeed(seed, lines, dir) {
+  const own = execFileSync('iconv', ['-f', 'UTF-8', '-t', 'BIG5'], { input: lines.map((l) => `${l}\n`).join('') });
+  const file = path.join(dir, 'seed.big5');
+  fs.writeFileSync(file, Buffer.concat([fs.readFileSync(seed), own]));
+  return file;
+}
+
 async function main([driver, seed, outDir]) {
   if (!driver || !seed || !outDir) throw new CaptureError('usage: capture.mjs <driver> <seed> <outdir>');
   fs.mkdirSync(outDir, { recursive: true });
   for (const scene of SCENES) {
-    const out = await runScene([path.resolve(driver)], path.resolve(seed), scene);
+    const dir = scene.seed ? fs.mkdtempSync(path.join(os.tmpdir(), 'ptt-src-seed-')) : null;
+    let out;
+    try {
+      const own = dir ? sceneSeed(path.resolve(seed), scene.seed, dir) : path.resolve(seed);
+      out = await runScene([path.resolve(driver)], own, scene);
+    } finally {
+      if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    }
     fs.writeFileSync(path.join(outDir, `${scene.file}.json`), JSON.stringify(out, null, 1) + '\n');
     console.log(`${scene.file}: ${out.frames.length} 幀`);
   }

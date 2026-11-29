@@ -60,6 +60,11 @@ test.describe('好讀模式停在 prompt 上（離線重放）', () => {
     // 單字元鍵 → 好讀切成原生鏡像（keydown 路徑）。這裡守的是「prompt 上關設定頁
     // 不可變全黑」，用哪個鍵叫出 prompt 無關；X 會被攔去開長推文（守在
     // long_push.offline.spec.js），所以用 y，PTT 回的沿用推文 prompt 那幀。
+    // y normally opens the writing page (#208, mobile_compose.offline.spec.js);
+    // declined, it keeps the native route this case needs.
+    await page.evaluate(() => {
+      window.__app.openCompose = () => false;
+    });
     await ptt.sendKey(page, 'y');
     await feedRaw(page, PUSH_PROMPT);
     await waitScreenSettled(page);

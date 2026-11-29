@@ -93,6 +93,17 @@ export const TOOLBAR_KEYS = Object.freeze({
   userListToggle: { key: 'f' }
 });
 
+// The toolbar buttons that open the compose page (#208), by compose kind.
+const TOOLBAR_COMPOSE_KINDS = Object.freeze({ reply: 'reply', post: 'post' });
+
+// Reply and post open the compose page when the core takes the action; false
+// (no compose, or it declined) leaves the button to send its key as before.
+export function openToolbarCompose(core, name) {
+  const kind = TOOLBAR_COMPOSE_KINDS[name];
+  if (!kind || !core || typeof core.openCompose !== 'function') return false;
+  return !!core.openCompose(kind);
+}
+
 // 底列有沒有「(h)說明」這顆提示（文字判準，不看 pageState：主功能表、看板列表、文章列表、
 // pager 都適用；說明選單自己的 `(h)小天使` 不算）。
 const HELP_HINT_RE = /\(h\)(?:按鍵)?說明/;

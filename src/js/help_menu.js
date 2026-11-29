@@ -414,6 +414,7 @@ HelpMenuController.prototype = {
     return !!(
       (c.aidNavigation && c.aidNavigation.active) ||
       (c.longPush && c.longPush.active) ||
+      (c.compose && c.compose.active) ||
       (c.logout && c.logout.active)
     );
   },

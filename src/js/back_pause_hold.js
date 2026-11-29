@@ -176,7 +176,7 @@ export class BackPauseHold {
     const c = this.core || {};
     return !!(c.aidNavigation?.active || c.articleShortcutSearch?.active || c.threadJump?.active ||
       c.headerlessReopen?.active || c.articleResize?.active || c.listResize?.active ||
-      c.longPush?.active || c.logout?.active || c.articleHold?.held);
+      c.longPush?.active || c.compose?.active || c.logout?.active || c.articleHold?.held);
   }
 
   // An easy-reading article is on screen, as the reader reads it.
