@@ -118,6 +118,8 @@ function uniqueLineIndex(lines) {
 const NO_HIGHLIGHT = Object.freeze({ row: -1, cls: null, col: 0 });
 // 列表視口「捲動靜止」的判準：這麼久沒有 scroll 事件（慣性甩動每幀都有一個）。
 const LIST_RESERVE_IDLE_MS = 250;
+// Reserve sizes and shifts below this many px are rounding noise, not layout.
+const LIST_RESERVE_EPSILON_PX = 0.5;
 // 推文者高亮的整列底色（main.css .pusherHighlight）。
 const PUSHER_HIGHLIGHT_CLASS = "pusherHighlight";
 
@@ -1414,7 +1416,8 @@ export class ScreenController {
   // 回傳 true＝已吸收（呼叫端不必、也不准再寫 scrollTop）。
   absorbListShift(dPx) {
     const v = this._bodyView;
-    if (!v || !v.isConnected || !(Math.abs(dPx) >= 0.5)) return false;
+    if (!v || !v.isConnected || !(Math.abs(dPx) >= LIST_RESERVE_EPSILON_PX))
+      return false;
     const next = this._listReservePx - dPx;
     diag("listView.absorb", {
       d: Math.round(dPx),
@@ -1451,6 +1454,11 @@ export class ScreenController {
   }
 
   _setListReserve(px) {
+    // A remainder below half a pixel is float noise from subtracting row
+    // heights (#331): invisible, but it kept the variable alive at the top,
+    // where no scrollTop write can remove it. Half a pixel is also the size
+    // absorbListShift already ignores.
+    if (px < LIST_RESERVE_EPSILON_PX) px = 0;
     this._listReservePx = px;
     const v = this._bodyView;
     if (!v) return;

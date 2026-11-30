@@ -188,6 +188,20 @@ describe("列表視口頂端保留區", () => {
     expect(rowY(m, 100)).toBeCloseTo(0, 0);
   });
 
+  // #331: shrinking by subtraction leaves a float remainder (fractional row
+  // heights); a sub-pixel reserve is invisible but kept the property alive.
+  test("a sub-pixel remainder left by absorbing is treated as no reserve at the top", async () => {
+    const m = mountScreen(props(100, 140));
+    m.controller.setListReserveTarget(3000);
+    m.controller.setListScrollTop(-3000); // DOM scrollTop 0: the reserve is exposed
+    expect(m.controller.absorbListShift(3000 - 0.14285714285711038)).toBe(true);
+    m.controller.setListReserveTarget(0);
+    // At the top the reserve cannot be removed by a scrollTop write, so only
+    // treating the remainder as zero can drop the property.
+    await untilReserve(m, 0);
+    expect(view(m).style.getPropertyValue("--list-reserve")).toBe("");
+  });
+
   test("錄製期間：寫入／吸收／保留區回補（含延後）都寫進 diag", async () => {
     const logs = [];
     setDiagSink((tag, info) => logs.push([tag, info]));
