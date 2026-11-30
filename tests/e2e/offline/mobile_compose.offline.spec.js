@@ -83,11 +83,13 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     await byKey(page, '__reply').tap();
     // The writing page opens once PTT has answered and is back on the article;
     // the page then fetches PTT's own quote from its editor.
-    const quoteYes = page.getByRole('button', { name: await label(page, 'composePage_quote'), exact: true });
-    await expect(quoteYes).toBeVisible();
+    await expect(page$.text(page)).toBeVisible();
+    await expect(page.getByTestId('composeQuoteAsk')).toHaveCount(0);
+    await expect(page$.text(page)).toHaveValue('');
     await allAnswered(page);
     expect((await fake(page)).matched).toEqual([...keysOf(probe), ...keysOf(quote)]);
-    await quoteYes.tap();
+    // No question: the page opened with no quote; the button under the text inserts the fetched one.
+    await page.getByRole('button', { name: await label(page, 'composePage_insertQuote') }).tap();
     // PTT's quote, as its editor showed it: the attribution and ": " lines.
     await expect(page$.text(page)).toHaveValue(/之銘言/);
     await expect(page$.text(page)).toHaveValue(/^: /m);
@@ -258,9 +260,7 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
 
     await ptt.sendKey(page, 'y');
     await allAnswered(page);
-    const quoteNone = page.getByRole('button', { name: await label(page, 'composePage_quoteNone') });
-    await expect(quoteNone).toBeVisible();
-    await quoteNone.tap();
+    await expect(page$.text(page)).toBeVisible();
     await page$.text(page).fill('not sent');
     const before = await fake(page);
 

@@ -208,9 +208,6 @@ export const ComposePage = ({
   const [form, setForm] = useState(() => initialForm(req, null));
   const formRef = useRef(form);
   formRef.current = form;
-  // Asking for the quote mode comes first for a new reply; a restored draft
-  // already has its text.
-  const [askQuote, setAskQuote] = useState(false);
   const [restored, setRestored] = useState(false);
   const [helperOpen, setHelperOpen] = useState(false);
   // The send options step (category, destination, signature) opens on send.
@@ -262,7 +259,6 @@ export const ComposePage = ({
     const draft = readComposeDraft(draftKey);
     setForm(initialForm(req, draft));
     setRestored(!!draft);
-    setAskQuote(!draft && replyLike);
     setFocusField(openFocus(req, initialForm(req, draft)));
     setSendOpen(false);
     setHelperOpen(false);
@@ -297,9 +293,8 @@ export const ComposePage = ({
     formRef.current = fresh;
     setForm(fresh);
     setRestored(false);
-    setAskQuote(replyLike);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftKey, replyLike]);
+  }, [draftKey]);
 
   // Insert at the caret (symbols, colour codes, uploaded image links, quotes).
   const insertAtCursor = useCallback(
@@ -331,20 +326,8 @@ export const ComposePage = ({
     show,
     quote,
     onQuote,
-    formRef,
-    formText: form.text,
-    update,
-    textareaRef,
-    caretRef,
     insertAtCursor,
   });
-  const onChooseQuote = useCallback(
-    (mode) => {
-      setAskQuote(false);
-      replyQuote.choose(mode);
-    },
-    [replyQuote.choose],
-  );
 
   const uploadEnabled = !!(
     imageUpload &&
@@ -374,7 +357,6 @@ export const ComposePage = ({
   const recipientValue = String(form.recipient || "").trim();
   const recipientValid = !mail || USER_ID_RE.test(recipientValue);
   const canSend =
-    !askQuote &&
     recipientValid &&
     !replyQuote.waiting &&
     !!form.title.trim() &&
@@ -583,7 +565,14 @@ export const ComposePage = ({
     withCloseButton: false,
   };
   const sendStep = mobile ? (
-    <Drawer {...sendStepProps} position="bottom" size="auto">
+    // As tall as its contents (size "auto", see css/mantine.css), at most 85%
+    // of the screen; the sheet scrolls inside beyond that.
+    <Drawer
+      {...sendStepProps}
+      position="bottom"
+      size="auto"
+      styles={{ content: { maxHeight: "85dvh" } }}
+    >
       {sendBody}
     </Drawer>
   ) : (
@@ -592,22 +581,7 @@ export const ComposePage = ({
     </Modal>
   );
 
-  const body = askQuote ? (
-    <Stack gap="sm" data-testid="composeQuoteAsk">
-      <Text size="sm">{i18n("composePage_quoteAsk")}</Text>
-      <Group gap="xs">
-        <Button onClick={() => onChooseQuote("quote")}>
-          {i18n("composePage_quote")}
-        </Button>
-        <Button variant="default" onClick={() => onChooseQuote("none")}>
-          {i18n("composePage_quoteNone")}
-        </Button>
-        <Button variant="default" onClick={() => onChooseQuote("all")}>
-          {i18n("composePage_quoteAll")}
-        </Button>
-      </Group>
-    </Stack>
-  ) : (
+  const body = (
     <Stack gap="xs" style={mobile ? { flex: 1, minHeight: 0 } : undefined}>
       <Box display={compact ? "none" : undefined}>
         {mail && (

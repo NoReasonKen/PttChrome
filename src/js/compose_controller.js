@@ -334,8 +334,9 @@ export class ComposeController {
         largeBoard: false
       };
       this._set({ mode: 'writing', request, progress: null, quote: NO_QUOTES });
-      // The page asks a new reply for its quote mode first: PTT's Y quote is
-      // on its way meanwhile. A restored draft has its text already.
+      // The page opens with no quote; PTT's Y quote is fetched meanwhile, so
+      // the quote button usually inserts at once. A restored draft has its
+      // text already.
       if (isReplyKind(kind) && !readComposeDraft(composeDraftKey(request))) this.fetchQuote('quote');
       return;
     }
