@@ -114,6 +114,54 @@ test('a previous-in-thread jump with no earlier article shows the same article a
   expect(await server(page)).toMatchObject({ open: 1, filter: null, cursor: 1 });
 });
 
+// The digest (Tab, #298) is a list of its own, which PTT's thread keys scan
+// whole, as they do search results: a jump that finds nothing there is PTT's
+// answer, not a target beyond its range. The reader stays on the article,
+// free, and Back leaves it for the digest (#328).
+test('a previous-in-thread jump with no earlier article in the digest stays on the article, and Back returns to the digest', async ({ page }) => {
+  await bootThreadBoard(page, { open: 600, fromList: true, stayOnList: true, digest: [5, 600] });
+  await page.locator('[data-key="__more"]').tap();
+  await page.locator('[data-key="__digest"]').tap();
+  await expect.poll(() => server(page)).toMatchObject({ surface: 'list', digest: true, cursor: 2 });
+  await listActive(page);
+  await ptt.sendKey(page, 'Enter');
+  await landedOn(page, 600);
+  const before = (await sent(page)).length;
+
+  await jump(page, '[');
+  await expect.poll(() => page.evaluate(before => window.__threadSent.length > before && window.__app.commandQueue.idle &&
+    !window.__app.threadJump.active, before)).toBe(true);
+  expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(false);
+  await expect(page.locator('.main:not([data-stack-layer])').first()).toContainText(body(600));
+  expect(await server(page)).toMatchObject({ surface: 'article', open: 600, digest: true, filter: null });
+  // PTT already scanned the whole digest: no thread search follows.
+  expect((await sent(page)).slice(before).some(keys => keys.includes('S'))).toBe(false);
+
+  await ptt.sendKey(page, 'ArrowLeft');
+  await listActive(page);
+  expect(await server(page)).toMatchObject({ surface: 'list', digest: true, cursor: 2 });
+  await expect(page.locator('.main').first().locator('.listCard[data-list-author="carol"]')).toBeVisible();
+});
+
+test('a next-in-thread jump with no later article in the digest returns to the digest', async ({ page }) => {
+  await bootThreadBoard(page, { open: 600, fromList: true, stayOnList: true, digest: [5, 600] });
+  await page.locator('[data-key="__more"]').tap();
+  await page.locator('[data-key="__digest"]').tap();
+  await expect.poll(() => server(page)).toMatchObject({ surface: 'list', digest: true, cursor: 2 });
+  await listActive(page);
+  await ptt.sendKey(page, 'Enter');
+  await landedOn(page, 600);
+  const before = (await sent(page)).length;
+
+  await jump(page, ']');
+  await listActive(page);
+  expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(false);
+  expect(await server(page)).toMatchObject({ surface: 'list', digest: true, filter: null });
+  expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
+  await expect(page.locator('.main').first().locator('.listCard[data-list-author="carol"]')).toBeVisible();
+  expect((await sent(page)).slice(before).some(keys => keys.includes('S'))).toBe(false);
+});
+
 test('a next-in-thread jump with no later article returns to the article list', async ({ page }) => {
   await bootThreadBoard(page, { open: 1150 });
   await jump(page, ']');

@@ -33,14 +33,20 @@ const NEAR_REPLY_BOARD = [...FAR_BOARD, { num: 1120, author: 'erin', title: 'Re:
 // (cassette cchat-list-search); only the title row tells results apart.
 // `beforeOpen`: runs on the list before `open` is opened from it.
 // `stayOnList`: with `fromList`, stay on the list, `open` selected, unopened.
+// `digest`: the article numbers in the board's digest (Tab, bbs.c
+// board_digest): a list of its own numbering, the cursor on its newest entry,
+// under the 文摘《Test》 title and the 文摘列表 caption, which a search made in it
+// keeps (read.c#i_read_caption tests MODE_DIGEST first). Thread keys and `S`
+// scan the digest only; Left leaves a search in it for the digest, and the
+// digest itself (or Tab) for the full list, the cursor where it was.
 // An article of `thread` may carry its list row's read `mark` (default `+`,
 // unread; opening it reads it) and recommendation `score`, and `comments`
 // (pushes after its AID line, which `url` adds). A tagged article (`t`) shows
 // the tag mark `D` in place of its read mark.
-async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, fromList = false, stayOnList = false, nextArticle = false, legacy = false, thread = FAR_BOARD, beforeOpen = null } = {}) {
+async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, fromList = false, stayOnList = false, nextArticle = false, legacy = false, thread = FAR_BOARD, beforeOpen = null, digest = [] } = {}) {
   await bootOffline(page, ptt, { nextArticle });
   await ptt.applyPrefs(page, { enableEasyReading: true });
-  await page.evaluate(({ thread, size, open, delay, fromList, legacy }) => {
+  await page.evaluate(({ thread, size, open, delay, fromList, legacy, digest }) => {
     const app = window.__app;
     const encode = text => [...text].map(ch => {
       const c = ch.charCodeAt(0);
@@ -56,13 +62,16 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     // surface: article | info | list | authorPrompt | markReadPrompt; `filter`: the subject the
     // results show, `byAuthor`: the author they show (`a`).
     const state = {
-      surface: fromList ? 'list' : 'article', filter: null, byAuthor: null, typed: '', cursor: open,
+      surface: fromList ? 'list' : 'article', filter: null, byAuthor: null, digest: false, typed: '', cursor: open,
       open: articles[open - 1], line: 1, currtitle: articles[open - 1].title
     };
     const filtered = () => state.filter != null || state.byAuthor != null;
     // A search within results narrows them further (read.c keeps its filters).
-    const view = () => articles.filter(a => (state.filter == null || subject(a.title) === state.filter) &&
+    const view = () => articles.filter(a => (!state.digest || digest.includes(a.num)) &&
+      (state.filter == null || subject(a.title) === state.filter) &&
       (state.byAuthor == null || a.author === state.byAuthor));
+    // The results and the digest number their own entries.
+    const ownNumbers = () => filtered() || state.digest;
     // The article's AID, from its file name (aids.c fn2aidu, aidu2aidc).
     const AIDC = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
     const aidOf = a => {
@@ -118,7 +127,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
         : n === (a.withHeader ? 5 : 1) ? `Body of article ${a.num} by ${a.author}.` : `Line ${n} of article ${a.num}.`;
     };
     const listRow = (article, index, cursor) => {
-      const num = String(filtered() ? index : article.num).padStart(7);
+      const num = String(ownNumbers() ? index : article.num).padStart(7);
       const glyph = article.title.startsWith('Re: ') ? 'R: ' + subject(article.title) : '□ ' + article.title;
       const text = `${num} ${article.tagged ? 'D' : article.mark ?? '+'}${String(article.score ?? '').padStart(2)}${article.date.padStart(5)} ${article.author.padEnd(13)}${glyph}`;
       return cursor ? '>' + text.slice(1) : text;
@@ -153,10 +162,11 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
         const list = view();
         const top = Math.floor((state.cursor - 1) / PAGE) * PAGE + 1;
         rows = {
-          0: '【板主：test】' + (filtered() ? '系列《Test》' : '看板《Test》'),
+          0: '【板主：test】' + (filtered() ? '系列《Test》' : state.digest ? '文摘《Test》' : '看板《Test》'),
           1: '[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄',
           2: '  編號    日 期 作  者       文  章  標  題',
-          [BODY]: (legacy ? ' 文章選讀 ' : filtered() ? ' 系列文章 ' : ' 文章列表 ') + ' (y)回應 (X)推文 (←)離開 '
+          [BODY]: (legacy ? ' 文章選讀 ' : state.digest ? ' 文摘列表 ' : filtered() ? ' 系列文章 ' : ' 文章列表 ') +
+            ' (y)回應 (X)推文 (←)離開 '
         };
         for (let i = 0; i < PAGE && top + i <= list.length; i++) {
           rows[3 + i] = listRow(list[top + i - 1], top + i, top + i === state.cursor);
@@ -246,11 +256,23 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
         }
         return;
       }
-      if (token === '\x1b[D') {
-        if (!filtered()) return;
-        const article = list[state.cursor - 1];
-        state.filter = state.byAuthor = null;
-        state.cursor = article.num;
+      if (token === '\x1b[D' || token === '\t') {
+        if (token === '\t' && !state.digest) {
+          state.filter = state.byAuthor = null;
+          state.keep = state.cursor;
+          state.digest = true;
+          state.cursor = view().length;
+          return;
+        }
+        if (filtered() && token !== '\t') {
+          const article = list[state.cursor - 1];
+          state.filter = state.byAuthor = null;
+          state.cursor = view().indexOf(article) + 1;
+        } else if (state.digest) {
+          state.filter = state.byAuthor = null;
+          state.digest = false;
+          state.cursor = state.keep;
+        }
       } else if (token === 'a') {
         state.surface = 'authorPrompt';
       } else if (token === 'v') {
@@ -286,7 +308,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     };
     window.__threadServer = { state, frame, articles, aidOf };
     app.onData(frame());
-  }, { thread, size, open, delay, fromList, legacy });
+  }, { thread, size, open, delay, fromList, legacy, digest });
   if (fromList) {
     await listActive(page);
     if (stayOnList) return;
