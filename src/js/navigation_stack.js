@@ -2,7 +2,8 @@
 // from the shown page is stacked on it, and that page stays alive underneath as
 // a live layer: an article list under its article, the home dashboard or a
 // board list under the board's article list, an article under the results of
-// an article shortcut search started from it. Back reveals the layer, PTT's
+// an article shortcut search started from it, an article list under the
+// results of a list search made from it (#303). Back reveals the layer, PTT's
 // real Back is sent through the usual path, and once the owning session has
 // presented the real page and the reader is idle, the real page takes over at
 // the layer's reading position. A Back made meanwhile reveals the next lower
@@ -148,6 +149,46 @@ export class NavigationStack {
     return this.pending;
   }
 
+  // A list search is about to go out from the shown easy-reading article list
+  // (#303): `/`, `a`, `Z` and the filters (#298), from the full list or as a
+  // condition added to results. The list stays alive under the results, at its
+  // reading position and selection. Returns the captured page, or null; the
+  // search ends it with searchEnded. A shortcut search starts from an article,
+  // and the digest and a board jump are no searches: none comes here.
+  // Shortcut search results are results like any other: a condition added to
+  // them stacks over them, and they keep their route back to their source
+  // article below (#49, #83).
+  captureSearch() {
+    const core = this.core;
+    const board = listBoard(core);
+    if (!core.mobile || !board || this.handoff || core.buf.pageState !== 2) return null;
+    const session = core.listSession?.listPage?.();
+    if (!session) return null;
+    const results = this._showsSearchResults();
+    this._capture(PAGE.ARTICLE_LIST, board, () => StackListLayer.capture(core.view, 'article', session));
+    if (!this.pending) return null;
+    Object.assign(this.pending, { search: true, results });
+    return this.pending;
+  }
+
+  // The search `captured` was made for ended (a null capture, a search that
+  // kept no list, is ignored): `resultsLanded`, the list presents them next
+  // (searchLanding); otherwise it found nothing, was refused or failed, and
+  // pushes nothing.
+  searchEnded(captured, resultsLanded) {
+    if (!captured || this.pending !== captured) return;
+    if (resultsLanded) captured.landed = true;
+    else this.dropPending();
+  }
+
+  // The captured list a list presented now pushes its results over, or null.
+  searchLanding() {
+    const pending = this.pending;
+    const board = listBoard(this.core);
+    if (!pending?.search || !pending.landed || this.handoff) return null;
+    return board && sameBoard(pending.board, board) && this._showsSearchResults() ? pending : null;
+  }
+
   // An article shortcut search is about to start from the shown article
   // (#49): the article stays alive under its results. Returns the captured
   // page, or null. Its post (board and AID) is kept when the article shows
@@ -278,9 +319,13 @@ export class NavigationStack {
       top = { ...top, board: pending.board };
       this.stack = { ...this.stack, pages: [...this.stack.pages.slice(0, -1), top] };
     }
-    if (!top || top.kind !== pending.kind || !sameBoard(top.board, pending.board) || top.id !== pending.id) {
+    // A list search names whether it was made from results (#303).
+    const results = !!pending.search && pending.results;
+    if (!top || top.kind !== pending.kind || !sameBoard(top.board, pending.board) || top.id !== pending.id ||
+        (pending.search && !!top.results !== results)) {
       this._discard();
-      this.stack = pushPage(createPageStack(), { kind: pending.kind, board: pending.board, id: pending.id });
+      const base = { kind: pending.kind, board: pending.board, id: pending.id };
+      this.stack = pushPage(createPageStack(), results ? { ...base, results } : base);
     }
     const depth = this.stack.pages.length - 1;
     this.stack = withLayer(this.stack);
@@ -327,6 +372,14 @@ export class NavigationStack {
   // dashboard or a board list keeps that page as its lower page, and the
   // results of an article shortcut search keep their source article.
   _enterList(board) {
+    // A list search's results slide in over the list searched (#303); any
+    // other list presented meanwhile is that list's own redraw.
+    if (this.pending?.search) {
+      const landing = this.searchLanding();
+      if (landing) this._enter({ kind: PAGE.ARTICLE_LIST, board, results: true }, pending => pending === landing);
+      else if (this.pending.landed) this.dropPending();
+      return;
+    }
     // An article being opened from this list stays captured.
     if (this.pending?.jump || this.pending?.kind === PAGE.ARTICLE_LIST) return;
     const shown = { kind: PAGE.ARTICLE_LIST, board, results: this._showsSearchResults() };
@@ -360,6 +413,8 @@ export class NavigationStack {
     if (this.handoff) return;
     if (!this.core.conn?.isConnected) return this._discard();
     if (this.core.articleResize?.active || this.core.listResize?.active) return;
+    // A list search reached an article instead of its results.
+    if (this.pending?.search && this.core.buf.pageState === 3) this.dropPending();
     // An article being opened is entered once its open is bound.
     if (this.pending?.kind === PAGE.ARTICLE_LIST && !this.pending.jump) return;
     const page = this._articlePage();
@@ -619,9 +674,40 @@ export class NavigationStack {
 
   // The live layer of `board`'s article list a Back has revealed and whose
   // real page PTT has not presented yet, or null. The real page carries the
-  // layer's rows (#120), so the swap shows nothing new.
+  // layer's rows (#120), so the swap shows nothing new. Backs made meanwhile
+  // that PTT's one Left from search results already covered land on the last
+  // of their layers (Handoff.coverListLegs).
   keptListLayer(board) {
+    this.handoff?.coverListLegs(board);
     return this.handoff?.keptListLayer(board) || null;
+  }
+
+  // Whether the Back being answered leaves an added condition for the results
+  // below it (#303): PTT's Left goes to the list, whatever route those results
+  // keep back to an article below them.
+  unwindsCondition() {
+    const h = this.handoff;
+    return !!h && h.level === PAGE.ARTICLE_LIST && h.target === PAGE.ARTICLE_LIST && h.results;
+  }
+
+  // Whether the Back being answered leaves search results for the article
+  // below them (#49). PTT may show its full list by then, when an earlier
+  // quick Back left a condition added to those results (#303).
+  returnsToArticle() {
+    const h = this.handoff;
+    return !!h && h.level === PAGE.ARTICLE_LIST && h.target === PAGE.ARTICLE;
+  }
+
+  // Whether a Back is being answered (#120).
+  answeringBack() {
+    return !!this.handoff;
+  }
+
+  // Whether the stack holds shortcut search results: results opened from an
+  // article (#49).
+  holdsShortcutResults() {
+    const pages = this.stack.pages;
+    return pages.some((page, i) => page.results && pages[i - 1]?.kind === PAGE.ARTICLE);
   }
 
   // PTT's answer to Back shows content newer than the list a live layer shows
@@ -745,6 +831,14 @@ export class NavigationStack {
     this.handoff = null;
     this.captured.length = Math.max(0, this.stack.pages.length - 2);
     this.stack = popPage(this.stack).stack;
+    // Results revealed by Back from a condition whose search could not run
+    // again (a same-title `S`, a re-run PTT turned down): PTT shows the full
+    // list below them, which is the real page now (#303).
+    const board = listBoard(core);
+    if (how === 'presented' && h.target === PAGE.ARTICLE_LIST && h.results && board &&
+        core.buf.pageState === 2 && !this._showsSearchResults()) {
+      this._shown({ kind: PAGE.ARTICLE_LIST, board });
+    }
     // PTT left the route the stack describes, or never confirmed it: nothing
     // below is known to be the way back. A pause on the way (#189) is such a
     // detour too.

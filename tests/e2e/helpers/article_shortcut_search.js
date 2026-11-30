@@ -1049,7 +1049,12 @@ async function installNestedServer(page, session) {
     };
     window.__shortcutServer = {
       state, frame,
-      releaseResponses() { state.holdResponses = false; drain(); }
+      releaseResponses() { state.holdResponses = false; drain(); },
+      // An article posted on PTT now: the newest, above the pinned ones.
+      post(article) {
+        const pinned = articles.findIndex(item => item.pinned);
+        articles.splice(pinned < 0 ? articles.length : pinned, 0, { push: 0, ...article });
+      }
     };
     app.onData(frame(true));
   }, {

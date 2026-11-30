@@ -742,6 +742,38 @@ describe("落地即回好讀：重新整理／搜尋／跳到未讀不切原生�
     expect(seen).toContainEqual({ msg: "找不到符合條件的文章。", level: "error" });
   });
 
+  // PTT takes its notice away from the page it showed before: the list stays
+  // where the reader left it, with nothing rebuilt or restored.
+  test("a dismissed notice back on the same list resumes it in place", () => {
+    const h = makeSession();
+    submitSearch(h.core, "title", "nomatch");
+    step(h, "search-open").onDone(true);
+    const list = h.screen.rows[23];
+    h.screen.rows[23] = " ◆ 找不到符合條件的文章。 [按任意鍵繼續]";
+    h.screen.curY = 23;
+    landOn(h, "search-submit");
+    vi.advanceTimersByTime(300);
+    const dismiss = step(h, "landing-dismiss");
+    h.screen.rows[23] = list;
+    h.screen.curY = 5;
+    // The reader's selection, away from PTT's cursor the notice returns to.
+    h.s._selectedNum = h.termBuf.listLineNums[1];
+    const selected = h.s._selectedNum;
+    const rebuild = vi.spyOn(h.s, "_rebuild");
+    const reveal = vi.spyOn(h.s, "_scheduleReveal");
+    dismiss.onDone(true);
+    vi.advanceTimersByTime(300);
+    expect(h.s.state).toBe("active");
+    expect(h.s._renderMode).toBe("buffer");
+    expect(rebuild).not.toHaveBeenCalled();
+    // Neither the selection nor the scroll follows PTT's cursor.
+    expect(h.s._selectedNum).toBe(selected);
+    expect(reveal).not.toHaveBeenCalled();
+    expect(h.s._topNum).toBe(350010);
+    expect(h.s._pendingViewport).toBe(null);
+    expect(h.termBuf.listLineNums[0]).toBe(350000);
+  });
+
   test("舊版暫停列（沒有 ◆）一樣收掉，轉述框裡的字", () => {
     const h = makeSession();
     const seen = hints(h);

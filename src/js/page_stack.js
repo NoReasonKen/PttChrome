@@ -6,7 +6,9 @@
 // a board list, the board its selected row opens), and whether a live layer of
 // it exists underneath. A board list opened from a board list's row has that
 // row as its `folder`. An article list that shows
-// search results has `results`; an article has its `id` when known.
+// search results has `results`: over the list it was searched from when a list
+// search pushed it (#303), or over the source article of a shortcut search; an
+// article has its `id` when known.
 import { sameBoard } from './screen_titles';
 
 // The kinds of stacked page. A layer's element carries its kind as
@@ -137,14 +139,16 @@ export function boundLayers(stack, bound = LIVE_LAYER_BOUND) {
 
 // The lower page that Back may reveal: it has a live layer and is the page the
 // current one was opened from. Back from search results follows search
-// backtracking to the article the search started from (#49); results opened any
-// other way go back to the board's full list, so they reveal nothing.
+// backtracking to the article the search started from (#49), or returns to the
+// article list the search was made from, the board's full list or the results
+// a condition was added to (#303); over any other page (the dashboard or a
+// board list the board was opened from) they reveal nothing.
 export function revealTarget(stack) {
   const n = stack.pages.length;
   if (n < 2) return null;
   const current = stack.pages[n - 1];
   const below = stack.pages[n - 2];
-  if (current.results && below.kind !== PAGE.ARTICLE) return null;
+  if (current.results && below.kind !== PAGE.ARTICLE && below.kind !== PAGE.ARTICLE_LIST) return null;
   // A board list opened from a board list names the row it was opened from.
   const opened = current.kind === PAGE.BOARD_LIST ? current.folder : current.board;
   return below.layer && (sameBoard(below.board, opened) || (current.kind === PAGE.ARTICLE && below.jumpBack)) ? below : null;

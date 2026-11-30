@@ -591,6 +591,8 @@ export function submitSearch(core, kind, text, cb) {
   let candidate = null;
   let bm = null;
   let openRejected = false;
+  // The list searched, kept under the results (#303): NavigationStack.captureSearch.
+  let searchPage = null;
   // The condition a prompt-less filter adds is known before it goes out: there
   // is no prompt to tell an added condition from a new search, so the results
   // on screen do. Once-only S is not replayable (it reads the cursor row).
@@ -616,10 +618,13 @@ export function submitSearch(core, kind, text, cb) {
         core.navigationStack?.leaveSearchPages(board);
       } else if (a?.searchResults || (!(direct && a?.searchNotice) && isSearchResultsFrame(searchGateFacts(core), board, true, mode.digest)))
         recordSearchResults(core, candidate);
+      // Only results verified on landing push a page; a notice pushes nothing.
+      core.navigationStack?.searchEnded(searchPage, !!a?.searchResults);
       end('done');
       if (c.onDone) c.onDone(a, b);
     },
     onFail: function(a, b) {
+      core.navigationStack?.searchEnded(searchPage, false);
       end('fail');
       if (c.onFail) c.onFail(a, b);
     }
@@ -705,16 +710,23 @@ export function submitSearch(core, kind, text, cb) {
     };
   }
   bm = recordFor(core).begin(kind === 'board' ? 'board-search' : 'article-search');
+  // A condition pushes its results over the list it is made on (#303); the
+  // digest and a board jump are no condition.
+  if (adds) searchPage = core.navigationStack?.captureSearch() || null;
   // 列表好讀接管中：凍結交易、結果列表一落地就回好讀（最後一步從 prompt 送出，
   // 見 list_session._beginLandingTransaction）。認不出（找不到的 vmsg、進板畫面）
   // 也不翻原生：凍著等靜置再判定（list_session._holdLanding，#206）。
   if (submitSerializedSteps(core, built, { kind: 'search', resumeOnLanding: true })) {
-    // An unrelated search replaces any search trail, whether
-    // it came from a key or from the search sheet.
-    if (core.articleShortcutSearch) core.articleShortcutSearch.noteOtherSearch();
+    // An unrelated search replaces any search trail, whether it came from a
+    // key or from the search sheet. A condition pushed over shortcut search
+    // results is not one: Back unwinds it to those results, which keep their
+    // route back to the source article (#49, #303).
+    const stacked = searchPage && core.navigationStack.holdsShortcutResults();
+    if (core.articleShortcutSearch && !stacked) core.articleShortcutSearch.noteOtherSearch();
     return true;
   }
   if (hold) hold.release();
+  core.navigationStack?.searchEnded(searchPage, false);
   bm = null;
   return false;
 }

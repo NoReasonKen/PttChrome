@@ -285,8 +285,15 @@ export class ArticleShortcutSearch {
     const core = this.core;
     const board = this.trail.board;
     if (step.kind === 'restore') {
-      if (!LIST_BACK_KEYS.includes(event.key) || this._listShown(board) !== 'results') return false;
+      const shown = this._listShown(board);
+      // A quick Back made after one that left a condition added to these
+      // results follows it once PTT has left every condition (#303).
+      const left = shown === 'full' && core.navigationStack?.returnsToArticle();
+      if (!LIST_BACK_KEYS.includes(event.key) || (shown !== 'results' && !left)) return false;
       if (this._revealBelow(event)) return true;
+      // Back from a condition added to the results reveals them (#303): its
+      // Left is the list's to answer, and the route waits below them.
+      if (core.navigationStack?.unwindsCondition()) return false;
       clearSearchResultsContext(core);
       this.pending = null;
       this._begin({ missing: returnMissing });
@@ -496,6 +503,12 @@ export class ArticleShortcutSearch {
       }
     }
     if (this.active || !this.trail) return;
+    // Back from a condition added to the results passes PTT's full list while
+    // their search runs again, or while a quick Back after it returns to the
+    // source (#303); the results stay this trail's.
+    const stack = this.core.navigationStack;
+    if (stack?.unwindsCondition()) return;
+    if (stack?.answeringBack() && this.core.buf.pageState === 2 && this._listShown(this.trail.board) === 'full') return;
     this.trail = observe(this.trail, this._screen());
   }
 

@@ -97,6 +97,21 @@ before the reader searched.
   the live results context leads with a `digest` filter for those, `searchModeOf`
   reads it, and `isSearchResultsFrame(…, allowDigest)` accepts the caption for them.
   A recovery replays the digest first, then the conditions.
+- Results of a list search are a page of the page stack over the list searched
+  ([#303](https://github.com/NoReasonKen/PttChrome/issues/303)): `submitSearch`
+  captures the shown list (`NavigationStack.captureSearch`) for every condition,
+  and only results verified on landing push it (`searchEnded`, `searchLanding`);
+  they slide in over the list. Back reveals the list at once and the real list
+  takes over from the layer after PTT's Left. Left leaves every condition at
+  once, so Back from an added condition reveals the previous results and their
+  search runs again behind the layer (`repeat-layer-search`); `S` results, which
+  cannot run again, give way to PTT's full list. A further Back made while PTT
+  still answers that Left sends no Left of its own: once PTT shows the full
+  list, the one Left covered it (`Handoff.coverListLegs`), and the list lands
+  on the last layer revealed. Shortcut search results are results like any
+  other: a condition added to them pushes its page over them, Back reveals them
+  and runs their search again behind the layer, and the next Back returns to
+  their source article as before (#49, #83).
 - Left (`read_cmd_quit`) inside a search made in the digest leaves only the search
   (back to the digest); Left again leaves the digest.
 - No real-screen evidence: every prompt, vmsg and caption above is from the pttbbs

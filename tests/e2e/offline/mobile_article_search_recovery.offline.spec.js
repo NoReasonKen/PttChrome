@@ -7,7 +7,7 @@ const {
 } = require('../helpers/article_shortcut_search');
 const { waitConnected } = require('../helpers/replay');
 const { pauseClockNow } = require('../helpers/clock');
-const { watchReveals, revealedSinceWatch } = require('../helpers/stack_routes');
+const { MAIN, watchReveals, revealedSinceWatch } = require('../helpers/stack_routes');
 const ptt = require('../helpers/ptt');
 
 // Search trail through interruption (docs/article-swipe-drawer-spec.md): the
@@ -186,7 +186,10 @@ for (const legacyCaptions of [false, true]) {
 
 // Inspect the rendered card relative to the real scrolling viewport as well as
 // the owner's logical position; a restored cursor alone is not viewport proof.
-const resultViewport = (page, title) => page.locator('#mainContainer .listBodyView').evaluate((viewport, title) => {
+// The results are the live page; the full list stays below them as a parked
+// live layer (#303).
+const RESULTS_VIEW = `${MAIN} .listBodyView`;
+const resultViewport = (page, title) => page.locator(RESULTS_VIEW).evaluate((viewport, title) => {
   const card = [...viewport.querySelectorAll('.listCard')].find(node => node.textContent.includes(title));
   return {
     position: window.__app.listSession.readingPosition(),
@@ -209,7 +212,7 @@ for (const removedBeforeAnchor of [false, true]) {
     await input.press('Enter');
     await waitList(page, { has: [title] });
     await expect.poll(() => page.evaluate(() => window.__app.buf.listLineNums.length)).toBe(44);
-    const viewport = page.locator('#mainContainer .listBodyView');
+    const viewport = page.locator(RESULTS_VIEW);
     await viewport.evaluate((element, title) => {
       const card = [...element.querySelectorAll('.listCard')].find(node => node.textContent.includes(title));
       const bounds = card.getBoundingClientRect();

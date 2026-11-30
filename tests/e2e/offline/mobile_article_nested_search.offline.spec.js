@@ -42,7 +42,7 @@ test('a deleted nested source stays shown with a notice, and Back keeps the earl
   await waitArticle(page, 'Alpha');
 });
 
-test('an unrelated search from the search sheet replaces the route instead of borrowing it by board name', async ({ page }) => {
+test('a condition added from the search sheet unwinds to the shortcut results, which keep their route to the source', async ({ page }) => {
   await bootNestedShortcutSearch(page);
   await tapShortcut(page, 'author');
   await waitList(page, { has: ['Alpha topic', 'Beta topic'] });
@@ -54,13 +54,20 @@ test('an unrelated search from the search sheet replaces the route instead of bo
   await waitList(page, { has: ['□ [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
   await expect.poll(() => page.evaluate(() => window.__app.searchInFlight)).toBe(false);
 
-  const sent = (await gestureSent(page)).length;
+  // Back leaves the added condition for the author results (#303); no source
+  // article is reopened yet (no AID jump goes out).
+  let sent = (await gestureSent(page)).length;
   await nativeBack(page);
-  // Native Back leaves the unrelated results; no source article is reopened
-  // (no AID jump goes out).
-  await waitList(page, { has: ['Alpha topic', 'Delta topic'] });
+  await waitList(page, { has: ['Alpha topic', 'Beta topic'], lacks: ['Delta topic'] });
+  await waitIdle(page);
   expect((await gestureSent(page)).slice(sent)).not.toContain('#');
   expect(await visibleText(page)).not.toContain('Alpha line 04:');
+
+  // The next Back reopens the source by its code, as from any shortcut results.
+  sent = (await gestureSent(page)).length;
+  await nativeBack(page);
+  await waitArticle(page, 'Alpha');
+  expect((await gestureSent(page)).slice(sent)).toContain('#');
 });
 
 test('a deleted author-search source still rebuilds its author results before stopping on the board list', async ({ page }) => {
