@@ -4,6 +4,7 @@ const { loadCassette, bootOffline, replayListCassette } = require('../helpers/re
 const { drawMainMenu } = require('../helpers/main_menu');
 const { bootNestedShortcutSearch, waitArticle, waitList, tapCard } = require('../helpers/article_shortcut_search');
 const { installPaintedFrameProbe, waitRectStable } = require('../helpers/layout');
+const { reviewShot } = require('../helpers/shots');
 const { MAIN, bootDashboard, bootBoardList, boardOpened, listActive, articleRead } = require('../helpers/stack_routes');
 
 // Inspect the renderer that actually reaches paint. A terminal buffer already
@@ -95,7 +96,7 @@ test('opening a board from home hides the skipped board entry screen', async ({ 
 });
 
 for (const from of ENTRIES) {
-  test(`first board and article opened from ${from} after a fresh login stay in easy reading`, async ({ page }, testInfo) => {
+  test(`first board and article opened from ${from} after a fresh login stay in easy reading`, async ({ page }) => {
     await bootNestedShortcutSearch(page, { startAtMain: true, homeMenu: true, dynamicRows: true, ptList: true });
     expect(await page.evaluate(() => window.__app.view.useEasyReadingMode)).toBe(false);
     await page.evaluate(() => {
@@ -119,8 +120,7 @@ for (const from of ENTRIES) {
     expect(frames.filter(frame => [2, 3].includes(frame.state) && frame.surface === 'grid' && frame.shown)).toEqual([]);
     if (from === ENTRIES[0])
       expect(frames.filter(frame => ['grid', 'menu'].includes(frame.surface) && frame.shown)).toEqual([]);
-    if (from === ENTRIES[0] && process.env.E2E_ARTIFACT_DIR)
-      await testInfo.attach('easy-reading-entry', { body: await page.screenshot(), contentType: 'image/png' });
+    if (from === ENTRIES[0]) await reviewShot(page, 'easy-reading-entry');
   });
 }
 
