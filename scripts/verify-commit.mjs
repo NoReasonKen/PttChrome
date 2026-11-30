@@ -29,6 +29,15 @@ const offlineSpecGroups = [
     specs: mobileSpecs(["mobile_toolbar", "mobile_prepared_list"]),
   },
   {
+    name: "stack layer geometry",
+    files: new Set([
+      "src/css/main.css", "src/js/stack_layer.js", "src/js/stack_list_layer.js",
+      "src/js/stack_motion.js", "src/css/article_gestures.css",
+    ]),
+    prefixes: [],
+    specs: mobileSpecs(["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"]),
+  },
+  {
     name: "list page stack and search",
     files: new Set([
       "src/js/list_session.js", "src/js/navigation_stack.js", "src/js/stack_handoff.js",

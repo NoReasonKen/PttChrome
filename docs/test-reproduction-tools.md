@@ -16,6 +16,15 @@ the old position would still expose the defect, and source-only controls may
 make the source taller. The article-navigation-origin tests exercise this
 contract with long, wrapping articles at a tall mobile viewport.
 
+## Test scrollbar-width layout
+
+Headless Chromium runs with `--hide-scrollbars`, so scrollbars have width 0 and
+layout bugs that depend on scrollbar width cannot show. To test them, put
+`test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })` in
+a dedicated spec file, since it applies to the whole file. See
+`mouse_scrollbar.offline.spec.js` and
+`mobile_article_scrollbar_gutter.offline.spec.js`.
+
 ## Preserve images for visual review
 
 The shared local E2E runner uses a compact line reporter. Set `E2E_ARTIFACT_DIR`

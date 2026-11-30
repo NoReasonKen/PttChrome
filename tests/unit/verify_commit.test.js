@@ -152,6 +152,17 @@ test.each(["src/js/mobile_layout.js", "src/components/MobileToolbar/index.jsx", 
   },
 );
 
+test.each(["src/css/main.css", "src/js/stack_layer.js", "src/js/stack_list_layer.js", "src/js/stack_motion.js", "src/css/article_gestures.css"])(
+  "%s selects the stack geometry specs", source => {
+    const geometry = ["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"].map(name => ({
+      project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+    }));
+    for (const { spec } of geometry) addFixture(spec);
+    addFixture(source);
+    expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining(geometry));
+  },
+);
+
 test("unrelated sources do not select mobile keyboard specs", () => {
   addFixture("src/js/android_bridge.js");
   addFixture("src/js/pttchrome.jsx");
