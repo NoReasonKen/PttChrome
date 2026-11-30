@@ -39,14 +39,17 @@ const NEAR_REPLY_BOARD = [...FAR_BOARD, { num: 1120, author: 'erin', title: 'Re:
 // keeps (read.c#i_read_caption tests MODE_DIGEST first). Thread keys and `S`
 // scan the digest only; Left leaves a search in it for the digest, and the
 // digest itself (or Tab) for the full list, the cursor where it was.
+// `digestRedraw`: inside the digest, a next-in-thread jump that finds nothing
+// shows the source again from its top instead of the digest, as real PTT
+// answered from a digest entry before its last.
 // An article of `thread` may carry its list row's read `mark` (default `+`,
 // unread; opening it reads it) and recommendation `score`, and `comments`
 // (pushes after its AID line, which `url` adds). A tagged article (`t`) shows
 // the tag mark `D` in place of its read mark.
-async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, fromList = false, stayOnList = false, nextArticle = false, legacy = false, thread = FAR_BOARD, beforeOpen = null, digest = [] } = {}) {
+async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, fromList = false, stayOnList = false, nextArticle = false, legacy = false, thread = FAR_BOARD, beforeOpen = null, digest = [], digestRedraw = false } = {}) {
   await bootOffline(page, ptt, { nextArticle });
   await ptt.applyPrefs(page, { enableEasyReading: true });
-  await page.evaluate(({ thread, size, open, delay, fromList, legacy, digest }) => {
+  await page.evaluate(({ thread, size, open, delay, fromList, legacy, digest, digestRedraw }) => {
     const app = window.__app;
     const encode = text => [...text].map(ch => {
       const c = ch.charCodeAt(0);
@@ -251,7 +254,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
         else if ('[]='.includes(token)) {
           const ln = threadMove(token);
           if (ln !== state.cursor) { state.cursor = ln; openCursor(); }
-          else if (token === ']') state.surface = 'list';
+          else if (token === ']' && !(state.digest && digestRedraw)) state.surface = 'list';
           else openCursor();
         }
         return;
@@ -308,7 +311,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     };
     window.__threadServer = { state, frame, articles, aidOf };
     app.onData(frame());
-  }, { thread, size, open, delay, fromList, legacy, digest });
+  }, { thread, size, open, delay, fromList, legacy, digest, digestRedraw });
   if (fromList) {
     await listActive(page);
     if (stayOnList) return;
@@ -360,10 +363,13 @@ async function watchScreen(page) {
         screen: (top?.closest('.main')?.textContent || '').slice(0, 400),
         // A live layer of the page stack, or the real screen.
         layer: top?.closest('[data-stack-layer]')?.dataset.stackLayer || (top?.closest('.stackUnderlay') ? 'underlay' : null),
-        cards: !!top?.closest('.main:not([data-stack-layer])')?.querySelector('.listCard')
+        cards: !!top?.closest('.main:not([data-stack-layer])')?.querySelector('.listCard'),
+        // The text size it is painted at: PTT's own grid mirrored on the real
+        // screen is scaled down to fit, an easy-reading page is not.
+        font: top?.closest('.main') ? getComputedStyle(top.closest('.main')).fontSize : null
       };
       const last = seen[seen.length - 1];
-      if (!last || ['title', 'busy', 'screen', 'layer', 'cards'].some(key => last[key] !== entry[key])) seen.push(entry);
+      if (!last || ['title', 'busy', 'screen', 'layer', 'cards', 'font'].some(key => last[key] !== entry[key])) seen.push(entry);
       if (!window.__threadSeenStop) requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);

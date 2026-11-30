@@ -143,24 +143,41 @@ test('a previous-in-thread jump with no earlier article in the digest stays on t
   await expect(page.locator('.main').first().locator('.listCard[data-list-author="carol"]')).toBeVisible();
 });
 
-test('a next-in-thread jump with no later article in the digest returns to the digest', async ({ page }) => {
-  await bootThreadBoard(page, { open: 600, fromList: true, stayOnList: true, digest: [5, 600] });
-  await page.locator('[data-key="__more"]').tap();
-  await page.locator('[data-key="__digest"]').tap();
-  await expect.poll(() => server(page)).toMatchObject({ surface: 'list', digest: true, cursor: 2 });
-  await listActive(page);
-  await ptt.sendKey(page, 'Enter');
-  await landedOn(page, 600);
-  const before = (await sent(page)).length;
+// PTT answers with the digest itself, or shows the source again and the
+// app's Left returns to the digest; either way the article slides away over
+// the digest's live layer, without the native list on the way.
+for (const digestRedraw of [false, true]) {
+  test(`a next-in-thread jump with no later article in the digest returns to the digest${digestRedraw ? ' after PTT shows the source again' : ''}`, async ({ page }) => {
+    await bootThreadBoard(page, { open: 600, fromList: true, stayOnList: true, digest: [5, 600], digestRedraw });
+    await page.locator('[data-key="__more"]').tap();
+    await page.locator('[data-key="__digest"]').tap();
+    await expect.poll(() => server(page)).toMatchObject({ surface: 'list', digest: true, cursor: 2 });
+    await listActive(page);
+    await ptt.sendKey(page, 'Enter');
+    await landedOn(page, 600);
+    const before = (await sent(page)).length;
 
-  await jump(page, ']');
-  await listActive(page);
-  expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(false);
-  expect(await server(page)).toMatchObject({ surface: 'list', digest: true, filter: null });
-  expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
-  await expect(page.locator('.main').first().locator('.listCard[data-list-author="carol"]')).toBeVisible();
-  expect((await sent(page)).slice(before).some(keys => keys.includes('S'))).toBe(false);
-});
+    await watchScreen(page);
+    await jump(page, ']');
+    await listActive(page);
+    expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(false);
+    expect(await server(page)).toMatchObject({ surface: 'list', digest: true, filter: null });
+    expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
+    await expect(page.locator('.main').first().locator('.listCard[data-list-author="carol"]')).toBeVisible();
+    const seen = await stopWatching(page);
+    const real = seen.findIndex(entry => entry.cards && !entry.layer);
+    expect(real, JSON.stringify(seen)).toBeGreaterThan(0);
+    const route = seen.slice(0, real);
+    expect(route.some(entry => entry.layer === 'articleList'), JSON.stringify(seen)).toBe(true);
+    for (const entry of route) {
+      expect(entry.layer === 'articleList' || entry.screen.includes(body(600)), JSON.stringify(seen)).toBe(true);
+      // The digest shows at the easy-reading list's size, not scaled down as
+      // PTT's own grid is on the real screen on the way.
+      if (entry.layer === 'articleList') expect(entry.font, JSON.stringify(seen)).toBe(seen[real].font);
+    }
+    expect((await sent(page)).slice(before).some(keys => keys.includes('S'))).toBe(false);
+  });
+}
 
 test('a next-in-thread jump with no later article returns to the article list', async ({ page }) => {
   await bootThreadBoard(page, { open: 1150 });
@@ -186,6 +203,7 @@ test('a next-in-thread jump with no later article slides back to the easy-readin
   expect(route.some(entry => entry.layer === 'articleList'), JSON.stringify(seen)).toBe(true);
   for (const entry of route) {
     expect(entry.layer === 'articleList' || entry.screen.includes(body(1150)), JSON.stringify(seen)).toBe(true);
+    if (entry.layer === 'articleList') expect(entry.font, JSON.stringify(seen)).toBe(seen[real].font);
   }
   expect(await server(page)).toMatchObject({ surface: 'list', filter: null });
 });
@@ -208,6 +226,7 @@ test('a next-in-thread jump past the last article after a jump in range slides b
   expect(route.some(entry => entry.layer === 'articleList'), JSON.stringify(seen)).toBe(true);
   for (const entry of route) {
     expect(entry.layer === 'articleList' || entry.screen.includes(body(1150)), JSON.stringify(seen)).toBe(true);
+    if (entry.layer === 'articleList') expect(entry.font, JSON.stringify(seen)).toBe(seen[real].font);
   }
 });
 
