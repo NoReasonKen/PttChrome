@@ -130,7 +130,10 @@ test('ordinary title and author filters survive rotation without resubmitting th
   await waitList(page, { has: ['Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic', 'alice'] });
   const commands = await page.evaluate(n => window.__gestureSent.slice(n).filter(bytes => !bytes.includes('\xff\xfa\x1f')), sent);
   expect(commands).toEqual(['s\f', '\x03\f']);
-  // Back still exits the same filtered list, rather than another board visit.
+  // Back still unwinds the same filtered list, rather than another board
+  // visit: one condition per Back (#303), then the full list.
+  await ptt.sendKey(page, 'ArrowLeft');
+  await waitList(page, { has: ['Re: [Talk] Beta topic', 'alice'], lacks: ['Alpha topic', 'Delta topic'] });
   await ptt.sendKey(page, 'ArrowLeft');
   await waitList(page, { has: ['Alpha topic', 'Delta topic'] });
 });
