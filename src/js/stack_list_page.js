@@ -93,6 +93,12 @@ export class KeptListPage {
     return this.session?.search || null;
   }
 
+  // What the app knew of these results' search as they were left, including
+  // what cannot run again (#328), or null.
+  get liveSearch() {
+    return this.session?.liveSearch || null;
+  }
+
   // The frame row this page shows selected, or -1.
   selectedRow() {
     const lines = this.frame.lines;

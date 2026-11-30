@@ -67,10 +67,19 @@ that table.
   arrive through the existing vmsg handling.
 - Search results context: price, `G m`, `G s`, exclude and Backspace are recorded
   with the other conditions and replay through the same `buildSearchSteps` (resume
-  after reconnect, repeat after Back). `S` reads the cursor row, so it counts as a
-  condition in the live context (the limit, the repeat refusal) but cannot be
-  replayed: any plan or stored search containing it is rejected whole, and the
-  list then falls back as for any unreconstructable search.
+  after reconnect, repeat after Back). A fresh `S` (not in results or the digest)
+  from the mobile easy-reading list, whose results the page stack keeps, first
+  sends `Q` to read the cursor article's code (`postInfoQueryStep`; the list's
+  frozen transaction hides the info box), then
+  ` S` (the space dismisses the info box), and is recorded as the replayable
+  `thread` filter `{aid, title}` (title from the list's selected row): replay is
+  `#AID` then `S`, so Back from a condition added on `S` results shows them at
+  once (#328). A refused second `S` counts `thread` as `S` (`filterRefusal`).
+  Elsewhere (desktop, the native screen) `S` goes alone. An `S` added as a
+  condition, or one whose code or title is unknown, stays
+  `sameTitle`: it counts in the live context (the limit, the repeat refusal)
+  but cannot be replayed, any plan or stored search containing it is rejected
+  whole, and the list then falls back as for any unreconstructable search.
 
 ### The digest (Tab) is a mode
 
@@ -82,13 +91,27 @@ digest, and Tab inside the digest leaves it and any search made there. The app
 sends the bare Tab and replays nothing; on landing (the 文摘列表 caption, or the
 full list's 文章列表) it also drops its own record of the searches:
 `clearSearchResultsContext`, `ArticleShortcutSearch.noteOtherSearch` (the search
-trail) and `NavigationStack.leaveSearchPages` (the stacked pages and live layers
-above this board's article list, such as the source articles under shortcut-search
-results; `page_stack.popToList`). The pages below the list (the home dashboard or
-a board list) keep their live layers. The digest, or the full list, is then the
-list page again; Back from the digest is PTT's own Left (which leaves the digest
-for the full list), and Back from the full list reveals the layer below it as
-before the reader searched.
+trail) and the stacked pages and live layers above this board's full article
+list, such as the source articles under shortcut-search results
+(`page_stack.popToList`). The pages below the list (the home dashboard or a
+board list) keep their live layers.
+
+The digest is a state of the same list page, so entering it slides nothing, but
+the stack keeps it as a page (`digest`) over the board's full list
+([#328](https://github.com/NoReasonKen/PttChrome/issues/328)): Tab from the full
+list captures it as shown (`NavigationStack.captureDigest`, its rows, scroll and
+selection), Tab from results keeps the full list's own live layer under them, and
+the digest takes its place over that list on landing (`digestEntered`). Back from
+the digest reveals the full list at once while PTT's Left (which leaves the digest
+for the full list) follows, and Back from the full list reveals the layer below it
+as before the reader searched. Leaving the digest by Tab drops the digest page and
+its searches (`NavigationStack.leaveSearchPages`); the full list is the real page
+again. A search typed straight into PTT inside the digest is not told to the
+stack (#33): Back from it still reveals the full list, but PTT's Left only leaves
+that search and stays in the digest. Landing checks the list PTT shows against
+the layer's (`ListSession._layerResultsLeft`: a full list's layer over a
+文摘列表 or 系列文章 frame), so the real page is PTT's digest, rebuilt from PTT,
+and the stack takes it as the page shown (`NavigationStack._end`).
 
 - PTT's keys work inside the digest (`read_common_cmds` sits under
   `digest_comms`), so a search made there is an ordinary search. It keeps the
@@ -113,7 +136,16 @@ before the reader searched.
   and runs their search again behind the layer, and the next Back returns to
   their source article as before (#49, #83).
 - Left (`read_cmd_quit`) inside a search made in the digest leaves only the search
-  (back to the digest); Left again leaves the digest.
+  (back to the digest); Left again leaves the digest. Searches made in the digest
+  stack as pages over it like any others (#328), but PTT's landing on the digest
+  keeps their caption: the results of a revealed layer were left when the Back
+  answered unwinds a condition (`ListSession._layerResultsLeft`), and their search
+  runs again inside the digest without its Tab (`repeatSearch`). Quick Backs are
+  covered by the one Left down to the digest only, once that Left is answered
+  (the caption cannot tell its earlier frames from the digest), and a later Back
+  to the full list sends its own Left. A layer keeps the live search context it
+  was left with (`liveSearch`) and gives it back when it is shown again; results
+  that cannot run again drop the context with them (`drop-search-context`).
 - No real-screen evidence: every prompt, vmsg and caption above is from the pttbbs
   source. There is no recording of `A`, `G`, `!`, `S`, Backspace or Tab on real
   PTT, so the footer of an empty digest, the exact cursor PTT leaves after leaving

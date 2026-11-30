@@ -330,3 +330,44 @@ test('popToList: no list of this board in the stack (an article base with its re
   expect(popToList(stack, 'C_Chat')).toBeNull();
   expect(popToList(stack, 'Other')).toBeNull();
 });
+
+// The digest (#298) is the list page in its other state (#328): the full list
+// is kept under it, Back from the digest reveals that full list, and leaving
+// the digest (Tab) leaves the full list as the real page.
+describe('the digest over its full list', () => {
+  const digested = () => {
+    let stack = pushPage(createPageStack(), home());
+    stack = pushPage(stack, list('C_Chat'), { fromBelow: true });
+    return pushPage(stack, list('C_Chat', { digest: true, layer: false }), { fromBelow: true });
+  };
+
+  test('Back from the digest reveals the full list', () => {
+    expect(revealTarget(digested())).toMatchObject({ kind: 'articleList', board: 'C_Chat' });
+    expect(revealTarget(digested()).digest).toBeUndefined();
+  });
+
+  test('results searched in the digest reveal the digest, which reveals the full list', () => {
+    const stack = pushPage(withLayer(digested()), list('C_Chat', { digest: true, results: true }), { fromBelow: true });
+    expect(revealTarget(stack)).toMatchObject({ digest: true });
+    expect(revealTarget(stack).results).toBeUndefined();
+    const past = revealTarget(backPastRevealed(stack).stack);
+    expect(past).toMatchObject({ kind: 'articleList', board: 'C_Chat' });
+    expect(past.digest).toBeUndefined();
+  });
+
+  test('popToList drops the digest and its searches for the full list', () => {
+    const stack = pushPage(withLayer(digested()), list('C_Chat', { digest: true, results: true }), { fromBelow: true });
+    const popped = popToList(stack, 'C_Chat');
+    expect(popped.kept).toBe(1);
+    expect(popped.stack.pages.map(p => p.kind + (p.digest ? ':digest' : ''))).toEqual(['home', 'articleList']);
+  });
+
+  test('the full list shown another way is the lower page again, not the digest', () => {
+    const { stack, kept } = pageShown(digested(), { kind: 'articleList', board: 'C_Chat' });
+    expect(kept).toBe(1);
+    expect(stack.pages.map(p => p.kind + (p.digest ? ':digest' : ''))).toEqual(['home', 'articleList']);
+    // The digest shown again is the same page.
+    const again = digested();
+    expect(pageShown(again, { kind: 'articleList', board: 'C_Chat', digest: true })).toEqual({ stack: again, kept: 3 });
+  });
+});

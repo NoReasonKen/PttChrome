@@ -87,7 +87,10 @@ import { isArticleListFooter, isDigestListFooter, isMailListFooter, isSubListFoo
 import { recordFor, listRecordMatches, landingCursorNum } from './reading_record';
 import { parseUserListRow } from './user_list';
 import { markReadPromptShown } from './mark_read_prompt';
-import { readSearchResultsContext, recordSearchResults, validateSearchResultsContext } from './search_results_context';
+import {
+  readSearchResultsContext, recordSearchResults, clearSearchResultsContext, validateSearchResultsContext,
+  isDigestSearch
+} from './search_results_context';
 import { repeatSearch } from './repeat_search';
 import {
   windowVisibleSequence,
@@ -473,13 +476,13 @@ export function listModeOf(facts) {
 // real list keeps the layer's rows, selection and reading position instead of
 // PTT's landing page. When PTT left the layer's search results on the way
 // (their numbers name other articles on its list), their search runs again; a
-// search that cannot shows PTT's list now.
+// search that cannot shows PTT's list now, with no search known on it (#328).
 function landOnLayer(event, stay) {
   if (event.layerResultsLeft) {
     if (event.inFlightKind || event.layerSearch === 'running') return stay;
     return event.layerSearch === 'repeatable'
       ? { next: 'suspended', actions: ['repeat-layer-search'] }
-      : { next: 'active', actions: ['resume-buffer', 'rebuild'] };
+      : { next: 'active', actions: ['drop-search-context', 'resume-buffer', 'rebuild'] };
   }
   return { next: 'active', actions: ['resume-layer'] };
 }
@@ -1089,7 +1092,7 @@ export function ListSession(core, view, termBuf, queue) {
   // mail (beginExternalNavigation, #230).
   this._externalFromMail = false;
   // The search of results Back revealed, run again in PTT:
-  // { layer, failed }. See _repeatLayerSearch.
+  // { layer, failed, done }. See _repeatLayerSearch.
   this._layerSearch = null;
   this._selectedNum = null; // numbered selection (article number)
   // Article number WE opened (set in _beginOpen). Unlike _selectedNum this is
@@ -1421,23 +1424,35 @@ ListSession.prototype = {
     };
   },
 
-  // The live layer shows search results, and PTT's answer is a list of
-  // another number space: its full list.
+  // PTT's answer is not the list the live layer shows, but a list of another
+  // number space: its full list under search results, or results or the
+  // digest over a full list (a search typed straight into PTT inside the
+  // digest, which the stack is not told of, #33, #328). Inside the digest
+  // both keep the 文摘列表 caption: results searched there were left when the
+  // Back answered unwinds a condition, since PTT's Left leaves every condition
+  // at once and stays in the digest (#328). Once their search ran again, PTT
+  // shows them.
   _layerResultsLeft: function(facts, layer) {
-    return !!(layer && layer.listPage.selectMode) && listModeOf(facts) !== 'select';
+    const page = layer && layer.listPage;
+    if (!page) return false;
+    if (!page.selectMode) return listModeOf(facts) === 'select';
+    if (this._layerSearch && this._layerSearch.layer === layer && this._layerSearch.done) return false;
+    if (listModeOf(facts) !== 'select') return true;
+    return isDigestSearch(page.liveSearch) && !!this._core.navigationStack?.unwindsCondition?.();
   },
 
   // Whether the search of a revealed layer's results is running again in PTT
   // (repeat-layer-search): PTT's frames until it ends are that search's.
   repeatsLayerSearch: function() {
-    return !!this._layerSearch && !this._layerSearch.failed;
+    return !!this._layerSearch && !this._layerSearch.failed && !this._layerSearch.done;
   },
 
   // Whether the search of `layer`'s results can run again in PTT: 'repeatable',
-  // 'running', or null once it ran and failed, or when there is no search.
+  // 'running', or null once it ran (PTT shows its results then, or failed to),
+  // or when there is no search.
   _layerSearchState: function(layer) {
     const run = this._layerSearch;
-    if (run && run.layer === layer) return run.failed ? null : 'running';
+    if (run && run.layer === layer) return run.failed || run.done ? null : 'running';
     return layer && layer.listPage.search ? 'repeatable' : null;
   },
 
@@ -1447,14 +1462,14 @@ ListSession.prototype = {
   // PTT's list now.
   _repeatLayerSearch: function(facts, layer) {
     const self = this;
-    const run = { layer: layer, failed: false };
+    const run = { layer: layer, failed: false, done: false };
     const search = layer && layer.listPage.search;
     this._layerSearch = run;
     const started = repeatSearch(this._core, search, function(ok) {
       if (self._layerSearch !== run) return;
       if (ok) {
         recordSearchResults(self._core, search);
-        self._layerSearch = null;
+        run.done = true;
         return;
       }
       run.failed = true;
@@ -1632,6 +1647,9 @@ ListSession.prototype = {
         this._layerSearch = null;
         this._resumeFromLayer(facts, this._keptLayer(this._boardName ?? this._layerBoard ?? facts.boardName));
         return this._presented();
+      // PTT left the layer's results for a list of no search the app knows.
+      case 'drop-search-context':
+        return clearSearchResultsContext(this._core);
       case 'repeat-layer-search':
         return this._repeatLayerSearch(facts, this._keptLayer(this._boardName ?? this._layerBoard ?? facts.boardName));
       case 'cleanup':
@@ -3285,6 +3303,9 @@ ListSession.prototype = {
     // reader left, and the articles read above it since.
     const page = layer && layer.listPage;
     if (page) this._restoreListPage(page.session);
+    // The list shown again is the search the layer kept, or none (#328).
+    if (page && page.liveSearch) recordSearchResults(this._core, page.liveSearch);
+    else if (page) clearSearchResultsContext(this._core);
     if (this._boardName == null) {
       this._boardName = this._layerBoard ?? (facts && facts.boardName);
       this._layerBoard = null;
@@ -3341,17 +3362,20 @@ ListSession.prototype = {
   listPage: function() {
     const buffer = this._view.snapshotListBuffer && this._view.snapshotListBuffer();
     if (!buffer || this._boardName == null) return null;
+    const live = this._selectMode ? readSearchResultsContext(this._core, boardNameFromKey(this._boardName)) : null;
     return {
       buffer: buffer,
       boardName: this._boardName,
       selectMode: this._selectMode,
       // The search that found these results, to run again when PTT has left
-      // them by the time Back shows them. One that cannot run again (a
-      // same-title search reads PTT's cursor row) is not kept: Back shows
-      // PTT's full list instead (#303).
-      search: this._selectMode
-        ? validateSearchResultsContext(readSearchResultsContext(this._core, boardNameFromKey(this._boardName)))
-        : null,
+      // them by the time Back shows them. A same-title search is kept as its
+      // thread (article code, #328); one that cannot run again (an S added as
+      // a condition, or one whose code was not read) is not: Back shows PTT's
+      // full list instead (#303).
+      search: this._selectMode ? validateSearchResultsContext(live) : null,
+      // The search as the app knows it while these results show, given back
+      // when the list is shown again from its layer (#328).
+      liveSearch: live,
       edgeUp: this._edgeUp,
       edgeDown: this._edgeDown,
       stallUp: this._stallUp,

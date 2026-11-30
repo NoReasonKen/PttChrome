@@ -8,6 +8,8 @@
 // row as its `folder`. An article list that shows
 // search results has `results`: over the list it was searched from when a list
 // search pushed it (#303), or over the source article of a shortcut search; an
+// article list in its digest state (Tab, the 文摘列表 caption) has `digest`, over
+// the full list it was entered from (#328), and so do results searched there; an
 // article has its `id` when known.
 import { sameBoard } from './screen_titles';
 
@@ -31,7 +33,7 @@ export function pushPage(stack, page, { fromBelow = false } = {}) {
 }
 
 const samePage = (a, b) => a.kind === b.kind && sameBoard(a.board, b.board) &&
-  !!a.results === !!b.results && (a.kind !== PAGE.ARTICLE || a.id === b.id);
+  !!a.results === !!b.results && !!a.digest === !!b.digest && (a.kind !== PAGE.ARTICLE || a.id === b.id);
 
 // A page shown outside a handoff and not opened from the current page (#35).
 // The stack keeps only what is still the way back from it; anything else
@@ -91,15 +93,15 @@ export function backPastRevealed(stack) {
   return { stack: left, revealed: revealTarget(left) };
 }
 
-// The reader left a search for PTT's other list mode (the digest, #298): every
-// page stacked above this board's article list goes (search results, the
-// articles opened from them, the results of shortcut searches started from
-// those articles), and the list stays as the real page again, so its own lower
-// page (a board list, the home dashboard) is still what Back reveals. Null when
-// the stack holds no such list: whatever it holds was a way back from the
-// searches only.
+// The reader switched the list's mode (the digest, #298): every page stacked
+// above this board's full article list goes (search results, the digest and
+// its searches, the articles opened from them, the results of shortcut
+// searches started from those articles), and the full list stays as the real
+// page again, so its own lower page (a board list, the home dashboard) is
+// still what Back reveals. Null when the stack holds no such list: whatever it
+// holds was a way back from the searches only.
 export function popToList(stack, board) {
-  const at = stack.pages.findIndex(page => page.kind === PAGE.ARTICLE_LIST && !page.results &&
+  const at = stack.pages.findIndex(page => page.kind === PAGE.ARTICLE_LIST && !page.results && !page.digest &&
     sameBoard(page.board, board));
   if (at < 0) return null;
   const pages = stack.pages.slice(0, at + 1);

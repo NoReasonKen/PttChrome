@@ -11,7 +11,7 @@ import { handoffStep, PAGE, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS } from './
 import { i18n } from './i18n';
 import { STACK_NOTICE_MS, LOCAL_INPUT, stopLocal } from './stack_layer';
 import { searchGateFacts, searchKindOfKey, withBoardJump } from './article_search';
-import { isFullBoardListFrame } from './search_results_screen';
+import { isFullBoardListFrame, showsDigestFooter } from './search_results_screen';
 import { homeKeyAction } from './home_dashboard';
 import { articleLeftoverKey, articleReadingKey, handleArticleFindKey } from './easy_reading';
 import { ctrlAliasKey, isAltRemapEvent, isBrowserClipboardEvent, keyEventToBytes } from './term_keyboard';
@@ -56,6 +56,7 @@ export class Handoff {
     this.target = revealed?.page.kind || (level === PAGE.ARTICLE ? PAGE.ARTICLE_LIST : null);
     this.id = revealed?.page.id;
     this.results = !!revealed?.page.results;
+    this.digest = !!revealed?.page.digest;
     this.board = board;
     this.jumpBack = revealed?.jumpBack || null;
     this.identity = openArticleKey(core);
@@ -299,6 +300,9 @@ export class Handoff {
   // reopened by its code, #49), and the later list Backs are covered as well.
   // While the results' own search runs again behind their layer, PTT's next
   // frames are that search's, not an answer: nothing is covered then.
+  // Inside the digest PTT's Left stays in it (#328): it covers the Backs down
+  // to the digest itself, and the later ones (to its full list) follow. The
+  // digest's caption is its searches' too, so only the answered Left tells it.
   coverListLegs(board) {
     if (!this.legs.length || this.followTimer != null || this.presentedAt != null) return;
     if (this.core.listSession?.repeatsLayerSearch?.()) return;
@@ -306,12 +310,23 @@ export class Handoff {
       !leg.jumpBack && sameBoard(leg.board, board);
     const fromArticle = this.level === PAGE.ARTICLE && this.target === PAGE.ARTICLE_LIST && this.results &&
       !this.jumpBack && sameBoard(this.board, board);
-    if (!(condition(this) || fromArticle) || !this.legs.every(condition)) return;
-    if (!isFullBoardListFrame(searchGateFacts(this.core), board)) return;
-    const covered = this.legs.length;
-    Object.assign(this, this.legs.pop());
-    this.legs = [];
-    this.mark('covered', { legs: covered, results: this.results });
+    if (!(condition(this) || fromArticle)) return;
+    const facts = searchGateFacts(this.core);
+    if (this.legs.every(condition) && isFullBoardListFrame(facts, board)) return this.coverLegs(this.legs.length);
+    if (!condition(this) || !this.digest || this.core.commandQueue?.inFlightKind || !showsDigestFooter(facts)) return;
+    // The Backs whose page is in the digest, from the first. When the last of
+    // them shows results, their search runs again there, as on the full list.
+    let count = 0;
+    while (count < this.legs.length && condition(this.legs[count]) && this.legs[count].digest) count++;
+    if (count) this.coverLegs(count);
+  }
+
+  // PTT's one Left answered the first `count` later Backs too.
+  coverLegs(count) {
+    const legs = this.legs.length;
+    Object.assign(this, this.legs[count - 1]);
+    this.legs = this.legs.slice(count);
+    this.mark('covered', { legs: count, left: legs - count, results: this.results });
   }
 
   // The live layer of `board`'s article list this Back revealed, before its
@@ -364,7 +379,8 @@ export class Handoff {
     const last = this.lastLeg();
     this.legs.push({
       level: left.kind, target: revealed?.page.kind || null, id: revealed?.page.id,
-      results: !!revealed?.page.results, board: revealed?.jumpBack?.board || left.board, jumpBack: revealed?.jumpBack || null,
+      results: !!revealed?.page.results, digest: !!revealed?.page.digest,
+      board: revealed?.jumpBack?.board || left.board, jumpBack: revealed?.jumpBack || null,
       targetPost: revealed?.post || null, identity: left.kind === PAGE.ARTICLE ? last.id : null
     });
     this.layer = revealed?.layer || null;

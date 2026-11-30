@@ -1,6 +1,6 @@
-import { buildSearchSteps } from './article_search';
+import { buildSearchSteps, searchGateFacts } from './article_search';
 import { SLOW_STEP_BUDGET, AID_NOT_FOUND_RE, aidSearchLanded } from './aid_navigation';
-import { isBoardArticleList, searchResultsLanded, SEARCH_RESULT_NOTICE } from './search_results_screen';
+import { isBoardArticleList, searchResultsLanded, showsDigestFooter, SEARCH_RESULT_NOTICE } from './search_results_screen';
 import { validateSearchResultsContext } from './search_results_context';
 
 // Search results that Back reveals may have lost their search in PTT. A
@@ -61,7 +61,11 @@ export function repeatSearch(core, context, done) {
   };
   const first = search.filters[0];
   if (first.kind !== 'thread') {
-    run(0);
+    // PTT's Left from results inside the digest lands on the digest itself
+    // (#328): the Tab would leave it, so only the conditions run there.
+    const start = inDigest && showsDigestFooter(searchGateFacts(core)) ? 1 : 0;
+    if (start < search.filters.length) run(start);
+    else finish(true);
     return true;
   }
   // Native S reads the selected article: select the thread's article by its

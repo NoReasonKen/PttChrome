@@ -1,5 +1,5 @@
 import { isSubListTitle } from './aid_navigation';
-import { isArticleListFooter, footerCaption } from './screen_captions';
+import { isArticleListFooter, isDigestListFooter, footerCaption } from './screen_captions';
 import { parseBoardName, sameBoard } from './screen_titles';
 
 export const SEARCH_RESULT_NOTICE = /找不到符合條件的文章|搜尋服務異常|已達搜尋條件上限/;
@@ -29,6 +29,12 @@ export function isSearchResultsFrame(facts, board, allowLegacy = true, allowDige
 export function isFullBoardListFrame(facts, board) {
   return isBoardArticleList(facts, board) && footerCaption(facts.rowTexts[facts.rows - 1]) === '文章列表' &&
     !isSubListTitle(facts.rowTexts[0]);
+}
+
+// The frame shows a board's digest (文摘列表, #298), itself or a search made in
+// it: the caption is the same for both (#328).
+export function showsDigestFooter(facts) {
+  return !!facts && isDigestListFooter(facts.rowTexts[facts.rows - 1]);
 }
 
 // Completion is stricter than list identity. Background fill may temporarily

@@ -8,9 +8,12 @@ export const MAX_SEARCH_RESULTS_FILTERS = 8;
 const MAX_QUERY_BYTES = { title: 63, author: 12, push: 6, price: 6, exclude: 59 };
 // Filters that carry no text of their own (article_search.FILTER_KINDS): the
 // letter PTT's m/s prompt is answered with, or nothing for a bare key.
-// Native S reads the cursor row, so it cannot be replayed from this description:
-// it counts toward the live context (the limit, a second S is refused locally)
-// but never survives into a resume plan, a repeat or a layer's stored search.
+// Native S reads the cursor row, so a sameTitle filter cannot be replayed from
+// this description: it counts toward the live context (the limit, a second S is
+// refused locally) but never survives into a resume plan, a repeat or a layer's
+// stored search. A fresh S whose article code was read (Q) is recorded as the
+// replayable `thread` instead (#328); sameTitle remains for an S added as a
+// condition and for one without a code.
 const LIVE_ONLY_KINDS = ['sameTitle'];
 const FIXED_VALUES = { mark: 'm', solved: 's', newPost: '', digest: '' };
 // The digest (Tab) is the context's first filter when the results are inside it:
@@ -77,6 +80,13 @@ export function validateSearchResultsContext(value, board, live = false) {
 // without `live`, which rejects them.
 export function readSearchResultsContext(core, board) {
   return isCore(core) ? validateSearchResultsContext(contexts.get(core), board, true) : null;
+}
+
+// Whether `context` is a search made inside the digest (#328): the digest
+// leads it, and at least one condition follows. The digest's caption is its
+// searches' too, so only such a context tells results there.
+export function isDigestSearch(context) {
+  return !!context && context.filters[0].kind === 'digest' && context.filters.length > 1;
 }
 
 export function clearSearchResultsContext(core) {

@@ -27,8 +27,8 @@ import { STACK_NOTICE_MS } from './stack_layer';
 import { searchGateFacts } from './article_search';
 import { Handoff, articleBoard, listBoard, openArticleKey } from './stack_handoff';
 import { KeptSource } from './stack_kept_source';
-import { isSearchResultsFrame, isFullBoardListFrame } from './search_results_screen';
-import { readSearchResultsContext } from './search_results_context';
+import { isSearchResultsFrame, isFullBoardListFrame, showsDigestFooter } from './search_results_screen';
+import { readSearchResultsContext, isDigestSearch } from './search_results_context';
 
 function countNodes(root) {
   let n = 0;
@@ -123,12 +123,26 @@ export class NavigationStack {
   }
 
   // The legacy caption is also an ordinary list's; it means results only after
-  // a verified search on this board.
+  // a verified search on this board. The digest keeps its caption for a search
+  // made in it, so there only a context made in the digest says results.
   _showsSearchResults() {
     const core = this.core;
     const board = listBoard(core);
     const facts = searchGateFacts(core);
-    return !!board && !!facts && isSearchResultsFrame(facts, board, !!readSearchResultsContext(core, board));
+    const context = board && readSearchResultsContext(core, board);
+    return !!board && !!facts && isSearchResultsFrame(facts, board, !!context, isDigestSearch(context));
+  }
+
+  // Whether the article list shown is in its digest state (#298, #328): the
+  // digest itself or a search made in it.
+  _showsDigest() {
+    return showsDigestFooter(searchGateFacts(this.core));
+  }
+
+  // The article list shown, as a page of the stack.
+  _listShown(board) {
+    const page = { kind: PAGE.ARTICLE_LIST, board, results: this._showsSearchResults() };
+    return this._showsDigest() ? { ...page, digest: true } : page;
   }
 
   // An article is about to be opened from the shown article list, search
@@ -150,25 +164,75 @@ export class NavigationStack {
   }
 
   // A list search is about to go out from the shown easy-reading article list
-  // (#303): `/`, `a`, `Z` and the filters (#298), from the full list or as a
-  // condition added to results. The list stays alive under the results, at its
-  // reading position and selection. Returns the captured page, or null; the
-  // search ends it with searchEnded. A shortcut search starts from an article,
-  // and the digest and a board jump are no searches: none comes here.
+  // (#303): `/`, `a`, `Z` and the filters (#298), from the full list, from the
+  // digest (#328) or as a condition added to results. The list stays alive
+  // under the results, at its reading position and selection. Returns the
+  // captured page, or null; the search ends it with searchEnded. A shortcut
+  // search starts from an article, and the digest and a board jump are no
+  // searches: none comes here (the digest has captureDigest).
   // Shortcut search results are results like any other: a condition added to
   // them stacks over them, and they keep their route back to their source
   // article below (#49, #83).
   captureSearch() {
+    const pending = this._captureShownList();
+    if (pending) pending.search = true;
+    return pending;
+  }
+
+  // The shown easy-reading article list, captured as the page about to be
+  // left for another state of it: its results or its digest.
+  _captureShownList() {
     const core = this.core;
     const board = listBoard(core);
     if (!core.mobile || !board || this.handoff || core.buf.pageState !== 2) return null;
     const session = core.listSession?.listPage?.();
     if (!session) return null;
     const results = this._showsSearchResults();
+    const digest = this._showsDigest();
     this._capture(PAGE.ARTICLE_LIST, board, () => StackListLayer.capture(core.view, 'article', session));
     if (!this.pending) return null;
-    Object.assign(this.pending, { search: true, results });
+    Object.assign(this.pending, { results, digest });
     return this.pending;
+  }
+
+  // Tab is about to enter the digest from the shown easy-reading article list
+  // (#298). The digest is a state of the same list page, not a page opened
+  // from it, so nothing slides; but Back from it shows the full list again at
+  // once (#328): the full list shown now is kept under it, at its reading
+  // position and selection. From search results, the full list kept under
+  // them is (digestEntered). Returns the captured page, or null; the Tab ends
+  // it with digestEntered or, when it failed, searchEnded.
+  captureDigest() {
+    if (!this._showsFullList()) return null;
+    const pending = this._captureShownList();
+    if (pending) pending.toDigest = true;
+    return pending;
+  }
+
+  _showsFullList() {
+    const board = listBoard(this.core);
+    return !!board && isFullBoardListFrame(searchGateFacts(this.core), board);
+  }
+
+  // PTT shows the digest the Tab `captured` (captureDigest's page, or null)
+  // was sent for. Every search goes with the stacked pages above the board's
+  // full list (popToList), and that list is kept under the digest: the page
+  // captured, or the live layer it already had under search results. The
+  // digest takes its place over it once the list presents it (_enterList).
+  digestEntered(captured, board) {
+    if (this.handoff) return;
+    if (captured && this.pending === captured) {
+      captured.landed = true;
+      return;
+    }
+    const popped = popToList(this.stack, board);
+    if (!popped) return this.clear();
+    this.dropPending();
+    const kept = this.stack.pages[popped.kept].layer ? this.captured[popped.kept] : null;
+    if (kept) this.captured[popped.kept] = undefined;
+    this._releaseFrom(popped.kept);
+    this.stack = popped.stack;
+    if (kept?.layer) this.pending = { ...kept, toDigest: true, landed: true, search: false };
   }
 
   // The search `captured` was made for ended (a null capture, a search that
@@ -319,13 +383,15 @@ export class NavigationStack {
       top = { ...top, board: pending.board };
       this.stack = { ...this.stack, pages: [...this.stack.pages.slice(0, -1), top] };
     }
-    // A list search names whether it was made from results (#303).
-    const results = !!pending.search && pending.results;
+    // A list search names whether it was made from results (#303) and from
+    // the digest (#328); the digest is entered from the full list.
+    const results = !!(pending.search || pending.toDigest) && !!pending.results;
+    const digest = !!(pending.search || pending.toDigest) && !!pending.digest;
     if (!top || top.kind !== pending.kind || !sameBoard(top.board, pending.board) || top.id !== pending.id ||
-        (pending.search && !!top.results !== results)) {
+        ((pending.search || pending.toDigest) && (!!top.results !== results || !!top.digest !== digest))) {
       this._discard();
       const base = { kind: pending.kind, board: pending.board, id: pending.id };
-      this.stack = pushPage(createPageStack(), results ? { ...base, results } : base);
+      this.stack = pushPage(createPageStack(), { ...base, ...(results && { results }), ...(digest && { digest }) });
     }
     const depth = this.stack.pages.length - 1;
     this.stack = withLayer(this.stack);
@@ -376,13 +442,22 @@ export class NavigationStack {
     // other list presented meanwhile is that list's own redraw.
     if (this.pending?.search) {
       const landing = this.searchLanding();
-      if (landing) this._enter({ kind: PAGE.ARTICLE_LIST, board, results: true }, pending => pending === landing);
+      if (landing) this._enter(this._listShown(board), pending => pending === landing);
       else if (this.pending.landed) this.dropPending();
+      return;
+    }
+    // The digest takes its place over the full list kept for it (#328).
+    if (this.pending?.toDigest) {
+      const pending = this.pending;
+      if (!pending.landed) return;
+      if (sameBoard(pending.board, board) && this._showsDigest() && !this._showsSearchResults())
+        this._enter(this._listShown(board), entered => entered === pending);
+      else this.dropPending();
       return;
     }
     // An article being opened from this list stays captured.
     if (this.pending?.jump || this.pending?.kind === PAGE.ARTICLE_LIST) return;
-    const shown = { kind: PAGE.ARTICLE_LIST, board, results: this._showsSearchResults() };
+    const shown = this._listShown(board);
     // The search passes its board's list on the way to the results.
     if (this.pending?.kind === PAGE.ARTICLE) {
       if (shown.results) this._enter(shown, pending => sameBoard(pending.board, board));
@@ -465,9 +540,10 @@ export class NavigationStack {
     this.clear();
   }
 
-  // Entering or leaving the digest drops every search (#298): the pages above
-  // this board's article list go with their live layers, the pages below it
-  // stay. A stack with no such list holds only the searches' own way back.
+  // Leaving the digest (Tab) drops it and every search (#298): the pages above
+  // this board's full article list go with their live layers, the pages below
+  // it stay. A stack with no such list holds only the searches' own way back.
+  // Entering the digest keeps that list under it instead (digestEntered).
   leaveSearchPages(board) {
     if (this.handoff) return;
     const popped = popToList(this.stack, board);
@@ -831,14 +907,16 @@ export class NavigationStack {
     this.handoff = null;
     this.captured.length = Math.max(0, this.stack.pages.length - 2);
     this.stack = popPage(this.stack).stack;
-    // Results revealed by Back from a condition whose search could not run
-    // again (a same-title `S`, a re-run PTT turned down): PTT shows the full
-    // list below them, which is the real page now (#303).
+    // PTT's list is not the one revealed, and is the real page now: results
+    // revealed by Back from a condition whose search could not run again (a
+    // same-title `S` added as a condition, a re-run PTT turned down) left for
+    // the full list or the digest below them (#303); the full list revealed
+    // under the digest, when PTT stayed in the digest after leaving a search
+    // typed straight into it (#33, #328).
     const board = listBoard(core);
-    if (how === 'presented' && h.target === PAGE.ARTICLE_LIST && h.results && board &&
-        core.buf.pageState === 2 && !this._showsSearchResults()) {
-      this._shown({ kind: PAGE.ARTICLE_LIST, board });
-    }
+    const shown = how === 'presented' && h.target === PAGE.ARTICLE_LIST && board && core.buf.pageState === 2
+      ? this._listShown(board) : null;
+    if (shown && ((h.results && !shown.results) || !!shown.digest !== h.digest)) this._shown(shown);
     // PTT left the route the stack describes, or never confirmed it: nothing
     // below is known to be the way back. A pause on the way (#189) is such a
     // detour too.
