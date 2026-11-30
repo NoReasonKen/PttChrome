@@ -35,8 +35,17 @@ too; they no longer depend on an HTML reporter or Playwright's temporary output.
 An image-copy failure makes the run fail rather than silently losing evidence.
 
 The reporter saves images already attached by tests; it does not take screenshots
-or record video for every test. A test can opt into a review screenshot only when
-`E2E_ARTIFACT_DIR` is set. Keep the output in a scratch or gitignored directory and
+or record video for every test. A test opts in by calling `reviewShot(page, name)`
+(or a locator for an element) from `tests/e2e/helpers/shots.js`: it attaches a PNG
+only when `E2E_ARTIFACT_DIR` is set and does nothing otherwise, so the call can stay
+in the spec at no cost:
+
+```js
+const { reviewShot } = require('../helpers/shots');
+await reviewShot(page, 'helper-colours.png');
+```
+
+Keep the output in a scratch or gitignored directory and
 inspect the saved image before claiming visual verification.
 
 ## Errors in a capture
@@ -76,3 +85,9 @@ terminal-size checks still apply. OS text scaling, device pixel ratio and browse
 zoom need a matching device/context configuration; setting a viewport alone does
 not emulate them. A capture containing rotation still needs its resize sequence
 replayed explicitly.
+
+The `offline-mobile` project's viewport is short (412 x 390 CSS pixels). A case that
+needs a real phone's height (for example a compose page with its keyboard up) calls
+`page.setViewportSize` only after the page has booted and the list is active:
+resizing before boot changes the layout the boot sees and trips the native-grid
+guard. See the colour-helper case in `mobile_compose.offline.spec.js`.

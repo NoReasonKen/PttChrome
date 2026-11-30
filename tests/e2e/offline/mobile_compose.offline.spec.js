@@ -18,6 +18,7 @@
 // show (the native grid guard judges every frame on offline-mobile).
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
+const { reviewShot } = require('../helpers/shots');
 const {
   scene, frameIndex, screenAt, screenOf, stepsOf, keysOf, label, byKey, installPtt, arm, fake, allAnswered,
   clearSent, quiet, listActive, boot, guardHits
@@ -224,6 +225,7 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     await page.getByRole('button', { name: await label(page, 'composePage_colorsOnly') }).tap();
     const helper = page.getByTestId('composeColorHelper');
     await expect(helper).toBeVisible();
+    await reviewShot(page, 'helper-colours.png');
     // The panel is inside the page, which ends at the keyboard.
     const box = await helper.boundingBox();
     const dialog = await page.locator('[role="dialog"]').boundingBox();
@@ -239,6 +241,7 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     await symbol.tap();
     await expect(text).toBeFocused();
     await expect(text).toHaveValue('ab\u241b[0;31m' + sym);
+    await reviewShot(page, 'helper-symbols.png');
     const panel = await helper.boundingBox();
     expect(panel.y + panel.height).toBeLessThanOrEqual(dialog.y + dialog.height + 1);
     await helper.getByRole('button', { name: await label(page, 'composePage_helperClose') }).tap();

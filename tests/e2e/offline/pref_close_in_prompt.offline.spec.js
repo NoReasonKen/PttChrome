@@ -14,6 +14,7 @@
 // unit 層守護：tests/unit/switch_mode_plan.test.js、tests/unit/easy_reading_text_input.test.js。
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
+const { ARTICLE_NATIVE_KEY } = require('../helpers/key_premises');
 const { findCassettes, bootOffline, replayCassette, feedRaw, waitScreenSettled } = require('../helpers/replay');
 
 // PTT 推文輸入框的畫面特徵（合成，不用真帳號）：底部那一列被換成輸入框、游標停在
@@ -59,13 +60,13 @@ test.describe('好讀模式停在 prompt 上（離線重放）', () => {
 
     // 單字元鍵 → 好讀切成原生鏡像（keydown 路徑）。這裡守的是「prompt 上關設定頁
     // 不可變全黑」，用哪個鍵叫出 prompt 無關；X 會被攔去開長推文（守在
-    // long_push.offline.spec.js），所以用 y，PTT 回的沿用推文 prompt 那幀。
-    // y normally opens the writing page (#208, mobile_compose.offline.spec.js);
-    // declined, it keeps the native route this case needs.
+    // long_push.offline.spec.js），所以用文章交給 PTT 的原生鍵
+    // （key_premises.js；寫作頁婉拒時），PTT 回的沿用推文 prompt 那幀。
+    // The key opens the writing page; declined, it keeps the native route.
     await page.evaluate(() => {
       window.__app.openCompose = () => false;
     });
-    await ptt.sendKey(page, 'y');
+    await ptt.sendKey(page, ARTICLE_NATIVE_KEY);
     await feedRaw(page, PUSH_PROMPT);
     await waitScreenSettled(page);
     expect(await functionMode(page)).toBe(true);
