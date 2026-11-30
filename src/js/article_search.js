@@ -609,18 +609,26 @@ export function submitSearch(core, kind, text, cb) {
   let searchPage = null;
   // The condition a prompt-less filter adds is known before it goes out: there
   // is no prompt to tell an added condition from a new search, so the results
-  // on screen do. A fresh S (not in results or the digest) from the mobile
-  // easy-reading list, whose results the page stack keeps (#303), reads the
-  // cursor article's code with Q first, inside the list's frozen transaction,
-  // and is recorded as the replayable `thread` (`#AID` + S, #328); without a
-  // code or title, or anywhere else, it stays a live-only sameTitle.
+  // on screen do. A fresh S (not in results) from the mobile easy-reading
+  // list, whose results the page stack keeps (#303), is recorded as the
+  // replayable `thread` (#328), with the title of the list's selected row. On
+  // the full list it reads the cursor article's code with Q first, inside the
+  // list's frozen transaction (`#AID` + S). Inside the digest, where `#AID`
+  // selects no row, the selected row's digest number is kept instead (its
+  // number jump + S, the row's subject checked between). Without a code, a
+  // number or a title, or anywhere else, it stays a live-only sameTitle.
   if (direct && adds) {
     candidate = candidateSearchResults(core, board, { kind, value: '' }, mode.select, mode.digest);
   }
   const keepsPages = !!core?.mobile && typeof core.activeListSession === 'function' && !!core.activeListSession();
-  const threadTitle = kind === 'sameTitle' && !mode.select && !mode.digest && keepsPages
-    ? core.listSession?.selectedPostInfoTarget?.()?.title : null;
-  const readAid = typeof threadTitle === 'string' && threadTitle.trim() && board ? aid => {
+  const threadRow = kind === 'sameTitle' && !mode.select && keepsPages && board
+    ? core.listSession?.selectedPostInfoTarget?.() : null;
+  const threadTitle = typeof threadRow?.title === 'string' && threadRow.title.trim() ? threadRow.title : null;
+  if (threadTitle && mode.digest) {
+    candidate = candidateSearchResults(core, board, { kind: 'thread', num: threadRow.num, title: threadTitle }, false, true) ||
+      candidate;
+  }
+  const readAid = threadTitle && !mode.digest ? aid => {
     if (!aid) return;
     candidate = candidateSearchResults(core, board, { kind: 'thread', aid, title: threadTitle }) || candidate;
   } : null;

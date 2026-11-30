@@ -104,7 +104,8 @@ function nativeCore(frame) {
       state: "active",
       readingPosition: () => ({ board: "Test", mode: "plain" }),
       // The article under the list cursor, as its row shows it (core._title).
-      selectedPostInfoTarget: () => (core._title ? { title: core._title } : null),
+      // core._num: its number, as the list's selected row gives it.
+      selectedPostInfoTarget: () => (core._title ? { num: core._num ?? null, title: core._title } : null),
     },
     buf: {
       rows: ROWS,
@@ -397,12 +398,49 @@ describe("same title (S)", () => {
     settle(list(RESULTS));
     expect(readSearchResultsContext(core, "Test").filters.map((f) => f.kind)).toEqual(["title", "sameTitle"]);
   });
+  // Inside the digest `#AID` selects no row: S is kept by the digest row it
+  // ran on and its title, read from the list's selected row, so no Q goes out
+  // first (#328).
+  test("inside the digest, S from the mobile easy-reading list is kept by its digest row and title, with no Q", () => {
+    const { core, queue, sent, settle } = nativeCore(list(DIGEST));
+    mobileList(core, queue);
+    core._title = "□ [Talk] Beta topic";
+    core._num = 2;
+    expect(tryOpenSearchModal(core, "S", null)).toBe(true);
+    expect(sent).toEqual(["S\f"]);
+    settle(list(DIGEST));
+    expect(core.searchInFlight).toBe(false);
+    expect(readSearchResultsContext(core, "Test").filters).toEqual([
+      { kind: "digest", value: "" },
+      { kind: "thread", num: 2, title: "□ [Talk] Beta topic" },
+    ]);
+    expect(validateSearchResultsContext(readSearchResultsContext(core, "Test"), "Test")).not.toBeNull();
+    // A second S there is refused, as PTT would do nothing.
+    expect(filterRefusal("sameTitle", searchModeOf(core))).toBe("search-applied");
+  });
+  test("inside the digest, S without a row number, or off the mobile list, stays live-only", () => {
+    const pinned = nativeCore(list(DIGEST));
+    mobileList(pinned.core, pinned.queue);
+    pinned.core._title = "□ [Talk] Beta topic";
+    tryOpenSearchModal(pinned.core, "S", null);
+    pinned.settle(list(DIGEST));
+    expect(readSearchResultsContext(pinned.core, "Test").filters.map((f) => f.kind)).toEqual(["digest", "sameTitle"]);
+    const desktop = nativeCore(list(DIGEST));
+    desktop.core._title = "□ [Talk] Beta topic";
+    desktop.core._num = 2;
+    tryOpenSearchModal(desktop.core, "S", null);
+    expect(desktop.sent).toEqual(["S\f"]);
+    desktop.settle(list(DIGEST));
+    expect(readSearchResultsContext(desktop.core, "Test").filters.map((f) => f.kind)).toEqual(["digest", "sameTitle"]);
+  });
   test("a replayable S (a thread) refuses a second S like a same-title one", () => {
     const thread = { kind: "thread", aid: "1gIeu-3A", title: "[Talk] x" };
     const mode = { select: true, digest: false, conditions: [thread] };
     expect(filterRefusal("sameTitle", mode)).toBe("search-applied");
     expect(filterRefusal("newPost", mode)).toBeNull();
     expect(filterRefusal("sameTitle", { ...mode, select: false })).toBeNull();
+    const row = { kind: "thread", num: 2, title: "[Talk] x" };
+    expect(filterRefusal("sameTitle", { select: true, digest: true, conditions: [row] })).toBe("search-applied");
   });
   test("it works on the cursor row, so nothing is held back when no title shows", () => {
     const { core, sent } = nativeCore(list(FULL));

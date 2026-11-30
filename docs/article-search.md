@@ -67,19 +67,31 @@ that table.
   arrive through the existing vmsg handling.
 - Search results context: price, `G m`, `G s`, exclude and Backspace are recorded
   with the other conditions and replay through the same `buildSearchSteps` (resume
-  after reconnect, repeat after Back). A fresh `S` (not in results or the digest)
-  from the mobile easy-reading list, whose results the page stack keeps, first
-  sends `Q` to read the cursor article's code (`postInfoQueryStep`; the list's
-  frozen transaction hides the info box), then
-  ` S` (the space dismisses the info box), and is recorded as the replayable
-  `thread` filter `{aid, title}` (title from the list's selected row): replay is
-  `#AID` then `S`, so Back from a condition added on `S` results shows them at
-  once (#328). A refused second `S` counts `thread` as `S` (`filterRefusal`).
-  Elsewhere (desktop, the native screen) `S` goes alone. An `S` added as a
-  condition, or one whose code or title is unknown, stays
-  `sameTitle`: it counts in the live context (the limit, the repeat refusal)
-  but cannot be replayed, any plan or stored search containing it is rejected
-  whole, and the list then falls back as for any unreconstructable search.
+  after reconnect, repeat after Back). A fresh `S` (not in results) from the
+  mobile easy-reading list, whose results the page stack keeps, is recorded as
+  the replayable `thread` filter, with the title of the list's selected row, so
+  Back from a condition added on `S` results shows them at once and keeps them
+  (#328):
+  - On the full list it first sends `Q` to read the cursor article's code
+    (`postInfoQueryStep`; the list's frozen transaction hides the info box),
+    then ` S` (the space dismisses the info box), and is recorded as
+    `{aid, title}`, first in the context: replay is `#AID` then `S`.
+  - Inside the digest `#AID` selects no row, and `S` reads only the cursor
+    row's subject (`select_read`, `RS_TITLE`), so it goes alone and is recorded
+    as `{num, title}` with the selected row's digest number, right after the
+    `digest` filter. Replay (repeat after Back, resume after reconnect, both
+    after the digest is entered or already shown) is `<num>` and Enter, then
+    `S` only once the cursor row's subject matches the recorded title's
+    (`threadRowStep`: `subjectOfListText`, `subjectMatches`); a row with
+    another subject now (the digest changed) fails the run as any failed
+    replay, and the layer gives way to PTT's list.
+
+  A refused second `S` counts `thread` as `S` (`filterRefusal`). Elsewhere
+  (desktop, the native screen) `S` goes alone. An `S` added as a condition, or
+  one whose code, digest number or title is unknown, stays `sameTitle`: it
+  counts in the live context (the limit, the repeat refusal) but cannot be
+  replayed, any plan or stored search containing it is rejected whole, and the
+  list then falls back as for any unreconstructable search.
 
 ### The digest (Tab) is a mode
 
@@ -129,8 +141,8 @@ and the stack takes it as the page shown (`NavigationStack._end`).
   they slide in over the list. Back reveals the list at once and the real list
   takes over from the layer after PTT's Left. Left leaves every condition at
   once, so Back from an added condition reveals the previous results and their
-  search runs again behind the layer (`repeat-layer-search`); `S` results, which
-  cannot run again, give way to PTT's full list. A further Back made while PTT
+  search runs again behind the layer (`repeat-layer-search`); results that
+  cannot run again (an `S` kept as `sameTitle`) give way to PTT's full list. A further Back made while PTT
   still answers that Left sends no Left of its own: once PTT shows the full
   list, the one Left covered it (`Handoff.coverListLegs`), and the list lands
   on the last layer revealed. Shortcut search results are results like any

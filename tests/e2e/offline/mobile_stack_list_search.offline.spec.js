@@ -948,6 +948,51 @@ test('two quick Backs from a condition inside the digest stop on the digest, wit
   expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest']);
 });
 
+// A same-title search (S) inside the digest cannot select its article by its
+// code (`#AID` selects no row there): it is remembered by its digest row and
+// title, and runs again as that row's number, then S once the row still has
+// that subject. Back from a condition added on its results shows them at once
+// and keeps them, instead of PTT's digest (#328).
+test('Back from a condition added to a same-title search inside the digest shows the S results at once and keeps them', async ({ page }) => {
+  await boardFromDashboard(page);
+  await page.evaluate(() => window.__shortcutServer.post({
+    aid: '1gIeu-3E', author: 'carol', title: 'Re: [Talk] Beta topic', body: 'Echo', digest: true
+  }));
+  await more(page, '__digest');
+  await waitList(page, { has: ['Beta topic', 'Delta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic'] });
+  await settled(page);
+  // The first digest row, away from the newest one PTT's cursor sits on.
+  await ptt.sendKey(page, 'Home');
+  await listActive(page);
+  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(1);
+  await search(page, 'sameTitle');
+  await waitList(page, { has: ['Beta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
+  await settled(page);
+  expect(await ptState(page)).toBe('digest+results');
+  const sameTitle = await cards(page, VIEW);
+  await search(page, 'title', 'Re:');
+  await waitList(page, { has: ['Re: [Talk] Beta topic'], lacks: ['□ [Talk] Beta topic', 'Alpha topic', 'Delta topic'] });
+  await settled(page);
+  expect(await pages(page)).toEqual(
+    ['home', 'articleList', 'articleList:digest', 'articleList:digest:results', 'articleList:digest:results']);
+
+  await watchEnds(page);
+  await holdLeaves(page);
+  await nativeBack(page);
+  await expect.poll(() => heldLeaves(page)).toBe(1);
+  // PTT has not answered: the S results are shown from the layer.
+  await expect(page.locator(LAYER)).toBeVisible();
+  expect(await cards(page, LAYER)).toEqual(sameTitle);
+  await releaseLeave(page);
+  await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
+  await waitList(page, { has: ['Beta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
+  await settled(page);
+  expect(await ptState(page)).toBe('digest+results');
+  expect(await cards(page, VIEW)).toEqual(sameTitle);
+  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest', 'articleList:digest:results']);
+  expect(await ends(page)).not.toContain('timeout');
+});
+
 // The author shortcut from an article opened in the digest searches the
 // digest, as the search sheet does there: PTT's `a` works inside the digest
 // (read_common_cmds), so the app never leaves it for the board's full list.
@@ -980,6 +1025,50 @@ test('the author shortcut from an article opened in the digest searches the dige
   await settled(page);
   expect(await serverOn(page)).toEqual({ surface: 'article', digest: true, results: false });
   expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest', 'article']);
+
+  await nativeBack(page);
+  await waitList(page, DIGEST);
+  await settled(page);
+  expect(await serverOn(page)).toEqual({ surface: 'list', digest: true, results: false });
+  expect((await cards(page, VIEW)).titles).toEqual(digest.titles);
+  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest']);
+});
+
+// The source reopened inside the digest is still an article opened from the
+// digest: a second author search from it, made without leaving it, searches
+// the digest again, and Back from it shows the source with the digest's next
+// article, then the digest (#328). In the full list Beta's author also wrote
+// Alpha, and the next article after Beta is its reply.
+test('a second author shortcut from the source reopened inside the digest searches the digest again', async ({ page }) => {
+  await boardFromDashboard(page);
+  await more(page, '__digest');
+  await waitList(page, DIGEST);
+  await settled(page);
+  const digest = await cards(page, VIEW);
+  await tapCard(page, '[Talk] Beta topic');
+  await waitArticle(page, 'Beta');
+  await tapShortcut(page, 'author');
+  await waitList(page, DIGEST_BY_ALICE);
+  await settled(page);
+  await nativeBack(page);
+  await waitArticle(page, 'Beta');
+  await settled(page);
+  expect(await serverOn(page)).toEqual({ surface: 'article', digest: true, results: false });
+  await expect(page.locator('#nextArticleCard')).toContainText('Delta topic');
+
+  await tapShortcut(page, 'author');
+  await waitList(page, DIGEST_BY_ALICE);
+  await settled(page);
+  expect(await serverOn(page)).toEqual({ surface: 'list', digest: true, results: true });
+  expect(await pages(page)).toEqual(
+    ['home', 'articleList', 'articleList:digest', 'article', 'articleList:digest:results']);
+
+  await nativeBack(page);
+  await waitArticle(page, 'Beta');
+  await settled(page);
+  expect(await serverOn(page)).toEqual({ surface: 'article', digest: true, results: false });
+  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest', 'article']);
+  await expect(page.locator('#nextArticleCard')).toContainText('Delta topic');
 
   await nativeBack(page);
   await waitList(page, DIGEST);

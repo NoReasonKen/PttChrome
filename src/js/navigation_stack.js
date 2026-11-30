@@ -607,12 +607,18 @@ export class NavigationStack {
     return { selected: this._selects(list.lower) };
   }
 
-  // Whether PTT's Back from the shown article returns to its board's digest
+  // When PTT's Back from the shown article returns to its board's digest
   // itself, not a search made in it, with PTT's selection there still on this
-  // article (#328): the article shortcut search then searches the digest.
+  // article (#328): { num }, the article's number in the digest, which the
+  // article shortcut search then searches and reopens it by. Null otherwise.
+  // The digest's layer follows PTT's selection however the article was
+  // (re)opened, so this holds after a search from it returned to it by
+  // number, while the list session no longer shows the digest.
   digestBelow() {
     const list = this._listBelowArticle();
-    return !!list && !!list.below.digest && !!list.lower && this._selects(list.lower);
+    if (!list?.below.digest || !list.lower || !this._selects(list.lower)) return null;
+    const num = list.lower.layer.listPage.followedNum();
+    return num > 0 ? { num } : null;
   }
 
   // The page below the shown article and its live layer when that page is an

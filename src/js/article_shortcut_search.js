@@ -112,8 +112,13 @@ export class ArticleShortcutSearch {
     // The trail is board-scoped; an article elsewhere starts a new one.
     if (this.trail && !sameBoard(this.trail.board, article.board)) this.trail = null;
     // Same-thread search reads the source's header in the full list, and a
-    // digest cannot lead a thread's context (search_results_context).
-    const digest = kind === 'author' ? this._digestSource(article) : null;
+    // digest cannot lead a thread's context (search_results_context). An
+    // article opened from its board's digest itself (#328) has its number
+    // there ({ num }): its author search stays in the digest, and Back reopens
+    // it there by that number. The page stack knows it, also for a source an
+    // earlier search from it reopened by number, which the list session no
+    // longer shows.
+    const digest = kind === 'author' ? core.navigationStack?.digestBelow() : null;
     const origin = {
       ...article,
       query: { kind, value: kind === 'author' ? article.author : article.title },
@@ -145,17 +150,6 @@ export class ArticleShortcutSearch {
       }
     });
     return true;
-  }
-
-  // The source's place when it was opened from its board's digest itself
-  // (#328): { num }, its number in the digest, or null. Its author search then
-  // stays in the digest, and Back reopens it there by that number.
-  _digestSource(article) {
-    const core = this.core;
-    if (!core.navigationStack?.digestBelow()) return null;
-    const shown = core.listSession?.readingPosition();
-    const num = shown?.mode === 'select' ? shown.cursorNum : null;
-    return num > 0 && sameBoard(boardNameFromKey(shown.board), article.board) ? { num } : null;
   }
 
   // PTT's `a` works inside the digest (read.c#read_common_cmds sits under

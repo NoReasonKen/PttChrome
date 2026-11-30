@@ -129,6 +129,27 @@ test('a verified thread source can precede added ordinary filters but cannot rep
   expect(validateSearchResultsContext(context([thread, thread]))).toBeNull();
 });
 
+// Inside the digest `#AID` selects no row, so an S made there is kept by the
+// digest row it ran on and that row's title, right after the digest (#328).
+test('a thread inside the digest is kept by its digest row and title, right after the digest only', () => {
+  const digest = { kind: 'digest', value: '' };
+  const row = { kind: 'thread', num: 2, title: '□ [Talk] Beta topic' };
+  expect(validateSearchResultsContext(context([digest, row, title('extra')]))).toEqual(context([digest, row, title('extra')]));
+  // A digest row number names nothing on the full list, nor after a condition.
+  expect(validateSearchResultsContext(context([row]))).toBeNull();
+  expect(validateSearchResultsContext(context([digest, title('extra'), row]))).toBeNull();
+  // The full list's thread keeps requiring its article code, and a code
+  // selects nothing inside the digest.
+  expect(validateSearchResultsContext(context([{ kind: 'thread', title: 'x' }]))).toBeNull();
+  expect(validateSearchResultsContext(context([digest, { kind: 'thread', aid: '1gIeu-3B', title: 'x' }]))).toBeNull();
+  expect(validateSearchResultsContext(context([digest, { ...row, aid: '1gIeu-3B' }]))).toBeNull();
+  for (const num of [0, -1, 1.5, '2', null]) {
+    expect(validateSearchResultsContext(context([digest, { ...row, num }]))).toBeNull();
+  }
+  expect(validateSearchResultsContext(context([digest, { ...row, title: ' ' }]))).toBeNull();
+  expect(validateSearchResultsContext(context([digest, { ...row, title: 'x\r' }]))).toBeNull();
+});
+
 test('unknown stored properties are omitted from sanitized descriptors', () => {
   const value = { ...context([{ ...title('topic'), keys: '\r' }]), extra: 'ignored' };
   expect(validateSearchResultsContext(value)).toEqual(context([title('topic')]));

@@ -1310,7 +1310,13 @@ export function subjectOfListRow(row) {
 // not TermChar rows — aid_navigation's back landing and long_push's anchor
 // check both verify against these).
 export function subjectOfListText(text) {
-  let t = parseListTitleRaw(text);
+  return subjectOfListTitle(parseListTitleRaw(text));
+}
+
+// Same key from a row's title region already cut out (parseListTitleRaw, as
+// list_session's selectedPostInfoTarget keeps it).
+export function subjectOfListTitle(title) {
+  let t = title;
   if (!t) return null;
   if (t.charAt(0) === 'R' && t.charAt(1) === ':') t = t.substring(2);
   else if (t.charCodeAt(0) > 0x7f) t = t.substring(1); // □/轉/鎖/ˇ state glyph
