@@ -10,6 +10,10 @@ import {
   buildHeadline,
   score,
   tick,
+  tickSummary,
+  fanOut,
+  CPU_COST,
+  GAP_MS,
   WINDOW_SEC,
   ROUND_SEC,
 } from "../src/core.js";
@@ -116,6 +120,14 @@ describe("純函式", () => {
     const padded = new Uint8Array(bytes.length + 7);
     padded.set(bytes, 7);
     expect(countTags(padded.subarray(7))).toEqual({ push: 28, boo: 5, arrow: 48 });
+  });
+
+  test("內文裡抄的假推文不算：只數 ※ 發信站 之後的", () => {
+    const fake = articleHtml({ push: 3, boo: 0, arrow: 2 });
+    const sig = '<span class="f2">※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 1.2.3.4 (臺灣)\n</span>';
+    const real = articleHtml({ push: 10, boo: 1, arrow: 4 });
+    const bytes = new TextEncoder().encode(`<div id="main-content">${fake}${sig}${real}`);
+    expect(countTags(bytes)).toEqual({ push: 10, boo: 1, arrow: 4 });
   });
 
   test("分數隨時間衰減，分子相同時新的高", () => {
@@ -251,7 +263,7 @@ describe("tick", () => {
     const store = new MemoryStore();
     const ptt = fakePtt(siteFor());
     const cs = clockSleep(T0);
-    await runRound(store, ptt, cs);
+    const results = await runRound(store, ptt, cs);
 
     const heads = await store.headlines();
     expect(heads.map((h) => [h.board, h.size])).toEqual([["Stock", 25], ["Small", 1]]);
@@ -265,7 +277,8 @@ describe("tick", () => {
     expect(ptt.calls).toHaveLength(1 + 2 + 4 + 1 + 1);
     // 每個請求之間至少隔 1 秒
     expect(cs.sleeps.every((ms) => ms <= 1000)).toBe(true);
-    expect(cs.sleeps.length).toBeGreaterThanOrEqual(ptt.calls.length - 2);
+    // 每個 tick 的第一個請求離上一個 tick 已超過 1 秒（runRound 隔 60 秒），不用睡
+    expect(cs.sleeps.length).toBeGreaterThanOrEqual(ptt.calls.length - results.length);
   });
 
   test("subrequest 預算：每次 tick 的 fetch＋store 呼叫不超過上限，分多次做完", async () => {
@@ -278,15 +291,51 @@ describe("tick", () => {
     expect((await store.headlines()).map((h) => h.board)).toEqual(["Stock", "Small"]);
   });
 
-  test("讀取量預算：超過 byteBudget 就停，下個 tick 接著做", async () => {
+  test("CPU 估計預算：到預算就停，下個 tick 接著做", async () => {
+    // 內文頁 1 MB ⇒ 一篇估 0.5 + 4 ms，加上固定開銷就超過 6ms ⇒ 每個 tick 最多抓一篇內文
+    const site = siteFor();
+    const big = (u) => {
+      const body = site(u);
+      return body !== undefined && /\/M\.\d+\.A\.\w+\.html$/.test(u) ? body + " ".repeat(1_000_000) : body;
+    };
     const store = new MemoryStore();
-    const ptt = fakePtt(siteFor());
+    const ptt = fakePtt(big);
     const cs = clockSleep(T0);
-    const results = await runRound(store, ptt, cs, { byteBudget: 3000 });
-    expect(results.length).toBeGreaterThan(3);
-    // 每次 tick 最多超過預算一個回應
-    for (const r of results) expect(r.fetches).toBeGreaterThan(0);
+    const results = await runRound(store, ptt, cs, { cpuBudgetMs: 6 });
+    let before = 0;
+    for (const r of results.filter((r) => r.fetches !== undefined)) {
+      const details = ptt.calls.slice(before, before + r.fetches).filter((u) => u.endsWith(".html") && u.includes("/M."));
+      before += r.fetches;
+      expect(details.length).toBeLessThanOrEqual(1);
+      expect(r.cpuEst).toBeGreaterThan(0);
+    }
     expect((await store.headlines())[0].items).toHaveLength(4);
+  });
+
+  test("CPU 估計預算：預算 0 也至少做一個 task", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const results = await runRound(store, fakePtt(siteFor()), cs, { cpuBudgetMs: 0 });
+    for (const r of results) expect(r.tasks).toBe(1);
+    expect(results.length).toBe(results.at(-1).job.done);
+    expect((await store.headlines()).map((h) => h.board)).toEqual(["Stock", "Small"]);
+  });
+
+  test("CPU 估計算進 candidates 讀到的列數", async () => {
+    const store = new MemoryStore();
+    const slot = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+    for (let i = 0; i < 1000; i++) {
+      const f = file(NOW - 60 - i, "ABC");
+      store.articles.set(`Stock/${f}`, { board: "Stock", seenRound: slot, file: f, title: "t", author: "u", posted: NOW - 60 - i, nrec: 5, push: null, boo: null, arrow: null, detailRound: null });
+    }
+    store.job = { slot, now: NOW, startedAt: T0, queue: [{ t: "pick", b: "Stock" }], boards: { Stock: { nuser: 4437, size: 25 } }, fetches: 0, done: 0, errors: [] };
+    const cs = clockSleep(T0);
+    // 不算列數：固定 1.5 ＋ 3 次 store × 0.4 ＝ 2.7 < 4，會接著做 detail；算進 1000 列（＋3）就停
+    const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs: 4 });
+    expect(r.rows).toBe(1000);
+    expect(r.tasks).toBe(1);
+    expect(r.cpuEst).toBeCloseTo(CPU_COST.fixed + CPU_COST.store * r.storeCalls + CPU_COST.row * 1000);
+    expect(tickSummary(r)).toMatchObject({ finished: false, retry: false, left: 41, tasks: 1, rows: 1000 });
   });
 
   test("同一輪做完後是 idle；下一個 30 分鐘開新一輪並沿用 >24h 的舊頭條", async () => {
@@ -316,13 +365,14 @@ describe("tick", () => {
     expect(heads[0].items.find((i) => i.title === "二十小時").cached).toBe(true);
   });
 
-  test("ptt.cc 暫時錯誤：這個 tick 停下，下個 tick 重試成功", async () => {
+  test("ptt.cc 暫時錯誤：這個 tick 停下（retry），下個 tick 重試成功", async () => {
     const store = new MemoryStore();
     const url = "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A11";
     const ptt = fakePtt(siteFor(), { failOnce: new Set([url]) });
     const cs = clockSleep(T0);
     const results = await runRound(store, ptt, cs);
     expect(results.length).toBeGreaterThanOrEqual(2);
+    expect(results.filter((r) => r.retry)).toHaveLength(1);
     expect(ptt.calls.filter((u) => u === url)).toHaveLength(2);
     expect((await store.headlines())[0].items).toHaveLength(4);
     expect(store.job.errors).toEqual([]);
@@ -334,5 +384,41 @@ describe("tick", () => {
     const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, clock: () => T0 });
     expect(r.skipped).toBe(true);
     expect(store.leaseUntil).toBe(T0 + 30_000);
+  });
+});
+
+describe("fanOut", () => {
+  test("每次呼叫 child 前睡 GAP_MS，child 回報 finished／idle／skipped／retry／錯誤就停", async () => {
+    for (const stop of [{ finished: true }, { idle: true }, { skipped: true }, { retry: true }]) {
+      const cs = clockSleep(T0);
+      const seq = [{ left: 9 }, { left: 5 }, stop, { left: 1 }];
+      const rs = await fanOut({ run: async () => seq.shift(), clock: cs.clock, sleep: cs.sleep });
+      expect(rs).toEqual([{ left: 9 }, { left: 5 }, stop]);
+      expect(cs.sleeps).toEqual([GAP_MS, GAP_MS, GAP_MS]);
+    }
+    const rs = await fanOut({ run: async () => { throw new Error("rpc 壞了"); }, ...clockSleep(T0) });
+    expect(rs).toEqual([{ error: "rpc 壞了" }]);
+  });
+
+  test("最多 maxCalls 次、超過 wallMs 不再呼叫", async () => {
+    const cs = clockSleep(T0);
+    expect(await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep, maxCalls: 10 })).toHaveLength(10);
+    const slow = clockSleep(T0);
+    const rs = await fanOut({ run: async () => (slow.advance(9000), { left: 1 }), clock: slow.clock, sleep: slow.sleep, wallMs: 45000 });
+    expect(rs).toHaveLength(5); // 每次 1 + 9 秒，第 5 次後已 50 秒
+  });
+
+  test("用 tick 當 child 跑完整一輪，child 之間的請求也隔 1 秒", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const at = [];
+    const ptt = fakePtt(siteFor());
+    const fetch = (u, init) => (at.push(cs.clock()), ptt.fetch(u, init));
+    const run = async () => tickSummary(await tick({ fetch, store, clock: cs.clock, sleep: cs.sleep }));
+    const rs = await fanOut({ run, clock: cs.clock, sleep: cs.sleep });
+    expect(rs.at(-1).finished).toBe(true);
+    expect(rs.length).toBeGreaterThan(1);
+    for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(GAP_MS);
+    expect((await store.headlines()).map((h) => h.board)).toEqual(["Stock", "Small"]);
   });
 });

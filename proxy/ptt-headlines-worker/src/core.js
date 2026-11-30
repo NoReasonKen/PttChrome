@@ -15,10 +15,13 @@
 //
 // Workers 免費方案限制：一次執行最多 50 個 subrequest（ptt.cc 的 fetch 和 D1 呼叫都算，
 // 一個 db.batch 算 1 個）、CPU 10ms。所以一輪拆成一串 task 存在 job 裡，每次 tick 只做
-// 一小段（subrequestLimit、byteBudget、wallMs 內），每 flushEvery 個 task 寫一次 D1，被中斷最多重做幾個 task。
+// 一小段，每 flushEvery 個 task 寫一次 D1，被中斷最多重做幾個 task。
 // CPU 幾乎全花在內文頁：2026-11-30 第一輪 Gossiping 的爆文頁 50–350 KB，一次 tick 抓 25 篇、
 // 用 text()＋字串 indexOf 數標籤 ⇒ 35–54ms。所以內文頁不轉字串、直接在 bytes 上找
-// （Buffer.indexOf 是原生的），每次 tick 限讀取量，超過 6 小時的文章內文 1 小時內不重抓。
+// （Buffer.indexOf 是原生的），超過 6 小時的文章內文 1 小時內不重抓。
+// 即使這樣一次 tick 做 45 個 subrequest 仍要 25–41ms，所以 cron 改成扇出（fanOut）：
+// 每分鐘的 cron 透過 self service binding 呼叫 tick 最多 10 次，每次是獨立的 invocation、
+// 各自算 CPU，tick 依估計的 CPU（CPU_COST）只做幾個 task 就停。
 //
 // 這個檔只用 Web 標準 API ＋ node:buffer（Worker 開 nodejs_compat），不 import 其他模組：
 // wrangler 會把它打包進 Worker，unit test 用 test/memory-store.js 代替 D1。
@@ -37,6 +40,10 @@ export const REUSE_SEC = 3600;
 // 發文超過這麼久的文章，有效期內的內文計數不重抓（推文增加得慢，排名幾乎不受影響）。
 export const STABLE_AGE_SEC = 6 * 3600;
 const MAX_SEARCH_PAGES = 30;
+// 一次 tick 的 CPU 估計（ms），2026-11-30 在 workerd 實測的單位成本（雜訊 ±50%）：
+// 固定開銷、每個 ptt.cc fetch、每 MB 讀取（讀 body 約 2ms/MB ＋ countTags 2–4ms/MB）、
+// 每次 store 呼叫（D1 小查詢約 0.35ms、100 列的 batch 約 1.3ms）、每列 candidates（600 列約 1.7ms）。
+export const CPU_COST = { fixed: 1.5, fetch: 0.5, perMB: 4, store: 0.4, row: 0.003 };
 const FETCH_TIMEOUT_MS = 15000;
 
 // ---- 純函式 ----
@@ -120,12 +127,17 @@ export function parseSearch(html) {
 }
 
 // 數內文頁（UTF-8 bytes）的推文標籤。不解碼成字串：解碼是 CPU 的大宗。
+// ptt.cc（pttweb article/render.go matchPushLine）只看格式和顏色就把一行畫成推文，
+// 不管它在哪裡 ⇒ 內文裡照顏色抄的假推文也會有 push-tag。真的推文由系統接在發文時的
+// 「※ 發信站」簽名行之後，所以只數第一個簽名行之後的；找不到簽名行就整頁數。
 const TAG_KEY = Buffer.from('push-tag">');
+const SIGNATURE = Buffer.from('<span class="f2">※ 發信站');
 export function countTags(bytes) {
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const counts = { push: 0, boo: 0, arrow: 0 };
   const n = TAG_KEY.length;
-  for (let i = b.indexOf(TAG_KEY); i !== -1; i = b.indexOf(TAG_KEY, i + n)) {
+  const from = Math.max(0, b.indexOf(SIGNATURE));
+  for (let i = b.indexOf(TAG_KEY, from); i !== -1; i = b.indexOf(TAG_KEY, i + n)) {
     const x = b[i + n];
     const y = b[i + n + 1];
     const z = b[i + n + 2];
@@ -214,10 +226,12 @@ export class HttpError extends Error {
 }
 
 const HANDLERS = {
-  async hot(_task, { get, job }) {
+  async hot(_task, { get, job, read }) {
     const res = await get(HOT_URL);
     if (!res.ok) throw new HttpError(HOT_URL, res.status);
-    const boards = parseHotboards(await res.text())
+    const html = await res.text();
+    read(html.length * 2);
+    const boards = parseHotboards(html)
       .map((b) => ({ ...b, size: headlineSize(b.nuser) }))
       .filter((b) => b.size > 0)
       .sort((a, b) => b.nuser - a.nuser);
@@ -245,8 +259,9 @@ const HANDLERS = {
     };
   },
 
-  async pick({ b }, { store, job }) {
+  async pick({ b }, { store, job, rowsRead }) {
     const rows = await store.candidates(b, job.slot);
+    rowsRead(rows.length);
     const files = pickDetail(rows, job.now, job.slot);
     return { next: [...files.map((f) => ({ t: "detail", b, f })), { t: "finish", b }] };
   },
@@ -261,9 +276,10 @@ const HANDLERS = {
     return { ops: [{ type: "detail", board: b, file: f, round: job.slot, counts: countTags(bytes) }] };
   },
 
-  async finish({ b }, { store, job }) {
+  async finish({ b }, { store, job, rowsRead }) {
     const info = job.boards[b];
     const cands = await store.candidates(b, job.slot);
+    rowsRead(cands.length);
     const prev = (await store.headline(b))?.items ?? [];
     const items = buildHeadline({ cands, prev, size: info.size, now: job.now, round: job.slot });
     return {
@@ -288,17 +304,18 @@ function giveUp(task) {
 
 const FETCHING = new Set(["hot", "search", "detail"]);
 
-// 一次 cron tick。fetch／store／clock／sleep 都由呼叫端注入。
+// 一次 tick（fanOut 的一個 child）。fetch／store／clock／sleep 都由呼叫端注入。
+// 估計的 CPU（CPU_COST）到 cpuBudgetMs 就不再開始新的 task，但至少做一個；
+// subrequestLimit 和 wallMs 是保險。
 export async function tick({
   fetch,
   store,
   clock = Date.now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = () => {},
+  cpuBudgetMs = 5,
   subrequestLimit = 45,
-  // 每次 tick 最多讀多少 bytes 的 ptt.cc 回應（CPU 跟讀取量成正比；搜尋頁以字串長度×2 估）。
-  byteBudget = 1_500_000,
-  wallMs = 40000,
+  wallMs = 20000,
   flushEvery = 5,
 }) {
   const t0 = clock();
@@ -330,7 +347,14 @@ export async function tick({
     let pending = [];
     let fetches = 0;
     let bytes = 0;
-    let lastFetch = 0;
+    let rows = 0;
+    let tasks = 0;
+    let retry = false;
+    // 上一個 tick 的最後一個請求也算進間隔：fanOut 每次呼叫前已經睡 GAP_MS，
+    // 這裡再擋 cron 重疊時兩個 child 前後接得太近。
+    let lastFetch = job.lastFetchAt ?? 0;
+    const cpuEst = () =>
+      CPU_COST.fixed + CPU_COST.fetch * fetches + (CPU_COST.perMB * bytes) / 1e6 + CPU_COST.store * storeCalls + CPU_COST.row * rows;
     let sinceFlush = 0;
     const flush = async () => {
       if (!pending.length && !dirty) return;
@@ -344,19 +368,21 @@ export async function tick({
       if (lastFetch && wait > 0) await sleep(wait);
       fetches++;
       job.fetches++;
-      lastFetch = clock();
+      lastFetch = job.lastFetchAt = clock();
       return fetch(url, { headers: { cookie: "over18=1" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     };
-    const ctx = { get, store, job, read: (n) => (bytes += n) };
+    const ctx = { get, store, job, read: (n) => (bytes += n), rowsRead: (n) => (rows += n) };
 
     // 保留：最後一次 flush ＋ release ＋ pick／finish 自己的讀取。
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
-      if (fetches + storeCalls + RESERVE >= subrequestLimit || bytes >= byteBudget || clock() - t0 > wallMs) break;
+      if (tasks > 0 && cpuEst() >= cpuBudgetMs) break;
+      if (fetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs) break;
       if (!FETCHING.has(task.t)) await flush(); // pick／finish 要讀到前面寫進 store 的資料
       job.queue.shift();
       dirty = true;
+      tasks++;
       try {
         const r = await HANDLERS[task.t](task, ctx);
         job.queue.unshift(...(r.next ?? []));
@@ -368,7 +394,8 @@ export async function tick({
         log(`${task.t} ${task.b ?? ""} ${task.p ?? task.f ?? ""} 失敗（第 ${tries} 次）：${e.message}`);
         if (tries < MAX_TRIES) {
           job.queue.unshift({ ...task, tries });
-          break; // ptt.cc 不穩時不要連打，下一個 tick 再試
+          retry = true;
+          break; // ptt.cc 不穩時不要連打，下一分鐘的 cron 再試
         }
         job.errors.push({ task, error: e.message, at: clock() });
         job.queue.unshift(...giveUp(task));
@@ -381,8 +408,53 @@ export async function tick({
       log(`本輪完成：${job.fetches} 個請求，${Object.keys(job.boards).length} 個看板`);
     }
     await flush();
-    return { job, fetches, storeCalls, bytes };
+    return { job, tasks, retry, fetches, storeCalls, bytes, rows, cpuEst: cpuEst() };
   } finally {
     await store.release(lease);
   }
+}
+
+// tick 的結果縮成給 fanOut 的小物件（RPC 回傳值，不帶整個 job）。
+export function tickSummary(r) {
+  if (r.skipped) return { skipped: true };
+  if (r.idle) return { idle: true };
+  return {
+    finished: !!r.job.finishedAt,
+    retry: r.retry,
+    left: r.job.queue.length,
+    tasks: r.tasks,
+    fetches: r.fetches,
+    storeCalls: r.storeCalls,
+    kb: Math.round(r.bytes / 1000),
+    rows: r.rows,
+    cpuEst: Math.round(r.cpuEst * 10) / 10,
+  };
+}
+
+// cron 的 parent：連續呼叫 child（run 回傳 tickSummary）最多 maxCalls 次或 wallMs 內，
+// child 回報 idle／finished／skipped（另一個 parent 的 child 拿著 lease）／retry（ptt.cc 暫時錯誤，
+// 下一分鐘再試）或呼叫失敗就停。
+// parent 自己不碰 D1 和 ptt.cc。每次呼叫前先睡 GAP_MS：child 的第一個請求和上一個 child
+// 的最後一個請求至少隔 1 秒（child 內的請求由 tick 自己隔開）。
+export async function fanOut({
+  run,
+  clock = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  maxCalls = 10,
+  wallMs = 45000,
+}) {
+  const t0 = clock();
+  const results = [];
+  while (results.length < maxCalls && clock() - t0 < wallMs) {
+    await sleep(GAP_MS);
+    let r;
+    try {
+      r = await run();
+    } catch (e) {
+      r = { error: e.message };
+    }
+    results.push(r);
+    if (r.error || r.skipped || r.idle || r.finished || r.retry) break;
+  }
+  return results;
 }

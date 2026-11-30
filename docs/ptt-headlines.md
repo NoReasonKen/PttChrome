@@ -12,6 +12,8 @@ code：`proxy/ptt-headlines-worker/`（`src/core.js` 流程與公式、`src/stor
    （999 ⇒ 10，人氣 < 50 ⇒ 0，不處理）。每輪動態決定：沒有符合條件文章的板就沒有頭條。
 2. 每板搜尋 `recommend:11`（推文分數 > 10），由新往舊翻頁，翻到超過 24 小時為止。
 3. 爆文全部＋其餘依列表分數取前 40 篇，抓內文頁數 推／噓／→（只用 indexOf，大串也 < 1ms）。
+   只數第一個 `※ 發信站` 簽名行之後的推文：ptt.cc 只看格式和顏色就把一行畫成推文（pttweb
+   `matchPushLine`），內文裡照顏色抄的假推文也會有 `push-tag`。作者編輯文章時另外偽造簽名行就擋不住。
 4. 分子：有內文 ⇒ `推 + 0.5→ − 0.5噓 − 2`；沒有 ⇒ `列表推文分數 − 2`。分數 ＝ 分子 / (小時 + 1)^1.5。
 5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子，用新的 now 重算；24 小時內的以本輪搜尋結果為準
    （搜不到 ⇒ 推文分數已 ≤ 10 或被刪，移出）。
@@ -26,11 +28,11 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
 
 - **Worker 抓得到 ptt.cc**：見 [ptt-announcement-bot.md](ptt-announcement-bot.md)。GitHub Actions 的 IP 會被擋 403。
 - **一次執行最多 50 個 subrequest**：ptt.cc fetch 和 D1 呼叫都算，一個 `db.batch` 算 1 個。尖峰一輪約
-  470 個 ptt.cc 請求（前 50 板：搜尋約 76 頁＋內文約 395 篇）⇒ 拆成一串 task 存在 D1 的 job，cron
-  每分鐘推進一段（`subrequestLimit` 45，留 5 個給最後的寫入與讀取）。每 5 個 task 寫一次 D1，被中斷
-  最多重做幾個。
-- **對 ptt.cc 客氣**：請求之間至少隔 1 秒、一次只發一個。失敗的 task 在下一個 tick 重試，最多 3 次。
-  搜尋失敗 ⇒ 用已搜到的部分；內文失敗 ⇒ 該篇用列表分數。
+  470 個 ptt.cc 請求（前 50 板：搜尋約 76 頁＋內文約 395 篇）⇒ 拆成一串 task 存在 D1 的 job，每次
+  tick 推進一段（`subrequestLimit` 45 是保險，留 5 個給最後的寫入與讀取）。每 5 個 task 寫一次 D1，
+  被中斷最多重做幾個。
+- **對 ptt.cc 客氣**：請求之間至少隔 1 秒、一次只發一個（跨 tick 也是）。失敗的 task 在下一分鐘的
+  cron 重試，最多 3 次。搜尋失敗 ⇒ 用已搜到的部分；內文失敗 ⇒ 該篇用列表分數。
 - **D1 不用 KV**：KV 免費每天只能寫 1,000 次，而且最終一致（最多 60 秒）。每分鐘 tick 會讀到舊進度，
   重做 task。D1 強一致，所以 `lease` 表可以當鎖，防止兩個 tick 重疊。寫入量約每輪 550 列，
   一天約 2.6 萬列，免費上限是 10 萬列。
@@ -40,8 +42,22 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
   - 改成：
     - 內文頁不解碼，用 `node:buffer` 的原生 `indexOf` 直接在 bytes 上找 `push-tag">`。本機 3.3 MB 約 7ms，
       原本是解碼 10ms 加上數標籤 4ms。
-    - 每次 tick 的讀取量上限 `byteBudget` 1.5 MB。
+    - 每次 tick 的讀取量上限 1.5 MB（後來改成下面的 CPU 估計）。
     - 發文超過 6 小時、1 小時內抓過內文的文章不重抓，計數 1 小時內都可以沿用（`REUSE_SEC`）。
+  - 這樣一次 tick 做滿 45 個 subrequest 仍是 25–41ms（閒置 tick 1–3ms）。workerd 裡實測的單位成本
+    （雜訊 ±50%）：fetch 約 0.5ms、讀 body 約 2ms/MB、`countTags` 2–4ms/MB、`parseSearch` 每頁約 0.5ms、
+    D1 小查詢約 0.35ms、讀 600 列約 1.7ms、100 列 upsert 的 batch 約 1.3ms。
+  - 所以改成扇出（`core.js` `fanOut`）：每分鐘的 cron（parent）透過綁自己的 service binding
+    `TICKER` 呼叫 named entrypoint `Ticker.run`（RPC），最多 10 次或 45 秒。透過 service binding
+    呼叫自己是另一個 invocation，有自己的 CPU 時間和 50 個 subrequest；parent 每次只花約 0.3ms、
+    算 1 個 subrequest。named entrypoint 從 workers.dev 連不到，公開路由仍只有下面的 GET。
+  - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 1.5＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.4＋
+    每列 0.003）到 `cpuBudgetMs` 5 就不再開始新的 task（至少做一個），每次 4–5 個 task。實際 CPU
+    約是估計的 1.2–1.5 倍，每分鐘第一個 child 另外多幾 ms（暖機），所以預算比 7ms 的目標低。child
+    自己拿 lease，兩個 cron 重疊時後來的 child 回報 skipped，那個 parent 就停。parent 每次呼叫前睡
+    1 秒，job 也記著最後一個請求的時間，所以 child 之間的請求也至少隔 1 秒。
+  - 一個 child 約 5 秒（請求間隔），一分鐘 8–10 個 child、35–45 個 task。尖峰一輪約 350 個 ptt.cc
+    請求＋90 個 pick／finish ⇒ 約 12 分鐘做完，在 30 分鐘內。
 
 ## API（公開、唯讀）
 
@@ -70,9 +86,15 @@ npx wrangler deploy
 
 ## UNVERIFIED
 
-- 改版後的實際 CPU 時間：要在 Cloudflare dashboard 確認每次 tick < 10ms。超過的話先調小 `byteBudget`。
+- 扇出後的 CPU 時間只看過一輪（下面 CONFIRMED）：尖峰時段、長期下 child 是否都 < 10ms、偶爾超過會不會
+  被中止（1102），要再看幾天。超過的話先調小 `cpuBudgetMs` 或調高 `CPU_COST`。
 
 ## CONFIRMED
+
+- 2026-11-30 扇出版（`cpuBudgetMs` 5）13:30 UTC 一輪：45 板、331 個請求、421 個 task、11 分鐘、0 錯誤
+  （一次 HTTP 525 下一分鐘重試成功）。`wrangler tail` 裡每次 RPC 是獨立的事件（`entrypoint: "Ticker"`、
+  `event.rpcMethod: "run"`），有自己的 cpuTime：99 個 child P50 6ms、P90 8ms、最大 15ms；cron（parent）
+  1–3ms。`cpuBudgetMs` 6 時 child P50 8ms、P90 12ms、最大 21ms。
 
 - 2026-11-30 第一輪在 Cloudflare 上跑完：凌晨 26 板、381 個請求、14 分鐘、0 錯誤。Worker 抓得到
   `search?q=recommend:11`，也抓得到帶 `over18` cookie 的內文頁。
