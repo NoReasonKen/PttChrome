@@ -173,6 +173,32 @@ test("mixed source groups and explicit selections run each required spec once", 
   expect(verifyReceipt(root).offlineSpecs).toEqual(required);
 });
 
+const stackSearch = ["mobile_stack_list_search", "mobile_article_nested_search", "mobile_article_shortcut_search",
+  "mobile_stack_search_source", "mobile_stack_list_kept", "mobile_stack_back_queue", "mobile_stack_search_results",
+  "mobile_list_search_filters", "mobile_article_search_recovery", "mobile_list_rotation"].map(name => ({
+  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+}));
+
+test.each(["list_session", "navigation_stack", "stack_handoff", "article_search", "article_shortcut_search"])(
+  "src/js/%s.js selects exactly the list page stack and search specs", name => {
+    for (const { spec } of stackSearch) addFixture(spec);
+    addFixture(`src/js/${name}.js`);
+    expect(requiredOfflineSpecs(root)).toEqual(stackSearch);
+    validate(root, [], () => {});
+    expect(verifyReceipt(root).offlineSpecs).toEqual(stackSearch);
+  },
+);
+
+test("a change touching two source groups requires both without duplicates", () => {
+  for (const { spec } of stackSearch) addFixture(spec);
+  for (const { spec } of mobileKeyboard) addFixture(spec);
+  addFixture("src/js/navigation_stack.js");
+  addFixture("src/js/mobile_layout.js");
+  const required = requiredOfflineSpecs(root);
+  expect(required).toEqual([...mobileKeyboard, ...stackSearch]);
+  expect(selectOfflineSpecs(root, [stackSearch[0]])).toEqual(required);
+});
+
 test("existing receipts without offline selections remain valid for unrelated changes", () => {
   validate(root, [], () => {});
   const receipt = JSON.parse(fs.readFileSync(receiptPath(root), "utf8"));

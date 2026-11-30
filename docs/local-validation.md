@@ -29,16 +29,23 @@ Repeat `--offline-spec <project>:<file>` as needed. The supported projects are
 inside `tests/e2e/offline/`, with no glob, traversal, or symlink escape. Live,
 recording, triage, and measurement projects are rejected.
 
-Staged changes to the shared floating-tools host or renderer automatically add
-the existing desktop recording, lights-on, mobile recording-on-home, and mobile
-floating-tools specs. The small dependency map lives in `verify-commit.mjs`;
-extend it alongside changes to those shared entry points and consumers. This
-coverage supplements the explicitly selected files and is printed before tests.
-It does not replace other relevant regression or adverse-image coverage.
+Staged changes to certain shared sources automatically add the offline specs
+that depend on them. The source-to-spec table lives in `verify-commit.mjs`
+(`offlineSpecGroups`); extend it alongside changes to shared entry points and
+their consumers. Current groups:
 
-Staged changes to `src/js/mobile_layout.js` or `src/components/MobileToolbar/`
-also select the mobile toolbar and prepared-list specs. Overlapping automatic
-and explicit selections run once.
+- the floating-tools host or renderer: the desktop recording and lights-on
+  specs, and the mobile recording-on-home and floating-tools specs;
+- `src/js/mobile_layout.js` or `src/components/MobileToolbar/`: the mobile
+  toolbar and prepared-list specs;
+- the list page stack and search (`list_session.js`, `navigation_stack.js`,
+  `stack_handoff.js`, `article_search.js`, `article_shortcut_search.js`): the
+  mobile stack, list-search and article-search specs.
+
+This coverage supplements the explicitly selected files and is printed before
+tests. It does not replace other relevant regression or adverse-image coverage.
+A change touching several groups requires all of their specs, and overlapping
+automatic and explicit selections run once.
 
 The validation run holds the shared queue through unit, build, and each offline
 file. Only the held local queue grants the linked-worktree override. Each file
