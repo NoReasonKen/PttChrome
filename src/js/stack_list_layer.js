@@ -15,6 +15,14 @@ import { boardMarkReadTargetOfText } from './board_list_parse';
 // layout reports sub-pixel drift (411.99997 / 412.00003) between frames.
 const sameSize = (a, b) => Math.abs(a - b) < 1;
 
+// Whether the real screen mirrors PTT's own grid, scaled down to fit its 80
+// columns, as while a route runs out of sight under a cover (#65). Its cell
+// size and box are the mirror's, not the easy-reading list's this layer
+// copies: a layer laid out to them would show the list shrunk to PTT's own
+// screen while it is revealed. The layer keeps its layout until the real
+// screen is an easy-reading one again (TermView.fixedResize).
+const mirrorsGrid = view => !!view.bbscore?.mobile && view.mobileSurface === 'grid';
+
 // Only one hidden list per terminal stays connected and laid out. Deeper
 // history keeps its detached renderer and the existing live-layer bound.
 const readyLists = new WeakMap();
@@ -163,6 +171,7 @@ export class StackListLayer extends ScreenCopyLayer {
   // the list's box and the reading position is kept by entry (#35).
   fitViewport(force = false) {
     if (!this.screen) return false;
+    if (mirrorsGrid(this.view)) return true;
     const rect = this._viewportRect();
     if (!rect.width || !rect.height) return false;
     const viewportChanged = this.frame.enhance.listCards &&
@@ -225,7 +234,7 @@ export class StackListLayer extends ScreenCopyLayer {
       else this._restoreAnchor();
     }
     this.viewportObserver ||= new ResizeObserver(() => {
-      if (readyLists.get(this.view) !== this) return;
+      if (readyLists.get(this.view) !== this || mirrorsGrid(this.view)) return;
       const rect = this.view.mainDisplay.getBoundingClientRect();
       // An article shrinks for the keyboard; a list keeps its content height.
       // Only width and font changes require preparing the list's layout again.

@@ -6,6 +6,7 @@ import { recordFor } from './reading_record';
 import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
 import { restoreSearchResultPosition } from './search_result_position';
+import { threadRowStep } from './repeat_search';
 
 // Continue the existing resume transaction after it reaches the verified full
 // board list. All filters use the same queue and prompt proof as normal search;
@@ -63,8 +64,9 @@ export function resumeSearchResults(core, context, done, position) {
     if (finished) return;
     const filter = search.filters[index];
     hold();
-    const steps = filter.kind === 'thread' ? null : buildSearchSteps(filter.kind, filter.value);
-    if (filter.kind !== 'thread' && !steps) return finish(false);
+    const thread = filter.kind === 'thread';
+    const steps = thread ? null : buildSearchSteps(filter.kind, filter.value);
+    if (!thread && !steps) return finish(false);
     const submit = () => enqueue({
       ...(steps ? steps[steps.length - 1] : { keys: 'S' }),
       kind: 'search-resume-submit',
@@ -79,15 +81,22 @@ export function resumeSearchResults(core, context, done, position) {
         else restoreSearchResultPosition(core, search, position, restored => finish(!restored.interrupted, restored));
       }
     });
-    // A prompt-less filter (Backspace) is one step, with no prompt to open.
-    if (steps && steps.length > 1) enqueue({ ...steps[0], kind: 'search-resume-open', onDone: submit });
+    // A prompt-less filter (Backspace) is one step, with no prompt to open. A
+    // thread inside the digest selects its digest row first, as a repeat does
+    // (#328); a row with another subject now cannot be replaced by a guess.
+    if (thread && filter.num) enqueue({
+      ...threadRowStep(filter), kind: 'search-resume-select',
+      onDone: result => result.selected ? submit() : finish(false)
+    });
+    else if (steps && steps.length > 1) enqueue({ ...steps[0], kind: 'search-resume-open', onDone: submit });
     else submit();
   };
   const first = search.filters[0];
   hold();
   if (first.kind !== 'thread') return run(0);
-  // Native S reads the selected source header. Select only by a verified AID;
-  // a deleted source cannot be replaced with a result number or keyword guess.
+  // Native S reads the selected source header. On the full list, select only
+  // by a verified AID; a deleted source cannot be replaced with a result
+  // number or keyword guess.
   if (!core.aidNavigation.selectArticle(search.board, first.aid, result => {
     if (finished) return;
     // AID navigation releases its own hold before invoking the callback,

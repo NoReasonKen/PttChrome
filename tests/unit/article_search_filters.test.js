@@ -21,6 +21,7 @@ import {
   cursorSubject,
   submitSearch,
   tryOpenSearchModal,
+  filterRefusal,
 } from "../../src/js/article_search";
 import { CommandQueue } from "../../src/js/command_queue";
 import { writeValues, readValuesWithDefault } from "../../src/js/pref_storage";
@@ -50,10 +51,40 @@ function list(footer, over) {
   rowTexts[23] = footer;
   return { rowTexts, rows: ROWS, curX: 0, curY: 5, inputField: false, listOwner: "article-list", ...over };
 }
+// PTT's Q box over the list: its AID line, or a bare pressanykey (no AID).
+function infoBox(aid) {
+  const f = list(FULL, { curY: 23 });
+  if (aid) f.rowTexts[2] = " 文章代碼(AID): #" + aid + " (Test) [ptt.cc] [Talk] x";
+  f.rowTexts[23] = "                      請按任意鍵繼續";
+  return f;
+}
 function prompt(text, footer = FULL) {
   const f = list(footer, { curY: 23 });
   f.rowTexts[23] = text;
   return f;
+}
+
+// The mobile easy-reading list drawing the list: it runs a search's steps one
+// after another (list_session._beginPassthroughBytes), as the queue path does.
+function mobileList(core, queue) {
+  core.mobile = true;
+  const owner = {
+    state: "active",
+    _beginPassthroughBytes: (steps) => {
+      const run = (i) =>
+        queue.enqueue({
+          ...steps[i],
+          fullRepaint: "fullRepaint" in steps[i] ? steps[i].fullRepaint : i === 0,
+          expect: steps[i].expect || (() => true),
+          onDone: (result) => {
+            steps[i].onDone?.(result);
+            if (i + 1 < steps.length) run(i + 1);
+          },
+        });
+      run(0);
+    },
+  };
+  core.activeListSession = () => owner;
 }
 
 function nativeCore(frame) {
@@ -73,7 +104,8 @@ function nativeCore(frame) {
       state: "active",
       readingPosition: () => ({ board: "Test", mode: "plain" }),
       // The article under the list cursor, as its row shows it (core._title).
-      selectedPostInfoTarget: () => (core._title ? { title: core._title } : null),
+      // core._num: its number, as the list's selected row gives it.
+      selectedPostInfoTarget: () => (core._title ? { num: core._num ?? null, title: core._title } : null),
     },
     buf: {
       rows: ROWS,
@@ -98,6 +130,11 @@ function nativeCore(frame) {
   };
   return { core, queue, sent, settle, flashListHint };
 }
+
+// The page stack as a Tab sees it: `captured`, what captureDigest keeps.
+const stack = (captured) => ({
+  captureDigest: vi.fn(() => captured), digestEntered: vi.fn(), leaveSearchPages: vi.fn(), searchEnded: vi.fn(),
+});
 
 describe("keys and availability", () => {
   test.each([
@@ -242,6 +279,20 @@ describe("steps", () => {
     expect(steps).toHaveLength(1);
     expect(steps[0].keys).toBe(key);
   });
+  test("S with onAid reads the article code first: Q, then a space dismisses the box and sends S", () => {
+    const onAid = vi.fn();
+    const steps = buildSearchSteps("sameTitle", "", { onAid });
+    expect(steps.map((s) => s.keys)).toEqual(["Q", " S"]);
+    expect(steps[0].fullRepaint).toBe(false);
+    expect(steps[1].fullRepaint).toBe(true);
+    const answer = steps[0].expect(null, infoBox("1gIeu-3A"));
+    expect(answer.info.aid).toBe("1gIeu-3A");
+    steps[0].onDone(answer);
+    expect(onAid).toHaveBeenCalledWith("1gIeu-3A");
+    steps[0].onDone({ info: null });
+    expect(onAid).toHaveBeenLastCalledWith(null);
+    expect(steps[1].expect(null, list(RESULTS))).toBe(true);
+  });
   test("one-step landing: results for S and Backspace, the digest for Tab", () => {
     const [same] = buildSearchSteps("sameTitle", "");
     expect(same.expect(null, list(RESULTS))).toBe(true);
@@ -302,12 +353,94 @@ describe("same title (S)", () => {
     core._title = "□ Re: [Talk] Beta topic";
     expect(tryOpenSearchModal(core, "S", null)).toBe(true);
     expect(core.openSearchModal).not.toHaveBeenCalled();
+    // Without the mobile easy-reading list (desktop, the native screen) no
+    // page keeps the results: nothing reads the article code first.
     expect(sent).toEqual(["S\f"]);
     settle(list(RESULTS));
     expect(core.searchInFlight).toBe(false);
     expect(readSearchResultsContext(core, "Test").filters).toEqual([{ kind: "sameTitle", value: "" }]);
+  });
+  test("from the mobile easy-reading list, S reads the article code first and can run again", () => {
+    const { core, queue, sent, settle } = nativeCore(list(FULL));
+    mobileList(core, queue);
+    core._title = "□ Re: [Talk] Beta topic";
+    expect(tryOpenSearchModal(core, "S", null)).toBe(true);
+    // A fresh S first reads the article code (Q), then dismisses the box and sends S.
+    expect(sent).toEqual(["Q"]);
+    settle(infoBox("1gIeu-3A"));
+    expect(sent).toEqual(["Q", " S\f"]);
+    settle(list(RESULTS));
+    expect(core.searchInFlight).toBe(false);
+    // Replayable: the article code and title, as the thread starter's context.
+    expect(readSearchResultsContext(core, "Test").filters).toEqual([
+      { kind: "thread", aid: "1gIeu-3A", title: "□ Re: [Talk] Beta topic" },
+    ]);
+    expect(validateSearchResultsContext(readSearchResultsContext(core, "Test"), "Test")).not.toBeNull();
     // Not a title search: no title history entry.
     expect(localStorage.getItem("pttchrome.searchHistory.v2")).toBeNull();
+  });
+  test("a post without an article code stays a live-only same-title search", () => {
+    const { core, queue, sent, settle } = nativeCore(list(FULL));
+    mobileList(core, queue);
+    core._title = "[Talk] Beta topic";
+    tryOpenSearchModal(core, "S", null);
+    settle(infoBox(null));
+    expect(sent).toEqual(["Q", " S\f"]);
+    settle(list(RESULTS));
+    expect(readSearchResultsContext(core, "Test").filters).toEqual([{ kind: "sameTitle", value: "" }]);
+  });
+  test("S added to a search in progress sends S alone and stays live-only", () => {
+    const { core, sent, settle } = nativeCore(list(RESULTS));
+    core._title = "[Talk] Beta topic";
+    recordSearchResults(core, { board: "Test", filters: [{ kind: "title", value: "Talk" }] });
+    expect(tryOpenSearchModal(core, "S", null)).toBe(true);
+    expect(sent).toEqual(["S\f"]);
+    settle(list(RESULTS));
+    expect(readSearchResultsContext(core, "Test").filters.map((f) => f.kind)).toEqual(["title", "sameTitle"]);
+  });
+  // Inside the digest `#AID` selects no row: S is kept by the digest row it
+  // ran on and its title, read from the list's selected row, so no Q goes out
+  // first (#328).
+  test("inside the digest, S from the mobile easy-reading list is kept by its digest row and title, with no Q", () => {
+    const { core, queue, sent, settle } = nativeCore(list(DIGEST));
+    mobileList(core, queue);
+    core._title = "□ [Talk] Beta topic";
+    core._num = 2;
+    expect(tryOpenSearchModal(core, "S", null)).toBe(true);
+    expect(sent).toEqual(["S\f"]);
+    settle(list(DIGEST));
+    expect(core.searchInFlight).toBe(false);
+    expect(readSearchResultsContext(core, "Test").filters).toEqual([
+      { kind: "digest", value: "" },
+      { kind: "thread", num: 2, title: "□ [Talk] Beta topic" },
+    ]);
+    expect(validateSearchResultsContext(readSearchResultsContext(core, "Test"), "Test")).not.toBeNull();
+    // A second S there is refused, as PTT would do nothing.
+    expect(filterRefusal("sameTitle", searchModeOf(core))).toBe("search-applied");
+  });
+  test("inside the digest, S without a row number, or off the mobile list, stays live-only", () => {
+    const pinned = nativeCore(list(DIGEST));
+    mobileList(pinned.core, pinned.queue);
+    pinned.core._title = "□ [Talk] Beta topic";
+    tryOpenSearchModal(pinned.core, "S", null);
+    pinned.settle(list(DIGEST));
+    expect(readSearchResultsContext(pinned.core, "Test").filters.map((f) => f.kind)).toEqual(["digest", "sameTitle"]);
+    const desktop = nativeCore(list(DIGEST));
+    desktop.core._title = "□ [Talk] Beta topic";
+    desktop.core._num = 2;
+    tryOpenSearchModal(desktop.core, "S", null);
+    expect(desktop.sent).toEqual(["S\f"]);
+    desktop.settle(list(DIGEST));
+    expect(readSearchResultsContext(desktop.core, "Test").filters.map((f) => f.kind)).toEqual(["digest", "sameTitle"]);
+  });
+  test("a replayable S (a thread) refuses a second S like a same-title one", () => {
+    const thread = { kind: "thread", aid: "1gIeu-3A", title: "[Talk] x" };
+    const mode = { select: true, digest: false, conditions: [thread] };
+    expect(filterRefusal("sameTitle", mode)).toBe("search-applied");
+    expect(filterRefusal("newPost", mode)).toBeNull();
+    expect(filterRefusal("sameTitle", { ...mode, select: false })).toBeNull();
+    const row = { kind: "thread", num: 2, title: "[Talk] x" };
+    expect(filterRefusal("sameTitle", { select: true, digest: true, conditions: [row] })).toBe("search-applied");
   });
   test("it works on the cursor row, so nothing is held back when no title shows", () => {
     const { core, sent } = nativeCore(list(FULL));
@@ -428,24 +561,36 @@ describe("running a filter", () => {
     settle(notice);
     expect(readSearchResultsContext(core, "Test")).toBeNull();
   });
+  // The stacked pages above the board's full list go, and the digest keeps
+  // that list under it (#328): from results, the full list's own layer.
   test("Tab enters the digest as PTT does: the search, the trail, the stacked pages go", () => {
     const { core, sent, settle } = nativeCore(list(RESULTS));
     recordSearchResults(core, { board: "Test", filters: [{ kind: "title", value: "foo" }] });
     core.articleShortcutSearch = { noteOtherSearch: vi.fn() };
-    core.navigationStack = { leaveSearchPages: vi.fn(), searchEnded: vi.fn() };
+    core.navigationStack = stack(null);
     expect(tryOpenSearchModal(core, "Tab", null)).toBe(true);
     expect(sent).toEqual(["\t\f"]);
-    expect(core.navigationStack.leaveSearchPages).not.toHaveBeenCalled();
+    expect(core.navigationStack.digestEntered).not.toHaveBeenCalled();
     settle(list(DIGEST));
     expect(core.searchInFlight).toBe(false);
     expect(readSearchResultsContext(core, "Test")).toBeNull();
-    expect(core.navigationStack.leaveSearchPages).toHaveBeenCalledWith("Test");
+    expect(core.navigationStack.digestEntered).toHaveBeenCalledWith(null, "Test");
+    expect(core.navigationStack.leaveSearchPages).not.toHaveBeenCalled();
+    expect(core.navigationStack.searchEnded).not.toHaveBeenCalled();
     expect(core.articleShortcutSearch.noteOtherSearch).toHaveBeenCalled();
+  });
+  test("Tab from the full list keeps it under the digest", () => {
+    const { core, settle } = nativeCore(list(FULL));
+    const page = {};
+    core.navigationStack = stack(page);
+    tryOpenSearchModal(core, "Tab", null);
+    settle(list(DIGEST));
+    expect(core.navigationStack.digestEntered).toHaveBeenCalledWith(page, "Test");
   });
   test("Tab inside the digest leaves it for the full list and drops the searches made there", () => {
     const { core, sent, settle } = nativeCore(list(DIGEST));
     recordSearchResults(core, { board: "Test", filters: [{ kind: "digest", value: "" }, { kind: "title", value: "a" }] });
-    core.navigationStack = { leaveSearchPages: vi.fn(), searchEnded: vi.fn() };
+    core.navigationStack = stack(null);
     expect(tryOpenSearchModal(core, "Tab", null)).toBe(true);
     expect(sent).toEqual(["\t\f"]);
     settle(list(DIGEST));
@@ -457,10 +602,12 @@ describe("running a filter", () => {
   });
   test("a Tab that does not land leaves the stack alone", () => {
     const { core, queue } = nativeCore(list(FULL));
-    core.navigationStack = { leaveSearchPages: vi.fn(), searchEnded: vi.fn() };
+    const page = {};
+    core.navigationStack = stack(page);
     tryOpenSearchModal(core, "Tab", null);
     queue.flush();
     expect(core.navigationStack.leaveSearchPages).not.toHaveBeenCalled();
+    expect(core.navigationStack.digestEntered).not.toHaveBeenCalled();
   });
   test("a busy operation swallows the key with its hint", () => {
     const { core, sent, flashListHint } = nativeCore(list(FULL));

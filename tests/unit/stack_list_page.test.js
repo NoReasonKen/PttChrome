@@ -1,4 +1,4 @@
-import { articleRow, identityRows } from '../../src/js/stack_list_page';
+import { articleRow, identityRows, KeptListPage } from '../../src/js/stack_list_page';
 
 // An article list frame as the list layer keeps it: three header rows, the
 // entries (bbs.c readdoent columns) and the footer.
@@ -60,4 +60,18 @@ test('rows an article cannot be told from, and none when the list lacks it', () 
   const lines = frame([entry(1, 'dave', 'Re: [Talk] Far topic'), entry(2, 'dave', 'Re: [Talk] Far topic')]);
   expect(identityRows(lines, BODY, { author: 'dave', title: 'Re: [Talk] Far topic', time: 'Fri Nov 20 10:00:00 2026' })).toEqual([BODY, BODY + 1]);
   expect(identityRows(lines, BODY, { author: 'dave', title: '[Talk] Other topic' })).toEqual([]);
+});
+
+// The number PTT's selection is on, by which the article shortcut search finds
+// an article opened from the digest there again (#328): the row opened from
+// until a replacement in place moves it.
+test('the selection\'s number: the row the article was opened from, then the row followed to', () => {
+  // PTT's cursor mark in the number column's first cell.
+  const selected = line => [{ ch: '>', isLeadByte: false }, ...line.slice(1)];
+  const page = new KeptListPage({ lines: frame([entry(1, 'alice', '[Talk] Beta topic'), selected(entry(2, 'bob', '[Talk] Delta topic'))]),
+    enhance: { listScroll: { bodyStart: BODY } } });
+  expect(page.followedNum()).toBe(2);
+  expect(page.follow({ author: 'alice', title: '[Talk] Beta topic' }, true, false)).toBe(BODY);
+  expect(page.followedNum()).toBe(1);
+  expect(new KeptListPage({ lines: frame([entry(1, 'alice', '[Talk] Beta topic')]), enhance: { listScroll: { bodyStart: BODY } } }).followedNum()).toBe(null);
 });

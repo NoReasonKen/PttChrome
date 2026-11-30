@@ -213,3 +213,47 @@ test('a digest frame cannot complete a pending search restoration', () => {
   submit.onFail('unexpected-screen');
   expect(a.done).toHaveBeenCalledExactlyOnceWith({ ok: false });
 });
+
+// An S made inside the digest is kept by its digest row (#328): recovery
+// enters the digest, jumps to that row and sends S only when the row still
+// has the recorded subject.
+describe('a same-title search made inside the digest', () => {
+  const row = { kind: 'thread', num: 2, title: '□ [Talk] Beta topic' };
+  const digestThread = search([{ kind: 'digest', value: '' }, row]);
+  const landed = (num, title) => {
+    const rowTexts = Array.from({ length: 24 }, () => '');
+    rowTexts[0] = '【板主:test】看板《Test》';
+    rowTexts[5] = '>' + String(num).padStart(6) + '     9/01 alice        □ ' + title;
+    rowTexts[23] = ' 文摘列表 [←]離開 [→]閱讀';
+    return { rowTexts, rows: 24, curX: 0, curY: 5, boardName: 'Test', cursorRowNum: num };
+  };
+  const toRow = a => {
+    resumeSearchResults(a.core, digestThread, a.done);
+    const tab = a.next();
+    expect(tab.keys).toBe('\t');
+    a.accept(tab, '文摘列表');
+    const jump = a.next();
+    expect(jump.keys).toBe('2\r');
+    return jump;
+  };
+
+  test('is recovered by its digest row, then S', () => {
+    const a = app();
+    const jump = toRow(a);
+    jump.onDone(jump.expect(null, landed(2, '[Talk] Beta topic')));
+    const submit = a.next();
+    expect(submit.keys).toBe('S');
+    a.accept(submit, '文摘列表');
+    expect(a.done).toHaveBeenCalledExactlyOnceWith({ ok: true });
+    expect(readSearchResultsContext(a.core, 'Test')).toEqual(digestThread);
+  });
+
+  test('fails without S when the row now has another subject', () => {
+    const a = app();
+    const jump = toRow(a);
+    jump.onDone(jump.expect(null, landed(2, '[Talk] Delta topic')));
+    expect(a.pending).toEqual([]);
+    expect(a.done).toHaveBeenCalledExactlyOnceWith({ ok: false });
+    expect(readSearchResultsContext(a.core, 'Test')).toBeNull();
+  });
+});

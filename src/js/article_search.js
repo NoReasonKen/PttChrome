@@ -25,7 +25,7 @@ import {
 } from './screen_titles';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { recordFor } from './reading_record';
-import { SLOW_STEP_BUDGET } from './aid_navigation';
+import { SLOW_STEP_BUDGET, postInfoQueryStep } from './aid_navigation';
 import {
   candidateSearchResults, recordSearchResults, clearSearchResultsContext,
   readSearchResultsContext, MAX_SEARCH_RESULTS_FILTERS
@@ -308,7 +308,7 @@ export function buildSearchSteps(kind, text, cb) {
   // A filter that asks nothing is one step: its key is the whole command, and
   // what it lands on is proven by the caller's expect (submitSearch).
   if (def && def.input === 'none') {
-    return [{
+    const direct = {
       keys: key,
       kind: 'search-direct',
       ...SLOW_STEP_BUDGET,
@@ -317,7 +317,21 @@ export function buildSearchSteps(kind, text, cb) {
       },
       onFail: c.onFail,
       onDone: c.onDone
-    }];
+    };
+    // c.onAid: S reads the cursor article's code first (Q), so the search can be
+    // replayed as `#AID` + S. The space of the S step dismisses the Q box, whose
+    // closing pressanykey eats one key; that step repaints (the Q one must not).
+    if (kind === 'sameTitle' && c.onAid) {
+      return [{
+        ...postInfoQueryStep(),
+        kind: 'search-aid',
+        onFail: c.onFail,
+        onDone: function(answer) {
+          c.onAid(answer?.info?.aid || null);
+        }
+      }, { ...direct, keys: ' ' + key, fullRepaint: true }];
+    }
+    return [direct];
   }
   if (!key || !value) return null;
   return [
@@ -595,10 +609,29 @@ export function submitSearch(core, kind, text, cb) {
   let searchPage = null;
   // The condition a prompt-less filter adds is known before it goes out: there
   // is no prompt to tell an added condition from a new search, so the results
-  // on screen do. Once-only S is not replayable (it reads the cursor row).
+  // on screen do. A fresh S (not in results) from the mobile easy-reading
+  // list, whose results the page stack keeps (#303), is recorded as the
+  // replayable `thread` (#328), with the title of the list's selected row. On
+  // the full list it reads the cursor article's code with Q first, inside the
+  // list's frozen transaction (`#AID` + S). Inside the digest, where `#AID`
+  // selects no row, the selected row's digest number is kept instead (its
+  // number jump + S, the row's subject checked between). Without a code, a
+  // number or a title, or anywhere else, it stays a live-only sameTitle.
   if (direct && adds) {
     candidate = candidateSearchResults(core, board, { kind, value: '' }, mode.select, mode.digest);
   }
+  const keepsPages = !!core?.mobile && typeof core.activeListSession === 'function' && !!core.activeListSession();
+  const threadRow = kind === 'sameTitle' && !mode.select && keepsPages && board
+    ? core.listSession?.selectedPostInfoTarget?.() : null;
+  const threadTitle = typeof threadRow?.title === 'string' && threadRow.title.trim() ? threadRow.title : null;
+  if (threadTitle && mode.digest) {
+    candidate = candidateSearchResults(core, board, { kind: 'thread', num: threadRow.num, title: threadTitle }, false, true) ||
+      candidate;
+  }
+  const readAid = threadTitle && !mode.digest ? aid => {
+    if (!aid) return;
+    candidate = candidateSearchResults(core, board, { kind: 'thread', aid, title: threadTitle }) || candidate;
+  } : null;
   const end = function(outcome) {
     if (bm) recordFor(core).end(bm, outcome);
     bm = null;
@@ -612,14 +645,16 @@ export function submitSearch(core, kind, text, cb) {
       if (!adds && kind !== 'board') {
         // Entering or leaving the digest drops every search, as PTT does
         // (bbs.c#board_digest → board_select): the context, the search trail and
-        // the pages stacked above the board's list go, so Back is the digest's own.
+        // the pages stacked above the board's full list go. The digest keeps
+        // that full list under it, so Back from it shows the list at once (#328).
         clearSearchResultsContext(core);
         core.articleShortcutSearch?.noteOtherSearch();
-        core.navigationStack?.leaveSearchPages(board);
+        if (a?.digest) core.navigationStack?.digestEntered(searchPage, board);
+        else core.navigationStack?.leaveSearchPages(board);
       } else if (a?.searchResults || (!(direct && a?.searchNotice) && isSearchResultsFrame(searchGateFacts(core), board, true, mode.digest)))
         recordSearchResults(core, candidate);
       // Only results verified on landing push a page; a notice pushes nothing.
-      core.navigationStack?.searchEnded(searchPage, !!a?.searchResults);
+      if (!a?.digest) core.navigationStack?.searchEnded(searchPage, !!a?.searchResults);
       end('done');
       if (c.onDone) c.onDone(a, b);
     },
@@ -647,7 +682,7 @@ export function submitSearch(core, kind, text, cb) {
       // Keeping it in flight until the final list would deadlock that owner.
       return boardNoteDecision({ ...landing, ...classified }).action === 'skip';
     }
-  }] : buildSearchSteps(kind, text, callbacks);
+  }] : buildSearchSteps(kind, text, readAid ? { ...callbacks, onAid: readAid } : callbacks);
   if (!built || !core) return false;
   // The native prompt distinguishes a new search from an added condition even
   // on legacy captions. A generic select-mode list may instead be a digest.
@@ -686,7 +721,8 @@ export function submitSearch(core, kind, text, cb) {
     candidate = candidateSearchResults(core, board, { kind, value: normalizeSearchText(kind, text) }, append, mode.digest);
   };
   if (direct && board) {
-    built[0].expect = (snapshot, landing) => {
+    // The S step is last: a Q step may stand before it.
+    built[built.length - 1].expect = (snapshot, landing) => {
       const last = landing.rowTexts[landing.rows - 1] || '';
       if (landing.curY === landing.rows - 1 && SEARCH_RESULT_NOTICE.test(last)) return { searchNotice: true };
       if (kind === 'digest') return directFilterLanded(kind, landing) && isBoardArticleList(landing, board)
@@ -711,8 +747,10 @@ export function submitSearch(core, kind, text, cb) {
   }
   bm = recordFor(core).begin(kind === 'board' ? 'board-search' : 'article-search');
   // A condition pushes its results over the list it is made on (#303); the
-  // digest and a board jump are no condition.
+  // digest and a board jump are no condition. The digest keeps the full list
+  // it is entered from under it (#328).
   if (adds) searchPage = core.navigationStack?.captureSearch() || null;
+  else if (kind === 'digest') searchPage = core.navigationStack?.captureDigest() || null;
   // 列表好讀接管中：凍結交易、結果列表一落地就回好讀（最後一步從 prompt 送出，
   // 見 list_session._beginLandingTransaction）。認不出（找不到的 vmsg、進板畫面）
   // 也不翻原生：凍著等靜置再判定（list_session._holdLanding，#206）。
@@ -721,7 +759,7 @@ export function submitSearch(core, kind, text, cb) {
     // key or from the search sheet. A condition pushed over shortcut search
     // results is not one: Back unwinds it to those results, which keep their
     // route back to the source article (#49, #303).
-    const stacked = searchPage && core.navigationStack.holdsShortcutResults();
+    const stacked = adds && searchPage && core.navigationStack.holdsShortcutResults();
     if (core.articleShortcutSearch && !stacked) core.articleShortcutSearch.noteOtherSearch();
     return true;
   }
@@ -762,7 +800,9 @@ export function filterRefusal(kind, mode) {
   const def = filterDef(kind);
   if (!def || !mode) return null;
   if (def.inResultsOnly && !mode.select) return 'search-needs-results';
-  if (def.once && mode.select && mode.conditions.some(f => f.kind === kind)) return 'search-applied';
+  // A same-title search read as its thread (the article code) counts as S done.
+  const done = f => f.kind === kind || (kind === 'sameTitle' && f.kind === 'thread');
+  if (def.once && mode.select && mode.conditions.some(done)) return 'search-applied';
   return null;
 }
 

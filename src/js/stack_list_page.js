@@ -93,6 +93,12 @@ export class KeptListPage {
     return this.session?.search || null;
   }
 
+  // What the app knew of these results' search as they were left, including
+  // what cannot run again (#328), or null.
+  get liveSearch() {
+    return this.session?.liveSearch || null;
+  }
+
   // The frame row this page shows selected, or -1.
   selectedRow() {
     const lines = this.frame.lines;
@@ -114,6 +120,14 @@ export class KeptListPage {
     this.followed = row;
     this.markRead(row, article);
     return row;
+  }
+
+  // The number of the entry PTT's selection is on as this page tracks it: the
+  // row it was last followed to, else the row the article was opened from;
+  // or null.
+  followedNum() {
+    const row = this.followed ?? this.selectedRow();
+    return (row >= 0 && listEntryOf(rowToText(this.frame.lines[row]))?.num) || null;
   }
 
   // `article` was read with PTT's selection no longer followed

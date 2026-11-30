@@ -8,7 +8,8 @@ import { Handoff } from '../../src/js/stack_handoff';
 const mock = vi.hoisted(() => ({ results: false, layers: [] }));
 vi.mock('../../src/js/search_results_screen', () => ({
   isSearchResultsFrame: () => mock.results,
-  isFullBoardListFrame: () => !mock.results
+  isFullBoardListFrame: () => !mock.results,
+  showsDigestFooter: () => false
 }));
 
 vi.mock('../../src/js/stack_list_layer', () => ({

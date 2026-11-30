@@ -1,7 +1,25 @@
-import { buildSearchSteps } from './article_search';
-import { SLOW_STEP_BUDGET, AID_NOT_FOUND_RE, aidSearchLanded } from './aid_navigation';
-import { isBoardArticleList, searchResultsLanded, SEARCH_RESULT_NOTICE } from './search_results_screen';
+import { buildSearchSteps, searchGateFacts } from './article_search';
+import { SLOW_STEP_BUDGET, AID_NOT_FOUND_RE, aidSearchLanded, numJumpLanded } from './aid_navigation';
+import { isBoardArticleList, searchResultsLanded, showsDigestFooter, SEARCH_RESULT_NOTICE } from './search_results_screen';
 import { validateSearchResultsContext } from './search_results_context';
+import { subjectOfListText, subjectOfListTitle } from './comment_parse';
+import { subjectMatches } from './long_push_anchor';
+
+// Inside the digest `#AID` selects no row, so a same-title search made there
+// is kept by its digest row number (#328) and selected again by that number.
+// PTT's S reads the cursor row's subject alone (read.c#select_read, RS_TITLE):
+// once the jump lands, `selected` says whether the row still has the recorded
+// title's subject, without which S would be another search. Shared with the
+// recovery after a reconnect (resume_search_results).
+export function threadRowStep(thread) {
+  return {
+    keys: thread.num + '\r',
+    fullRepaint: true,
+    expect: (snapshot, facts) => numJumpLanded(facts, thread.num) && {
+      selected: subjectMatches(subjectOfListText(facts.rowTexts[facts.curY] || ''), subjectOfListTitle(thread.title))
+    }
+  };
+}
 
 // Search results that Back reveals may have lost their search in PTT. A
 // board jump from an article opened from them lands on the board's full list,
@@ -39,8 +57,9 @@ export function repeatSearch(core, context, done) {
   });
   const run = index => {
     const filter = search.filters[index];
-    const steps = filter.kind === 'thread' ? null : buildSearchSteps(filter.kind, filter.value);
-    if (filter.kind !== 'thread' && !steps) return finish(false);
+    const thread = filter.kind === 'thread';
+    const steps = thread ? null : buildSearchSteps(filter.kind, filter.value);
+    if (!thread && !steps) return finish(false);
     const submit = () => enqueue({
       ...(steps ? steps[steps.length - 1] : { keys: 'S' }),
       kind: 'repeat-search-submit',
@@ -55,17 +74,28 @@ export function repeatSearch(core, context, done) {
         else finish(true);
       }
     });
-    // A prompt-less filter (Backspace) is one step, with no prompt to open.
-    if (steps && steps.length > 1) enqueue({ ...steps[0], kind: 'repeat-search-open', fullRepaint: true, onDone: submit });
+    // A prompt-less filter (Backspace) is one step, with no prompt to open. A
+    // thread inside the digest selects its row first; one whose row has
+    // another subject now cannot be replaced by a guess.
+    if (thread && filter.num) enqueue({
+      ...threadRowStep(filter), kind: 'repeat-search-select',
+      onDone: result => result.selected ? submit() : finish(false)
+    });
+    else if (steps && steps.length > 1) enqueue({ ...steps[0], kind: 'repeat-search-open', fullRepaint: true, onDone: submit });
     else submit();
   };
   const first = search.filters[0];
   if (first.kind !== 'thread') {
-    run(0);
+    // PTT's Left from results inside the digest lands on the digest itself
+    // (#328): the Tab would leave it, so only the conditions run there.
+    const start = inDigest && showsDigestFooter(searchGateFacts(core)) ? 1 : 0;
+    if (start < search.filters.length) run(start);
+    else finish(true);
     return true;
   }
-  // Native S reads the selected article: select the thread's article by its
-  // code first. A deleted one cannot be replaced by a guess.
+  // Native S reads the selected article: on the full list, select the
+  // thread's article by its code first. A deleted one cannot be replaced by a
+  // guess.
   enqueue({
     keys: '#' + first.aid + '\r', kind: 'repeat-search-select', fullRepaint: true,
     expect: (snapshot, facts) => {

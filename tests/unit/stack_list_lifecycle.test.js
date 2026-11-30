@@ -105,6 +105,27 @@ test('a width and font change prepares the list box instead of the article box',
   expect(captured.viewportPx).toBe(300);
 });
 
+test('a prepared list keeps its layout while the real screen mirrors PTT\'s grid', async () => {
+  const { layer, view } = captureList({ cards: true });
+  layer.prepare();
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  // A route running under a cover shows PTT's own screen, scaled down to fit
+  // its 80 columns, on the real screen.
+  Object.assign(view, { bbscore: { mobile: true }, mobileSurface: 'grid', chh: 9 });
+  view.mainDisplay.style.width = '300px';
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  expect(layer.el.style.fontSize).toBe('20px');
+  // Revealed over the mirror, it still shows the easy-reading list.
+  expect(layer.fitViewport()).toBe(true);
+  expect(layer.el.style.fontSize).toBe('20px');
+  expect(layer.el.style.width).toBe('360px');
+  // Back to the easy-reading list, it fits the real screen again.
+  Object.assign(view, { mobileSurface: 'list', chh: 24 });
+  view.mainDisplay.style.width = '320px';
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  expect(layer.el.style.fontSize).toBe('24px');
+});
+
 test('a keyboard-only fit during a drag never shifts the layer sideways', () => {
   const { layer, view } = captureList({ cards: true });
   layer.show(false);

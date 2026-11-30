@@ -143,7 +143,8 @@ test.describe('the search sheet', () => {
     await confirm(page);
     await waitList(page, { has: ['Beta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
     await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['S']);
+    // S reads the article code first (Q); the space dismisses that info box, then S.
+    expect(await sentSinceMark(page)).toEqual(['Q', ' S']);
   });
 
   test('price is in the sheet\'s history and runs again from it', async ({ page }) => {
@@ -348,13 +349,15 @@ test.describe('the digest, in the More sheet', () => {
     await tapShortcut(page, 'thread');
     await waitList(page, { has: ['Re: [Talk] Beta topic'], lacks: ['Alpha topic'] });
     await waitIdle(page);
-    const pages = () => page.evaluate(() => window.__app.navigationStack.stack.pages.map((p) => p.kind + (p.results ? ':results' : '')));
+    const pages = () => page.evaluate(() => window.__app.navigationStack.stack.pages.map((p) =>
+      p.kind + (p.digest ? ':digest' : '') + (p.results ? ':results' : '')));
     expect((await pages()).length).toBeGreaterThanOrEqual(5);
 
     await more(page, '__digest');
     await waitList(page, { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic'] });
     await listActive(page);
-    expect(await pages()).toEqual(['home', 'articleList']);
+    // The digest stays over the board's full list, whose layer Back from it shows (#328).
+    expect(await pages()).toEqual(['home', 'articleList', 'articleList:digest']);
     await more(page, '__digest');
     await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
     await listActive(page);

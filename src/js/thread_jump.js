@@ -8,7 +8,7 @@ import { articleContextFromListRow, articleContextFromScreen, pageArticleNums } 
 import { searchResultIdentity } from './search_result_anchor';
 import { parseStatusRow } from './string_util';
 import { HiddenArticleRoute } from './hidden_article_route';
-import { isBoardArticleList, isSearchResultsFrame, searchResultsLanded } from './search_results_screen';
+import { isBoardArticleList, isSearchResultsFrame, searchResultsLanded, showsDigestFooter } from './search_results_screen';
 import { readSearchResultsContext } from './search_results_context';
 import { createUnderlay, raiseSurfaces, releaseSurfaces, paintSurfaces, slideDuration, freezeScroll } from './stack_motion';
 import { STACK_NOTICE_MS } from './stack_layer';
@@ -129,12 +129,18 @@ export class ThreadJump extends HiddenArticleRoute {
       facts.curY >= 3 && facts.curY < facts.rows - 1 && facts;
   }
 
-  // The full list, the cursor on the source article.
+  // The list Left returned to, the cursor on the source article: the full
+  // list, or a subset whose answer stands.
   _fromList(facts) {
     const board = this.source.board;
     const key = searchResultIdentity(cursorText(facts));
-    // Opened from search results, the jump already searched the thread.
-    if (this.inResults || isSearchResultsFrame(facts, board, false) || !key) return this._native(false);
+    // Opened from search results, the jump already searched the thread. In
+    // the digest (文摘列表, #298), a list of its own numbering that PTT's
+    // thread keys scanned, PTT's answer stands too: S there searches the
+    // digest under the digest's caption, and its Left stays in the digest, so
+    // the route through the full list cannot follow (#328).
+    if (this.inResults || isSearchResultsFrame(facts, board, false) || showsDigestFooter(facts) || !key)
+      return this._native(false);
     this.sourceNum = facts.cursorRowNum ?? pageArticleNums(facts.rowTexts, facts.curY)[facts.curY];
     this.sourceKey = key;
     this._enqueue({

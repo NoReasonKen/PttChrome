@@ -99,6 +99,15 @@ test("the trail stores lightweight serializable origins, not screens or callback
   expect(backStep(restored).origin.position).not.toHaveProperty("listOwner");
 });
 
+test("an origin searched inside the digest keeps its number there, which Back reopens it by", () => {
+  const trail = searchedFrom(null, { ...origin("A"), digest: { num: 77, stale: true } });
+  expect(backStep(trail).origin.digest).toEqual({ num: 77 });
+  expect(backStep(searchedFrom(null, origin("A"))).origin).not.toHaveProperty("digest");
+  // A stored trail keeps it, and stays valid.
+  const record = recoveryRecord(trail, { kind: "list", board: "Test" }, 1000);
+  expect(readRecoveryRecord(JSON.parse(JSON.stringify(record)), 1000).trail.origins[0].digest).toEqual({ num: 77 });
+});
+
 test("a search from another board starts a new trail instead of extending the old one", () => {
   let trail = searchedFrom(null, origin("A"));
   trail = searchedFrom(trail, origin("Z", "author", "Other"));

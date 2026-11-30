@@ -613,12 +613,13 @@ describe("transitionListSession (full table)", () => {
     );
     // The layer's search results, but PTT answers with its full list: their
     // search runs again, and the layer resumes once PTT shows the results. A
-    // search that cannot run again rebuilds from PTT's list.
+    // search that cannot run again rebuilds from PTT's list, whose search
+    // context is gone with it (#328).
     const left = { keepsLayer: true, layerResultsLeft: true };
     T("suspended", settle("clean-list", { ...left, layerSearch: "repeatable" }), "suspended", ["repeat-layer-search"]);
     T("suspended", settle("clean-list", { ...left, layerSearch: "running" }), "suspended", []);
     T("suspended", settle("clean-list", { ...left, layerSearch: "repeatable", inFlightKind: "leave" }), "suspended", []);
-    T("suspended", settle("clean-list", { ...left, layerSearch: null }), "active", ["resume-buffer", "rebuild"]);
+    T("suspended", settle("clean-list", { ...left, layerSearch: null }), "active", ["drop-search-context", "resume-buffer", "rebuild"]);
     // 不變量 17：退文落點只剩置底文 → 不 re-seed，停在原生鏡像等下一幀
     T(
       "suspended",
@@ -650,7 +651,7 @@ describe("transitionListSession (full table)", () => {
     T("functionMode", settle("clean-list", { keepsLayer: true, inFlightKind: "leave-board" }), "functionMode", []);
     const left = { keepsLayer: true, layerResultsLeft: true };
     T("functionMode", settle("clean-list", { ...left, layerSearch: "repeatable" }), "suspended", ["repeat-layer-search"]);
-    T("functionMode", settle("clean-list", { ...left, layerSearch: null }), "active", ["resume-buffer", "rebuild"]);
+    T("functionMode", settle("clean-list", { ...left, layerSearch: null }), "active", ["drop-search-context", "resume-buffer", "rebuild"]);
   });
 });
 
@@ -694,8 +695,8 @@ describe("the leave's revealing Back", () => {
 
 // A results page's live layer keeps the search that found them, to run it
 // again when Back shows them after PTT left them (#303). A same-title search
-// (native S) reads PTT's cursor row and cannot run again: the layer keeps no
-// search, and Back lands on PTT's full list at once.
+// (S) runs again as its article code (a thread) when the code was read; one
+// without it (native S on the cursor row) cannot, and the layer keeps no search.
 describe("the search a results layer keeps", () => {
   function results(filters) {
     const core = {};
@@ -711,7 +712,14 @@ describe("the search a results layer keeps", () => {
       .toEqual({ board: "Test", filters: [{ kind: "title", value: "Alpha" }, { kind: "author", value: "alice" }] });
   });
 
-  test("a same-title search, alone or under a condition, is not", () => {
+  test("a same-title search is kept as its thread, alone or under a condition", () => {
+    const thread = { kind: "thread", aid: "1gIeu-3A", title: "[Talk] x" };
+    expect(results([thread])).toEqual({ board: "Test", filters: [thread] });
+    expect(results([thread, { kind: "title", value: "Re:" }]))
+      .toEqual({ board: "Test", filters: [thread, { kind: "title", value: "Re:" }] });
+  });
+
+  test("a same-title search with no article code is not kept", () => {
     expect(results([{ kind: "sameTitle", value: "" }])).toBeNull();
     expect(results([{ kind: "sameTitle", value: "" }, { kind: "title", value: "Re:" }])).toBeNull();
   });
