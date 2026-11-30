@@ -236,7 +236,11 @@ async function main() {
     root: ROOT,
     logLevel: 'error',
     appType: 'custom',
-    server: { middlewareMode: true, hmr: false, ws: false },
+    // One-shot module load: no file watcher. Watching the root follows the
+    // .claude symlink of a linked worktree into every other checkout and back,
+    // growing until the process runs out of memory. An ignore glob for
+    // .claude/** would not do: a worktree's own root sits under .claude/.
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] }
   });
   try {

@@ -3,11 +3,12 @@ const { bootThreadBoard, FAR_BOARD } = require('../helpers/thread_jump');
 const { assertScrollCapacity, waitRectStable, waitScrollStable } = require('../helpers/layout');
 const { revealArticleDrawer } = require('../helpers/article_gestures');
 const { touchDrag } = require('../helpers/real_input');
+const { reviewShot } = require('../helpers/shots');
 
 // Keep the destination's first page taller than the viewport. A short page
 // automatically clamps scrollTop to zero and conceals source-position carryover.
 for (const [source, target, key] of [[600, 40, '['], [40, 1, '['], [1, 40, ']'], [40, 1, '=']]) {
-  test(`a same-thread ${key} jump from scrolled article ${source} opens ${target} at the top`, async ({ page }, testInfo) => {
+  test(`a same-thread ${key} jump from scrolled article ${source} opens ${target} at the top`, async ({ page }) => {
     await page.setViewportSize({ width: 412, height: 840 });
     await bootThreadBoard(page, { open: source, thread: FAR_BOARD.map(a => ({ ...a, lines: 100, withHeader: true, wrapBody: true })) });
     await expect.poll(() => page.evaluate(() => window.__app.easyReading.easyReadingReachedPageEnd)).toBe(true);
@@ -25,10 +26,7 @@ for (const [source, target, key] of [[600, 40, '['], [40, 1, '['], [1, 40, ']'],
     await waitScrollStable(page, main);
     await assertScrollCapacity(page, main, Math.min(sourceTop, 200));
     expect(await page.evaluate(() => window.__app.view.mainDisplay.scrollTop)).toBe(0);
-    if (process.env.E2E_ARTIFACT_DIR && source === 40 && key === '[') {
-      const screenshot = await page.screenshot();
-      await testInfo.attach('article-origin', { body: screenshot, contentType: 'image/png' });
-    }
+    if (source === 40 && key === '[') await reviewShot(page, 'article-origin');
   });
 }
 

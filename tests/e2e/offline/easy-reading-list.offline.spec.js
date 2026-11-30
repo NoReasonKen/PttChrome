@@ -22,6 +22,7 @@ const {
 // （tests/unit/e2e_layout_settle.test.js 靜態守護）。
 const { answerHelpKey, drawHelpPage } = require('../helpers/help_menu');
 const { waitRectStable, waitScrollStable, installPaintedFrameProbe } = require('../helpers/layout');
+const { LIST_REFUSED_KEYS } = require('../helpers/key_premises');
 const {
   pasteText,
   imeSetComposition,
@@ -365,7 +366,7 @@ test.describe('文章列表好读模式（离线）', () => {
       // Tab and Backspace are not here: they are the digest and thread-starter
       // filters (#298, list_search_filters.offline.spec.js); nor Ctrl+P, the
       // writing page for a post (#208, mobile_compose.offline.spec.js).
-      for (const key of ['z', 'Alt+t', 'c']) {
+      for (const key of LIST_REFUSED_KEYS) {
         await page.evaluate(() => {
           const el = document.querySelector('.ListHint');
           if (el) el.textContent = '';

@@ -5,19 +5,52 @@ import { pathToFileURL } from "node:url";
 
 const instruction = "Stage the intended changes, then run yarn verify:commit --check build before committing.";
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const floatingToolSources = new Set([
-  "index.html", "src/css/main.css", "src/js/stack_layer.js", "src/js/term_ui.js",
-  "src/js/term_view.js", "src/render/screen.js", "src/render/merge_buttons.js",
-]);
-const floatingToolSpecs = [
-  { project: "offline", spec: "tests/e2e/offline/debug_record.offline.spec.js" },
-  { project: "offline", spec: "tests/e2e/offline/lights_on.offline.spec.js" },
-  { project: "offline-mobile", spec: "tests/e2e/offline/mobile_debug_home.offline.spec.js" },
-  { project: "offline-mobile", spec: "tests/e2e/offline/mobile_float_tools.offline.spec.js" },
-];
-const mobileKeyboardSpecs = [
-  { project: "offline-mobile", spec: "tests/e2e/offline/mobile_toolbar.offline.spec.js" },
-  { project: "offline-mobile", spec: "tests/e2e/offline/mobile_prepared_list.offline.spec.js" },
+const mobileSpecs = names => names.map(name => ({ project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js` }));
+// Source-to-spec rules: a staged change matching `files` (exact paths) or `prefixes` requires `specs`.
+// Add a group here when a shared module has consumers that its own tests do not cover.
+const offlineSpecGroups = [
+  {
+    name: "floating tools",
+    files: new Set([
+      "index.html", "src/css/main.css", "src/js/stack_layer.js", "src/js/term_ui.js",
+      "src/js/term_view.js", "src/render/screen.js", "src/render/merge_buttons.js",
+    ]),
+    prefixes: [],
+    specs: [
+      { project: "offline", spec: "tests/e2e/offline/debug_record.offline.spec.js" },
+      { project: "offline", spec: "tests/e2e/offline/lights_on.offline.spec.js" },
+      ...mobileSpecs(["mobile_debug_home", "mobile_float_tools"]),
+    ],
+  },
+  {
+    name: "mobile keyboard",
+    files: new Set(["src/js/mobile_layout.js"]),
+    prefixes: ["src/components/MobileToolbar/"],
+    specs: mobileSpecs(["mobile_toolbar", "mobile_prepared_list"]),
+  },
+  {
+    name: "stack layer geometry",
+    files: new Set([
+      "src/css/main.css", "src/js/stack_layer.js", "src/js/stack_list_layer.js",
+      "src/js/stack_motion.js", "src/css/article_gestures.css",
+    ]),
+    prefixes: [],
+    specs: mobileSpecs(["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"]),
+  },
+  {
+    name: "list page stack and search",
+    files: new Set([
+      "src/js/list_session.js", "src/js/navigation_stack.js", "src/js/stack_handoff.js",
+      "src/js/article_search.js", "src/js/article_shortcut_search.js",
+    ]),
+    prefixes: [],
+    specs: mobileSpecs([
+      "mobile_stack_list_search", "mobile_article_nested_search", "mobile_article_shortcut_search",
+      "mobile_stack_search_source", "mobile_stack_list_kept", "mobile_stack_back_queue",
+      "mobile_stack_search_results", "mobile_list_search_filters", "mobile_article_search_recovery",
+      "mobile_list_rotation",
+    ]),
+  },
 ];
 
 export function assertOfflineSpecs(root, selections) {
@@ -46,12 +79,8 @@ export function assertOfflineSpecs(root, selections) {
 
 export function requiredOfflineSpecs(root) {
   const changed = git(root, "diff", "--cached", "--name-only", "-z").split("\0");
-  const required = [];
-  if (changed.some(file => floatingToolSources.has(file))) required.push(...floatingToolSpecs);
-  if (changed.some(file => file === "src/js/mobile_layout.js" || file.startsWith("src/components/MobileToolbar/"))) {
-    required.push(...mobileKeyboardSpecs);
-  }
-  return required.map(selection => ({ ...selection }));
+  const matches = group => changed.some(file => group.files.has(file) || group.prefixes.some(prefix => file.startsWith(prefix)));
+  return offlineSpecGroups.filter(matches).flatMap(group => group.specs).map(selection => ({ ...selection }));
 }
 
 export function selectOfflineSpecs(root, requested = []) {
