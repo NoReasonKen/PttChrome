@@ -22,6 +22,7 @@ import {
   Checkbox,
   Drawer,
   Box,
+  Menu,
 } from "@mantine/core";
 import { i18n } from "../../js/i18n";
 import {
@@ -103,14 +104,14 @@ const readKeyboardInset = () => {
   }
 };
 
-function useKeyboardUp(enabled) {
-  const [up, setUp] = useState(() => enabled && readKeyboardInset() > 0);
+function useKeyboardInset(enabled) {
+  const [inset, setInset] = useState(() => (enabled ? readKeyboardInset() : 0));
   useEffect(() => {
     if (!enabled) {
-      setUp(false);
+      setInset(0);
       return undefined;
     }
-    const sync = () => setUp(readKeyboardInset() > 0);
+    const sync = () => setInset(readKeyboardInset());
     sync();
     // The variable is an inline style on <html>: a style mutation is the one
     // signal that works for the web (visualViewport) and the APK (native IME).
@@ -121,11 +122,29 @@ function useKeyboardUp(enabled) {
     });
     return () => observer.disconnect();
   }, [enabled]);
-  return up;
+  return inset;
 }
 
-// A tap on a tool must not move the focus: the keyboard stays up and the caret stays.
-const keepFocus = (event) => event.preventDefault();
+// How far the keyboard reaches above the bottom of the visual viewport, the
+// area a menu (floating-ui) keeps inside. The browser's keyboard shrinks the
+// visual viewport, so it adds nothing; the APK's keyboard covers the WebView
+// without shrinking it, and only --vv-kb-inset knows it is there.
+const keyboardBelowViewport = (inset) => {
+  const vv = typeof window !== "undefined" ? window.visualViewport : null;
+  if (!inset || !vv) return inset || 0;
+  const shrunk =
+    document.documentElement.clientHeight - (vv.offsetTop + vv.height);
+  return Math.max(0, inset - Math.max(0, shrunk));
+};
+
+// Android shows its keyboard for any tap while a text field has the focus
+// (Chromium's WebFrameWidgetImpl::DidHandleGestureEvent) and for focus() on a
+// text field after any tap since load (Element::Focus). So a tap on a tool
+// keeps the text box's focus only while the keyboard is up (it stays up and
+// the caret stays); with the phone keyboard down the tap takes the focus as
+// usual and nothing gives it back, or the keyboard would come up. A desktop
+// always keeps the focus in the text.
+const typingOn = (mobile) => !mobile || readKeyboardInset() > 0;
 
 const replaceI18n = (id, replacements) =>
   i18n(id)
@@ -225,8 +244,15 @@ export const ComposePage = ({
 
   // While the keyboard is up and the text has the focus, the fields above the
   // text fold away so the text gets the room.
-  const keyboardUp = useKeyboardUp(!!mobile && show);
+  const keyboardInset = useKeyboardInset(!!mobile && show);
+  const keyboardUp = keyboardInset > 0;
   const compact = !!mobile && keyboardUp && textFocused;
+  const keepFocus = useCallback(
+    (event) => {
+      if (typingOn(mobile)) event.preventDefault();
+    },
+    [mobile],
+  );
 
   // Cancel, Back and Escape ask first when there is text; an empty page just
   // closes. The draft is already saved on every change.
@@ -317,9 +343,9 @@ export const ComposePage = ({
     caretRef.current = null;
     const el = textareaRef.current;
     if (!el || !el.setSelectionRange) return;
-    el.focus();
+    if (typingOn(mobile)) el.focus();
     el.setSelectionRange(caret, caret);
-  }, [form.text]);
+  }, [form.text, mobile]);
 
   // PTT's own quote (quote, onQuote: the compose controller's fetch).
   const replyQuote = useReplyQuote({
@@ -498,29 +524,58 @@ export const ComposePage = ({
     </Stack>
   );
 
+  // Mantine's own shift padding (5px) on every side, and the keyboard below.
+  const menuRoom = {
+    top: 5,
+    right: 5,
+    left: 5,
+    bottom: 5 + keyboardBelowViewport(keyboardInset),
+  };
   const tools = (
     <Group gap={6} data-testid="composeTools">
       {replyLike && (
-        <>
-          <Button
-            onMouseDown={keepFocus}
-            onPointerDown={keepFocus}
-            variant="default"
-            size="compact-sm"
-            onClick={() => replyQuote.insert("quote")}
-          >
-            {i18n("composePage_insertQuote")}
-          </Button>
-          <Button
-            onMouseDown={keepFocus}
-            onPointerDown={keepFocus}
-            variant="default"
-            size="compact-sm"
-            onClick={() => replyQuote.insert("all")}
-          >
-            {i18n("composePage_insertQuoteAll")}
-          </Button>
-        </>
+        <Menu
+          position="bottom-start"
+          shadow="md"
+          trapFocus={false}
+          returnFocus={false}
+          withinPortal
+          // The tools row is at the foot of the phone page, right on the
+          // keyboard: the menu flips above it when below is under the keyboard.
+          middlewares={{
+            flip: { padding: menuRoom },
+            shift: { padding: menuRoom },
+          }}
+        >
+          <Menu.Target>
+            <Button
+              data-testid="composeQuoteMenu"
+              onMouseDown={keepFocus}
+              onPointerDown={keepFocus}
+              variant="default"
+              size="compact-sm"
+              rightSection={<span aria-hidden="true">▾</span>}
+            >
+              {i18n("composePage_quoteMenu")}
+            </Button>
+          </Menu.Target>
+          <Menu.Dropdown onMouseDown={keepFocus} onPointerDown={keepFocus}>
+            <Menu.Item
+              onMouseDown={keepFocus}
+              onPointerDown={keepFocus}
+              onClick={() => replyQuote.insert("quote")}
+            >
+              {i18n("composePage_insertQuote")}
+            </Menu.Item>
+            <Menu.Item
+              onMouseDown={keepFocus}
+              onPointerDown={keepFocus}
+              onClick={() => replyQuote.insert("all")}
+            >
+              {i18n("composePage_insertQuoteAll")}
+            </Menu.Item>
+          </Menu.Dropdown>
+        </Menu>
       )}
       <Button
         onMouseDown={keepFocus}

@@ -103,7 +103,8 @@ test.describe('compose mail from easy reading (offline, upstream PTT screens)', 
     await expect(page$.text(page)).toHaveValue('');
     await allAnswered(page);
     expect((await fake(page)).matched).toEqual([...keysOf(probe), ...keysOf(quote)]);
-    await page.getByRole('button', { name: await label(page, 'composePage_insertQuote') }).tap();
+    await page.getByTestId('composeQuoteMenu').tap();
+    await page.getByRole('menuitem', { name: await label(page, 'composePage_insertQuote'), exact: true }).tap();
     await expect(page$.text(page)).toHaveValue(/想請教一件事，謝謝。/);
     // The mail's author is the recipient, and it cannot be changed.
     await expect(page$.recipient(page)).toHaveValue(/\S/);

@@ -120,8 +120,8 @@ Any other answer is a refusal: PTT's own words when it showed them (`refused`, `
 
 ### Writing page
 
-- **On the page**: send, cancel, title, text and a compact tools row under the text box (small buttons): for a reply, insert the
-  quote or the whole article; the colour helper; image upload (the existing feature). The send options are not on the page.
+- **On the page**: send, cancel, title, text and a compact tools row under the text box (small buttons): for a reply, one 引用 menu button
+  (引用 or 全部引用); the colour helper; image upload (the existing feature). The send options are not on the page.
 - **Send options at send time**: send (or `Ctrl+Enter`) first runs the checks that block sending (empty title or text, too many
   lines), then opens a confirm step: a bottom sheet on the phone (as tall as its contents, at most 85% of the screen, scrolling inside beyond that), a modal on desktop. It holds the post's category (the board's
   labels, none included; the chosen label shows as the title's prefix), the reply destination (board, or board plus the author's
@@ -138,11 +138,16 @@ Any other answer is a refusal: PTT's own words when it showed them (`refused`, `
   preview and the combined foreground and background code.
 - **Opens with no quote**: a new reply or mail reply opens with an empty text and no question; a restored draft opens as it was
   saved. The quote is PTT's own, never built locally (see "PTT's quote" below). PTT's normal quote (`Y`) is fetched in the
-  background as the page opens, so the quote button under the text box usually inserts it at the caret at once. A button pressed
+  background as the page opens, so the 引用 menu under the text box (one button, a menu of 引用 and 全部引用; the extra tap gives the fetch more time)
+  usually inserts it at the caret at once. While the phone keyboard is up the tools (the menu, its items, the colour and
+  upload buttons) keep the text box's focus, so the keyboard stays up; with it down a tap on them takes the focus and the
+  insertion does not give it back, because Android brings its keyboard up for any tap while a text field has the focus and
+  for a focus() after any tap. The menu opens where it fits above the keyboard: the APK's keyboard covers the page without
+  shrinking the visual viewport, so its `--vv-kb-inset` is kept out of the menu's room. An item chosen
   before the fetch finishes shows 「正在跟 PTT 拿引文…」 and inserts at the caret on arrival; the reader may write meanwhile, and
   Send stays off until it is in. A failed fetch shows the reason with retry and 不引用. The whole article (`All`) is fetched only
-  when its button is first pressed (never at open: it would hold PTT's command queue for another editor round trip).
-  Send with no button pressed is never held for a quote.
+  when its item is first chosen (never at open: it would hold PTT's command queue for another editor round trip).
+  Send with no item chosen is never held for a quote.
 
 - **Mail**: a new mail has a recipient field (a PTT id: a letter, then letters or digits, 2-12 characters, checked before
   sending) above the title, and opens on the first empty one of recipient, title and text. A mail reply shows its recipient

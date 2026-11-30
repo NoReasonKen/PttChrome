@@ -61,6 +61,11 @@ const renderPage = (request, props = {}) => {
   };
 };
 
+// The quote control is one menu button; choosing an item opens it first, then clicks the item.
+const chooseQuote = async (key = "composePage_insertQuote") => {
+  fireEvent.click(screen.getByTestId("composeQuoteMenu"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: i18n(key) }));
+};
 const field = (name) => document.querySelector(`[name="${name}"]`);
 const type = (name, value) => fireEvent.change(field(name), { target: { value } });
 const sendButton = () => screen.getByRole("button", { name: i18n("composePage_send") });
@@ -72,12 +77,15 @@ const sendStep = () => screen.findByTestId("composeSendStep");
 const sendStepGone = () => waitFor(() => expect(screen.queryByTestId("composeSendStep")).toBe(null));
 
 describe("reply", () => {
-  test("opens with no quote and no question; the quote button inserts PTT's quote at once", async () => {
+  test("opens with no quote and no question; the quote menu inserts PTT's quote at once", async () => {
     const { onSend } = renderPage(REPLY, { quote: READY });
     expect(screen.queryByTestId("composeQuoteAsk")).toBe(null);
     expect(field("composeText").value).toBe("");
     expect(field("composeTitle").value).toBe("Re: [測試] Hello World");
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_insertQuote") }));
+    field("composeText").focus();
+    await chooseQuote();
+    // The menu does not take the text box's focus (the phone keyboard stays up).
+    expect(document.activeElement).toBe(field("composeText"));
     expect(field("composeText").value).toBe(
       "※ 引述《someone (Some One)》之銘言：\n: first line\n",
     );
@@ -164,7 +172,7 @@ describe("PTT's quote on its way", () => {
     const onQuote = vi.fn();
     const page = renderPage(REPLY, { quote: LOADING, onQuote });
     expect(sendButton()).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_insertQuote") }));
+    await chooseQuote();
     expect(onQuote).toHaveBeenCalledWith("quote");
     expect(screen.getByTestId("composeQuoteLoading")).toHaveTextContent(i18n("composePage_quoteLoading"));
     // The reader writes meanwhile; Send waits for the quote.
@@ -179,11 +187,11 @@ describe("PTT's quote on its way", () => {
     expect(sendButton()).toBeEnabled();
   });
 
-  test("a failed fetch says why, and offers to try again or go without", () => {
+  test("a failed fetch says why, and offers to try again or go without", async () => {
     const onQuote = vi.fn();
     const failed = quoteState({ status: "failed", text: "", message: "PTT 沒有回應。" });
     renderPage(REPLY, { quote: failed, onQuote });
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_insertQuote") }));
+    await chooseQuote();
     const alert = screen.getByTestId("composeQuoteFailed");
     expect(alert).toHaveTextContent(i18n("composePage_quoteFailed"));
     expect(alert).toHaveTextContent("PTT 沒有回應。");
@@ -198,13 +206,13 @@ describe("PTT's quote on its way", () => {
     expect(sendButton()).toBeEnabled();
   });
 
-  test("the insert buttons use PTT's quote, All fetched on request", () => {
+  test("the quote menu uses PTT's quote, All fetched on request", async () => {
     const onQuote = vi.fn();
     const page = renderPage(REPLY, { quote: READY, onQuote });
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_insertQuote") }));
+    await chooseQuote();
     expect(field("composeText").value).toBe(QUOTE);
     expect(onQuote).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_insertQuoteAll") }));
+    await chooseQuote("composePage_insertQuoteAll");
     expect(onQuote).toHaveBeenCalledWith("all");
     expect(screen.getByTestId("composeQuoteLoading")).toBeTruthy();
     page.props({ quote: quoteState(READY.quote, { status: "ready", text: "all\n", message: "" }), onQuote });
@@ -580,7 +588,7 @@ describe("mail", () => {
     expect(screen.getByText(i18n("composePage_titleMailReply") + " · someone")).toBeTruthy();
     expect(screen.queryByTestId("composeQuoteAsk")).toBe(null);
     expect(field("composeText").value).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_insertQuote") }));
+    await chooseQuote();
     expect(field("composeRecipient").readOnly).toBe(true);
     expect(field("composeRecipient").value).toBe("someone");
     expect(field("composeTitle").value).toBe("Re: Hello mail");
