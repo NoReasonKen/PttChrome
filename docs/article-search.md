@@ -119,7 +119,9 @@ and the stack takes it as the page shown (`NavigationStack._end`).
   `MODE_SELECT`), so the caption cannot tell the digest from a search inside it:
   the live results context leads with a `digest` filter for those, `searchModeOf`
   reads it, and `isSearchResultsFrame(…, allowDigest)` accepts the caption for them.
-  A recovery replays the digest first, then the conditions.
+  A recovery replays the digest first, then the conditions. The author shortcut
+  from an article opened from the digest searches there too, and records the
+  same context (docs/article-swipe-drawer-spec.md).
 - Results of a list search are a page of the page stack over the list searched
   ([#303](https://github.com/NoReasonKen/PttChrome/issues/303)): `submitSearch`
   captures the shown list (`NavigationStack.captureSearch`) for every condition,

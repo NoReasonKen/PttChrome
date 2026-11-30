@@ -959,13 +959,22 @@ AidNavigation.prototype = {
   // i_read，搜尋條件不動），`<編號>⏎` 在子列表裡跳（read_cmd_num 的 search_num 只看目前
   // 列表的 last_line），verify(cursorRowText) 認得游標那一列才 ⏎ 開文；認不出就停在列表，
   // 不猜。只從已證明是 READING 的 pager 出發（← 在別的畫面意思不同）。
-  startSubNum: function(board, num, verify, onEnd) {
+  // opts.from: where the caller has proven the reader is instead of the pager,
+  // for the article shortcut search's source in the digest: 'results' (a
+  // search made in the sub-list, whose Left leaves only that search, read.c
+  // read_cmd_quit) or 'subList' (the sub-list itself: no Left). opts.quiet:
+  // the caller gives its own notices.
+  startSubNum: function(board, num, verify, onEnd, opts) {
+    const from = opts && opts.from;
     if (this.active || !board || !(num > 0) || typeof verify !== 'function') return false;
-    if (this._pagerContext() !== 'reading') return false;
+    if (from ? this._termBuf.pageState !== 2 : this._pagerContext() !== 'reading') return false;
     this._onRunEnd = onEnd || null;
-    const run = makeRun({ board: board, kind: 'num', aid: null, num: num, subList: true, verify: verify }, 'goto');
+    const run = makeRun({
+      board: board, kind: 'num', aid: null, num: num, subList: true, verify: verify, atSubList: from === 'subList'
+    }, 'goto');
     run.external = true;
-    this._hint('開啟搜尋結果第 ' + num + ' 篇…', PROGRESS_HINT_MS);
+    run.quiet = !!(opts && opts.quiet);
+    if (!run.quiet) this._hint('開啟搜尋結果第 ' + num + ' 篇…', PROGRESS_HINT_MS);
     this._begin(run);
     return true;
   },
@@ -1342,7 +1351,8 @@ AidNavigation.prototype = {
     }
     // 子列表的編號（startSubNum 已驗過人在 pager）：← 回到同一份搜尋結果。
     if (run.target.subList) {
-      this._enqueueBackToSubList(run);
+      if (run.target.atSubList) this._enqueueNumJump(run);
+      else this._enqueueBackToSubList(run);
       return;
     }
     if (this._atMainMenu()) {
@@ -2329,7 +2339,7 @@ AidNavigation.prototype = {
           self.opHint = null;
           self._history.invalidate();
           self._updateBackButton();
-          self._hint('已開啟第 ' + run.target.num + ' 篇', 1200);
+          if (!run.quiet) self._hint('已開啟第 ' + run.target.num + ' 篇', 1200);
         } else {
           origin = self._history.commitJump();
           self._updateBackButton();

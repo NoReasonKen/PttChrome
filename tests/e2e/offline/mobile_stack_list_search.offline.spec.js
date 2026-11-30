@@ -947,3 +947,44 @@ test('two quick Backs from a condition inside the digest stop on the digest, wit
   expect(await cards(page, VIEW)).toEqual(digest);
   expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest']);
 });
+
+// The author shortcut from an article opened in the digest searches the
+// digest, as the search sheet does there: PTT's `a` works inside the digest
+// (read_common_cmds), so the app never leaves it for the board's full list.
+// The results stack over their source article over the digest; Back reopens
+// the source inside the digest, and the next Back shows the digest.
+const DIGEST_BY_ALICE = { has: ['Beta topic'], lacks: ['Alpha topic', 'Delta topic'] };
+const serverOn = page => page.evaluate(() => {
+  const { surface, digest, filter } = window.__shortcutServer.state;
+  return { surface, digest, results: !!filter };
+});
+test('the author shortcut from an article opened in the digest searches the digest, and Back returns through its source to the digest', async ({ page }) => {
+  await boardFromDashboard(page);
+  await more(page, '__digest');
+  await waitList(page, DIGEST);
+  await settled(page);
+  const digest = await cards(page, VIEW);
+  await tapCard(page, '[Talk] Beta topic');
+  await waitArticle(page, 'Beta');
+  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest', 'article']);
+
+  await tapShortcut(page, 'author');
+  await waitList(page, DIGEST_BY_ALICE);
+  await settled(page);
+  expect(await serverOn(page)).toEqual({ surface: 'list', digest: true, results: true });
+  expect(await pages(page)).toEqual(
+    ['home', 'articleList', 'articleList:digest', 'article', 'articleList:digest:results']);
+
+  await nativeBack(page);
+  await waitArticle(page, 'Beta');
+  await settled(page);
+  expect(await serverOn(page)).toEqual({ surface: 'article', digest: true, results: false });
+  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest', 'article']);
+
+  await nativeBack(page);
+  await waitList(page, DIGEST);
+  await settled(page);
+  expect(await serverOn(page)).toEqual({ surface: 'list', digest: true, results: false });
+  expect((await cards(page, VIEW)).titles).toEqual(digest.titles);
+  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest']);
+});

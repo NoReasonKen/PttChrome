@@ -4,9 +4,10 @@
 //
 // A trail is plain JSON so it can later be persisted:
 //   { board, origins: [origin...], phase, at? }
-//   origin  { board, aid, author, title, query: { kind, value }, position }
+//   origin  { board, aid, author, title, query: { kind, value }, position, digest? }
 //           The article a search started from and the query it submitted.
-//           `position` is its sanitized reading-record bookmark.
+//           `position` is its sanitized reading-record bookmark; `digest`
+//           ({ num }) marks a search made inside the board's digest.
 //   phase   'results'  on the newest origin's result list
 //           'article'  in an article natively opened from those results
 //           'reopened' in an article reopened by AID (`at` identifies it); it
@@ -51,7 +52,10 @@ export function searchedFrom(trail, origin) {
     author: origin.author,
     title: origin.title,
     query: { kind: origin.query.kind, value: origin.query.value },
-    position: lightweight(origin.position)
+    position: lightweight(origin.position),
+    // Searched inside the digest (#328): the article's number there, by which
+    // Back reopens it without leaving the digest.
+    ...(origin.digest && { digest: { num: origin.digest.num } })
   };
   const kept = trail && sameBoard(trail.board, origin.board) ? trail.origins : [];
   return { board: origin.board, origins: [...kept, entry].slice(-MAX_SEARCH_ORIGINS), phase: 'results' };

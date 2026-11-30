@@ -602,15 +602,29 @@ export class NavigationStack {
   // it is its board's full list (#86): { selected } tells whether PTT's
   // selection there is still this article. Null when that is not known.
   fullListBelow() {
+    const list = this._listBelowArticle();
+    if (!list || list.below.digest || !list.lower?.fullList) return null;
+    return { selected: this._selects(list.lower) };
+  }
+
+  // Whether PTT's Back from the shown article returns to its board's digest
+  // itself, not a search made in it, with PTT's selection there still on this
+  // article (#328): the article shortcut search then searches the digest.
+  digestBelow() {
+    const list = this._listBelowArticle();
+    return !!list && !!list.below.digest && !!list.lower && this._selects(list.lower);
+  }
+
+  // The page below the shown article and its live layer when that page is an
+  // article list of the article's board, not search results; or null.
+  _listBelowArticle() {
     const n = this.stack.pages.length;
     const top = this._top();
     const below = this.stack.pages[n - 2];
-    const lower = this.captured[n - 2];
     const page = this._articlePage();
     if (this.handoff || this.core.buf.pageState !== 3 || top?.kind !== PAGE.ARTICLE || !page.id || top.id !== page.id) return null;
-    if (below?.kind !== PAGE.ARTICLE_LIST || below.results || !lower?.fullList ||
-        !sameBoard(below.board, top.board)) return null;
-    return { selected: this._selects(lower) };
+    if (below?.kind !== PAGE.ARTICLE_LIST || below.results || !sameBoard(below.board, top.board)) return null;
+    return { below, lower: this.captured[n - 2] };
   }
 
   // The live page that Back from the current page may reveal, or null.
