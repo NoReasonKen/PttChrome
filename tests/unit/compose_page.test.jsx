@@ -61,6 +61,11 @@ const renderPage = (request, props = {}) => {
   };
 };
 
+// The quote control is one menu button; choosing an item opens it first, then clicks the item.
+const chooseQuote = async (key = "composePage_insertQuote") => {
+  fireEvent.click(screen.getByTestId("composeQuoteMenu"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: i18n(key) }));
+};
 const field = (name) => document.querySelector(`[name="${name}"]`);
 const type = (name, value) => fireEvent.change(field(name), { target: { value } });
 const sendButton = () => screen.getByRole("button", { name: i18n("composePage_send") });
@@ -72,12 +77,15 @@ const sendStep = () => screen.findByTestId("composeSendStep");
 const sendStepGone = () => waitFor(() => expect(screen.queryByTestId("composeSendStep")).toBe(null));
 
 describe("reply", () => {
-  test("asks for the quote first; quoting puts PTT's quote into the text", async () => {
+  test("opens with no quote and no question; the quote menu inserts PTT's quote at once", async () => {
     const { onSend } = renderPage(REPLY, { quote: READY });
-    expect(screen.getByTestId("composeQuoteAsk")).toBeTruthy();
-    expect(field("composeText")).toBe(null);
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quote") }));
+    expect(screen.queryByTestId("composeQuoteAsk")).toBe(null);
+    expect(field("composeText").value).toBe("");
     expect(field("composeTitle").value).toBe("Re: [測試] Hello World");
+    field("composeText").focus();
+    await chooseQuote();
+    // The menu does not take the text box's focus (the phone keyboard stays up).
+    expect(document.activeElement).toBe(field("composeText"));
     expect(field("composeText").value).toBe(
       "※ 引述《someone (Some One)》之銘言：\n: first line\n",
     );
@@ -95,9 +103,8 @@ describe("reply", () => {
     });
   });
 
-  test("no quote leaves the text empty, and an empty text cannot be sent", () => {
+  test("an empty text cannot be sent", () => {
     renderPage(REPLY);
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quoteNone") }));
     expect(field("composeText").value).toBe("");
     expect(sendButton()).toBeDisabled();
   });
@@ -117,12 +124,12 @@ describe("reply", () => {
     expect(screen.getByTestId("composeDraftNote")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: i18n("composePage_draftDiscard") }));
     expect(readComposeDraft("reply:test:#1AbCdEfG")).toBe(null);
-    expect(screen.getByTestId("composeQuoteAsk")).toBeTruthy();
+    expect(field("composeText").value).toBe("");
+    expect(screen.queryByTestId("composeQuoteAsk")).toBe(null);
   });
 
   test("mailbox as well, chosen in the send step, only when PTT offers it", async () => {
     const { onSend } = renderPage(REPLY);
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quoteNone") }));
     type("composeText", "x");
     submit();
     await sendStep();
@@ -153,7 +160,6 @@ describe("reply", () => {
 
   test("without mail permission there is no destination choice", async () => {
     renderPage({ ...REPLY, mailAllowed: false });
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quoteNone") }));
     type("composeText", "x");
     submit();
     await sendStep();
@@ -162,10 +168,11 @@ describe("reply", () => {
 });
 
 describe("PTT's quote on its way", () => {
-  test("quoting before it arrives says so; it goes in above the text, then Send is on", async () => {
+  test("a quote button pressed before it arrives says so; it goes in at the caret, then Send is on", async () => {
     const onQuote = vi.fn();
     const page = renderPage(REPLY, { quote: LOADING, onQuote });
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quote") }));
+    expect(sendButton()).toBeDisabled();
+    await chooseQuote();
     expect(onQuote).toHaveBeenCalledWith("quote");
     expect(screen.getByTestId("composeQuoteLoading")).toHaveTextContent(i18n("composePage_quoteLoading"));
     // The reader writes meanwhile; Send waits for the quote.
@@ -175,18 +182,16 @@ describe("PTT's quote on its way", () => {
     text.setSelectionRange(3, 3);
     expect(sendButton()).toBeDisabled();
     page.props({ quote: READY, onQuote });
-    expect(field("composeText").value).toBe(QUOTE + "my answer");
+    expect(field("composeText").value).toBe("my " + QUOTE + "answer");
     expect(screen.queryByTestId("composeQuoteLoading")).toBe(null);
-    // The caret stays in the reader's own text.
-    expect(field("composeText").selectionStart).toBe(QUOTE.length + 3);
     expect(sendButton()).toBeEnabled();
   });
 
-  test("a failed fetch says why, and offers to try again or go without", () => {
+  test("a failed fetch says why, and offers to try again or go without", async () => {
     const onQuote = vi.fn();
     const failed = quoteState({ status: "failed", text: "", message: "PTT 沒有回應。" });
     renderPage(REPLY, { quote: failed, onQuote });
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quote") }));
+    await chooseQuote();
     const alert = screen.getByTestId("composeQuoteFailed");
     expect(alert).toHaveTextContent(i18n("composePage_quoteFailed"));
     expect(alert).toHaveTextContent("PTT 沒有回應。");
@@ -201,14 +206,13 @@ describe("PTT's quote on its way", () => {
     expect(sendButton()).toBeEnabled();
   });
 
-  test("the insert buttons use PTT's quote, All fetched on request", () => {
+  test("the quote menu uses PTT's quote, All fetched on request", async () => {
     const onQuote = vi.fn();
     const page = renderPage(REPLY, { quote: READY, onQuote });
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quoteNone") }));
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_insertQuote") }));
+    await chooseQuote();
     expect(field("composeText").value).toBe(QUOTE);
     expect(onQuote).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_insertQuoteAll") }));
+    await chooseQuote("composePage_insertQuoteAll");
     expect(onQuote).toHaveBeenCalledWith("all");
     expect(screen.getByTestId("composeQuoteLoading")).toBeTruthy();
     page.props({ quote: quoteState(READY.quote, { status: "ready", text: "all\n", message: "" }), onQuote });
@@ -579,11 +583,12 @@ describe("mail", () => {
     expect(onSend.mock.calls[0][0]).toMatchObject({ recipient: "friend", keepCopy: true });
   });
 
-  test("a mail reply shows the recipient read-only, asks for the quote and focuses the text", async () => {
+  test("a mail reply shows the recipient read-only, opens with no quote and focuses the text", async () => {
     const { onSend } = renderPage(MAIL_REPLY, { quote: READY });
     expect(screen.getByText(i18n("composePage_titleMailReply") + " · someone")).toBeTruthy();
-    expect(screen.getByTestId("composeQuoteAsk")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: i18n("composePage_quote") }));
+    expect(screen.queryByTestId("composeQuoteAsk")).toBe(null);
+    expect(field("composeText").value).toBe("");
+    await chooseQuote();
     expect(field("composeRecipient").readOnly).toBe(true);
     expect(field("composeRecipient").value).toBe("someone");
     expect(field("composeTitle").value).toBe("Re: Hello mail");

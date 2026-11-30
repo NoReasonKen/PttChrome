@@ -99,11 +99,12 @@ test.describe('compose mail from easy reading (offline, upstream PTT screens)', 
 
     await expect(byKey(page, '__reply')).toBeEnabled();
     await byKey(page, '__reply').tap();
-    const quoteYes = page.getByRole('button', { name: await label(page, 'composePage_quote'), exact: true });
-    await expect(quoteYes).toBeVisible();
+    await expect(page$.text(page)).toBeVisible();
+    await expect(page$.text(page)).toHaveValue('');
     await allAnswered(page);
     expect((await fake(page)).matched).toEqual([...keysOf(probe), ...keysOf(quote)]);
-    await quoteYes.tap();
+    await page.getByTestId('composeQuoteMenu').tap();
+    await page.getByRole('menuitem', { name: await label(page, 'composePage_insertQuote'), exact: true }).tap();
     await expect(page$.text(page)).toHaveValue(/想請教一件事，謝謝。/);
     // The mail's author is the recipient, and it cannot be changed.
     await expect(page$.recipient(page)).toHaveValue(/\S/);
@@ -135,9 +136,7 @@ test.describe('compose mail from easy reading (offline, upstream PTT screens)', 
 
     await ptt.sendKey(page, 'y');
     await allAnswered(page);
-    const quoteNone = page.getByRole('button', { name: await label(page, 'composePage_quoteNone') });
-    await expect(quoteNone).toBeVisible();
-    await quoteNone.tap();
+    await expect(page$.text(page)).toBeVisible();
     await page$.text(page).fill('not sent');
     const before = await fake(page);
 

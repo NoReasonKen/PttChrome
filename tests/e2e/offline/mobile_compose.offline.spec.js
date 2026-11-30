@@ -19,6 +19,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { reviewShot } = require('../helpers/shots');
+const { applyRecordedViewport } = require('../helpers/replay');
 const {
   scene, frameIndex, screenAt, screenOf, stepsOf, keysOf, label, byKey, installPtt, arm, fake, allAnswered,
   clearSent, quiet, listActive, boot, guardHits
@@ -66,6 +67,26 @@ const sendThroughStep = async (page) => {
   await page.getByRole('button', { name: await label(page, 'composePage_sendConfirm') }).tap();
 };
 
+// A phone's CSS viewport, upright and turned on its side (Android, 2.625 device pixels per CSS pixel).
+const PORTRAIT = { meta: { environment: { viewport: { width: 411, height: 840 } } } };
+const LANDSCAPE = { meta: { environment: { viewport: { width: 855, height: 366 } } } };
+const setKeyboard = (page, px) =>
+  page.evaluate((v) => document.documentElement.style.setProperty('--vv-kb-inset', v + 'px'), px);
+// Is a text field focused (on Android any tap then brings the keyboard up).
+const typingFocus = (page) =>
+  page.evaluate(() => !!document.activeElement && document.activeElement.matches('textarea, input:not([readonly])'));
+
+// A reply's writing page with PTT's quote fetched; the phone's real size is set
+// once the page is open (the list under it was presented at the project's size).
+async function openReply(page, viewport) {
+  await boot(page);
+  await openArticle(page);
+  await arm(page, [...replyProbe(), ...replyQuote()]);
+  await byKey(page, '__reply').tap();
+  await allAnswered(page);
+  if (viewport) await applyRecordedViewport(page, viewport);
+}
+
 const page$ = {
   text: (page) => page.locator('textarea[name="composeText"]'),
   title: (page) => page.locator('input[name="composeTitle"]'),
@@ -83,11 +104,15 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     await byKey(page, '__reply').tap();
     // The writing page opens once PTT has answered and is back on the article;
     // the page then fetches PTT's own quote from its editor.
-    const quoteYes = page.getByRole('button', { name: await label(page, 'composePage_quote'), exact: true });
-    await expect(quoteYes).toBeVisible();
+    await expect(page$.text(page)).toBeVisible();
+    await expect(page.getByTestId('composeQuoteAsk')).toHaveCount(0);
+    await expect(page$.text(page)).toHaveValue('');
     await allAnswered(page);
     expect((await fake(page)).matched).toEqual([...keysOf(probe), ...keysOf(quote)]);
-    await quoteYes.tap();
+    // No question: the page opened with no quote; the menu under the text inserts the fetched one
+    // (the focus and the keyboard: the quote menu cases below).
+    await page.getByTestId('composeQuoteMenu').tap();
+    await page.getByRole('menuitem', { name: await label(page, 'composePage_insertQuote'), exact: true }).tap();
     // PTT's quote, as its editor showed it: the attribution and ": " lines.
     await expect(page$.text(page)).toHaveValue(/之銘言/);
     await expect(page$.text(page)).toHaveValue(/^: /m);
@@ -258,9 +283,7 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
 
     await ptt.sendKey(page, 'y');
     await allAnswered(page);
-    const quoteNone = page.getByRole('button', { name: await label(page, 'composePage_quoteNone') });
-    await expect(quoteNone).toBeVisible();
-    await quoteNone.tap();
+    await expect(page$.text(page)).toBeVisible();
     await page$.text(page).fill('not sent');
     const before = await fake(page);
 
@@ -277,6 +300,153 @@ test.describe('compose from easy reading (offline, upstream PTT screens)', () =>
     // The text stays as a draft for the next reply to this article.
     const drafts = await page.evaluate(() => JSON.parse(localStorage.getItem('pttchrome.compose.drafts.v1') || 'null'));
     expect(drafts.drafts.map((d) => d.text)).toEqual(['not sent']);
+    expect(await guardHits(page)).toBe(0);
+  });
+
+  // The list was first placed past the right edge; on the phone that overflow
+  // widened the layout viewport, the fixed sheet and its input widened with it,
+  // and the list (as wide as the input) chased it until Mantine hid it, over and
+  // over (MantineRoot.jsx, Select).
+  test('the signature list in the send sheet opens once, stays open and keeps the page its width', async ({ page }) => {
+    await boot(page);
+    await openArticle(page);
+    await arm(page, [...replyProbe(), ...replyQuote()]);
+    await byKey(page, '__reply').tap();
+    await allAnswered(page);
+    await page$.text(page).fill('answer');
+    await page.getByRole('button', { name: await label(page, 'composePage_send') }).tap();
+    const sheet = page.getByTestId('composeSendStep');
+    await expect(sheet).toBeVisible();
+    const width = await page.evaluate(() => document.documentElement.clientWidth);
+
+    // Every frame for a second and a half: is the list shown, how wide is the page.
+    await page.evaluate(() => {
+      const s = (window.__listProbe = { shown: [], widths: [], loops: 0, done: false });
+      window.addEventListener('error', (e) => { if (/ResizeObserver loop/.test(e.message)) s.loops++; });
+      const start = performance.now();
+      const tick = () => {
+        const list = document.querySelector('[role="listbox"]');
+        s.shown.push(!!list && list.getClientRects().length > 0);
+        s.widths.push(document.documentElement.scrollWidth);
+        if (performance.now() - start < 1500) requestAnimationFrame(tick);
+        else s.done = true;
+      };
+      requestAnimationFrame(tick);
+    });
+    await sheet.getByLabel(await label(page, 'composePage_signature'), { exact: true }).tap();
+    await page.waitForFunction(() => window.__listProbe.done);
+    const probe = await page.evaluate(() => window.__listProbe);
+    const changes = probe.shown.filter((v, i) => i > 0 && v !== probe.shown[i - 1]).length;
+    expect(changes).toBe(1);
+    expect(probe.shown[probe.shown.length - 1]).toBe(true);
+    expect(Math.max(...probe.widths)).toBeLessThanOrEqual(width);
+    expect(probe.loops).toBe(0);
+    const list = page.getByRole('listbox');
+    const box = await list.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await reviewShot(page, 'compose-signature-list-open');
+  });
+
+  test('with the keyboard up the quote menu opens above it, and the text keeps the focus and takes the quote at the caret', async ({ page }) => {
+    await openReply(page, PORTRAIT);
+    const text = page$.text(page);
+    await text.fill('ab');
+    await text.tap();
+    await text.evaluate((el) => el.setSelectionRange(1, 1));
+    await setKeyboard(page, 320);
+    await expect(text).toBeFocused();
+
+    await page.getByTestId('composeQuoteMenu').tap();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: await label(page, 'composePage_insertQuoteAll') })).toBeVisible();
+    // The whole menu is above the keyboard.
+    await expect.poll(async () => {
+      const box = await menu.boundingBox();
+      return box.y >= 0 && box.y + box.height <= 840 - 320;
+    }).toBe(true);
+    await expect(text).toBeFocused();
+    await reviewShot(page, 'compose-quote-menu-keyboard-up');
+
+    await page.getByRole('menuitem', { name: await label(page, 'composePage_insertQuote'), exact: true }).tap();
+    await expect(text).toHaveValue(/^a※ 引述[^]*之銘言[^]*b$/);
+    await expect(text).toBeFocused();
+    expect(await guardHits(page)).toBe(0);
+  });
+
+  // Android shows its keyboard for any tap while a text field has the focus
+  // (Chromium's WebFrameWidgetImpl::DidHandleGestureEvent), and for a focus()
+  // made after any tap since load (Element::Focus): with the keyboard down the
+  // tools must neither keep nor give the text box the focus.
+  test('with the keyboard down the quote menu fits the screen and brings no keyboard back; the quote still goes in at the caret', async ({ page }) => {
+    await openReply(page, PORTRAIT);
+    const text = page$.text(page);
+    await text.fill('ab');
+    await text.tap();
+    await text.evaluate((el) => el.setSelectionRange(1, 1));
+    // The keyboard went down (Android's back) and left the text box focused.
+    await setKeyboard(page, 0);
+    await expect(text).toBeFocused();
+    await page.evaluate(() => {
+      window.__focusCalls = 0;
+      const focus = HTMLElement.prototype.focus;
+      HTMLElement.prototype.focus = function (...args) {
+        if (this.matches('textarea')) window.__focusCalls++;
+        return focus.apply(this, args);
+      };
+    });
+
+    await page.getByTestId('composeQuoteMenu').tap();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    expect(await typingFocus(page)).toBe(false);
+    await expect.poll(async () => {
+      const box = await menu.boundingBox();
+      return box.y >= 0 && box.y + box.height <= 840;
+    }).toBe(true);
+
+    await page.getByRole('menuitem', { name: await label(page, 'composePage_insertQuote'), exact: true }).tap();
+    await expect(text).toHaveValue(/^a※ 引述[^]*之銘言[^]*b$/);
+    expect(await typingFocus(page)).toBe(false);
+    expect(await page.evaluate(() => window.__focusCalls)).toBe(0);
+    expect(await guardHits(page)).toBe(0);
+  });
+
+  test('the signature list in the send sheet fits the screen upright and on its side, and its last item can be chosen', async ({ page }) => {
+    await openReply(page, LANDSCAPE);
+    await page$.text(page).fill('answer');
+    await page.getByRole('button', { name: await label(page, 'composePage_send') }).tap();
+    const sheet = page.getByTestId('composeSendStep');
+    await expect(sheet).toBeVisible();
+    const input = sheet.getByLabel(await label(page, 'composePage_signature'), { exact: true });
+    const last = await label(page, 'composePage_sigRandom');
+
+    for (const [name, viewport, height] of [['landscape', LANDSCAPE, 366], ['portrait', PORTRAIT, 840]]) {
+      await applyRecordedViewport(page, viewport);
+      await input.tap();
+      const list = page.getByRole('listbox');
+      await expect(list).toBeVisible();
+      await expect.poll(async () => {
+        const box = await list.boundingBox();
+        return box.y >= 0 && box.y + box.height <= height;
+      }, { message: name }).toBe(true);
+      // Scrolled to its end inside, the last item is on the screen.
+      await list.evaluate((el) => {
+        const scroller = el.querySelector('.mantine-ScrollArea-viewport');
+        scroller.scrollTop = scroller.scrollHeight;
+      });
+      const option = page.getByRole('option', { name: last });
+      await expect.poll(async () => {
+        const box = await option.boundingBox();
+        return box.y >= 0 && box.y + box.height <= height;
+      }, { message: name }).toBe(true);
+      if (name === 'landscape') await reviewShot(page, 'compose-signature-list-landscape-end');
+      await option.tap();
+      await expect(list).toBeHidden();
+      await expect(input).toHaveValue(last);
+      await input.evaluate((el) => el.blur());
+    }
     expect(await guardHits(page)).toBe(0);
   });
 });

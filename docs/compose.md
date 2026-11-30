@@ -120,10 +120,10 @@ Any other answer is a refusal: PTT's own words when it showed them (`refused`, `
 
 ### Writing page
 
-- **On the page**: send, cancel, title, text and a compact tools row under the text box (small buttons): for a reply, insert the
-  quote or the whole article; the colour helper; image upload (the existing feature). The send options are not on the page.
+- **On the page**: send, cancel, title, text and a compact tools row under the text box (small buttons): for a reply, one 引用 menu button
+  (引用 or 全部引用); the colour helper; image upload (the existing feature). The send options are not on the page.
 - **Send options at send time**: send (or `Ctrl+Enter`) first runs the checks that block sending (empty title or text, too many
-  lines), then opens a confirm step: a bottom sheet on the phone, a modal on desktop. It holds the post's category (the board's
+  lines), then opens a confirm step: a bottom sheet on the phone (as tall as its contents, at most 85% of the screen, scrolling inside beyond that), a modal on desktop. It holds the post's category (the board's
   labels, none included; the chosen label shows as the title's prefix), the reply destination (board, or board plus the author's
   mailbox, only when PTT offered it) and the signature, with "Send now" (primary) and "Back to editing". The values stay saved in
   the draft and are preselected the next time. `onSend`'s payload does not change.
@@ -136,15 +136,22 @@ Any other answer is a refusal: PTT's own words when it showed them (`refused`, `
   default-prevented), so the keyboard stays up. Bold uses the bright half of the palette (the code's `1;`); the background has
   only the 8 dark colours, so swatches 9-16 are off in that mode. Left out on the phone: the symbol and emoticon tabs, the
   preview and the combined foreground and background code.
-- **Quote mode first**: a new reply asks quote, no quote or the whole article before writing starts. A restored draft skips the
-  question. The quote is PTT's own, never built locally (see "PTT's quote" below); it goes in at the top of the text, where the
-  reader edits it freely. Until it is here the page shows 「正在跟 PTT 拿引文…」 in its place and Send stays off; the reader may
-  write meanwhile, and the quote goes in above their text without moving their caret. A failed fetch shows the reason with
-  retry and 不引用. The More options buttons insert the fetched quote at the caret.
+- **Opens with no quote**: a new reply or mail reply opens with an empty text and no question; a restored draft opens as it was
+  saved. The quote is PTT's own, never built locally (see "PTT's quote" below). PTT's normal quote (`Y`) is fetched in the
+  background as the page opens, so the 引用 menu under the text box (one button, a menu of 引用 and 全部引用; the extra tap gives the fetch more time)
+  usually inserts it at the caret at once. While the phone keyboard is up the tools (the menu, its items, the colour and
+  upload buttons) keep the text box's focus, so the keyboard stays up; with it down a tap on them takes the focus and the
+  insertion does not give it back, because Android brings its keyboard up for any tap while a text field has the focus and
+  for a focus() after any tap. The menu opens where it fits above the keyboard: the APK's keyboard covers the page without
+  shrinking the visual viewport, so its `--vv-kb-inset` is kept out of the menu's room. An item chosen
+  before the fetch finishes shows 「正在跟 PTT 拿引文…」 and inserts at the caret on arrival; the reader may write meanwhile, and
+  Send stays off until it is in. A failed fetch shows the reason with retry and 不引用. The whole article (`All`) is fetched only
+  when its item is first chosen (never at open: it would hold PTT's command queue for another editor round trip).
+  Send with no item chosen is never held for a quote.
 
 - **Mail**: a new mail has a recipient field (a PTT id: a letter, then letters or digits, 2-12 characters, checked before
   sending) above the title, and opens on the first empty one of recipient, title and text. A mail reply shows its recipient
-  read-only and has the reply's quote tools and quote-mode question. The send step offers 自存底稿 (keep a copy in my mailbox,
+  read-only and has the reply's quote tools. The send step offers 自存底稿 (keep a copy in my mailbox,
   off by default, saved in the draft) instead of the category or destination.
 
 ### PTT's quote (stage 2)
@@ -161,8 +168,8 @@ same without the destination (`y`, [`r⏎` for a group mail], `y⏎`, `y⏎` or 
   ANSI, phone or raw mode fails with `quoteUnreadable`.
 - **Latency**: 8 round trips for a quote that fits one screen (4 in, 4 out), plus one per further screen (10 for three screens)
   and one per margin move on long lines.
-- **Cancel and send during a fetch**: cancelling the page leaves PTT first (mode `leaving`); Send waits for the chosen quote, so a
-  send during a fetch of a mode not chosen ends the fetch cleanly before sending. `ComposeSession.reset()` drops the run on a
+- **Cancel and send during a fetch**: cancelling the page leaves PTT first (mode `leaving`); a Send during a fetch (the
+  background `Y` fetch the reader never asked to wait for) cancels it cleanly, then sends. `ComposeSession.reset()` drops the run on a
   disconnect. The reading record and ArticleHold cover the run as they do the probe.
 - **Title**: a reply starts with `Re: ` and the article's subject (`replyTitle`, as `bbs.c#do_reply_title`).
 - **Colour codes** are kept as the ESC character and shown as a `␛` mark; there is no coloured preview yet.
