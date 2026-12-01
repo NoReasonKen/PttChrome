@@ -123,7 +123,9 @@ async function waitRectStable(
 // moved) hits the form gap instead. CSS transitions are exposed by
 // getAnimations(), so "settled" means no running animation under the modal root
 // and a fully opaque content. Slow CPUs stretch the transition, which is why
-// this polls the browser's own animation state rather than sleeping.
+// this polls the browser's own animation state rather than sleeping, at a short
+// fixed 50 ms interval so the wait ends right after the transition finishes
+// instead of on Playwright's default back-off (100, 250, 500, 1000 ms).
 async function waitForModalSettled(page, { timeout = 20000 } = {}) {
   await expect
     .poll(
@@ -139,7 +141,7 @@ async function waitForModalSettled(page, { timeout = 20000 } = {}) {
             return idle && getComputedStyle(content).opacity === '1';
           });
         }),
-      { message: 'waitForModalSettled: modal still animating', timeout }
+      { message: 'waitForModalSettled: modal still animating', timeout, intervals: [50] }
     )
     .toBe(true);
 }

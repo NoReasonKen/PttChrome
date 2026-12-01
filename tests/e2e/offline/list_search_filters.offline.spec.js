@@ -12,6 +12,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootNestedShortcutSearch, waitList, hinted } = require('../helpers/article_shortcut_search');
 const { recordHints } = require('../helpers/stack_routes');
+const { waitForModalSettled } = require('../helpers/layout');
 
 const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
 const dialog = (page) => page.getByRole('dialog');
@@ -76,6 +77,7 @@ test.describe('the sheet offers the new kinds next to the old four', () => {
     await page.keyboard.press('ArrowDown');
     await expect.poll(() => selectedNum(page)).toBe(102);
     await page.keyboard.press('/');
+    await waitForModalSettled(page);
     await chip(page, 'sameTitle').locator('label').click();
     await expect(dialog(page).locator('[data-search-same-title]')).toHaveValue('[Talk] Beta topic');
     await expect(dialog(page).locator('[data-search-same-title]')).toBeDisabled();
@@ -91,6 +93,7 @@ test.describe('the sheet offers the new kinds next to the old four', () => {
   test('Backspace as a kind: nothing to type, ^H on submit', async ({ page }) => {
     await openList(page);
     await page.keyboard.press('/');
+    await waitForModalSettled(page);
     await chip(page, 'newPost').locator('label').click();
     await expect(input(page)).toHaveCount(0);
     await markSent(page);
@@ -173,6 +176,7 @@ test.describe('marked (G)', () => {
     await page.keyboard.press('G');
     await expect(dialog(page)).toBeVisible();
     await expect(input(page)).toHaveCount(0);
+    await waitForModalSettled(page);
     await dialog(page).locator('label', { hasText: await text(page, 'searchModal_markS') }).click();
     await (await confirmButton(page)).click();
     await waitList(page, { has: ['Delta topic'], lacks: ['Alpha topic', 'Beta topic'] });
@@ -184,6 +188,7 @@ test.describe('marked (G)', () => {
     await openList(page);
     await markSent(page);
     await page.keyboard.press('G');
+    await waitForModalSettled(page);
     await (await confirmButton(page)).click();
     await waitList(page, { has: ['Alpha topic'], lacks: ['Beta topic', 'Delta topic'] });
     expect(await sentSinceMark(page)).toEqual(['G', 'm\r']);
@@ -196,11 +201,13 @@ test.describe('marked (G)', () => {
     await waitList(page, { has: ['Alpha topic', 'Delta topic'], lacks: ['Charlie'] });
     await listActive(page);
     await page.keyboard.press('G');
+    await waitForModalSettled(page);
     await (await confirmButton(page)).click();
     await waitList(page, { has: ['Alpha topic'], lacks: ['Delta topic'] });
     await listActive(page);
     await markSent(page);
     await page.keyboard.press('G');
+    await waitForModalSettled(page);
     await (await confirmButton(page)).click();
     await expect.poll(() => appliedHint(page)).toBe(true);
     expect(await sentSinceMark(page)).toEqual([]);

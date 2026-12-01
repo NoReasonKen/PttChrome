@@ -8,7 +8,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { FAR_BOARD, bootThreadBoard, listActive } = require('../helpers/thread_jump');
 const { watchHold, expectArticleHeld, pullDown } = require('../helpers/article_hold');
-const { installPaintedFrameProbe } = require('../helpers/layout');
+const { installPaintedFrameProbe, waitForModalSettled } = require('../helpers/layout');
 
 const body = num => `Body of article ${num} by`;
 
@@ -118,6 +118,7 @@ test.describe('operations over an easy-reading article', () => {
     // The long comment's own error dialog tells what happened; closed, the
     // held article is under it.
     await expect(page.getByTestId('longPushErrorMessage')).toBeVisible();
+    await waitForModalSettled(page);
     await page.getByRole('dialog').getByRole('button').last().click();
     await expect(page.getByTestId('longPushErrorMessage')).toHaveCount(0);
     expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(true);

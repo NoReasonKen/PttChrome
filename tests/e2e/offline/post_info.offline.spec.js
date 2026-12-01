@@ -12,6 +12,7 @@ const ptt = require('../helpers/ptt');
 const { bootNestedShortcutSearch, waitList, waitArticle, hinted } = require('../helpers/article_shortcut_search');
 const { recordHints } = require('../helpers/stack_routes');
 const { rightClickElement } = require('../helpers/real_input');
+const { waitForModalSettled } = require('../helpers/layout');
 
 const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
 const dialog = (page) => page.getByRole('dialog');
@@ -88,6 +89,7 @@ test.describe('article information on the desktop', () => {
     await expect(dialog(page).locator('[data-post-info-copy="code"]')).toBeFocused();
     // No repaint behind Q: its pressanykey would eat it.
     expect(await rawSentSinceMark(page)).toContain('Q');
+    await waitForModalSettled(page);
     await dialog(page).locator('[data-post-info-copy="code"]').click();
     await dialog(page).locator('[data-post-info-copy="url"]').click();
     await expect.poll(() => page.evaluate(() => window.__copied)).toEqual([
