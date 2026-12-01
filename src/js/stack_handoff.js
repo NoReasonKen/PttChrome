@@ -18,6 +18,7 @@ import { ctrlAliasKey, isAltRemapEvent, isBrowserClipboardEvent, keyEventToBytes
 import { isPushKey } from './long_push_gate';
 import { HINT_ERROR } from './status_hint';
 import { UNSUPPORTED_KEY_HINT } from './unsupported_hint';
+import { reportBug } from './bug_event';
 
 // The progress bar's owner while a remembered action waits for PTT.
 const PENDING_OWNER = 'stackPending';
@@ -83,6 +84,13 @@ export class Handoff {
     // The Backs PTT is still to follow after this one, in order: the page each
     // leaves and what it is expected to show.
     this.legs = [];
+    // PTT did not follow (#346): the revealed layer stays shown, nothing more
+    // is sent to PTT, and the layers below stay for the next Backs.
+    this.stalled = false;
+    // The end is not a failure to follow: the reader left the last layer PTT
+    // did not follow, or search backtracking found its source gone. PTT's
+    // real page takes over.
+    this.final = false;
   }
 
   // A debug recording keeps each handoff's timeline (#24): the send, each
@@ -157,6 +165,7 @@ export class Handoff {
   // remembered with the progress bar showing, the last one wins, and run once
   // the real page takes over; any other end of the handoff drops it.
   remember(action) {
+    if (this.stalled) return this.notFollowed('action');
     this.diagAction('remembered', { replaced: !!this.action, refresh: !!action.refresh, keys: action.sends?.length || 0 });
     this.action = action;
     this.core.view.setListLoading?.(true, PENDING_OWNER);
@@ -253,6 +262,7 @@ export class Handoff {
   // A key for PTT made on the revealed page: keys made one after another are
   // all kept, in order, and sent together once the real page takes over.
   holdKey(send) {
+    if (this.stalled) return this.notFollowed('key');
     if (this.action?.sends) {
       this.action.sends.push(send);
       this.diagAction('keyHeld', { keys: this.action.sends.length });
@@ -273,6 +283,51 @@ export class Handoff {
 
   notRun() {
     this.core.view.flashListHint?.(i18n('stack_actionNotRun'), STACK_NOTICE_MS);
+  }
+
+  // The layer shown is not the page PTT is on: the message says so. Returns
+  // true, the action having been handled by sending nothing.
+  notFollowed(what) {
+    if (what) this.diagAction('notFollowed', { what });
+    this.core.view.flashListHint?.(i18n('stack_pttNotFollowing'), STACK_NOTICE_MS, HINT_ERROR);
+    return true;
+  }
+
+  // Whether a failed answer keeps the layer shown instead of ending the
+  // handoff: a layer is shown, PTT never showed the page it expects, and the
+  // reader has not left the last layer PTT did not follow.
+  canStall() {
+    return !!this.layer && this.presentedAt == null && !this.stalled && !this.final;
+  }
+
+  // PTT did not follow the Back (#346): `how` is 'unexpected' (it answered
+  // with another page) or 'timeout' (no answer in time). The layer shown stays,
+  // the Backs still to follow are dropped and no later one is sent, the held
+  // action is dropped with its notice, and the event is logged as a bug.
+  stall(how) {
+    clearTimeout(this.timer);
+    clearTimeout(this.followTimer);
+    this.followTimer = null;
+    const last = this.legs[this.legs.length - 1];
+    if (last) Object.assign(this, last);
+    this.legs = [];
+    this.stalled = true;
+    this.mark('stalled', { how, target: this.target });
+    reportBug(this.core, 'stackHandoff', how === 'timeout' ? 'handoffTimeout' : 'unexpectedAnswer', {
+      level: this.level, target: this.target, pageState: this.core.buf.pageState
+    });
+    this.notFollowed();
+    this.dropAction(how);
+  }
+
+  // Drops the remembered action, saying it did not run.
+  dropAction(how) {
+    const action = this.action;
+    if (!action) return;
+    this.diagAction('dropped', { reason: how, keys: action.sends?.length || 0 });
+    this.action = null;
+    this.core.view.setListLoading?.(false, PENDING_OWNER);
+    action.drop(how);
   }
 
   // Drops a remembered action without running it.
@@ -332,7 +387,7 @@ export class Handoff {
   // The live layer of `board`'s article list this Back revealed, before its
   // real page is presented, or null.
   keptListLayer(board) {
-    if (!this.layer || this.legs.length || this.target !== PAGE.ARTICLE_LIST || this.presentedAt != null ||
+    if (!this.layer || this.stalled || this.legs.length || this.target !== PAGE.ARTICLE_LIST || this.presentedAt != null ||
         !sameBoard(this.board, board)) return null;
     return this.layer;
   }
@@ -341,14 +396,14 @@ export class Handoff {
   // a brief notice, text only. Search results and the home dashboard show
   // none. Returns whether it shows.
   noticeNewContent() {
-    if (!this.layer || this.legs.length || this.results || (this.target !== PAGE.ARTICLE_LIST && this.target !== PAGE.BOARD_LIST)) return false;
+    if (!this.layer || this.stalled || this.legs.length || this.results || (this.target !== PAGE.ARTICLE_LIST && this.target !== PAGE.BOARD_LIST)) return false;
     this.core.view.flashListHint?.(i18n('stack_newArticles'), STACK_NOTICE_MS);
     return true;
   }
 
   // Whether this Back shows the page of `kind` again from its live layer.
   showsLayerOf(kind) {
-    return !!this.layer && !this.legs.length && this.target === kind;
+    return !!this.layer && !this.stalled && !this.legs.length && this.target === kind;
   }
 
   // The page shown is being swiped away: the real page does not take over
@@ -377,12 +432,15 @@ export class Handoff {
   // the earlier Backs.
   backTo(left, revealed) {
     const last = this.lastLeg();
-    this.legs.push({
+    const leg = {
       level: left.kind, target: revealed?.page.kind || null, id: revealed?.page.id,
       results: !!revealed?.page.results, digest: !!revealed?.page.digest,
       board: revealed?.jumpBack?.board || left.board, jumpBack: revealed?.jumpBack || null,
       targetPost: revealed?.post || null, identity: left.kind === PAGE.ARTICLE ? last.id : null
-    });
+    };
+    // PTT is not following: the page is revealed and nothing is sent for it.
+    if (this.stalled) Object.assign(this, leg);
+    else this.legs.push(leg);
     this.layer = revealed?.layer || null;
     this.appBar = revealed?.appBar || null;
     this.toolbar = revealed?.toolbar || null;
@@ -395,6 +453,7 @@ export class Handoff {
     }
     this.core._refreshScreenContext?.();
     this.mark('back', { level: left.kind, target: revealed?.page.kind || null, layer: !!this.layer });
+    if (this.stalled) return void this.notFollowed();
     // PTT already shows the page just left: it follows at once.
     if (this.presentedAt != null) {
       this.presentedAt = null;
@@ -454,7 +513,7 @@ export class Handoff {
   }
 
   sendFollow() {
-    if (this.ended) return;
+    if (this.ended || this.stalled) return;
     this.followTimer = null;
     if (this.follow?.(this.level, this.jumpBack, !!this.layer && !this.legs.length)) {
       return this.mark('sent', { level: this.level, target: this.target });
@@ -479,7 +538,7 @@ export class Handoff {
   // article reopened by search backtracking.
   pagePresented(kind) {
     const core = this.core;
-    if (this.followTimer != null || this.presentedAt != null) return;
+    if (this.stalled || this.followTimer != null || this.presentedAt != null) return;
     // Search backtracking stopped on the board list instead of the article.
     if (this.target === PAGE.ARTICLE && kind === PAGE.ARTICLE_LIST) return this.end('unexpected');
     if (this.target && kind !== this.target) {
@@ -513,7 +572,7 @@ export class Handoff {
   screenAnswered() {
     const core = this.core;
     // The preceding answer can still settle before the next Back is sent.
-    if (this.ended || this.followTimer != null || this.presentedAt != null) return;
+    if (this.ended || this.stalled || this.followTimer != null || this.presentedAt != null) return;
     // A pause PTT answered Back with, or the answer to the key dismissing it
     // (#189, back_pause_hold.js): the revealed page stays while PTT goes on to
     // the list. PTT left the route the stack describes on the way.
@@ -548,7 +607,7 @@ export class Handoff {
   }
 
   step() {
-    if (this.ended) return;
+    if (this.ended || this.stalled) return;
     clearTimeout(this.timer);
     const next = handoffStep({
       ...this, touches: this.touches + this.holds, reached: this.layer?.reaches?.(this.core) ?? true, now: performance.now()
