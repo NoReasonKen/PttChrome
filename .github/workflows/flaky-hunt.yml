@@ -188,6 +188,8 @@ jobs:
           retention-days: 3
 
   # --repeat-each：每條 test 跑 N 次，fullyParallel 下會被拆到不同 worker／shard。
+  # 12 片：套件成長後 8 片每片 40～60 分、1～4 片撞 60 分 timeout 被取消而丟失失敗報告；12 片約 27～40 分。
+  # 片數只改 matrix.shards 與 shard 清單（兩者要一致：shard 為 1..shards 一個不漏）。
   e2e-offline-repeat:
     needs: [gate, playwright-version]
     if: needs.gate.outputs.skip != 'true' && contains(fromJSON('["all","e2e-offline"]'), inputs.suite || 'all')
@@ -196,7 +198,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shards: [12]
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.playwright-version.outputs.version }}-noble
       options: --ipc=host
@@ -204,20 +207,20 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-e2e
       # 帶 grep 時多數 shard 分不到 test：--pass-with-no-tests 讓空 shard 綠（grep 打錯會整批空綠，看 log 的 test 數）。
-      - name: Offline E2E × ${{ env.REPEAT }} (shard ${{ matrix.shard }}/8)
+      - name: Offline E2E × ${{ env.REPEAT }} (shard ${{ matrix.shard }}/${{ matrix.shards }})
         shell: bash
         run: |
           args=()
           if [ -n "$GREP" ]; then args=(--grep "$GREP" --pass-with-no-tests); fi
           yarn install --immutable
           mkdir -p flaky-logs
-          yarn test:e2e:offline --repeat-each="$REPEAT" --shard=${{ matrix.shard }}/8 "${args[@]}" 2>&1 | tee flaky-logs/e2e.log
+          yarn test:e2e:offline --repeat-each="$REPEAT" --shard=${{ matrix.shard }}/${{ matrix.shards }} "${args[@]}" 2>&1 | tee flaky-logs/e2e.log
       # 紅時把失敗的 test（project › file:line › title＋第一行錯誤）撈成 ndjson 給 report job。
       - name: Collect failed tests
         if: failure()
         run: |
           mkdir -p flaky-failures
-          node scripts/flaky-hunt-failures.mjs playwright flaky-logs/e2e.log --suite=e2e-offline --shard=${{ matrix.shard }}/8 > flaky-failures/e2e-offline-${{ matrix.shard }}.ndjson
+          node scripts/flaky-hunt-failures.mjs playwright flaky-logs/e2e.log --suite=e2e-offline --shard=${{ matrix.shard }}/${{ matrix.shards }} > flaky-failures/e2e-offline-${{ matrix.shard }}.ndjson
       - name: Upload failed tests
         if: failure()
         uses: actions/upload-artifact@v7
