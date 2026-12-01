@@ -25,16 +25,19 @@ cp "$P/sample/pttbbs.conf" "$P/pttbbs.conf" &&
 X='EXT_CFLAGS=-finput-charset=big5 -fexec-charset=big5 -Wno-error -include osdep.h -include sys/time.h'
 make -s -C "$P" clean >/dev/null 2>&1
 make -j8 -C "$P/common" "$X" >"$OUT/build.log" 2>&1 || { tail -60 "$OUT/build.log"; exit 2; }
-# Upstream added bof (libbof.a, which mbbsd links); older checkouts have no bof directory.
+# Upstream added bof (libbof.a, which mbbsd links; include/bbs.h includes its
+# headers); older checkouts have no bof directory.
 BOF=
+INC=-I../include
 if [ -d "$P/bof" ]; then
   BOF='-L../bof -lbof'
+  INC="$INC -I../bof/include"
   make -j8 -C "$P/bof" "$X" >>"$OUT/build.log" 2>&1 || { tail -60 "$OUT/build.log"; exit 2; }
 fi
 make -j8 -C "$P/mbbsd" "$X" >>"$OUT/build.log" 2>&1 || { tail -60 "$OUT/build.log"; exit 2; }
 
 cd "$P/mbbsd" || exit 2
-clang -w -I../include -c vers.c -o "$OUT/vers.o" || exit 2
+clang -w $INC -c vers.c -o "$OUT/vers.o" || exit 2
 objcopy --redefine-sym main=ptt_main mbbsd.o "$OUT/mbbsd_nomain.o" || exit 2
 # 連 mbbsd 的其餘物件檔。排除：mbbsd.o（上面改名過的那份才用）、vers.o（上面重編）、
 # screen.o（非 pfterm 的畫面層，USE_PFTERM 下沒有內容）、以及**任何自帶 main 的物件**
@@ -45,7 +48,7 @@ for o in *.o; do
   nm "$o" 2>/dev/null | grep -q ' T main$' && continue
   OBJS="$OBJS $o"
 done
-clang -g -O0 -w -I../include -DBBSHOME='"/root"' -c "$HERE/driver.c" -o "$OUT/driver.o" || exit 2
+clang -g -O0 -w $INC -DBBSHOME='"/root"' -c "$HERE/driver.c" -o "$OUT/driver.o" || exit 2
 # --wrap：driver.c 接住 upstream 等 stdin 的阻塞點，在 stdout 標出幀尾（WAIT_MARK，見 driver.c）。
 # --wrap=ipc_check_reconnect stands in for PTT's ipc.svc (see driver.c).
 # --wrap=passwd_query/passwd_load_user answer from the driver's account table (see driver.c).
