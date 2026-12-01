@@ -12,6 +12,7 @@ const ptt = require('../helpers/ptt');
 const { bootNestedShortcutSearch, waitList } = require('../helpers/article_shortcut_search');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { rightClickElement } = require('../helpers/real_input');
+const { waitForModalSettled } = require('../helpers/layout');
 
 const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
 const dialog = (page) => page.getByRole('dialog');
@@ -65,6 +66,7 @@ test.describe('read-state choice on the desktop article list', () => {
     for (const a of ['U', 'V', 'W', 'cancel']) await expect(dialog(page).locator(`[data-mark-read="${a}"]`)).toBeVisible();
     expect(await sentSinceMark(page)).toEqual([]);
     // Cancel (and Escape) send nothing and the list keeps working.
+    await waitForModalSettled(page);
     await dialog(page).locator('[data-mark-read="cancel"]').click();
     await expect(dialog(page)).toHaveCount(0);
     await page.keyboard.press('v');
@@ -83,6 +85,7 @@ test.describe('read-state choice on the desktop article list', () => {
     const num = await selectedNum(page);
     await markSent(page);
     await page.keyboard.press('v');
+    await waitForModalSettled(page);
     await dialog(page).locator('[data-mark-read="V"]').click();
     await expect(dialog(page)).toHaveCount(0);
     await expect.poll(async () => (await serverState(page)).answers).toEqual(['v']);
@@ -102,11 +105,13 @@ test.describe('read-state choice on the desktop article list', () => {
     await openList(page);
     // Read everything first, so U has something to undo.
     await page.keyboard.press('v');
+    await waitForModalSettled(page);
     await dialog(page).locator('[data-mark-read="V"]').click();
     await expect.poll(async () => (await serverState(page)).unread).toEqual([]);
     await settled(page);
     await markSent(page);
     await page.keyboard.press('v');
+    await waitForModalSettled(page);
     await dialog(page).locator('[data-mark-read="U"]').click();
     await expect.poll(async () => (await serverState(page)).answers).toEqual(['v', 'u']);
     await settled(page);
@@ -123,6 +128,7 @@ test.describe('read-state choice on the desktop article list', () => {
     await expect.poll(() => selectedNum(page)).toBe(102);
     await markSent(page);
     await page.keyboard.press('v');
+    await waitForModalSettled(page);
     await dialog(page).locator('[data-mark-read="W"]').click();
     await expect.poll(async () => (await serverState(page)).answers).toEqual(['w']);
     await settled(page);

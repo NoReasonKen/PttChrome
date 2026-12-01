@@ -20,6 +20,7 @@
 // 為什麼本機測不出這類 bug：預設 profile 是 'cache'（fixture PNG 秒回），版面在量測前
 // 就穩了。要逼出來必須跑 `yarn test:e2e:offline:adverse`（offline-slow project）。
 const { imageInflight } = require('./offline_images');
+const { expect } = require('@playwright/test');
 
 // 版面指紋：只要行內預覽還在長，這串就會變。
 // 刻意含 .previewError 計數——404 情境下錯誤提示出現也是一次版面改變。
@@ -114,6 +115,35 @@ async function waitRectStable(
       measurements.slice(-6).join(' → ') +
       (fullRect ? ')' : '）')
   );
+}
+
+// Wait until every open Mantine Modal has finished its open transition: the
+// content slides in ~30 px from above while fading in over ~200 ms, so a click
+// aimed at a button's early position (or whose mouseup lands after the button
+// moved) hits the form gap instead. CSS transitions are exposed by
+// getAnimations(), so "settled" means no running animation under the modal root
+// and a fully opaque content. Slow CPUs stretch the transition, which is why
+// this polls the browser's own animation state rather than sleeping, at a short
+// fixed 50 ms interval so the wait ends right after the transition finishes
+// instead of on Playwright's default back-off (100, 250, 500, 1000 ms).
+async function waitForModalSettled(page, { timeout = 20000 } = {}) {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const contents = Array.from(document.querySelectorAll('.mantine-Modal-content'));
+          if (!contents.length) return false;
+          return contents.every((content) => {
+            const root = content.closest('.mantine-Modal-root') || content;
+            const idle = root
+              .getAnimations({ subtree: true })
+              .every((a) => a.playState !== 'running' && a.playState !== 'pending');
+            return idle && getComputedStyle(content).opacity === '1';
+          });
+        }),
+      { message: 'waitForModalSettled: modal still animating', timeout, intervals: [50] }
+    )
+    .toBe(true);
 }
 
 // The stable rect of the reading area a finger can drag: the comment bar covers
@@ -610,5 +640,6 @@ module.exports = {
   stableCommentRow,
   waitPreviewsSettled,
   waitRectStable,
+  waitForModalSettled,
   waitScrollStable,
 };

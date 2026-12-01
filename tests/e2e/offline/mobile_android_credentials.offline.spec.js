@@ -3,6 +3,7 @@ const ptt = require('../helpers/ptt');
 const { bootOffline, waitConnected } = require('../helpers/replay');
 const { drawMainMenu } = require('../helpers/main_menu');
 const { pauseClockNow } = require('../helpers/clock');
+const { waitForModalSettled } = require('../helpers/layout');
 const { expectPrivateArtifact, expectPrivateRecording } = require('../helpers/credential_privacy');
 
 const SECRET = 'JBSWY3DPEHPK3PXP';
@@ -192,6 +193,7 @@ async function deleteDialog(page, kind) {
   await page.locator('.PrefModal').getByRole('button', { name: title, exact: true }).tap();
   const dialog = page.getByRole('dialog', { name: title, exact: true });
   await expect(dialog).toBeVisible();
+  await waitForModalSettled(page);
   return dialog;
 }
 
@@ -647,10 +649,13 @@ test('mobile cancelled and failed saves preserve drafts and leave unsaved choice
   await closeSettings(page);
   const unsaved = page.getByRole('dialog', { name: await text(page, 'options_credentialsUnsaved'), exact: true });
   await expect(unsaved).toBeVisible();
+  await waitForModalSettled(page);
   await unsaved.getByRole('button', { name: await text(page, 'options_credentialsContinue'), exact: true }).tap();
   await expect(unsaved).toHaveCount(0);
   await expect(password(page)).toHaveValue('synthetic-password');
   await closeSettings(page);
+  await expect(unsaved).toBeVisible();
+  await waitForModalSettled(page);
   await unsaved.getByRole('button', { name: await text(page, 'options_credentialsDiscard'), exact: true }).tap();
   await expect(page.locator('.PrefModal')).toHaveCount(0);
   await openCredentials(page);
@@ -661,6 +666,8 @@ test('mobile cancelled and failed saves preserve drafts and leave unsaved choice
   await page.evaluate(() => { window.__credentialHost.saveError = null; });
   await fillCredentials(page);
   await closeSettings(page);
+  await expect(unsaved).toBeVisible();
+  await waitForModalSettled(page);
   await unsaved.getByRole('button', { name: await text(page, 'options_credentialsSave'), exact: true }).tap();
   await expect(page.locator('.PrefModal')).toHaveCount(0);
   await openCredentials(page);
@@ -743,6 +750,8 @@ test('mobile source-switch failures retain the previous choice and switching nev
   }
   await closeSettings(page);
   const unsaved = page.getByRole('dialog', { name: await text(page, 'options_credentialsUnsaved'), exact: true });
+  await expect(unsaved).toBeVisible();
+  await waitForModalSettled(page);
   await unsaved.getByRole('button', { name: await text(page, 'options_credentialsDiscard'), exact: true }).tap();
   await expect(page.locator('.PrefModal')).toHaveCount(0);
   await openCredentials(page);

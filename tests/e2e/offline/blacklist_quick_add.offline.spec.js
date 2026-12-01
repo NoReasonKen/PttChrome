@@ -8,6 +8,7 @@ const { findCassettes, findCassette, bootOffline, replayCassette } = require('..
 const {
   assertElementUnder,
   scrollIntoViewStable,
+  waitForModalSettled,
 } = require('../helpers/layout');
 
 const articles = findCassettes('article');
@@ -145,6 +146,8 @@ test.describe('黑名單快速新增 · 看板列表（離線重放）', () => {
     const input = page.locator('input[name="titleBlacklistKeyword"]');
     await expect(input).toBeVisible();
     await expect(input).toHaveValue(t.value);
+    // The modal slides in while fading; clicking its button mid-slide misses it.
+    await waitForModalSettled(page);
 
     const noticeCnt = () =>
       page.evaluate(
