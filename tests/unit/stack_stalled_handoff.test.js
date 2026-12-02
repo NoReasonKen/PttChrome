@@ -41,7 +41,7 @@ function setup() {
   const list = fakeLayer('list');
   stack.stack = {
     pages: [
-      { kind: PAGE.HOME, board: 'Test', layer: true },
+      { kind: PAGE.HOME, board: 'Test', layer: true, address: { kind: ADDRESS.HOME } },
       { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: true, address: listAddress },
       { kind: PAGE.ARTICLE, board: 'Test', id: 'Test\nk' }
     ]
@@ -202,7 +202,8 @@ test('a pull on a layer with no page address sends nothing and keeps the layer w
   expect(pull(core)).toBe(true);
   expect(core.aidNavigation.runs).toEqual([]);
   expect(stack.stalledLayer).toBe(true);
-  expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttNotFollowing')]);
+  expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttNotFollowingNoRetry')]);
+  expect(i18n('stack_pttNotFollowingNoRetry')).not.toBe(i18n('stack_pttNotFollowing'));
   expect(sends).toEqual(['back']);
   expect(home.destroyed).toBe(false);
   expect(list.destroyed).toBe(false);

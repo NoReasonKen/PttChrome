@@ -1844,6 +1844,7 @@
   "stack_commentNotSent": { "message": "PTT 尚未就緒，推文未送出" },
   "stack_actionNotRun": { "message": "PTT 尚未就緒，操作未執行" },
   "stack_pttNotFollowing": { "message": "PTT 沒有跟著回到這一頁，下拉更新可重試" },
+  "stack_pttNotFollowingNoRetry": { "message": "PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
   "articleShortcutDrawer_title": {
     "message": "文章捷徑"
   },

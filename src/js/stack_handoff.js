@@ -293,7 +293,7 @@ export class Handoff {
   // true, the action having been handled by sending nothing.
   notFollowed(what) {
     if (what) this.diagAction('notFollowed', { what });
-    this.core.view.flashListHint?.(i18n('stack_pttNotFollowing'), STACK_NOTICE_MS, HINT_ERROR);
+    this.core.view.flashListHint?.(i18n(this.address ? 'stack_pttNotFollowing' : 'stack_pttNotFollowingNoRetry'), STACK_NOTICE_MS, HINT_ERROR);
     return true;
   }
 
