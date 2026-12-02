@@ -109,12 +109,20 @@ Before the writing page opens, the session asks PTT whether the reader can write
 
 | Kind | Sent | Allowed when | Learned | Way back |
 | --- | --- | --- | --- | --- |
-| reply | `y` (for every reply key) | The destination prompt offers the board | `mail`: PTT offers board plus the author's mailbox | `q⏎` → PTT's article list → `⏎` opens the article again |
+| reply | `y` (for every reply key) | The destination prompt offers the board; or PTT offers the author's mailbox instead (see below) | `mail`: PTT offers the author's mailbox; `mailOnly`: the reply can only be mailed, and why | `q⏎` → PTT's article list → `⏎` opens the article again (no-reply offer: `n⏎` → the list → `⏎`) |
 | post | `Ctrl-P` | The category prompt (or the title prompt, on a board without categories) | The board's own category labels, read from the prompt | `Ctrl-C` (no category) → `Ctrl-C` (empty title: `do_post_article` gives up) → the list |
 | mail | `Ctrl-P` | The recipient field (`【站內寄信】`, `m_send` checked `PERM_LOGINOK`) | Nothing | `Ctrl-C` (empty recipient: `m_send` gives up) → the mailbox list |
 | mailReply | `y` (for every reply key) | The title question under `【回  信】`, or the group mail's r/a/q question | Nothing | Title question `Ctrl-C` → quote question `Ctrl-C` → editor `Ctrl-Q`, `y` → `取消。` banner, space → the mailbox list → `⏎` opens the mail again (group mail: `q⏎` → the list → `⏎`) |
 
-Any other answer is a refusal: PTT's own words when it showed them (`refused`, `noReply`, `closedReply`; for a mail reply
+A reply the board will not take but PTT offers to mail to the author (#324) still opens the writing page, with its
+destination fixed to the author's mailbox (`mailOnly`):
+
+- `noReply`: a board with replies closed (`BRD_NOREPLY`), where `bbs.c#do_reply` asks
+  `很抱歉, 本板不開放回覆文章，要改回信給作者嗎？ [y/N]`;
+- `boardBlocked`: a reader who may not post on the board, whose destination prompt offers only
+  `▲ 無法回應至看板。 改回應至 (M)作者信箱 (Q)取消？`.
+
+Any other answer is a refusal: PTT's own words when it showed them (`refused`, `closedReply`; for a mail reply
 `無法回信。`, `取消寄信。` or the re-registered author's confirmation), `notAllowed` when PTT went straight back to the list
 (`do_reply`'s silent permission checks, a group board), or `unknownScreen`. Nothing is typed into any field during the probe.
 
@@ -124,9 +132,16 @@ Any other answer is a refusal: PTT's own words when it showed them (`refused`, `
   (引用 or 全部引用); the colour helper; image upload (the existing feature). The send options are not on the page.
 - **Send options at send time**: send (or `Ctrl+Enter`) first runs the checks that block sending (empty title or text, too many
   lines), then opens a confirm step: a bottom sheet on the phone (as tall as its contents, at most 85% of the screen, scrolling inside beyond that), a modal on desktop. It holds the post's category (the board's
-  labels, none included; the chosen label shows as the title's prefix), the reply destination (board, or board plus the author's
-  mailbox, only when PTT offered it) and the signature, with "Send now" (primary) and "Back to editing". The values stay saved in
+  labels, none included; the chosen label shows as the title's prefix), the reply destination and the signature, with "Send now" (primary) and "Back to editing". The values stay saved in
   the draft and are preselected the next time. `onSend`'s payload does not change.
+- **Reply destination**: PTT's three, in its order (`do_generalboardreply`): 看板 (`F`), 只寄作者信箱 (`M`) and 看板與作者信箱
+  (`B`). The two with the mailbox are offered only when PTT offered the mailbox (`mail` from the probe); a saved mailbox choice
+  falls back to the board otherwise. With 只寄作者信箱 the reply is a mail (`mail.c#mail_reply`), so the sheet also offers
+  自存底稿 (keep a copy, off by default), and the done hint and failure title say 回信.
+- **Mailbox only** (`mailOnly` from the probe): the page shows a note under the title saying why the reply goes to the author's
+  mailbox (the board does not accept replies, or the reader cannot reply on it) and naming the author; it folds away with the
+  title while typing. The sheet shows the destination as fixed text, with no choice, and a saved draft's destination is sent as
+  the mailbox.
 - **Focus at open**: a post with an empty title opens on the title (the soft keyboard pushes the page, so the title would be out
   of view otherwise). A reply, or a post whose restored draft has a title, opens on the text.
 - **Colour helper**: desktop opens the existing floating input helper (colours, symbols, emoticons). On the phone a compact panel
@@ -160,7 +175,9 @@ Right after the probe opens the writing page of a new reply, the session runs th
 (`ComposeSession.fetchQuote`): `y`, `f⏎`, `y⏎` (keep PTT's title), `y⏎` (quote) or `a⏎` (all), reads the editor
 (`compose_quote.QuoteReader`), then leaves without saving: `Ctrl-Q`, `y`, space, `⏎` back to the article, with the probe's
 anchor check. The Y quote is fetched at once; All only when the reader asks for it (a second run). A mail reply's run is the
-same without the destination (`y`, [`r⏎` for a group mail], `y⏎`, `y⏎` or `a⏎`), and ends with `⏎` on the mailbox list.
+same without the destination (`y`, [`r⏎` for a group mail], `y⏎`, `y⏎` or `a⏎`), and ends with `⏎` on the mailbox list. A
+mailbox-only reply fetches through the mail to the author: `y⏎` at the no-reply offer, or `m⏎` at a destination prompt without
+the board, then the same title, quote and leaving steps, and `⏎` back to the article.
 
 - **Reading**: each row shows 79 columns from `edit_margin`. While a row shows text in its last column, the cursor moves past the
   edge (`Ctrl-A`, Up/Down, Right) so the editor shows the next margin (72, 144, …); the views are stitched, dropping the `?` and
@@ -194,7 +211,8 @@ signature) or on the board, so an Enter for a default could send something the r
 
 | Screen | Answer | Why |
 | --- | --- | --- |
-| Reply destination | `f⏎` (board) or `b⏎` (board and mailbox) | Fails with `mailNotOffered` / `boardBlocked` when the option is missing |
+| Reply destination | `f⏎` (board), `m⏎` (the author's mailbox only) or `b⏎` (board and mailbox) | Fails with `mailNotOffered` / `boardBlocked` when the option is missing |
+| No replies on this board, mail the author? | `y⏎` when the destination is the author's mailbox | Otherwise fails with PTT's words (`noReply`) |
 | Mail recipient | The id, then `⏎` once the field reads exactly that id | Anything else in the field, or a second mismatch, is `recipientRefused`. PTT's own refusals of the id (no such user, mailbox full, refused) are banners passed through |
 | Group mail (r/a/q) | `r⏎` | The original sender only |
 | Re-registered author, daily mail fee | Fails with PTT's own words (`refused`) | The reader decides outside the flow; nothing is confirmed or paid for them |
@@ -204,7 +222,7 @@ signature) or on the board, so an Enter for a default could send something the r
 | Quote the original? | Always `n⏎` | The quote the reader wanted is in the text already; PTT's would come twice |
 | Editor, before typing | Checks insert mode, auto-indent off, cursor at 1:1 and an empty text, then types the whole text | Anything else would shift or mix the typed lines (`editorNotReady`, nothing typed). Lines are joined with Enter, each ESC is typed as `Ctrl-U`, tabs are expanded |
 | Editor, after typing | Waits until the status line's line number reaches the text's line count, then `Ctrl-X` | Fewer lines means PTT did not take all of it (`textIncomplete`) |
-| Save menu | Checks the notice names the expected target (post, reply, reply plus mail, mail for both mail kinds), then `s⏎` | `wrongTarget` otherwise. From here the post cannot be taken back |
+| Save menu | Checks the notice names the expected target (post, reply, reply plus mail, mail for both mail kinds and a reply to the author's mailbox), then `s⏎` | `wrongTarget` otherwise. From here the post cannot be taken back |
 | Quote-ratio warning | Fails with `tooMuchQuote` | The reader trims the quote on the page; PTT's editor is left |
 | Signature | The chosen number, `0` or `x`; for "as last chosen" the default PTT shows, typed explicitly | PTT's default is the reader's last choice |
 | Result, pause | Space | |
@@ -247,7 +265,7 @@ returns to the mailbox list (the mail is closed), and `m_send` starts and ends t
 
 | Outcome | Where the reader lands | Reading record |
 | --- | --- | --- |
-| Reply sent | PTT's article list, its cursor on the replied article; list easy reading presents it, and the reply is at the list's end | `compose-reply` done: no restore |
+| Reply sent | PTT's article list, its cursor on the replied article; list easy reading presents it, and the reply is at the list's end (a reply to the author's mailbox only adds nothing to the list) | `compose-reply` done: no restore |
 | Reply probed, cancelled or failed (PTT on the list) | The session sends `⏎` to open the article again, checks it is the same one (`long_push_anchor.articleAnchor`: author and title from the header), and the reading record puts the reader back on their row | `compose-reply` cancel/fail: the article's origin row |
 | The reopened article is another one | Stops on the list with `articleMoved` | |
 | Post sent | The list, with the new article at its end | `compose-post` done: no restore |
@@ -318,7 +336,7 @@ help menu and article comparison from sending anything.
   and the rest of it is lost; telling the cases apart would take a key per line.
 - **The signature is chosen by number** (0 none, 1-9, random, or PTT's last choice) at send time, and PTT appends it. Inserting
   the signature text into the editor is a later slice: PTT shows signatures only at the save-time prompt.
-- **Left out**: the mailbox-only destination of a board reply (#196), sending to a group mail's whole group, PTT's raw repost
+- **Left out**: sending to a group mail's whole group, PTT's raw repost
   quote mode, templates, block operations and search inside the text, phone and table input, and a coloured preview.
 - **A reader who may not send mail**: `m_send` without `PERM_LOGINOK` ignores `Ctrl-P` and draws nothing, so the probe ends as
   a step that timed out (`noResponse`), not with PTT's words.
@@ -344,7 +362,10 @@ help menu and article comparison from sending anything.
   toolbar with a category (the new article in the list afterwards), a post from a list reached before any article, and `y`
   in the article cancelled from the page. `tests/e2e/offline/mobile_mail_compose.offline.spec.js` does the same with the
   `compose_mail_*` scenes: a new mail from the mailbox toolbar, a mail reply from the toolbar with PTT's quote and a copy
-  kept, and `y` in a mail cancelled from the page (the mail opened again). Both replay through
+  kept, and `y` in a mail cancelled from the page (the mail opened again).
+  `tests/e2e/offline/mobile_compose_author.offline.spec.js` replays `compose_reply_author` and `compose_noreply`: a reply sent
+  to the author's mailbox only from the send sheet, and a board with replies closed whose page says why and mails the author.
+  All three replay through
   `tests/e2e/helpers/compose_scene.js`. The native grid guard judges every frame on `offline-mobile`, so a native screen
   showing fails the case.
 - The native reply route that remains (a board article whose page declines): `er_function_mode.offline.spec.js`, with

@@ -46,6 +46,14 @@ test("before the editor: the board, PTT's title and the quote prompt's answer", 
   expect(quoteKeys("quote", { kind: "keepTitle" }, true)).toBe(null);
 });
 
+test("a board that takes no reply here: the quote is fetched through the mail to the author (#324)", () => {
+  // do_generalboardreply when the reader may not post: mail (m) or quit.
+  expect(quoteKeys("quote", { kind: "replyDestination", board: false, mail: true })).toBe("m\r");
+  // BRD_NOREPLY: y takes PTT's offer to mail the author (mail.c#mail_reply).
+  expect(quoteKeys("quote", { kind: "noReply" })).toBe("y\r");
+  expect(quoteKeys("quote", { kind: "noReply" }, true)).toBe(null);
+});
+
 test("the margin follows the cursor column as edit.c#edit_margin does", () => {
   expect([0, 78, 79, 143, 144, 215, 216].map(marginOf)).toEqual([0, 0, 72, 72, 144, 144, 216]);
 });
