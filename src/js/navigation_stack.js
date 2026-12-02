@@ -15,7 +15,8 @@
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { sameBoard } from './screen_titles';
 import {
-  createPageStack, pushPage, popPage, popToList, revealTarget, withLayer, backPastRevealed, spendsLayer, boundLayers, pageShown, PAGE
+  createPageStack, pushPage, popPage, popToList, revealTarget, withLayer, backPastRevealed, spendsLayer, boundLayers, pageShown, PAGE,
+  withAddress
 } from './page_stack';
 import { StackListLayer } from './stack_list_layer';
 import { StackHomeLayer } from './stack_home_layer';
@@ -395,6 +396,10 @@ export class NavigationStack {
     }
     const depth = this.stack.pages.length - 1;
     this.stack = withLayer(this.stack);
+    // The captured article's code, proved after it was stacked: its address.
+    const left = this.stack.pages[depth];
+    if (left.kind === PAGE.ARTICLE && !left.address && pending.post && sameBoard(pending.post.board, left.board))
+      this.stack.pages[depth] = withAddress({ ...left, aid: pending.post.aid });
     if (pending.jumpBack) {
       this.stack.pages[depth] = { ...this.stack.pages[depth], jumpBack: pending.jumpBack };
     }
@@ -431,7 +436,11 @@ export class NavigationStack {
   }
 
   _articlePage() {
-    return { kind: PAGE.ARTICLE, board: articleBoard(this.core), id: openArticleKey(this.core) };
+    const board = articleBoard(this.core);
+    // The article's code when PTT proved it (its page address, #353).
+    const address = this.core.pageRoute?.addressOf();
+    const aid = address?.kind === PAGE.ARTICLE && sameBoard(address.board, board) ? address.aid : null;
+    return { kind: PAGE.ARTICLE, board, id: openArticleKey(this.core), ...(aid && { aid }) };
   }
 
   // An article list is presented outside a handoff. A board opened from the
@@ -714,6 +723,17 @@ export class NavigationStack {
     return !!this.handoff?.layer;
   }
 
+  // The layer shown is one PTT did not follow (#346).
+  get stalledLayer() {
+    return !!this.handoff?.stalled && !!this.handoff.layer;
+  }
+
+  // Retries the stalled layer (#347): see Handoff.retry. `run` runs on the
+  // real page once PTT is brought there. Returns whether a retry is under way.
+  retryStalled(run) {
+    return !!this.handoff?.retry(run);
+  }
+
   // Both physical keys and the controls act on the page Back revealed.
   takeHandoffKey(event) {
     return this.handoff ? this.handoff.takeKey(event) : 'droppedBeforeHandoff';
@@ -748,7 +768,10 @@ export class NavigationStack {
     if (h?.target !== PAGE.ARTICLE || !h.layer) return;
     // A later Back already left the source (#125): PTT's board list takes over
     // the page shown.
-    if (h.legs.length) return this._end('unexpected');
+    if (h.legs.length) {
+      h.final = true;
+      return this._end('unexpected');
+    }
     this._end('gone');
   }
 
@@ -851,6 +874,14 @@ export class NavigationStack {
     h.forget('back');
     // The dark fallback waits for whatever PTT shows; nothing is known below.
     const next = h.lastLeg().target && backPastRevealed(this.stack);
+    // PTT did not follow (#346): a Back reveals the next live layer at once and
+    // sends nothing. With no layer below, the reader leaves the last page PTT
+    // did not follow, and PTT's own page takes over.
+    if (h.stalled && !(next?.revealed && this._revealIn(next.stack))) {
+      h.final = true;
+      this._end('unexpected');
+      return true;
+    }
     if (!next) return true;
     const left = this.stack.pages[this.stack.pages.length - 2];
     h.leaveLayer();
@@ -917,9 +948,14 @@ export class NavigationStack {
 
   // The handoff ends `how`: 'presented' (the real page takes over), 'gone' (a
   // deleted source stays shown), 'unexpected', 'timeout' or 'disconnected'.
+  // An 'unexpected' answer or a 'timeout' before PTT showed the page expected
+  // does not end it while a layer is shown (#346): the handoff stays as the
+  // layer PTT did not follow, with every layer below it, until a Back leaves
+  // the last of them.
   _end(how) {
     const h = this.handoff;
     if (!h) return;
+    if ((how === 'unexpected' || how === 'timeout') && h.canStall()) return h.stall(how);
     const core = this.core;
     // A deleted source stays shown over the board list PTT stopped on.
     const gone = how === 'gone';

@@ -68,6 +68,7 @@ so its budget is `aid_navigation.SLOW_STEP_BUDGET` (as the board entry of an AID
   keydown). This refresh is recorded as the handoff's pending action (`refreshWhenReady`, replacing any click or menu action remembered before), with the progress bar showing;
   once the real screen takes over, `refresh()` runs again (cooldown and busy checks as usual), and a real list is not aligned to the layer's reading position but stays where PTT is (an article keeps the layer's position).
   When the handoff times out, the action is dropped with the notice 「PTT 尚未就緒，操作未執行」 ("PTT is not ready; the action was not run").
+  A layer PTT did not follow (#346, `NavigationStack.stalledLayer`) is retried instead (#347): the refresh brings PTT to the layer's page address (`Handoff.retry`, `AidNavigation.startBring`, the page route), then remembers the refresh as above and runs it on the real page. No address or a route that does not arrive keeps the layer with its message.
 - A list held after a failed check ([#158](https://github.com/NoReasonKen/PttChrome/issues/158), `docs/easy-reading-list.md` N8): `target()` returns `{ kind: 'list-retry' }` before
   reading the screen, and the session's `retry()` repaints PTT's screen (`\f`) and presents the list again from it; a retry that times out fails again with 「重新整理逾時」.
 - An article held after a failed far same-thread jump, headerless reopen or article resize ([#193](https://github.com/NoReasonKen/PttChrome/issues/193), `src/js/article_hold.js`):

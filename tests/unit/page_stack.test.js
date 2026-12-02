@@ -1,6 +1,6 @@
 import {
   createPageStack, pushPage, popPage, revealTarget, withLayer, handoffStep, HANDOFF_IDLE_MS, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS,
-  backPastRevealed, spendsLayer, boundLayers, LIVE_LAYER_BOUND, pageShown, popToList
+  backPastRevealed, spendsLayer, boundLayers, LIVE_LAYER_BOUND, pageShown, popToList, withAddress
 } from '../../src/js/page_stack';
 
 const list = (board, extra) => ({ kind: 'articleList', board, layer: true, ...extra });
@@ -45,7 +45,7 @@ describe('verified jump-back anchors', () => {
     'reveals the source %s underneath an article on another board', (kind, jumpBack) => {
       const lower = { kind, board: 'C_Chat', layer: true, jumpBack };
       const stack = pushPage(pushPage(createPageStack(), lower), article('Gossiping'), { fromBelow: true });
-      expect(revealTarget(stack)).toBe(lower);
+      expect(revealTarget(stack)).toEqual(withAddress(lower));
     }
   );
 
@@ -225,7 +225,7 @@ describe('a page shown without an open', () => {
   test('the results of a search started from the article start a new base', () => {
     const { stack, kept } = pageShown(route(), results('C_Chat'));
     expect(kept).toBe(0);
-    expect(stack.pages).toEqual([results('C_Chat')]);
+    expect(stack.pages).toEqual([withAddress(results('C_Chat'))]);
   });
 
   test('an article reopened over a list it was not opened from starts a new base', () => {
@@ -234,7 +234,7 @@ describe('a page shown without an open', () => {
     const onResults = pageShown(route(), results('C_Chat')).stack;
     const { stack, kept } = pageShown(onResults, opened('C_Chat', 'A'));
     expect(kept).toBe(0);
-    expect(stack.pages).toEqual([opened('C_Chat', 'A')]);
+    expect(stack.pages).toEqual([withAddress(opened('C_Chat', 'A'))]);
     expect(revealTarget(stack)).toBeNull();
   });
 
@@ -256,7 +256,7 @@ describe('a page shown without an open', () => {
   test('another article in place of the current one keeps its list and the pages below it', () => {
     const { stack, kept } = pageShown(route(), opened('C_Chat', 'B'));
     expect(kept).toBe(2);
-    expect(stack.pages).toEqual([...route().pages.slice(0, 2), opened('C_Chat', 'B')]);
+    expect(stack.pages).toEqual([...route().pages.slice(0, 2), withAddress(opened('C_Chat', 'B'))]);
     expect(revealTarget(stack)).toMatchObject({ kind: 'articleList', board: 'C_Chat' });
     expect(revealTarget(popPage(stack).stack)).toMatchObject({ kind: 'home' });
   });
@@ -369,5 +369,39 @@ describe('the digest over its full list', () => {
     // The digest shown again is the same page.
     const again = digested();
     expect(pageShown(again, { kind: 'articleList', board: 'C_Chat', digest: true })).toEqual({ stack: again, kept: 3 });
+  });
+});
+
+// Every stacked page records its page address (#353): what brings PTT back
+// to it from anywhere, or null for a page with none yet.
+describe('stacked page addresses', () => {
+  test('the dashboard, a full list and an article whose code PTT proved are addressed', () => {
+    let stack = withLayer(pushPage(createPageStack(), { kind: 'home', board: 'C_Chat' }));
+    stack = withLayer(pushPage(stack, { kind: 'articleList', board: 'C_Chat' }, { fromBelow: true }));
+    stack = pushPage(stack, { kind: 'article', board: 'C_Chat', id: 'A', aid: '1gIeu-3A' }, { fromBelow: true });
+    expect(stack.pages.map(page => page.address)).toEqual([
+      { kind: 'home' },
+      { kind: 'articleList', board: 'C_Chat', anchor: null, list: 'full' },
+      { kind: 'article', board: 'C_Chat', aid: '1gIeu-3A' }
+    ]);
+    // Back keeps the address of the page it reveals.
+    expect(popPage(stack).stack.pages[1].address).toEqual({ kind: 'articleList', board: 'C_Chat', anchor: null, list: 'full' });
+  });
+
+  test('search results, the digest, a board list and an article without its code have none yet', () => {
+    for (const page of [
+      { kind: 'articleList', board: 'C_Chat', results: true },
+      { kind: 'articleList', board: 'C_Chat', digest: true },
+      { kind: 'boardList', board: 'C_Chat', folder: 'Gossiping' },
+      { kind: 'article', board: 'C_Chat', id: 'A' },
+      { kind: 'articleList', board: '【信件列表】' }
+    ]) expect(pushPage(createPageStack(), page).pages[0].address).toBeNull();
+  });
+
+  test('another article shown in place of the current one records its own address', () => {
+    let stack = withLayer(pushPage(createPageStack(), { kind: 'articleList', board: 'C_Chat' }));
+    stack = pushPage(stack, { kind: 'article', board: 'C_Chat', id: 'A' }, { fromBelow: true });
+    const shown = pageShown(stack, { kind: 'article', board: 'C_Chat', id: 'B', aid: '1gIeu-3A' }).stack;
+    expect(shown.pages[1].address).toEqual({ kind: 'article', board: 'C_Chat', aid: '1gIeu-3A' });
   });
 });

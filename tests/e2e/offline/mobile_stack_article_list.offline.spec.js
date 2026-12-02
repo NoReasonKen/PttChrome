@@ -129,7 +129,10 @@ test('without a matching lower page the article stays off screen over the dark f
   expect(bad).toEqual([]);
 });
 
-test('a reply that never arrives ends the handoff within a bounded time with a notice', async ({ page }) => {
+// PTT did not follow (#346): the revealed list stays shown with a message
+// instead of giving way to what PTT shows; a Back from it, with nothing below,
+// lets PTT's own page take over.
+test('a reply that never arrives keeps the revealed list with a message; the next Back leaves it', async ({ page }) => {
   await enterArticleFromList(page);
   await page.evaluate(() => {
     const send = window.__stubWSSent;
@@ -139,8 +142,13 @@ test('a reply that never arrives ends the handoff within a bounded time with a n
   await contact.release();
   await page.waitForTimeout(2000); // sleep-ok: still waiting well inside the bound
   await expect(page.locator(UNDERLAY)).toHaveCount(1);
-  await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 6000 });
-  await expect(page.locator('.ListHint')).toBeVisible();
+  await expect(page.locator('.ListHint')).toBeHidden();
+  await expect(page.locator('.ListHint')).toBeVisible({ timeout: 6000 });
+  await expect(page.locator('.ListHint')).toContainText(/PTT 沒有跟著回到這一頁|PTT did not follow/);
+  await expect(page.locator(UNDERLAY)).toHaveCount(1);
+  await expect(page.locator(LAYER)).toBeVisible();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 3000 });
   expect((await waitRectStable(page, MAIN)).left).toBeCloseTo(0, 0);
 });
 
@@ -168,7 +176,7 @@ test('a leave that cannot be sent brings the article back and sends nothing', as
   expect(sent).not.toContain('\x1b[D');
 });
 
-test('an unexpected reply ends the handoff at once and shows what PTT shows', async ({ page }) => {
+test('an unexpected reply keeps the revealed list with a message; the next Back shows what PTT shows', async ({ page }) => {
   await enterArticleFromList(page);
   await page.evaluate(() => {
     const send = window.__stubWSSent;
@@ -183,9 +191,13 @@ test('an unexpected reply ends the handoff at once and shows what PTT shows', as
   const contact = await swipeOut(page);
   await contact.release();
   await page.waitForFunction(() => window.__app.buf.pageState !== 3, null, { timeout: 5000 });
-  await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 1000 });
-  // The screen is back in place (a native screen may be centered, so compare
-  // its slide offset rather than its left edge).
+  await expect(page.locator('.ListHint')).toContainText(/PTT 沒有跟著回到這一頁|PTT did not follow/);
+  await expect(page.locator(UNDERLAY)).toHaveCount(1);
+  await expect(page.locator(LAYER)).toBeVisible();
+  // Nothing below the list: Back leaves it, and the screen is in place (a
+  // native screen may be centered, so compare its slide offset).
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 3000 });
   expect(await page.locator(MAIN).evaluate(el => getComputedStyle(el).translate)).toBe('none');
 });
 

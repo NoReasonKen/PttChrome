@@ -1,6 +1,6 @@
 // 斷線重連後回到原處（src/js/reconnect_resume.js；docs/reading-record.md「斷線重連」）：
 // 斷線那一刻要去哪（resumePlanFrom，純函式）＋什麼時候出發（登入後的主功能表）。
-// 實際的鍵序列與落地還原在 aid_navigation.test.js「startResume」。
+// 實際的鍵序列在 page_route.test.js，落地還原在 aid_navigation.test.js「startResume」。
 import {
   ReconnectResume,
   resumePlanFrom,
@@ -135,12 +135,10 @@ function harness({ pageState = 3 } = {}) {
     deepLinkController: { pending: false, hasPending() { return this.pending; } },
     aidNavigation: {
       active: false,
-      post: POST,
-      currentPostAid() {
-        return this.post;
-      },
       startResume: vi.fn(() => true)
     },
+    // The page PTT shows (page_route.addressOf): the article being read.
+    pageRoute: { addressOf: () => ({ kind: "article", ...POST }) },
     easyReading: { _enabled: true, _functionMode: false },
     listSession: { readingPosition: () => LIST, returningFromExternal: () => false },
     homeDashboard: { recheck: vi.fn() }
