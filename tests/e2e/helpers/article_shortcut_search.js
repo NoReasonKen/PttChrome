@@ -209,8 +209,10 @@ async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = 
 
 // A new PTT session on the same board data: it starts at the main menu after
 // login with a fresh cursor and no search. `deleted` carries over.
-async function nestedSessionAfterLogin(page, { deleted = [], legacyCaptions = false, extraArticles = 0, homeMenu = false } = {}) {
-  await installNestedServer(page, { surface: 'main', deleted, legacyCaptions, extraArticles, homeMenu });
+// `removedBoards`: boards PTT no longer opens (s<board> leaves the screen as it
+// was). Other options are bootNestedShortcutSearch's.
+async function nestedSessionAfterLogin(page, { deleted = [], legacyCaptions = false, extraArticles = 0, homeMenu = false, ...other } = {}) {
+  await installNestedServer(page, { surface: 'main', deleted, legacyCaptions, extraArticles, homeMenu, ...other });
 }
 
 async function installNestedServer(page, session) {
@@ -988,7 +990,9 @@ async function installNestedServer(page, session) {
       } else if (head === 's' || head === '#') {
         const end = rest.indexOf('\r');
         const value = rest.slice(1, end);
-        if (head === 's') {
+        if (head === 's' && (session.removedBoards || []).includes(value)) {
+          // PTT no longer has the board: the screen stays.
+        } else if (head === 's') {
           // From an article the board jump keeps its subset (aid_navigation).
           if (state.surface === 'main' || (session.ptList && state.surface === 'list')) state.filter = null;
           state.board = value;

@@ -48,6 +48,8 @@ export class ArticleGestures {
     // Backs made during a committed exit slide, before its handoff starts;
     // null while no exit is committing.
     this.backsDuringSlide = null;
+    // The page kept over a disconnect steps aside while PTT logs in (#348).
+    this.keptAside = false;
     // The page revealed during a handoff, being swiped away over the page a
     // Back would show next, or null.
     this.layerExit = null;
@@ -483,7 +485,7 @@ export class ArticleGestures {
   // A leave is on its way to PTT, from the committed slide on: other input
   // waits for the swap.
   holdsInput() {
-    return (this.stack.handingOff || this.backsDuringSlide != null) && !this.sendingBack;
+    return (this.stack.handingOff || this.backsDuringSlide != null) && !this.sendingBack && !this.keptAside;
   }
 
   // The exit's own modal must not block keys on the revealed page. A drawer
@@ -546,10 +548,11 @@ export class ArticleGestures {
     return true;
   }
 
-  _ensureExit() {
+  _ensureExit(shown = null) {
     if (this.exitUnderlay) return;
-    const layer = this.stack.revealable();
-    this.exitUnderlay = createUnderlay(this.core, layer, this.stack.title, this.stack.appBar);
+    const layer = shown ? shown.layer : this.stack.revealable();
+    this.exitUnderlay = shown ? createUnderlay(this.core, layer, shown.title, shown.appBar)
+      : createUnderlay(this.core, layer, this.stack.title, this.stack.appBar);
     this.exitUnderlay.setAttribute('data-article-exit-underlay', '');
     this.exitUnderlay.dataset.preview = layer ? 'layer' : 'fallback';
     this.exitSurfaces = holdSurfaces(this.core);
@@ -590,38 +593,48 @@ export class ArticleGestures {
   // until the real list is presented (#20, #28). `backsDuringSlide` made during the
   // slide reveal further once the handoff is under way (#125).
   _handoff(backsDuringSlide) {
-    const core = this.core;
-    // PTT's Back from a page of kind `level`, sent past the exit's modal gate.
-    const sendBack = (level, jumpBack, revealed) => {
-      const record = recordFor(core);
-      const bookmark = record.begin(level === PAGE.ARTICLE ? 'article-swipe-exit' : 'list-back-reveal');
-      core.noteUserAction();
-      // The exit surfaces hold the modal gate; release it only for the send.
-      core.setModalOpen(MODAL_SOURCE, false);
-      this.sendingBack = true;
-      let sent = false;
-      try {
-        sent = jumpBack
-          ? !!core.aidNavigation?.backToLayer(jumpBack, revealed)
-          : core.sendNavKeyAsUser('ArrowLeft');
-      } finally {
-        this.sendingBack = false;
-        record.end(bookmark, sent ? 'done' : 'cancel');
-        // A Back not sent either retries or cancels the exit, which releases it.
-        core.setModalOpen(MODAL_SOURCE, true);
-      }
-      return sent;
-    };
     const sent = this.stack.begin({
       level: this.exitLevel,
-      send: (jumpBack, revealed) => sendBack(this.exitLevel, jumpBack, revealed),
-      follow: sendBack,
-      reveal: (layer, title, appBar) => this._revealUnder(layer, title, appBar),
-      finish: () => this._removeExit(),
+      send: (jumpBack, revealed) => this._sendBack(this.exitLevel, jumpBack, revealed),
       cancel: () => this._settleExit(false),
-      hint: () => core.view.flashListHint?.(i18n('stack_handoffTimeout'), STACK_NOTICE_MS)
+      ...this._handoffParts()
     });
     for (let i = 0; sent && i < backsDuringSlide; i++) this.stack.backDuringHandoff();
+  }
+
+  // What every handoff shares: PTT's Back for a later Back, the reveal under
+  // the page left, the end and the timeout's notice.
+  _handoffParts() {
+    const core = this.core;
+    return {
+      follow: (level, jumpBack, revealed) => this._sendBack(level, jumpBack, revealed),
+      reveal: (layer, title, appBar) => this._revealUnder(layer, title, appBar),
+      finish: () => this._removeExit(),
+      hint: () => core.view.flashListHint?.(i18n('stack_handoffTimeout'), STACK_NOTICE_MS)
+    };
+  }
+
+  // PTT's Back from a page of kind `level`, sent past the exit's modal gate.
+  _sendBack(level, jumpBack, revealed) {
+    const core = this.core;
+    const record = recordFor(core);
+    const bookmark = record.begin(level === PAGE.ARTICLE ? 'article-swipe-exit' : 'list-back-reveal');
+    core.noteUserAction();
+    // The exit surfaces hold the modal gate; release it only for the send.
+    core.setModalOpen(MODAL_SOURCE, false);
+    this.sendingBack = true;
+    let sent = false;
+    try {
+      sent = jumpBack
+        ? !!core.aidNavigation?.backToLayer(jumpBack, revealed)
+        : core.sendNavKeyAsUser('ArrowLeft');
+    } finally {
+      this.sendingBack = false;
+      record.end(bookmark, sent ? 'done' : 'cancel');
+      // A Back not sent either retries or cancels the exit, which releases it.
+      core.setModalOpen(MODAL_SOURCE, true);
+    }
+    return sent;
   }
 
   // A later Back's lower page replaces the one shown under the page left.
@@ -685,6 +698,7 @@ export class ArticleGestures {
     this.exitUnderlay.remove();
     this.exitUnderlay = this.exitSurfaces = null;
     this.exitSettling = false;
+    this.keptAside = false;
     // A drawer opened on the revealed page keeps the modal they share.
     if (!this.root) this.core.setModalOpen(MODAL_SOURCE, false);
   }
@@ -865,11 +879,51 @@ export class ArticleGestures {
     }
   }
 
+  // The connection closed. A page with live layers below stays, with the
+  // stack under it (#348): PTT is brought back behind it once logged in again.
+  // Otherwise, or on logout, the stack goes with the connection.
   disconnected() {
     this.close(true);
     // The page underneath goes with the connection.
     this.entry?.end();
-    this.stack.disconnected();
+    const core = this.core;
+    // The live layers stay over the disconnect (#348), except at logout and
+    // while a search trail is active: its recovery rebuilds the searches.
+    const keeps = !core.logout?.active && easyReadingOn(readValuesWithDefault()) &&
+      !core.articleShortcutSearch?.trail && (this.stack.awaitConnection() || this._keepCurrent());
+    if (!keeps) this.stack.disconnected();
+  }
+
+  // The page shown is kept as a live layer in its own place, as if Back had
+  // revealed it: the real page has slid away under it, at once.
+  _keepCurrent() {
+    if (this.exitUnderlay || this.track || this.sendingBack) return false;
+    const level = this.stack.currentKind();
+    return this.stack.keepCurrent({
+      present: (layer, title, appBar) => {
+        this.exitLevel = level;
+        this._ensureExit({ layer, title, appBar });
+        this._paintExit(window.innerWidth);
+      },
+      ...this._handoffParts()
+    });
+  }
+
+  // PTT logs in again behind the kept page (#348): the page steps aside
+  // (`aside`), so the login screens can be used, until PTT shows its main menu.
+  stepAside(aside) {
+    if (!this.exitUnderlay || !this.stack.keptOffline() || this.keptAside === aside) return;
+    this.keptAside = aside;
+    for (const { node } of this.exitSurfaces) node.style.transition = '';
+    this._paintExit(aside ? 0 : window.innerWidth);
+    this.core.setModalOpen(MODAL_SOURCE, !aside);
+  }
+
+  // PTT shows its main menu again: the kept page returns and PTT is brought
+  // behind it.
+  reconnected() {
+    this.stepAside(false);
+    this.stack.reconnected();
   }
 
   destroy() {

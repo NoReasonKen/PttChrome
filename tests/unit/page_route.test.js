@@ -8,7 +8,7 @@ import {
   BOARD_PROBE_AFTER_MS,
   STEP_HARD_MS,
   STEP_PROBE_AFTER_MS
-} from "../../src/js/aid_navigation";
+} from "../../src/js/page_route";
 import { recordedPttPort } from "./helpers/recorded_ptt_port";
 
 const LEFT = "\x1b[D";
@@ -51,10 +51,10 @@ const opened = () => facts("article", {}, { 1: " 標題 the target", 23: READING
 
 const ARTICLE = articleAddress("Test", "1gIeu-3A");
 
-function bring(port, address, opts) {
+function bring(port, address) {
   const route = new PageRoute(port);
   const results = [];
-  const started = route.bring(address, opts, r => results.push(r));
+  const started = route.bring(address, r => results.push(r));
   return { route, results, started };
 }
 
@@ -134,11 +134,22 @@ describe("PageRoute.bring: an article", () => {
     expect(ended[0].arrived).toBe(true);
   });
 
-  it("is gone when PTT answers that the code finds no article, and stops on the list", () => {
-    const port = recordedPttPort({ screen: mainMenu(), answers: { "sTest\r": boardList(), "#1gIeu-3A\r": notFound() } });
+  it("is gone when PTT answers that the code finds no article, after closing that box over the list", () => {
+    const port = recordedPttPort({
+      screen: mainMenu(),
+      answers: { "sTest\r": boardList(), "#1gIeu-3A\r": notFound(), " ": boardList() }
+    });
     const { results } = bring(port, ARTICLE);
-    expect(port.sent).toEqual(["sTest\r", "#1gIeu-3A\r"]);
+    expect(port.sent).toEqual(["sTest\r", "#1gIeu-3A\r", " "]);
     expect(results).toEqual([{ arrived: false, reason: "gone", stoppedAt: "article-code" }]);
+  });
+
+  it("stops unexpected when the not-found box does not close onto the list", () => {
+    const port = recordedPttPort({
+      screen: mainMenu(),
+      answers: { "sTest\r": boardList(), "#1gIeu-3A\r": notFound(), " ": notFound() }
+    });
+    expect(bring(port, ARTICLE).results).toEqual([{ arrived: false, reason: "unexpected", stoppedAt: "article-code" }]);
   });
 
   it("is refused when PTT will not search by code there", () => {
@@ -194,19 +205,16 @@ describe("PageRoute.bring: an article list", () => {
     expect(results[0].arrived).toBe(true);
   });
 
-  it("is gone when its anchor article is", () => {
-    const port = recordedPttPort({ screen: mainMenu(), answers: { "sTest\r": boardList(), "#1gIeu-3A\r": notFound() } });
+  it("still arrives on the list when its anchor article is gone, with PTT's not-found box closed", () => {
+    const port = recordedPttPort({
+      screen: mainMenu(),
+      answers: { "sTest\r": boardList(), "#1gIeu-3A\r": notFound(), " ": boardList() }
+    });
     const { results } = bring(port, articleListAddress("Test", "1gIeu-3A"));
-    expect(results).toEqual([{ arrived: false, reason: "gone", stoppedAt: "article-code" }]);
-  });
-
-  it("restores a numbered selection, and arrives even when PTT does not land on it", () => {
-    const landed = boardList({ curY: 10, cursorRowNum: 101 });
-    let port = recordedPttPort({ screen: mainMenu(), answers: { "sTest\r": boardList(), "101\r": landed } });
-    expect(bring(port, articleListAddress("Test"), { cursorNum: 101 }).results[0].arrived).toBe(true);
-    expect(port.sent).toEqual(["sTest\r", "101\r"]);
-    port = recordedPttPort({ screen: mainMenu(), answers: { "sTest\r": boardList(), "101\r": boardList() } });
-    expect(bring(port, articleListAddress("Test"), { cursorNum: 101 }).results[0].arrived).toBe(true);
+    expect(port.sent).toEqual(["sTest\r", "#1gIeu-3A\r", " "]);
+    expect(results).toEqual([
+      { arrived: true, address: articleListAddress("Test", "1gIeu-3A"), landing: null }
+    ]);
   });
 });
 
@@ -220,9 +228,9 @@ describe("PageRoute.bring: supersede and refusals", () => {
     const route = new PageRoute(port);
     const first = [];
     const second = [];
-    route.bring(ARTICLE, null, r => first.push(r));
+    route.bring(ARTICLE, r => first.push(r));
     expect(port.sent).toEqual(["sTest\r"]);
-    route.bring(articleListAddress("Other"), null, r => second.push(r));
+    route.bring(articleListAddress("Other"), r => second.push(r));
     expect(first).toEqual([{ arrived: false, reason: "superseded", stoppedAt: "board" }]);
     // Nothing new on the wire while PTT still owes the first step its answer.
     expect(port.sent).toEqual(["sTest\r"]);
@@ -238,9 +246,9 @@ describe("PageRoute.bring: supersede and refusals", () => {
   it("refuses an address it cannot bring PTT to", () => {
     const port = recordedPttPort({ screen: mainMenu() });
     const route = new PageRoute(port);
-    expect(route.bring(null, null, () => {})).toBe(false);
-    expect(route.bring({ kind: "boardList", board: "Test" }, null, () => {})).toBe(false);
-    expect(route.bring({ kind: "article", board: "Test", aid: "not a code" }, null, () => {})).toBe(false);
+    expect(route.bring(null, () => {})).toBe(false);
+    expect(route.bring({ kind: "boardList", board: "Test" }, () => {})).toBe(false);
+    expect(route.bring({ kind: "article", board: "Test", aid: "not a code" }, () => {})).toBe(false);
     expect(port.sent).toEqual([]);
   });
 });

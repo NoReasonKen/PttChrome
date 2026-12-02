@@ -1,6 +1,6 @@
 import {
   createPageStack, pushPage, popPage, revealTarget, withLayer, handoffStep, HANDOFF_IDLE_MS, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS,
-  backPastRevealed, spendsLayer, boundLayers, LIVE_LAYER_BOUND, pageShown, popToList, withAddress
+  backPastRevealed, spendsLayer, boundLayers, LIVE_LAYER_BOUND, pageShown, popToList, withAddress, withArticleCode
 } from '../../src/js/page_stack';
 
 const list = (board, extra) => ({ kind: 'articleList', board, layer: true, ...extra });
@@ -379,13 +379,32 @@ describe('stacked page addresses', () => {
     let stack = withLayer(pushPage(createPageStack(), { kind: 'home', board: 'C_Chat' }));
     stack = withLayer(pushPage(stack, { kind: 'articleList', board: 'C_Chat' }, { fromBelow: true }));
     stack = pushPage(stack, { kind: 'article', board: 'C_Chat', id: 'A', aid: '1gIeu-3A' }, { fromBelow: true });
+    // The list's anchor is the article opened from it.
     expect(stack.pages.map(page => page.address)).toEqual([
       { kind: 'home' },
-      { kind: 'articleList', board: 'C_Chat', anchor: null, list: 'full' },
+      { kind: 'articleList', board: 'C_Chat', anchor: '1gIeu-3A', list: 'full' },
       { kind: 'article', board: 'C_Chat', aid: '1gIeu-3A' }
     ]);
     // Back keeps the address of the page it reveals.
-    expect(popPage(stack).stack.pages[1].address).toEqual({ kind: 'articleList', board: 'C_Chat', anchor: null, list: 'full' });
+    expect(popPage(stack).stack.pages[1].address).toEqual({ kind: 'articleList', board: 'C_Chat', anchor: '1gIeu-3A', list: 'full' });
+  });
+
+  test("an article's code proved after it was stacked anchors the list it was opened from", () => {
+    let stack = withLayer(pushPage(createPageStack(), { kind: 'articleList', board: 'C_Chat' }));
+    stack = pushPage(stack, { kind: 'article', board: 'C_Chat', id: 'A' }, { fromBelow: true });
+    expect(stack.pages[0].address.anchor).toBeNull();
+    stack = withArticleCode(stack, '1gIeu-3B');
+    expect(stack.pages.map(page => page.address)).toEqual([
+      { kind: 'articleList', board: 'C_Chat', anchor: '1gIeu-3B', list: 'full' },
+      { kind: 'article', board: 'C_Chat', aid: '1gIeu-3B' }
+    ]);
+    // Search results and another board's list keep no anchor.
+    let results = withLayer(pushPage(createPageStack(), { kind: 'articleList', board: 'C_Chat', results: true }));
+    results = withArticleCode(pushPage(results, { kind: 'article', board: 'C_Chat', id: 'A' }, { fromBelow: true }), '1gIeu-3B');
+    expect(results.pages[0].address).toBeNull();
+    let other = withLayer(pushPage(createPageStack(), { kind: 'articleList', board: 'Other' }));
+    other = withArticleCode(pushPage(other, { kind: 'article', board: 'C_Chat', id: 'A' }, { fromBelow: true }), '1gIeu-3B');
+    expect(other.pages[0].address.anchor).toBeNull();
   });
 
   test('search results, the digest, a board list and an article without its code have none yet', () => {

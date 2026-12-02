@@ -91,6 +91,12 @@ export class Handoff {
     this.stalled = false;
     // The route of a retry under way (#347), as a token its answer is judged by.
     this.retrying = null;
+    // After a reconnect (#348): PTT's own Back no longer leads to the pages
+    // kept, so it is brought to each by its address (`routed`); `offline`
+    // while the connection is down; `routing`, the route under way.
+    this.routed = false;
+    this.offline = false;
+    this.routing = null;
     // The end is not a failure to follow: the reader left the last layer PTT
     // did not follow, or search backtracking found its source gone. PTT's
     // real page takes over.
@@ -169,7 +175,9 @@ export class Handoff {
   // remembered with the progress bar showing, the last one wins, and run once
   // the real page takes over; any other end of the handoff drops it.
   remember(action) {
-    if (this.stalled) return this.notFollowed('action');
+    // While PTT is being brought to the page after a reconnect (#348), the
+    // action waits for it as for any Back.
+    if (this.stalled && !this.routing) return this.notFollowed('action');
     this.diagAction('remembered', { replaced: !!this.action, refresh: !!action.refresh, keys: action.sends?.length || 0 });
     this.action = action;
     this.core.view.setListLoading?.(true, PENDING_OWNER);
@@ -266,7 +274,7 @@ export class Handoff {
   // A key for PTT made on the revealed page: keys made one after another are
   // all kept, in order, and sent together once the real page takes over.
   holdKey(send) {
-    if (this.stalled) return this.notFollowed('key');
+    if (this.stalled && !this.routing) return this.notFollowed('key');
     if (this.action?.sends) {
       this.action.sends.push(send);
       this.diagAction('keyHeld', { keys: this.action.sends.length });
@@ -374,6 +382,98 @@ export class Handoff {
     // the dashboard presents itself.
     if (this.target === PAGE.ARTICLE) this.pagePresented(PAGE.ARTICLE);
     else this.step();
+  }
+
+  // ---- Kept across a reconnect (#348) ----
+
+  // The connection closed while this handoff shows a layer. PTT's way back
+  // behind the kept pages is gone: the layer stays shown, nothing is sent,
+  // and a Back made meanwhile reveals the next layer at once, all without a
+  // message. Once PTT is logged in again (reconnected), it is brought to the
+  // page shown by its address.
+  awaitConnection() {
+    clearTimeout(this.timer);
+    clearTimeout(this.followTimer);
+    this.followTimer = null;
+    const last = this.legs[this.legs.length - 1];
+    if (last) Object.assign(this, last);
+    this.legs = [];
+    this.stalled = true;
+    this.offline = true;
+    this.routed = true;
+    this.routing = null;
+    this.retrying = null;
+    this.presentedAt = null;
+    this.core.view.setListLoading?.(false, PENDING_OWNER);
+    this.mark('offline', { target: this.target });
+    this.dropAction('disconnected');
+  }
+
+  // The page shown when the connection closed, kept as the layer shown
+  // (NavigationStack.keepCurrent): the handoff starts offline, nothing sent.
+  keep() {
+    this.start(() => true);
+    this.awaitConnection();
+  }
+
+  // A Back after a reconnect starts here instead of sending PTT's Back.
+  // Returns true: the Back is under way, whether or not PTT can be brought.
+  bringFirst() {
+    this.routed = true;
+    this.stalled = true;
+    this.bringShown();
+    return true;
+  }
+
+  // PTT is logged in again: it is brought to the page shown.
+  reconnected() {
+    if (!this.offline || this.ended) return;
+    this.offline = false;
+    this.sentAt = performance.now();
+    this.mark('reconnected', { target: this.target });
+    this.bringShown();
+  }
+
+  // PTT is brought to the layer shown by the page route. Once there, the
+  // handoff follows as if PTT had answered the Back (resume). Without an
+  // address, or when the route does not arrive, the layer stays as one PTT did
+  // not follow (#346), with its message. A Back made while a route is under
+  // way reveals the next layer at once; PTT is brought there once that route
+  // ends.
+  bringShown() {
+    if (this.offline || this.ended) return;
+    if (this.routing) {
+      this.routing.stale = true;
+      return;
+    }
+    const core = this.core;
+    const nav = core.aidNavigation;
+    if (!this.address || !nav?.startBring || !core.conn?.isConnected) return void this.notFollowed('unreachable');
+    const routing = this.routing = { stale: false };
+    core.view.setListLoading?.(true, PENDING_OWNER);
+    this.mark('route', { target: this.target });
+    const started = nav.startBring(this.address, result => {
+      if (this.routing !== routing) return;
+      this.routing = null;
+      core.view.setListLoading?.(false, PENDING_OWNER);
+      if (this.ended || this.offline) return;
+      if (routing.stale) return this.bringShown();
+      if (!result.ok) {
+        this.dropAction('notArrived');
+        return void this.notFollowed('notArrived');
+      }
+      this.resume();
+      // The dashboard PTT stopped on may already show, presented while PTT
+      // was being brought.
+      if (this.target === PAGE.HOME && !this.ended && this.presentedAt == null && core.homeDashboard?.rootElement?.())
+        this.pagePresented(PAGE.HOME);
+    });
+    if (!started && this.routing === routing) {
+      this.routing = null;
+      core.view.setListLoading?.(false, PENDING_OWNER);
+      this.dropAction('busy');
+      this.notFollowed('busy');
+    }
   }
 
   // Drops the remembered action, saying it did not run.
@@ -496,7 +596,13 @@ export class Handoff {
       targetPost: revealed?.post || null, identity: left.kind === PAGE.ARTICLE ? last.id : null
     };
     // PTT is not following: the page is revealed and nothing is sent for it.
-    if (this.stalled) {
+    // After a reconnect PTT is brought to it instead (#348).
+    if (this.routed) {
+      clearTimeout(this.timer);
+      if (this.retrying) this.core.view.setListLoading?.(false, PENDING_OWNER);
+      this.retrying = null;
+      Object.assign(this, leg, { stalled: true, presentedAt: null });
+    } else if (this.stalled) {
       // The layer shown is another page now: a retry under way is not its.
       if (this.retrying) this.core.view.setListLoading?.(false, PENDING_OWNER);
       this.retrying = null;
@@ -514,6 +620,7 @@ export class Handoff {
     }
     this.core._refreshScreenContext?.();
     this.mark('back', { level: left.kind, target: revealed?.page.kind || null, layer: !!this.layer });
+    if (this.routed) return void this.bringShown();
     if (this.stalled) return void this.notFollowed();
     // PTT already shows the page just left: it follows at once.
     if (this.presentedAt != null) {
