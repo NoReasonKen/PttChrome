@@ -69,6 +69,17 @@ const MAIL_SEED = [
   'L\t想請教一件事，謝謝。',
 ];
 
+// #324: a board reply sent to the author's mailbox. alice (the Test board's
+// first article's author) exists, so mail.c#mail_reply finds her account.
+const AUTHOR_SEED = ['U\talice'];
+// #324: board NoReply has replies closed (BRD_NOREPLY): bbs.c#do_reply asks
+// whether to mail the author instead. Its one article is under PTT's cursor.
+const NOREPLY_SEED = [
+  'B\tNoReply\t測試\t不開放回覆\tsysop\tr',
+  'A\talice\t10/05\t0\t\t[問題] 不開放回覆的文章',
+  ...AUTHOR_SEED,
+];
+
 // The cursor moves compose_quote.js makes on the wide article's editor.
 const DOWN = '\x1b[B';
 const RIGHT = '\x1b[C';
@@ -604,6 +615,65 @@ export const SCENES = [
       { keys: 'y', name: 'aborted' },
       { keys: ' ', name: 'list-after' },
       { keys: '\r', name: 'reopened' },
+    ],
+  },
+  {
+    // #324: a board reply sent to the author's mailbox only (m at the
+    // destination): mail.c#mail_reply's title question under 【回  信】, the
+    // quote question, the editor, the mail's save menu, the keep-a-copy
+    // question, 信件已寄出, then do_reply's article list.
+    file: 'compose_reply_author',
+    entry: 'read:Test',
+    rows: 24,
+    seed: AUTHOR_SEED,
+    steps: [
+      { name: 'list' },
+      { keys: '1' },
+      { keys: '\r' },
+      { keys: '\r', name: 'article' },
+      { keys: 'y', name: 'destination' },
+      { keys: 'm\r', name: 'keep-title' },
+      { keys: 'y\r', name: 'quote' },
+      { keys: 'n\r', name: 'editor' },
+      { keys: 'answer', name: 'editor-typed' },
+      { keys: '\x18', name: 'save-menu' },
+      { keys: 's\r', name: 'keep-copy' },
+      { keys: 'n\r', name: 'sent' },
+      { keys: ' ', name: 'list-after' },
+    ],
+  },
+  {
+    // #324: a reply on a board with replies closed, as the compose session
+    // runs it: the probe (y, n⏎ declines the mail, Enter opens the article
+    // again), the quote fetch through mail_reply (y⏎, keep the title, quote,
+    // read, ^Q y, 取消。, the list, the article again), then the mail sent.
+    file: 'compose_noreply',
+    entry: 'read:NoReply',
+    rows: 24,
+    seed: NOREPLY_SEED,
+    steps: [
+      { name: 'list' },
+      { keys: '\r', name: 'article' },
+      { keys: 'y', name: 'no-reply' },
+      { keys: 'n\r', name: 'list-left' },
+      { keys: '\r', name: 'reopened' },
+      { keys: 'y', name: 'quote-no-reply' },
+      { keys: 'y\r', name: 'quote-keep-title' },
+      { keys: 'y\r', name: 'quote-quote' },
+      { keys: 'y\r', name: 'quote-editor' },
+      { keys: '\x11', name: 'quote-abort-confirm' },
+      { keys: 'y', name: 'quote-aborted' },
+      { keys: ' ', name: 'quote-list-after' },
+      { keys: '\r', name: 'quote-reopened' },
+      { keys: 'y', name: 'send-no-reply' },
+      { keys: 'y\r', name: 'keep-title' },
+      { keys: 'y\r', name: 'quote' },
+      { keys: 'n\r', name: 'editor' },
+      { keys: 'answer', name: 'editor-typed' },
+      { keys: '\x18', name: 'save-menu' },
+      { keys: 's\r', name: 'keep-copy' },
+      { keys: 'n\r', name: 'sent' },
+      { keys: ' ', name: 'list-after' },
     ],
   },
 ];

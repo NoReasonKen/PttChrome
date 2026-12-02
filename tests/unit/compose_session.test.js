@@ -24,6 +24,9 @@ import mailNewAbortFx from "./fixtures/ptt_src_screens/compose_mail_new_abort.js
 import mailReplyFx from "./fixtures/ptt_src_screens/compose_mail_reply.json";
 import mailReplyAbortFx from "./fixtures/ptt_src_screens/compose_mail_reply_abort.json";
 import mailQuoteFx from "./fixtures/ptt_src_screens/compose_mail_quote.json";
+import replyAuthorFx from "./fixtures/ptt_src_screens/compose_reply_author.json";
+import noReplyFx from "./fixtures/ptt_src_screens/compose_noreply.json";
+import { u2b } from "../../src/js/string_util";
 
 beforeAll(() => loadBig5Tables());
 
@@ -505,4 +508,87 @@ test("a quote fetch needs a reply kind", () => {
   const ptt = replay(mailQuoteFx, "mail");
   expect(sessionOn(ptt).fetchQuote("quote", () => {}, "mail")).toBe(false);
   expect(ptt.sent).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------
+// A board reply to the author's mailbox only (#324): PTT's (M) answer, and a
+// board that takes no reply, where mailing the author is all PTT offers
+// ---------------------------------------------------------------------------
+
+const MAIL_TO_AUTHOR = ["y\r", "n\r", "answer", "\x18", "s\r", "n\r", " "];
+
+test("a reply to the author's mailbox answers m, then mail_reply's own screens, to the article list", () => {
+  const ptt = replay(replyAuthorFx, "article");
+  const onResult = vi.fn();
+  sessionOn(ptt).start(
+    { kind: "reply", title: "Re: [問題] 第一篇測試文章", text: "answer", destination: "mail", keepCopy: false },
+    {},
+    onResult,
+  );
+  expect(ptt.sent).toEqual(["y", "m\r", ...MAIL_TO_AUTHOR]);
+  expect(onResult).toHaveBeenCalledWith({ kind: "done" });
+  // Out: PTT's article list, as for a reply to the board.
+  expect(ptt.frame()).toBe("list-after");
+});
+
+test("on a board with replies closed the probe opens the page for the author's mailbox", () => {
+  const ptt = replay(noReplyFx, "article");
+  const onAnswer = vi.fn();
+  const session = sessionOn(ptt);
+  session.probe("reply", onAnswer);
+  // PTT's offer to mail the author is declined for now (n), then the article again.
+  expect(ptt.sent).toEqual(["y", "n\r", "\r"]);
+  expect(onAnswer).toHaveBeenCalledWith({ blocked: false, mail: true, mailOnly: "noReply" });
+  expect(ptt.frame()).toBe("reopened");
+  expect(session.active).toBe(false);
+});
+
+test("on a board with replies closed the quote is fetched through the mail to the author", () => {
+  const ptt = replay(noReplyFx, "reopened");
+  const onResult = vi.fn();
+  sessionOn(ptt).fetchQuote("quote", onResult);
+  // y takes PTT's offer, the title kept, quote y, then ^Q y, 取消。, the article again.
+  expect(ptt.sent).toEqual(["y", "y\r", "y\r", "y\r", "\x11", "y", " ", "\r"]);
+  expect(onResult).toHaveBeenCalledWith({
+    kind: "done",
+    mode: "quote",
+    text: "※ 引述《alice (alice)》之銘言：\n: body\n",
+  });
+  expect(ptt.frame()).toBe("quote-reopened");
+});
+
+test("on a board with replies closed the text is mailed to the author", () => {
+  const ptt = replay(noReplyFx, "quote-reopened");
+  const onResult = vi.fn();
+  sessionOn(ptt).start(
+    { kind: "reply", title: "Re: [問題] 不開放回覆的文章", text: "answer", destination: "mail" },
+    {},
+    onResult,
+  );
+  // y⏎ takes PTT's offer to mail the author, then mail_reply's screens.
+  expect(ptt.sent).toEqual(["y", "y\r", ...MAIL_TO_AUTHOR]);
+  expect(onResult).toHaveBeenCalledWith({ kind: "done" });
+  expect(ptt.frame()).toBe("list-after");
+});
+
+test("a board the reader may not post on, where PTT offers only the mailbox, opens the page too", () => {
+  // do_generalboardreply without the post permission: the same scene with
+  // its mail-or-quit prompt, left with q.
+  const blocked = u2b("▲ 無法回應至看板。 改回應至 (M)作者信箱 (Q)取消？[Q] ");
+  const fx = {
+    ...noReplyFx,
+    frames: noReplyFx.frames.map((f) =>
+      f.name === "no-reply"
+        ? { ...f, bytes: "\x1b[23;1H\x1b[K" + blocked }
+        : f.name === "list-left"
+          ? // PTT's list redraw clears the prompt's row (b_lines - 1).
+            { ...f, keys: "q\r", bytes: "\x1b[23;1H\x1b[K" + f.bytes }
+          : f,
+    ),
+  };
+  const ptt = replay(fx, "article");
+  const onAnswer = vi.fn();
+  sessionOn(ptt).probe("reply", onAnswer);
+  expect(ptt.sent).toEqual(["y", "q\r", "\r"]);
+  expect(onAnswer).toHaveBeenCalledWith({ blocked: false, mail: true, mailOnly: "boardBlocked" });
 });

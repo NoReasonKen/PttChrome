@@ -37,6 +37,11 @@ export const FLOW_FAIL = {
   unknownScreen: 'unknownScreen'
 };
 
+// A board reply's destinations, as PTT's prompt offers them (bbs.c#do_reply):
+// the board (F), the author's mailbox only (M, mail.c#mail_reply, #324) or
+// both (B).
+const REPLY_DESTINATIONS = ['board', 'mail', 'both'];
+
 // payload: the writing page's onSend; categories: the board's labels (post).
 // kind: 'reply' | 'post' (boards), 'mail' | 'mailReply' (mail, #230).
 export function composePlan(payload, categories) {
@@ -45,13 +50,15 @@ export function composePlan(payload, categories) {
   const reply = kind === 'reply';
   const n = parseInt(p.category, 10);
   const label = kind === 'post' && n > 0 && categories ? categories[n - 1] : null;
+  const destination = reply && REPLY_DESTINATIONS.includes(p.destination) ? p.destination : 'board';
   return {
     kind,
     // The new mail's recipient (a mail reply's is PTT's own: the author).
     recipient: kind === 'mail' ? String(p.recipient || '').trim() : '',
-    // Keep a copy in the sender's mailbox (hold_mail_prompt); mail only.
-    keepCopy: isMailKind(kind) && !!p.keepCopy,
-    destination: reply && p.destination === 'both' ? 'both' : 'board',
+    // Keep a copy in the sender's mailbox (hold_mail_prompt): a mail, or a
+    // board reply sent to the author's mailbox only (mail_reply asks it too).
+    keepCopy: (isMailKind(kind) || destination === 'mail') && !!p.keepCopy,
+    destination,
     category: label ? String(n) : '',
     // What PTT's title field holds once the title is typed: the category's
     // prefix (do_post_article prefills `[label] `), then the title.
@@ -121,8 +128,16 @@ export function nextComposeKeys(plan, screen, progress, rowTexts) {
       if (plan.kind !== 'reply') return fail(FLOW_FAIL.unknownScreen);
       if (plan.destination === 'both')
         return s.both ? keys('b' + ENTER, p) : fail(FLOW_FAIL.mailNotOffered);
+      // The author's mailbox only: also the one choice of the prompt PTT shows
+      // a reader who may not post on the board (do_generalboardreply).
+      if (plan.destination === 'mail')
+        return s.mail ? keys('m' + ENTER, p) : fail(FLOW_FAIL.mailNotOffered);
       return s.board ? keys('f' + ENTER, p) : fail(FLOW_FAIL.boardBlocked);
     case 'noReply':
+      // BRD_NOREPLY: PTT offers to mail the author instead (do_reply →
+      // mail_reply), which is what a reply to the author's mailbox wants.
+      if (plan.kind === 'reply' && plan.destination === 'mail') return keys('y' + ENTER, p);
+      return fail(s.kind, 'ptt', s.message || '');
     case 'closedReply':
     case 'reservedCategory':
     case 'refused':
@@ -151,7 +166,7 @@ export function nextComposeKeys(plan, screen, progress, rowTexts) {
       if (s.line < plan.editor.lines.length) return fail(FLOW_FAIL.textIncomplete);
       return keys(EDITOR_SAVE, p);
     case 'saveMenu': {
-      const want = isMailKind(plan.kind)
+      const want = isMailKind(plan.kind) || plan.destination === 'mail'
         ? 'mail'
         : plan.kind === 'post'
           ? 'post'
@@ -172,7 +187,7 @@ export function nextComposeKeys(plan, screen, progress, rowTexts) {
       return keys(ANY_KEY, p, { posted: true });
     case 'keepCopy':
       // Answered explicitly: the default follows the reader's own flag.
-      if (!isMailKind(plan.kind)) return fail(FLOW_FAIL.unknownScreen);
+      if (!isMailKind(plan.kind) && plan.destination !== 'mail') return fail(FLOW_FAIL.unknownScreen);
       return keys((plan.keepCopy ? 'y' : 'n') + ENTER, p);
     case 'mailSent':
       return keys(ANY_KEY, p, { posted: true });

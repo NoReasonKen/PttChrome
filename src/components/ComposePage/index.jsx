@@ -61,14 +61,18 @@ const InputHelperModal = lazy(() => import("../ContextMenu/InputHelperModal"));
 //   title         the article's title (reply)
 //   categories    the board's category labels (post), in PTT's order
 //   mailAllowed   the destination prompt offers the author's mailbox (reply)
+//   mailOnly      PTT offers only the author's mailbox (reply, #324): 'noReply'
+//                 (the board takes no replies) or 'boardBlocked' (the reader
+//                 may not post on it); the page says why and mails the author
+//   author        the article's author (reply), named by that note
 //   largeBoard    the board allows long posts (MAX_EDIT_LINE_LARGE)
 //
 // onSend({ kind, draftKey, title, text, category, destination, signature }),
 // plus recipient and keepCopy (a boolean: keep a copy in my mailbox) for the
-// mail kinds:
+// mail kinds, and keepCopy for a reply to the author's mailbox only:
 //   text          with colour codes as ESC (compose_text.toEditorKeys input)
 //   category      '0' none, or the 1-based number of the label (post)
-//   destination   'board' or 'both' (reply)
+//   destination   'board', 'mail' (the author's mailbox only) or 'both' (reply)
 //   signature     'default' (PTT's own default), '0' none, '1'-'9', 'x' random
 // The draft stays until the caller clears it after a successful send
 // (clearComposeDraft(draftKey)); cancelling asks first (keep, discard or continue); keeping leaves it.
@@ -154,6 +158,23 @@ const replaceI18n = (id, replacements) =>
     )
     .join("");
 
+// A board reply's destinations, in the order of PTT's prompt (bbs.c#do_reply:
+// (F)看板 (M)作者信箱 (B)二者皆是).
+const DESTINATIONS = [
+  { value: "board", label: "composePage_destBoard" },
+  { value: "mail", label: "composePage_destMail" },
+  { value: "both", label: "composePage_destBoth" },
+];
+
+// The destination the page opens with: the author's mailbox when that is all
+// PTT offers, else the draft's when PTT still offers it, else the board.
+function replyDestination(request, saved) {
+  if (request.mailOnly) return "mail";
+  if ((saved === "mail" || saved === "both") && request.mailAllowed)
+    return saved;
+  return "board";
+}
+
 const signatureLabel = (value) => {
   if (value === "default") return i18n("composePage_sigDefault");
   if (value === "0") return i18n("composePage_sigNone");
@@ -170,18 +191,18 @@ function initialForm(request, draft) {
     destination: "board",
     signature: "default",
   };
-  if (isMailKind(request.kind)) {
-    base.recipient = request.recipient || "";
+  if (isMailKind(request.kind)) base.recipient = request.recipient || "";
+  // A mail, or a board reply that may go to the author's mailbox.
+  if (isMailKind(request.kind) || request.kind === "reply")
     base.keepCopy = false;
-  }
+  base.destination = replyDestination(request, null);
   if (draft)
     return {
       ...base,
       ...draft,
       // A reply's recipient is the mail's author, not whatever a draft holds.
       ...(request.kind === "mailReply" ? { recipient: base.recipient } : null),
-      destination:
-        draft.destination === "both" && request.mailAllowed ? "both" : "board",
+      destination: replyDestination(request, draft.destination),
     };
   return base;
 }
@@ -212,6 +233,8 @@ export const ComposePage = ({
   const replyLike = isReplyKind(req.kind);
   const boardReply = req.kind === "reply";
   const mail = isMailKind(req.kind);
+  // PTT offers only the author's mailbox (#324): the destination is fixed.
+  const mailOnly = boardReply && !!req.mailOnly;
   const draftKey = useMemo(
     () =>
       composeDraftKey({
@@ -399,22 +422,38 @@ export const ComposePage = ({
     setSendOpen(false);
     if (!canSend) return;
     const f = formRef.current;
+    const destination = boardReply
+      ? mailOnly
+        ? "mail"
+        : f.destination
+      : "board";
     onSend({
       kind: req.kind,
       draftKey,
       title: f.title.trim(),
       text: marksToEsc(f.text),
       category: replyLike ? "0" : f.category,
-      destination: boardReply ? f.destination : "board",
+      destination,
       signature: f.signature,
       ...(mail
         ? {
             recipient: String(f.recipient || "").trim(),
             keepCopy: !!f.keepCopy,
           }
-        : null),
+        : destination === "mail"
+          ? { keepCopy: !!f.keepCopy }
+          : null),
     });
-  }, [canSend, onSend, req.kind, draftKey, replyLike, boardReply, mail]);
+  }, [
+    canSend,
+    onSend,
+    req.kind,
+    draftKey,
+    replyLike,
+    boardReply,
+    mail,
+    mailOnly,
+  ]);
 
   const backToEdit = useCallback(() => setSendOpen(false), []);
   useDialogBack(pttchrome, show && sendOpen, backToEdit);
@@ -486,17 +525,29 @@ export const ComposePage = ({
           ]}
         />
       )}
-      {boardReply && req.mailAllowed && (
+      {mailOnly && (
+        <Stack gap={4} data-testid="composeDestinationFixed">
+          <Text size="sm">{i18n("composePage_destination")}</Text>
+          <Text size="sm" fw={600}>
+            {i18n("composePage_destMail")}
+          </Text>
+        </Stack>
+      )}
+      {boardReply && !mailOnly && req.mailAllowed && (
         <Stack gap={4}>
           <Text size="sm">{i18n("composePage_destination")}</Text>
           <SegmentedControl
             name="composeDestination"
+            // Three labels as long as 看板與作者信箱 do not fit side by side
+            // on a phone (English the less): one per row.
+            orientation="vertical"
+            fullWidth
             value={form.destination}
             onChange={(value) => update({ destination: value })}
-            data={[
-              { value: "board", label: i18n("composePage_destBoard") },
-              { value: "both", label: i18n("composePage_destBoth") },
-            ]}
+            data={DESTINATIONS.map(({ value, label }) => ({
+              value,
+              label: i18n(label),
+            }))}
           />
         </Stack>
       )}
@@ -511,7 +562,7 @@ export const ComposePage = ({
           label: signatureLabel(value),
         }))}
       />
-      {mail && (
+      {(mail || (boardReply && form.destination === "mail")) && (
         <Checkbox
           label={i18n("composePage_keepCopy")}
           name="composeKeepCopy"
@@ -639,6 +690,21 @@ export const ComposePage = ({
   const body = (
     <Stack gap="xs" style={mobile ? { flex: 1, minHeight: 0 } : undefined}>
       <Box display={compact ? "none" : undefined}>
+        {mailOnly && (
+          <Alert
+            color="blue"
+            variant="light"
+            mb="xs"
+            data-testid="composeMailOnlyNote"
+          >
+            {replaceI18n(
+              req.mailOnly === "boardBlocked"
+                ? "composePage_mailOnly_boardBlocked"
+                : "composePage_mailOnly_noReply",
+              { author: req.author || "" },
+            )}
+          </Alert>
+        )}
         {mail && (
           <TextInput
             data-autofocus={focusField === "recipient" || undefined}

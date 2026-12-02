@@ -164,8 +164,10 @@ export class ComposeSession {
   // Ask PTT before the writing page opens. kind: 'reply' (from an article),
   // 'post' (from the article list), 'mail' (from the mailbox list) or
   // 'mailReply' (from an open mail). onAnswer({ blocked: false, categories }
-  // for a post, { blocked: false, mail } for a reply, { blocked: false } for
-  // the mail kinds) or onAnswer({ blocked: true, source, reason, message }).
+  // for a post, { blocked: false, mail } for a reply (plus mailOnly, 'noReply'
+  // or 'boardBlocked', when PTT offers only the author's mailbox), { blocked:
+  // false } for the mail kinds) or onAnswer({ blocked: true, source, reason,
+  // message }).
   probe(kind, onAnswer) {
     if (!this._begin(kind, 'probe', onAnswer)) return false;
     this._step(ENTRY_KEYS[kind], (frame) => this._afterProbe(frame.screen));
@@ -297,6 +299,13 @@ export class ComposeSession {
       case 'reply':
         if (screen.kind === 'replyDestination' && screen.board)
           return this._leave({ blocked: false, mail: !!screen.both });
+        // PTT takes no reply to the board here but offers the author's
+        // mailbox (#324): a board with replies closed (BRD_NOREPLY), or a
+        // reader who may not post on it (do_generalboardreply). The reply can
+        // only be mailed to the author.
+        if (screen.kind === 'noReply') return this._leave({ blocked: false, mail: true, mailOnly: 'noReply' });
+        if (screen.kind === 'replyDestination' && screen.mail)
+          return this._leave({ blocked: false, mail: true, mailOnly: 'boardBlocked' });
         break;
       case 'mail':
         // m_send asks for the recipient once the reader may send mail.

@@ -53,6 +53,10 @@ const SAVED_SCREENS = ['saveMenu', 'signature', 'posted', 'pause', 'keepCopy', '
 
 // The reader's titles and hints for each compose kind (compose_kind.js).
 const kindMessage = (kind, outcome) => i18n(composeKindKey(kind, outcome));
+// A board reply sent to the author's mailbox only is worded as a mail reply
+// (#324): what went out, or did not, is a mail.
+const sentKind = (kind, payload) =>
+  kind === 'reply' && payload && payload.destination === 'mail' ? 'mailReply' : kind;
 
 // PTT's own refusal kinds (compose_screen.js), worded by the client when the
 // screen gave no message.
@@ -119,7 +123,9 @@ export function replyTarget(core) {
     kind: 'reply',
     board,
     aid: post && post.aid && sameBoard(post.board, board) ? post.aid : null,
-    title: view._articleTitle || ''
+    title: view._articleTitle || '',
+    // Named on the page when the reply can only be mailed to them (#324).
+    author: mailAuthor(core)
   };
 }
 
@@ -330,6 +336,9 @@ export class ComposeController {
         ...target,
         categories: kind === 'post' ? a.categories || [] : [],
         mailAllowed: kind === 'reply' && !!a.mail,
+        // PTT offers only the author's mailbox (#324): 'noReply' (the board
+        // takes no replies) or 'boardBlocked' (the reader may not post on it).
+        mailOnly: (kind === 'reply' && a.mailOnly) || null,
         // Not known before the editor: the smaller limit holds.
         largeBoard: false
       };
@@ -483,10 +492,11 @@ export class ComposeController {
     const s = this._state;
     if (s.mode !== 'sending') return;
     const r = result || {};
+    const kind = sentKind(s.kind, payload);
     if (r.kind === 'done') {
       clearComposeDraft(payload.draftKey);
       this._set(IDLE);
-      this._hint(kindMessage(s.kind, 'done'));
+      this._hint(kindMessage(kind, 'done'));
       return;
     }
     // The reader stopped it: back to the page, on the draft.
@@ -499,7 +509,7 @@ export class ComposeController {
       mode: 'notice',
       progress: null,
       notice: {
-        title: kindMessage(s.kind, 'failed'),
+        title: kindMessage(kind, 'failed'),
         message: composeMessage(r),
         source: r.source || 'client',
         editable: true
