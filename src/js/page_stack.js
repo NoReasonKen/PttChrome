@@ -10,14 +10,26 @@
 // search pushed it (#303), or over the source article of a shortcut search; an
 // article list in its digest state (Tab, the 文摘列表 caption) has `digest`, over
 // the full list it was entered from (#328), and so do results searched there; an
-// article has its `id` when known.
+// article has its `id` when known, and its article code `aid` when PTT proved
+// it.
+//
+// Every stacked page records its page `address` (page_address.js, #353): the
+// facts that bring PTT back to it from anywhere, or null for a page this
+// slice cannot address yet (board lists, search results, the digest, an
+// article whose code is unknown).
 import { sameBoard } from './screen_titles';
+import { pageAddress } from './page_address';
 
 // The kinds of stacked page. A layer's element carries its kind as
 // data-stack-layer.
 export const PAGE = Object.freeze({
   ARTICLE: 'article', ARTICLE_LIST: 'articleList', BOARD_LIST: 'boardList', HOME: 'home'
 });
+
+// The page with its address recorded.
+export function withAddress(page) {
+  return { ...page, address: pageAddress(page) };
+}
 
 export function createPageStack() {
   return { pages: [] };
@@ -28,8 +40,8 @@ export function createPageStack() {
 // (search, an article code elsewhere, link, resume, board jump) starts a new
 // base.
 export function pushPage(stack, page, { fromBelow = false } = {}) {
-  if (!fromBelow) return { pages: [page] };
-  return { pages: [...stack.pages, page] };
+  if (!fromBelow) return { pages: [withAddress(page)] };
+  return { pages: [...stack.pages, withAddress(page)] };
 }
 
 const samePage = (a, b) => a.kind === b.kind && sameBoard(a.board, b.board) &&
@@ -58,7 +70,7 @@ export function pageShown(stack, shown) {
   // (#123), as a tab the reader returns to; PTT's selection is moved back on
   // Back.
   if (fromList && shown.kind === PAGE.ARTICLE) {
-    const pages = [...stack.pages.slice(0, n - 1), shown];
+    const pages = [...stack.pages.slice(0, n - 1), withAddress(shown)];
     return { stack: { ...stack, pages }, kept: n - 1 };
   }
   return { stack: pushPage(createPageStack(), shown), kept: 0 };
