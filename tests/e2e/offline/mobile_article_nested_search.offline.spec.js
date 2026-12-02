@@ -83,9 +83,11 @@ test('a deleted author-search source still rebuilds its author results before st
   await page.evaluate(() => window.__shortcutServer.state.deleted.add('1gIeu-3A'));
   await recordHints(page);
 
-  // The author query does not need its deleted source article.
+  // The author query does not need its deleted source article. The results
+  // run again behind the results layer the Back revealed, which stays as the
+  // reader left it, the deleted source's row included (#358).
   await nativeBack(page);
-  await waitList(page, { has: ['□ [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
+  await waitList(page, { has: ['Alpha topic', 'Beta topic'], lacks: ['Delta topic'] });
 
   await nativeBack(page);
   await expect.poll(() => hinted(page), { timeout: 15000 }).toBe(true);
