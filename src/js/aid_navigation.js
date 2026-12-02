@@ -76,6 +76,7 @@ import { recordFor } from './reading_record';
 import { articlePresented } from './article_hold';
 import { clearSearchResultsContext } from './search_results_context';
 import { PAGE } from './page_stack';
+import { articleAddress, articleListAddress } from './page_address';
 
 const ARTICLE_JUMP_SOURCE = 'articleAidJump';
 
@@ -93,7 +94,7 @@ export const AID_NOT_FOUND_RE = /找不到|不合法|不正確/;
 // ← as the terminal sees it. Backs out exactly one level everywhere the escape
 // preamble can run (pmore, i_read list, domenu) and is a no-side-effect dismiss
 // on a pressanykey screen.
-const KEY_LEFT = '\x1b[D';
+export const KEY_LEFT = '\x1b[D';
 
 // row 0 是不是主功能表。term_buf.setPageState / classifyListScreen 走的是
 // screen_titles 的同一組判定；deep_link_controller 拿這個當它**唯一的**
@@ -159,7 +160,7 @@ export function postInfoQueryStep(opts) {
 // 郵件選單 → 主功能表); the slack covers deeper nests. A cap is mandatory: with an
 // over-quota mailbox mbbsd/menu.c:493 turns ← in the MAIL menu into 'R' (forced
 // back into reading mail), so the screen keeps changing but never reaches MMENU.
-const MAX_ESCAPE_STEPS = 6;
+export const MAX_ESCAPE_STEPS = 6;
 
 // Did `#<aid>\r` land? Shared by aid_navigation and long_push_session: both send
 // the very same transaction, and a predicate that forks once ends up fixed on only
@@ -243,6 +244,32 @@ export function boardEntryScreen(facts) {
   );
 }
 
+// `s<board>⏎` sent at 主功能表, and each dismiss round after it: the landing is
+// the target board's clean list ({ landed }); a 進板畫面 or a pressanykey tail is
+// a known intermediate ({ dismiss }); everything else keeps waiting.
+export function menuBoardLanding(facts, boardLower) {
+  if (landedOnBoard(facts, boardLower)) return { landed: true };
+  const lastRow = facts.rowTexts[facts.rows - 1] || '';
+  if (PRESS_ANY_KEY_RE.test(lastRow)) return { dismiss: true };
+  // We are between 主功能表 and the list here, so an article screen can only
+  // be the 進板畫面 pager — the target post is still two commands away.
+  if (facts.kind === 'article') return { dismiss: true };
+  // The OTHER shape of the same 進板畫面. mbbsd/bbs.c#Read:4470 shows the
+  // board notes with more(buf, NA), and NA == PMORE_AUTO_EXIT
+  // (pmore.c:199-200) — that mode draws NO footer prompt, so the bottom row
+  // is blank and the cursor parks there ⇒ classifyListScreen says 'prompt',
+  // not 'article'. Live-verified 2026-08-16 on Steam: with only the three
+  // checks above, the whole jump wedged here (probe → miss → 「切換看板失敗」),
+  // which is exactly what a deep link opened from a cold start hits, every
+  // time, on any board that has notes.
+  //
+  // Still 主功能表 in row 0 means we never left it (the s was swallowed, or
+  // the board name was rejected): NOT a 進板畫面, and a ← there would only
+  // move the highlight onto G)oodbye. Keep waiting → probe → visible miss.
+  if (facts.kind === 'prompt' && !isMainMenuRow(facts.rowTexts[0] || '')) return { dismiss: true };
+  return false;
+}
+
 export function aidSearchLanded(facts) {
   if (!facts || facts.boardName == null) return false;
   if (facts.curY < 3 || facts.curY > facts.rows - 2) return false;
@@ -296,7 +323,7 @@ export function endLanded(facts) {
 }
 
 // 進板畫面 pager + its pressanykey = 2 keys; the slack absorbs a multi-page one.
-const MAX_ENTER_DISMISS = 3;
+export const MAX_ENTER_DISMISS = 3;
 
 // ---- 每一步的等待預算 ----
 // A soft timeout is NOT a failure: it sends the queue's zero-side-effect \f probe
@@ -313,7 +340,7 @@ const MAX_ENTER_DISMISS = 3;
 // (使用者回報「卡住的 timeout 太長」).
 export const STEP_PROBE_AFTER_MS = 700; // soft: triggers the probe, never a failure
 export const STEP_PROBE_WINDOW_MS = 700; // how long the probed full frame gets
-const STEP_HARD_MS = 3000; // absolute cap from send (never re-armed)
+export const STEP_HARD_MS = 3000; // absolute cap from send (never re-armed)
 // The board jump is heavier than the rest: the server opens the board's .DIR and
 // may paint a whole 進板畫面 before anything comes back. One notch more slack.
 export const BOARD_PROBE_AFTER_MS = 1500;
@@ -346,7 +373,7 @@ const PROGRESS_HINT_MS = 8000;
 // ← must NOT be used: leaking one to the list would leave the board.
 const KEY_DISMISS = ' ';
 
-function screenSignature(rowTexts) {
+export function screenSignature(rowTexts) {
   return (rowTexts || []).join('\n');
 }
 
@@ -355,7 +382,9 @@ function screenSignature(rowTexts) {
 //   target: where we are going — a forward jump's { board, kind:'aid', aid },
 //           or a nav_history anchor when going back
 //   boardLower: the case-insensitive board comparison key (landing expects)
-//   dir: 'forward' (an AID link click) | 'back' (the back button / shortcut)
+//   dir: 'forward' (an AID link click) | 'refresh' | 'goto' | 'reopen' |
+//        'return'. Back and reconnect recovery bring PTT to a page address
+//        through the page route instead (page_route.js, #353).
 // Only `target.kind` decides the middle step (_enqueueMiddle); everything else
 // — the escape preamble, the board jump, the 進板畫面 dismissals, the final ⏎ —
 // is shared byte for byte between the two directions.
@@ -365,6 +394,35 @@ function makeRun(target, dir) {
     boardLower: String(target.board).toLowerCase(),
     dir: dir
   };
+}
+
+// A page route that stopped at the code search because PTT answered with
+// something other than the article: the post is gone (or PTT would not
+// search there). Back and reconnect recovery both stop on the board's list.
+function missedAtCode(result) {
+  return result.stoppedAt === 'article-code' &&
+    (result.reason === 'gone' || result.reason === 'refused' || result.reason === 'unexpected');
+}
+
+// The failure text of a page route that did not arrive, worded as each step
+// of the article-code jump has always worded it.
+function routeFailure(result, address) {
+  if (result.reason === 'disconnected' || result.reason === 'superseded') return '畫面已變更';
+  const why = result.reason === 'timeout' ? 'timeout' : 'miss';
+  switch (result.stoppedAt) {
+    case 'escape':
+      return '退不回主功能表（' + why + '）';
+    case 'board':
+      return '切換看板 ' + address.board + ' 失敗（' + why + '）';
+    case 'board-entry':
+      return '進入看板 ' + address.board + ' 失敗（' + why + '）';
+    case 'leave-results':
+      return '離開搜尋結果失敗（' + why + '）';
+    case 'article-code':
+      return why === 'miss' ? '找不到文章 #' + address.aid : 'AID 搜尋逾時';
+    default:
+      return '開啟文章失敗（' + why + '）';
+  }
 }
 
 // 外部帶進來的連結（startExternal）的返回錨，取自閱讀紀錄的書籤。純函式。
@@ -981,30 +1039,82 @@ AidNavigation.prototype = {
 
   // 斷線重連後回到原處（reconnect_resume.js；docs/reading-record.md「斷線重連」）。
   // plan：reconnect_resume.resumePlanFrom 的輸出，bookmark 是斷線那一刻的閱讀紀錄。
-  //   文章（plan.aid）：s<板> → #<aid> → ⏎，落地依決策表 'reconnect-resume' 還原列。
-  //   列表（plan.num 可省）：s<板> → `<編號>⏎`（游標回到斷線前那篇）→ 停在列表，
-  //     列表好讀 rebuild 時還原視野。
-  // dir 'resume'：不碰返回堆疊（斷線時 reset 已經清空，重放錨的 getkeep 也跟著死了）。
+  // PTT is brought to the plan's page address by the page route (page_route.js):
+  //   文章（plan.aid）：落地依決策表 'reconnect-resume' 還原列。
+  //   列表（plan.num 可省）：游標回到斷線前那篇（route opts.cursorNum，不開）→ 停在
+  //     列表，列表好讀 rebuild 時還原視野。
+  // 不碰返回堆疊（斷線時 reset 已經清空，重放錨的 getkeep 也跟著死了）。
   // plan.quiet: the caller is not resuming after a disconnect, such as search
   // backtracking reopening its source; it gives its own notices, and none of
   // these hints, which speak of a disconnect, show.
   startResume: function(plan, onEnd) {
-    if (this.active || !plan || !plan.board) return false;
+    if (this.active || !plan || !plan.board || !this._core.pageRoute) return false;
+    const address = plan.aid ? articleAddress(plan.board, plan.aid) : articleListAddress(plan.board);
+    if (!address) return false;
     this._onRunEnd = onEnd || null;
-    const run = makeRun(
-      { board: plan.board, kind: plan.aid ? 'aid' : 'board', aid: plan.aid || null, num: plan.aid ? null : plan.num },
-      'resume'
-    );
-    run.external = true;
-    run.bookmark = plan.bookmark || { feature: 'reconnect-resume' };
-    run.quiet = !!plan.quiet;
+    const resume = {
+      board: plan.board,
+      bookmark: plan.bookmark || { feature: 'reconnect-resume' },
+      quiet: !!plan.quiet
+    };
     // failLabel: the failure message's lead, for a resume that is not a reconnect's.
-    this._resuming = { quiet: run.quiet, failLabel: plan.failLabel || null };
+    this._resuming = { quiet: resume.quiet, failLabel: plan.failLabel || null };
     const label = plan.fromOpen ? '回到上次的地方' : '回到斷線前的位置';
-    this.opHint = run.quiet ? null : label + '，請稍候…';
-    if (!run.quiet) this._hint(label + '：' + plan.board + (plan.aid ? ' #' + plan.aid : ' 看板') + '…', PROGRESS_HINT_MS);
-    this._begin(run);
+    this.opHint = resume.quiet ? null : label + '，請稍候…';
+    if (!resume.quiet) this._hint(label + '：' + plan.board + (plan.aid ? ' #' + plan.aid : ' 看板') + '…', PROGRESS_HINT_MS);
+    // 回到原處從主功能表出發，列表 session 通常是 idle：也要停泊（fromIdle）。
+    this._takeOver({ fromIdle: true });
+    this._core.pageRoute.bring(address, { cursorNum: plan.aid ? null : plan.num }, result =>
+      this._resumeEnded(resume, address, result)
+    );
     return true;
+  },
+
+  _resumeEnded: function(resume, address, result) {
+    if (result.arrived && address.kind === PAGE.ARTICLE) {
+      this._landOnArticle(address, result.landing);
+      this.opHint = null;
+      this._resuming = false;
+      // Verified by #AID: a later disconnect resumes this article, and a jump
+      // from it gets an exact back anchor, without asking Q.
+      this._history.noteLanded(address.board, address.aid);
+      // 決策表 'reconnect-resume' done：文章 'auto'（斷線前在文末就黏回文末，否則
+      // 原列）。好讀的還原是請求，累積到位才套用。
+      recordFor(this._core).end(resume.bookmark, 'done', { only: 'article' });
+      this._updateBackButton();
+      if (!resume.quiet) this._hint('已回到斷線前的文章', 1500);
+      recordFor(this._core).releaseExternal();
+      this._endRun({ ok: true });
+      return;
+    }
+    if (result.arrived) {
+      this._finishResumeAtList(resume, 'done');
+      return;
+    }
+    // 原文不見了 ⇒ 停在該板列表，列表視野回到斷線前（決策表 fail）。
+    if (missedAtCode(result)) {
+      this._finishResumeAtList(
+        resume,
+        'fail',
+        '找不到斷線前的文章 #' + address.aid + '（可能已被刪除），已停在 ' + address.board + ' 列表',
+        HINT_ERROR
+      );
+      return;
+    }
+    this._fail(routeFailure(result, address));
+  },
+
+  // The article the route opened: hand it the list row it was opened from
+  // (the identity of an article without a header, #77, with the post time
+  // its code carries), unlock, then hand over to easy reading.
+  _landOnArticle: function(address, landing) {
+    const row = landing && articleContextFromListRow(landing.cursorRow, parseBoardName(landing.titleRow) || address.board);
+    this._view.adoptListRowContext(row && { ...row, time: aidPostTime(address.aid) });
+    // ORDER INVARIANT: unlock `active` before ensureEnabledOnArticle (see
+    // _enqueueOpen).
+    this.active = false;
+    if (this._core.easyReading && this._core.easyReading.ensureEnabledOnArticle)
+      this._core.easyReading.ensureEnabledOnArticle(true);
   },
 
   // 本篇是哪一篇（斷線前記下來，重連後才回得去）。免費網址列優先；落空時用 AID 跳文
@@ -1023,11 +1133,11 @@ AidNavigation.prototype = {
 
   // 回到原處的列表收尾（含找不到原文、編號跳不到）：列表視野交給閱讀紀錄（只比板與
   // 編號空間 —— 新登入的 server 游標不會等於斷線前的本地選取），放開外部 hold。
-  _finishResumeAtList: function(run, outcome, msg, level) {
+  _finishResumeAtList: function(resume, outcome, msg, level) {
     this.active = false;
     this.opHint = null;
     this._resuming = false;
-    const bm = run.bookmark;
+    const bm = resume.bookmark;
     const rr = recordFor(this._core);
     if (bm && bm.list)
       rr.end(Object.assign({}, bm, { list: Object.assign({}, bm.list, { matchBoardOnly: true }) }), outcome, {
@@ -1035,7 +1145,7 @@ AidNavigation.prototype = {
       });
     rr.releaseExternal();
     this._updateBackButton();
-    if (!run.quiet) this._hint(msg || '已回到斷線前的位置：' + run.target.board + ' 看板', msg ? 6000 : 2000, level);
+    if (!resume.quiet) this._hint(msg || '已回到斷線前的位置：' + resume.board + ' 看板', msg ? 6000 : 2000, level);
     this._endRun({ ok: outcome === 'done' });
   },
 
@@ -1088,12 +1198,71 @@ AidNavigation.prototype = {
       this._hint('沒有可返回的文章', 0, HINT_ERROR);
       return false;
     }
+    const address = anchor.kind === 'aid' ? articleAddress(anchor.board, anchor.aid) : articleListAddress(anchor.board);
+    if (!address || !this._core.pageRoute) {
+      this._history.abort();
+      this._updateBackButton();
+      this._hint('沒有可返回的文章', 0, HINT_ERROR);
+      return false;
+    }
     this._onRunEnd = onEnd || null;
     this._hint('返回 ' + anchor.label + '…', PROGRESS_HINT_MS);
-    const run = makeRun(anchor, 'back');
-    run.revealed = !!(opts && opts.revealed);
-    this._begin(run);
+    const revealed = !!(opts && opts.revealed);
+    this._takeOver({});
+    this._core.pageRoute.bring(address, null, result => this._backEnded(anchor, address, revealed, result));
     return true;
+  },
+
+  _backEnded: function(anchor, address, revealed, result) {
+    const rr = recordFor(this._core);
+    if (result.arrived && address.kind === PAGE.ARTICLE) {
+      this._landOnArticle(address, result.landing);
+      // Only here — with the article really open — does the stack move.
+      const entry = this._history.commitBack();
+      this._updateBackButton();
+      // Reading position: easy reading re-reads the article from the top
+      // and grows it page by page, so this is a REQUEST that lands once
+      // enough of the post has accumulated (easy_reading#requestScrollRestore).
+      // 決策表 'aid-back' done ＝ 'origin'，列從返回錨帶。身後的列表也換回這篇
+      // 當初的那一份（使用者接著按 ← 回列表時還原）。
+      if (entry) {
+        if (!revealed) rr.end({ feature: 'aid-back' }, 'done', { only: 'article', article: entry });
+        rr.noteBehindList(entry.list || null);
+      }
+      this._hint('已返回 ' + (entry ? entry.label : ''), 1200);
+      rr.releaseExternal();
+      this._endRun({ ok: true });
+      return;
+    }
+    if (result.arrived) {
+      // Board-only anchor: pttbbs restored this board's cursor for us (getkeep,
+      // mbbsd/read.c:105/1171), so the article we left is under the cursor — but
+      // nothing here IDENTIFIES it, so the last keypress is the user's to make.
+      this.active = false;
+      const entry = this._history.commitBack();
+      this._restoreListOf(entry, revealed);
+      this._updateBackButton();
+      const board = '已回到 ' + address.board + ' 看板';
+      this._hint(revealed ? board : board + '，游標停在原文章（按 Enter 開啟）', 6000);
+      this._endRun({ ok: true });
+      return;
+    }
+    // Going back, a miss means the post is really gone (deleted) — a PINNED
+    // post is findable, see aidSearchLanded. There is no number to fall back
+    // to by design: say so and stay on the board's list (「游標停在原文章」
+    // would be a lie: the cursor is wherever the failed search left it).
+    if (missedAtCode(result)) {
+      this.active = false;
+      // 停在原文章的看板列表：列表視野回到當初離開時（只比板與編號空間，
+      // 游標停在哪由失敗的搜尋決定）。
+      this._restoreListOf(anchor);
+      this._history.abort();
+      this._updateBackButton();
+      this._hint('找不到原文章 #' + address.aid + '（可能已被刪除），已停在 ' + address.board + ' 列表', 6000, HINT_ERROR);
+      this._endRun({ ok: false, missed: true });
+      return;
+    }
+    this._fail(routeFailure(result, address), result.stoppedAt === 'article-code' ? { missed: false } : undefined);
   },
 
   // An animated Back already revealed the source; synchronize PTT to the
@@ -1298,9 +1467,10 @@ AidNavigation.prototype = {
     return this._view.currentLineIndex();
   },
 
-  // Shared entry for every run: lock input, put the REAL native screen on
-  // screen, then pick the fast (in-article s) or slow (escape preamble) path.
-  _begin: function(run) {
+  // Take PTT over for a run: lock input and park every session that reads
+  // the screen, so PTT's own screens in between are never drawn (#157).
+  // opts.fromIdle / opts.keepsListing: list_session.beginExternalNavigation.
+  _takeOver: function(opts) {
     // External navigation leaves the result set; its query no longer owns
     // the server list, even if a legacy footer still looks identical.
     clearSearchResultsContext(this._core);
@@ -1324,14 +1494,19 @@ AidNavigation.prototype = {
     // Park an engaged list session in its functionMode (native mirror,
     // nativeHold, queue flushed) so the shared queue is empty and its reducer
     // absorbs our intermediate clean-list settles. Must run BEFORE we enqueue.
-    // 回到原處從主功能表出發，列表 session 通常是 idle：也要停泊（見 fromIdle）。
     if (this._core.listSession)
       this._core.listSession.beginExternalNavigation({
-        fromIdle: run.dir === 'resume', keepsListing: run.target.kind === 'num' && !run.target.subList
+        fromIdle: !!opts.fromIdle, keepsListing: !!opts.keepsListing
       });
     // 看板列表平滑捲動同理（AID 跳文的逃生前導會經過主功能表／看板列表）。
     if (this._core.boardListSession)
       this._core.boardListSession.beginExternalNavigation();
+  },
+
+  // Shared entry for every run: lock input, put the REAL native screen on
+  // screen, then pick the fast (in-article s) or slow (escape preamble) path.
+  _begin: function(run) {
+    this._takeOver({ keepsListing: run.target.kind === 'num' && !run.target.subList });
 
     // Already where the escape preamble would have taken us. Skipping it is not
     // just an optimisation: _enqueueEscape SENDS ← and only then judges, and ←
@@ -1743,35 +1918,10 @@ AidNavigation.prototype = {
     });
   },
 
-  // Shared by the via-menu board jump and its dismiss rounds: the landing is the
-  // target board's clean list; a 進板畫面 or a pressanykey tail is a known
-  // intermediate, everything else keeps waiting.
+  // Shared by the via-menu board jump and its dismiss rounds (menuBoardLanding).
   _boardLandingExpect: function(boardLower) {
     return function(snapshot, facts) {
-      if (landedOnBoard(facts, boardLower)) return { landed: true };
-      const lastRow = facts.rowTexts[facts.rows - 1] || '';
-      if (PRESS_ANY_KEY_RE.test(lastRow)) return { dismiss: true };
-      // We are between 主功能表 and the list here, so an article screen can only
-      // be the 進板畫面 pager — the target post is still two commands away.
-      if (facts.kind === 'article') return { dismiss: true };
-      // The OTHER shape of the same 進板畫面. mbbsd/bbs.c#Read:4470 shows the
-      // board notes with more(buf, NA), and NA == PMORE_AUTO_EXIT
-      // (pmore.c:199-200) — that mode draws NO footer prompt, so the bottom row
-      // is blank and the cursor parks there ⇒ classifyListScreen says 'prompt',
-      // not 'article'. Live-verified 2026-08-16 on Steam: with only the three
-      // checks above, the whole jump wedged here (probe → miss → 「切換看板失敗」),
-      // which is exactly what a deep link opened from a cold start hits, every
-      // time, on any board that has notes.
-      //
-      // Still 主功能表 in row 0 means we never left it (the s was swallowed, or
-      // the board name was rejected): NOT a 進板畫面, and a ← there would only
-      // move the highlight onto G)oodbye. Keep waiting → probe → visible miss.
-      if (
-        facts.kind === 'prompt' &&
-        !isMainMenuRow(facts.rowTexts[0] || '')
-      )
-        return { dismiss: true };
-      return false;
+      return menuBoardLanding(facts, boardLower);
     };
   },
 
@@ -1810,16 +1960,9 @@ AidNavigation.prototype = {
       this._enqueueOpen(run);
       return;
     }
-    if (run.dir === 'goto') {
-      if (run.target.end) this._enqueueEnd(run);
-      else this._finishGoto(run);
-      return;
-    }
-    if (run.dir === 'resume') {
-      this._finishResumeAtList(run, 'done');
-      return;
-    }
-    this._finishAtList(run);
+    // The rest stop on the list: goto runs.
+    if (run.target.end) this._enqueueEnd(run);
+    else this._finishGoto(run);
   },
 
   _finishGoto: function(run) {
@@ -1864,19 +2007,11 @@ AidNavigation.prototype = {
           self._fail('第 ' + num + ' 篇已不是原本那篇');
           return;
         }
-        // 回到原處只把游標放回那一篇，不開（編號會因刪文漂移，開錯篇比停在列表糟）。
-        if (run.dir === 'resume') self._finishResumeAtList(run, 'done');
         // agent 列更舊的頁（startBoard opts.num）：停在列表，不開。
-        else if (run.target.listOnly) self._finishGoto(run);
+        if (run.target.listOnly) self._finishGoto(run);
         else self._enqueueOpen(run);
       },
       onFail: function(reason) {
-        // 回到原處：板已經進了，編號跳不到（文章被刪、編號超出）只是游標不在原篇，
-        // 視野照樣還原（rebuild 只比板與編號空間）。
-        if (run.dir === 'resume') {
-          self._finishResumeAtList(run, 'done');
-          return;
-        }
         self._fail(reason === 'miss' ? '找不到第 ' + num + ' 篇' : '跳至第 ' + num + ' 篇逾時');
       }
     });
@@ -1950,19 +2085,6 @@ AidNavigation.prototype = {
         self._fail('移到置底文失敗（' + reason + '）');
       }
     });
-  },
-
-  // Board-only anchor: pttbbs restored this board's cursor for us (getkeep,
-  // mbbsd/read.c:105/1171), so the article we left is under the cursor — but
-  // nothing here IDENTIFIES it, so the last keypress is the user's to make.
-  _finishAtList: function(run) {
-    this.active = false;
-    const entry = this._history.commitBack();
-    this._restoreListOf(entry, run.revealed);
-    this._updateBackButton();
-    const board = '已回到 ' + run.target.board + ' 看板';
-    this._hint(run.revealed ? board : board + '，游標停在原文章（按 Enter 開啟）', 6000);
-    this._endRun({ ok: true });
   },
 
   // Step 1: s <board> ⏎ — the board-search jump. Lands on the target board's
@@ -2144,36 +2266,6 @@ AidNavigation.prototype = {
         else self._enqueueOpen(run);
       },
       onFail: function(reason, facts) {
-        // Going back, a miss means the post is really gone (deleted) — a
-        // PINNED post is findable, see aidSearchLanded. There is no number
-        // to fall back to by design: say so and stay on the board's list.
-        // (_finishAtList's 「游標停在原文章」 would be a lie: the cursor is
-        // wherever the failed search left it.)
-        if (run.dir === 'back' && reason === 'miss') {
-          self.active = false;
-          // 停在原文章的看板列表：列表視野回到當初離開時（只比板與編號空間，
-          // 游標停在哪由失敗的搜尋決定）。
-          self._restoreListOf(run.target);
-          self._history.abort();
-          self._updateBackButton();
-          self._hint(
-            '找不到原文章 #' + aid + '（可能已被刪除），已停在 ' + run.target.board + ' 列表',
-            6000,
-            HINT_ERROR
-          );
-          self._endRun({ ok: false, missed: true });
-          return;
-        }
-        // 回到原處：原文不見了 ⇒ 停在該板列表，列表視野回到斷線前（決策表 fail）。
-        if (run.dir === 'resume' && reason === 'miss') {
-          self._finishResumeAtList(
-            run,
-            'fail',
-            '找不到斷線前的文章 #' + aid + '（可能已被刪除），已停在 ' + run.target.board + ' 列表',
-            HINT_ERROR
-          );
-          return;
-        }
         if (reason === 'miss' && run.forList && self._dismissMissBox(run, facts)) return;
         if (reason === 'miss' && run.returnOnMiss && run.dir !== 'return' && run.originAid &&
             self._dismissMissBox(run, facts, function() { self._returnToOrigin(run); })) return;
@@ -2294,32 +2386,7 @@ AidNavigation.prototype = {
           self._core.easyReading.ensureEnabledOnArticle(true);
         // Only here — with the article really open — does the stack move.
         let origin;
-        if (run.dir === 'back') {
-          const entry = self._history.commitBack();
-          self._updateBackButton();
-          // Reading position: easy reading re-reads the article from the top
-          // and grows it page by page, so this is a REQUEST that lands once
-          // enough of the post has accumulated (easy_reading#requestScrollRestore).
-          // 決策表 'aid-back' done ＝ 'origin'，列從返回錨帶。身後的列表也換回這篇
-          // 當初的那一份（使用者接著按 ← 回列表時還原）。
-          const rr = recordFor(self._core);
-          if (entry) {
-            if (!run.revealed) rr.end({ feature: 'aid-back' }, 'done', { only: 'article', article: entry });
-            rr.noteBehindList(entry.list || null);
-          }
-          self._hint('已返回 ' + (entry ? entry.label : ''), 1200);
-        } else if (run.dir === 'resume') {
-          self.opHint = null;
-          self._resuming = false;
-          // Verified by #AID: a later disconnect resumes this article, and a jump
-          // from it gets an exact back anchor, without asking Q.
-          self._history.noteLanded(run.target.board, run.target.aid);
-          // 決策表 'reconnect-resume' done：文章 'auto'（斷線前在文末就黏回文末，否則
-          // 原列）。好讀的還原是請求，累積到位才套用。
-          recordFor(self._core).end(run.bookmark, 'done', { only: 'article' });
-          self._updateBackButton();
-          if (!run.quiet) self._hint('已回到斷線前的文章', 1500);
-        } else if (run.dir === 'return') {
+        if (run.dir === 'return') {
           self.opHint = null;
           // Not a jump: the back stack stays as it was before it.
           self._history.abort();

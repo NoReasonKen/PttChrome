@@ -32,6 +32,7 @@
 //     ⇒ 停在 PTT 原生的登入落點（主功能表）。
 
 import { isMainMenuRow } from './aid_navigation';
+import { ADDRESS } from './page_address';
 import { recordFor } from './reading_record';
 import { boardNameFromKey } from './screen_titles';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
@@ -134,7 +135,7 @@ export function isResumeToastTarget(el) {
 //                                              另一個空間，不帶）
 //   null                                       ：沒有可回的地方（主功能表、看板列表、
 //                                              站內信、精華區…）
-// post：{ board, aid } | null（aid_navigation.currentPostAid）。
+// post：{ board, aid } | null（the article's page address, page_route.addressOf）。
 // 文章沒有 AID 時退回那篇所在的列表，但只在列表的板就是文章的板時（身後的列表
 // 可能是跳文之前的另一個板）。
 export function resumePlanFrom(bm, post, searchContext, searchPosition) {
@@ -166,9 +167,11 @@ export function resumePlanFrom(bm, post, searchContext, searchPosition) {
   return plan;
 }
 
+// The article being read is the page address PTT has verifiably presented
+// (page_route.addressOf: its URL line or the last verified landing).
 function readingPlan(core, buf, bookmark) {
-  const nav = core.aidNavigation;
-  const post = bookmark.article && nav?.currentPostAid ? nav.currentPostAid() : null;
+  const address = bookmark.article ? core.pageRoute?.addressOf() : null;
+  const post = address && address.kind === ADDRESS.ARTICLE ? { board: address.board, aid: address.aid } : null;
   const search = readSearchResultsContext(core);
   const position = search && !bookmark.article ? captureSearchResultAnchor(buf, bookmark.list) : null;
   return resumePlanFrom(bookmark, post, search, position);
