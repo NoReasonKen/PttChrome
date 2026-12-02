@@ -648,6 +648,10 @@ export function transitionListSession(state, event) {
         if (event.kind !== 'clean-list') return stay;
         if (!event.hasNumberedRow && !event.emptyList) return stay; // 不變量 17／17a
         if (!event.engageEligible) return stay;
+        // A Back revealed this list's live layer and a route left the session
+        // in the native mirror: the layer is the list, PTT's draw of it only
+        // moved the cursor (#358).
+        if (event.keepsLayer && event.boardNameMatch) return landOnLayer(event, stay);
         // _enterFunctionMode 依不變量 15 清過 _boardName ⇒ B 類實務上一律 rebuild；
         // 那是對的（原生鍵可以改寫清單內容與編號空間）。快路徑留給保住板名的
         // 凍結交易（L1 的 native-inplace 走自己的 _resumeInPlace，不經這裡）。
@@ -1391,8 +1395,8 @@ ListSession.prototype = {
     // sent from those results lands on it, not a route of other owners.
     const leaving = this.state === 'suspended' || this.state === 'functionMode';
     const layerForLeave = (key) => {
-      const layer = leaving ? this._keptLayer(key) : null;
-      return layer && (this.state === 'suspended' || this._leaveHandoff === this._core.navigationStack?.handoff) ? layer : null;
+      const layer = leaving && this._answersBack() ? this._keptLayer(key) : null;
+      return layer || null;
     };
     let layer = layerForLeave(board);
     // A route through PTT's own keys (a far jump, an article refresh, a search
@@ -1424,6 +1428,21 @@ ListSession.prototype = {
       layerResultsLeft: this._layerResultsLeft(facts, layer),
       layerSearch: this._layerSearchState(layer)
     };
+  },
+
+  // Whether the screen PTT shows is the answer to a Back that revealed a live
+  // layer of this list: the session is suspended under an article, or it is
+  // in the native mirror because of the leave it sent from search results
+  // (#303), or because a route (a same-thread jump past the last article)
+  // left it there and has ended, so the list it shows is PTT's draw of the
+  // list the layer is, which only moved the cursor (#358). A route still
+  // running ('external') is not an answer.
+  _answersBack: function() {
+    if (this.state === 'suspended') return true;
+    if (this.state !== 'functionMode') return false;
+    const handoff = this._core.navigationStack?.handoff;
+    if (!handoff) return false;
+    return this._leaveHandoff === handoff || this._holdReason === 'passthrough';
   },
 
   // PTT's answer is not the list the live layer shows, but a list of another
@@ -1536,7 +1555,7 @@ ListSession.prototype = {
   // (重新)排定探針。排定點：進入 hold 當下、每一次 settle、每一次使用者送 byte。
   // 取消點：離開 functionMode／cleanup／pref-off／hold 變 external／斷線 ——
   // 全部收斂到「holdReason !== 'passthrough' 就清掉」這一條。
-  _scheduleResumeProbe: function(delay) {
+  _scheduleResumeProbe: function(delay, landed) {
     if (this._resumeProbe) {
       clearTimeout(this._resumeProbe);
       this._resumeProbe = null;
@@ -1546,7 +1565,7 @@ ListSession.prototype = {
     const self = this;
     this._resumeProbe = setTimeout(function() {
       self._resumeProbe = null;
-      self._tryResumeProbe();
+      self._tryResumeProbe(landed);
     }, delay == null ? RESUME_QUIET_MS : delay);
   },
 
@@ -1755,6 +1774,12 @@ ListSession.prototype = {
     if (landed) {
       this._cancelResumeProbe();
       return this._tryResumeProbe(true);
+    }
+    // The route ended on the list a Back revealed the layer of (#358): the
+    // layer is shown as it is, so nothing waits for the screen to be quiet.
+    // The probe runs after the caller returns (the handoff is still starting).
+    if (this._keptLayer(this._collectFacts(null).boardName) && this._answersBack()) {
+      return this._scheduleResumeProbe(0, true);
     }
     this._scheduleResumeProbe();
   },
@@ -3445,9 +3470,7 @@ ListSession.prototype = {
   // search results is a leave of this list (functionMode) answered on the
   // layer it revealed (#303).
   _landsNewerArticles: function(facts) {
-    const leaving = this.state === 'functionMode' && !!this._leaveHandoff &&
-      this._leaveHandoff === this._core.navigationStack?.handoff;
-    if ((this.state !== 'suspended' && !leaving) || facts.kind !== 'clean-list' || !facts.nums) return false;
+    if (!this._answersBack() || facts.kind !== 'clean-list' || !facts.nums) return false;
     const layer = this._keptLayer(facts.boardName);
     // Numbers of another number space tell nothing of what is newer: PTT's
     // full list under the results a layer shows, or a frame of the results

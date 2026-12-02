@@ -2245,10 +2245,10 @@ describe("startResume（斷線重連後回到原處）", () => {
     aid: "1gIeu-3A",
     bookmark: { feature: "reconnect-resume", article, list }
   });
-  const listPlan = (num, list = LIST) => ({
+  const listPlan = (anchor, list = LIST) => ({
     kind: "list",
     board: "C_Chat",
-    num,
+    anchor,
     bookmark: { feature: "reconnect-resume", article: null, list }
   });
   const ARTICLE = { kind: "article", board: "C_Chat", lineIndex: 37, atBottom: false, easy: true };
@@ -2314,6 +2314,9 @@ describe("startResume（斷線重連後回到原處）", () => {
     settle(h.queue, notFound());
     vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS);
     settle(h.queue, notFound());
+    // The route closes PTT's not-found box itself (page_route.js) and stops on the list.
+    expect(h.sent).toContain(" \f");
+    settle(h.queue, facts("clean-list", { boardName: "c_chat" }));
     expect(h.nav.active).toBe(false);
     expect(h.sent).not.toContain("\r\f");
     expect(h.core.listSession.requestViewportRestore).toHaveBeenCalledWith({
@@ -2324,12 +2327,12 @@ describe("startResume（斷線重連後回到原處）", () => {
     expect(h.hints[h.hints.length - 1]).toContain("找不到斷線前的文章");
   });
 
-  test("列表：s<板> → <編號>⏎ 把游標放回斷線前那篇，不開文；視野交給列表好讀", () => {
+  test("列表：s<板> → #<錨的文章代碼>⏎ 把選取放回最後開的那篇，不開文；視野交給列表好讀", () => {
     const h = resumeHarness();
-    h.nav.startResume(listPlan(353218));
+    h.nav.startResume(listPlan("1gIeu-3A"));
     settle(h.queue, facts("clean-list", { boardName: "c_chat" }));
-    expect(h.sent[1]).toBe("353218\r\f");
-    settle(h.queue, facts("clean-list", { boardName: "c_chat", cursorRowNum: 353218, curY: 10 }));
+    expect(h.sent[1]).toBe("#1gIeu-3A\r\f");
+    settle(h.queue, facts("transient", { boardName: "c_chat", cursorRowNum: 353218, curY: 10 }));
     expect(h.nav.active).toBe(false);
     expect(h.sent).toHaveLength(2); // 沒有開文的 ⏎
     expect(h.core.listSession.requestViewportRestore).toHaveBeenCalledWith({
@@ -2339,16 +2342,21 @@ describe("startResume（斷線重連後回到原處）", () => {
     expect(h.core.listSession.endExternalNavigation).toHaveBeenCalled();
   });
 
-  test("列表：編號跳不到（刪文、超出）⇒ 照樣停在列表還原視野，不算失敗", () => {
+  test("列表：錨的那篇不見了（刪文）⇒ 關掉 PTT 的找不到框，照樣停在列表還原視野，不算失敗", () => {
     const h = resumeHarness();
-    h.nav.startResume(listPlan(353218));
+    h.nav.startResume(listPlan("1gIeu-3A"));
     settle(h.queue, facts("clean-list", { boardName: "c_chat" }));
-    const off = () => facts("clean-list", { boardName: "c_chat", cursorRowNum: 353100, curY: 10 });
-    settle(h.queue, off());
+    const rowTexts = new Array(24).fill("");
+    rowTexts[22] = "找不到這個文章代碼(AID)，可能是文章已消失，或是你找錯看板了";
+    rowTexts[23] = PRESS_ANY_KEY_ROW;
+    const notFound = () => facts("transient", { boardName: "c_chat", curY: 23, rowTexts });
+    settle(h.queue, notFound());
     vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
-    settle(h.queue, off());
+    settle(h.queue, notFound());
     vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS);
-    settle(h.queue, off());
+    settle(h.queue, notFound());
+    expect(h.sent).toContain(" \f");
+    settle(h.queue, facts("clean-list", { boardName: "c_chat" }));
     expect(h.nav.active).toBe(false);
     expect(h.core.listSession.requestViewportRestore).toHaveBeenCalled();
     expect(h.hints.some(m => m.includes("失敗"))).toBe(false);
@@ -2835,6 +2843,24 @@ describe("failure over an easy-reading article", () => {
     h.queue.flush();
     expect(h.nav.active).toBe(false);
     expect(hold.hold.mock.calls[0][0].text).toMatch(/^AID 跳文失敗：.*，下拉重新整理以重試。$/);
+  });
+
+  // A page kept over a disconnect is brought again after the reconnect (#348):
+  // the route the disconnect cut holds nothing and says nothing.
+  test("a page route cut by a disconnect holds nothing", () => {
+    const h = makeHarness({ pageState: 3, articleBoard: "C_Chat", screenRows: MAIN_MENU_SCREEN });
+    const hold = overArticle(h);
+    // App.onClose marks the connection closed, then flushes the queue while
+    // the route's port still reads it as connected.
+    h.core.conn = { isConnected: true };
+    const onEnd = vi.fn();
+    h.nav.startBring({ kind: "article", board: "C_Chat", aid: "1gIeu-3A" }, onEnd);
+    h.core.conn.isConnected = false;
+    h.queue.flush();
+    expect(h.nav.active).toBe(false);
+    expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+    expect(hold.hold).not.toHaveBeenCalled();
+    expect(h.hints).toEqual([]);
   });
 
   test("without an easy-reading article the failure names the native screen", () => {

@@ -255,6 +255,12 @@ export function installHistoryBackGuard(app, win, opts) {
     }
     // Closing an overlay takes priority over the optional terminal-back mapping.
     if (!gateOn()) return false;
+    // PTT's login screens stacked over pages kept across a reconnect take no
+    // Back (#348): nothing is sent, and it never counts toward leaving the site.
+    if (app.navigationStack?.loginOnTop?.()) {
+      lastBlockedAt = 0;
+      return true;
+    }
     // A Back while the revealed page waits for PTT reveals the next lower page
     // at once, and PTT follows it (#125); it never counts toward leaving the site.
     if (app.articleGestures && app.articleGestures.holdsInput && app.articleGestures.holdsInput()) {

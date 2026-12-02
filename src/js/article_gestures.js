@@ -8,7 +8,9 @@ import { ArticleHorizontalGesture, ARTICLE_TAP_SLOP } from './article_horizontal
 import { PAGE } from './page_stack';
 import { StackEntry } from './stack_entry';
 import { createUnderlay, holdSurfaces, raiseSurfaces, releaseSurfaces, paintSurfaces, slideDuration, freezeScroll } from './stack_motion';
-import { STACK_NOTICE_MS } from './stack_layer';
+import { STACK_NOTICE_MS, FrozenScreenLayer } from './stack_layer';
+import { cloneRow } from './comment_parse';
+import { isMainMenuRow } from './page_route';
 import { OWNER_ARTICLE_LIST, OWNER_BOARD_LIST } from './list_render_owner';
 import { recordFor } from './reading_record';
 import { isPlainBack } from './term_keyboard';
@@ -48,6 +50,14 @@ export class ArticleGestures {
     // Backs made during a committed exit slide, before its handoff starts;
     // null while no exit is committing.
     this.backsDuringSlide = null;
+    // The terminal's content, hidden while the login screens leave (#348).
+    this.blankTerminal = null;
+    // PTT's last login screen that sat still, as drawn ({ lines, forceWidth,
+    // enhance }), and the end of watching for the next one (#348).
+    this.loginFrame = null;
+    this.unwatchLogin = null;
+    // That screen, frozen on the login page as it leaves.
+    this.frozenLogin = null;
     // The page revealed during a handoff, being swiped away over the page a
     // Back would show next, or null.
     this.layerExit = null;
@@ -483,7 +493,7 @@ export class ArticleGestures {
   // A leave is on its way to PTT, from the committed slide on: other input
   // waits for the swap.
   holdsInput() {
-    return (this.stack.handingOff || this.backsDuringSlide != null) && !this.sendingBack;
+    return (this.stack.handingOff || this.backsDuringSlide != null) && !this.sendingBack && !this.stack.loginOnTop();
   }
 
   // The exit's own modal must not block keys on the revealed page. A drawer
@@ -496,6 +506,7 @@ export class ArticleGestures {
   // it (#125); one made during the slide does so once the leave is sent. A
   // drawer open on the revealed page closes first, as a sheet does.
   backDuringHandoff() {
+    if (this.stack.loginOnTop()) return;
     if (this.root) return this.close();
     this._finishLayerExit();
     if (!this.stack.backDuringHandoff() && this.backsDuringSlide != null) this.backsDuringSlide++;
@@ -533,6 +544,8 @@ export class ArticleGestures {
   // article swipe does. Returns true when it took the key.
   handleBack(event) {
     if (!isPlainBack(event)) return false;
+    // PTT's login screens on top take no Back: the login finishes or fails.
+    if (this.stack.loginOnTop()) return true;
     this.entry?.land();
     if (this.sendingBack || this.stack.handingOff || this.entry || this.track || this.exitUnderlay || this.root) return false;
     const core = this.core;
@@ -546,10 +559,11 @@ export class ArticleGestures {
     return true;
   }
 
-  _ensureExit() {
+  _ensureExit(shown = null) {
     if (this.exitUnderlay) return;
-    const layer = this.stack.revealable();
-    this.exitUnderlay = createUnderlay(this.core, layer, this.stack.title, this.stack.appBar);
+    const layer = shown ? shown.layer : this.stack.revealable();
+    this.exitUnderlay = shown ? createUnderlay(this.core, layer, shown.title, shown.appBar)
+      : createUnderlay(this.core, layer, this.stack.title, this.stack.appBar);
     this.exitUnderlay.setAttribute('data-article-exit-underlay', '');
     this.exitUnderlay.dataset.preview = layer ? 'layer' : 'fallback';
     this.exitSurfaces = holdSurfaces(this.core);
@@ -590,38 +604,49 @@ export class ArticleGestures {
   // until the real list is presented (#20, #28). `backsDuringSlide` made during the
   // slide reveal further once the handoff is under way (#125).
   _handoff(backsDuringSlide) {
-    const core = this.core;
-    // PTT's Back from a page of kind `level`, sent past the exit's modal gate.
-    const sendBack = (level, jumpBack, revealed) => {
-      const record = recordFor(core);
-      const bookmark = record.begin(level === PAGE.ARTICLE ? 'article-swipe-exit' : 'list-back-reveal');
-      core.noteUserAction();
-      // The exit surfaces hold the modal gate; release it only for the send.
-      core.setModalOpen(MODAL_SOURCE, false);
-      this.sendingBack = true;
-      let sent = false;
-      try {
-        sent = jumpBack
-          ? !!core.aidNavigation?.backToLayer(jumpBack, revealed)
-          : core.sendNavKeyAsUser('ArrowLeft');
-      } finally {
-        this.sendingBack = false;
-        record.end(bookmark, sent ? 'done' : 'cancel');
-        // A Back not sent either retries or cancels the exit, which releases it.
-        core.setModalOpen(MODAL_SOURCE, true);
-      }
-      return sent;
-    };
     const sent = this.stack.begin({
       level: this.exitLevel,
-      send: (jumpBack, revealed) => sendBack(this.exitLevel, jumpBack, revealed),
-      follow: sendBack,
-      reveal: (layer, title, appBar) => this._revealUnder(layer, title, appBar),
-      finish: () => this._removeExit(),
+      send: (jumpBack, revealed) => this._sendBack(this.exitLevel, jumpBack, revealed),
       cancel: () => this._settleExit(false),
-      hint: () => core.view.flashListHint?.(i18n('stack_handoffTimeout'), STACK_NOTICE_MS)
+      ...this._handoffParts()
     });
     for (let i = 0; sent && i < backsDuringSlide; i++) this.stack.backDuringHandoff();
+  }
+
+  // What every handoff shares: PTT's Back for a later Back, the reveal under
+  // the page left, the end and the timeout's notice.
+  _handoffParts() {
+    const core = this.core;
+    return {
+      follow: (level, jumpBack, revealed) => this._sendBack(level, jumpBack, revealed),
+      reveal: (layer, title, appBar) => this._revealUnder(layer, title, appBar),
+      finish: () => this._removeExit(),
+      cover: on => this._coverWithLogin(on),
+      hint: () => core.view.flashListHint?.(i18n('stack_handoffTimeout'), STACK_NOTICE_MS)
+    };
+  }
+
+  // PTT's Back from a page of kind `level`, sent past the exit's modal gate.
+  _sendBack(level, jumpBack, revealed) {
+    const core = this.core;
+    const record = recordFor(core);
+    const bookmark = record.begin(level === PAGE.ARTICLE ? 'article-swipe-exit' : 'list-back-reveal');
+    core.noteUserAction();
+    // The exit surfaces hold the modal gate; release it only for the send.
+    core.setModalOpen(MODAL_SOURCE, false);
+    this.sendingBack = true;
+    let sent = false;
+    try {
+      sent = jumpBack
+        ? !!core.aidNavigation?.backToLayer(jumpBack, revealed)
+        : core.sendNavKeyAsUser('ArrowLeft');
+    } finally {
+      this.sendingBack = false;
+      record.end(bookmark, sent ? 'done' : 'cancel');
+      // A Back not sent either retries or cancels the exit, which releases it.
+      core.setModalOpen(MODAL_SOURCE, true);
+    }
+    return sent;
   }
 
   // A later Back's lower page replaces the one shown under the page left.
@@ -681,7 +706,11 @@ export class ArticleGestures {
       if (layer?.prepare) layer.prepare();
       else layer?.hide();
     }
+    this._stopWatchingLogin();
+    this.loginFrame = null;
+    this._dropFrozenLogin();
     releaseSurfaces(this.exitSurfaces);
+    this._blankTerminal(false);
     this.exitUnderlay.remove();
     this.exitUnderlay = this.exitSurfaces = null;
     this.exitSettling = false;
@@ -865,11 +894,106 @@ export class ArticleGestures {
     }
   }
 
+  // The connection closed. A page with live layers below stays, with the
+  // stack under it (#348): PTT is brought back behind it once logged in again.
+  // Otherwise, or on logout, the stack goes with the connection.
   disconnected() {
     this.close(true);
     // The page underneath goes with the connection.
     this.entry?.end();
-    this.stack.disconnected();
+    const core = this.core;
+    // The live layers stay over the disconnect (#348), except at logout and
+    // while a search trail is active: its recovery rebuilds the searches.
+    const keeps = !core.logout?.active && easyReadingOn(readValuesWithDefault()) &&
+      !core.articleShortcutSearch?.trail && (this.stack.awaitConnection() || this._keepCurrent());
+    if (!keeps) this.stack.disconnected();
+  }
+
+  // The page shown is kept as a live layer in its own place, as if Back had
+  // revealed it: the real page has slid away under it, at once.
+  _keepCurrent() {
+    if (this.exitUnderlay || this.track || this.sendingBack) return false;
+    const level = this.stack.currentKind();
+    return this.stack.keepCurrent({
+      present: (layer, title, appBar) => {
+        this.exitLevel = level;
+        this._ensureExit({ layer, title, appBar });
+        this._paintExit(window.innerWidth);
+      },
+      ...this._handoffParts()
+    });
+  }
+
+  // PTT's login screens after a reconnect (#348) are the real page, stacked
+  // over the kept layer: it slides in over the layer as a page opened over it
+  // would (`on`), and slides away as a Back reveals the layer. The exit's
+  // modal is released meanwhile, so the login screens take the reader's input.
+  // PTT's main menu ends the login: the page leaves showing the last login
+  // screen, frozen as drawn, never the main menu natively; the terminal stays
+  // blank under it until the real page takes over (_removeExit).
+  _coverWithLogin(on) {
+    if (!this.exitUnderlay) return;
+    if (on) {
+      this._dropFrozenLogin();
+      this._watchLoginFrames();
+    } else {
+      this._stopWatchingLogin();
+      this._freezeLogin();
+    }
+    this._blankTerminal(!on);
+    const duration = slideDuration();
+    for (const { node } of this.exitSurfaces) node.style.transition = `translate ${duration}ms ease-out`;
+    this._paintExit(on ? 0 : window.innerWidth);
+    this.core.setModalOpen(MODAL_SOURCE, !on);
+  }
+
+  // Each login screen that sits still is kept as drawn. A frame is drawn
+  // before it settles, so the main menu's first frame, which ends the login,
+  // never replaces the login screen kept.
+  _watchLoginFrames() {
+    if (this.unwatchLogin) return;
+    const core = this.core;
+    const buf = core.buf;
+    const keep = () => {
+      const screen = core.view.componentScreen?.props;
+      if (!screen?.lines || buf.changed || isMainMenuRow(buf.getRowText(0, 0, buf.cols))) return;
+      this.loginFrame = { lines: buf.lines.map(cloneRow), forceWidth: screen.forceWidth, enhance: screen.enhance };
+    };
+    buf.addEventListener('screenSettled', keep);
+    this.unwatchLogin = () => buf.removeEventListener('screenSettled', keep);
+  }
+
+  _stopWatchingLogin() {
+    this.unwatchLogin?.();
+    this.unwatchLogin = null;
+  }
+
+  // The last login screen, over the terminal on the page leaving: it slides
+  // with the page.
+  _freezeLogin() {
+    const frame = this.loginFrame;
+    this.loginFrame = null;
+    if (!frame || this.frozenLogin) return;
+    this.frozenLogin = new FrozenScreenLayer(this.core.view, 'login', frame);
+    const surface = raiseSurfaces([this.frozenLogin.el])[0];
+    surface.node.style.translate = '0px 0';
+    // Laid out where it starts, so the slide away moves it.
+    void surface.node.offsetWidth;
+    this.exitSurfaces.push(surface);
+  }
+
+  _dropFrozenLogin() {
+    const frozen = this.frozenLogin;
+    if (!frozen) return;
+    this.frozenLogin = null;
+    this.exitSurfaces = this.exitSurfaces?.filter(surface => surface.node !== frozen.el) || null;
+    frozen.destroy();
+  }
+
+  _blankTerminal(blank) {
+    const content = blank ? this.core.view.mainContainer : this.blankTerminal;
+    if (content) content.style.visibility = blank ? 'hidden' : '';
+    this.blankTerminal = blank ? content : null;
   }
 
   destroy() {

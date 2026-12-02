@@ -19,6 +19,7 @@ function lands(facts, newest, view = {}) {
   const session = {
     state: "suspended",
     _view: view,
+    _answersBack: ListSession.prototype._answersBack,
     _keptLayer: () => ({ listPage: { newestNum: () => newest } })
   };
   return ListSession.prototype._landsNewerArticles.call(session, facts);
@@ -56,6 +57,7 @@ describe("new-articles notice while search results are being left", () => {
       _view: {},
       _core: { navigationStack: { handoff } },
       _leaveHandoff: handoff,
+      _answersBack: ListSession.prototype._answersBack,
       _keptLayer: () => ({ listPage: { selectMode, newestNum: () => newest } })
     };
     return ListSession.prototype._landsNewerArticles.call(session, facts);
