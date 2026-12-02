@@ -51,9 +51,10 @@ function harness() {
     deepLinkController: { hasPending: () => false },
     aidNavigation: {
       active: false,
-      currentPostAid: () => POST,
       startResume: vi.fn(() => true)
     },
+    // The page PTT shows (page_route.addressOf): the article being read.
+    pageRoute: { addressOf: () => ({ kind: "article", ...POST }) },
     easyReading: { _enabled: true, _functionMode: false },
     listSession: { readingPosition: () => LIST }
   };

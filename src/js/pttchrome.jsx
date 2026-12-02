@@ -12,6 +12,7 @@ import { BoardListSession } from './board_list_session';
 import { OWNER_BOARD_LIST, listRenderOwnerOf } from './list_render_owner';
 import { CommandQueue } from './command_queue';
 import { AidNavigation } from './aid_navigation';
+import { PageRoute, commandQueuePort } from './page_route';
 import { ArticleShortcutSearch } from './article_shortcut_search';
 import { ThreadJump } from './thread_jump';
 import { HeaderlessReopen } from './headerless_reopen';
@@ -225,6 +226,14 @@ export const App = function() {
   // article. A boardless link asks first (本版／指定看板, App.onAidClick); 本版 is
   // the current article's board (tracked by term_view alongside articleAuthor).
   this.aidNavigation = new AidNavigation(this, this.view, this.buf, this.commandQueue);
+  // Brings PTT to a page address (page_route.js, #353): reconnect recovery and
+  // the article-code jump's Back go through it.
+  this.pageRoute = new PageRoute(commandQueuePort({
+    queue: this.commandQueue,
+    buf: this.buf,
+    post: () => this.aidNavigation.currentPostAid(),
+    connected: () => this.isConnected()
+  }));
   this.articleShortcutSearch = new ArticleShortcutSearch(this);
   // A failed article operation holds the article until pull-to-refresh (#193).
   this.articleHold = new ArticleHold(this);

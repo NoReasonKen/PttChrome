@@ -127,7 +127,7 @@ do not count as reader input. See `src/js/scroll_restore_follow.js` and
 
 ## 外部導覽的出口
 
-AID 導覽或長推文停在列表時，例如跳文失敗、返回看板錨、找不到原文、長推文取消或失敗，以前列表好讀會永遠卡在原生鏡像，因為 `'external'` hold 永不自動解除（不變量 N1），而且沒有任何出口。現在序列的擁有者在每個結束點呼叫 `releaseExternal()`：`aid_navigation` 的 `_fail`、`_finishGoto`、`_finishAtList`、`_finishRefresh`、落地，以及 `long_push_session` 的 `_finish`、`_preflightDone`、`_preflightFail`。兩個列表 session 的 `endExternalNavigation` 會把 hold 換成 `'passthrough'`，交回靜置探針。
+AID 導覽或長推文停在列表時，例如跳文失敗、返回看板錨、找不到原文、長推文取消或失敗，以前列表好讀會永遠卡在原生鏡像，因為 `'external'` hold 永不自動解除（不變量 N1），而且沒有任何出口。現在序列的擁有者在每個結束點呼叫 `releaseExternal()`：`aid_navigation` 的 `_fail`、`_finishGoto`、返回停在列表（`_backEnded`）、`_finishRefresh`、落地，以及 `long_push_session` 的 `_finish`、`_preflightDone`、`_preflightFail`。兩個列表 session 的 `endExternalNavigation` 會把 hold 換成 `'passthrough'`，交回靜置探針。
 
 N1 本身沒有變：探針仍然不碰 external，只有序列的擁有者能說「我做完了」。落在文章時，handoff 早就解除了 hold，這一步什麼都不做。
 
@@ -141,11 +141,11 @@ N1 本身沒有變：探針仍然不碰 external，只有序列的擁有者能�
 
 ## 斷線重連
 
-`src/js/reconnect_resume.js`。PTT 的 session（含每個板的 getkeep 游標）跟著斷線一起死，重連只能重新導航，所以斷線那一刻向閱讀紀錄領書籤，登入回到主功能表後走 `aid_navigation.startResume`（AID 跳文同一套機器，dir `'resume'`，不碰返回堆疊）。
+`src/js/reconnect_resume.js`。PTT 的 session（含每個板的 getkeep 游標）跟著斷線一起死，重連只能重新導航，所以斷線那一刻向閱讀紀錄領書籤，登入回到主功能表後走 `aid_navigation.startResume`：把 PTT 帶到斷線前那一頁的頁面位址（`page_route.js`，與跳文的返回同一個模組，#353），不碰返回堆疊。
 
 - 時機：`App.onClose` 呼叫 `capture(loggedOut)`，**必須在** `listSession.disable()`、`aidNavigation.reset()` 之前：前者丟掉看板身分，後者清掉跳文落地的那篇。
 - 去哪（`resumePlanFrom`，純函式）：
-  - 在文章且知道本篇 AID（`aidNavigation.currentPostAid`：免費網址列，落空用跳文落地記下的那篇——回到原處與搜尋回溯以 AID 開回的那篇也算；**不按 Q**，斷線當下沒有連線可問）⇒ `s<板>` → `#<aid>` → ⏎，落地照決策表還原列。
+  - 在文章且知道本篇 AID（本篇的頁面位址 `pageRoute.addressOf`，內部用 `aidNavigation.currentPostAid`：免費網址列，落空用跳文落地記下的那篇——回到原處與搜尋回溯以 AID 開回的那篇也算；**不按 Q**，斷線當下沒有連線可問）⇒ `s<板>` → `#<aid>` → ⏎，落地照決策表還原列。
   - 在文章但問不到 AID ⇒ 退回那篇所在的列表（列表的板要等於文章的板）。只准用 AID 開文，編號會因刪文漂移。
   - 文章列表 ⇒ `s<板>` → `<編號>⏎`（游標放回那篇，不開文）→ 停在列表，rebuild 時用 `matchBoardOnly` 還原視野。搜尋結果或文摘回到完整列表，不帶編號也不還原視野（搜尋結果改為自動重建，見 #22）。
   - 主功能表、看板列表、站內信、精華區 ⇒ 不回。

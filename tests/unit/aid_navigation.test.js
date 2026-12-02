@@ -5,6 +5,7 @@
 
 import { recordFor } from "../../src/js/reading_record";
 import { CommandQueue } from "../../src/js/command_queue";
+import { PageRoute, commandQueuePort } from "../../src/js/page_route";
 import {
   AidNavigation,
   aidSearchLanded,
@@ -166,6 +167,14 @@ function makeHarness({
     }
   };
   const nav = new AidNavigation(core, view, termBuf, queue);
+  // Back and reconnect recovery bring PTT to a page address through the page
+  // route, over the same queue (as App wires it).
+  core.pageRoute = new PageRoute(commandQueuePort({
+    queue,
+    buf: termBuf,
+    post: () => nav.currentPostAid(),
+    connected: () => true
+  }));
   return { nav, queue, sent, hints, view, termBuf, core, backButton };
 }
 
@@ -800,16 +809,6 @@ describe("AidNavigation 返回", () => {
     expect(h.nav.canGoBack()).toBe(false);
   });
 
-  test("返回也吃退出前導段：目標 footer 判不出 READING 時先 ←", () => {
-    const h = makeHarness({ listAnchor: LIST_ANCHOR });
-    jumpForward(h);
-    // 落地後的畫面變成判不出 currstat 的 footer（例如寬狀態列擠掉 part3）
-    h.termBuf.rowTexts = screen({ last: FOOTERLESS_STATUS_ROW });
-    h.nav.back();
-    expect(h.sent).toEqual([ESC_LEFT]);
-    expect(h.sent.some(s => s.indexOf("C_Chat") !== -1)).toBe(false);
-  });
-
   test("順序不變量：列表證據必須在 beginExternalNavigation 之前擷取", () => {
     // harness 的 listSession 在 beginExternalNavigation() 內把 anchor 清成
     // null（真實的 _enterFunctionMode 就是這樣清 _openedNum）。擷取順序寫反的話，
@@ -1143,21 +1142,6 @@ describe("AidNavigation origin AID 錨點（/ 搜尋清單回不去的修法）"
     expect(h.nav.active).toBe(false);
     expect(h.sent.some(s => s.indexOf("Gossiping") !== -1)).toBe(false);
     expect(h.hints.some(hint => hint.includes("AID 跳文失敗"))).toBe(true);
-  });
-
-  test("返回途中不再問 Q（back run 的第一步就是 s<board>）", () => {
-    const h = makeHarness({ listAnchor: FILTERED_ANCHOR });
-    h.nav.start("2AbCdEf0", "Gossiping");
-    answerOriginInfo(h.queue, "1gIeu-3A", "movie");
-    settle(h.queue, facts("clean-list", { boardName: "Gossiping" }));
-    settle(
-      h.queue,
-      facts("clean-list", { boardName: "Gossiping", cursorRowNum: 9, curY: 10 })
-    );
-    settle(h.queue, facts("article"));
-    h.sent.length = 0;
-    h.nav.back();
-    expect(h.sent).toEqual(["smovie\r\f"]);
   });
 
   test("aid 錨點的 #搜尋 miss（文章已消失）→ 停在列表、不退回序號", () => {

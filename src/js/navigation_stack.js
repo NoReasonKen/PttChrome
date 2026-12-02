@@ -15,7 +15,8 @@
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { sameBoard } from './screen_titles';
 import {
-  createPageStack, pushPage, popPage, popToList, revealTarget, withLayer, backPastRevealed, spendsLayer, boundLayers, pageShown, PAGE
+  createPageStack, pushPage, popPage, popToList, revealTarget, withLayer, backPastRevealed, spendsLayer, boundLayers, pageShown, PAGE,
+  withAddress
 } from './page_stack';
 import { StackListLayer } from './stack_list_layer';
 import { StackHomeLayer } from './stack_home_layer';
@@ -395,6 +396,10 @@ export class NavigationStack {
     }
     const depth = this.stack.pages.length - 1;
     this.stack = withLayer(this.stack);
+    // The captured article's code, proved after it was stacked: its address.
+    const left = this.stack.pages[depth];
+    if (left.kind === PAGE.ARTICLE && !left.address && pending.post && sameBoard(pending.post.board, left.board))
+      this.stack.pages[depth] = withAddress({ ...left, aid: pending.post.aid });
     if (pending.jumpBack) {
       this.stack.pages[depth] = { ...this.stack.pages[depth], jumpBack: pending.jumpBack };
     }
@@ -431,7 +436,11 @@ export class NavigationStack {
   }
 
   _articlePage() {
-    return { kind: PAGE.ARTICLE, board: articleBoard(this.core), id: openArticleKey(this.core) };
+    const board = articleBoard(this.core);
+    // The article's code when PTT proved it (its page address, #353).
+    const address = this.core.pageRoute?.addressOf();
+    const aid = address?.kind === PAGE.ARTICLE && sameBoard(address.board, board) ? address.aid : null;
+    return { kind: PAGE.ARTICLE, board, id: openArticleKey(this.core), ...(aid && { aid }) };
   }
 
   // An article list is presented outside a handoff. A board opened from the
