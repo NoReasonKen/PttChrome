@@ -49,8 +49,9 @@ export class Handoff {
   // `revealed`: what Back from the top of the stack reveals (its page, layer,
   // App Bar, toolbar and post), or null for the dark fallback. `board`: the
   // page left's board. `end(how)` ends the handoff through the stack.
-  // `level`, `follow`, `reveal`, `finish` and `hint`: see NavigationStack.begin.
-  constructor(core, revealed, { level, board, end, follow, reveal, finish, hint }) {
+  // `level`, `follow`, `reveal`, `finish`, `hint` and `cover`: see
+  // NavigationStack.begin.
+  constructor(core, revealed, { level, board, end, follow, reveal, finish, hint, cover }) {
     this.core = core;
     this.layer = revealed?.layer || null;
     this.level = level;
@@ -82,6 +83,7 @@ export class Handoff {
     this.follow = follow;
     this.reveal = reveal;
     this.hint = hint;
+    this.cover = cover || null;
     this.action = null;
     // The Backs PTT is still to follow after this one, in order: the page each
     // leaves and what it is expected to show.
@@ -94,8 +96,10 @@ export class Handoff {
     // After a reconnect (#348): PTT's own Back no longer leads to the pages
     // kept, so it is brought to each by its address (`routed`); `offline`
     // while the connection is down; `routing`, the route under way.
+    // `login`: PTT's login screens are the top page, over the layer shown.
     this.routed = false;
     this.offline = false;
+    this.login = false;
     this.routing = null;
     // The end is not a failure to follow: the reader left the last layer PTT
     // did not follow, or search backtracking found its source gone. PTT's
@@ -425,9 +429,32 @@ export class Handoff {
     return true;
   }
 
-  // PTT is logged in again: it is brought to the page shown.
+  // PTT draws its login screens after a reconnect: they may need the reader
+  // (a duplicate-login question, a wrong password), so they are stacked over
+  // the layer shown as the top page (`cover(true)`), with every layer kept
+  // below. Back does nothing meanwhile. They stay on top while the login
+  // fails or the connection drops again.
+  loginShown() {
+    if (!this.offline || this.login || this.ended) return;
+    this.login = true;
+    this.mark('login', { target: this.target });
+    this.cover?.(true);
+  }
+
+  // PTT reached its main menu: the login is done, and its screens leave as a
+  // Back's page does, revealing the layer shown (`cover(false)`).
+  loginEnded() {
+    if (!this.login || this.ended) return;
+    this.login = false;
+    this.mark('loginEnded', { target: this.target });
+    this.cover?.(false);
+  }
+
+  // PTT is logged in again, settled at its main menu: PTT is brought to the
+  // layer shown.
   reconnected() {
     if (!this.offline || this.ended) return;
+    this.loginEnded();
     this.offline = false;
     this.sentAt = performance.now();
     this.mark('reconnected', { target: this.target });

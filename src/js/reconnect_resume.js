@@ -492,8 +492,12 @@ ReconnectResume.prototype = {
   // first frame until the settle decides. A countdown is not held (the home
   // dashboard shows it, live); its run is (_dispatch).
   _onFrame: function() {
-    // The kept page steps aside for the login screens (#348).
-    if (this._kept && this._core.connectState === 1 && !this._atMainMenu()) this._core.articleGestures?.stepAside?.(true);
+    // PTT's login screens are stacked over the kept page until its main menu
+    // (#348).
+    if (this._kept && this._core.connectState === 1) {
+      if (this._atMainMenu()) this._core.navigationStack?.loginEnded?.();
+      else this._core.navigationStack?.loginShown?.();
+    }
     if (this.holding || !this._pending || this._pending.fromOpen || this._core.connectState !== 1) return;
     if (!this._atMainMenu() || !enabled()) return;
     this._hold('arrival', RECOVERY_ARRIVAL_HOLD_MS);
@@ -682,7 +686,7 @@ ReconnectResume.prototype = {
       if (core.connectState !== 1 || !core.navigationStack?.keptOffline?.()) return;
       if (core.autoLogin && core.autoLogin.stop) core.autoLogin.stop();
       this._diag('reconnectedKept', {});
-      core.articleGestures?.reconnected?.();
+      core.navigationStack?.reconnected?.();
       return;
     }
     if (!this._pending) return;

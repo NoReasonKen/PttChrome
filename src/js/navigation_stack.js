@@ -591,7 +591,7 @@ export class NavigationStack {
   // revealed it and PTT had not followed yet. The other options are begin's.
   // Covered pages: an article and an article list, each with its address
   // (see awaitConnection). Returns whether the page is kept.
-  keepCurrent({ present, follow, reveal, finish, hint }) {
+  keepCurrent({ present, follow, reveal, finish, hint, cover }) {
     const core = this.core;
     const n = this.stack.pages.length;
     const top = this._top();
@@ -614,7 +614,7 @@ export class NavigationStack {
     }
     present(revealed.layer, revealed.title, revealed.appBar);
     const h = this.handoff = new Handoff(core, revealed, {
-      level: top.kind, board: top.board, end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint
+      level: top.kind, board: top.board, end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
     });
     h.keep();
     this._markRouted();
@@ -653,6 +653,21 @@ export class NavigationStack {
   // Whether the stack waits for the connection, kept over a disconnect.
   keptOffline() {
     return !!this.handoff?.offline;
+  }
+
+  // PTT draws its login screens after a reconnect: they are the top page
+  // until PTT reaches its main menu.
+  loginShown() {
+    this.handoff?.loginShown();
+  }
+
+  loginEnded() {
+    this.handoff?.loginEnded();
+  }
+
+  // PTT's login screens are the top page: Back does nothing (#348).
+  loginOnTop() {
+    return !!this.handoff?.login;
   }
 
   // PTT is logged in again after a disconnect: it is brought to the page shown.
@@ -1022,13 +1037,15 @@ export class NavigationStack {
   // list. A list with nothing revealed below waits for whatever page PTT shows
   // next (#32, #53). `follow(level)` sends PTT the Back from the page of kind
   // `level` that a later Back revealed past, and `reveal(layer, title, appBar)`
-  // shows that Back's lower page under its own App Bar (#125).
-  begin({ level = PAGE.ARTICLE, send, follow, reveal, finish, cancel, hint }) {
+  // shows that Back's lower page under its own App Bar (#125). `cover(on)`
+  // stacks PTT's login screens over the page shown, or takes them away, after
+  // a reconnect (#348).
+  begin({ level = PAGE.ARTICLE, send, follow, reveal, finish, cancel, hint, cover }) {
     this._noteCurrentCode();
     const revealed = this._revealed();
     const h = this.handoff = new Handoff(this.core, revealed, {
       level, board: revealed?.jumpBack?.board || this._top()?.board || articleBoard(this.core),
-      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint
+      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
     });
     // A Back to a page stacked before a reconnect brings PTT there (#348).
     const routed = !!revealed && !!this._top()?.routed;

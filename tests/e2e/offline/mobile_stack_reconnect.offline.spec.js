@@ -9,7 +9,7 @@ const {
   bootNestedShortcutSearch, nestedSessionAfterLogin, waitArticle, waitList, waitIdle, tapCard
 } = require('../helpers/article_shortcut_search');
 const { waitScreenSettled, waitConnected } = require('../helpers/replay');
-const { dashboardVisible } = require('../helpers/stack_routes');
+const { dashboardVisible, MAIN } = require('../helpers/stack_routes');
 
 const BOARD = { has: ['Alpha topic', 'Delta topic'] };
 const MESSAGE = /PTT 沒有跟著回到這一頁|PTT did not follow/;
@@ -191,6 +191,60 @@ test('a second disconnect while PTT is being brought behind the page keeps every
   await waitArticle(page, 'Alpha');
   expect(await opened(page)).toBe('Alpha');
   // The list and the dashboard are still kept below.
+  await pressBack(page);
+  await expect(page.locator(SHOWN('articleList'))).toBeVisible({ timeout: 1000 });
+  await layersGone(page);
+  await waitList(page, BOARD);
+});
+
+// A login screen of PTT's, drawn as the new connection's first screen.
+const showLoginScreen = (page, text) => page.evaluate(text => {
+  const big5 = [...text].map(ch => {
+    const c = ch.charCodeAt(0);
+    return c < 128 ? ch : String.fromCharCode(window.lib.u2bArray[2 * c], window.lib.u2bArray[2 * c + 1]);
+  }).join('');
+  window.__app.onData('\x1b[H\x1b[2J' + big5);
+}, text);
+const loginOnTop = page => page.evaluate(() => window.__app.navigationStack.loginOnTop());
+// The terminal is the page on top at the middle of the screen.
+const terminalOnTop = page => page.evaluate(main => {
+  const hit = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  return !!hit && document.querySelector(main).contains(hit);
+}, MAIN);
+
+test('PTT\'s login screens slide in over the kept page, take no Back, and slide away once logged in', async ({ page }) => {
+  await openAlphaFromDashboard(page);
+  await keptAcrossDisconnect(page, 'article');
+  await page.locator(RECONNECT, { hasText: 'Reconnect' }).tap();
+  await waitConnected(page);
+  // Nothing reaches PTT from here until the login completes.
+  await page.evaluate(() => {
+    window.__out = [];
+    window.__stubWSSent = data => { window.__out.push(data); };
+  });
+  await showLoginScreen(page, '您想刪除其他重複登入的連線嗎？[Y/n] ');
+  await expect.poll(() => loginOnTop(page)).toBe(true);
+  // The login screen is the top page; the kept page stays below it.
+  await expect.poll(() => terminalOnTop(page)).toBe(true);
+  await expect(page.locator(MAIN)).toContainText('重複登入');
+  await expect(page.locator('[data-article-exit-underlay]')).toHaveCount(1);
+  await expect(KEPT('article')(page)).toBeAttached();
+  // Back, by key and by the system, does nothing.
+  await pressBack(page);
+  await page.goBack();
+  await page.waitForTimeout(500); // sleep-ok: a Back would have sent or revealed by now
+  expect(await page.evaluate(() => window.__out.join(''))).not.toContain('\x1b[D');
+  expect(await loginOnTop(page)).toBe(true);
+  expect(await terminalOnTop(page)).toBe(true);
+  expect(await handingOff(page)).toBe(true);
+  // Logged in: the login screens slide away and reveal the kept page, behind
+  // which PTT is brought to Alpha.
+  await nestedSessionAfterLogin(page, { homeMenu: true, urls: true });
+  await expect.poll(() => loginOnTop(page)).toBe(false);
+  await layersGone(page);
+  await waitArticle(page, 'Alpha');
+  expect(await opened(page)).toBe('Alpha');
+  // The kept layers below are still there: Back reveals the list at once.
   await pressBack(page);
   await expect(page.locator(SHOWN('articleList'))).toBeVisible({ timeout: 1000 });
   await layersGone(page);

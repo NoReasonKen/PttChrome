@@ -48,8 +48,8 @@ export class ArticleGestures {
     // Backs made during a committed exit slide, before its handoff starts;
     // null while no exit is committing.
     this.backsDuringSlide = null;
-    // The page kept over a disconnect steps aside while PTT logs in (#348).
-    this.keptAside = false;
+    // The terminal's content, hidden while the login screens leave (#348).
+    this.blankTerminal = null;
     // The page revealed during a handoff, being swiped away over the page a
     // Back would show next, or null.
     this.layerExit = null;
@@ -485,7 +485,7 @@ export class ArticleGestures {
   // A leave is on its way to PTT, from the committed slide on: other input
   // waits for the swap.
   holdsInput() {
-    return (this.stack.handingOff || this.backsDuringSlide != null) && !this.sendingBack && !this.keptAside;
+    return (this.stack.handingOff || this.backsDuringSlide != null) && !this.sendingBack && !this.stack.loginOnTop();
   }
 
   // The exit's own modal must not block keys on the revealed page. A drawer
@@ -498,6 +498,7 @@ export class ArticleGestures {
   // it (#125); one made during the slide does so once the leave is sent. A
   // drawer open on the revealed page closes first, as a sheet does.
   backDuringHandoff() {
+    if (this.stack.loginOnTop()) return;
     if (this.root) return this.close();
     this._finishLayerExit();
     if (!this.stack.backDuringHandoff() && this.backsDuringSlide != null) this.backsDuringSlide++;
@@ -535,6 +536,8 @@ export class ArticleGestures {
   // article swipe does. Returns true when it took the key.
   handleBack(event) {
     if (!isPlainBack(event)) return false;
+    // PTT's login screens on top take no Back: the login finishes or fails.
+    if (this.stack.loginOnTop()) return true;
     this.entry?.land();
     if (this.sendingBack || this.stack.handingOff || this.entry || this.track || this.exitUnderlay || this.root) return false;
     const core = this.core;
@@ -610,6 +613,7 @@ export class ArticleGestures {
       follow: (level, jumpBack, revealed) => this._sendBack(level, jumpBack, revealed),
       reveal: (layer, title, appBar) => this._revealUnder(layer, title, appBar),
       finish: () => this._removeExit(),
+      cover: on => this._coverWithLogin(on),
       hint: () => core.view.flashListHint?.(i18n('stack_handoffTimeout'), STACK_NOTICE_MS)
     };
   }
@@ -695,10 +699,10 @@ export class ArticleGestures {
       else layer?.hide();
     }
     releaseSurfaces(this.exitSurfaces);
+    this._blankTerminal(false);
     this.exitUnderlay.remove();
     this.exitUnderlay = this.exitSurfaces = null;
     this.exitSettling = false;
-    this.keptAside = false;
     // A drawer opened on the revealed page keeps the modal they share.
     if (!this.root) this.core.setModalOpen(MODAL_SOURCE, false);
   }
@@ -909,21 +913,25 @@ export class ArticleGestures {
     });
   }
 
-  // PTT logs in again behind the kept page (#348): the page steps aside
-  // (`aside`), so the login screens can be used, until PTT shows its main menu.
-  stepAside(aside) {
-    if (!this.exitUnderlay || !this.stack.keptOffline() || this.keptAside === aside) return;
-    this.keptAside = aside;
-    for (const { node } of this.exitSurfaces) node.style.transition = '';
-    this._paintExit(aside ? 0 : window.innerWidth);
-    this.core.setModalOpen(MODAL_SOURCE, !aside);
+  // PTT's login screens after a reconnect (#348) are the real page, stacked
+  // over the kept layer: it slides in over the layer as a page opened over it
+  // would (`on`), and slides away as a Back reveals the layer. The exit's
+  // modal is released meanwhile, so the login screens take the reader's input.
+  // PTT's main menu ends the login: the page leaves blank rather than show it
+  // natively, until the real page takes over (_removeExit).
+  _coverWithLogin(on) {
+    if (!this.exitUnderlay) return;
+    this._blankTerminal(!on);
+    const duration = slideDuration();
+    for (const { node } of this.exitSurfaces) node.style.transition = `translate ${duration}ms ease-out`;
+    this._paintExit(on ? 0 : window.innerWidth);
+    this.core.setModalOpen(MODAL_SOURCE, !on);
   }
 
-  // PTT shows its main menu again: the kept page returns and PTT is brought
-  // behind it.
-  reconnected() {
-    this.stepAside(false);
-    this.stack.reconnected();
+  _blankTerminal(blank) {
+    const content = blank ? this.core.view.mainContainer : this.blankTerminal;
+    if (content) content.style.visibility = blank ? 'hidden' : '';
+    this.blankTerminal = blank ? content : null;
   }
 
   destroy() {

@@ -51,9 +51,10 @@ function setup() {
   };
   stack.captured = [{ kind: PAGE.HOME, board: 'Test', layer: home }, { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: list }];
   const sends = [];
+  const covers = [];
   const parts = {
     follow: () => { sends.push('follow'); return true; }, reveal: () => {},
-    finish: () => sends.push('finish'), cancel: () => {}
+    finish: () => sends.push('finish'), cancel: () => {}, cover: on => covers.push(on)
   };
   const begin = () => stack.begin({ level: PAGE.ARTICLE, send: () => { sends.push('back'); return true; }, ...parts });
   expect(begin()).toBe(true);
@@ -67,7 +68,7 @@ function setup() {
     core.conn = Object.assign(new EventTarget(), { isConnected: true });
     stack.reconnected();
   };
-  return { core, stack, home, list, logs, hints, sends, disconnect, reconnect, begin };
+  return { core, stack, home, list, logs, hints, sends, covers, disconnect, reconnect, begin };
 }
 
 const bugs = logs => logs.filter(([tag]) => tag === 'bug');
@@ -207,4 +208,61 @@ test('a disconnect with nothing revealed lets the stack go with the connection',
   stack.disconnected();
   expect(stack.handingOff).toBe(false);
   expect(stack.stack.pages).toEqual([]);
+}));
+
+test('PTT\'s login screens are stacked over the kept layer, then leave it, and PTT is brought there', () => withTimers(() => {
+  const { core, stack, list, covers, disconnect, reconnect } = setup();
+  disconnect();
+  core.conn = Object.assign(new EventTarget(), { isConnected: true });
+  stack.loginShown();
+  stack.loginShown();
+  expect(covers).toEqual([true]);
+  expect(stack.loginOnTop()).toBe(true);
+  // The layers stay below; nothing is routed while PTT is logging in.
+  expect(stack.shownLayer()).toBe(list);
+  expect(list.destroyed).toBe(false);
+  expect(core.aidNavigation.runs).toEqual([]);
+  reconnect();
+  expect(covers).toEqual([true, false]);
+  expect(stack.loginOnTop()).toBe(false);
+  expect(core.aidNavigation.runs.map(run => run.address)).toEqual([listAddress]);
+}));
+
+test('PTT\'s main menu ends the login at once; PTT is brought to the layer only once it settles', () => withTimers(() => {
+  const { core, stack, covers, disconnect, reconnect } = setup();
+  disconnect();
+  core.conn = Object.assign(new EventTarget(), { isConnected: true });
+  stack.loginShown();
+  stack.loginEnded();
+  stack.loginEnded();
+  expect(covers).toEqual([true, false]);
+  expect(stack.loginOnTop()).toBe(false);
+  expect(stack.keptOffline()).toBe(true);
+  expect(core.aidNavigation.runs).toEqual([]);
+  reconnect();
+  expect(covers).toEqual([true, false]);
+  expect(core.aidNavigation.runs).toHaveLength(1);
+}));
+
+test('a login that fails keeps the login screens on top and the layers below, until the next login completes', () => withTimers(() => {
+  const { core, stack, list, covers, disconnect, reconnect } = setup();
+  disconnect();
+  stack.loginShown();
+  // The connection drops again during the login.
+  disconnect();
+  expect(stack.loginOnTop()).toBe(true);
+  expect(stack.shownLayer()).toBe(list);
+  stack.loginShown();
+  expect(covers).toEqual([true]);
+  reconnect();
+  expect(covers).toEqual([true, false]);
+  expect(core.aidNavigation.runs.map(run => run.address)).toEqual([listAddress]);
+}));
+
+test('a login completing at once, with no login screen, reveals nothing new', () => withTimers(() => {
+  const { core, covers, disconnect, reconnect } = setup();
+  disconnect();
+  reconnect();
+  expect(covers).toEqual([]);
+  expect(core.aidNavigation.runs).toHaveLength(1);
 }));
