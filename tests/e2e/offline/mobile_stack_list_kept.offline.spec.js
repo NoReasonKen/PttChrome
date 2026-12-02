@@ -264,14 +264,17 @@ test('marking every article read on the list shown again shows PTT\'s list now',
   expect(now.filter(c => c.mark === '+')).toEqual([]);
 });
 
-test('opening a kept row whose article PTT lists differently now stays on the list and says so', async ({ page }) => {
+// The rows stay as shown (#359): PTT's list now shows only on a refresh.
+test('opening a kept row whose article PTT lists differently now stays on the list, keeps its rows and says so', async ({ page }) => {
   await readReply(page);
   await back(page);
+  const rows = async () => (await cards(page)).map(({ selected, ...card }) => card);
+  const before = await rows();
   await page.locator(`${MAIN} .listCard`).filter({ has: page.locator('.listCardNum', { hasText: /^1184$/ }) }).tap();
   await expect(page.locator('.ListHint')).toContainText('這個位置已經不是剛剛點的文章');
   await listActive(page);
   expect(await page.evaluate(() => window.__threadServer.state.surface)).toBe('list');
-  expect((await cards(page)).find(c => c.num === '1184')).toMatchObject({ title: '□ [Talk] Edited title' });
+  expect(await rows()).toEqual(before);
 });
 
 // Which actions spend the live layer the list was shown from (#125): asking

@@ -496,7 +496,7 @@ async function pressAndSettle(page, key, opts = {}) {
 // 是原生鏡像，← 就是單純的 PTT 離開鍵。
 // 三顆接管 pref 也是**跨 spec 殘留**的來源：沒人關的話，下一支在「接管中」的狀態下操作。
 // The home dashboard over the main menu fetches the account's favorites (Ctrl+Z f)
-// 600ms after it shows, then again once they are FAV_TTL_MS old. On the live
+// 600ms after it first shows. On the live
 // session those keys race the spec's own and pull personal data into recordings:
 // mark the favorites fresh. The dashboard itself is guarded by offline specs.
 // Called once the app is connected, so the dashboard already exists.

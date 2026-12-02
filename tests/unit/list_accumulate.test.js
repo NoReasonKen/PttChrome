@@ -7,6 +7,7 @@
 //       列」（无 ★）时仍须排除（避免 ● 列被误档成置底，v3 坑 4）。
 // 直接以 stub buf 呼叫真的 TermView.prototype.accumulateListLines（逻辑不碰 DOM）。
 import { TermView } from "../../src/js/term_view";
+import { HeldList } from "../../src/js/held_list";
 import { articleIdentity, pinnedRowKey, subjectOfListRow, listRowMarkFg, readListRow } from "../../src/js/list_session";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 
@@ -45,6 +46,10 @@ const lastReadSpans = [{ from: 29, to: 80, fg: 1, bright: true }];
 // 无关，可与之同列并存（实录 20260725-153131 t=2869）。
 const onlineAuthorSpan = { from: 17, to: 29, fg: 7, bright: true };
 
+// Every frame counts as a settled screen unless a test sets the settle
+// (buf.settleSnapshot). Without a list session nothing reads rows in for the
+// reader, so such a view adds every page PTT paints, as the list did before
+// it held its rows (#359): those tests are about accumulating, not holding.
 function fakeView(texts, curY, listSession = null) {
   const lines = texts.map((t) => chRow(t));
   return Object.assign(Object.create(TermView.prototype), {
@@ -58,8 +63,15 @@ function fakeView(texts, curY, listSession = null) {
       getRowText(r) {
         return texts[r];
       },
+      get settleSnapshot() {
+        return this._settle ?? {};
+      },
+      set settleSnapshot(settle) {
+        this._settle = settle;
+      },
     },
     bbscore: listSession ? { listSession } : null,
+    _holds: listSession ? null : { article: Object.assign(new HeldList(), { admit: (nums, pinned, entries) => entries }), board: null },
     _listNumMap: null,
     _listPinnedMap: null,
   });
@@ -74,6 +86,8 @@ function fakeListSession() {
     }),
     noteEvicted: vi.fn(),
     prunePivot: () => null,
+    // Every page reads its rows in, as a jump does (held_list.js).
+    readsListRows: () => 0,
     // evict 的樞紐＝視口（ListSession.evictPivot）；這裡沒有捲動視口 ⇒ 退回選取。
     evictPivot() {
       return this._selectedNum;
@@ -938,9 +952,9 @@ describe("subjectOfListRow / listRowMarkFg / isonline 不误触", () => {
   });
 });
 
-// #120: Back over the list's live layer keeps the accumulated rows as the
-// reader left them; PTT's landing page adds nothing, later pages only add
-// rows not shown yet, and the article read reads as read.
+// The held list (#120, #359): the rows shown change only on a refresh. PTT's
+// pages add no row and change none, except a page read in for the reader past
+// the rows loaded, whose rows join by article, and the rows to retake.
 describe("held list rows (holdListRows)", () => {
   const header = [
     "【板主:abc】看板《Test》",
@@ -948,22 +962,33 @@ describe("held list rows (holdListRows)", () => {
     "   編號    日 期 作  者       文  章  標  題",
   ];
   const footer = " 文章列表  (y)回應 (X)推文            (h)說明";
-  const row = (num, mark, score, title) =>
-    `${String(num).padStart(7)} ${mark}${String(score).padStart(2)} 6/14 someone${num % 10}     □ ${title}`;
+  const row = (num, mark, score, title, author = `someone${num % 10}`) =>
+    `${String(num).padStart(7)} ${mark}${String(score).padStart(2)} 6/14 ${author.padEnd(13)}□ ${title}`;
   const frame = (rows) => header.concat(rows, [footer]);
-  const show = (v, texts, curY = 3) => {
+  // The session reads rows in (`reading`: -1 above, 1 below, 0 a jump away)
+  // or not (null).
+  const session = () => Object.assign(fakeListSession(), { reading: null, readsListRows() { return this.reading; } });
+  const heldView = (texts, curY = 3) => {
+    const v = fakeView(texts, curY, session());
+    v.buf.settleSnapshot = {};
+    return v;
+  };
+  // One frame PTT paints; `settled` ends the answer it belongs to.
+  const show = (v, texts, curY = 3, { settled = true } = {}) => {
     v.buf.rows = texts.length;
     v.buf.cur_y = curY;
     v.buf.lines = texts.map((t) => chRowAttrs(t));
     v.buf.getRowText = (r) => texts[r];
     v.accumulateListLines();
+    if (settled) v.buf.settleSnapshot = {};
   };
   const held = () => {
-    const v = fakeView(frame([row(11, "+", 1, "a"), row(12, "+", "", "b")]), 3, fakeListSession());
+    const v = heldView(frame([row(11, "+", 1, "a"), row(12, "+", "", "b")]));
     show(v, frame([row(11, "+", 1, "a"), row(12, "+", "", "b")]));
     return v;
   };
   const texts = (v) => v.buf.listLines.map(rowToStr);
+  const reading = (v, dir) => { v.bbscore.listSession.reading = dir; };
 
   test("PTT's landing page changes no kept row and adds none", () => {
     const v = held();
@@ -973,20 +998,143 @@ describe("held list rows (holdListRows)", () => {
     expect(texts(v)).toEqual([row(11, "+", 1, "a"), row(12, "+", "", "b")]);
   });
 
-  test("another page adds only the rows not shown yet", () => {
+  test("a page that reads nothing in, shown again or not, changes no row and adds none", () => {
     const v = held();
-    v.holdListRows(frame([row(11, "+", 9, "a"), row(12, "+", 5, "b")]));
+    show(v, frame([row(10, "+", 7, "older"), row(11, "+", 9, "a"), row(12, "+", 5, "edited"), row(13, "+", "", "new")]), 4);
+    expect(texts(v)).toEqual([row(11, "+", 1, "a"), row(12, "+", "", "b")]);
+    v.holdListRows(null);
+    v.releaseListRows("article");
+    show(v, frame([row(11, "+", 9, "a"), row(12, "+", 5, "b")]));
+    expect(texts(v)).toEqual([row(11, "+", 1, "a"), row(12, "+", "", "b")]);
+  });
+
+  test("a page read in adds only the rows not shown yet", () => {
+    const v = held();
+    reading(v, -1);
     show(v, frame([row(10, "+", 7, "older"), row(11, "+", 9, "a")]), 4);
     expect(texts(v)).toEqual([row(10, "+", 7, "older"), row(11, "+", 1, "a"), row(12, "+", "", "b")]);
   });
 
-  test("released, PTT's page merges again", () => {
+  test("PTT's page the reader saw natively replaces the rows of its numbers until the screen settles", () => {
     const v = held();
-    const landing = frame([row(11, "+", 9, "a"), row(12, "+", 5, "b")]);
-    v.holdListRows(landing);
-    v.releaseListRows();
-    show(v, landing);
-    expect(texts(v)).toEqual([row(11, "+", 9, "a"), row(12, "+", 5, "b")]);
+    v.showPttListPage();
+    show(v, frame([row(11, "+", 9, "found"), row(12, "+", 5, "b")]), 3, { settled: false });
+    show(v, frame([row(11, "+", 9, "found")]));
+    expect(texts(v)).toEqual([row(11, "+", 9, "found"), row(12, "+", "", "b")]);
+    show(v, frame([row(11, "+", 3, "other"), row(12, "+", 4, "b")]));
+    expect(texts(v)).toEqual([row(11, "+", 9, "found"), row(12, "+", "", "b")]);
+  });
+
+  test("the new-articles notice counts a list shown again until it is released", () => {
+    const v = held();
+    expect(v.holdsListRows()).toBe(false);
+    v.holdListRows(null);
+    expect(v.holdsListRows()).toBe(true);
+    expect(v.holdsListRows("board")).toBe(false);
+    v.releaseListRows("article");
+    expect(v.holdsListRows()).toBe(false);
+  });
+
+  test("a page painted in parts completes its rows until the screen settles, then they are held", () => {
+    const v = heldView([]);
+    // The first part: row 12's title is still the previous screen's.
+    show(v, frame([row(11, "+", 1, "a"), row(12, "+", 3, "stale")]), 3, { settled: false });
+    show(v, frame([row(11, "+", 1, "a"), row(12, "+", 3, "b")]));
+    expect(texts(v)).toEqual([row(11, "+", 1, "a"), row(12, "+", 3, "b")]);
+    show(v, frame([row(11, "+", 1, "a"), row(12, "+", 4, "b")]));
+    expect(texts(v)).toEqual([row(11, "+", 1, "a"), row(12, "+", 3, "b")]);
+  });
+
+  test("a half-painted page read in leaves nothing behind once its last part is painted", () => {
+    const v = heldView([]);
+    show(v, frame([row(11, "+", 1, "a"), row(12, "+", 3, "b")]));
+    reading(v, 1);
+    // Row 13 shows row 11's author and title for a frame: it is not article a.
+    show(v, frame([row(13, "+", 1, "a", "someone1"), row(14, "+", 2, "d")]), 3, { settled: false });
+    show(v, frame([row(13, "+", 1, "c"), row(14, "+", 2, "d")]));
+    expect(texts(v)).toEqual([row(11, "+", 1, "a"), row(12, "+", 3, "b"), row(13, "+", 1, "c"), row(14, "+", 2, "d")]);
+  });
+
+  // PTT renumbered: four articles now come before the rows held, so PTT lists
+  // every article four numbers later than the list does.
+  describe("on a renumbered list", () => {
+    const article = (n, listed = n) => row(listed, "+", "", `art ${n}`, `user${n % 7}`);
+    const listOf = (from, to, shift = 0) => {
+      const rows = [];
+      for (let n = from; n <= to; ++n) rows.push(article(n, n + shift));
+      return rows;
+    };
+    const loaded = (from, to) => {
+      const v = heldView([]);
+      show(v, frame(listOf(from, to)));
+      return v;
+    };
+
+    test("a page read in below adds each article once, numbered as the list", () => {
+      const v = loaded(21, 40);
+      reading(v, 1);
+      // The anchor page: PTT's 21-40 are the list's 17-36, all held.
+      // The anchor page: PTT's 21-40 are the list's 17-36; 21-36 are held,
+      // and 17-20 join above them.
+      show(v, frame(listOf(17, 36, 4)));
+      expect(texts(v)).toEqual(listOf(17, 40));
+      // The next page: PTT's 41-60, of which 41-44 are the list's 37-40.
+      show(v, frame(listOf(37, 56, 4)));
+      expect(texts(v)).toEqual(listOf(17, 56));
+      // A page that overlaps no row held keeps the offset the last one showed.
+      show(v, frame(listOf(57, 76, 4)));
+      expect(texts(v)).toEqual(listOf(17, 76));
+    });
+
+    test("a page read in above adds each article once, and none before the list's first", () => {
+      const v = loaded(5, 24);
+      reading(v, -1);
+      // PTT's 1-20: four new articles, then the list's 1-16, of which 5-16 are held.
+      const page = ["n1", "n2", "n3", "n4"].map((t, i) => row(i + 1, "+", "", t, "newbie")).concat(listOf(1, 16, 4));
+      show(v, frame(page));
+      expect(texts(v)).toEqual(listOf(1, 24));
+    });
+
+    test("a page fill's two answers with no settle between keep the first one's rows and offset", () => {
+      const v = loaded(21, 40);
+      reading(v, -1);
+      // The jump to the edge row: PTT's 21-40 are the list's 17-36.
+      v.bbscore.listSession.listAnswer = () => "anchor";
+      show(v, frame(listOf(17, 36, 4)), 3, { settled: false });
+      // The page above it, painted before the screen settles: PTT's 1-20 are the list's -3-16.
+      v.bbscore.listSession.listAnswer = () => "page";
+      show(v, frame(["n1", "n2", "n3", "n4"].map((t, i) => row(i + 1, "+", "", t, "newbie")).concat(listOf(1, 16, 4))));
+      expect(texts(v)).toEqual(listOf(1, 40));
+    });
+
+    test("an article PTT now lists among the rows held waits for a refresh", () => {
+      const v = loaded(21, 40);
+      reading(v, 1);
+      // PTT's 35-54: the list's 35-36, a new article, the list's 37-40, then 41-53.
+      const page = listOf(35, 36).concat([row(37, "+", "", "inserted", "newbie")], listOf(37, 53, 1));
+      show(v, frame(page));
+      expect(texts(v)).toEqual(listOf(21, 53));
+    });
+
+    test("a jump away from every row held numbers the page as PTT does", () => {
+      const v = loaded(21, 40);
+      reading(v, 1);
+      show(v, frame(listOf(37, 56, 4)));
+      reading(v, 0);
+      show(v, frame(listOf(200, 219)));
+      expect(texts(v).slice(-20)).toEqual(listOf(200, 219));
+    });
+
+    test("a row retaken takes PTT's row of its article, wherever PTT numbers it", () => {
+      const v = loaded(21, 40);
+      v.retakeListRow(30, null);
+      // PTT tagged article 30 (`t`), which it lists at 34 now.
+      const page = listOf(21, 40, 4).map((t) => (t === article(30, 34) ? row(34, "D", "", "art 30", "user2") : t));
+      show(v, frame(page));
+      const now = texts(v);
+      expect(now[30 - 21]).toBe(row(30, "D", "", "art 30", "user2"));
+      expect(now.filter((t, i) => i !== 30 - 21)).toEqual(listOf(21, 40).filter((t, i) => i !== 30 - 21));
+    });
   });
 
   test("the article read reads as read in default colours; its kept row is replaced, not changed", () => {

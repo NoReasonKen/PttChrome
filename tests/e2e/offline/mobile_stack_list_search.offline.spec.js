@@ -836,7 +836,9 @@ test('Back from the digest shows the full list at once, at its rows, scroll and 
 // A search typed straight into PTT inside the digest is not told to the stack
 // (#33): Back still reveals the full list kept under the digest, but PTT's
 // Left only leaves that search and stays in the digest. The real page is
-// PTT's digest then, not the full list's rows over it (#328).
+// PTT's digest then, not the full list's rows over it (#328). The digest
+// shown does not take PTT's results: a shown list changes only when the
+// reader refreshes it (#359).
 test('Back from a search typed straight into PTT inside the digest lands on PTT\'s digest, not the full list', async ({ page }) => {
   await boardFromDashboard(page);
   await more(page, '__digest');
@@ -844,9 +846,9 @@ test('Back from a search typed straight into PTT inside the digest lands on PTT\
   await settled(page);
   const digest = await cards(page, VIEW);
   await page.evaluate(() => window.__app.conn.send('/Delta\r'));
-  await waitList(page, { has: ['Delta topic'], lacks: ['Alpha topic', 'Beta topic'] });
+  await expect.poll(() => ptState(page)).toBe('digest+results');
   await settled(page);
-  expect(await ptState(page)).toBe('digest+results');
+  expect(await cards(page, VIEW)).toEqual(digest);
 
   await watchEnds(page);
   await holdLeaves(page);
