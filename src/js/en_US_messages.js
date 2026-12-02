@@ -1828,6 +1828,8 @@ export const en_US = {
   "stack_commentSourceUnverified": { "message": "Could not verify the original article; the comment was not sent" },
   "stack_commentNotSent": { "message": "PTT was not ready; the comment was not sent" },
   "stack_actionNotRun": { "message": "PTT was not ready; the action was not run" },
+  "stack_pttNotFollowing": { "message": "PTT did not follow to this page. Pull down to refresh to retry" },
+  "stack_pttNotFollowingNoRetry": { "message": "PTT did not follow to this page; you can keep going back" },
   "articleShortcutDrawer_title": {
     "message": "Article shortcuts"
   },

@@ -83,7 +83,7 @@ test('after a Back that lands somewhere unexpected, the next Back reveals nothin
   expect(await revealedSinceWatch(page)).toBe(false);
 });
 
-test('a Back answered with another page than the revealed one ends at once and keeps nothing from before', async ({ page }) => {
+test('a Back answered with another page than the revealed one keeps the revealed page, and the next Back lets PTT\'s page take over', async ({ page }) => {
   await bootDashboard(page);
   await ptt.applyPrefs(page, { enableEasyReading: true });
   await page.locator('#homeDashboard [data-home-board="C_Chat"]').tap();
@@ -95,7 +95,12 @@ test('a Back answered with another page than the revealed one ends at once and k
   // PTT answers with a board list instead of the main menu.
   await feedRaw(page, Buffer.from(boardList.steps[0].recv, 'base64').toString('latin1'));
   await boardListEngaged(page);
-  // Well inside the handoff's 5 s bound (page_stack.js#HANDOFF_TIMEOUT_MS).
+  // PTT did not follow (#346): the dashboard stays shown with a message.
+  await expect(page.locator('.ListHint')).toContainText(/PTT 沒有跟著回到這一頁|PTT did not follow/);
+  await expect(page.locator('[data-stack-layer="home"]')).toBeVisible();
+  // Nothing below it: Back lets PTT's own page take over. Well inside the
+  // handoff's 5 s bound (page_stack.js#HANDOFF_TIMEOUT_MS).
+  await pressBack(page);
   await expect(page.locator('[data-stack-layer]')).toHaveCount(0, { timeout: 3000 });
   expect(await page.evaluate(() => window.__app.articleGestures.stack.stack.pages.length)).toBeLessThanOrEqual(1);
 });

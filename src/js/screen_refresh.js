@@ -305,6 +305,14 @@ ScreenRefresh.prototype = {
     // It is refreshed once PTT shows it, through this same path.
     if (target.kind === 'revealed') {
       const self = this;
+      // A layer PTT did not follow (#347): PTT is brought to its page, which
+      // is then refreshed; nothing is sent when that cannot be done.
+      if (core.navigationStack.stalledLayer) {
+        diag(core.navigationStack.retryStalled(function() {
+          self.refresh(source);
+        }) ? 'retrying' : 'retryUnavailable');
+        return true;
+      }
       diag(core.navigationStack.refreshWhenReady(function() {
         self.refresh(source);
       }) ? 'remembered' : 'dropped');

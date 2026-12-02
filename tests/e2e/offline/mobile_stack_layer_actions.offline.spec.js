@@ -2,7 +2,7 @@
 // (#124). Back reveals the article list's layer while PTT's answer is held
 // back: a long press opens the context menu at once, a tap or a menu action is
 // remembered (the last one wins) with the progress bar and run once the real
-// list takes over, a handoff that times out drops it with a notice, and a
+// list takes over, a handoff PTT does not follow drops it with a notice, and a
 // refresh takes over from it.
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
@@ -94,7 +94,8 @@ test('a remembered action is dropped with a notice when PTT is not ready in time
   await expect(page.locator(PROGRESS)).toBeVisible();
   await expect(page.locator('.ListHint')).toContainText('the action was not run', { timeout: 10000 });
   await expect(page.locator(PROGRESS)).toBeHidden();
-  await expect(page.locator(LAYER)).toHaveCount(0);
+  // PTT did not follow (#346): the list stays shown.
+  await expect(page.locator(LAYER)).toHaveCount(1);
 });
 
 // A refresh made while the answer is held, through `refresh`: it waits with

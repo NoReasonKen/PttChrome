@@ -723,6 +723,17 @@ export class NavigationStack {
     return !!this.handoff?.layer;
   }
 
+  // The layer shown is one PTT did not follow (#346).
+  get stalledLayer() {
+    return !!this.handoff?.stalled && !!this.handoff.layer;
+  }
+
+  // Retries the stalled layer (#347): see Handoff.retry. `run` runs on the
+  // real page once PTT is brought there. Returns whether a retry is under way.
+  retryStalled(run) {
+    return !!this.handoff?.retry(run);
+  }
+
   // Both physical keys and the controls act on the page Back revealed.
   takeHandoffKey(event) {
     return this.handoff ? this.handoff.takeKey(event) : 'droppedBeforeHandoff';
@@ -757,7 +768,10 @@ export class NavigationStack {
     if (h?.target !== PAGE.ARTICLE || !h.layer) return;
     // A later Back already left the source (#125): PTT's board list takes over
     // the page shown.
-    if (h.legs.length) return this._end('unexpected');
+    if (h.legs.length) {
+      h.final = true;
+      return this._end('unexpected');
+    }
     this._end('gone');
   }
 
@@ -860,6 +874,14 @@ export class NavigationStack {
     h.forget('back');
     // The dark fallback waits for whatever PTT shows; nothing is known below.
     const next = h.lastLeg().target && backPastRevealed(this.stack);
+    // PTT did not follow (#346): a Back reveals the next live layer at once and
+    // sends nothing. With no layer below, the reader leaves the last page PTT
+    // did not follow, and PTT's own page takes over.
+    if (h.stalled && !(next?.revealed && this._revealIn(next.stack))) {
+      h.final = true;
+      this._end('unexpected');
+      return true;
+    }
     if (!next) return true;
     const left = this.stack.pages[this.stack.pages.length - 2];
     h.leaveLayer();
@@ -926,9 +948,14 @@ export class NavigationStack {
 
   // The handoff ends `how`: 'presented' (the real page takes over), 'gone' (a
   // deleted source stays shown), 'unexpected', 'timeout' or 'disconnected'.
+  // An 'unexpected' answer or a 'timeout' before PTT showed the page expected
+  // does not end it while a layer is shown (#346): the handoff stays as the
+  // layer PTT did not follow, with every layer below it, until a Back leaves
+  // the last of them.
   _end(how) {
     const h = this.handoff;
     if (!h) return;
+    if ((how === 'unexpected' || how === 'timeout') && h.canStall()) return h.stall(how);
     const core = this.core;
     // A deleted source stays shown over the board list PTT stopped on.
     const gone = how === 'gone';
