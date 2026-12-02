@@ -8,7 +8,9 @@ import { ArticleHorizontalGesture, ARTICLE_TAP_SLOP } from './article_horizontal
 import { PAGE } from './page_stack';
 import { StackEntry } from './stack_entry';
 import { createUnderlay, holdSurfaces, raiseSurfaces, releaseSurfaces, paintSurfaces, slideDuration, freezeScroll } from './stack_motion';
-import { STACK_NOTICE_MS } from './stack_layer';
+import { STACK_NOTICE_MS, FrozenScreenLayer } from './stack_layer';
+import { cloneRow } from './comment_parse';
+import { isMainMenuRow } from './page_route';
 import { OWNER_ARTICLE_LIST, OWNER_BOARD_LIST } from './list_render_owner';
 import { recordFor } from './reading_record';
 import { isPlainBack } from './term_keyboard';
@@ -50,6 +52,12 @@ export class ArticleGestures {
     this.backsDuringSlide = null;
     // The terminal's content, hidden while the login screens leave (#348).
     this.blankTerminal = null;
+    // PTT's last login screen that sat still, as drawn ({ lines, forceWidth,
+    // enhance }), and the end of watching for the next one (#348).
+    this.loginFrame = null;
+    this.unwatchLogin = null;
+    // That screen, frozen on the login page as it leaves.
+    this.frozenLogin = null;
     // The page revealed during a handoff, being swiped away over the page a
     // Back would show next, or null.
     this.layerExit = null;
@@ -698,6 +706,9 @@ export class ArticleGestures {
       if (layer?.prepare) layer.prepare();
       else layer?.hide();
     }
+    this._stopWatchingLogin();
+    this.loginFrame = null;
+    this._dropFrozenLogin();
     releaseSurfaces(this.exitSurfaces);
     this._blankTerminal(false);
     this.exitUnderlay.remove();
@@ -917,15 +928,66 @@ export class ArticleGestures {
   // over the kept layer: it slides in over the layer as a page opened over it
   // would (`on`), and slides away as a Back reveals the layer. The exit's
   // modal is released meanwhile, so the login screens take the reader's input.
-  // PTT's main menu ends the login: the page leaves blank rather than show it
-  // natively, until the real page takes over (_removeExit).
+  // PTT's main menu ends the login: the page leaves showing the last login
+  // screen, frozen as drawn, never the main menu natively; the terminal stays
+  // blank under it until the real page takes over (_removeExit).
   _coverWithLogin(on) {
     if (!this.exitUnderlay) return;
+    if (on) {
+      this._dropFrozenLogin();
+      this._watchLoginFrames();
+    } else {
+      this._stopWatchingLogin();
+      this._freezeLogin();
+    }
     this._blankTerminal(!on);
     const duration = slideDuration();
     for (const { node } of this.exitSurfaces) node.style.transition = `translate ${duration}ms ease-out`;
     this._paintExit(on ? 0 : window.innerWidth);
     this.core.setModalOpen(MODAL_SOURCE, !on);
+  }
+
+  // Each login screen that sits still is kept as drawn. A frame is drawn
+  // before it settles, so the main menu's first frame, which ends the login,
+  // never replaces the login screen kept.
+  _watchLoginFrames() {
+    if (this.unwatchLogin) return;
+    const core = this.core;
+    const buf = core.buf;
+    const keep = () => {
+      const screen = core.view.componentScreen?.props;
+      if (!screen?.lines || buf.changed || isMainMenuRow(buf.getRowText(0, 0, buf.cols))) return;
+      this.loginFrame = { lines: buf.lines.map(cloneRow), forceWidth: screen.forceWidth, enhance: screen.enhance };
+    };
+    buf.addEventListener('screenSettled', keep);
+    this.unwatchLogin = () => buf.removeEventListener('screenSettled', keep);
+  }
+
+  _stopWatchingLogin() {
+    this.unwatchLogin?.();
+    this.unwatchLogin = null;
+  }
+
+  // The last login screen, over the terminal on the page leaving: it slides
+  // with the page.
+  _freezeLogin() {
+    const frame = this.loginFrame;
+    this.loginFrame = null;
+    if (!frame || this.frozenLogin) return;
+    this.frozenLogin = new FrozenScreenLayer(this.core.view, 'login', frame);
+    const surface = raiseSurfaces([this.frozenLogin.el])[0];
+    surface.node.style.translate = '0px 0';
+    // Laid out where it starts, so the slide away moves it.
+    void surface.node.offsetWidth;
+    this.exitSurfaces.push(surface);
+  }
+
+  _dropFrozenLogin() {
+    const frozen = this.frozenLogin;
+    if (!frozen) return;
+    this.frozenLogin = null;
+    this.exitSurfaces = this.exitSurfaces?.filter(surface => surface.node !== frozen.el) || null;
+    frozen.destroy();
   }
 
   _blankTerminal(blank) {

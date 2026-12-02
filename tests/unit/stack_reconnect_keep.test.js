@@ -116,6 +116,28 @@ test('once logged in again PTT is brought to the page shown, which then takes ov
   expect(list.destroyed).toBe(true);
 }));
 
+test('the list PTT is brought to is the kept list layer, as the route ends and after, but not while offline', () => withTimers(() => {
+  const { core, stack, list, disconnect, reconnect } = setup();
+  disconnect();
+  // Offline the layer is one PTT does not follow: no list of PTT's is it.
+  expect(stack.keptListLayer('Test')).toBe(null);
+  reconnect();
+  // The route's end lands PTT's list on the layer (list_session's resume),
+  // before the handoff resumes, and after.
+  expect(stack.keptListLayer('Test')).toBe(list);
+  expect(stack.keptListLayer('Other')).toBe(null);
+  core.aidNavigation.runs[0].onEnd({ ok: true });
+  expect(stack.keptListLayer('Test')).toBe(list);
+}));
+
+test('a route that does not arrive leaves no list layer for PTT\'s list', () => withTimers(() => {
+  const { core, stack, disconnect, reconnect } = setup();
+  disconnect();
+  reconnect();
+  core.aidNavigation.runs[0].onEnd({ ok: false, error: 'gone' });
+  expect(stack.keptListLayer('Test')).toBe(null);
+}));
+
 test('a later Back to a page kept over the reconnect brings PTT there instead of sending PTT\'s Back', () => withTimers(() => {
   const { core, stack, home, sends, disconnect, reconnect } = setup();
   disconnect();

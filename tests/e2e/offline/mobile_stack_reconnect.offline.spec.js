@@ -13,7 +13,9 @@ const { dashboardVisible, MAIN } = require('../helpers/stack_routes');
 
 const BOARD = { has: ['Alpha topic', 'Delta topic'] };
 const MESSAGE = /PTT 沒有跟著回到這一頁|PTT did not follow/;
-const GONE = /這篇文章已經不在列表中|That article is no longer in the list/;
+// The list a row was tapped on is kept as shown; PTT's row there is another
+// article now (list_session.js#_openMismatched).
+const LIST_CHANGED = /這個位置已經不是剛剛點的文章/;
 const SHOWN = kind => `[data-stack-layer="${kind}"]:not([data-stack-parked])`;
 // The page kept over the disconnect. A route under way (or one that did not
 // arrive) also holds the article PTT showed under its own cover, below it.
@@ -25,7 +27,7 @@ const pressBack = page => ptt.sendKey(page, 'ArrowLeft');
 
 // Dashboard → board → Alpha, each page alive under the next. Articles end with
 // their URL line, so each page knows its address.
-async function openAlphaFromDashboard(page, options = {}) {
+async function openAlphaFromDashboard(page, { beforeOpen, ...options } = {}) {
   await bootNestedShortcutSearch(page, { loggedIn: true, homeMenu: true, urls: true, ...options });
   await ptt.applyPrefs(page, { enableEasyReading: true });
   await page.evaluate(() => {
@@ -40,6 +42,7 @@ async function openAlphaFromDashboard(page, options = {}) {
   await dashboardVisible(page);
   await page.locator('#homeDashboard [data-home-board="Test"]').tap();
   await waitList(page, BOARD);
+  await beforeOpen?.(page);
   await tapCard(page, '[Talk] Alpha topic');
   await waitArticle(page, 'Alpha');
 }
@@ -109,6 +112,78 @@ test('a disconnect on an article keeps it and the layers below; each Back after 
   expect(await sent(page, from)).not.toContain('sTest');
 });
 
+// The cards a list page shows, and its top card's place.
+const cards = (page, root) => page.locator(root).evaluate(el => [...el.querySelectorAll('.listCard')].map(card => {
+  const text = cls => card.querySelector('.' + cls)?.textContent.trim() ?? '';
+  return { num: text('listCardNum'), title: text('listCardTitleText'), push: text('listCardPush'), mark: text('listCardMark') };
+}));
+const topEntry = (page, root) => page.locator(`${root} .listBodyView`).evaluate(el => {
+  const top = el.getBoundingClientRect().top;
+  const card = [...el.querySelectorAll('.listCard')].find(c => c.getBoundingClientRect().bottom > top + 1);
+  return { num: card.querySelector('.listCardNum').textContent.trim(), offset: Math.round(card.getBoundingClientRect().top - top) };
+});
+
+// Every distinct set of cards the list page on top shows, frame by frame,
+// and every rebuild of the list from PTT's rows.
+async function watchList(page) {
+  await page.evaluate(() => {
+    const ls = window.__app.listSession;
+    const log = window.__listLog = { rebuilds: 0, shown: new Set() };
+    const rebuild = ls._rebuild;
+    ls._rebuild = function(...args) {
+      log.rebuilds++;
+      return rebuild.apply(this, args);
+    };
+    const sample = () => {
+      const layers = [...document.querySelectorAll('[data-stack-layer]:not([data-stack-parked])')];
+      const root = layers.length ? layers[layers.length - 1] : document.querySelector('.main:not([data-stack-layer])');
+      const shown = [...root.querySelectorAll('.listCard')].map(card =>
+        `${card.querySelector('.listCardNum')?.textContent.trim() ?? ''}:${card.querySelector('.listCardPush')?.textContent.trim() ?? ''}`);
+      if (shown.length) log.shown.add(shown.join(' '));
+      if (!window.__listLogStop) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+}
+
+test('Back to a list after the reconnect shows its layer as it was, whatever PTT\'s list now shows', async ({ page }) => {
+  let before = null;
+  await openAlphaFromDashboard(page, {
+    pushCounts: true,
+    beforeOpen: async page => { before = { cards: await cards(page, MAIN), top: await topEntry(page, MAIN) }; }
+  });
+  expect(before.cards.map(card => card.push)).toContain('10');
+  await keptAcrossDisconnect(page, 'article');
+  await reconnect(page, { pushCounts: true });
+  await layersGone(page);
+  await waitArticle(page, 'Alpha');
+  // PTT's list moves meanwhile: every article's push count changes.
+  await page.evaluate(() => {
+    for (const article of window.__shortcutServer.articles) article.push = 99;
+  });
+  await watchList(page);
+  await pressBack(page);
+  await expect(page.locator(SHOWN('articleList'))).toBeVisible({ timeout: 1000 });
+  await layersGone(page);
+  await waitList(page, BOARD);
+  // PTT's list was drawn with the new counts; only its cursor matters.
+  expect(await page.evaluate(() => {
+    const buf = window.__app.buf;
+    return Array.from({ length: buf.rows }, (_, row) => buf.getRowText(row, 0, buf.cols)).join('\n');
+  })).toMatch(/\+?99 9\/01/);
+  await page.waitForTimeout(800); // sleep-ok: a rebuild after the idle probe's wait would show by now
+  const log = await page.evaluate(() => {
+    window.__listLogStop = true;
+    return { rebuilds: window.__listLog.rebuilds, shown: [...window.__listLog.shown] };
+  });
+  // The list is the one left, as left: the article just read reads as read.
+  const asLeft = before.cards.map(card => card.title === '[Talk] Alpha topic' ? { ...card, mark: '' } : card);
+  expect(await cards(page, MAIN)).toEqual(asLeft);
+  expect(await topEntry(page, MAIN)).toEqual(before.top);
+  expect(log.rebuilds).toBe(0);
+  expect(log.shown).toEqual([asLeft.map(card => `${card.num}:${card.push}`).join(' ')]);
+});
+
 test('across an article-code jump, Back after the reconnect brings PTT to the article jumped from by its code', async ({ page }) => {
   await openAlphaFromDashboard(page, { aidLinks: true });
   const link = page.locator('#mainContainer a.aidLink', { hasText: '#1gIeu-3B' });
@@ -142,7 +217,7 @@ test('across an article-code jump, Back after the reconnect brings PTT to the ar
   expect(await sent(page, from)).not.toContain('#1gIeu-3A\r\r');
 });
 
-test('a deleted article tapped on a list revealed after the reconnect shows a message and is not opened', async ({ page }) => {
+test('a deleted article tapped on a list revealed after the reconnect says the list changed and is not opened', async ({ page }) => {
   await openAlphaFromDashboard(page);
   await keptAcrossDisconnect(page, 'article');
   await reconnect(page, { deleted: ['1gIeu-3B'] });
@@ -157,7 +232,7 @@ test('a deleted article tapped on a list revealed after the reconnect shows a me
   await list.locator('.listCard').filter({ hasText: '[Talk] Beta topic', hasNotText: 'Re:' })
     .locator('.listCardBody').tap();
   await page.evaluate(() => window.__shortcutServer.releaseResponses());
-  await expect(page.locator('.ListHint')).toContainText(GONE, { timeout: 10000 });
+  await expect(page.locator('.ListHint')).toContainText(LIST_CHANGED, { timeout: 10000 });
   await layersGone(page);
   await waitList(page, { has: ['Alpha topic'] });
   // PTT stays on the list: Beta was never opened.
@@ -237,10 +312,18 @@ test('PTT\'s login screens slide in over the kept page, take no Back, and slide 
   expect(await loginOnTop(page)).toBe(true);
   expect(await terminalOnTop(page)).toBe(true);
   expect(await handingOff(page)).toBe(true);
-  // Logged in: the login screens slide away and reveal the kept page, behind
-  // which PTT is brought to Alpha.
+  // Logged in: the login page slides away showing the last login screen,
+  // frozen, never PTT's main menu, and reveals the kept page, behind which
+  // PTT is brought to Alpha. PTT holds its answers until that is checked.
   await nestedSessionAfterLogin(page, { homeMenu: true, urls: true });
+  await page.evaluate(() => { window.__shortcutServer.state.holdResponses = true; });
   await expect.poll(() => loginOnTop(page)).toBe(false);
+  const leaving = page.locator('[data-stack-layer="login"]');
+  await expect(leaving).toContainText('重複登入');
+  await expect(leaving).not.toContainText('主功能表');
+  await expect(page.locator(MAIN).locator('#mainContainer')).toBeHidden();
+  await expect.poll(() => terminalOnTop(page)).toBe(false);
+  await page.evaluate(() => window.__shortcutServer.releaseResponses());
   await layersGone(page);
   await waitArticle(page, 'Alpha');
   expect(await opened(page)).toBe('Alpha');

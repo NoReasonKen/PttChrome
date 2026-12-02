@@ -568,9 +568,12 @@ export class Handoff {
   }
 
   // The live layer of `board`'s article list this Back revealed, before its
-  // real page is presented, or null.
+  // real page is presented, or null. A layer PTT did not follow is not PTT's
+  // list, unless the page route is bringing PTT there by its address (a
+  // routed Back after a reconnect, #348, or a retry, #347): the list it lands
+  // on is the layer's, with only PTT's cursor moved.
   keptListLayer(board) {
-    if (!this.layer || this.stalled || this.legs.length || this.target !== PAGE.ARTICLE_LIST || this.presentedAt != null ||
+    if (!this.layer || (this.stalled && !this.routing && !this.retrying) || this.legs.length || this.target !== PAGE.ARTICLE_LIST || this.presentedAt != null ||
         !sameBoard(this.board, board)) return null;
     return this.layer;
   }

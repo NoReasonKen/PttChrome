@@ -74,3 +74,16 @@ export class ScreenCopyLayer {
     this.screen = null;
   }
 }
+
+// A frame of the real screen, kept as it was drawn and re-rendered over the
+// real screen's box: PTT's last login screen on the login page leaving after
+// a reconnect (#348). `lines` are copied rows (PTT's buffer is written in
+// place); `forceWidth` and `enhance` are those the screen drew it with.
+export class FrozenScreenLayer extends ScreenCopyLayer {
+  constructor(view, kind, frame) {
+    super(view, kind);
+    this.frame = frame;
+    this._renderOver(view.mainDisplay.getBoundingClientRect(), frame.forceWidth, false, frame.enhance);
+    this.parent.appendChild(this.el);
+  }
+}
