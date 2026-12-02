@@ -4,6 +4,8 @@
 import { NavigationStack } from '../../src/js/navigation_stack';
 import { PAGE } from '../../src/js/page_stack';
 import { setupI18n, i18n } from '../../src/js/i18n';
+import { ScreenRefresh } from '../../src/js/screen_refresh';
+import { ADDRESS } from '../../src/js/page_address';
 
 beforeAll(() => setupI18n());
 
@@ -19,6 +21,8 @@ function fakeLayer(name) {
   };
 }
 
+const listAddress = { kind: ADDRESS.ARTICLE_LIST, board: 'Test', anchor: null, list: 'full' };
+
 // The stack home > list > article, with the layers of home and list.
 function setup() {
   const logs = [];
@@ -28,15 +32,17 @@ function setup() {
   const core = {
     buf, conn: Object.assign(new EventTarget(), { isConnected: true }),
     view: { flashListHint: (text, ms, level) => hints.push([text, level]), setListLoading: () => {} },
+    aidNavigation: { runs: [], startBring(address, onEnd) { this.runs.push({ address, onEnd }); return true; } },
     debugRecorder: { isRecording: true, log: (tag, info) => logs.push([tag, info]) }
   };
   const stack = new NavigationStack(core);
+  core.navigationStack = stack;
   const home = fakeLayer('home');
   const list = fakeLayer('list');
   stack.stack = {
     pages: [
       { kind: PAGE.HOME, board: 'Test', layer: true },
-      { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: true },
+      { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: true, address: listAddress },
       { kind: PAGE.ARTICLE, board: 'Test', id: 'Test\nk' }
     ]
   };
@@ -141,4 +147,75 @@ test('a Back made before PTT answered, then a stall, keeps the page last reveale
   expect(home.destroyed).toBe(false);
   expect(stack.handingOff).toBe(true);
   expect(sends).toEqual(['back']);
+}));
+
+// A pull on the stalled layer: the refresh path of the screen.
+function pull(core) {
+  const refresh = new ScreenRefresh(core);
+  core.screenRefresh = refresh;
+  return refresh.refresh('pull');
+}
+
+test('a pull on a stalled layer brings PTT to its address and the layer leaves the stalled state', () => withTimers(() => {
+  const { core, stack, list, hints, sends } = setup();
+  vi.advanceTimersByTime(6000);
+  hints.length = 0;
+  expect(pull(core)).toBe(true);
+  expect(core.aidNavigation.runs.map(run => run.address)).toEqual([listAddress]);
+  // Nothing of PTT's own Back is sent, and the layer waits for the route.
+  expect(sends).toEqual(['back']);
+  expect(stack.stalledLayer).toBe(true);
+  core.aidNavigation.runs[0].onEnd({ ok: true });
+  expect(stack.stalledLayer).toBe(false);
+  expect(stack.handingOff).toBe(true);
+  // The refresh waits for the real page, and a tap is remembered, not refused.
+  expect(stack.handoff.action.refresh).toBe(true);
+  stack.whenReady(() => sends.push('ran'));
+  expect(hints).toEqual([]);
+  expect(list.destroyed).toBe(false);
+}));
+
+test('a pull where the route does not arrive keeps the layer, its message and the layers below', () => withTimers(() => {
+  const { core, stack, home, list, hints } = setup();
+  vi.advanceTimersByTime(6000);
+  hints.length = 0;
+  pull(core);
+  core.aidNavigation.runs[0].onEnd({ ok: false, error: 'gone' });
+  expect(stack.stalledLayer).toBe(true);
+  expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttNotFollowing')]);
+  expect(stack.shownLayer()).toBe(list);
+  expect(home.destroyed).toBe(false);
+  expect(list.destroyed).toBe(false);
+  // A second pull tries again.
+  pull(core);
+  expect(core.aidNavigation.runs).toHaveLength(2);
+  core.aidNavigation.runs[1].onEnd({ ok: true });
+  expect(stack.stalledLayer).toBe(false);
+}));
+
+test('a pull on a layer with no page address sends nothing and keeps the layer with its message', () => withTimers(() => {
+  const { core, stack, home, list, hints, sends } = setup();
+  stack.stack.pages[1].address = null;
+  stack.handoff.address = null;
+  vi.advanceTimersByTime(6000);
+  hints.length = 0;
+  expect(pull(core)).toBe(true);
+  expect(core.aidNavigation.runs).toEqual([]);
+  expect(stack.stalledLayer).toBe(true);
+  expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttNotFollowing')]);
+  expect(sends).toEqual(['back']);
+  expect(home.destroyed).toBe(false);
+  expect(list.destroyed).toBe(false);
+}));
+
+test('a Back made while the route runs shows the layer below and ignores the route\'s result', () => withTimers(() => {
+  const { core, stack, home, list } = setup();
+  vi.advanceTimersByTime(6000);
+  pull(core);
+  stack.backDuringHandoff();
+  expect(stack.shownLayer()).toBe(home);
+  core.aidNavigation.runs[0].onEnd({ ok: true });
+  expect(stack.stalledLayer).toBe(true);
+  expect(stack.shownLayer()).toBe(home);
+  expect(list.destroyed).toBe(true);
 }));

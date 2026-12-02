@@ -723,6 +723,17 @@ export class NavigationStack {
     return !!this.handoff?.layer;
   }
 
+  // The layer shown is one PTT did not follow (#346).
+  get stalledLayer() {
+    return !!this.handoff?.stalled && !!this.handoff.layer;
+  }
+
+  // Retries the stalled layer (#347): see Handoff.retry. `run` runs on the
+  // real page once PTT is brought there. Returns whether a retry is under way.
+  retryStalled(run) {
+    return !!this.handoff?.retry(run);
+  }
+
   // Both physical keys and the controls act on the page Back revealed.
   takeHandoffKey(event) {
     return this.handoff ? this.handoff.takeKey(event) : 'droppedBeforeHandoff';

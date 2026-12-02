@@ -76,7 +76,7 @@ import { recordFor } from './reading_record';
 import { articlePresented } from './article_hold';
 import { clearSearchResultsContext } from './search_results_context';
 import { PAGE } from './page_stack';
-import { articleAddress, articleListAddress } from './page_address';
+import { ADDRESS, articleAddress, articleListAddress } from './page_address';
 
 const ARTICLE_JUMP_SOURCE = 'articleAidJump';
 
@@ -1068,6 +1068,34 @@ AidNavigation.prototype = {
       this._resumeEnded(resume, address, result)
     );
     return true;
+  },
+
+  // PTT is brought to a page address by the page route for a live layer PTT
+  // did not follow (#347); onEnd({ ok, error? }) when the route ends. The
+  // layer's own message speaks; an article PTT shows is held, as after any failed
+  // run over an article, and nothing of the stack changes here.
+  // Returns whether the run started.
+  startBring: function(address, onEnd) {
+    const kinds = [ADDRESS.HOME, ADDRESS.ARTICLE_LIST, ADDRESS.ARTICLE];
+    if (this.active || !this._core.pageRoute || !address || !kinds.includes(address.kind)) return false;
+    this._onRunEnd = onEnd || null;
+    this._resuming = { quiet: true, failLabel: '回到這一頁失敗：' };
+    this._takeOver({ fromIdle: true });
+    this._core.pageRoute.bring(address, null, result => this._bringEnded(address, result));
+    return true;
+  },
+
+  _bringEnded: function(address, result) {
+    if (!result.arrived) return this._fail(routeFailure(result, address));
+    this._resuming = false;
+    this.opHint = null;
+    if (address.kind === ADDRESS.ARTICLE) {
+      this._landOnArticle(address, result.landing);
+      this._history.noteLanded(address.board, address.aid);
+    } else this.active = false;
+    recordFor(this._core).releaseExternal();
+    this._updateBackButton();
+    this._endRun({ ok: true });
   },
 
   _resumeEnded: function(resume, address, result) {

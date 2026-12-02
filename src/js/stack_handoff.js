@@ -60,6 +60,8 @@ export class Handoff {
     this.digest = !!revealed?.page.digest;
     this.board = board;
     this.jumpBack = revealed?.jumpBack || null;
+    // Where PTT is brought to retry a stalled layer (#347), or null.
+    this.address = revealed?.page.address || null;
     this.identity = openArticleKey(core);
     this.appBar = revealed?.appBar || null;
     this.toolbar = revealed?.toolbar || null;
@@ -87,6 +89,8 @@ export class Handoff {
     // PTT did not follow (#346): the revealed layer stays shown, nothing more
     // is sent to PTT, and the layers below stay for the next Backs.
     this.stalled = false;
+    // The route of a retry under way (#347), as a token its answer is judged by.
+    this.retrying = null;
     // The end is not a failure to follow: the reader left the last layer PTT
     // did not follow, or search backtracking found its source gone. PTT's
     // real page takes over.
@@ -320,6 +324,58 @@ export class Handoff {
     this.dropAction(how);
   }
 
+  // Retries a stalled layer (#347): PTT is brought to the layer's page address
+  // through the page route, and once it is there the layer is a handoff
+  // PTT follows again; `run`, if any, is remembered as the action to run on
+  // the real page (a refresh, so the page shows PTT's current data). Without an
+  // address, a route that does not arrive, or a Back made meanwhile, the layer
+  // stays stalled with its message and the layers below are kept. Returns
+  // whether a retry is under way.
+  retry(run) {
+    if (!this.stalled || this.ended) return false;
+    if (this.retrying) return true;
+    const core = this.core;
+    const nav = core.aidNavigation;
+    const token = {};
+    const failed = reason => {
+      this.diagAction('retryFailed', { reason });
+      this.notFollowed();
+      return false;
+    };
+    if (!this.address || !nav?.startBring || !core.conn?.isConnected) return failed('unavailable');
+    this.retrying = token;
+    core.view.setListLoading?.(true, PENDING_OWNER);
+    const started = nav.startBring(this.address, result => {
+      if (this.retrying !== token) return;
+      this.retrying = null;
+      core.view.setListLoading?.(false, PENDING_OWNER);
+      if (this.ended) return;
+      if (!result.ok) return void failed(result.error || 'notArrived');
+      this.resume(run);
+    });
+    if (!started) {
+      this.retrying = null;
+      core.view.setListLoading?.(false, PENDING_OWNER);
+      return failed('busy');
+    }
+    this.diagAction('retry', { target: this.target });
+    return true;
+  }
+
+  // PTT is on the layer's page again (#347): the handoff follows as if the
+  // Back had just been answered, and `run` runs on the real page.
+  resume(run) {
+    this.stalled = false;
+    this.sentAt = performance.now();
+    this.presentedAt = null;
+    this.mark('retried', { target: this.target });
+    if (run) this.remember({ run, drop: () => this.notRun(), refresh: true });
+    // An article is verified by its code, which the route proved; a list or
+    // the dashboard presents itself.
+    if (this.target === PAGE.ARTICLE) this.pagePresented(PAGE.ARTICLE);
+    else this.step();
+  }
+
   // Drops the remembered action, saying it did not run.
   dropAction(how) {
     const action = this.action;
@@ -434,13 +490,18 @@ export class Handoff {
     const last = this.lastLeg();
     const leg = {
       level: left.kind, target: revealed?.page.kind || null, id: revealed?.page.id,
+      address: revealed?.page.address || null,
       results: !!revealed?.page.results, digest: !!revealed?.page.digest,
       board: revealed?.jumpBack?.board || left.board, jumpBack: revealed?.jumpBack || null,
       targetPost: revealed?.post || null, identity: left.kind === PAGE.ARTICLE ? last.id : null
     };
     // PTT is not following: the page is revealed and nothing is sent for it.
-    if (this.stalled) Object.assign(this, leg);
-    else this.legs.push(leg);
+    if (this.stalled) {
+      // The layer shown is another page now: a retry under way is not its.
+      if (this.retrying) this.core.view.setListLoading?.(false, PENDING_OWNER);
+      this.retrying = null;
+      Object.assign(this, leg);
+    } else this.legs.push(leg);
     this.layer = revealed?.layer || null;
     this.appBar = revealed?.appBar || null;
     this.toolbar = revealed?.toolbar || null;
