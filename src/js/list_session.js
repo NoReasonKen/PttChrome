@@ -1312,6 +1312,8 @@ ListSession.prototype = {
       this._armFrozenWatchdog();
     // While the layer Back revealed is still the page shown.
     noticeNewArticles(this, !this._view.holdsListRows?.('article'), this._landsNewerArticles(facts));
+    // Articles new since the list was loaded, which a page read in held back.
+    if (this._view.takeNewListRows?.() && !this._selectMode) this._core.navigationStack?.noticeNewRows?.();
     this._dispatch(this._settleEvent(facts, consumed), facts);
     const message = !this._queue.inFlightKind && !consumed && messageOnSettle(facts);
     if (message && (this.state === 'active' || this.state === 'functionMode') && this._renderMode !== 'native')
@@ -1662,6 +1664,7 @@ ListSession.prototype = {
         this._resumeBuffer(facts);
         return this._presented();
       case 'resume-in-place':
+        this._markLandedRead(facts);
         this._resumeInPlace(facts);
         return this._presented();
       case 'resume-layer':
@@ -5208,6 +5211,15 @@ ListSession.prototype = {
     this.state = 'active';
     this._anchorOverride = true;
     this._resumeInPlace(facts, { preserveSelection: true });
+  },
+
+  // Back from an article with no live layer of the list: the list keeps its
+  // rows (#359), and the article read, the one PTT's cursor rests on, shows
+  // read on the row held for it, found by identity.
+  _markLandedRead: function(facts) {
+    const r = facts && facts.curY;
+    if (r == null || r < 3 || r > facts.rows - 2 || !facts.rowTexts) return;
+    this._view.markListRowRead?.(facts.rowTexts[r] || '', facts.nums ? facts.nums[r] : null);
   },
 
   // The reader saw PTT's page in the native mirror: the list shows it, its

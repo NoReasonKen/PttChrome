@@ -567,6 +567,10 @@ On resuming, `flashListHint('操作完成，已回到好讀列表')` ("done, bac
     (`_enqueuePrefetch` breaks it once the queue is idle after a page), and the next run's anchor jump goes to PTT's number of the edge row (`listNumberOffset`), whose page overlaps the rows held. Cost: one more round-trip at the start of each run of page fills.
   - What a page adds stays pending until the screen settles or the next answer starts (`ListSession.listAnswer`, the command in flight): a page fill's anchor answer and page answer arrive with no settle between them.
   - Retakes (`retakeListRow`: a `t` tag, an unsure read mark) go by identity: PTT's row of that article replaces the held row, wherever PTT numbers it now.
+  - Back from an article with no live layer of the list (reducer `resume-in-place`, `_markLandedRead`): the article PTT's cursor rests on shows read on the row held for it,
+    found by identity (`markListRowRead`), as a kept layer marks the articles read (N6c); PTT's page is not merged.
+  - Articles a page read in holds back as new (listed among the held rows, or before the list's first number) raise the 「有新文章」 notice of #128 once per list
+    (`HeldList.takeNewRows`, checked on each settle; `NavigationStack.noticeNewRows`), outside a Back only; search results and the home dashboard show none.
   - A page paints in parts: what a frame adds or retakes stays pending and is rolled back before the next frame until `buf.settleSnapshot` changes, so a half-painted frame leaves nothing behind.
   - Not held: the user list (its rows replace by number, #199); the board list keeps the layer-only hold above. Taps on rows the list renumbered still go through the identity check and may show the mismatch notice.
   Guarded by `list_accumulate.test.js` "held list rows" and `mobile_list_held_rows.offline.spec.js`.

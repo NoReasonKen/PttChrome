@@ -156,3 +156,27 @@ test('the article page of a mail is on the mailbox', () => {
   const stack = new NavigationStack(core);
   expect(stack._articlePage()).toEqual({ kind: PAGE.ARTICLE, board: '【郵件選單】', id: '【郵件選單】\nk' });
 });
+
+// A page read in for the reader held back articles new since the list was
+// loaded (#359): the notice of #128, outside a Back, on an article list only.
+describe('the new-articles notice for rows a page held back', () => {
+  const noticeOn = (page, handoff = null) => {
+    const { core } = fakeCore();
+    const hints = [];
+    core.view.flashListHint = text => hints.push(text);
+    const stack = new NavigationStack(core);
+    if (page) stack.stack.pages.push(page);
+    stack.handoff = handoff;
+    return { shown: stack.noticeNewRows(), hints };
+  };
+
+  test('an article list shows it', () => {
+    expect(noticeOn({ kind: PAGE.ARTICLE_LIST })).toEqual({ shown: true, hints: [i18n('stack_newArticles')] });
+  });
+
+  test('search results, the home dashboard and a Back in progress show none', () => {
+    expect(noticeOn({ kind: PAGE.ARTICLE_LIST, results: true })).toEqual({ shown: false, hints: [] });
+    expect(noticeOn({ kind: PAGE.HOME })).toEqual({ shown: false, hints: [] });
+    expect(noticeOn({ kind: PAGE.ARTICLE_LIST }, {})).toEqual({ shown: false, hints: [] });
+  });
+});

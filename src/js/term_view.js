@@ -4155,6 +4155,29 @@ TermView.prototype = {
     return this._holds || (this._holds = { article: null, board: null });
   },
 
+  // PTT's row `text`, which PTT numbers `num`, shows its article read: the
+  // row held for that article, found by identity, shows read too (#359).
+  // Returns whether a row was found.
+  markListRowRead: function(text, num) {
+    if (num == null && isPinnedListRow(text)) {
+      var key = pinnedRowKey(text);
+      if (!this._listPinnedMap || !this._listPinnedMap.has(key)) return false;
+      this.markListArticleRead(null, key);
+      return true;
+    }
+    var held = this._articleHold().find(this._listNumMap, text, num);
+    if (held == null) return false;
+    this.markListArticleRead(held, null);
+    return true;
+  },
+
+  // Whether a page read in listed articles new since the list was loaded,
+  // which the reader has not been told of yet (held_list.js, #359).
+  takeNewListRows: function() {
+    var hold = this._holdsByList().article;
+    return !!hold && hold.takeNewRows();
+  },
+
   // The reader saw PTT's own list page in place of the list (a resume from
   // PTT's screen): its rows replace the article list's rows of their numbers
   // until the screen settles (held_list.js).

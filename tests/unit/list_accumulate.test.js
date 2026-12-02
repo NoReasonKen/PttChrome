@@ -1114,6 +1114,28 @@ describe("held list rows (holdListRows)", () => {
       const page = listOf(35, 36).concat([row(37, "+", "", "inserted", "newbie")], listOf(37, 53, 1));
       show(v, frame(page));
       expect(texts(v)).toEqual(listOf(21, 53));
+      // The reader is told of it once.
+      expect(v.takeNewListRows()).toBe(true);
+      show(v, frame(listOf(54, 73, 1)));
+      expect(v.takeNewListRows()).toBe(false);
+    });
+
+    test("a page read in with no new article tells of none", () => {
+      const v = loaded(21, 40);
+      reading(v, 1);
+      show(v, frame(listOf(37, 56, 4)));
+      expect(v.takeNewListRows()).toBe(false);
+    });
+
+    test("PTT's row of an article read shows read on the row held for it, wherever PTT numbers it", () => {
+      const v = loaded(21, 40);
+      // Back from article 30, which PTT lists at 34 now, its cursor on it.
+      expect(v.markListRowRead(">" + article(30, 34).slice(1), 34)).toBe(true);
+      const now = texts(v);
+      expect(now[30 - 21]).toBe(row(30, " ", "", "art 30", "user2"));
+      expect(now.filter((t, i) => i !== 30 - 21)).toEqual(listOf(21, 40).filter((t, i) => i !== 30 - 21));
+      // An article the list does not hold changes no row.
+      expect(v.markListRowRead(row(99, "+", "", "elsewhere", "nobody"), 99)).toBe(false);
     });
 
     test("a jump away from every row held numbers the page as PTT does", () => {

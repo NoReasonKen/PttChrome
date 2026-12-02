@@ -42,13 +42,15 @@ import { parseListAuthor, parseListDate, parseListTitle, rowToText } from './com
 // The identity of the article a list row shows, or null when the row shows
 // no author or title (a deleted article, a mail row).
 export function heldRowIdentity(row) {
-  if (row._heldIdentity === undefined) {
-    const text = rowToText(row);
-    const author = parseListAuthor(text);
-    const title = parseListTitle(text);
-    row._heldIdentity = author && title ? author + '|' + (parseListDate(text) || '') + '|' + title : null;
-  }
+  if (row._heldIdentity === undefined) row._heldIdentity = heldTextIdentity(rowToText(row));
   return row._heldIdentity;
+}
+
+// heldRowIdentity of a row's text.
+export function heldTextIdentity(text) {
+  const author = parseListAuthor(text);
+  const title = parseListTitle(text);
+  return author && title ? author + '|' + (parseListDate(text) || '') + '|' + title : null;
 }
 
 export class HeldList {
@@ -66,6 +68,28 @@ export class HeldList {
     this._settle = undefined;
     // PTT's own page was shown in place of the list (showPttPage).
     this._pttPage = false;
+    // A page read in listed articles new since the list was loaded, which
+    // wait for a refresh (#359); and whether the reader was told so.
+    this.newRows = false;
+    this._newRowsTold = false;
+  }
+
+  // Whether a page read in listed new articles the reader has not been told
+  // of yet, once per list: true at most once.
+  takeNewRows() {
+    if (this._newRowsTold || !(this.newRows || this._pending?.newRows)) return false;
+    this._newRowsTold = true;
+    return true;
+  }
+
+  // The list number of the row held for the article of PTT's row `text`,
+  // which PTT numbers `num` (null for a pinned row), or null.
+  find(nums, text, num) {
+    const id = heldTextIdentity(text);
+    if (!id || !nums) return null;
+    const held = [];
+    for (const [n, row] of nums) if (heldRowIdentity(row) === id) held.push(n);
+    return nearest(held, num != null ? num + this.offset : 0, n => n);
   }
 
   // The reader saw PTT's own page in place of the list: its rows replace the
@@ -89,6 +113,7 @@ export class HeldList {
       if (this._pending) {
         this.offset = this._pending.offset;
         if (this._pending.pttPage) this._pttPage = false;
+        if (this._pending.newRows) this.newRows = true;
       }
       this._pending = null;
     }
@@ -182,7 +207,7 @@ export class HeldList {
       if (e.num == null) continue;
       const id = heldRowIdentity(e.row);
       const held = id && ids.has(id) ? nearest(ids.get(id), e.num + pending.offset, n => n) : null;
-      placed.push({ e, held });
+      placed.push({ e, id, held });
     }
     const matched = placed.filter(p => p.held != null);
     const first = matched[0];
@@ -197,10 +222,16 @@ export class HeldList {
         if (p.e.num > last.e.num) off = last.held - last.e.num;
         else if (p.e.num < first.e.num) off = first.held - first.e.num;
         // Listed among the articles held: new since the list was loaded.
-        else continue;
+        else {
+          if (p.id) pending.newRows = true;
+          continue;
+        }
       }
       const num = p.e.num + off;
-      if (num < 1 || (num >= lo && num <= hi)) continue;
+      if (num < 1 || (num >= lo && num <= hi)) {
+        if (p.id) pending.newRows = true;
+        continue;
+      }
       out.push({ num, key: null, row: off ? frame.relabel(p.e.row, num) : p.e.row });
     }
     if (matched.length) {

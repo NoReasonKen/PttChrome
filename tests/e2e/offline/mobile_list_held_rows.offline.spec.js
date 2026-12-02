@@ -22,6 +22,7 @@ const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const MAIN = '.main:not([data-stack-layer])';
 const UNDERLAY = '[data-article-exit-underlay]';
 const MISMATCH = '列表已更新：這個位置已經不是剛剛點的文章';
+const NEW_ARTICLES = 'New articles';
 
 // dave's 120 articles: 600, 605, …, 1195, each with a title of its own.
 const DAVE = Array.from({ length: 120 }, (_, i) => {
@@ -107,6 +108,7 @@ test('scrolling up past the rows loaded on renumbered results shows every result
   expect(lowest).toBeGreaterThan(1);
   // Four fillers above every result become results: each result moves down by four.
   await renumber(page, [1, 2, 3, 4]);
+  await recordHints(page);
   const view = page.locator(`${MAIN} .listBodyView`);
   for (let i = 0; i < 40 && !(await cards(page)).some(c => c.num === '1'); i++) {
     await view.evaluate(el => { el.scrollTop = Math.max(0, el.scrollTop - el.clientHeight); });
@@ -120,6 +122,8 @@ test('scrolling up past the rows loaded on renumbered results shows every result
   expect(new Set(titles).size).toBe(titles.length);
   expect(titles).toEqual(DAVE.map(a => '□ ' + a.title));
   expect(now.map(c => c.num)).toEqual(DAVE.map((_, i) => String(i + 1)));
+  // The results held back are new results: search results tell of none.
+  expect(await recordedHints(page)).not.toContain(NEW_ARTICLES);
 });
 
 test('scrolling down past the rows loaded on renumbered results shows every result once, in order', async ({ page }) => {
@@ -149,4 +153,57 @@ test('scrolling down past the rows loaded on renumbered results shows every resu
   const titles = (await cards(page)).map(c => c.title);
   expect(new Set(titles).size).toBe(titles.length);
   expect(titles).toEqual(DAVE.map(a => '□ ' + a.title));
+});
+
+// The full board list, with PTT listing `title` as a new article at `at`:
+// every article from there on moves down by one.
+const insertArticle = (page, at, title) => page.evaluate(({ at, title }) => {
+  const articles = window.__threadServer.articles;
+  articles.splice(at - 1, 0, { num: at, author: 'newbie', title, date: '10/02' });
+  articles.forEach((article, i) => { article.num = i + 1; });
+}, { at, title });
+
+test('Back from an article with no live layer of the list shows it read and keeps every other row', async ({ page }) => {
+  await bootThreadBoard(page, { open: 1195, size: 1200, fromList: true });
+  await back(page);
+  await expect(cardOf(page, 1190)).toHaveCount(1);
+  // A list with no page to keep keeps no live layer: Back lands on PTT's list.
+  await page.evaluate(() => { window.__app.listSession.listPage = () => null; });
+  const before = await cards(page);
+  expect(before.find(c => c.num === '1190')?.mark).toBe('+');
+  await cardOf(page, 1190).tap();
+  await expect.poll(() => page.locator(MAIN).first().innerText()).toContain('Body of article 1190 by');
+  await expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle)).toBe(true);
+  // PTT's list changes while the article is read: the list does not take it.
+  await page.evaluate(() => { window.__threadServer.articles[1188].title = '[Talk] Edited while reading'; });
+  await ptt.sendKey(page, 'ArrowLeft');
+  await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
+  await listActive(page);
+  await expect.poll(async () => (await cards(page)).find(c => c.num === '1190')?.mark).toBe('');
+  const after = await cards(page);
+  expect(after.map(c => (c.num === '1190' ? { ...c, mark: '+' } : c))).toEqual(before);
+});
+
+test('scrolling up past an article PTT now lists among the rows shown tells of new articles once and shows none of them', async ({ page }) => {
+  await bootThreadBoard(page, { open: 1195, size: 1200, fromList: true });
+  await back(page);
+  const loaded = await cards(page);
+  const lowest = Math.min(...loaded.map(c => Number(c.num)));
+  await insertArticle(page, lowest + 5, '[Talk] Brand new');
+  await recordHints(page);
+  const view = page.locator(`${MAIN} .listBodyView`);
+  for (let i = 0; i < 10 && Math.min(...(await cards(page)).map(c => Number(c.num))) >= lowest; i++) {
+    await view.evaluate(el => { el.scrollTop = 0; });
+    await listActive(page);
+  }
+  await expect.poll(() => recordedHints(page)).toContain(NEW_ARTICLES);
+  const titles = (await cards(page)).map(c => c.title);
+  expect(titles).not.toContain('□ [Talk] Brand new');
+  expect(new Set(titles).size).toBe(titles.length);
+  // Once per list.
+  for (let i = 0; i < 3; i++) {
+    await view.evaluate(el => { el.scrollTop = 0; });
+    await listActive(page);
+  }
+  expect((await recordedHints(page)).filter(h => h === NEW_ARTICLES)).toHaveLength(1);
 });
