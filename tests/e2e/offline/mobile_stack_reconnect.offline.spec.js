@@ -8,8 +8,9 @@ const ptt = require('../helpers/ptt');
 const {
   bootNestedShortcutSearch, nestedSessionAfterLogin, waitArticle, waitList, waitIdle, tapCard
 } = require('../helpers/article_shortcut_search');
-const { waitScreenSettled, waitConnected } = require('../helpers/replay');
+const { bootOffline, waitScreenSettled, waitConnected } = require('../helpers/replay');
 const { dashboardVisible, MAIN } = require('../helpers/stack_routes');
+const { reviewShot } = require('../helpers/shots');
 
 const BOARD = { has: ['Alpha topic', 'Delta topic'] };
 const MESSAGE = /PTT 沒有跟著回到這一頁|PTT did not follow/;
@@ -287,6 +288,109 @@ const terminalOnTop = page => page.evaluate(main => {
   return !!hit && document.querySelector(main).contains(hit);
 }, MAIN);
 
+// Where the kept page shows through, in the page, at points across the
+// viewport between `left` and `right`: the top and bottom edges, the App Bar,
+// the strips between the bars and the terminal's grid (smaller than the app
+// area), the toolbar and the middle. At each point the elements there are read
+// from the top down to the first opaque one; a kept page's element among them
+// shows. A translucent element does not hide what is under it. The kept page
+// is its underlay, its layers, its comment bar and any text of its
+// (`keptText`); they take no touch (inert, no pointer events), so they are
+// made hit-testable meanwhile.
+function keptAt({ keptText = 'Alpha', left = 0, right = innerWidth } = {}) {
+  const roots = ':is(.stackUnderlay, [data-stack-layer], #commentBar)';
+  const hittable = document.createElement('style');
+  hittable.textContent = `${roots}, ${roots} * { pointer-events: auto !important; }`;
+  document.head.appendChild(hittable);
+  const inert = [...document.querySelectorAll(`${roots}[inert], ${roots} [inert]`)];
+  for (const el of inert) el.inert = false;
+  const opaque = el => {
+    const style = getComputedStyle(el);
+    const alpha = c => { const m = c.match(/rgba?\(([^)]+)\)/); return m ? Number(m[1].split(',')[3] ?? 1) : 0; };
+    return style.visibility !== 'hidden' && Number(style.opacity) === 1 && (alpha(style.backgroundColor) === 1 || style.backgroundImage !== 'none');
+  };
+  const ownText = el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('');
+  const kept = el => !!el.closest('.stackUnderlay, [data-stack-layer]:not([data-stack-layer="login"]), #commentBar') ||
+    ownText(el).includes(keptText);
+  const h = innerHeight;
+  const bar = document.getElementById('mobileAppBar')?.getBoundingClientRect();
+  const toolbar = document.getElementById('mobileToolbar')?.getBoundingClientRect();
+  const xs = { left: left + 2, middle: (left + right) / 2, right: right - 3 };
+  const ys = {
+    top: 2, appBar: bar ? bar.top + bar.height / 2 : 20, belowAppBar: bar ? bar.bottom + 4 : 70,
+    upper: h / 4, centre: h / 2, lower: (3 * h) / 4,
+    aboveToolbar: toolbar ? toolbar.top - 4 : h - 50, toolbar: toolbar ? toolbar.top + toolbar.height / 2 : h - 20, bottom: h - 3
+  };
+  const shows = {};
+  for (const [yName, y] of Object.entries(ys)) {
+    for (const [xName, x] of Object.entries(xs)) {
+      for (const el of document.elementsFromPoint(x, y)) {
+        if (kept(el)) {
+          shows[`${yName}-${xName}`] = (el.id ? '#' + el.id : '') + '.' + [...el.classList].join('.');
+          break;
+        }
+        if (opaque(el)) break;
+      }
+    }
+  }
+  hittable.remove();
+  for (const el of inert) el.inert = true;
+  return shows;
+}
+const installKeptAt = page => page.evaluate(`window.__keptAt = ${keptAt.toString()}`);
+const keptShowing = async (page, options = {}) => {
+  await installKeptAt(page);
+  return page.evaluate(options => window.__keptAt(options), options);
+};
+
+// The login page caught halfway through sliding in: its slide paused there,
+// where the kept page shows on it (right of its edge) and beside it.
+const keptShowingMidSlide = async page => {
+  await installKeptAt(page);
+  return page.evaluate(async () => {
+    const frozen = () => document.querySelector('[data-stack-layer="login"]');
+    for (let i = 0; i < 60 && !frozen(); i++) await new Promise(resolve => requestAnimationFrame(resolve));
+    if (!frozen()) return { missed: true };
+    const slides = document.getAnimations().filter(animation => animation.transitionProperty === 'translate');
+    for (const slide of slides) {
+      slide.pause();
+      slide.currentTime = slide.effect.getComputedTiming().duration / 2;
+    }
+    const edge = frozen().getBoundingClientRect().left;
+    const result = { slides: slides.length, edge, on: window.__keptAt({ left: edge }), beside: window.__keptAt({ right: edge }) };
+    for (const slide of slides) slide.play();
+    return result;
+  });
+};
+
+// The chrome around the screen: the App Bar's text, the toolbar's usable
+// buttons, and whether the comment bar shows.
+const chrome = page => page.evaluate(() => {
+  const shown = el => !!el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' &&
+    el.getBoundingClientRect().height > 0;
+  return {
+    appBar: document.getElementById('mobileAppBar')?.innerText.trim().replace(/\s+/g, ' '),
+    toolbar: [...document.querySelectorAll('#mobileToolbar [data-key]')]
+      .filter(b => shown(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true').map(b => b.dataset.key),
+    commentBar: shown(document.getElementById('commentBar'))
+  };
+});
+// An ordinary login's chrome (the test below).
+const LOGIN_CHROME = { appBar: 'PTT', toolbar: ['__keys', '__more'], commentBar: false };
+
+// What an ordinary login looks like, to compare with the login over a kept
+// page (review screenshots only).
+test('an ordinary login screen fills the app', async ({ page }) => {
+  await bootOffline(page, ptt);
+  await ptt.applyPrefs(page, { enableEasyReading: true });
+  await showLoginScreen(page, '您想刪除其他重複登入的連線嗎？[Y/n] ');
+  await expect(page.locator(MAIN)).toContainText('重複登入');
+  await expect(page.locator(ANY_LAYER)).toHaveCount(0);
+  await reviewShot(page, 'login-ordinary');
+  expect(await keptShowing(page)).toEqual({});
+  expect(await chrome(page)).toEqual(LOGIN_CHROME);
+});
+
 test('PTT\'s login screens slide in over the kept page, take no Back, and slide away once logged in', async ({ page }) => {
   await openAlphaFromDashboard(page);
   await keptAcrossDisconnect(page, 'article');
@@ -298,12 +402,27 @@ test('PTT\'s login screens slide in over the kept page, take no Back, and slide 
     window.__stubWSSent = data => { window.__out.push(data); };
   });
   await showLoginScreen(page, '您想刪除其他重複登入的連線嗎？[Y/n] ');
+  // It slides in as a whole opaque page: only its edge moves over the kept
+  // page, which shows beside it.
+  const midSlide = await keptShowingMidSlide(page);
+  expect(midSlide.missed).toBeUndefined();
+  expect(midSlide.slides).toBeGreaterThan(0);
+  expect(midSlide.edge).toBeGreaterThan(50);
+  expect(midSlide.edge).toBeLessThan(await page.evaluate(() => innerWidth) - 50);
+  expect(midSlide.on).toEqual({});
+  expect(Object.keys(midSlide.beside).length).toBeGreaterThan(0);
   await expect.poll(() => loginOnTop(page)).toBe(true);
   // The login screen is the top page; the kept page stays below it.
   await expect.poll(() => terminalOnTop(page)).toBe(true);
   await expect(page.locator(MAIN)).toContainText('重複登入');
   await expect(page.locator('[data-article-exit-underlay]')).toHaveCount(1);
   await expect(KEPT('article')(page)).toBeAttached();
+  // Once it has arrived, the whole screen is an ordinary login: nothing of
+  // the kept page shows.
+  await expect(page.locator('.stackLoginCovers')).toHaveCount(1);
+  await reviewShot(page, 'login-on-top-after-reconnect');
+  expect(await keptShowing(page)).toEqual({});
+  expect(await chrome(page)).toEqual(LOGIN_CHROME);
   // Back, by key and by the system, does nothing.
   await pressBack(page);
   await page.goBack();
