@@ -4,11 +4,16 @@
 //   addressOf()                 the address of the page PTT has verifiably
 //                               presented, or null when nothing on the screen
 //                               proves one
-//   bring(address, opts, onEnd) drive PTT there from whatever screen it is on;
+//   bring(address, onEnd)       drive PTT there from whatever screen it is on;
 //                               onEnd({ arrived: true, address, landing }) or
 //                               onEnd({ arrived: false, reason, stoppedAt })
 //
-// reason: 'gone' (PTT answered that no such article is there), 'refused' (PTT
+// A list address's anchor (the article the reader was at) puts PTT's cursor
+// on that article, best effort: an anchor PTT no longer finds still arrives
+// on the list, with landing null.
+//
+// reason: 'gone' (no such article: PTT's not-found box, which the route closes
+// itself, so PTT is left on the board's list), 'refused' (PTT
 // would not do the step: a board it will not open, a code search it does not
 // allow there), 'unexpected' (PTT answered with a screen the route cannot
 // continue from), 'timeout' (no answer), 'disconnected' (the connection went
@@ -16,8 +21,7 @@
 // stoppedAt names the step that ended the route: 'escape' (backing out to the
 // main menu), 'board' (s<board>), 'board-entry' (the board's entry screen),
 // 'leave-results' (out of search results to the full list), 'article-code'
-// (#<code>), 'cursor' (<number>⏎, opts.cursorNum), 'open' (Enter on the
-// article).
+// (#<code>, and closing PTT's not-found box), 'open' (Enter on the article).
 //
 // PTT is an injected port, so the route is tested against recorded screens
 // (tests/unit/helpers/recorded_ptt_port.js) and runs in production over the
@@ -38,31 +42,200 @@
 // screen per step: back out with ← to the main menu (or jump straight from an
 // article PTT shows as a board's), s<board>⏎, dismiss the board's entry screen,
 // leave search results, #<code>⏎, ⏎ to open. Every step's landing judgement
-// lives in aid_navigation.js, shared with the routes that have not moved here
-// yet.
-import {
-  AID_NOT_FOUND_RE,
-  BOARD_HARD_MS,
-  BOARD_PROBE_AFTER_MS,
-  KEY_LEFT,
-  MAX_ENTER_DISMISS,
-  MAX_ESCAPE_STEPS,
-  STEP_HARD_MS,
-  STEP_PROBE_AFTER_MS,
-  STEP_PROBE_WINDOW_MS,
-  aidSearchLanded,
-  boardEntryScreen,
-  isMainMenuRow,
-  isSubListTitle,
-  landedOnBoardList,
-  menuBoardLanding,
-  numJumpLanded,
-  screenSignature
-} from './aid_navigation';
+// lives here, below; the routes still in aid_navigation.js share them.
 import { parsePagerFooterContext, parseStatusRow } from './string_util';
-import { parseBoardName } from './screen_titles';
+import { MAIN_MENU, boardNameFromKey, parseBoardKey, parseBoardName, rowHasTitle } from './screen_titles';
 import { isSubListFooter } from './screen_captions';
+import { isPinnedListRow } from './comment_parse';
 import { ADDRESS, articleAddress, articleListAddress, homeAddress } from './page_address';
+
+// ---- Landing judgements of each step ----
+// Shared with the routes still in aid_navigation.js (which re-exports them)
+// and the list's own transactions.
+
+// AID search rejected: pttbbs answers with a press-any-key message instead of
+// a clean list. Belt-and-braces text guard for the (unlikely) case the message
+// still classifies as clean-list. Exported because long_push_session runs the
+// same `#<aid>⏎` transaction to pin its cursor — one regex, one place.
+//
+// The two literals are read.c:468-472: 「找不到這個文章代碼(AID)，可能是文章已
+// 消失，或是你找錯看板了」(n < 0) and 「不合法的文章代碼(AID)，請確定輸入是正確
+// 的」(aidu <= 0). 「不正確」 never actually appeared in either — it is kept only
+// so the guard never gets NARROWER than it used to be.
+export const AID_NOT_FOUND_RE = /找不到|不合法|不正確/;
+
+// ← as the terminal sees it. Backs out exactly one level everywhere the escape
+// preamble can run (pmore, i_read list, domenu) and is a no-side-effect dismiss
+// on a pressanykey screen.
+export const KEY_LEFT = '\x1b[D';
+
+// row 0 是不是主功能表。term_buf.setPageState / classifyListScreen 走的是
+// screen_titles 的同一組判定；deep_link_controller 拿這個當它**唯一的**
+// 「使用者已登入」訊號。
+//
+// 2026-09-20 公告動了單段式／兩段式標題的括號（三段式明文保證不變，Row 0 左側
+// 仍是「【主功能表】」），所以 rowHasTitle 兩種形狀都吃 —— 理由與邊界見
+// screen_titles.js 的檔頭。**不要**在這裡另外宣告一份 `'【主功能表】'` 字面值，
+// 那正是這次要收掉的東西。
+export function isMainMenuRow(rowText) {
+  return rowHasTitle(rowText, MAIN_MENU);
+}
+
+// The board's 進板畫面 tail: mbbsd/bbs.c#Read → pressanykey(). Same literals
+// term_buf.setPageState matches for pageState 5.
+export const PRESS_ANY_KEY_RE = /請按任意鍵繼續|請按 空白鍵 繼續/;
+
+// Escape presses allowed before giving up. 站內信 needs 3 (信件內容 → 信件列表 →
+// 郵件選單 → 主功能表); the slack covers deeper nests. A cap is mandatory: with an
+// over-quota mailbox mbbsd/menu.c:493 turns ← in the MAIL menu into 'R' (forced
+// back into reading mail), so the screen keeps changing but never reaches MMENU.
+export const MAX_ESCAPE_STEPS = 6;
+
+// `s<board>⏎` 落地＝目標板的乾淨文章列表。facts.boardName 是看板身分鍵
+// （screen_titles.parseBoardKey）：「看板《X》」被 server 省略（看板描述太長）時沒有
+// 板名可比，只能接受。不會因此誤判落地：這一步只從文章內（pmore 的 s）或主功能表送，
+// 板名打錯時畫面留在原處，不會是 clean-list；下一步的 AID 搜尋也只在找得到時才落地。
+export function landedOnBoard(facts, boardLower) {
+  if (!facts || facts.kind !== 'clean-list' || facts.boardName == null) return false;
+  const name = boardNameFromKey(facts.boardName);
+  return name == null || name.toLowerCase() === boardLower;
+}
+
+// 標題列右段 title_tail_msgs（menu.c#showtitle）：MODE_SELECT＝系列、MODE_DIGEST＝文摘。
+// 右段可能被省略（看板描述太長）⇒ 只能證明「是」，不能證明「不是」。
+export function isSubListTitle(row0Text) {
+  return /(系列|文摘)《[^》]*》\s*$/.test(row0Text || '');
+}
+
+// 文章內 `s<板>⏎` 的落地，含搜尋結果／文摘（底列 系列文章／文摘列表）：新版 read.c 的
+// 搜尋條件住在 read_ctx，從搜尋結果裡換板**仍在搜尋模式**（同條件篩新板）⇒ 可能一篇
+// 都沒有（read_empty_renderer「沒有文章...」，不是 clean-list），所以子列表只比標題列
+// 的板名（要明確寫出才認，不吃省略的身分鍵）。回 false | { sub }：sub ＝在子列表上
+// （# 被拒，要先 ← 離開，見 _enqueueLeaveSubList）。
+export function landedOnBoardList(facts, boardLower) {
+  if (!facts) return false;
+  const rowTexts = facts.rowTexts || [];
+  const rows = facts.rows || rowTexts.length;
+  const sub = isSubListFooter(rowTexts[rows - 1] || '');
+  if (landedOnBoard(facts, boardLower)) return { sub: sub };
+  if (!sub) return false;
+  const name = boardNameFromKey(parseBoardKey(rowTexts[0] || ''));
+  return name != null && name.toLowerCase() === boardLower ? { sub: true } : false;
+}
+
+// The 進板畫面 PTT shows on a session's first entry to a board (bbs.c#Read):
+// the board's notes, then pressanykey, or, in pmore's auto-exit mode, no footer
+// at all: the last row stays blank and the cursor parks on it (classified
+// 'prompt'). The jump from inside an article cannot tell a footed pager from the
+// article it left, so only these two shapes count. A name prompt has its cursor
+// on an input field, and 主功能表 in row 0 means the jump never left it.
+export function boardEntryScreen(facts) {
+  if (!facts) return false;
+  const rowTexts = facts.rowTexts || [];
+  const rows = facts.rows || rowTexts.length;
+  const last = rowTexts[rows - 1] || '';
+  if (PRESS_ANY_KEY_RE.test(last)) return !isMainMenuRow(rowTexts[0] || '');
+  return (
+    facts.kind === 'prompt' &&
+    !facts.inputField &&
+    facts.curY === rows - 1 &&
+    last.trim() === '' &&
+    !isMainMenuRow(rowTexts[0] || '')
+  );
+}
+
+// `s<board>⏎` sent at 主功能表, and each dismiss round after it: the landing is
+// the target board's clean list ({ landed }); a 進板畫面 or a pressanykey tail is
+// a known intermediate ({ dismiss }); everything else keeps waiting.
+export function menuBoardLanding(facts, boardLower) {
+  if (landedOnBoard(facts, boardLower)) return { landed: true };
+  const lastRow = facts.rowTexts[facts.rows - 1] || '';
+  if (PRESS_ANY_KEY_RE.test(lastRow)) return { dismiss: true };
+  // We are between 主功能表 and the list here, so an article screen can only
+  // be the 進板畫面 pager — the target post is still two commands away.
+  if (facts.kind === 'article') return { dismiss: true };
+  // The OTHER shape of the same 進板畫面. mbbsd/bbs.c#Read:4470 shows the
+  // board notes with more(buf, NA), and NA == PMORE_AUTO_EXIT
+  // (pmore.c:199-200) — that mode draws NO footer prompt, so the bottom row
+  // is blank and the cursor parks there ⇒ classifyListScreen says 'prompt',
+  // not 'article'. Live-verified 2026-08-16 on Steam: with only the three
+  // checks above, the whole jump wedged here (probe → miss → 「切換看板失敗」),
+  // which is exactly what a deep link opened from a cold start hits, every
+  // time, on any board that has notes.
+  //
+  // Still 主功能表 in row 0 means we never left it (the s was swallowed, or
+  // the board name was rejected): NOT a 進板畫面, and a ← there would only
+  // move the highlight onto G)oodbye. Keep waiting → probe → visible miss.
+  if (facts.kind === 'prompt' && !isMainMenuRow(facts.rowTexts[0] || '')) return { dismiss: true };
+  return false;
+}
+
+// Did `#<aid>\r` land? Shared by aid_navigation and long_push_session: both send
+// the very same transaction, and a predicate that forks once ends up fixed on only
+// one side (2026-09 的置底文 bug 兩邊同時壞，就是因為判準被抄了一份).
+//
+// Success = select_by_aid parked the cursor on a row in the entry area with the
+// board title still up (mbbsd/read.c:478 `*pnew_ln = n + 1` → cursor_pos).
+//
+// Deliberately NOT gated on kind === 'clean-list': the AID-jump landing leaves the
+// bottom footer row BLANK (the # prompt cleared it and the jump repaint doesn't
+// redraw it — live-verified 2026-07-10, even after a \f probe; protocol §6 M1), so
+// the classifier reads 'transient' on a perfectly good landing.
+//
+// 置底（★）列也算落地：select_by_aid searches `.DIR.bottom` BEFORE `.DIR`
+// (read.c:403-424) ⇒ a pinned post IS found and the cursor parks on its row — but
+// PTT prints ★ where the number would go (bbs.c:843 `outs("  " ANSI "  ★ ")` vs
+// `prints("%7d", num)`) ⇒ facts.cursorRowNum is null there by construction. The old
+// predicate hard-rejected that, read a correct landing as a miss and never sent the
+// opening ⏎ (使用者回報：置底文的 deep link 卡在列表上進不了文章). PTT itself has no
+// trouble with that ⏎: read.c:999-1008 turns a cursor past bottom_line into an index
+// into `.DIR.bottom`. isPinnedListRow's contract — only ask it about rows whose
+// recovered number is null — is honoured because cursorRowNum is tested first.
+//
+// 「找不到」 is rejected by the entry-area bound, NOT by the missing number:
+// read.c:466-476 does `move(21,0); clrtobot(); move(22,0); prints(…); pressanykey()`,
+// so the message sits on row rows-2 and the pressanykey bar on rows-1
+// (vtuikit.c#vshowmsg's `move(b_lines, 0)`), leaving the cursor on rows-1.
+// The last-row text guards are belt-and-braces. AID_NOT_FOUND_RE must NOT be scanned
+// any higher: on a real landing row rows-2 is an ordinary article row, and a title
+// containing 「找不到」 would become a false reject.
+export function aidSearchLanded(facts) {
+  if (!facts || facts.boardName == null) return false;
+  if (facts.curY < 3 || facts.curY > facts.rows - 2) return false;
+  const rowTexts = facts.rowTexts || [];
+  const lastRow = rowTexts[facts.rows - 1] || '';
+  if (AID_NOT_FOUND_RE.test(lastRow) || PRESS_ANY_KEY_RE.test(lastRow)) return false;
+  if (facts.cursorRowNum != null) return true;
+  return isPinnedListRow(rowTexts[facts.curY] || '');
+}
+
+// 進板畫面 pager + its pressanykey = 2 keys; the slack absorbs a multi-page one.
+export const MAX_ENTER_DISMISS = 3;
+
+// ---- 每一步的等待預算 ----
+// A soft timeout is NOT a failure: it sends the queue's zero-side-effect \f probe
+// to ask "where am I" and lets expect judge the guaranteed full frame
+// (command_queue._timedOut). And EVERY settle re-arms the soft timer
+// (command_queue.onSettle) ⇒ shortening it only makes the VERDICT faster, it
+// never kills a correct landing that is still streaming in. PTT answers in
+// ~90ms and term_buf needs another SETTLE_MS (50ms) on top, so anything past a
+// few hundred ms of total silence is already abnormal. Same fast-fail philosophy
+// list_session already runs on this very same queue (CMD_PROBE_AFTER_MS 250 /
+// CMD_PROBE_WINDOW_MS 600 / CMD_HARD_MS 1200) — aid_navigation used to sit on
+// 4000-6000ms soft windows plus the queue's 2000/10000 defaults, so a failing
+// step took ~4.3s to say anything and a whole deep link could drag past 30s
+// (使用者回報「卡住的 timeout 太長」).
+export const STEP_PROBE_AFTER_MS = 700; // soft: triggers the probe, never a failure
+export const STEP_PROBE_WINDOW_MS = 700; // how long the probed full frame gets
+export const STEP_HARD_MS = 3000; // absolute cap from send (never re-armed)
+// The board jump is heavier than the rest: the server opens the board's .DIR and
+// may paint a whole 進板畫面 before anything comes back. One notch more slack.
+export const BOARD_PROBE_AFTER_MS = 1500;
+export const BOARD_HARD_MS = 5000;
+export function screenSignature(rowTexts) {
+  return (rowTexts || []).join('\n');
+}
+
 
 export const NOT_ARRIVED = Object.freeze({
   GONE: 'gone',
@@ -85,12 +258,29 @@ function validAddress(address) {
   return null;
 }
 
+// Closes a pressanykey box (vtuikit.c#vmsg consumes exactly one key). Space,
+// not \f (swallowed before any key handler) and not ← (would leave the board
+// if the box were already gone): on the list it is at most a page down.
+const KEY_DISMISS = ' ';
+
 // The message rows a refused or failed step leaves: read.c prints them on the
 // last two rows (move(b_lines - 1) …, then pressanykey on b_lines).
 function bottomRows(facts) {
   const rowTexts = (facts && facts.rowTexts) || [];
   const rows = (facts && facts.rows) || rowTexts.length;
   return (rowTexts[rows - 2] || '') + '\n' + (rowTexts[rows - 1] || '');
+}
+
+// PTT's answer to a code search that found nothing: the message on the
+// second-to-last row, pressanykey on the last (read.c#select_by_aid).
+function notFoundBox(facts) {
+  return AID_NOT_FOUND_RE.test(bottomRows(facts));
+}
+
+function pressAnyKeyUp(facts) {
+  const rowTexts = (facts && facts.rowTexts) || [];
+  const rows = (facts && facts.rows) || rowTexts.length;
+  return PRESS_ANY_KEY_RE.test(rowTexts[rows - 1] || '');
 }
 
 export function PageRoute(port) {
@@ -117,19 +307,14 @@ PageRoute.prototype = {
     return articleListAddress(parseBoardName(row0));
   },
 
-  // opts.cursorNum (a list address): after arriving on the list, move the
-  // selection to this article number, best effort. It restores where the
-  // reader was on a list whose position was saved as a number, and is not
-  // part of the address: a number PTT does not land on still arrives.
   // Returns false when the address is not one this module can bring PTT to.
-  bring: function(address, opts, onEnd) {
+  bring: function(address, onEnd) {
     const target = validAddress(address);
     if (!target) return false;
     if (this._run) this._end(this._run, { arrived: false, reason: NOT_ARRIVED.SUPERSEDED, stoppedAt: this._run.step });
     const run = {
       address: target,
       boardLower: target.board ? target.board.toLowerCase() : null,
-      cursorNum: target.kind === ADDRESS.ARTICLE_LIST && opts && opts.cursorNum != null ? opts.cursorNum : null,
       onEnd: onEnd || null,
       step: null,
       landing: null
@@ -289,7 +474,6 @@ PageRoute.prototype = {
     }
     const aid = run.address.kind === ADDRESS.ARTICLE ? run.address.aid : run.address.anchor;
     if (aid) this._codeSearch(run, aid);
-    else if (run.cursorNum != null) this._cursorNum(run);
     else this._arrive(run);
   },
 
@@ -331,26 +515,33 @@ PageRoute.prototype = {
       },
       (reason, facts) => {
         if (reason !== 'miss') this._fail(run, reason);
-        else {
-          const bottom = bottomRows(facts);
-          // PTT leaves its not-found message up, over the board's list.
-          if (AID_NOT_FOUND_RE.test(bottom)) this._fail(run, 'gone');
-          else this._fail(run, REFUSED_RE.test(bottom) ? 'refused' : 'miss');
-        }
+        else if (notFoundBox(facts)) this._closeNotFound(run);
+        else this._fail(run, REFUSED_RE.test(bottomRows(facts)) ? 'refused' : 'miss');
       }
     );
   },
 
-  // Best effort: a number PTT does not land on (deleted, out of range) still
-  // arrives on the list.
-  _cursorNum: function(run) {
-    const num = run.cursorNum;
+  // PTT's not-found box (read.c#select_by_aid: the message, then pressanykey)
+  // sits over the board's list. Close it so PTT shows the list again: an
+  // article address ends 'gone' there, a list address arrives without its
+  // anchor.
+  _closeNotFound: function(run) {
+    const boardLower = run.boardLower;
     this._send(
       run,
-      'cursor',
-      { keys: String(num) + '\r', kind: 'agent-num-jump', expect: facts => numJumpLanded(facts, num) },
-      () => this._arrive(run),
-      () => this._arrive(run)
+      'article-code',
+      {
+        keys: KEY_DISMISS,
+        kind: 'aid-not-found-dismiss',
+        expect: facts => {
+          const landed = landedOnBoardList(facts, boardLower);
+          return landed && !landed.sub && !pressAnyKeyUp(facts) ? landed : false;
+        }
+      },
+      () => {
+        if (run.address.kind === ADDRESS.ARTICLE) this._fail(run, 'gone');
+        else this._arrive(run);
+      }
     );
   },
 

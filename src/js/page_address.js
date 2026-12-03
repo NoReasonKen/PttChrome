@@ -50,16 +50,16 @@ export function sameAddress(a, b) {
 }
 
 // The address of a stacked page (page_stack.js: { kind, board, results?,
-// digest?, aid? }), or null when the page has none yet. Search results and a
-// board's digest are not covered by this slice; a board list's path is not
-// either.
+// digest?, aid?, anchor? }), or null when the page has none yet. A full list's
+// anchor is the article last opened from it. Search results and a board's
+// digest are not covered by this slice; a board list's path is not either.
 export function pageAddress(page) {
   if (!page) return null;
   switch (page.kind) {
     case ADDRESS.HOME:
       return homeAddress();
     case ADDRESS.ARTICLE_LIST:
-      return page.results || page.digest ? null : articleListAddress(page.board);
+      return page.results || page.digest ? null : articleListAddress(page.board, page.anchor || null);
     case ADDRESS.ARTICLE:
       return articleAddress(page.board, page.aid);
     default:

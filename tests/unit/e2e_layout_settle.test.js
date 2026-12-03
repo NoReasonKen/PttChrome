@@ -80,6 +80,7 @@ const STACKING_ONLY = {
   "mobile_back_pause.offline.spec.js": "checks whether a pause after Back reaches paint uncovered by the revealed page; picks no click point",
   "mobile_recovery_hold.offline.spec.js": "checks whether PTT's screens reach paint while recovery drives PTT; picks no click point",
   "mobile_article_aid_jump.offline.spec.js": "samples which article row shows on top while a jump by code goes back; picks no click point",
+  "mobile_stack_reconnect.offline.spec.js": "checks that PTT's login screen is the page on top over the kept page; picks no click point",
 };
 
 describe("offline e2e 版面穩定契約", () => {

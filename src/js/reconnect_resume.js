@@ -34,7 +34,7 @@
 import { isMainMenuRow } from './aid_navigation';
 import { ADDRESS } from './page_address';
 import { recordFor } from './reading_record';
-import { boardNameFromKey } from './screen_titles';
+import { boardNameFromKey, sameBoard } from './screen_titles';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { isAndroidApp, androidRestored, STOP_EVENT } from './android_bridge';
 import { readSearchResultsContext, validateSearchResultsContext } from './search_results_context';
@@ -130,15 +130,18 @@ export function isResumeToastTarget(el) {
 
 // 書籤＋本篇身分 → 重連後要去哪。純函式。
 //   { kind:'article', board, aid, bookmark } ：回到那篇文章（列由書籤還原）
-//   { kind:'list', board, num, bookmark }    ：回到那個板的文章列表；num ＝斷線前
-//                                              游標停的那篇（搜尋結果／文摘的編號是
-//                                              另一個空間，不帶）
+//   { kind:'list', board, anchor, bookmark } ：回到那個板的文章列表；anchor ＝
+//                                              最後從這份列表開的那篇的文章代碼
+//                                              （列表的 page address，#353；搜尋結果
+//                                              ／文摘不帶）
 //   null                                       ：沒有可回的地方（主功能表、看板列表、
 //                                              站內信、精華區…）
 // post：{ board, aid } | null（the article's page address, page_route.addressOf）。
+// listAddress: the list's page address in the stack (page_address.js), whose
+// anchor puts PTT's selection back on that article, or null.
 // 文章沒有 AID 時退回那篇所在的列表，但只在列表的板就是文章的板時（身後的列表
 // 可能是跳文之前的另一個板）。
-export function resumePlanFrom(bm, post, searchContext, searchPosition) {
+export function resumePlanFrom(bm, post, searchContext, searchPosition, listAddress = null) {
   if (!bm) return null;
   const art = bm.article;
   if (art && post && post.aid && post.board)
@@ -154,7 +157,8 @@ export function resumePlanFrom(bm, post, searchContext, searchPosition) {
   const plan = {
     kind: 'list',
     board: board,
-    num: plain && list.cursorNum > 0 ? list.cursorNum : null,
+    anchor: plain && listAddress?.kind === ADDRESS.ARTICLE_LIST && sameBoard(listAddress.board, board)
+      ? listAddress.anchor || null : null,
     // 搜尋結果／文摘：回到的是完整列表（另一個編號空間），不還原視野。
     bookmark: plain ? bm : Object.assign({}, bm, { list: null })
   };
@@ -174,7 +178,8 @@ function readingPlan(core, buf, bookmark) {
   const post = address && address.kind === ADDRESS.ARTICLE ? { board: address.board, aid: address.aid } : null;
   const search = readSearchResultsContext(core);
   const position = search && !bookmark.article ? captureSearchResultAnchor(buf, bookmark.list) : null;
-  return resumePlanFrom(bookmark, post, search, position);
+  const listAddress = bookmark.article ? null : core.navigationStack?.currentAddress?.();
+  return resumePlanFrom(bookmark, post, search, position, listAddress);
 }
 
 function sameReadingPlace(a, b) {
@@ -198,6 +203,8 @@ export function ReconnectResume(core, view, termBuf) {
   this._previousRecording = typeof window !== 'undefined' ? takeDebugTrace() : null;
   // 這條連線看過主功能表了嗎（＝登入完成）。capture() 時清掉。
   this._loggedIn = false;
+  // The page shown stayed over the last disconnect, with its stack (#348).
+  this._kept = false;
   this._checkpointTimer = null;
   this._lastVisibleSnapshot = null;
   // The recovery hold (term_view._navigationHeld): its phase while on, or null.
@@ -342,6 +349,15 @@ ReconnectResume.prototype = {
       this.discard('logout');
       return;
     }
+    // The page shown and its stack stay over the disconnect (#348): the stack
+    // brings PTT back behind them once logged in again, so there is no plan.
+    if (this._core?.navigationStack?.keptOffline?.()) {
+      this._kept = true;
+      this._pending = null;
+      this._core.articleShortcutSearch?.suspendForRecovery(null);
+      this._diag('capture', { kind: 'kept' });
+      return;
+    }
     // 還沒登入就斷了：畫面是登入流程，沒有閱讀位置；保留上一份。
     if (!wasLoggedIn) {
       this._diag('captureSkipped', { reason: 'not-logged-in' });
@@ -357,7 +373,7 @@ ReconnectResume.prototype = {
     this._pending = readingPlan(core, this._termBuf, bm);
     this._core?.articleShortcutSearch?.suspendForRecovery(this._pending);
     this._diag('capture', this._pending
-      ? { kind: this._pending.kind, board: this._pending.board, aid: this._pending.aid || null, num: this._pending.num || null }
+      ? { kind: this._pending.kind, board: this._pending.board, aid: this._pending.aid || null, anchor: this._pending.anchor || null }
       : { kind: null });
   },
 
@@ -476,6 +492,9 @@ ReconnectResume.prototype = {
   // first frame until the settle decides. A countdown is not held (the home
   // dashboard shows it, live); its run is (_dispatch).
   _onFrame: function() {
+    // PTT's login screens are stacked over the kept page until its main menu
+    // (#348), from its first frame.
+    if (this._kept && this._core.connectState === 1 && this._atMainMenu()) this._core.navigationStack?.loginEnded?.();
     if (this.holding || !this._pending || this._pending.fromOpen || this._core.connectState !== 1) return;
     if (!this._atMainMenu() || !enabled()) return;
     this._hold('arrival', RECOVERY_ARRIVAL_HOLD_MS);
@@ -639,6 +658,10 @@ ReconnectResume.prototype = {
 
   // Every settle ends the arrival hold unless it set the run off (_dispatch).
   _onSettled: function() {
+    // A login screen shows once PTT has drawn it: the screen settles only on
+    // what PTT wrote, while a repaint on the new connection still shows the
+    // kept page's own screen (#348).
+    if (this._kept && this._core.connectState === 1 && !this._atMainMenu()) this._core.navigationStack?.loginShown?.();
     try {
       this._judgeSettled();
     } finally {
@@ -657,8 +680,17 @@ ReconnectResume.prototype = {
       return;
     }
     this._loggedIn = true;
-    if (!this._pending) return;
     const core = this._core;
+    // Logged in again under the kept page (#348): PTT is brought behind it.
+    if (this._kept) {
+      this._kept = false;
+      if (core.connectState !== 1 || !core.navigationStack?.keptOffline?.()) return;
+      if (core.autoLogin && core.autoLogin.stop) core.autoLogin.stop();
+      this._diag('reconnectedKept', {});
+      core.navigationStack?.reconnected?.();
+      return;
+    }
+    if (!this._pending) return;
     if (core.connectState !== 1) return;
     if (!enabled()) {
       this.discard('disabled');

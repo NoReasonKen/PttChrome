@@ -16,6 +16,7 @@ import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { sameBoard } from './screen_titles';
 import {
   createPageStack, pushPage, popPage, popToList, revealTarget, withLayer, backPastRevealed, spendsLayer, boundLayers, pageShown, PAGE,
+  withArticleCode,
   withAddress
 } from './page_stack';
 import { StackListLayer } from './stack_list_layer';
@@ -72,6 +73,8 @@ export class NavigationStack {
     // Set by the same-thread jump that sends `=`: the next move in place lands
     // on the first article of the thread, not on the nearest one.
     this.firstInThread = false;
+    // The current page's address when the connection closed (currentAddress).
+    this.closedAddress = null;
   }
 
   _top() {
@@ -545,8 +548,138 @@ export class NavigationStack {
   // The connection closed: PTT's route behind every stacked page is gone, and
   // so is what was captured on the way to a page.
   disconnected() {
+    this.closedAddress = this._top()?.address || null;
     this._end('disconnected');
     this.clear();
+  }
+
+  // The current page's address (page_address.js), or null. Once the
+  // connection is closed, the one it had then.
+  currentAddress() {
+    if (!this.core.conn?.isConnected) return this.closedAddress || null;
+    return this._top()?.address || null;
+  }
+
+  // The current article's code, once PTT proved it: its address, and the
+  // anchor of the list it was opened from.
+  _noteCurrentCode() {
+    const top = this._top();
+    if (top?.kind !== PAGE.ARTICLE || this.core.buf.pageState !== 3) return;
+    const page = this._articlePage();
+    if (page.aid && page.id === top.id) this.stack = withArticleCode(this.stack, page.aid);
+  }
+
+  // ---- Kept across a reconnect (#348) ----
+  // The connection closed while a Back shows a live layer: the layer and
+  // every one below stay, and once PTT is logged in again it is brought to
+  // the page shown (Handoff.awaitConnection). Returns whether they stay.
+  // Only a page PTT can be brought back to is kept: one with no address
+  // would stay stalled from the start, where reconnect resume returns to it
+  // (search results are rebuilt, an article without a code reaches its list).
+  awaitConnection() {
+    const h = this.handoff;
+    if (!h?.layer || !h.address || h.final) return false;
+    this.dropPending();
+    h.awaitConnection();
+    this._markRouted();
+    return true;
+  }
+
+  // The connection closed on a page with live layers below it: the page
+  // shown is kept as a live layer of its own, shown in its place by
+  // `present(layer, title, appBar)`, with the stack under it, as if Back had
+  // revealed it and PTT had not followed yet. The other options are begin's.
+  // Covered pages: an article and an article list, each with its address
+  // (see awaitConnection). Returns whether the page is kept.
+  keepCurrent({ present, follow, reveal, finish, hint, cover }) {
+    const core = this.core;
+    const n = this.stack.pages.length;
+    const top = this._top();
+    if (this.handoff || !core.mobile || n < 2 || !this.captured.slice(0, n - 1).some(lower => lower?.layer)) return false;
+    const pending = this._captureCurrent(top);
+    if (!pending) return false;
+    this.pending = null;
+    this.stack = withLayer(this.stack);
+    this.captured[n - 1]?.layer?.destroy();
+    this.captured[n - 1] = pending;
+    // The page left by the Back that reveals the kept page: a stand-in that
+    // goes when the handoff ends.
+    this.stack = { ...this.stack, pages: [...this.stack.pages, { kind: top.kind, board: top.board, id: top.id, kept: true }] };
+    const revealed = this._revealIn(this.stack);
+    if (!revealed?.page.address) {
+      this.captured.length = n - 1;
+      pending.layer.destroy();
+      this.stack = popPage(this.stack).stack;
+      return false;
+    }
+    present(revealed.layer, revealed.title, revealed.appBar);
+    const h = this.handoff = new Handoff(core, revealed, {
+      level: top.kind, board: top.board, end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
+    });
+    h.keep();
+    this._markRouted();
+    core.commentBar?.refresh();
+    return true;
+  }
+
+  // The current page captured as a live layer, with its address up to date,
+  // or null.
+  _captureCurrent(top) {
+    const core = this.core;
+    if (top.kind === PAGE.ARTICLE) {
+      const page = this._articlePage();
+      if (core.buf.pageState !== 3 || !page.id || page.id !== top.id) return null;
+      this._noteCurrentCode();
+      const pending = this.captureArticle();
+      if (pending && page.aid) this.notePost(pending, { board: page.board, aid: page.aid });
+      return pending;
+    }
+    if (top.kind !== PAGE.ARTICLE_LIST || !sameBoard(listBoard(core), top.board)) return null;
+    return this._captureShownList();
+  }
+
+  // Every page stacked now was stacked before the reconnect to come: PTT's own
+  // Back no longer leads from one to the page below it, so such a Back brings
+  // PTT there by its address (begin).
+  _markRouted() {
+    this.stack = { ...this.stack, pages: this.stack.pages.map(page => ({ ...page, routed: true })) };
+  }
+
+  // The kind of the current page, or null.
+  currentKind() {
+    return this._top()?.kind || null;
+  }
+
+  // Whether the stack waits for the connection, kept over a disconnect.
+  keptOffline() {
+    return !!this.handoff?.offline;
+  }
+
+  // PTT draws its login screens after a reconnect: they are the top page
+  // until PTT reaches its main menu.
+  loginShown() {
+    this.handoff?.loginShown();
+  }
+
+  loginEnded() {
+    this.handoff?.loginEnded();
+  }
+
+  // PTT's login screens are the top page: Back does nothing (#348).
+  loginOnTop() {
+    return !!this.handoff?.login;
+  }
+
+  // PTT's login screens show as the top page, on top or sliding away: the
+  // screen is an ordinary login's, its App Bar, toolbar and no comment bar,
+  // with nothing of the kept page (#348).
+  showsLogin() {
+    return !!(this.handoff?.login || this.handoff?.loginLeaving);
+  }
+
+  // PTT is logged in again after a disconnect: it is brought to the page shown.
+  reconnected() {
+    this.handoff?.reconnected();
   }
 
   // Leaving the digest (Tab) drops it and every search (#298): the pages above
@@ -662,6 +795,7 @@ export class NavigationStack {
   // fallback and a deleted source kept shown have no actions; such an
   // article keeps its comment action (#121).
   toolbarContext() {
+    if (this.showsLogin()) return EMPTY_TOOLBAR_CONTEXT;
     const shown = this.gone || this.handoff;
     if (!shown) return null;
     const appBar = shown.appBar || EMPTY_TOOLBAR_CONTEXT.appBar;
@@ -683,6 +817,7 @@ export class NavigationStack {
   // search backtracking reopens it, or a deleted source kept shown (#121).
   showsArticleLayer() {
     const h = this.handoff;
+    if (this.showsLogin()) return false;
     return !!this.gone || (!!h && h.shownTarget() === PAGE.ARTICLE && !!h.layer);
   }
 
@@ -911,16 +1046,21 @@ export class NavigationStack {
   // list. A list with nothing revealed below waits for whatever page PTT shows
   // next (#32, #53). `follow(level)` sends PTT the Back from the page of kind
   // `level` that a later Back revealed past, and `reveal(layer, title, appBar)`
-  // shows that Back's lower page under its own App Bar (#125).
-  begin({ level = PAGE.ARTICLE, send, follow, reveal, finish, cancel, hint }) {
+  // shows that Back's lower page under its own App Bar (#125). `cover(on)`
+  // stacks PTT's login screens over the page shown, or takes them away, after
+  // a reconnect (#348).
+  begin({ level = PAGE.ARTICLE, send, follow, reveal, finish, cancel, hint, cover }) {
+    this._noteCurrentCode();
     const revealed = this._revealed();
     const h = this.handoff = new Handoff(this.core, revealed, {
       level, board: revealed?.jumpBack?.board || this._top()?.board || articleBoard(this.core),
-      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint
+      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
     });
+    // A Back to a page stacked before a reconnect brings PTT there (#348).
+    const routed = !!revealed && !!this._top()?.routed;
     let sent = false;
     try {
-      sent = h.start(() => send(h.jumpBack, !!h.layer));
+      sent = h.start(() => (routed ? h.bringFirst() : send(h.jumpBack, !!h.layer)));
     } finally {
       if (!sent) {
         if (this.handoff === h) this.handoff = null;
@@ -956,6 +1096,8 @@ export class NavigationStack {
     const h = this.handoff;
     if (!h) return;
     if ((how === 'unexpected' || how === 'timeout') && h.canStall()) return h.stall(how);
+    // Kept over a disconnect (#348): the stack waits for the next connection.
+    if (how === 'disconnected' && h.offline) return;
     const core = this.core;
     // A deleted source stays shown over the board list PTT stopped on.
     const gone = how === 'gone';

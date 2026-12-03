@@ -97,7 +97,7 @@ test('no answer to Back within 5 s keeps the layers below; Backs reveal them at 
 // answer drew, as it would after a real route.
 const stubRoute = (page, arrives) => page.evaluate(arrives => {
   window.__bringing = [];
-  window.__app.pageRoute.bring = (address, opts, onEnd) => {
+  window.__app.pageRoute.bring = (address, onEnd) => {
     window.__bringing.push(address);
     setTimeout(() => {
       if (arrives) window.__heldBack();
@@ -125,7 +125,7 @@ test('pull-to-refresh on a stalled layer brings PTT there, refreshes, and taps w
   await stallByTimeout(page);
   await stubRoute(page, true);
   await pull(page);
-  expect(await page.evaluate(() => window.__bringing)).toEqual([{ kind: 'articleList', board: 'C_Chat', anchor: null, list: 'full' }]);
+  expect(await page.evaluate(() => window.__bringing)).toEqual([{ kind: 'articleList', board: 'C_Chat', anchor: '1guBsAqB', list: 'full' }]);
   // The real list takes over, and the app is no longer in the stalled state.
   await expect(page.locator(ANY_LAYER)).toHaveCount(0, { timeout: 8000 });
   expect(await page.evaluate(() => window.__app.articleGestures.stack.handingOff)).toBe(false);

@@ -34,12 +34,12 @@ describe("resumePlanFrom（斷線那一刻要回哪）", () => {
     });
   });
 
-  test("在文章裡但問不到 AID ⇒ 退回那篇所在的列表，游標放回那篇（不用編號開文）", () => {
+  test("在文章裡但問不到 AID ⇒ 退回那篇所在的列表（不用編號開文）", () => {
     const bm = { article: ARTICLE, list: LIST };
     expect(resumePlanFrom(bm, null)).toEqual({
       kind: "list",
       board: "C_Chat",
-      num: 353218,
+      anchor: null,
       bookmark: bm
     });
   });
@@ -49,21 +49,26 @@ describe("resumePlanFrom（斷線那一刻要回哪）", () => {
     expect(resumePlanFrom(bm, null)).toBeNull();
   });
 
-  test("在文章列表 ⇒ 回到那個板，游標放回斷線前那篇", () => {
+  test("在文章列表 ⇒ 回到那個板；選取以列表位址的錨（最後開的那篇的文章代碼）放回，不用編號", () => {
     const bm = { article: null, list: LIST };
     expect(resumePlanFrom(bm, null)).toEqual({
       kind: "list",
       board: "C_Chat",
-      num: 353218,
+      anchor: null,
       bookmark: bm
     });
+    const address = { kind: "articleList", board: "c_chat", anchor: "1gIeu-3A", list: "full" };
+    expect(resumePlanFrom(bm, null, null, undefined, address).anchor).toBe("1gIeu-3A");
+    expect(resumePlanFrom(bm, null, null, undefined, { ...address, board: "Other" }).anchor).toBeNull();
+    expect(resumePlanFrom({ article: null, list: { ...LIST, mode: "select" } }, null, null, undefined, address).anchor)
+      .toBeNull();
   });
 
   test("搜尋結果／文摘（另一個編號空間）⇒ 回到該板完整列表，不帶編號、不還原視野", () => {
     const bm = { article: null, list: { ...LIST, mode: "select" } };
     const plan = resumePlanFrom(bm, null);
     expect(plan.kind).toBe("list");
-    expect(plan.num).toBeNull();
+    expect(plan.anchor).toBeNull();
     expect(plan.bookmark.list).toBeNull();
   });
 
@@ -71,11 +76,11 @@ describe("resumePlanFrom（斷線那一刻要回哪）", () => {
     const search = { board: "C_Chat", filters: [{ kind: "title", value: "topic" }, { kind: "author", value: "alice" }] };
     const plan = resumePlanFrom({ article: null, list: { ...LIST, mode: "select" } }, null, search);
     expect(plan.search).toEqual(search);
-    expect(plan.num).toBeNull();
+    expect(plan.anchor).toBeNull();
     expect(plan.bookmark.list).toBeNull();
     const legacy = resumePlanFrom({ article: null, list: LIST }, null, search);
     expect(legacy.search).toEqual(search);
-    expect(legacy.num).toBeNull();
+    expect(legacy.anchor).toBeNull();
     expect(legacy.bookmark.list).toBeNull();
     expect(resumePlanFrom({ article: ARTICLE, list: { ...LIST, mode: "select" } }, null, search).search).toBeUndefined();
     expect(resumePlanFrom({ article: null, list: { ...LIST, mode: "select" } }, null,
@@ -88,7 +93,7 @@ describe("resumePlanFrom（斷線那一刻要回哪）", () => {
     const bm = { article: null, list: { ...LIST, mode: "select" } };
     const plan = resumePlanFrom(bm, null, search, position);
     expect(plan.searchPosition).toEqual(position);
-    expect(plan.num).toBeNull();
+    expect(plan.anchor).toBeNull();
     expect(plan.bookmark.list).toBeNull();
     position.num = 99;
     expect(plan.searchPosition.num).toBe(7);
@@ -98,7 +103,7 @@ describe("resumePlanFrom（斷線那一刻要回哪）", () => {
 
   test("游標在置底文（沒有編號）⇒ 進板就停", () => {
     const plan = resumePlanFrom({ article: null, list: { ...LIST, cursorNum: null } }, null);
-    expect(plan.num).toBeNull();
+    expect(plan.anchor).toBeNull();
     expect(plan.bookmark.list).toEqual({ ...LIST, cursorNum: null });
   });
 
