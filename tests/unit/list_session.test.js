@@ -654,14 +654,64 @@ describe("transitionListSession (full table)", () => {
     T("functionMode", settle("clean-list", { ...left, layerSearch: null }), "active", ["drop-search-context", "resume-buffer", "rebuild"]);
     // The Back's own route (the board of results left for the mailbox, #325)
     // brought PTT to the full list: the quiet probe runs their search again
-    // behind the layer. A full list's layer is rebuilt from PTT's list as before.
+    // behind the layer. A full list lands on its layer (#358).
     const probe = (extra) => ({
       type: "resume-probe", kind: "clean-list", holdReason: "passthrough", inFlightKind: null,
       hasNumberedRow: true, engageEligible: true, boardNameMatch: true, landedNumInBuffer: false, ...extra,
     });
     T("functionMode", probe({ ...left, layerSearch: "repeatable" }), "suspended", ["repeat-layer-search"]);
-    T("functionMode", probe({ keepsLayer: true }), "active", ["resume-buffer", "rebuild"]);
+    T("functionMode", probe({ keepsLayer: true }), "active", ["resume-layer"]);
     T("functionMode", probe({ ...left, layerSearch: "repeatable", boardNameMatch: false }), "active", ["resume-buffer", "rebuild"]);
+  });
+});
+
+// #358: a route (a same-thread jump past the last article) left the session
+// in the native mirror and ended; the Back that revealed the list's live layer
+// is answered by PTT's draw of that list, which only moved the cursor.
+describe("landing on a live layer from the native mirror", () => {
+  const T = (state, event, next, actions) =>
+    expect(transitionListSession(state, event)).toEqual({ next, actions });
+  const probe = (extra = {}) => ({
+    type: "resume-probe", holdReason: "passthrough", inFlightKind: null, kind: "clean-list",
+    hasNumberedRow: true, engageEligible: true, boardNameMatch: true, landedNumInBuffer: false, ...extra,
+  });
+
+  test("the idle probe lands on the layer instead of rebuilding from PTT's rows", () => {
+    T("functionMode", probe({ keepsLayer: true }), "active", ["resume-layer"]);
+    T("functionMode", probe({ keepsLayer: true, landedNumInBuffer: true }), "active", ["resume-layer"]);
+    T("functionMode", probe({ keepsLayer: false }), "active", ["resume-buffer", "rebuild"]);
+    T("functionMode", probe({ keepsLayer: true, boardNameMatch: false }), "active", ["resume-buffer", "rebuild"]);
+    T("functionMode", probe({ keepsLayer: true, inFlightKind: "leave-board" }), "functionMode", []);
+  });
+
+  test("results PTT left run their search again, or show PTT's list", () => {
+    const left = { keepsLayer: true, layerResultsLeft: true };
+    T("functionMode", probe({ ...left, layerSearch: "repeatable" }), "suspended", ["repeat-layer-search"]);
+    T("functionMode", probe({ ...left, layerSearch: null }), "active", ["drop-search-context", "resume-buffer", "rebuild"]);
+  });
+
+  describe("which screens answer the Back", () => {
+    const sessionIn = (state, holdReason, handoff, leaveHandoff = null) =>
+      Object.assign(Object.create(ListSession.prototype), {
+        _core: { navigationStack: { handoff } }, state, _holdReason: holdReason, _leaveHandoff: leaveHandoff,
+      });
+    const handoff = {};
+
+    test("a list parked under an article, or left in the native mirror by an ended route", () => {
+      expect(sessionIn("suspended", null, null)._answersBack()).toBe(true);
+      expect(sessionIn("functionMode", "passthrough", handoff)._answersBack()).toBe(true);
+    });
+
+    test("a leave sent from results is answered while its own Back lasts", () => {
+      expect(sessionIn("functionMode", null, handoff, handoff)._answersBack()).toBe(true);
+      expect(sessionIn("functionMode", null, handoff, {})._answersBack()).toBe(false);
+    });
+
+    test("a route still running, no Back being answered, or no native mirror is not an answer", () => {
+      expect(sessionIn("functionMode", "external", handoff)._answersBack()).toBe(false);
+      expect(sessionIn("functionMode", "passthrough", null)._answersBack()).toBe(false);
+      expect(sessionIn("active", null, handoff)._answersBack()).toBe(false);
+    });
   });
 });
 

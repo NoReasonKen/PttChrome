@@ -56,6 +56,13 @@ export function createUnderlay(core, layer, title, appBar = null) {
   return underlay;
 }
 
+// The area between the App Bar and the toolbar, where a page shows.
+export function pageArea() {
+  const bar = document.getElementById('mobileAppBar')?.getBoundingClientRect();
+  const toolbar = document.getElementById('mobileToolbar')?.getBoundingClientRect();
+  return { left: 0, top: bar?.bottom ?? 0, right: window.innerWidth, bottom: toolbar?.top ?? window.innerHeight };
+}
+
 // The real screen and its title bar, raised over the underlay to slide.
 export function holdSurfaces(core) {
   return raiseSurfaces([core.view.mainDisplay, document.getElementById('mobileAppBar')]);

@@ -92,6 +92,29 @@
   background-color: var(--mobile-chrome-background);
 }
 
+/* PTT's login screens on top after a reconnect (#348) look as an ordinary
+   login: the terminal on its own background, and nothing of the kept page
+   around it (article_gestures.js#_loginCovers). */
+.stackLoginCovers .stackUnderlay,
+.stackLoginCovers [data-stack-layer]:not([data-stack-layer="login"]) {
+  visibility: hidden;
+}
+
+.stackLoginCovers .main.stackMoving:not([data-stack-layer]) {
+  background-color: transparent;
+}
+
+/* The login screen frozen on the login page sliding, on an ordinary
+   login's background, and the App Bar meanwhile as an ordinary login's over
+   black: opaque over the kept page. */
+.main[data-stack-layer="login"] {
+  background-color: black;
+}
+
+#mobileAppBar.stackLoginBar {
+  background: linear-gradient(var(--mobile-chrome-background), var(--mobile-chrome-background)), black;
+}
+
 /* A page being opened shows only the loading state until PTT answers (#36). */
 .stackEntryLoading > * {
   visibility: hidden;

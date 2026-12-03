@@ -144,7 +144,8 @@ test('a next-in-thread jump with no later article slides back to the easy-readin
 });
 
 // After a jump in range the list below keeps its live layer (#74): the article
-// slides away over it, still without the native list.
+// slides away over it, still without the native list, and the real list that
+// takes over is that layer, the article opened from it selected (#123, #358).
 test('a next-in-thread jump past the last article after a jump in range slides back to the easy-reading list', async ({ page }) => {
   await bootThreadBoard(page, { open: 1120, fromList: true, thread: NEAR_REPLY_BOARD });
   await jump(page, ']');
@@ -152,7 +153,7 @@ test('a next-in-thread jump past the last article after a jump in range slides b
   await watchScreen(page);
   await jump(page, ']');
   await listActive(page);
-  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(1150);
+  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(1120);
   await expect(page.locator('.main').first().locator('.listCard[data-list-author="dave"]')).toBeVisible();
   const seen = await stopWatching(page);
   const real = seen.findIndex(entry => entry.cards && !entry.layer);

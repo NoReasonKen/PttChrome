@@ -148,8 +148,9 @@ N1 本身沒有變：探針仍然不碰 external，只有序列的擁有者能�
 - 去哪（`resumePlanFrom`，純函式）：
   - 在文章且知道本篇 AID（本篇的頁面位址 `pageRoute.addressOf`，內部用 `aidNavigation.currentPostAid`：免費網址列，落空用跳文落地記下的那篇——回到原處與搜尋回溯以 AID 開回的那篇也算；**不按 Q**，斷線當下沒有連線可問）⇒ `s<板>` → `#<aid>` → ⏎，落地照決策表還原列。
   - 在文章但問不到 AID ⇒ 退回那篇所在的列表（列表的板要等於文章的板）。只准用 AID 開文，編號會因刪文漂移。
-  - 文章列表 ⇒ `s<板>` → `<編號>⏎`（游標放回那篇，不開文）→ 停在列表，rebuild 時用 `matchBoardOnly` 還原視野。搜尋結果或文摘回到完整列表，不帶編號也不還原視野（搜尋結果改為自動重建，見 #22）。
+  - 文章列表 ⇒ `s<板>` → `#<錨點>⏎`（游標放回從這個列表開的那篇，不開文；錨點是列表頁面位址的文章代碼，#348，編號會因刪文漂移所以不用）→ 停在列表，rebuild 時用 `matchBoardOnly` 還原視野。沒有錨點只送 `s<板>`；錨點那篇被刪了，路線自己關掉 PTT 的「找不到」框，照樣停在列表。搜尋結果或文摘回到完整列表，不帶編號也不還原視野（搜尋結果改為自動重建，見 #22）。
   - 主功能表、看板列表、站內信、精華區 ⇒ 不回。
+- 留住的圖層（#348）：斷線時正在看的頁面底下還有活的圖層（返回途中，或文章／完整列表的下面有圖層），這一頁有頁面位址（搜尋結果、問不到代碼的文章沒有）、沒有進行中的搜尋足跡（它的接回會重建搜尋），而且好讀開著、不是自己登出，就不走上面的計畫：畫面與每一層都留著，登入回到主功能表後 PTT 在畫面背後被帶到這一頁的頁面位址（`NavigationStack.keepCurrent`／`awaitConnection`，`Handoff.bringShown` 經 `aidNavigation.startBring`），之後每次返回都立刻露出下一層，再用頁面路線把 PTT 帶過去，不送 PTT 自己的 ←。`capture` 只記 `{kind: 'kept'}`，不倒數、不還原列；PTT 在新連線畫出第一個畫面並停住後（`ReconnectResume._onSettled`；新連線上的本地重繪仍是留住頁面自己的畫面，不算），主功能表以外的登入畫面像開在留住頁面上的一頁滑進來蓋住它（`NavigationStack.loginShown`，`Handoff.cover`；滑進來時是凍結的這個登入畫面，`FrozenScreenLayer` 撐滿兩條列之間的整個區域、不透明，到位後換成真的終端機），期間返回不做事；登入頁在上面、直到它滑走為止，App Bar、工具列與留言列都和一般登入相同，看不到留住頁面的任何東西（`NavigationStack.showsLogin`：`toolbarContext` 給空的工具列、`showsArticleLayer` 為 false，滑走後 `Handoff.loginLeft` 才換回留住頁面的；終端機的格子比 App 區域小，登入頁滑進來之後，留住頁面的底層與圖層在它四周會露出來，所以隱藏到它離開為止，`ArticleGestures._loginCovers`）；到主功能表時這一頁像返回那樣滑走、露出留住的頁面（`NavigationStack.loginEnded`），滑走的這一頁凍結顯示最後一個停住的登入畫面（`FrozenScreenLayer`），不畫原生主功能表，之後才在背後帶 PTT 過去。
 - 列表 session 在斷線時被 disable 成 idle。`beginExternalNavigation({ fromIdle: true })` 讓它照樣停進外部 hold；否則 `s<板>` 落地那一幀 idle 會直接 seed，採用 server 的預設游標，之後的 `<編號>⏎` 就和本地選取對不上。列表好讀沒開時維持 idle。
 - 收手：自己登出不回；這條連線從沒登入過（重連失敗）就保留上一份；登入後離開主功能表、或 deep link 也在等登入（使用者剛給的連結較新）就作廢。`ReconnectResume` 要建在 `DeepLinkController` 之後，同一次 settle 讓 deep link 先跑。
 - 開關：好讀行為，跟著好讀開關（`enableEasyReading`）。好讀關掉時斷線不記，重連途中才關也在出發前作廢，停在主功能表。

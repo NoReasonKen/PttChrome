@@ -74,3 +74,29 @@ export class ScreenCopyLayer {
     this.screen = null;
   }
 }
+
+// A frame of the real screen, kept as it was drawn and re-rendered where the
+// real screen draws it: PTT's login screen on the login page sliding in or
+// away after a reconnect (#348). `lines` are copied rows (PTT's buffer is
+// written in place); `forceWidth` and `enhance` are those the screen drew it
+// with. Given an `area` ({ left, top, right, bottom }), the layer fills it,
+// the frame inset to the real screen's box, which can be smaller.
+export class FrozenScreenLayer extends ScreenCopyLayer {
+  constructor(view, kind, frame, area = null) {
+    super(view, kind);
+    this.frame = frame;
+    const main = view.mainDisplay;
+    const box = main.getBoundingClientRect();
+    // Where the real screen is drawn, apart from its slide.
+    const shift = parseFloat(getComputedStyle(main).translate) || 0;
+    const screen = { left: box.left - shift, top: box.top, right: box.right - shift, bottom: box.bottom };
+    const over = area || screen;
+    this._renderOver({ left: over.left, top: over.top, width: over.right - over.left, height: over.bottom - over.top },
+      frame.forceWidth, false, frame.enhance);
+    if (area) {
+      const inset = [screen.top - area.top, area.right - screen.right, area.bottom - screen.bottom, screen.left - area.left];
+      Object.assign(this.el.style, { boxSizing: 'border-box', padding: inset.map(px => Math.max(0, px) + 'px').join(' ') });
+    }
+    this.parent.appendChild(this.el);
+  }
+}

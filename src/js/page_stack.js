@@ -33,13 +33,33 @@ export function createPageStack() {
   return { pages: [] };
 }
 
+// A full article list's anchor is the article opened from it, once its code
+// is known (page_address.js): its address puts PTT's selection back on it.
+function anchoredBelow(pages) {
+  const n = pages.length;
+  const top = pages[n - 1];
+  const below = pages[n - 2];
+  if (top?.kind !== PAGE.ARTICLE || !top.aid || below?.kind !== PAGE.ARTICLE_LIST || below.results || below.digest ||
+      !sameBoard(below.board, top.board) || below.anchor === top.aid) return pages;
+  return [...pages.slice(0, n - 2), withAddress({ ...below, anchor: top.aid }), top];
+}
+
 // A verified entry. `fromBelow`: opened from the current page (an article
 // opened by its code from an article on its board too, #281); anything else
 // (search, an article code elsewhere, link, resume, board jump) starts a new
 // base.
 export function pushPage(stack, page, { fromBelow = false } = {}) {
   if (!fromBelow) return { pages: [withAddress(page)] };
-  return { pages: [...stack.pages, withAddress(page)] };
+  return { pages: anchoredBelow([...stack.pages, withAddress(page)]) };
+}
+
+// The current page's code, proved after it was stacked (#353): its address,
+// and the anchor of the list it was opened from.
+export function withArticleCode(stack, aid) {
+  const n = stack.pages.length;
+  const top = stack.pages[n - 1];
+  if (top?.kind !== PAGE.ARTICLE || !aid || top.aid === aid) return stack;
+  return { ...stack, pages: anchoredBelow([...stack.pages.slice(0, -1), withAddress({ ...top, aid })]) };
 }
 
 const samePage = (a, b) => a.kind === b.kind && sameBoard(a.board, b.board) &&
@@ -69,7 +89,7 @@ export function pageShown(stack, shown) {
   // (#123), as a tab the reader returns to; PTT's selection is moved back on
   // Back.
   if (fromList && shown.kind === PAGE.ARTICLE) {
-    const pages = [...stack.pages.slice(0, n - 1), withAddress(shown)];
+    const pages = anchoredBelow([...stack.pages.slice(0, n - 1), withAddress(shown)]);
     return { stack: { ...stack, pages }, kept: n - 1 };
   }
   return { stack: pushPage(createPageStack(), shown), kept: 0 };

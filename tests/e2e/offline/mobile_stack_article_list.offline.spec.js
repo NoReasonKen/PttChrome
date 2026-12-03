@@ -152,14 +152,19 @@ test('a reply that never arrives keeps the revealed list with a message; the nex
   expect((await waitRectStable(page, MAIN)).left).toBeCloseTo(0, 0);
 });
 
-test('a disconnect during the handoff ends it at once', async ({ page }) => {
+// The revealed list and the layers below stay until the reconnect (#348):
+// mobile_stack_reconnect.offline.spec.js follows them through it.
+test('a disconnect during the handoff keeps the revealed list', async ({ page }) => {
   await enterArticleFromList(page);
   await delayBackReply(page, 3000);
   const contact = await swipeOut(page);
   await contact.release();
   await expect.poll(() => page.evaluate(() => !!window.__backSent)).toBe(true);
   await page.evaluate(() => window.__stubWS.close());
-  await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 1000 });
+  await page.waitForTimeout(1000); // sleep-ok: the old behavior ended the handoff within this
+  await expect(page.locator(UNDERLAY)).toHaveCount(1);
+  await expect(page.locator(LAYER)).toBeVisible();
+  expect(await page.evaluate(() => window.__app.articleGestures.stack.keptOffline())).toBe(true);
 });
 
 test('a leave that cannot be sent brings the article back and sends nothing', async ({ page }) => {

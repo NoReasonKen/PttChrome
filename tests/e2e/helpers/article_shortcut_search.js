@@ -185,13 +185,15 @@ const NESTED_ARTICLES = [
 //   question (bbs.c#b_mark_read_unread): `u` all unread, `v` all read, `w`
 //   everything up to the cursor article read and the rest unread, anything
 //   else cancels. `state.readAnswers` records each answer line.
+// `pushCounts`: list rows show each article's push count in the
+//   recommendation column; `window.__shortcutServer.articles` can change it.
 // `ptList`: screens behave as PTT's do where the default server simplifies: a
 //   list's footer names its keys, (y)回應 among them, `s<board>` from a list
 //   lands on the board's full list, and the main menu has its title bar.
-async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = false, boardEntry = null, legacyCaptions = false, extraArticles = 0, digestExtras = false, leadingArticles = 0, homeMenu = false, dynamicRows = false, pinned = false, alphaLines = 0, urls = false, images = false, ptList = false, aidLinks = false, readMarks = false, mailbox = null } = {}) {
+async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = false, boardEntry = null, legacyCaptions = false, extraArticles = 0, digestExtras = false, leadingArticles = 0, homeMenu = false, dynamicRows = false, pinned = false, alphaLines = 0, urls = false, images = false, ptList = false, aidLinks = false, readMarks = false, mailbox = null, pushCounts = false } = {}) {
   if (startAtMain) await bootOffline(page, ptt);
   else await bootGestureArticle(page);
-  await installNestedServer(page, { surface: loggedIn || startAtMain ? 'main' : 'article', boardEntry, legacyCaptions, extraArticles, digestExtras, leadingArticles, homeMenu, dynamicRows, pinned, alphaLines, urls, images, ptList, aidLinks, readMarks, mailbox });
+  await installNestedServer(page, { surface: loggedIn || startAtMain ? 'main' : 'article', boardEntry, legacyCaptions, extraArticles, digestExtras, leadingArticles, homeMenu, dynamicRows, pinned, alphaLines, urls, images, ptList, aidLinks, readMarks, mailbox, pushCounts });
   if (startAtMain) {
     await waitScreenSettled(page, { 0: '主功能表' });
     return;
@@ -211,8 +213,10 @@ async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = 
 
 // A new PTT session on the same board data: it starts at the main menu after
 // login with a fresh cursor and no search. `deleted` carries over.
-async function nestedSessionAfterLogin(page, { deleted = [], legacyCaptions = false, extraArticles = 0, homeMenu = false } = {}) {
-  await installNestedServer(page, { surface: 'main', deleted, legacyCaptions, extraArticles, homeMenu });
+// `removedBoards`: boards PTT no longer opens (s<board> leaves the screen as it
+// was). Other options are bootNestedShortcutSearch's.
+async function nestedSessionAfterLogin(page, { deleted = [], legacyCaptions = false, extraArticles = 0, homeMenu = false, ...other } = {}) {
+  await installNestedServer(page, { surface: 'main', deleted, legacyCaptions, extraArticles, homeMenu, ...other });
 }
 
 async function installNestedServer(page, session) {
@@ -690,7 +694,9 @@ async function installNestedServer(page, session) {
           // The current-generation cursor marker replaces the first column.
           const mark = index === state.cursor ? '>' : ' ';
           const unread = state.unread.has(article.aid) ? '+' : ' ';
-          rows[3 + offset] = `${mark}${num.slice(1)} ${unread}   9/01 ${article.author.padEnd(12)} □ ${article.title}`;
+          // `pushCounts`: the recommendation column shows each article's pushes.
+          const push = session.pushCounts ? String(article.push || '').padStart(2) : '  ';
+          rows[3 + offset] = `${mark}${num.slice(1)} ${unread}${push} 9/01 ${article.author.padEnd(12)} □ ${article.title}`;
         });
         cursor = [4 + state.cursor - start, 1];
         if (state.surface === 'info') {
@@ -1180,7 +1186,9 @@ async function installNestedServer(page, session) {
       } else if (head === 's' || head === '#') {
         const end = rest.indexOf('\r');
         const value = rest.slice(1, end);
-        if (head === 's') {
+        if (head === 's' && (session.removedBoards || []).includes(value)) {
+          // PTT no longer has the board: the screen stays.
+        } else if (head === 's') {
           // From an article the board jump keeps its subset (aid_navigation).
           // Entering the board from the main menu starts on its full list
           // (bbs.c#enter_board resets currmode).
@@ -1257,7 +1265,7 @@ async function installNestedServer(page, session) {
       }
     };
     window.__shortcutServer = {
-      state, frame,
+      state, frame, articles,
       releaseResponses() { state.holdResponses = false; drain(); },
       // An article posted on PTT now: the newest, above the pinned ones.
       post(article) {
