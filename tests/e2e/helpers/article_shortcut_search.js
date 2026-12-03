@@ -889,8 +889,12 @@ async function installNestedServer(page, session) {
         return rest.slice(sequence ? sequence[0].length : 1);
       }
       if (rest.startsWith('\x1am')) {
-        if (session.mailbox && (state.surface === 'list' || state.surface === 'main'))
+        // A gem directory answers Ctrl+Z too (gem.c#a_menu_rec layers psb's
+        // bbs_global_cmds): ZA quits the gem menus on the way to the mailbox.
+        if (session.mailbox && ['list', 'main', 'gem'].includes(state.surface)) {
+          if (state.surface === 'gem') state.gemPath = [];
           state.surface = state.mails.length ? 'mailList' : 'nomail';
+        }
         return rest.slice(2);
       }
       if (state.surface === 'boardInfo') return boardInfoKey(rest, session.dynamicRows ? state.applicationRows : 24);

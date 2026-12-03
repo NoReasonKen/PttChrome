@@ -24,6 +24,11 @@ export const PAGE = Object.freeze({
   ARTICLE: 'article', ARTICLE_LIST: 'articleList', BOARD_LIST: 'boardList', HOME: 'home'
 });
 
+// The way back of a page left for the mailbox with none of its own (#325):
+// Back reveals the page and PTT is not brought there (NavigationStack.begin,
+// Handoff.sendFollow).
+export const NO_ROUTE_BACK = Object.freeze({ kind: 'none' });
+
 // The page with its address recorded.
 export function withAddress(page) {
   return { ...page, address: pageAddress(page) };

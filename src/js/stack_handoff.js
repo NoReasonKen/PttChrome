@@ -7,7 +7,7 @@
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { OWNER_ARTICLE_LIST, OWNER_BOARD_LIST } from './list_render_owner';
 import { MAIL_LIST_KEY, USER_LIST_KEY, isUserListKey, sameBoard } from './screen_titles';
-import { handoffStep, PAGE, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS } from './page_stack';
+import { handoffStep, PAGE, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS, NO_ROUTE_BACK } from './page_stack';
 import { i18n } from './i18n';
 import { STACK_NOTICE_MS, LOCAL_INPUT, stopLocal } from './stack_layer';
 import { searchGateFacts, searchKindOfKey, withBoardJump } from './article_search';
@@ -727,6 +727,9 @@ export class Handoff {
   sendFollow() {
     if (this.ended || this.stalled) return;
     this.followTimer = null;
+    // A page left for the mailbox with no way back (#325): PTT is not sent
+    // anywhere, and the page stays as one it did not follow.
+    if (this.jumpBack?.kind === NO_ROUTE_BACK.kind) return this.end('unexpected');
     if (this.follow?.(this.level, this.jumpBack, !!this.layer && !this.legs.length)) {
       return this.mark('sent', { level: this.level, target: this.target });
     }

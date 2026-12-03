@@ -17,8 +17,10 @@ import { MAIL_LIST_KEY, USER_LIST_KEY, gemBoardOfKey, gemTitleOfKey, isGemListKe
 import {
   createPageStack, pushPage, popPage, revealTarget, withLayer, backPastRevealed, spendsLayer, boundLayers, pageShown, PAGE,
   withArticleCode,
-  withAddress
+  withAddress,
+  NO_ROUTE_BACK
 } from './page_stack';
+import { ADDRESS } from './page_address';
 import { StackListLayer } from './stack_list_layer';
 import { boardListRouteOf, userListRoute } from './list_route';
 import { StackHomeLayer } from './stack_home_layer';
@@ -163,9 +165,9 @@ export class NavigationStack {
     if (!session) return this.dropPending();
     this._capture(PAGE.ARTICLE_LIST, board, () => StackListLayer.capture(core.view, 'article', session));
     if (this.pending) this.pending.fullList = fullList;
-    // A gem directory (#325) keeps the number of the item opened from it: the
-    // route back to the page over it goes through that number (gemRoute).
-    if (this.pending && isGemListKey(board)) this.pending.gemNum = core.listSession?._selectedNum ?? null;
+    // A gem directory (#325) keeps the row opened from it, its title and
+    // number: the page over it is addressed by that title (_gemOf).
+    if (this.pending && isGemListKey(board)) this.pending.gemPick = core.listSession?.selectedGemRow?.() || null;
     return this.pending;
   }
 
@@ -306,48 +308,22 @@ export class NavigationStack {
       return captured;
     }
     if (core.buf.pageState !== 2 || listBoard(core) == null || sameBoard(listBoard(core), MAIL_LIST_KEY)) return null;
-    // A gem directory (#325) is reached again by its route (gemRoute): taken
-    // before the capture, while the directory is the top of the stack.
-    const gem = isGemListKey(listBoard(core)) ? this.gemRoute() : null;
+    // A gem directory (#325) is reached again by its page address
+    // (gemOrigin): taken before the capture, while it is the top of the stack.
+    const gem = isGemListKey(listBoard(core)) ? this.gemOrigin() : null;
     const captured = this.captureList();
     if (!captured) return null;
-    if (isGemListKey(captured.board)) {
-      if (!gem) {
-        this.dropPending();
-        return null;
-      }
-      return Object.assign(captured, { jump: true, toMailbox: true, listRoute: gem });
-    }
+    Object.assign(captured, { jump: true, toMailbox: true });
+    // A page with no way back (a gem page without an address, results whose
+    // search cannot run again, a user list whose view is unknown) stays all
+    // the same: Back reveals it as a page PTT cannot follow (mailboxEnded).
+    if (isGemListKey(captured.board)) return gem ? Object.assign(captured, { listRoute: gem }) : captured;
     // The online user list (#199) is reached again by Ctrl+Z u (list_route.js).
     if (captured.board === USER_LIST_KEY) {
       const route = userListRoute(core.listSession?.userListView?.(), captured.board);
-      if (!route) {
-        this.dropPending();
-        return null;
-      }
-      return Object.assign(captured, { jump: true, toMailbox: true, listRoute: route });
+      return route ? Object.assign(captured, { listRoute: route }) : captured;
     }
-    const page = captured.layer?.listPage;
-    if (!captured.fullList && !page?.search) {
-      this.dropPending();
-      return null;
-    }
-    return Object.assign(captured, { jump: true, toMailbox: true });
-  }
-
-  // How many gem directories (#325) PTT is in under the gem page on top of
-  // the stack: the run of gem lists at the top, under an item read from one;
-  // 0 when the top is no gem page.
-  gemDepth() {
-    const pages = this.stack.pages;
-    let depth = pages.length - 1;
-    if (pages[depth]?.kind === PAGE.ARTICLE) depth--;
-    let count = 0;
-    while (depth >= 0 && pages[depth].kind === PAGE.ARTICLE_LIST && isGemListKey(pages[depth].board)) {
-      count++;
-      depth--;
-    }
-    return count;
+    return captured;
   }
 
   // The title of the gem directory on top of the stack (#325) when it is the
@@ -360,52 +336,49 @@ export class NavigationStack {
     return gemTitleOfKey(top.board).replace(/^◆\s*/, '') || top.gemTitle || '';
   }
 
-  // The route back to the gem page on top of the stack (#325), or null: a
-  // gem directory, or a gem item read from one. The digest at its root was
-  // entered from its board's list or results (gemEntered), so the route is
-  // the board, Tab to the digest (bbs.c#enter_digest), then each directory
-  // opened on the way and the item by the number they were opened from:
-  // { kind: 'gem', board, levels, item, label }. A directory or an item
-  // reached otherwise (an item read by f/b) has none.
-  gemRoute() {
-    const pages = this.stack.pages;
-    const top = pages.length - 1;
-    const item = pages[top]?.kind === PAGE.ARTICLE;
-    const dir = item ? top - 1 : top;
-    const isGem = depth => pages[depth]?.kind === PAGE.ARTICLE_LIST && isGemListKey(pages[depth].board);
-    if (dir < 1 || !isGem(dir)) return null;
-    let root = dir;
-    while (root > 1 && isGem(root - 1)) root--;
-    if (!this.captured[root - 1]?.toGem) return null;
-    const levels = [];
-    for (let depth = root; depth < dir; depth++) {
-      const num = this.captured[depth]?.gemNum;
-      if (!Number.isSafeInteger(num) || num < 1) return null;
-      levels.push(num);
+  // The way back to the gem page on top of the stack (#325) for a jump from
+  // it, or null: its digest address (page_address.js), which PageRoute.bring
+  // brings PTT to. A gem page reached otherwise (an item read by f/b) has
+  // none.
+  gemOrigin() {
+    const address = this._top()?.address;
+    if (address?.kind !== ADDRESS.DIGEST) return null;
+    return { kind: 'gem', board: address.board, address, aid: null, lineIndex: null, label: address.board };
+  }
+
+  // The digest address parts (page_address.digestAddress) of a gem page
+  // entered from `pending`, the page captured under it, or null. The digest
+  // over the board's list it was entered from is the root; a directory or an
+  // item opened from a gem directory with an address adds the title of the
+  // row it was opened from, with that row's number as a hint.
+  _gemOf(page, pending, below) {
+    if (pending.toGem && page.kind === PAGE.ARTICLE_LIST && isGemListKey(page.board)) {
+      const board = gemBoardOfKey(page.board);
+      return board ? { board, path: [], item: null, hints: { path: [] } } : null;
     }
-    let num = null;
-    if (item) {
-      const lower = this.captured[dir];
-      num = lower?.gemNum;
-      if (!lower || lower.opened !== pages[top].id || !Number.isSafeInteger(num) || num < 1) return null;
-    }
-    const board = gemBoardOfKey(pages[root].board);
-    return board ? { kind: 'gem', board, levels, item: num, aid: null, lineIndex: null, label: board } : null;
+    const parent = below?.gem;
+    const pick = pending.gemPick;
+    if (!parent || parent.item != null || !pick?.title || !isGemListKey(pending.board)) return null;
+    if (page.kind === PAGE.ARTICLE_LIST && pending.gemDir && pick.dir)
+      return { ...parent, path: [...parent.path, pick.title], hints: { path: [...parent.hints.path, pick.num] } };
+    if (page.kind === PAGE.ARTICLE && !pick.dir)
+      return { ...parent, item: pick.title, hints: { path: parent.hints.path, item: pick.num } };
+    return null;
   }
 
   // A board group's list (#229) is reached again by its route from the class
   // root (list_route.js), known from the board lists stacked over the
-  // dashboard; the page keeps it as `listRoute`. A list whose chain is
-  // not known is no lower page.
+  // dashboard; the page keeps it as `listRoute`. A list whose chain is not
+  // known (reached by PTT's own keys) is kept with no way back (#325).
   _captureBoardListForMailbox(session) {
     const top = this._top();
     const route = top?.kind === PAGE.BOARD_LIST
       ? boardListRouteOf(this.stack.pages, this.captured, session._variant, top.board) : null;
-    if (!route) return null;
-    this._capture(PAGE.BOARD_LIST, top.board, () => StackListLayer.capture(this.core.view, 'board', session.listPage?.()));
+    const board = top?.kind === PAGE.BOARD_LIST ? top.board : null;
+    this._capture(PAGE.BOARD_LIST, board, () => StackListLayer.capture(this.core.view, 'board', session.listPage?.()));
     if (!this.pending) return null;
     this.pending.boardListVariant = session._variant;
-    return Object.assign(this.pending, { jump: true, toMailbox: true, listRoute: route });
+    return Object.assign(this.pending, { jump: true, toMailbox: true }, route && { listRoute: route });
   }
 
   // A route back to the page a jump left could not reach it (#325): PTT's
@@ -417,13 +390,11 @@ export class NavigationStack {
   // PTT shows the mailbox list the page `captured` (captureMailbox's) was
   // left for: Back from it goes to that page by `origin`. Without a route
   // back the page is no lower page. Returns whether it is kept.
+  // Without a route back the page is kept all the same (#325): Back reveals
+  // it and stalls there, as on a page PTT does not follow (begin).
   mailboxEnded(captured, origin) {
     if (!captured || this.pending !== captured) return false;
-    if (!origin) {
-      this.dropPending();
-      return false;
-    }
-    captured.mailboxOrigin = origin;
+    captured.mailboxOrigin = origin || NO_ROUTE_BACK;
     return true;
   }
 
@@ -560,13 +531,13 @@ export class NavigationStack {
     if (pending.jumpBack) {
       this.stack.pages[depth] = { ...this.stack.pages[depth], jumpBack: pending.jumpBack };
     }
+    // A gem page (#325) records its digest address as it is stacked.
+    const gem = this._gemOf(page, pending, this.stack.pages[depth]);
+    if (gem) page = { ...page, gem };
     this.captured[depth]?.layer?.destroy();
     // PTT's selection in an article list starts on the article opened from it.
     pending.follows = page.id;
     pending.time = null;
-    // The gem item opened from a directory (#325), which the route back to it
-    // opens again by the directory's number for it (gemRoute).
-    if (page.kind === PAGE.ARTICLE && isGemListKey(pending.board)) pending.opened = page.id;
     if (pending.kind === PAGE.ARTICLE_LIST && page.kind === PAGE.ARTICLE && !pending.jumpBack) pending.layer?.opened?.();
     this.captured[depth] = pending;
     this.stack = pushPage(this.stack, page, { fromBelow: true });
@@ -1222,8 +1193,10 @@ export class NavigationStack {
       left: this._top()?.board || null,
       end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
     });
-    // A Back to a page stacked before a reconnect brings PTT there (#348).
-    const routed = !!revealed && !!this._top()?.routed;
+    // A Back to a page stacked before a reconnect brings PTT there (#348), as
+    // does one to a page left for the mailbox with no route back (#325):
+    // without an address it stalls at once, with no retry.
+    const routed = !!revealed && (!!this._top()?.routed || revealed.jumpBack?.kind === NO_ROUTE_BACK.kind);
     let sent = false;
     try {
       sent = h.start(() => (routed ? h.bringFirst() : send(h.jumpBack, !!h.layer)));

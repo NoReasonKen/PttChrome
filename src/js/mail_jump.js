@@ -3,23 +3,28 @@
 // destination, not a mail.
 //
 // The list opens by Ctrl+Z m (psb.c bbs_global_cmds → ZA 'm' → mail.c#m_read),
-// home_dashboard.openMail's keys. ZA works in PTT's lists and menus, not in
-// the pager (pmore dispatches no bbs_global_cmds), so an article is left for
-// its list first (←, in the same send). After the mailbox PTT returns to the
-// main menu, not to the page the jump left (ZA quits to the menu).
+// home_dashboard.openMail's keys. ZA works in PTT's lists and menus, a gem
+// directory included (gem.c#a_menu_rec takes bbs_global_cmds), not in the
+// pager (pmore and gem.c's More_ex dispatch no bbs_global_cmds), so an article
+// or a gem item is left for its list first: one ←, in the same send, which
+// the pager always answers with the list it was opened from. After the
+// mailbox PTT returns to the main menu, not to the page the jump left (ZA
+// quits to the menu).
 //
 // With easy reading on the phone the mailbox list is a jump page: the page it
 // was opened from stays alive under it (NavigationStack.captureMailbox), and
 // Back reveals it at once while the app brings PTT back to it by its route,
 // as for an article opened by its code (#281): an article by its board and
-// code, a board's article list by its board (aid_navigation.backToLayer).
-// That shows the board's full list; search results are shown again from
-// there by their search, run again behind their revealed layer
-// (list_session repeat-layer-search). A page without such a route (results
-// whose search cannot run again, a menu, a board list reached by PTT's own
-// keys) opens the mailbox as a new stack base, as a deep link does. A board
-// group's list opened from the dashboard is reached again by its route from
-// the class root, the online user list by Ctrl+Z u (list_route.js). An empty
+// code, a board's article list by its board, a gem page by its digest address
+// (aid_navigation.backToLayer). That shows the board's full list; search
+// results are shown again from there by their search, run again behind their
+// revealed layer (list_session repeat-layer-search). A page without such a
+// route (results whose search cannot run again, an article whose code is not
+// known, a board list reached by PTT's own keys) stays under the mailbox all
+// the same: Back reveals it as a page PTT cannot follow, with no retry
+// (NavigationStack.mailboxEnded). A board group's list opened from the
+// dashboard is reached again by its route from the class root, the online
+// user list by Ctrl+Z u (list_route.js). An empty
 // mailbox stacks nothing: PTT is brought back by the same route, and results
 // or a list ZA reaches stay on screen while it runs (results by their search
 // run again there, resume_search_results).
@@ -175,15 +180,14 @@ function jump(core, fromArticle) {
   let position = null;
   if (fromArticle) {
     // A gem item (#325) has no code of its own on its board: it is reached
-    // again through its digest (NavigationStack.gemRoute).
+    // again through its digest address (NavigationStack.gemOrigin).
     origin = articleOrigin(core, bookmark) ||
-      (core.listSession?.gemArticleShown?.() ? core.navigationStack?.gemRoute?.() || null : null);
-    if (origin && gestures?.captureMailboxLayer) left = gestures.captureMailboxLayer();
+      (core.listSession?.gemArticleShown?.() ? core.navigationStack?.gemOrigin?.() || null : null);
+    left = gestures?.captureMailboxLayer?.() || null;
   } else {
     left = gestures?.captureMailboxLayer?.() || null;
     // A board group's list: its route from the class root (list_route).
     origin = left?.listRoute || listOrigin(bookmark, left);
-    if (!origin) dropLeft();
     // Results: an empty mailbox gives them back by their search,
     // run again on the board's full list, at the position the reader left.
     if (origin?.kind === 'board' && left?.layer?.listPage?.search) {
@@ -198,12 +202,18 @@ function jump(core, fromArticle) {
   // mailbox, and the list session takes it back. It is no page of this jump,
   // so it stays under the article until PTT shows the mailbox.
   hold.overArticle = fromArticle;
+  // Before PTT showed the mailbox, an article left stays on screen, held as
+  // after any failed run over an article (aid_navigation._fail): its message,
+  // and pull to refresh. PTT's list under it is not shown.
   const fail = () => {
     stopWatch();
     dropLeft();
+    const holdArticle = hold.overArticle && !!core.articleHold?.hold;
+    if (holdArticle)
+      core.articleHold.hold({ source: 'mailJump', reason: 'mailboxNotShown', text: FAIL_HINT + '，下拉重新整理以重試。' });
     hold.release();
     finish('fail');
-    hint(core, FAIL_HINT, HINT_ERROR);
+    if (!holdArticle) hint(core, FAIL_HINT, HINT_ERROR);
   };
   // PTT shows the mailbox list: easy reading presents it in the settle that
   // brought it, and it slides in over the page left (ArticleGestures
@@ -233,7 +243,7 @@ function jump(core, fromArticle) {
   // stay on screen (the hold) while PTT runs their search again on
   // the board's full list; the list then takes PTT's results over. A gem
   // page (#325) stays on screen the same way while PTT goes to the board,
-  // Tab and the directories on its route (gemRoute).
+  // Tab and the directories of its digest address (PageRoute.bring).
   const empty = () => {
     dropLeft();
     // A list ZA reaches (a board group's, the online user list) by its keys.
@@ -269,17 +279,11 @@ function jump(core, fromArticle) {
       onFlushed: fail
     });
   };
-  // A gem page (#325) is left for its board's list first, one ← per
-  // directory the stack knows PTT is in (one when it knows none), after the
-  // item's own: the item's pager dispatches no Ctrl+Z. A directory answers
-  // Ctrl+Z on pttbbs master (bbs_global_cmds), so its ← steps may not be
-  // needed there; they reach the mailbox either way.
-  const ls = core.listSession;
-  const gem = fromArticle ? !!ls?.gemArticleShown?.() : !!ls?.isGemList?.();
-  const gemLefts = gem ? Math.max(1, core.navigationStack?.gemDepth?.() || 0) : 0;
+  // Ctrl+Z m where PTT shows a list or a menu, a gem directory included
+  // (#325); from the pager, after the one ← to the list it was opened from.
   const steps = [
     {
-      keys: KEY_LEFT.repeat((fromArticle ? 1 : 0) + gemLefts) + ZA_MAIL,
+      keys: (fromArticle ? KEY_LEFT : '') + ZA_MAIL,
       kind: 'mail-jump',
       timeoutMs: STEP_TIMEOUT_MS,
       expect: (snap, facts) => (isNoMailNotice(facts) ? { empty: true } : isMailListScreen(facts)),

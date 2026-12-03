@@ -94,30 +94,28 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
     expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, expect.objectContaining({ kind: "aid", board: "Test", aid: "1gIeu-3A" }));
   });
 
-  // PTT's gem area answers no Ctrl+Z of its own: a gem page (#325) is left
-  // for its board's list first, one ← per gem level, in the same send.
-  test("a gem directory is left for its board's list, one ← per level, then Ctrl+Z m", () => {
-    const { core } = setup();
+  // A gem directory (#325) answers Ctrl+Z itself (gem.c#a_menu_rec takes
+  // bbs_global_cmds): nothing is counted from what the stack believes.
+  test("a gem directory sends Ctrl+Z m at once, however deep", () => {
+    const { core, left } = setup();
     core.listSession.isGemList = () => true;
-    core.navigationStack.gemDepth = () => 2;
+    left.listRoute = { kind: "gem", board: "Test", address: { kind: "digest", board: "Test", path: ["A", "B"], item: null } };
     expect(openMailbox(core)).toBe(true);
-    expect(stepOf().keys).toBe("\x1b[D\x1b[D\x1am");
+    expect(stepOf().keys).toBe("\x1am");
+    stepOf().onDone(true);
+    expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, left.listRoute);
   });
 
-  test("a gem item is left for its directory, then for its board's list", () => {
-    const { core } = setup({ on: "article" });
+  test("a gem item is left for its directory by its pager's one ←; its route back is its digest address", () => {
+    const { core, left } = setup({ on: "article" });
     core.listSession.gemArticleShown = () => true;
     core.aidNavigation.currentPostAid = () => null;
-    core.navigationStack.gemDepth = () => 1;
-    expect(openMailbox(core)).toBe(true);
-    expect(stepOf().keys).toBe("\x1b[D\x1b[D\x1am");
-  });
-
-  test("a gem page the stack does not know is left by one ←", () => {
-    const { core } = setup();
-    core.listSession.isGemList = () => true;
+    const origin = { kind: "gem", board: "Test", address: { kind: "digest", board: "Test", path: ["A"], item: "x" } };
+    core.navigationStack.gemOrigin = () => origin;
     expect(openMailbox(core)).toBe(true);
     expect(stepOf().keys).toBe("\x1b[D\x1am");
+    stepOf().onDone(true);
+    expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, origin);
   });
 
   test("results kept with a search to run again come back by their board", () => {
@@ -130,15 +128,42 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
     expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, expect.objectContaining({ kind: "board", board: "Test", list: null }));
   });
 
-  test("a list with no route back (results whose search cannot run again) opens the mailbox with no page kept", () => {
-    const { core } = setup({ bookmark: { list: { mode: "select", board: "Test" } } });
+  // A page with no address stays under the mailbox all the same (#325):
+  // Back reveals it as a page PTT cannot follow (NavigationStack.mailboxEnded).
+  test("a list with no route back (results whose search cannot run again) stays under the mailbox with no route", () => {
+    const { core, left } = setup({ bookmark: { list: { mode: "select", board: "Test" } } });
     expect(openMailbox(core)).toBe(true);
-    expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
+    expect(core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
     stepOf().onDone(true);
-    expect(core.articleGestures.mailboxEnded).not.toHaveBeenCalled();
+    expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, null);
   });
 
-  test("PTT not showing the mailbox fails with a hint and drops the page kept", () => {
+  test("an article whose code is not known stays under the mailbox with no route", () => {
+    const { core, left } = setup({ on: "article" });
+    core.aidNavigation.currentPostAid = () => null;
+    expect(openMailbox(core)).toBe(true);
+    expect(core.articleGestures.captureMailboxLayer).toHaveBeenCalled();
+    stepOf().onDone(true);
+    expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, null);
+  });
+
+  // Rule 4: a failure stays on the reader's page. The article is held, as
+  // after any failed run over an article, not released onto PTT's list.
+  test("PTT not showing the mailbox from an article holds the article with a pull-to-retry message", () => {
+    const { core, hold, record } = setup({ on: "article" });
+    core.articleHold = { hold: vi.fn() };
+    openMailbox(core);
+    stepOf().onFail();
+    expect(core.articleHold.hold).toHaveBeenCalledWith(expect.objectContaining({
+      source: "mailJump", text: FAIL + "，下拉重新整理以重試。"
+    }));
+    expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
+    expect(core.articleHold.hold.mock.invocationCallOrder[0]).toBeLessThan(hold.release.mock.invocationCallOrder[0]);
+    expect(record.end).toHaveBeenCalledWith(expect.anything(), "fail");
+    expect(hints(core)).toEqual([]);
+  });
+
+  test("PTT not showing the mailbox from a list fails with a hint and drops the page kept", () => {
     const { core, hold, record } = setup();
     openMailbox(core);
     stepOf().onFail();

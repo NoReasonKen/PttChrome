@@ -243,6 +243,41 @@ test('a deleted article tapped on a list revealed after the reconnect says the l
   expect(await sent(page, from)).not.toContain('#1gIeu-3A\r\r');
 });
 
+// A digest item (#325) copies its post, URL line included: the item is
+// brought back by its digest address, through the board's digest, never as
+// the post by that URL line.
+test('a disconnect on a digest item brings PTT back to the item through the digest, not to the post it copies', async ({ page }) => {
+  await openAlphaFromDashboard(page);
+  await pressBack(page);
+  await layersGone(page);
+  await waitList(page, BOARD);
+  await page.locator('[data-key="__more"]').tap();
+  await page.locator('[data-key="__digest"]').tap();
+  await expect.poll(() => surface(page)).toBe('gem');
+  await waitIdle(page);
+  await tapCard(page, 'Delta topic');
+  await expect.poll(() => surface(page)).toBe('gemArticle');
+  await waitArticle(page, 'Delta');
+  await keptAcrossDisconnect(page, 'article');
+  await reconnect(page);
+  await layersGone(page);
+  await waitArticle(page, 'Delta');
+  expect(await surface(page)).toBe('gemArticle');
+  expect(await sent(page)).toMatch(/sTest\r[^]*\t[^]*2\r[^]*\r/);
+  expect(await sent(page)).not.toContain('#1gIeu-3D');
+  // Still a digest item: read-only.
+  await expect(page.locator('[data-key="__reply"]')).toBeDisabled();
+
+  // Back reveals the digest at once; PTT is brought to it by the board and Tab.
+  const from = await sentCount(page);
+  await pressBack(page);
+  await expect(page.locator(SHOWN('articleList'))).toBeVisible({ timeout: 1000 });
+  await layersGone(page);
+  await expect.poll(() => surface(page)).toBe('gem');
+  expect(await page.evaluate(() => window.__app.listSession.isGemList())).toBe(true);
+  expect(await sent(page, from)).not.toContain('#1gIeu-3D');
+});
+
 test('a board PTT no longer opens leaves the kept page shown with the message', async ({ page }) => {
   await openAlphaFromDashboard(page);
   await keptAcrossDisconnect(page, 'article');

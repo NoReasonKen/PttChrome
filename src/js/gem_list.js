@@ -19,6 +19,7 @@
 //   [69,79)  date `[mm/dd/yy]`
 
 import { rowToText } from './comment_parse';
+import { charCells } from './string_util';
 
 export const GEM_TITLE_COL_START = 10;
 export const GEM_TITLE_COL_END = 56;
@@ -36,9 +37,25 @@ function cellsText(chars, start, end) {
 // directory (◆).
 export function parseGemListRow(chars) {
   if (!chars || chars.length < GEM_TITLE_COL_START + 2) return null;
-  const num = NUMBER_RE.exec(cellsText(chars, 0, GEM_TITLE_COL_START));
+  return parseColumns((start, end) => cellsText(chars, start, end));
+}
+
+// The same row as text (a screen's row text, as the command queue's facts
+// carry it): each character takes its cells on the screen.
+export function parseGemListRowText(text) {
+  const cells = [];
+  for (const ch of String(text || '')) {
+    cells.push(ch);
+    for (let n = charCells(ch); n > 1; n--) cells.push('');
+  }
+  if (cells.length < GEM_TITLE_COL_START + 2) return null;
+  return parseColumns((start, end) => cells.slice(start, end).join(''));
+}
+
+function parseColumns(text) {
+  const num = NUMBER_RE.exec(text(0, GEM_TITLE_COL_START));
   if (!num) return null;
-  const titled = cellsText(chars, GEM_TITLE_COL_START, GEM_TITLE_COL_END).trim();
+  const titled = text(GEM_TITLE_COL_START, GEM_TITLE_COL_END).trim();
   const mark = titled.charAt(0);
   const dir = mark === '◆';
   const title = mark === '◆' || mark === '◇' ? titled.slice(1).trim() : titled;
@@ -46,7 +63,7 @@ export function parseGemListRow(chars) {
     num: parseInt(num[1], 10),
     dir: dir,
     title: title,
-    owner: cellsText(chars, GEM_TITLE_COL_END, GEM_OWNER_COL_END).trim(),
-    date: cellsText(chars, GEM_OWNER_COL_END, GEM_DATE_COL_END).trim()
+    owner: text(GEM_TITLE_COL_END, GEM_OWNER_COL_END).trim(),
+    date: text(GEM_OWNER_COL_END, GEM_DATE_COL_END).trim()
   };
 }

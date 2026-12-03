@@ -32,7 +32,7 @@
 //     ⇒ 停在 PTT 原生的登入落點（主功能表）。
 
 import { isMainMenuRow } from './aid_navigation';
-import { ADDRESS } from './page_address';
+import { ADDRESS, digestAddress, sameAddress } from './page_address';
 import { recordFor } from './reading_record';
 import { boardNameFromKey, sameBoard } from './screen_titles';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
@@ -104,6 +104,7 @@ export function planFromSnapshot(snap, now) {
   if (!(now - snap.at >= 0 && now - snap.at <= SNAPSHOT_MAX_AGE_MS)) return null;
   const plan = snap.plan;
   if (!plan || typeof plan.board !== 'string' || !plan.board) return null;
+  if (plan.kind === 'digest') return digestPlanFrom(plan);
   if (plan.kind !== 'article' && plan.kind !== 'list') return null;
   if (plan.kind === 'article' && !plan.aid) return null;
   if (plan.search && (plan.kind !== 'list' || !validateSearchResultsContext(plan.search, plan.board))) return null;
@@ -135,7 +136,8 @@ export function isResumeToastTarget(el) {
 //                                              （列表的 page address，#353；搜尋結果
 //                                              ／文摘不帶）
 //   null                                       ：沒有可回的地方（主功能表、看板列表、
-//                                              站內信、精華區…）
+//                                              站內信…）. A gem page resumes by its
+//                                              digest address instead (readingPlan).
 // post：{ board, aid } | null（the article's page address, page_route.addressOf）。
 // listAddress: the list's page address in the stack (page_address.js), whose
 // anchor puts PTT's selection back on that article, or null.
@@ -171,9 +173,35 @@ export function resumePlanFrom(bm, post, searchContext, searchPosition, listAddr
   return plan;
 }
 
+// A gem page (#325) resumes by the digest address the stack recorded for it:
+// PTT's screen cannot tell which digest item or directory it is, and an item
+// copied from an article carries that article's URL line, which is not the
+// page read. A directory's row numbers are not kept (the route finds its rows
+// by title), so its list position is not restored; an item's reading line is.
+//   { kind: 'digest', board, address, bookmark }
+function digestPlan(address, bookmark) {
+  return {
+    kind: 'digest',
+    board: address.board,
+    address,
+    bookmark: Object.assign({}, bookmark, { list: null })
+  };
+}
+
+// A stored digest plan, rebuilt from its parts so a malformed one is refused.
+function digestPlanFrom(plan) {
+  const a = plan.address;
+  if (!a || a.kind !== ADDRESS.DIGEST || !Array.isArray(a.path)) return null;
+  const address = digestAddress(a.board, a.path, a.item ?? null, a.hints || {});
+  if (!address || !sameBoard(address.board, plan.board)) return null;
+  return { ...plan, address };
+}
+
 // The article being read is the page address PTT has verifiably presented
 // (page_route.addressOf: its URL line or the last verified landing).
 function readingPlan(core, buf, bookmark) {
+  const current = core.navigationStack?.currentAddress?.();
+  if (current?.kind === ADDRESS.DIGEST) return digestPlan(current, bookmark);
   const address = bookmark.article ? core.pageRoute?.addressOf() : null;
   const post = address && address.kind === ADDRESS.ARTICLE ? { board: address.board, aid: address.aid } : null;
   const search = readSearchResultsContext(core);
@@ -183,6 +211,7 @@ function readingPlan(core, buf, bookmark) {
 }
 
 function sameReadingPlace(a, b) {
+  if (a?.kind === 'digest' || b?.kind === 'digest') return !!(a && b && sameAddress(a.address, b.address));
   return !!(a && b && a.kind === b.kind && a.board.toLowerCase() === b.board.toLowerCase() &&
     a.aid === b.aid && JSON.stringify(a.search || null) === JSON.stringify(b.search || null));
 }
@@ -603,7 +632,8 @@ ReconnectResume.prototype = {
     };
     el.style.setProperty('--resume-countdown', OPEN_RESUME_DELAY_MS + 'ms');
     el.querySelector('.resumeLastPlaceText').textContent =
-      (plan.fromOpen ? '即將回到上次的地方：' : '即將回到斷線前的位置：') + plan.board + (plan.kind === 'article' ? ' 的文章' : ' 看板');
+      (plan.fromOpen ? '即將回到上次的地方：' : '即將回到斷線前的位置：') + plan.board +
+      (plan.kind === 'article' ? ' 的文章' : plan.kind === 'digest' ? ' 看板的精華區' : ' 看板');
     // Shown again, the bar restarts full (display none ends its animation).
     el.hidden = false;
   },

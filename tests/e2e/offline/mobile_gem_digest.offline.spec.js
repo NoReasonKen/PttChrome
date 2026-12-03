@@ -230,11 +230,12 @@ test.describe('the digest in easy reading', () => {
     await expect(page.locator('#commentBar')).toBeVisible();
     expect(await page.evaluate(() => window.__shortcutServer.state.open.aid)).toBe('1gIeu-3D');
     expect(await hinted(page, '操作逾時')).toBe(false);
-    // The item only copies the post: PTT is brought back to it by its route
-    // through the digest, never to the post by its page address (#353).
+    // The item only copies the post: PTT is brought back to it by its digest
+    // address, the item's title under the digest, never to the post (#353).
     await expect.poll(() => pages(page)).toEqual(['articleList', 'articleList', 'article', 'article']);
     const addresses = await page.evaluate(() => window.__app.navigationStack.stack.pages.map((p) => p.address));
-    expect(addresses[2]).toBeNull();
+    expect(addresses[1]).toMatchObject({ kind: 'digest', board: 'Test', path: [], item: null });
+    expect(addresses[2]).toMatchObject({ kind: 'digest', board: 'Test', path: [], item: '[Talk] Delta topic' });
     expect(addresses[3]).toMatchObject({ kind: 'article', board: 'Test', aid: '1gIeu-3D' });
   });
 
@@ -542,7 +543,7 @@ test.describe('the digest in easy reading', () => {
     expect(await hinted(page, '操作逾時')).toBe(false);
   });
 
-  test('the mailbox over a directory: Back reveals it while PTT goes to the digest, then the directory by its number', async ({ page }) => {
+  test('the mailbox over a directory: Back reveals it while PTT goes to the digest, then the directory by its title at its number', async ({ page }) => {
     await mailboxList(page);
     await page.evaluate(() => {
       window.__shortcutServer.state.gemDirs = [{ title: '[收藏] Kept', items: [{ aid: '1gIeu-3A' }] }];
@@ -560,7 +561,7 @@ test.describe('the digest in easy reading', () => {
     expect(await hinted(page, '操作逾時')).toBe(false);
   });
 
-  test('the mailbox over a digest item: Back reveals the item while PTT opens it again by its number, still read-only', async ({ page }) => {
+  test('the mailbox over a digest item: Back reveals the item while PTT opens it again by its title at its number, still read-only', async ({ page }) => {
     await mailboxList(page);
     await openDigest(page);
     await tapCard(page, 'Delta topic');
@@ -573,6 +574,76 @@ test.describe('the digest in easy reading', () => {
     await expect(page.locator('[data-key="X"]')).toBeDisabled();
     await expect(page.locator('[data-key="__reply"]')).toBeDisabled();
     expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  // The digest changed while the mailbox was shown (#325): the route goes by
+  // the item's title, its old number only where it looks first.
+  const NOT_FOLLOWED = /PTT 沒有跟著回到這一頁|PTT did not follow/;
+  async function itemThenMailbox(page) {
+    await mailboxList(page);
+    await openDigest(page);
+    await tapCard(page, 'Delta topic');
+    await waitArticle(page, 'Delta');
+    await settled(page);
+    await clearSent(page);
+    await tapNewMail(page);
+    await mailListShown(page);
+  }
+
+  test('the mailbox over a digest item that moved up: Back opens that item again, found by its title', async ({ page }) => {
+    await itemThenMailbox(page);
+    // Beta left the digest: Delta is item 1 now, and there is no item 2.
+    await page.evaluate(() => { window.__shortcutServer.state.deleted.add('1gIeu-3B'); });
+    await clearSent(page);
+    await nativeBack(page);
+    await expect(page.locator(ARTICLE_LAYER)).toHaveCount(0, { timeout: 10000 });
+    await settled(page);
+    expect(await surface(page)).toBe('gemArticle');
+    await waitArticle(page, 'Delta');
+    expect(await sent(page)).toMatch(/sTest\r[^]*\t[^]*2\r[^]*1\r[^]*\r/);
+    await expect(page.locator('[data-key="__reply"]')).toBeDisabled();
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  test('the mailbox over a digest item that left the digest: Back keeps the item shown, stalled, and opens nothing', async ({ page }) => {
+    await itemThenMailbox(page);
+    await page.evaluate(() => { window.__shortcutServer.state.deleted.add('1gIeu-3D'); });
+    await clearSent(page);
+    await nativeBack(page);
+    await expect(page.locator('.ListHint')).toContainText(NOT_FOLLOWED, { timeout: 10000 });
+    await expect(page.locator(shownLayer(ARTICLE_LAYER))).toBeVisible();
+    // PTT is left on the digest: no item was opened in Delta's place.
+    expect(await surface(page)).toBe('gem');
+    expect(await sent(page)).toMatch(/sTest\r[^]*\t[^]*2\r/);
+    // No → and no ⏎ of its own after the Tab: only the number jump.
+    expect(await sent(page)).not.toMatch(/\t[^]*(\x1b\[C|\D\r)/);
+    expect(await hinted(page, '原生畫面')).toBe(false);
+    expect(await page.evaluate(() => window.__app.articleGestures.stack.handingOff)).toBe(true);
+  });
+
+  // An item read by b has no digest address: the app cannot tell PTT how to
+  // reach it again. The mailbox still opens over it, and Back reveals it as
+  // a page PTT cannot follow, with nothing sent for it (#325).
+  test('the mailbox over a digest item read by b: Back reveals it, stalled, and sends nothing for it', async ({ page }) => {
+    await mailboxList(page);
+    await openDigest(page);
+    await tapCard(page, 'Delta topic');
+    await waitArticle(page, 'Delta');
+    await page.locator('[data-key="__more"]').tap();
+    await page.locator('[data-key="__threadNav"] [data-key="b"]').tap();
+    await waitArticle(page, 'Beta');
+    await settled(page);
+    await clearSent(page);
+    await tapNewMail(page);
+    await mailListShown(page);
+    expect((await stackPages(page)).slice(-2)).toEqual([['article', 'none:undefined'], ['articleList', null]]);
+    await clearSent(page);
+    await nativeBack(page);
+    await expect(page.locator(shownLayer(ARTICLE_LAYER))).toBeVisible();
+    await expect(page.locator('.ListHint')).toContainText(/PTT 沒有跟著回到這一頁，可繼續返回上一頁|PTT did not follow/, { timeout: 10000 });
+    expect(await sent(page)).toBe('');
+    expect(await surface(page)).toBe('mailList');
+    expect(await hinted(page, '原生畫面')).toBe(false);
   });
 
   // A gem page at a later item: PTT's Tab and → put its cursor on the first

@@ -2,7 +2,7 @@
 // whatever page PTT shows next, and the page being left is not that answer.
 // Also the post-time order a list layer's selection follows (#74).
 import { NavigationStack, postedBefore } from '../../src/js/navigation_stack';
-import { PAGE } from '../../src/js/page_stack';
+import { PAGE, NO_ROUTE_BACK } from '../../src/js/page_stack';
 import { openArticleKey } from '../../src/js/stack_handoff';
 import { setupI18n, i18n } from '../../src/js/i18n';
 
@@ -158,8 +158,8 @@ test('the article page of a mail is on the mailbox', () => {
 });
 
 // The page the inbox's new-mail item leaves (#325) stays under the mailbox
-// list only with a route back, and only once list easy reading presents that
-// list (the stacking itself: mobile_inbox_mail_jump.offline.spec.js).
+// list once list easy reading presents that list, with its route back or
+// none (the stacking itself: mobile_inbox_mail_jump.offline.spec.js).
 describe('the page kept for the mailbox list', () => {
   function kept() {
     const { core } = fakeCore();
@@ -171,11 +171,13 @@ describe('the page kept for the mailbox list', () => {
   }
   const ORIGIN = { kind: 'board', board: 'Test', aid: null, lineIndex: null, label: 'Test 看板' };
 
-  test('without a route back it is dropped', () => {
+  // Back reveals it and stalls there, with no retry (NavigationStack.begin).
+  test('without a route back it is kept, as a page PTT cannot be brought to', () => {
     const { stack, captured } = kept();
-    expect(stack.mailboxEnded(captured, null)).toBe(false);
-    expect(captured.layer.destroy).toHaveBeenCalled();
-    expect(stack.pending).toBeNull();
+    expect(stack.mailboxEnded(captured, null)).toBe(true);
+    expect(captured.layer.destroy).not.toHaveBeenCalled();
+    expect(captured.mailboxOrigin).toBe(NO_ROUTE_BACK);
+    expect(stack.pending).toBe(captured);
   });
 
   test('with one it waits for the mailbox list to be presented', () => {
@@ -194,6 +196,38 @@ describe('the page kept for the mailbox list', () => {
     stack.pending = { kind: PAGE.ARTICLE, board: 'Test' };
     expect(stack.mailboxEnded(captured, ORIGIN)).toBe(false);
     expect(captured.mailboxOrigin).toBeUndefined();
+  });
+});
+
+// A gem page (#325) records its digest address as it is stacked: the root
+// over the board's list it was entered from, then the title of each row
+// opened, with its number as a hint only.
+describe("a gem page's digest address", () => {
+  const stack = () => new NavigationStack(fakeCore().core);
+  const ROOT_KEY = '【精華文章】Test ◆ [文摘]';
+  const root = { board: 'Test', path: [], item: null, hints: { path: [] } };
+
+  test('the digest over its board list is the root', () => {
+    const page = { kind: PAGE.ARTICLE_LIST, board: ROOT_KEY };
+    expect(stack()._gemOf(page, { toGem: true, board: 'Test' }, { kind: PAGE.ARTICLE_LIST, board: 'Test' })).toEqual(root);
+  });
+
+  test('a directory and an item add the title of the row opened', () => {
+    const below = { kind: PAGE.ARTICLE_LIST, board: ROOT_KEY, gem: root };
+    const dir = stack()._gemOf({ kind: PAGE.ARTICLE_LIST, board: '【精華文章】Test ◆ Beta' },
+      { board: ROOT_KEY, gemDir: true, gemPick: { num: 2, title: 'Beta', dir: true } }, below);
+    expect(dir).toEqual({ board: 'Test', path: ['Beta'], item: null, hints: { path: [2] } });
+    const item = stack()._gemOf({ kind: PAGE.ARTICLE, board: 'Other' },
+      { board: '【精華文章】Test ◆ Beta', gemPick: { num: 5, title: 'an item', dir: false } },
+      { kind: PAGE.ARTICLE_LIST, board: '【精華文章】Test ◆ Beta', gem: dir });
+    expect(item).toEqual({ board: 'Test', path: ['Beta'], item: 'an item', hints: { path: [2], item: 5 } });
+  });
+
+  test('none without the row opened or a parent with an address', () => {
+    const below = { kind: PAGE.ARTICLE_LIST, board: ROOT_KEY, gem: root };
+    expect(stack()._gemOf({ kind: PAGE.ARTICLE, board: 'Other' }, { board: ROOT_KEY, gemPick: null }, below)).toBeNull();
+    expect(stack()._gemOf({ kind: PAGE.ARTICLE, board: 'Other' },
+      { board: ROOT_KEY, gemPick: { num: 1, title: 'x', dir: false } }, { kind: PAGE.ARTICLE_LIST, board: ROOT_KEY })).toBeNull();
   });
 });
 

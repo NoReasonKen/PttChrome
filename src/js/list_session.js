@@ -92,6 +92,7 @@ import { isArticleListFooter, isGemListFooter, isMailListFooter, isSubListFooter
 import { recordFor, listRecordMatches, landingCursorNum } from './reading_record';
 import { parseUserListRow } from './user_list';
 import { parseGemListRow } from './gem_list';
+import { gemRowMatches } from './page_route';
 import { markReadPromptShown } from './mark_read_prompt';
 import {
   readSearchResultsContext, recordSearchResults, clearSearchResultsContext, validateSearchResultsContext
@@ -1079,6 +1080,8 @@ const INPLACE_KEYS = '=\\]+[-<,.>{}t';
 const NATIVE_RESUME_HINT = '（操作完成後自動恢復好讀）';
 const RETRY_HINT = '，下拉重新整理以重試';
 const FAILED_KEY_HINT = '列表操作失敗：下拉重新整理以重試';
+// PTT's row of the number chosen in a gem directory has another title (#325).
+const GEM_ROW_MOVED_HINT = '精華區已更新：這個位置已經不是剛剛選的項目';
 // A sequence of PttChrome's own landed on a screen that is not the list (#206).
 const LANDING_UNRECOGNISED = '列表操作的結果無法辨識';
 
@@ -3166,7 +3169,10 @@ ListSession.prototype = {
   // another article.
   _enqueueCursorSyncJump: function(kind, onSynced, onFail, onMoved) {
     // 身分基準＝**跳之前**使用者畫面上那一列的作者／主題（見 onDone 的驗證）。
-    this._enqueueCursorJump(this._selectedNum, this._selectedRowIdentity(), kind, onSynced, onFail, onMoved);
+    // A gem directory's row (#325) is checked by its title instead.
+    const gem = this.isGemList() ? this.selectedGemRow() : null;
+    const anchor = gem ? { gem } : this._selectedRowIdentity();
+    this._enqueueCursorJump(this._selectedNum, anchor, kind, onSynced, onFail, onMoved);
   },
 
   // The number jump itself: PTT's cursor to `num`. `anchor` (the row's author
@@ -3218,7 +3224,17 @@ ListSession.prototype = {
         //（置底列、已刪除列、facts 沒帶 rowTexts 的呼叫端），把它們一起擋掉會製造
         // 一批新的「按了就切原生」假陽性。這道守門是純粹加法的安全網——只有在
         // 「讀得出來、而且確定是別篇」時才拒絕。
-        if (anchor && checkCursorAnchor(landed, anchor) === 'moved') {
+        // A gem row (#325): the title on PTT's cursor row (page_route's
+        // digest match). Another row there is said, and nothing more is
+        // sent for the row the reader chose.
+        if (anchor && anchor.gem && !gemRowMatches(landed.rowTexts && landed.rowTexts[landed.curY], anchor.gem.title, anchor.gem.dir)) {
+          self._serverNum = null;
+          if (self._view.flashListHint) self._view.flashListHint(GEM_ROW_MOVED_HINT, 4000);
+          if (onMoved) return onMoved();
+          onFail();
+          return;
+        }
+        if (anchor && !anchor.gem && checkCursorAnchor(landed, anchor) === 'moved') {
           self._serverNum = null;
           if (onMoved) return onMoved();
           self._fail('列表已變動，游標對不上選取的文章');
@@ -4890,6 +4906,9 @@ ListSession.prototype = {
       hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         if (self._landedOtherArticle(landed, wantKey)) return self._openMismatched(landed);
+        // A gem row (#325) is checked by its title before ⏎ opens it.
+        if (gemRow && !gemRowMatches(landed.rowTexts && landed.rowTexts[landed.curY], gemRow.title, gemRow.dir))
+          return self._openMismatched(landed, GEM_ROW_MOVED_HINT);
         self._queue.enqueue({
           keys: '\r',
           kind: 'open-enter',
@@ -5115,18 +5134,26 @@ ListSession.prototype = {
   // Nothing is opened: stay on the list as the reader sees it, every row and
   // the selection as they were (#359), and say why. PTT's cursor rests on
   // another article than the row of its number: it counts as unknown.
-  _openMismatched: function(landed) {
+  _openMismatched: function(landed, hint) {
     this._core.articleGestures?.dropPendingLayer();
     this.state = 'active';
     this._resumeInPlace(landed, { preserveSelection: true });
     this._serverNum = null;
     if (this._view.flashListHint)
-      this._view.flashListHint('列表已更新：這個位置已經不是剛剛點的文章', 4000);
+      this._view.flashListHint(hint || '列表已更新：這個位置已經不是剛剛點的文章', 4000);
   },
 
-  // A route back to a gem item (#325, aid_navigation._enqueueGemRoute) is
-  // about to open it from the directory `key`: the item is read over that
-  // directory (_handoffArticle), so it stays read-only (gemArticleShown).
+  // The selected row of a gem directory (#325), as gem_list.parseGemListRow
+  // reads it ({ num, dir, title, … }), or null.
+  selectedGemRow: function() {
+    if (!this.isGemList() || this._selectedNum == null) return null;
+    const idx = (this._termBuf.listLineNums || []).indexOf(this._selectedNum);
+    return idx >= 0 ? parseGemListRow(this._termBuf.listLines[idx]) : null;
+  },
+
+  // The page route is about to open a digest item (#325, PageRoute's digest
+  // steps) from the directory `key`: the item is read over that directory
+  // (_handoffArticle), so it stays read-only (gemArticleShown).
   noteGemRoute: function(key) {
     if (this.returningFromExternal() && isGemListKey(key)) this._externalGemKey = key;
   },
@@ -5163,7 +5190,7 @@ ListSession.prototype = {
     const held = this._holdReason === 'external' || this._holdReason === 'passthrough';
     if (this._externalFromMail && held && this._boardName == null)
       this._boardName = MAIL_LIST_KEY;
-    // A gem item opened by a route back to it (#325, noteGemRoute) is read
+    // A gem item opened by the page route (#325, noteGemRoute) is read
     // over its directory, as when the reader opened it there.
     if (this._externalGemKey && held && this._boardName == null)
       this._boardName = this._externalGemKey;

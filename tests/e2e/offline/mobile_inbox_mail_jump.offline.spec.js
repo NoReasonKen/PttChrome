@@ -318,6 +318,31 @@ test.describe('the inbox new-mail item opens the mailbox list', () => {
     await mailboxFromArticleAndBack(page);
   });
 
+  // PTT left the article for its list but never showed the mailbox (#325):
+  // the article stays shown, held with the message, as after any failed run
+  // over an article; PTT's list under it is not shown.
+  test('from an article, a mailbox PTT does not show: the article stays, held, with the message', async ({ page }) => {
+    await openArticle(page);
+    // PTT never gets Ctrl+Z m; what the app sent is kept as sent.
+    await page.evaluate(() => {
+      const send = window.__stubWSSent;
+      window.__appSent = [];
+      window.__stubWSSent = data => {
+        window.__appSent.push(data);
+        send(data.split('\x1am').join(''));
+      };
+    });
+    await clearSent(page);
+    await tapNewMail(page, APP_BAR_INBOX);
+    await expect.poll(() => page.evaluate(() => window.__app.articleHold.held), { timeout: 10000 }).toBe(true);
+    expect(await page.evaluate(() => window.__appSent.join(''))).toContain('\x1b[D' + ZA_MAIL);
+    expect(await surface(page)).toBe('list');
+    await expect.poll(() => recordedHints(page)).toContainEqual(expect.stringContaining('開不了信箱'));
+    expect(await page.evaluate(() => window.__app.listSession.state)).not.toBe('active');
+    await expect(page.locator('.main:not([data-stack-layer]) .listCard')).toHaveCount(0);
+    expect(await stackPages(page)).toEqual([['articleList', null], ['article', null]]);
+  });
+
   test('from the article Back revealed: a second jump stacks over it again, and Back reveals it again', async ({ page }) => {
     await openArticle(page);
     await mailboxFromArticleAndBack(page);
@@ -460,7 +485,8 @@ test.describe('the inbox new-mail item opens the mailbox list', () => {
     await waitList(page, directory);
     await settled(page);
     await emptyMailboxKeeps(page, directory);
-    // The board, Tab to its digest, then the directory by its number and →.
+    // The board, Tab to its digest, then the directory by its title, looked
+    // for at its number first, and →.
     expect(await sent(page)).toMatch(/sTest\r[\s\S]*\t[\s\S]*3\r[\s\S]*\x1b\[C/);
     expect(await serverList(page)).toBe('gem');
     expect(await page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
