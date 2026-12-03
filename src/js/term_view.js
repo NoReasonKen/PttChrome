@@ -15,6 +15,7 @@ import { textCellWidth, parseStatusRow, statusSignature, normalizePasteText, par
 import { rowToText, cloneRow, articleContextFromScreen, findPageOverlap, resolvePageOverlap, decideAccumulateBranch, classifyPageTransition, decideReverseBranch, resolveJoinOverlap, locateScreenInPage, pageArticleNums, isPinnedListRow, parseListArticleNumLoose, hasServerCursorMark } from './comment_parse';
 import { mergeListPage, flattenListBuffer, evictListBuffer, listGrowthDir, listNumRange, isHiddenListRow, pinnedRowKey, MAX_LIST_ROWS, MAX_LIST_TOTAL_ROWS, isLastReadStyledListRow, normalizeLastReadListRow, paintLastReadListRow, subjectOfListRow, readListRow } from './list_session';
 import { labelListCursor, pruneListToSegment, LIST_HEADER_ROWS } from './list_window';
+import { HeldList } from './held_list';
 import { BRD_HEADER_ROWS, CLASS_ROOT_GEOMETRY, STANDARD_GEOMETRY, boardListRowNums, isClassRootScreen } from './board_list_parse';
 import { BOARD_LIST, isArticleListTitleRow, isMailListTitleRow, isUserListTitleRow, rowHasTitle, parseBoardName } from './screen_titles';
 import { isArticleListFooter, isBoardListFooter, isMailListFooter, userListFooterRow } from './screen_captions';
@@ -3812,9 +3813,9 @@ TermView.prototype = {
   // ★pinned rows last). Accumulation is keyed in two maps on the view (reset via
   // resetListAccumulation on fresh board entry; kept across an article open/return so
   // restore is instant):
-  //   _listNumMap    number → row — numbered articles, OVERWRITTEN per re-paint so a
+  //   _listNumMap    number → row — numbered articles. Held (held_list.js, #359): a
   //                                 re-shown page's live changes (推文數 / `v` 已讀標記)
-  //                                 replace the stale clone.
+  //                                 wait for a refresh; only pages read in add rows.
   //   _listPinnedMap title  → row — ★pinned/置底 rows. Keyed by the TITLE slice, not the
   //                                 whole row text: the push-count column changes live
   //                                 and a text key would duplicate the row (v3 bug).
@@ -3890,8 +3891,9 @@ TermView.prototype = {
       }
     }
     // The user list (#199): a page from a snapshot PTT took again replaces
-    // every row held from the old one, held for the reader or not; the session
-    // reads the list again around the reader (ListSession#noteUserListPage).
+    // every row from the old one; the session reads the list again around the
+    // reader (ListSession#noteUserListPage). Its rows are users whose numbers
+    // PTT takes again every few seconds: each page replaces them by number.
     var resyncFrom = null;
     var resync = user && userListPageDisagrees(this._listNumMap, entries);
     if (resync) {
@@ -3900,10 +3902,22 @@ TermView.prototype = {
       this._listPinnedMap.clear();
       this.releaseListRows('article');
     }
-    // Rows kept as the reader left them (holdListRows): PTT's landing page adds
-    // only the rows marked to retake, and any other page also adds the rows
-    // not shown yet (retakeListRow).
-    entries = this._heldOut('article', entries, rowTexts);
+    // An article or mail list is held (held_list.js, #359): only a list read
+    // afresh and a page read in for the reader add rows, by article; PTT's
+    // other pages change only the rows to retake.
+    if (!user) {
+      var width = mail ? MAIL_NUM_COL_END : LIST_NUM_COL_END;
+      entries = this._articleHold().admit(this._listNumMap, this._listPinnedMap, entries, {
+        settle: buf.settleSnapshot,
+        reading: ls && ls.readsListRows ? ls.readsListRows() : null,
+        answer: ls && ls.listAnswer ? ls.listAnswer() : null,
+        relabel: function(row, num) {
+          var copy = cloneRow(row);
+          relabelListCursorRow(copy, num, width);
+          return copy;
+        }
+      });
+    }
     // 合併前量「緩衝往哪端長」：evict 不砍剛長出來的那一端（evictListBuffer 註解）。
     var grewDir = listGrowthDir(this._listNumMap, entries);
     var prevRange = grewDir ? listNumRange(this._listNumMap) : null;
@@ -4091,55 +4105,109 @@ TermView.prototype = {
     return this._listEmptyRows[view];
   },
 
-  // Keep the accumulated rows of `list` ('article', the default, or 'board')
-  // as the reader left them: the list comes back from a page above as its
-  // live layer showed it (#120, #122). One hold per list buffer, released by
-  // releaseListRows (NavigationStack.spend) or a fresh accumulation. `landing`
-  // is PTT's page on that return (row texts), or null: it adds only the rows
+  // The list of `list` ('article', the default, or 'board') is shown again
+  // from its live layer (#120, #122). An article list holds its rows anyway
+  // (held_list.js); this counts the showing for the new-articles notice. A
+  // board list keeps its accumulated rows as the reader left them until
+  // releaseListRows (NavigationStack.spend) or a fresh accumulation: `landing`
+  // is PTT's page on that return (row texts), or null; it adds only the rows
   // marked to retake, and other pages also add the rows not held yet.
   holdListRows: function(landing, list) {
-    this._holdsByList()[list || 'article'] = {
+    if (list !== 'board') {
+      this._articleHold().shownAgain = true;
+      return;
+    }
+    this._holdsByList().board = {
       landing: landing ? landing.join('\n') : null, retakeNums: new Set(), retakeKeys: new Set()
     };
   },
 
   // The row of `num` (or of the pinned row `pinnedKey`) in `list` takes PTT's
-  // rendering while the rows are held: the reader's own in-place action, such
-  // as tagging (`t`), changed it on PTT (#125), or the list cannot tell
-  // whether it is an article just read (#128).
+  // rendering: the reader's own in-place action, such as tagging (`t`),
+  // changed it on PTT (#125), or the list cannot tell whether it is an
+  // article just read (#128). An article list finds PTT's row by the article
+  // the row shows, wherever PTT numbers it now.
   retakeListRow: function(num, pinnedKey, list) {
-    var hold = this._holdsByList()[list || 'article'];
+    if (list !== 'board') {
+      this._articleHold().retake(this._listNumMap, num, pinnedKey);
+      return;
+    }
+    var hold = this._holdsByList().board;
     if (!hold) return;
     if (num != null) hold.retakeNums.add(num);
     else if (pinnedKey != null) hold.retakeKeys.add(pinnedKey);
   },
 
-  // Release the hold of `list`, or of both lists without one.
+  // Release the hold of `list`, or of both lists without one. An article
+  // list keeps holding its rows; it is no longer the one shown again.
   releaseListRows: function(list) {
-    if (list) this._holdsByList()[list] = null;
-    else this._holds = null;
+    var holds = this._holdsByList();
+    if (list !== 'board' && holds.article) holds.article.release();
+    if (list !== 'article') holds.board = null;
   },
 
   holdsListRows: function(list) {
-    return !!this._holdsByList()[list || 'article'];
+    if (list !== 'board') return !!this._holdsByList().article?.shownAgain;
+    return !!this._holdsByList().board;
   },
 
   _holdsByList: function() {
     return this._holds || (this._holds = { article: null, board: null });
   },
 
-  // The page `entries` ({ num, key }) of `list` that may replace or add to
+  // PTT's row `text`, which PTT numbers `num`, shows its article read: the
+  // row held for that article, found by identity, shows read too (#359).
+  // Returns whether a row was found.
+  markListRowRead: function(text, num) {
+    if (num == null && isPinnedListRow(text)) {
+      var key = pinnedRowKey(text);
+      if (!this._listPinnedMap || !this._listPinnedMap.has(key)) return false;
+      this.markListArticleRead(null, key);
+      return true;
+    }
+    var held = this._articleHold().find(this._listNumMap, text, num);
+    if (held == null) return false;
+    this.markListArticleRead(held, null);
+    return true;
+  },
+
+  // Whether a page read in listed articles new since the list was loaded,
+  // which the reader has not been told of yet (held_list.js, #359).
+  takeNewListRows: function() {
+    var hold = this._holdsByList().article;
+    return !!hold && hold.takeNewRows();
+  },
+
+  // The reader saw PTT's own list page in place of the list (a resume from
+  // PTT's screen): its rows replace the article list's rows of their numbers
+  // until the screen settles (held_list.js).
+  showPttListPage: function() {
+    this._articleHold().showPttPage();
+  },
+
+  // The article list's number of an article minus PTT's number of it now, as
+  // the last page read in showed it (held_list.js, #359).
+  listNumberOffset: function() {
+    var hold = this._holdsByList().article;
+    return hold ? hold.offset : 0;
+  },
+
+  // The article list's held list, made with the list's first rows.
+  _articleHold: function() {
+    var holds = this._holdsByList();
+    return holds.article || (holds.article = new HeldList());
+  },
+
+  // The page `entries` ({ num }) of the board list that may replace or add to
   // its rows, as its hold allows (holdListRows).
-  _heldOut: function(list, entries, rowTexts) {
-    var hold = this._holdsByList()[list];
+  _heldOutBoards: function(entries, rowTexts) {
+    var hold = this._holdsByList().board;
     if (!hold) return entries;
-    var board = list === 'board';
-    var numMap = board ? this._brdNumMap : this._listNumMap;
-    var pinnedMap = board ? EMPTY_PINNED_MAP : this._listPinnedMap;
+    var numMap = this._brdNumMap;
     var landing = hold.landing != null && rowTexts.join('\n') === hold.landing;
     return entries.filter(function(e) {
-      if (e.num != null ? hold.retakeNums.has(e.num) : hold.retakeKeys.has(e.key)) return true;
-      return !landing && !(e.num != null ? numMap.has(e.num) : pinnedMap.has(e.key));
+      if (hold.retakeNums.has(e.num)) return true;
+      return !landing && !numMap.has(e.num);
     });
   },
 
@@ -4170,6 +4238,7 @@ TermView.prototype = {
     var copy = edit(map.get(key));
     if (!copy) return false;
     map.set(key, copy);
+    if (!board) this._holdsByList().article?.forget(map, key);
     this._flattenList(list);
     return true;
   },
@@ -4273,7 +4342,7 @@ TermView.prototype = {
       if (nums[j] != null) pageEntries.push({ num: nums[j] });
     var grewDir = listGrowthDir(this._brdNumMap, pageEntries);
     // A list shown again from its live layer keeps the rows it showed (#122).
-    var taken = new Set(this._heldOut('board', pageEntries, rowTexts).map(function(e) { return e.num; }));
+    var taken = new Set(this._heldOutBoards(pageEntries, rowTexts).map(function(e) { return e.num; }));
     for (var i = geometry.headerRows; i <= buf.rows - 2; ++i) {
       if (nums[i] == null || !taken.has(nums[i])) continue;
       var row = shiftedBoardListRow(buf.lines[i], geometry.colOffset);

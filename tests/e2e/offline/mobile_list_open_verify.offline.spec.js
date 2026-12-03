@@ -1,6 +1,7 @@
 // Opening an article from article-list easy reading opens only the article that
 // was tapped (#27). If PTT's entry at that number is a different article (the
-// list changed underneath), nothing is opened and the list is refreshed.
+// list changed underneath), nothing is opened, the notice shows and the shown
+// rows stay as they were: only a pull-to-refresh replaces them (#359).
 const { test, expect } = require('@playwright/test');
 const { waitRectStable } = require('../helpers/layout');
 const ptt = require('../helpers/ptt');
@@ -44,13 +45,15 @@ test('an entry that still matches the tapped article opens it', async ({ page })
   await page.waitForFunction(() => window.__app.buf.pageState === 3);
 });
 
-test('a different article at the tapped number is not opened; the list is refreshed with a notice', async ({ page }) => {
+test('a different article at the tapped number is not opened; the notice shows and the shown rows stay unchanged', async ({ page }) => {
   await bootList(page);
   await replaceLandedAuthor(page, 'someone8');
   const sentBefore = await page.evaluate(() => window.__replay.sent.length);
   await page.locator(CARD).first().tap();
   await expect(page.locator('.ListHint')).toBeVisible();
-  await expect(page.locator('.listCard[data-list-author="someone8"]')).toHaveCount(1);
+  // The shown rows are held: the tapped row stays, PTT's new row is not shown.
+  await expect(page.locator(CARD)).toHaveCount(1);
+  await expect(page.locator('.listCard[data-list-author="someone8"]')).toHaveCount(0);
   await page.waitForTimeout(1500); // sleep-ok: proves the opening Enter is never sent afterwards; a negative assertion can only wait
   // Still on the list and usable. (On the recorded older server a number jump
   // leaves PTT's footer empty, so the screen is not classified until redrawn.)
