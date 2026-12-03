@@ -130,7 +130,7 @@ export function projectRuns(runs) {
 }
 
 // 本專案的 CI 開始了沒：至少要有一顆本專案 run 不是 skipped。dependabot-auto-merge.yml
-// 用 pull_request_target 觸發、對非 dependabot 的 PR 一定 skipped，而且 push 完它往往比
+// 用 pull_request 觸發、對非 dependabot 的 PR 一定 skipped，而且 push 完它往往比
 // PR Test／CodeQL 先被建立 ⇒ 只看「有沒有本專案 run」的話，那一瞬間 allSettled 成立、
 // runsFailed（沒有任何 success）成立，還沒開始的 CI 被回報成紅（exit 1）。
 export function ciRunsStarted(runs) {
@@ -181,7 +181,7 @@ export function allSettled(runs) {
 }
 
 // 單顆 run 的顯示標記。`skipped` 是正常結果：dependabot-auto-merge.yml 用
-// pull_request_target 觸發、job 只對 dependabot 開，所以每個非 dependabot 的 PR
+// pull_request 觸發、job 只對 dependabot 開，所以每個非 dependabot 的 PR
 // 都會留一顆 skipped run —— 舊版把它標成 FAIL，外部 PR 全綠也回 exit 1。
 export function runMark(r) {
   if (r.status !== "completed") return "... ";
