@@ -1,5 +1,5 @@
-// Bring PTT to a page address (#52, #353; page_address.js). A deep module
-// with two operations:
+// Bring PTT to a page address (#52, #353; page_address.js), and to a row of
+// PTT's current list (#357). A deep module with three operations:
 //
 //   addressOf()                 the address of the page PTT has verifiably
 //                               presented, or null when nothing on the screen
@@ -7,6 +7,10 @@
 //   bring(address, onEnd)       drive PTT there from whatever screen it is on;
 //                               onEnd({ arrived: true, address, landing }) or
 //                               onEnd({ arrived: false, reason, stoppedAt })
+//   locate(target, onEnd)       PTT's cursor to an article row of the list PTT
+//                               shows, found by its row identity and confirmed
+//                               before the caller's keys go out (see "Row
+//                               locating" below)
 //
 // A list address's anchor (the article the reader was at) puts PTT's cursor
 // on that article, best effort: an anchor PTT no longer finds still arrives
@@ -37,6 +41,7 @@
 //   connected()                  whether the connection is up
 //   openingDigestItem(key)       optional: a digest item is about to be opened
 //                                from the gem directory of list key `key`
+//   idle()                       whether no command is queued or in flight
 //   send(step, { done, fail })   send step.keys and judge each answer with
 //                                step.expect(facts) (facts: list_session's
 //                                screen facts): done(value) on a truthy value;
@@ -62,8 +67,10 @@ import {
   parseBoardName,
   rowHasTitle
 } from './screen_titles';
-import { isSubListFooter } from './screen_captions';
-import { isPinnedListRow } from './comment_parse';
+import { footerCaption, isArticleListFooter, isSubListFooter } from './screen_captions';
+import { isPinnedListRow, pageArticleNums } from './comment_parse';
+import { BOARD_RE, isAidc } from './aid_codec';
+import { sameRow } from './row_identity';
 import { parseGemListRowText } from './gem_list';
 import { ADDRESS, articleAddress, articleListAddress, digestAddress, homeAddress } from './page_address';
 
@@ -264,6 +271,7 @@ export const NOT_ARRIVED = Object.freeze({
   TIMEOUT: 'timeout',
   DISCONNECTED: 'disconnected',
   SUPERSEDED: 'superseded',
+  // locate(): two rows on PTT's page share every known fact of the row.
   AMBIGUOUS: 'ambiguous'
 });
 
@@ -360,6 +368,10 @@ PageRoute.prototype = {
   },
 
   _start: function(run) {
+    if (run.locate) {
+      this._locateStart(run);
+      return;
+    }
     const screen = this._port.screen() || {};
     const rowTexts = screen.rowTexts || [];
     const rows = screen.rows || rowTexts.length;
@@ -545,8 +557,25 @@ PageRoute.prototype = {
       (reason, facts) => {
         if (reason !== 'miss') this._fail(run, reason);
         else if (notFoundBox(facts)) this._closeNotFound(run);
-        else this._fail(run, REFUSED_RE.test(bottomRows(facts)) ? 'refused' : 'miss');
+        else if (REFUSED_RE.test(bottomRows(facts))) this._closeRefused(run);
+        else this._fail(run, 'miss');
       }
+    );
+  },
+
+  // PTT's refusal box (read.c#select_by_aid: the message, then pressanykey)
+  // over the board's list: closed like the not-found box, then refused.
+  _closeRefused: function(run) {
+    const boardLower = run.boardLower;
+    this._send(
+      run,
+      'article-code',
+      {
+        keys: KEY_DISMISS,
+        kind: 'aid-refused-dismiss',
+        expect: facts => landedOnBoardList(facts, boardLower) && !pressAnyKeyUp(facts)
+      },
+      () => this._fail(run, 'refused')
     );
   },
 
@@ -732,6 +761,361 @@ function gemDirectoryOpened(facts, title, picked) {
   return shown === want || shown.startsWith(want) || want.startsWith(shown);
 }
 
+// ---- Row locating (#357) ----
+//
+//   locate(target, onEnd) → boolean   false: nothing sent (no row identity,
+//                                     or a list it does not locate in)
+//   target = { board, list: 'full' | 'results' | 'digest',
+//              row,      the row identity (row_identity.js), its article
+//                        `code` when known
+//              lastNum,  PTT's number of the row when it was drawn: a hint
+//                        where to look, never the identity (a caller with a
+//                        held list subtracts the HeldList offset first)
+//              act }     optional: the caller's step { keys, kind, expect },
+//                        or a chain of them, sent right after the row is
+//                        confirmed (see _locateAct)
+//   onEnd({ arrived: true, num, pinned, acted })   PTT's cursor is on the row:
+//                        `num` its number in PTT now (null on a pinned row),
+//                        `acted` the last act step's expect value, or null
+//   onEnd({ arrived: false, reason, stoppedAt })   NOT_ARRIVED; stoppedAt
+//                        'verify' | 'article-code' | 'jump' | 'scan' |
+//                        'confirm' | 'act'
+//
+// PTT renumbers its lists (a deletion moves every later .DIR entry up; a
+// search renumbers its results as articles join them), so the row is found by
+// its identity and confirmed on PTT's screen before anything acts on it
+// (CONCEPTS.md "Every action assumes PTT has moved"):
+//   - a full list with the article code known: #<code>⏎ (read.c#select_by_aid,
+//     protocol §8.1). PTT's not-found and refusal boxes are closed with Space
+//     (vmsg takes exactly one key): gone, refused;
+//   - otherwise lastNum⏎ with a full repaint, then the rows of that page with
+//     the row's identity: one on the cursor is confirmed, one elsewhere is
+//     jumped to and confirmed, two or more are ambiguous (nothing is sent on
+//     either). A page without one is followed by the neighbouring pages,
+//     lastNum ± k·(rows − 4) for k = 1, 2: a full list (and the digest) looks
+//     at lower numbers first (deletions lower them), search results at higher
+//     ones (articles joining the results raise them). A confirm that lands on
+//     another article (one more renumber) searches its page once more.
+// Never sent: # in search results (MODE_SELECT refuses it) and in the digest
+// (a hit there switches PTT to the full list, §8.1), and ← (it leaves search
+// results). Mail lists are not located: RMAIL refuses # and mail rows have no
+// row identity (#351). A board list (#360) would be one more list kind here,
+// verified by the board name on the cursor row, with no scan.
+//
+// The first step runs only on a verified screen: the port's screen when the
+// queue is idle, else the answer to a \f queued behind the commands ahead.
+// Every later step goes to the head of the queue (step.next), so no command
+// queued meanwhile comes between the confirmation and the caller's act.
+// Each step has the list's budget, the run 4 s in all; every failure stops on
+// the last verified screen and sends nothing more.
+//
+// locate reads PTT's screen only: never the DOM, a held list or a layer, and
+// its command kinds (locate-*) read no rows into a held list
+// (ListSession.readsListRows).
+
+const LOCATE_LISTS = ['full', 'results', 'digest'];
+// The list budget (list_session's CMD_PROBE_AFTER_MS / CMD_PROBE_WINDOW_MS /
+// CMD_HARD_MS): a list step answers in ~90 ms plus the 50 ms settle.
+export const LOCATE_PROBE_AFTER_MS = 250;
+export const LOCATE_PROBE_WINDOW_MS = 600;
+export const LOCATE_HARD_MS = 1200;
+export const LOCATE_RUN_MS = 4000;
+// Neighbouring pages looked at in each direction.
+const LOCATE_PAGES = 2;
+
+// The numbered rows of PTT's page (rows 3..rows-2) that show the article of
+// row identity `row`: [{ y, num }]. Pinned rows (no number) are left out.
+export function rowsMatching(facts, row) {
+  const rowTexts = (facts && facts.rowTexts) || [];
+  const rows = (facts && facts.rows) || rowTexts.length;
+  const nums = pageArticleNums(rowTexts, facts ? facts.curY : -1);
+  const found = [];
+  for (let y = 3; y <= rows - 2; ++y) {
+    if (nums[y] != null && sameRow(row, rowTexts[y]) === 'same') found.push({ y, num: nums[y] });
+  }
+  return found;
+}
+
+const SUB_TITLE_RE = /(系列|文摘)《[^》]*》\s*$/;
+
+// Which list of the board `boardLower` the title row shows: 'results' or
+// 'digest' by its tail (menu.c#showtitle), 'full' without one (the tail can
+// be omitted with a long board description), null for another board or no
+// article list title.
+function titleList(row0, boardLower) {
+  const key = parseBoardKey(row0 || '');
+  if (key == null) return null;
+  const name = boardNameFromKey(key);
+  const tail = SUB_TITLE_RE.exec(row0 || '');
+  const list = tail ? (tail[1] === '文摘' ? 'digest' : 'results') : 'full';
+  // A sub list's title names its board; a full list's may omit it.
+  if (name == null) return list === 'full' ? list : null;
+  return name.toLowerCase() === boardLower ? list : null;
+}
+
+// The list of the board PTT shows with its footer up ('full', 'results',
+// 'digest'), or null: another board, a prompt or box over the list, another
+// screen. The caption decides where it can (the new captions), the title
+// tail where it cannot (the legacy 文章選讀).
+function listShown(facts, boardLower) {
+  const rowTexts = (facts && facts.rowTexts) || [];
+  const rows = (facts && facts.rows) || rowTexts.length;
+  const footer = rowTexts[rows - 1] || '';
+  if (!isArticleListFooter(footer)) return null;
+  const byTitle = titleList(rowTexts[0], boardLower);
+  if (!byTitle) return null;
+  const caption = footerCaption(footer);
+  if (caption === '文摘列表') return 'digest';
+  if (caption === '系列文章') return byTitle === 'digest' ? null : 'results';
+  if (caption === '文章列表') return byTitle === 'full' ? 'full' : null;
+  return byTitle;
+}
+
+// PTT's cursor parked on an entry row of the board's list `list`, as a
+// number jump leaves it: the old server leaves the footer blank after the
+// jump, even through the \f repaint (protocol §4 ✚, §6 M1), so a blank
+// footer counts and the title tells the list.
+function parkedOn(facts, boardLower, list) {
+  if (!facts || facts.curY < 3 || facts.curY > facts.rows - 2 || (facts.curX != null && facts.curX > 1)) return false;
+  const rowTexts = facts.rowTexts || [];
+  if (!(rowTexts[facts.rows - 1] || '').trim()) {
+    // Without its tail the title of search results or the digest reads like
+    // the full list's; a number jump never leaves the list it was sent on.
+    const byTitle = titleList(rowTexts[0], boardLower);
+    return byTitle === list || byTitle === 'full';
+  }
+  return listShown(facts, boardLower) === list;
+}
+
+// The probes after the first page: { num, dir } nearest first, in the
+// direction the list's numbers move first.
+function probeNums(lastNum, pageRows, list) {
+  const first = list === 'results' ? 1 : -1;
+  const out = [];
+  for (const dir of [first, -first]) {
+    for (let k = 1; k <= LOCATE_PAGES; ++k) {
+      const num = lastNum + dir * k * pageRows;
+      if (num >= 1) out.push({ num, dir });
+    }
+  }
+  return out;
+}
+
+function locateRun(target, onEnd) {
+  if (!target || LOCATE_LISTS.indexOf(target.list) < 0) return null;
+  if (typeof target.board !== 'string' || !BOARD_RE.test(target.board)) return null;
+  const row = target.row || null;
+  const code = row && isAidc(row.code) ? row.code : null;
+  const known = !!(row && row.author && row.title);
+  const lastNum = Number.isSafeInteger(target.lastNum) && target.lastNum > 0 ? target.lastNum : null;
+  const byCode = target.list === 'full' && !!code;
+  if (!byCode && (!known || lastNum == null)) return null;
+  const act = target.act ? [].concat(target.act) : [];
+  if (act.some(step => !step || typeof step.keys !== 'string' || !step.keys || typeof step.expect !== 'function'))
+    return null;
+  return {
+    locate: true,
+    board: target.board,
+    boardLower: target.board.toLowerCase(),
+    list: target.list,
+    row,
+    code: byCode ? code : null,
+    lastNum,
+    act,
+    onEnd: onEnd || null,
+    step: null,
+    deadline: 0,
+    sent: 0,
+    probes: null,
+    pages: null,
+    lastProbe: null
+  };
+}
+
+Object.assign(PageRoute.prototype, {
+  locate: function(target, onEnd) {
+    const run = locateRun(target, onEnd);
+    if (!run) return false;
+    if (this._run) this._end(this._run, { arrived: false, reason: NOT_ARRIVED.SUPERSEDED, stoppedAt: this._run.step });
+    this._run = run;
+    if (this._inFlight) this._waiting = run;
+    else this._start(run);
+    return true;
+  },
+
+  _locateEnd: function(run, reason, stoppedAt) {
+    this._end(run, { arrived: false, reason, stoppedAt: stoppedAt || run.step });
+  },
+
+  _locateStart: function(run) {
+    run.deadline = Date.now() + LOCATE_RUN_MS;
+    run.step = 'verify';
+    if (!this._port.connected()) return this._locateEnd(run, NOT_ARRIVED.DISCONNECTED);
+    if (this._port.idle && this._port.idle()) {
+      const screen = this._port.screen() || {};
+      if (!this._locateVerified(run, screen)) return this._locateEnd(run, NOT_ARRIVED.UNEXPECTED);
+      return this._locateFirst(run, screen);
+    }
+    // Commands ahead of the run may still move PTT: verify what they leave.
+    this._locateSend(
+      run,
+      'verify',
+      { keys: '\f', kind: 'locate-verify', fullRepaint: false, expect: facts => this._locateVerified(run, facts) && facts },
+      facts => this._locateFirst(run, facts)
+    );
+  },
+
+  _locateVerified: function(run, facts) {
+    const rows = (facts && facts.rows) || 0;
+    return listShown(facts, run.boardLower) === run.list && facts.curY >= 3 && facts.curY <= rows - 2;
+  },
+
+  _locateFirst: function(run, facts) {
+    if (run.code) return this._locateCode(run);
+    run.probes = probeNums(run.lastNum, (facts.rows || 24) - 4, run.list);
+    run.pages = [];
+    this._locateJump(run, 'jump', run.lastNum);
+  },
+
+  // One step of the run: the list budget, cut to what is left of the run;
+  // every step after the first goes to the head of the queue.
+  _locateSend: function(run, name, step, onDone, onFail) {
+    const left = run.deadline - Date.now();
+    if (left <= 0) {
+      run.step = name;
+      return this._locateEnd(run, NOT_ARRIVED.TIMEOUT);
+    }
+    const hard = Math.min(LOCATE_HARD_MS, left);
+    step.timing = { soft: Math.min(LOCATE_PROBE_AFTER_MS, hard), probe: LOCATE_PROBE_WINDOW_MS, hard };
+    step.next = run.sent++ > 0;
+    this._send(run, name, step, onDone, onFail);
+  },
+
+  // #<code>⏎ on the full list (read.c#select_by_aid).
+  _locateCode: function(run) {
+    const boardLower = run.boardLower;
+    this._locateSend(
+      run,
+      'article-code',
+      {
+        keys: '#' + run.code + '\r',
+        kind: 'locate-code',
+        expect: facts => {
+          if (!aidSearchLanded(facts)) return false;
+          const name = boardNameFromKey(facts.boardName);
+          return name == null || name.toLowerCase() === boardLower ? facts : false;
+        }
+      },
+      facts => {
+        const text = (facts.rowTexts || [])[facts.curY] || '';
+        // The code landed: the row's facts can only tell it is another article.
+        if (sameRow({ ...run.row, code: null }, text) === 'other') return this._locateEnd(run, NOT_ARRIVED.UNEXPECTED);
+        const num = facts.cursorRowNum != null ? facts.cursorRowNum : pageArticleNums(facts.rowTexts || [], facts.curY)[facts.curY];
+        this._locateConfirmed(run, num != null ? num : null, num == null && isPinnedListRow(text));
+      },
+      (reason, facts) => {
+        if (reason !== 'miss') this._fail(run, reason);
+        else if (notFoundBox(facts)) this._locateCloseBox(run, NOT_ARRIVED.GONE);
+        else if (REFUSED_RE.test(bottomRows(facts))) this._locateCloseBox(run, NOT_ARRIVED.REFUSED);
+        else this._locateEnd(run, NOT_ARRIVED.UNEXPECTED);
+      }
+    );
+  },
+
+  // Closes PTT's not-found or refusal box over the full list with Space and
+  // ends `reason` once the list is back.
+  _locateCloseBox: function(run, reason) {
+    this._locateSend(
+      run,
+      'article-code',
+      {
+        keys: KEY_DISMISS,
+        kind: 'locate-box',
+        expect: facts => listShown(facts, run.boardLower) === 'full' && !pressAnyKeyUp(facts)
+      },
+      () => this._locateEnd(run, reason)
+    );
+  },
+
+  // <num>⏎ with a full repaint: PTT's cursor on that number (or the last row
+  // when there is no such number), then the page looked at for the row.
+  _locateJump: function(run, name, num) {
+    this._locateSend(
+      run,
+      name,
+      { keys: num + '\r', kind: 'locate-' + name, expect: facts => parkedOn(facts, run.boardLower, run.list) && facts },
+      facts => this._locateScan(run, facts)
+    );
+  },
+
+  _locateScan: function(run, facts) {
+    const found = rowsMatching(facts, run.row);
+    if (found.length > 1) return this._locateEnd(run, NOT_ARRIVED.AMBIGUOUS);
+    if (found.length === 1) {
+      if (found[0].y === facts.curY) return this._locateConfirmed(run, found[0].num, false);
+      return this._locateConfirm(run, found[0].num, false);
+    }
+    // A page looked at already (a probe past the list's end lands on its
+    // last page): the pages further that way are no different.
+    const top = pageArticleNums(facts.rowTexts || [], facts.curY).find(n => n != null);
+    if (run.pages.indexOf(top) >= 0 && run.lastProbe) {
+      const dir = run.lastProbe.dir;
+      run.probes = run.probes.filter(p => p.dir !== dir);
+    } else run.pages.push(top);
+    const next = run.probes.shift();
+    if (!next) return this._locateEnd(run, NOT_ARRIVED.GONE);
+    run.lastProbe = next;
+    this._locateJump(run, 'scan', next.num);
+  },
+
+  // The row seen at `num` elsewhere on the page: the cursor goes there and
+  // the row under it is checked again. `again`: this is the second confirm.
+  _locateConfirm: function(run, num, again) {
+    this._locateSend(
+      run,
+      'confirm',
+      { keys: num + '\r', kind: 'locate-confirm', expect: facts => parkedOn(facts, run.boardLower, run.list) && facts },
+      facts => {
+        if (sameRow(run.row, (facts.rowTexts || [])[facts.curY] || '') === 'same') {
+          const nums = pageArticleNums(facts.rowTexts || [], facts.curY);
+          return this._locateConfirmed(run, nums[facts.curY] != null ? nums[facts.curY] : num, false);
+        }
+        if (again) return this._locateEnd(run, NOT_ARRIVED.UNEXPECTED);
+        // PTT renumbered once more: its page is searched once more.
+        const found = rowsMatching(facts, run.row);
+        if (found.length > 1) return this._locateEnd(run, NOT_ARRIVED.AMBIGUOUS);
+        if (!found.length) return this._locateEnd(run, NOT_ARRIVED.GONE);
+        if (found[0].y === facts.curY) return this._locateConfirmed(run, found[0].num, false);
+        this._locateConfirm(run, found[0].num, true);
+      }
+    );
+  },
+
+  // PTT's cursor is on the row. The caller's act goes out now, from this
+  // answer's callback, at the head of the queue.
+  _locateConfirmed: function(run, num, pinned) {
+    run.found = { num, pinned };
+    this._locateAct(run, 0, null);
+  },
+
+  // The act, step by step: each step goes out only on the previous one's
+  // verified answer, so a caller can check the row once more before its key
+  // (#360: delete reads the article code from PTT's Q box first).
+  _locateAct: function(run, i, acted) {
+    if (i >= run.act.length) {
+      this._end(run, { arrived: true, num: run.found.num, pinned: run.found.pinned, acted });
+      return;
+    }
+    const step = run.act[i];
+    this._locateSend(
+      run,
+      'act',
+      { keys: step.keys, kind: step.kind || 'locate-act', fullRepaint: step.fullRepaint, expect: step.expect },
+      value => this._locateAct(run, i + 1, value)
+    );
+  }
+});
+
 // Each step keeps the command kind the article-code jump has always used,
 // so the queue's other owners (and the specs) see the same commands.
 //
@@ -756,14 +1140,22 @@ export function commandQueuePort({ queue, buf, post, connected, openingDigestIte
     connected() {
       return !!connected();
     },
+    idle() {
+      return !!queue.idle;
+    },
+    // step.next: at the head of the queue (a later step of a run);
+    // step.timing { soft, probe, hard }: a budget of its own;
+    // step.fullRepaint false: the keys alone, without the \f.
     send(step, handlers) {
-      queue.enqueue({
+      const timing = step.timing || null;
+      const enqueue = step.next && queue.enqueueNext ? queue.enqueueNext : queue.enqueue;
+      enqueue.call(queue, {
         keys: step.keys,
         kind: step.kind,
-        fullRepaint: true,
-        timeoutMs: step.slow ? BOARD_PROBE_AFTER_MS : STEP_PROBE_AFTER_MS,
-        probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-        hardTimeoutMs: step.slow ? BOARD_HARD_MS : STEP_HARD_MS,
+        fullRepaint: step.fullRepaint !== false,
+        timeoutMs: timing ? timing.soft : step.slow ? BOARD_PROBE_AFTER_MS : STEP_PROBE_AFTER_MS,
+        probeTimeoutMs: timing ? timing.probe : STEP_PROBE_WINDOW_MS,
+        hardTimeoutMs: timing ? timing.hard : step.slow ? BOARD_HARD_MS : STEP_HARD_MS,
         expect: (snapshot, facts) => step.expect(facts),
         onDone: value => handlers.done(value),
         onFail: (reason, facts) => handlers.fail(reason, facts),

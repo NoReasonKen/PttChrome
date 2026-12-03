@@ -5,7 +5,8 @@
 // The same-thread search narrows the list to the thread, where the target is
 // always in range.
 import { articleContextFromListRow, articleContextFromScreen, pageArticleNums } from './comment_parse';
-import { searchResultIdentity } from './search_result_anchor';
+import { rowIdentity, sameRow } from './row_identity';
+import { rowsMatching } from './page_route';
 import { parseStatusRow } from './string_util';
 import { HiddenArticleRoute } from './hidden_article_route';
 import { isBoardArticleList, isSearchResultsFrame, searchResultsLanded } from './search_results_screen';
@@ -48,17 +49,11 @@ export function threadAnswer(facts, source, key) {
 
 const rowNums = facts => pageArticleNums(facts.rowTexts, facts.curY).slice(3, facts.rows - 1);
 
-// The result number of the row whose identity is `key` (see
-// searchResultIdentity), or null when it is not on the page or not unique.
+// The result number of the row whose row identity is `key` (row_identity.js),
+// or null when it is not on the page or not unique.
 export function findResultRow(facts, key) {
-  const nums = rowNums(facts);
-  let found = null;
-  facts.rowTexts.slice(3, facts.rows - 1).forEach((text, i) => {
-    const id = nums[i] != null && searchResultIdentity(text);
-    if (!id || id.author !== key.author || id.title !== key.title || id.date !== key.date) return;
-    found = found == null ? nums[i] : -1;
-  });
-  return found > 0 ? found : null;
+  const found = rowsMatching(facts, key);
+  return found.length === 1 ? found[0].num : null;
 }
 
 // The first result number on the page, or null.
@@ -133,7 +128,7 @@ export class ThreadJump extends HiddenArticleRoute {
   // list, or a subset whose answer stands.
   _fromList(facts) {
     const board = this.source.board;
-    const key = searchResultIdentity(cursorText(facts));
+    const key = rowIdentity(cursorText(facts));
     // Opened from search results, the jump already searched the thread.
     if (this.inResults || isSearchResultsFrame(facts, board, false) || !key)
       return this._native(false);
@@ -169,9 +164,7 @@ export class ThreadJump extends HiddenArticleRoute {
       kind: 'thread-jump-move',
       expect: (snapshot, facts) => this._fullList(facts),
       onDone: facts => {
-        const target = searchResultIdentity(cursorText(facts));
-        const same = target && target.author === this.sourceKey.author && target.title === this.sourceKey.title &&
-          target.date === this.sourceKey.date;
+        const same = sameRow(this.sourceKey, cursorText(facts)) === 'same';
         if (same && this.key === ']') return this._finishAtList();
         this._open('\r', articleContextFromListRow(cursorText(facts), this.source.board));
       }

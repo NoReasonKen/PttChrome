@@ -29,7 +29,9 @@ import {
   LIST_AUTHOR_COL_START,
   LIST_AUTHOR_COL_END,
   hasServerCursorMark,
+  rowToText,
 } from "../js/comment_parse";
+import { rowIdentity } from "../js/row_identity";
 import { parseBoardListName, parseBoardListNum } from "../js/board_list_parse";
 import { parseGemListRow } from "../js/gem_list";
 import { parseUserListRow } from "../js/user_list";
@@ -230,6 +232,25 @@ export function mailCardMark(chars) {
   return ch === "+" || ch === "M" || ch === "R" ? "unread" : undefined;
 }
 
+// A gem card's key (#325): its title and whether it is a directory, as the
+// digest's route matches a gem row (page_route.gemRowMatches). Gem rows have
+// no article row identity, and their numbers move when the gem area changes.
+function gemCardIdentity(gem) {
+  return gem && gem.title
+    ? "gem|" + (gem.dir ? "dir" : "item") + "|" + gem.title
+    : undefined;
+}
+
+// An article or mail card's row identity key (row_identity.js), which
+// stack_list_layer.cardIdentity reads back as data-list-id; undefined for a
+// row without one (a deleted article) and for the other kinds of cards.
+function articleCardIdentity(chars, layout) {
+  if (layout !== CARD_LAYOUT.article && layout !== CARD_LAYOUT.mail)
+    return undefined;
+  const id = rowIdentity(rowToText(chars));
+  return id ? id.key : undefined;
+}
+
 // 一行裡用到的全部 cell 範圍（測試檢查不重疊用）。
 export function layoutSpans(line) {
   return [line.lead, ...line.main, ...line.end].filter(Boolean);
@@ -289,6 +310,9 @@ export function buildListCard({
         "data-list-author": listAuthor,
         "data-list-title": listTitle,
         "data-list-board": boardCardIdentity(chars, layout),
+        "data-list-id": gem
+          ? gemCardIdentity(gem)
+          : articleCardIdentity(chars, layout),
         "data-list-read": listRead ? "" : undefined,
         "data-list-mark":
           layout === CARD_LAYOUT.article

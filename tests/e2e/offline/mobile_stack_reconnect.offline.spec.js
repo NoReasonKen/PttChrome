@@ -254,6 +254,12 @@ test('a disconnect on a digest item brings PTT back to the item through the dige
   await page.locator('[data-key="__more"]').tap();
   await page.locator('[data-key="__digest"]').tap();
   await expect.poll(() => surface(page)).toBe('gem');
+  // List easy reading holds the digest before a card is tapped.
+  await expect.poll(() => page.evaluate(() => {
+    const app = window.__app;
+    const ls = app.listSession;
+    return ls.state === 'active' && ls._renderMode === 'buffer' && ls.isGemList() && app.commandQueue.idle;
+  })).toBe(true);
   await waitIdle(page);
   await tapCard(page, 'Delta topic');
   await expect.poll(() => surface(page)).toBe('gemArticle');

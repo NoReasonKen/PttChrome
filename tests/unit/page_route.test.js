@@ -152,9 +152,14 @@ describe("PageRoute.bring: an article", () => {
     expect(bring(port, ARTICLE).results).toEqual([{ arrived: false, reason: "unexpected", stoppedAt: "article-code" }]);
   });
 
-  it("is refused when PTT will not search by code there", () => {
-    const port = recordedPttPort({ screen: mainMenu(), answers: { "sTest\r": boardList(), "#1gIeu-3A\r": searchRefused() } });
+  it("is refused when PTT will not search by code there, with its box closed", () => {
+    const port = recordedPttPort({
+      screen: mainMenu(),
+      answers: { "sTest\r": boardList(), "#1gIeu-3A\r": searchRefused(), " ": boardList() }
+    });
     expect(bring(port, ARTICLE).results).toEqual([{ arrived: false, reason: "refused", stoppedAt: "article-code" }]);
+    // Space closes PTT's pressanykey box, so the board's list shows again.
+    expect(port.sent).toEqual(["sTest\r", "#1gIeu-3A\r", " "]);
   });
 
   it("is refused when PTT stays on the main menu instead of opening the board", () => {

@@ -34,10 +34,12 @@
 // one starts. Pending changes are rolled back before every frame of the same
 // answer, so a half-painted frame leaves nothing behind.
 //
-// Identity: author, date and title (with its reply mark) of the list row.
-// Rows carry no article code; two articles of one author with one title on
-// one day are told apart by number, nearest first.
-import { parseListAuthor, parseListDate, parseListTitle, rowToText } from './comment_parse';
+// Identity: the row identity's key (row_identity.js): author, date and title
+// (with its reply mark) of the list row. Rows carry no article code; two
+// articles of one author with one title on one day are told apart by number,
+// nearest first.
+import { rowToText } from './comment_parse';
+import { rowIdentity } from './row_identity';
 
 // The identity of the article a list row shows, or null when the row shows
 // no author or title (a deleted article, a mail row).
@@ -46,11 +48,10 @@ export function heldRowIdentity(row) {
   return row._heldIdentity;
 }
 
-// heldRowIdentity of a row's text.
+// heldRowIdentity of a row's text: its row identity's key.
 export function heldTextIdentity(text) {
-  const author = parseListAuthor(text);
-  const title = parseListTitle(text);
-  return author && title ? author + '|' + (parseListDate(text) || '') + '|' + title : null;
+  const id = rowIdentity(text);
+  return id ? id.key : null;
 }
 
 export class HeldList {

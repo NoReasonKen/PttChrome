@@ -597,6 +597,10 @@ the client then holds the article with a message (`articleMovie_lost`) instead o
 - **per-board 游標記憶（getkeep）＝「返回原看板」可行的根據（CONFIRMED）**：`i_read` 在 `NEWDIRECT`（第一次進入該目錄）呼叫 `getkeep(currdirect, …)`（`read.c:1171`），而 `getkeep`（`read.c:105`）以 board path 的 hash 查既有 entry，**命中就沿用舊的 `crs_ln`**（`read.c:128-139`）；儲存結構是不斷追加的 link block（`KEEPSLOT=10` 一塊，滿了 malloc 下一塊），**session 內永不淘汰**。`board.c:1976` 的 `getkeep(buf, head, tmp+1)` 只在 entry 不存在時才用未讀位置當預設值，不會覆寫既有的。⇒ `s<原板>` 回去時游標仍停在離開時那一列。
   - **推論（單一例外）**：同板的 `#<aid>` 跳轉會覆寫該板的 `crs_ln`，所以「靠 getkeep 回原文」在**原板 == 目標板**時不成立（client 端 `nav_history.chooseAnchor` 據此讓 board 級錨點作廢）。
 - client 對照：`src/js/aid_navigation.js`（點 AID 連結的四段式交易＋返回時的反向重放）、`src/js/nav_history.js`（錨點兩級：aid / board；刻意沒有序號級）與列表好讀的貼上 passthrough（`list_session.js#onPaste`）——後者刻意**不**代按 Enter、不特判 AID，讓上述原生行為原樣呈現。
+- **列定位（#357，`src/js/page_route.js#locate`）**：把 PTT 游標帶到「畫面上那一列代表的文章」，不信編號（見 §11.3「同編號不等於同一篇」）。列身分＝作者＋日期＋標題（`src/js/row_identity.js`），知道 AIDc 時以 AIDc 為準。
+  - 完整列表且知道 AIDc：`#<AIDc>⏎`，落點判定同上（底列留空、沿用 park）；游標列身分明顯是別篇 ⇒ unexpected。找不到框 ⇒ Space 關框、回 gone；拒絕框 ⇒ Space 關框、回 refused。`bring` 遇到拒絕框也一樣先關框（以前把框留在畫面上）。
+  - 其餘（搜尋結果 MODE_SELECT、文摘、不知 AIDc 的完整列表）：**不送 `#`（搜尋結果會被拒）也不送 ←（會離開搜尋結果）**，改送 `<舊編號>⏎`，在落點那頁找同身分的列：在游標列 ⇒ 到了；在別列 ⇒ 再 `<該編號>⏎` 確認；同頁兩列以上 ⇒ ambiguous（不再送鍵）；都沒有 ⇒ 以舊編號 ± k×(rows−4) 各方向最多兩頁探測（搜尋結果先往大號找，完整列表／文摘先往小號找），落到已看過的頁就停止該方向；全無 ⇒ gone。確認時又被重新編號 ⇒ 只在新落點頁再找一次。
+  - 數字跳號後舊版 server 底列留空（§4 ✚、§6 M1）⇒ 落點用 park 位置＋標題列判斷，不等底列 caption。開始前先確認 PTT 正顯示目標列表：佇列閒置時讀目前畫面，否則先送 `\f`。整趟上限 4 秒（timeout）；驗證之後的每一步排在佇列最前面。
 
 ## 8.2 `Q` 文章資訊框交易（`view_postinfo`，CONFIRMED）
 
