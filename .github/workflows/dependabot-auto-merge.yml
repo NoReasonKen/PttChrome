@@ -2,7 +2,10 @@ name: Dependabot auto-merge
 
 # Dependabot 的 minor/patch 更新自動合併（等分支保護的必跑 check 綠了才會真的併）。
 # major 更新（semver-major）不碰，留給人手動 review —— 這樣只需關注大版本 PR。
-on: pull_request_target
+# 觸發用 pull_request，不用 pull_request_target：自 2026-12 起 GitHub 預設禁止公開 repo
+# 使用 pull_request_target（run 直接 startup_failure）。Dependabot 觸發的 run 不論哪種
+# trigger 都只拿得到 Dependabot secrets，所以下方 App token 的 secrets 必須是 Dependabot secrets。
+on: pull_request
 
 # GITHUB_TOKEN 只用來讀 metadata；merge 走 App token（見下方步驟註解）。
 permissions:
@@ -29,7 +32,7 @@ jobs:
       # （實例：PR #16 merge 成 19736fc，該 SHA 上只有 CodeQL 的 dynamic run，無 Deploy）。
       # App installation token 是獨立 bot 身分而非 GITHUB_TOKEN，push 事件會正常觸發
       # Deploy；且 token 每次現領、1 小時到期，沒有 PAT 需定期換發的問題。
-      # 需 repo secret：AUTOMERGE_APP_CLIENT_ID / AUTOMERGE_APP_PRIVATE_KEY（App 需
+      # 需 Dependabot secret（Settings → Secrets and variables → Dependabot，不是 Actions secret）：AUTOMERGE_APP_CLIENT_ID / AUTOMERGE_APP_PRIVATE_KEY（App 需
       # Contents: write + Pull requests: write，並安裝到本 repo）。
       - name: Mint GitHub App token
         id: app-token
