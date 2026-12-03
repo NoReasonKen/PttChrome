@@ -670,6 +670,13 @@ export class NavigationStack {
     return !!this.handoff?.login;
   }
 
+  // PTT's login screens show as the top page, on top or sliding away: the
+  // screen is an ordinary login's, its App Bar, toolbar and no comment bar,
+  // with nothing of the kept page (#348).
+  showsLogin() {
+    return !!(this.handoff?.login || this.handoff?.loginLeaving);
+  }
+
   // PTT is logged in again after a disconnect: it is brought to the page shown.
   reconnected() {
     this.handoff?.reconnected();
@@ -788,6 +795,7 @@ export class NavigationStack {
   // fallback and a deleted source kept shown have no actions; such an
   // article keeps its comment action (#121).
   toolbarContext() {
+    if (this.showsLogin()) return EMPTY_TOOLBAR_CONTEXT;
     const shown = this.gone || this.handoff;
     if (!shown) return null;
     const appBar = shown.appBar || EMPTY_TOOLBAR_CONTEXT.appBar;
@@ -809,6 +817,7 @@ export class NavigationStack {
   // search backtracking reopens it, or a deleted source kept shown (#121).
   showsArticleLayer() {
     const h = this.handoff;
+    if (this.showsLogin()) return false;
     return !!this.gone || (!!h && h.shownTarget() === PAGE.ARTICLE && !!h.layer);
   }
 

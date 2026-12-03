@@ -8,8 +8,9 @@ const ptt = require('../helpers/ptt');
 const {
   bootNestedShortcutSearch, nestedSessionAfterLogin, waitArticle, waitList, waitIdle, tapCard
 } = require('../helpers/article_shortcut_search');
-const { waitScreenSettled, waitConnected } = require('../helpers/replay');
+const { bootOffline, waitScreenSettled, waitConnected } = require('../helpers/replay');
 const { dashboardVisible, MAIN } = require('../helpers/stack_routes');
+const { reviewShot } = require('../helpers/shots');
 
 const BOARD = { has: ['Alpha topic', 'Delta topic'] };
 const MESSAGE = /PTT 沒有跟著回到這一頁|PTT did not follow/;
@@ -287,6 +288,82 @@ const terminalOnTop = page => page.evaluate(main => {
   return !!hit && document.querySelector(main).contains(hit);
 }, MAIN);
 
+// Where the kept page shows through, at points across the whole viewport: its
+// corners, the App Bar, the toolbar, the edges, the centre and the strips
+// around the terminal's grid. At each point the elements there are read from
+// the top down to the first opaque one; a kept page's element among them
+// shows. A translucent element does not hide what is under it. The kept page
+// is its underlay, its layers, its comment bar and any text of its
+// (`keptText`); they take no touch (inert, no pointer events), so they are
+// made hit-testable meanwhile.
+const keptShowing = (page, keptText = 'Alpha') => page.evaluate(keptText => {
+  const roots = ':is(.stackUnderlay, [data-stack-layer], #commentBar)';
+  const hittable = document.createElement('style');
+  hittable.textContent = `${roots}, ${roots} * { pointer-events: auto !important; }`;
+  document.head.appendChild(hittable);
+  const inert = [...document.querySelectorAll(`${roots}[inert], ${roots} [inert]`)];
+  for (const el of inert) el.inert = false;
+  const opaque = el => {
+    const style = getComputedStyle(el);
+    const alpha = c => { const m = c.match(/rgba?\(([^)]+)\)/); return m ? Number(m[1].split(',')[3] ?? 1) : 0; };
+    return style.visibility !== 'hidden' && Number(style.opacity) === 1 && (alpha(style.backgroundColor) === 1 || style.backgroundImage !== 'none');
+  };
+  const ownText = el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('');
+  const kept = el => !!el.closest('.stackUnderlay, [data-stack-layer]:not([data-stack-layer="login"]), #commentBar') ||
+    ownText(el).includes(keptText);
+  const w = innerWidth, h = innerHeight;
+  const bar = document.getElementById('mobileAppBar')?.getBoundingClientRect();
+  const toolbar = document.getElementById('mobileToolbar')?.getBoundingClientRect();
+  const points = {
+    topLeft: [2, 2], topRight: [w - 3, 2], bottomLeft: [2, h - 3], bottomRight: [w - 3, h - 3],
+    appBar: [w / 2, bar ? bar.top + bar.height / 2 : 20], toolbar: [w / 2, toolbar ? toolbar.top + toolbar.height / 2 : h - 20],
+    left: [2, h / 2], right: [w - 3, h / 2], centre: [w / 2, h / 2], upper: [w / 2, h / 4], lower: [w / 2, (3 * h) / 4],
+    // Between the bars and the terminal's grid, which is smaller than the app area.
+    belowAppBar: [w / 2, bar ? bar.bottom + 4 : 70], aboveToolbar: [w / 2, toolbar ? toolbar.top - 4 : h - 50]
+  };
+  const shows = {};
+  for (const [name, [x, y]] of Object.entries(points)) {
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (kept(el)) {
+        shows[name] = (el.id ? '#' + el.id : '') + '.' + [...el.classList].join('.');
+        break;
+      }
+      if (opaque(el)) break;
+    }
+  }
+  hittable.remove();
+  for (const el of inert) el.inert = true;
+  return shows;
+}, keptText);
+
+// The chrome around the screen: the App Bar's text, the toolbar's usable
+// buttons, and whether the comment bar shows.
+const chrome = page => page.evaluate(() => {
+  const shown = el => !!el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' &&
+    el.getBoundingClientRect().height > 0;
+  return {
+    appBar: document.getElementById('mobileAppBar')?.innerText.trim().replace(/\s+/g, ' '),
+    toolbar: [...document.querySelectorAll('#mobileToolbar [data-key]')]
+      .filter(b => shown(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true').map(b => b.dataset.key),
+    commentBar: shown(document.getElementById('commentBar'))
+  };
+});
+// An ordinary login's chrome (the test below).
+const LOGIN_CHROME = { appBar: 'PTT', toolbar: ['__keys', '__more'], commentBar: false };
+
+// What an ordinary login looks like, to compare with the login over a kept
+// page (review screenshots only).
+test('an ordinary login screen fills the app', async ({ page }) => {
+  await bootOffline(page, ptt);
+  await ptt.applyPrefs(page, { enableEasyReading: true });
+  await showLoginScreen(page, '您想刪除其他重複登入的連線嗎？[Y/n] ');
+  await expect(page.locator(MAIN)).toContainText('重複登入');
+  await expect(page.locator(ANY_LAYER)).toHaveCount(0);
+  await reviewShot(page, 'login-ordinary');
+  expect(await keptShowing(page)).toEqual({});
+  expect(await chrome(page)).toEqual(LOGIN_CHROME);
+});
+
 test('PTT\'s login screens slide in over the kept page, take no Back, and slide away once logged in', async ({ page }) => {
   await openAlphaFromDashboard(page);
   await keptAcrossDisconnect(page, 'article');
@@ -304,6 +381,10 @@ test('PTT\'s login screens slide in over the kept page, take no Back, and slide 
   await expect(page.locator(MAIN)).toContainText('重複登入');
   await expect(page.locator('[data-article-exit-underlay]')).toHaveCount(1);
   await expect(KEPT('article')(page)).toBeAttached();
+  // The whole screen is an ordinary login: nothing of the kept page shows.
+  await reviewShot(page, 'login-on-top-after-reconnect');
+  expect(await keptShowing(page)).toEqual({});
+  expect(await chrome(page)).toEqual(LOGIN_CHROME);
   // Back, by key and by the system, does nothing.
   await pressBack(page);
   await page.goBack();

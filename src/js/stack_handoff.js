@@ -100,6 +100,8 @@ export class Handoff {
     this.routed = false;
     this.offline = false;
     this.login = false;
+    // `loginLeaving`: that page is sliding away after the login (#348).
+    this.loginLeaving = false;
     this.routing = null;
     // The end is not a failure to follow: the reader left the last layer PTT
     // did not follow, or search backtracking found its source gone. PTT's
@@ -437,17 +439,35 @@ export class Handoff {
   loginShown() {
     if (!this.offline || this.login || this.ended) return;
     this.login = true;
+    this.loginLeaving = false;
     this.mark('login', { target: this.target });
     this.cover?.(true);
+    this.loginChrome();
   }
 
   // PTT reached its main menu: the login is done, and its screens leave as a
-  // Back's page does, revealing the layer shown (`cover(false)`).
+  // Back's page does, revealing the layer shown (`cover(false)`). Until they
+  // are gone (loginLeft) the chrome stays the login's.
   loginEnded() {
     if (!this.login || this.ended) return;
     this.login = false;
+    this.loginLeaving = true;
     this.mark('loginEnded', { target: this.target });
-    this.cover?.(false);
+    this.cover?.(false, () => this.loginLeft());
+  }
+
+  // The login page has slid away: the chrome is the layer's shown.
+  loginLeft() {
+    if (!this.loginLeaving) return;
+    this.loginLeaving = false;
+    this.loginChrome();
+  }
+
+  // The App Bar, the toolbar and the comment bar follow whether the login
+  // page shows (NavigationStack.showsLogin).
+  loginChrome() {
+    this.core._refreshScreenContext?.();
+    this.core.commentBar?.refresh();
   }
 
   // PTT is logged in again, settled at its main menu: PTT is brought to the

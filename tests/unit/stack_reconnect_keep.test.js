@@ -6,6 +6,7 @@ import { NavigationStack } from '../../src/js/navigation_stack';
 import { PAGE } from '../../src/js/page_stack';
 import { setupI18n, i18n } from '../../src/js/i18n';
 import { ADDRESS } from '../../src/js/page_address';
+import { EMPTY_TOOLBAR_CONTEXT } from '../../src/js/mobile_toolbar';
 
 beforeAll(() => setupI18n());
 
@@ -52,9 +53,10 @@ function setup() {
   stack.captured = [{ kind: PAGE.HOME, board: 'Test', layer: home }, { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: list }];
   const sends = [];
   const covers = [];
+  const lefts = [];
   const parts = {
     follow: () => { sends.push('follow'); return true; }, reveal: () => {},
-    finish: () => sends.push('finish'), cancel: () => {}, cover: on => covers.push(on)
+    finish: () => sends.push('finish'), cancel: () => {}, cover: (on, left) => { covers.push(on); if (left) lefts.push(left); }
   };
   const begin = () => stack.begin({ level: PAGE.ARTICLE, send: () => { sends.push('back'); return true; }, ...parts });
   expect(begin()).toBe(true);
@@ -68,7 +70,7 @@ function setup() {
     core.conn = Object.assign(new EventTarget(), { isConnected: true });
     stack.reconnected();
   };
-  return { core, stack, home, list, logs, hints, sends, covers, disconnect, reconnect, begin };
+  return { core, stack, home, list, logs, hints, sends, covers, lefts, disconnect, reconnect, begin };
 }
 
 const bugs = logs => logs.filter(([tag]) => tag === 'bug');
@@ -263,6 +265,32 @@ test('PTT\'s main menu ends the login at once; PTT is brought to the layer only 
   expect(core.aidNavigation.runs).toEqual([]);
   reconnect();
   expect(covers).toEqual([true, false]);
+  expect(core.aidNavigation.runs).toHaveLength(1);
+}));
+
+test('the login page has an ordinary login\'s chrome until it has slid away, nothing of the kept page', () => withTimers(() => {
+  const { core, stack, lefts, disconnect, reconnect } = setup();
+  const refreshed = [];
+  core._refreshScreenContext = () => refreshed.push('context');
+  core.commentBar = { refresh: () => refreshed.push('commentBar') };
+  stack.handoff.toolbar = { ...EMPTY_TOOLBAR_CONTEXT, post: true };
+  expect(stack.toolbarContext().post).toBe(true);
+  disconnect();
+  core.conn = Object.assign(new EventTarget(), { isConnected: true });
+  stack.loginShown();
+  expect(refreshed).toEqual(['context', 'commentBar']);
+  expect(stack.toolbarContext()).toBe(EMPTY_TOOLBAR_CONTEXT);
+  expect(stack.showsArticleLayer()).toBe(false);
+  // Logged in: the page slides away still the login's.
+  stack.loginEnded();
+  expect(stack.showsLogin()).toBe(true);
+  expect(stack.toolbarContext()).toBe(EMPTY_TOOLBAR_CONTEXT);
+  expect(lefts).toHaveLength(1);
+  lefts[0]();
+  expect(stack.showsLogin()).toBe(false);
+  expect(refreshed).toEqual(['context', 'commentBar', 'context', 'commentBar']);
+  expect(stack.toolbarContext().post).toBe(true);
+  reconnect();
   expect(core.aidNavigation.runs).toHaveLength(1);
 }));
 

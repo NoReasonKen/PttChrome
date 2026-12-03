@@ -58,6 +58,8 @@ export class ArticleGestures {
     this.unwatchLogin = null;
     // That screen, frozen on the login page as it leaves.
     this.frozenLogin = null;
+    // Until the login page has slid in over the kept page (_loginCovers).
+    this.loginCoverTimer = null;
     // The page revealed during a handoff, being swiped away over the page a
     // Back would show next, or null.
     this.layerExit = null;
@@ -621,7 +623,7 @@ export class ArticleGestures {
       follow: (level, jumpBack, revealed) => this._sendBack(level, jumpBack, revealed),
       reveal: (layer, title, appBar) => this._revealUnder(layer, title, appBar),
       finish: () => this._removeExit(),
-      cover: on => this._coverWithLogin(on),
+      cover: (on, left) => this._coverWithLogin(on, left),
       hint: () => core.view.flashListHint?.(i18n('stack_handoffTimeout'), STACK_NOTICE_MS)
     };
   }
@@ -709,6 +711,7 @@ export class ArticleGestures {
     this._stopWatchingLogin();
     this.loginFrame = null;
     this._dropFrozenLogin();
+    this._loginCovers(false);
     releaseSurfaces(this.exitSurfaces);
     this._blankTerminal(false);
     this.exitUnderlay.remove();
@@ -930,9 +933,10 @@ export class ArticleGestures {
   // modal is released meanwhile, so the login screens take the reader's input.
   // PTT's main menu ends the login: the page leaves showing the last login
   // screen, frozen as drawn, never the main menu natively; the terminal stays
-  // blank under it until the real page takes over (_removeExit).
-  _coverWithLogin(on) {
-    if (!this.exitUnderlay) return;
+  // blank under it until the real page takes over (_removeExit). `left` is
+  // told once that page has slid away.
+  _coverWithLogin(on, left) {
+    if (!this.exitUnderlay) return left?.();
     if (on) {
       this._dropFrozenLogin();
       this._watchLoginFrames();
@@ -940,11 +944,23 @@ export class ArticleGestures {
       this._stopWatchingLogin();
       this._freezeLogin();
     }
+    this._loginCovers(false);
     this._blankTerminal(!on);
     const duration = slideDuration();
     for (const { node } of this.exitSurfaces) node.style.transition = `translate ${duration}ms ease-out`;
     this._paintExit(on ? 0 : window.innerWidth);
     this.core.setModalOpen(MODAL_SOURCE, !on);
+    if (on) this.loginCoverTimer = setTimeout(() => this._loginCovers(true), duration);
+    if (left) setTimeout(left, duration);
+  }
+
+  // Once the login page has slid in, the screen is an ordinary login's: the
+  // terminal is smaller than the app area, and the kept page's underlay and
+  // layers, which would show around it, are hidden until it leaves (#348).
+  _loginCovers(on) {
+    clearTimeout(this.loginCoverTimer);
+    this.loginCoverTimer = null;
+    this.core.view.mainDisplay.parentNode?.classList.toggle('stackLoginCovers', on);
   }
 
   // Each login screen that sits still is kept as drawn. A frame is drawn
