@@ -166,8 +166,10 @@ describe("openCompose", () => {
       board: "Test",
       aid: "1AbCdEfG",
       title: "[問題] Hello",
+      author: "someone",
       categories: [],
       mailAllowed: true,
+      mailOnly: null,
       largeBoard: false,
     });
     expect(lastModal(core)).toEqual(["compose", true]);
@@ -183,6 +185,7 @@ describe("openCompose", () => {
       board: "Test",
       categories: ["問題", "建議"],
       mailAllowed: false,
+      mailOnly: null,
       largeBoard: false,
     });
   });
@@ -311,6 +314,7 @@ describe("mail (#230)", () => {
       title: "[問題] 想請教一件事",
       categories: [],
       mailAllowed: false,
+      mailOnly: null,
       largeBoard: false,
     });
     // PTT's quote of the mail is on its way.
@@ -327,6 +331,7 @@ describe("mail (#230)", () => {
       recipient: "",
       categories: [],
       mailAllowed: false,
+      mailOnly: null,
       largeBoard: false,
     });
     expect(session.fetchQuote).not.toHaveBeenCalled();
@@ -406,6 +411,51 @@ describe("mail (#230)", () => {
     const { ctrl } = writing({ on: "mailbox" });
     ctrl.reset();
     expect(ctrl.snapshot().notice.title).toBe(i18n("composePage_failedMail"));
+  });
+});
+
+describe("the author's mailbox only (#324)", () => {
+  test.each(["noReply", "boardBlocked"])(
+    "a board that takes no reply (%s) opens the page for the author's mailbox, with PTT's quote on its way",
+    (why) => {
+      const { ctrl, session } = setup();
+      ctrl.open("reply");
+      session.answer({ blocked: false, mail: true, mailOnly: why });
+      expect(ctrl.snapshot()).toMatchObject({
+        mode: "writing",
+        request: { kind: "reply", board: "Test", author: "someone", mailAllowed: true, mailOnly: why },
+      });
+      expect(session.fetchQuote).toHaveBeenCalledWith("quote", expect.any(Function), "reply");
+    },
+  );
+
+  test("a reply mailed to the author says it was mailed", () => {
+    const { ctrl, session, core } = writing();
+    writeComposeDraft({ key: REPLY_PAYLOAD.draftKey, kind: "reply", text: "answer" });
+    expect(ctrl.send({ ...REPLY_PAYLOAD, destination: "mail" })).toBe(true);
+    expect(session.start).toHaveBeenCalledWith(
+      expect.objectContaining({ destination: "mail" }),
+      expect.objectContaining({ kind: "reply" }),
+      expect.any(Function),
+    );
+    session.answer({ kind: "done" });
+    expect(readComposeDraft(REPLY_PAYLOAD.draftKey)).toBeNull();
+    expect(core.view.flashListHint).toHaveBeenCalledWith(
+      i18n("composePage_doneMailReply"),
+      expect.any(Number),
+      undefined,
+    );
+  });
+
+  test("a reply to the author's mailbox that failed is titled for mail", () => {
+    const { ctrl, session } = writing();
+    ctrl.send({ ...REPLY_PAYLOAD, destination: "mail" });
+    session.answer({ kind: "fail", source: "ptt", reason: "refused", message: "放棄寄信。" });
+    expect(ctrl.snapshot().notice).toMatchObject({
+      title: i18n("composePage_failedMailReply"),
+      message: "放棄寄信。",
+      editable: true,
+    });
   });
 });
 

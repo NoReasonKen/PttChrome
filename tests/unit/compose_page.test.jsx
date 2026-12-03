@@ -167,6 +167,80 @@ describe("reply", () => {
   });
 });
 
+describe("the author's mailbox only (#324)", () => {
+  const destination = (value) =>
+    document.querySelector(`input[name="composeDestination"][value="${value}"]`);
+
+  test("a third destination in the send step, with keep a copy for the mail", async () => {
+    const { onSend } = renderPage(REPLY);
+    type("composeText", "x");
+    submit();
+    await sendStep();
+    // PTT's own order: board (F), author's mailbox (M), both (B).
+    const values = Array.from(document.querySelectorAll('input[name="composeDestination"]')).map(
+      (el) => el.value,
+    );
+    expect(values).toEqual(["board", "mail", "both"]);
+    expect(screen.getByText(i18n("composePage_destMail"))).toBeTruthy();
+    // Keep a copy is a mail's question: not asked for a reply to the board.
+    expect(field("composeKeepCopy")).toBe(null);
+    fireEvent.click(destination("mail"));
+    fireEvent.click(field("composeKeepCopy"));
+    await confirmSend();
+    expect(onSend.mock.calls[0][0]).toMatchObject({ kind: "reply", destination: "mail", keepCopy: true });
+    expect(readComposeDraft("reply:test:#1AbCdEfG")).toMatchObject({ destination: "mail", keepCopy: true });
+  });
+
+  test("a saved mailbox destination is preselected only while PTT offers the mailbox", async () => {
+    writeComposeDraft({ key: "reply:test:#1AbCdEfG", kind: "reply", title: "Re: t", text: "kept", destination: "mail" });
+    const { onSend, unmount } = renderPage(REPLY);
+    submit();
+    await sendStep();
+    expect(destination("mail").checked).toBe(true);
+    await confirmSend();
+    expect(onSend.mock.calls[0][0].destination).toBe("mail");
+    unmount();
+    const other = renderPage({ ...REPLY, mailAllowed: false });
+    submit();
+    await confirmSend();
+    expect(other.onSend.mock.calls[0][0].destination).toBe("board");
+  });
+
+  test.each([
+    ["noReply", "composePage_mailOnly_noReply"],
+    ["boardBlocked", "composePage_mailOnly_boardBlocked"],
+  ])("a board that takes no reply (%s): the page says why, and sending can only mail the author", async (why, key) => {
+    const { onSend } = renderPage({ ...REPLY, author: "someone", mailOnly: why });
+    const note = screen.getByTestId("composeMailOnlyNote");
+    expect(note.textContent).toContain(i18n(key).replace("#author#", "someone"));
+    // The reply still quotes and keeps its Re: title.
+    expect(field("composeTitle").value).toBe("Re: [測試] Hello World");
+    expect(screen.getByTestId("composeQuoteMenu")).toBeTruthy();
+    type("composeText", "x");
+    submit();
+    await sendStep();
+    // No choice: the destination is fixed and named.
+    expect(document.querySelector('input[name="composeDestination"]')).toBe(null);
+    expect(screen.getByTestId("composeDestinationFixed").textContent).toContain(i18n("composePage_destMail"));
+    expect(field("composeKeepCopy")).not.toBe(null);
+    await confirmSend();
+    expect(onSend.mock.calls[0][0]).toMatchObject({ kind: "reply", destination: "mail", keepCopy: false });
+  });
+
+  test("a draft saved for the board goes to the mailbox on a board that takes no reply", async () => {
+    writeComposeDraft({ key: "reply:test:#1AbCdEfG", kind: "reply", title: "Re: t", text: "kept", destination: "both" });
+    const { onSend } = renderPage({ ...REPLY, mailOnly: "noReply" });
+    submit();
+    await confirmSend();
+    expect(onSend.mock.calls[0][0].destination).toBe("mail");
+  });
+
+  test("an ordinary reply shows no note", () => {
+    renderPage(REPLY);
+    expect(screen.queryByTestId("composeMailOnlyNote")).toBe(null);
+  });
+});
+
 describe("PTT's quote on its way", () => {
   test("a quote button pressed before it arrives says so; it goes in at the caret, then Send is on", async () => {
     const onQuote = vi.fn();

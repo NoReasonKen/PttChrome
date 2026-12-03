@@ -84,6 +84,8 @@ import composeMailNewAbortFx from "./fixtures/ptt_src_screens/compose_mail_new_a
 import composeMailReplyFx from "./fixtures/ptt_src_screens/compose_mail_reply.json";
 import composeMailReplyAbortFx from "./fixtures/ptt_src_screens/compose_mail_reply_abort.json";
 import composeMailQuoteFx from "./fixtures/ptt_src_screens/compose_mail_quote.json";
+import composeReplyAuthorFx from "./fixtures/ptt_src_screens/compose_reply_author.json";
+import composeNoReplyFx from "./fixtures/ptt_src_screens/compose_noreply.json";
 import {
   composePlan,
   initialProgress,
@@ -896,5 +898,85 @@ describe("compose_flow against upstream mail screens", () => {
     expect(abortAt(composeMailReplyAbortFx, "abort-confirm")).toBe("y");
     expect(abortAt(composeMailReplyAbortFx, "aborted")).toBe(" ");
     expect(abortAt(composeMailReplyAbortFx, "list-after")).toBe(null);
+  });
+});
+
+// #324: a board reply sent to the author's mailbox (bbs.c#do_reply →
+// mail.c#mail_reply), and a board with replies closed (BRD_NOREPLY).
+describe("upstream pttbbs board reply to the author's mailbox (bbs.c#do_reply, mail.c#mail_reply)", () => {
+  const frameIndex = (fx, name) => fx.frames.findIndex((f) => f.name === name);
+  const classify = (fx, name) => classifyComposeScreen(screenAt(fx, name).rowTexts);
+  const kind = (fx, name) => classify(fx, name).kind;
+  // compose_flow's answer at each frame from `from` to `to` is the key the
+  // scene sent next; the answer at `to` is returned.
+  const walk = (fx, from, to, plan) => {
+    let progress = initialProgress();
+    for (let i = frameIndex(fx, from); i < frameIndex(fx, to); ++i) {
+      const { rowTexts } = screenAt(fx, fx.frames[i].name || i);
+      const answer = nextComposeKeys(plan, classifyComposeScreen(rowTexts), progress, rowTexts);
+      const sent = answer.keys && u2b(answer.keys);
+      expect({ frame: fx.frames[i].name, keys: sent }).toEqual({
+        frame: fx.frames[i].name,
+        keys: fx.frames[i + 1].keys,
+      });
+      progress = answer.progress;
+    }
+    const { rowTexts } = screenAt(fx, to);
+    return nextComposeKeys(plan, classifyComposeScreen(rowTexts), progress, rowTexts);
+  };
+
+  test("m at the destination: mail_reply's title, quote, editor, mail save menu, copy, sent", () => {
+    expect(classify(composeReplyAuthorFx, "destination")).toMatchObject({
+      kind: "replyDestination",
+      board: true,
+      mail: true,
+      both: true,
+    });
+    expect(classify(composeReplyAuthorFx, "keep-title")).toMatchObject({
+      kind: "keepTitle",
+      original: "Re: [問題] 第一篇測試文章",
+    });
+    expect(kind(composeReplyAuthorFx, "quote")).toBe("quote");
+    expect(kind(composeReplyAuthorFx, "editor")).toBe("editor");
+    expect(classify(composeReplyAuthorFx, "save-menu")).toMatchObject({ kind: "saveMenu", target: "mail" });
+    expect(classify(composeReplyAuthorFx, "keep-copy")).toEqual({ kind: "keepCopy", defaultChoice: "N" });
+    expect(kind(composeReplyAuthorFx, "sent")).toBe("mailSent");
+    expect(kind(composeReplyAuthorFx, "list-after")).toBe("other");
+  });
+
+  test("compose_flow walks a reply to the author's mailbox to the article list", () => {
+    const plan = composePlan({
+      kind: "reply",
+      title: "Re: [問題] 第一篇測試文章",
+      text: "answer",
+      destination: "mail",
+      keepCopy: false,
+    });
+    expect(walk(composeReplyAuthorFx, "destination", "list-after", plan)).toEqual({ done: true });
+  });
+
+  test("replies closed: PTT offers mail; n goes back to the list, y to mail_reply", () => {
+    expect(kind(composeNoReplyFx, "no-reply")).toBe("noReply");
+    expect(abortKeys(classify(composeNoReplyFx, "no-reply"))).toBe("n\r");
+    expect(kind(composeNoReplyFx, "list-left")).toBe("other");
+    expect(classify(composeNoReplyFx, "keep-title")).toMatchObject({
+      kind: "keepTitle",
+      original: "Re: [問題] 不開放回覆的文章",
+    });
+    // Leaving mail_reply's editor ends with its 取消。 banner.
+    expect(kind(composeNoReplyFx, "quote-abort-confirm")).toBe("abortConfirm");
+    expect(classify(composeNoReplyFx, "quote-aborted")).toMatchObject({ kind: "refused" });
+    expect(classify(composeNoReplyFx, "save-menu")).toMatchObject({ kind: "saveMenu", target: "mail" });
+  });
+
+  test("compose_flow walks a reply on a board with replies closed to the article list", () => {
+    const plan = composePlan({
+      kind: "reply",
+      title: "Re: [問題] 不開放回覆的文章",
+      text: "answer",
+      destination: "mail",
+      keepCopy: false,
+    });
+    expect(walk(composeNoReplyFx, "send-no-reply", "list-after", plan)).toEqual({ done: true });
   });
 });

@@ -1,0 +1,117 @@
+{
+ "cols": 80,
+ "rows": 24,
+ "entry": "read:NoReply",
+ "frames": [
+  {
+   "name": "list",
+   "keys": "",
+   "bytes": "\u001b[?7l\u001b[?2026h\u001b[H\u001b[2J\u001b[H\u001b[2J\u001b[H\u001b[2J\u001b[1;37;46m¡iªO¥D:sysop¡j                    \u001b[33m¤£¶}©ñ¦^ÂÐ\u001b[0;1;37;46m                    ¬ÝªO¡mNoReply¡n\r\n\u001b[m[¡÷]¾\\Åª [z]ºëµØ°Ï [Tab]¤åºK [s]¿ï¾Ü¬ÝªO [b]¶iªO [i]¬ÝªO³]©w [^X]Âà¿ý [/]·j´M\r\n\u001b[30;47m   ½s¸¹    ¤é ´Á §@  ªÌ       ¤å  ³¹  ¼Ð  ÃD                            ¤H®ð:42 \r\n\u001b[m>     1 +\u001b[1;30m  \u001b[m10/05 alice\u001b[4;31H¡¼ [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹\r\u001b[24;1H\u001b[34;46m ¤å³¹¦Cªí \u001b[30;47m \u001b[31m(^P)\u001b[30mµoªí \u001b[31m(y)\u001b[30m¦^À³ \u001b[31m(X)\u001b[30m±À¤å \u001b[31m(d)\u001b[30m§R°£ \u001b[31m(¡÷)\u001b[30m¾\\Åª \u001b[31m(b)\u001b[30m¶iªO  \u001b[31m(¡ö)\u001b[30mÂ÷¶} \u001b[31m(h)\u001b[30m»¡©ú \u001b[m\u001b[4;1H\u001b[?2026l"
+  },
+  {
+   "name": "article",
+   "keys": "\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[34;47m §@ªÌ \u001b[0;44m alice (alice)                                           \u001b[34;47m ¬ÝªO \u001b[0;44m NoReply \u001b[m\u001b[K\r\n\u001b[34;47m ¼ÐÃD \u001b[0;44m [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹                                                \r\n\u001b[34;47m ®É¶¡ \u001b[0;44m Sun Sep 27 12:00:00 2026                                               \u001b[m\u001b[K\r\n\u001b[36m¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w\r\n\n\u001b[mbody\r\u001b[24;1H\u001b[44m  ÂsÄý ²Ä 1/1 ­¶ (100%) \u001b[1;30;47m ¥Ø«eÅã¥Ü: ²Ä 01~05 ¦æ\u001b[0;30;47m \u001b[31m(y)\u001b[30m¦^À³\u001b[31m(X)\u001b[30m±À¤å  \u001b[31m(¡ö)\u001b[30mÂ÷¶}\u001b[m\u001b[24;80H\u001b[?2026l"
+  },
+  {
+   "name": "no-reply",
+   "keys": "y",
+   "bytes": "\u001b[?2026h\r«Ü©êºp, ¥»ªO¤£¶}©ñ¦^ÂÐ¤å³¹¡A­n§ï¦^«Hµ¹§@ªÌ¶Ü¡H [y/N]: \u001b[30;47m   \u001b[m\u001b[K\b\b\b\u001b[?2026l"
+  },
+  {
+   "name": "list-left",
+   "keys": "n\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m¡iªO¥D:sysop¡j                    \u001b[33m¤£¶}©ñ¦^ÂÐ\u001b[0;1;37;46m                    ¬ÝªO¡mNoReply¡n\r\n\u001b[m[¡÷]¾\\Åª [z]ºëµØ°Ï [Tab]¤åºK [s]¿ï¾Ü¬ÝªO [b]¶iªO [i]¬ÝªO³]©w [^X]Âà¿ý [/]·j´M\u001b[K\r\n\u001b[30;47m   ½s¸¹    ¤é ´Á §@  ªÌ       ¤å  ³¹  ¼Ð  ÃD                            ¤H®ð:42 \r\n\u001b[m>     1  \u001b[1;30m  \u001b[m10/05 alice        \u001b[1;31m¡¼ [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹\u001b[m\u001b[K\r\n\n\u001b[K\u001b[24;1H\u001b[34;46m ¤å³¹¦Cªí \u001b[30;47m \u001b[31m(^P)\u001b[30mµoªí \u001b[31m(y)\u001b[30m¦^À³ \u001b[31m(X)\u001b[30m±À¤å \u001b[31m(d)\u001b[30m§R°£ \u001b[31m(¡÷)\u001b[30m¾\\Åª \u001b[31m(b)\u001b[30m¶iªO  \u001b[31m(¡ö)\u001b[30mÂ÷¶} \u001b[31m(h)\u001b[30m»¡©ú \u001b[m\u001b[4;1H\u001b[?2026l"
+  },
+  {
+   "name": "reopened",
+   "keys": "\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[34;47m §@ªÌ \u001b[0;44m alice (alice)                                           \u001b[34;47m ¬ÝªO \u001b[0;44m NoReply \u001b[m\u001b[K\r\n\u001b[34;47m ¼ÐÃD \u001b[0;44m [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹                                                \r\n\u001b[34;47m ®É¶¡ \u001b[0;44m Sun Sep 27 12:00:00 2026                                               \u001b[m\u001b[K\r\n\u001b[36m¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w\r\n\n\u001b[mbody\r\u001b[24;1H\u001b[44m  ÂsÄý ²Ä 1/1 ­¶ (100%) \u001b[1;30;47m ¥Ø«eÅã¥Ü: ²Ä 01~05 ¦æ\u001b[0;30;47m \u001b[31m(y)\u001b[30m¦^À³\u001b[31m(X)\u001b[30m±À¤å  \u001b[31m(¡ö)\u001b[30mÂ÷¶}\u001b[m\u001b[24;80H\u001b[?2026l"
+  },
+  {
+   "name": "quote-no-reply",
+   "keys": "y",
+   "bytes": "\u001b[?2026h\r«Ü©êºp, ¥»ªO¤£¶}©ñ¦^ÂÐ¤å³¹¡A­n§ï¦^«Hµ¹§@ªÌ¶Ü¡H [y/N]: \u001b[30;47m   \u001b[m\u001b[K\b\b\b\u001b[?2026l"
+  },
+  {
+   "name": "quote-keep-title",
+   "keys": "y\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m¡i¦^  «H¡j\u001b[m\u001b[K\r\n\u001b[K\n\u001b[K\n­ì¼ÐÃD: Re: [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹\u001b[K\r\n±Ä¥Î­ì¼ÐÃD[Y/n]? \u001b[30;47m   \r\n\u001b[m\u001b[K\u001b[24;1H\u001b[K\u001b[5;18H\u001b[?2026l"
+  },
+  {
+   "name": "quote-quote",
+   "keys": "y\r",
+   "bytes": "\u001b[?2026h\u001b[30;47my\r\n\n\u001b[m¦¬«H¤H: alice\r\n¼Ð  ÃD: Re: [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹\r\u001b[23;1H½Ð°Ý­n¤Þ¥Î­ì¤å¶Ü(Y/N/All/Repost)¡H[Y] \u001b[30;47m   \u001b[m\b\b\b\u001b[?2026l"
+  },
+  {
+   "name": "quote-editor",
+   "keys": "y\r",
+   "bytes": "\u001b[?2026h\u001b[H¡° ¤Þ­z¡malice (alice)¡n¤§»Ê¨¥¡G\r\n: body\r\n\n~\u001b[K\r\n~\u001b[K\r\n~\r\n~\u001b[K\r\n~\u001b[K\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\u001b[K\r\n\u001b[34;46m ½s¿è¤å³¹ \u001b[30;47m \u001b[31m(^X)\u001b[30m¦sÀÉ \u001b[31m(^C)\u001b[30m¦â½X         \u001b[31m(Esc-h)\u001b[30m«öÁä \u001b[31m(^Z)\u001b[30m»¡©úùø´¡¤J¢xaiprùø  1:  1 \u001b[m\u001b[H\u001b[?2026l"
+  },
+  {
+   "name": "quote-abort-confirm",
+   "keys": "\u0011",
+   "bytes": "\u001b[?2026h\u001b[1;30m¡° ¤Þ­z¡malice (alice)¡n¤§»Ê¨¥¡G                                                \r\n: body                                                                          \r\n                                                                                \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n~                                                                               \r\n\u001b[36;44m ¡» µ²§ô¦ý¤£Àx¦s [y/N]?                                        \u001b[33;46m [«ö¥ô·NÁäÄ~Äò] \u001b[m\u001b[?2026l"
+  },
+  {
+   "name": "quote-aborted",
+   "keys": "y",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\u001b[24;5H\u001b[1;36;44m¨ú®ø¡C             \u001b[m\u001b[24;80H\u001b[?2026l"
+  },
+  {
+   "name": "quote-list-after",
+   "keys": " ",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m¡iªO¥D:sysop¡j                    \u001b[33m¤£¶}©ñ¦^ÂÐ\u001b[0;1;37;46m                    ¬ÝªO¡mNoReply¡n\r\n\u001b[m[¡÷]¾\\Åª [z]ºëµØ°Ï [Tab]¤åºK [s]¿ï¾Ü¬ÝªO [b]¶iªO [i]¬ÝªO³]©w [^X]Âà¿ý [/]·j´M\r\n\u001b[30;47m   ½s¸¹    ¤é ´Á §@  ªÌ       ¤å  ³¹  ¼Ð  ÃD                            ¤H®ð:42 \r\n\u001b[m>     1  \u001b[1;30m  \u001b[m10/05 alice\u001b[4;31H\u001b[1;31m¡¼ [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹\r\u001b[24;1H\u001b[0;34;46m ¤å³¹¦Cªí \u001b[30;47m \u001b[31m(^P)\u001b[30mµoªí \u001b[31m(y)\u001b[30m¦^À³ \u001b[31m(X)\u001b[30m±À¤å \u001b[31m(d)\u001b[30m§R°£ \u001b[31m(¡÷)\u001b[30m¾\\Åª \u001b[31m(b)\u001b[30m¶iªO  \u001b[31m(¡ö)\u001b[30mÂ÷¶} \u001b[31m(h)\u001b[30m»¡©ú \u001b[m\u001b[4;1H\u001b[?2026l"
+  },
+  {
+   "name": "quote-reopened",
+   "keys": "\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[34;47m §@ªÌ \u001b[0;44m alice (alice)                                           \u001b[34;47m ¬ÝªO \u001b[0;44m NoReply \u001b[m\u001b[K\r\n\u001b[34;47m ¼ÐÃD \u001b[0;44m [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹                                                \r\n\u001b[34;47m ®É¶¡ \u001b[0;44m Sun Sep 27 12:00:00 2026                                               \u001b[m\u001b[K\r\n\u001b[36m¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w\r\n\n\u001b[mbody\r\u001b[24;1H\u001b[44m  ÂsÄý ²Ä 1/1 ­¶ (100%) \u001b[1;30;47m ¥Ø«eÅã¥Ü: ²Ä 01~05 ¦æ\u001b[0;30;47m \u001b[31m(y)\u001b[30m¦^À³\u001b[31m(X)\u001b[30m±À¤å  \u001b[31m(¡ö)\u001b[30mÂ÷¶}\u001b[m\u001b[24;80H\u001b[?2026l"
+  },
+  {
+   "name": "send-no-reply",
+   "keys": "y",
+   "bytes": "\u001b[?2026h\r«Ü©êºp, ¥»ªO¤£¶}©ñ¦^ÂÐ¤å³¹¡A­n§ï¦^«Hµ¹§@ªÌ¶Ü¡H [y/N]: \u001b[30;47m   \u001b[m\u001b[K\b\b\b\u001b[?2026l"
+  },
+  {
+   "name": "keep-title",
+   "keys": "y\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m¡i¦^  «H¡j\u001b[m\u001b[K\r\n\u001b[K\n\u001b[K\n­ì¼ÐÃD: Re: [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹\u001b[K\r\n±Ä¥Î­ì¼ÐÃD[Y/n]? \u001b[30;47m   \r\n\u001b[m\u001b[K\u001b[24;1H\u001b[K\u001b[5;18H\u001b[?2026l"
+  },
+  {
+   "name": "quote",
+   "keys": "y\r",
+   "bytes": "\u001b[?2026h\u001b[30;47my\r\n\n\u001b[m¦¬«H¤H: alice\r\n¼Ð  ÃD: Re: [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹\r\u001b[23;1H½Ð°Ý­n¤Þ¥Î­ì¤å¶Ü(Y/N/All/Repost)¡H[Y] \u001b[30;47m   \u001b[m\b\b\b\u001b[?2026l"
+  },
+  {
+   "name": "editor",
+   "keys": "n\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[K\n~\r\n~\r\n~\u001b[K\r\n~\u001b[K\r\n~\r\n~\u001b[K\r\n~\u001b[K\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\u001b[K\r\n\u001b[34;46m ½s¿è¤å³¹ \u001b[30;47m \u001b[31m(^X)\u001b[30m¦sÀÉ \u001b[31m(^C)\u001b[30m¦â½X         \u001b[31m(Esc-h)\u001b[30m«öÁä \u001b[31m(^Z)\u001b[30m»¡©úùø´¡¤J¢xaiprùø  1:  1 \u001b[m\u001b[H\u001b[?2026l"
+  },
+  {
+   "name": "editor-typed",
+   "keys": "answer",
+   "bytes": "answer\u001b[24;78H\u001b[30;47m7\u001b[m\u001b[1;7H"
+  },
+  {
+   "name": "save-menu",
+   "keys": "\u0018",
+   "bytes": "\u001b[?2026h\r\u001b[1;37;46m¡iÀÉ®×³B²z¡j\r\n\u001b[m[S/V]µo«H (T)§ï¼ÐÃD (A)©ñ±ó (E)Ä~Äò (R/W/D)Åª¼g§R¼È¦sÀÉ\r\n½T©w­nÀx¦sÀÉ®×¶Ü¡H \u001b[30;47m  \r\n\u001b[m\u001b[K\n\u001b[1;31mª`·N¡G±z§Y±N ±H¥X ¨p¤H«H¥ó\r\n\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\u001b[3;20H\u001b[?2026l"
+  },
+  {
+   "name": "keep-copy",
+   "keys": "s\r",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[K\n\u001b[K\n\u001b[K\n\n\u001b[K\u001b[23;1H¤w¶¶§Q±H¥X¡A¬O§_¦Û¦s©³½Z(Y/N)¡H[N] \u001b[30;47m    \u001b[m\b\b\b\b\u001b[?2026l"
+  },
+  {
+   "name": "sent",
+   "keys": "n\r",
+   "bytes": "\u001b[?2026h\r\u001b[K\n\u001b[1;36;44m ¡» «H¥ó¤w±H¥X                                                 \u001b[33;46m [«ö¥ô·NÁäÄ~Äò] \u001b[m\u001b[?2026l"
+  },
+  {
+   "name": "list-after",
+   "keys": " ",
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m¡iªO¥D:sysop¡j                    \u001b[33m¤£¶}©ñ¦^ÂÐ\u001b[0;1;37;46m                    ¬ÝªO¡mNoReply¡n\r\n\u001b[m[¡÷]¾\\Åª [z]ºëµØ°Ï [Tab]¤åºK [s]¿ï¾Ü¬ÝªO [b]¶iªO [i]¬ÝªO³]©w [^X]Âà¿ý [/]·j´M\r\n\u001b[30;47m   ½s¸¹    ¤é ´Á §@  ªÌ       ¤å  ³¹  ¼Ð  ÃD                            ¤H®ð:42 \r\n\u001b[m>     1  \u001b[1;30m  \u001b[m10/05 alice\u001b[4;31H\u001b[1;31m¡¼ [°ÝÃD] ¤£¶}©ñ¦^ÂÐªº¤å³¹\r\u001b[24;1H\u001b[0;34;46m ¤å³¹¦Cªí \u001b[30;47m \u001b[31m(^P)\u001b[30mµoªí \u001b[31m(y)\u001b[30m¦^À³ \u001b[31m(X)\u001b[30m±À¤å \u001b[31m(d)\u001b[30m§R°£ \u001b[31m(¡÷)\u001b[30m¾\\Åª \u001b[31m(b)\u001b[30m¶iªO  \u001b[31m(¡ö)\u001b[30mÂ÷¶} \u001b[31m(h)\u001b[30m»¡©ú \u001b[m\u001b[4;1H\u001b[?2026l"
+  }
+ ]
+}
