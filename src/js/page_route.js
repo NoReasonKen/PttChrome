@@ -765,7 +765,7 @@ function gemDirectoryOpened(facts, title, picked) {
 //
 //   locate(target, onEnd) → boolean   false: nothing sent (no row identity,
 //                                     or a list it does not locate in)
-//   target = { board, list: 'full' | 'results' | 'digest',
+//   target = { board, list: 'full' | 'results',
 //              row,      the row identity (row_identity.js), its article
 //                        `code` when known
 //              lastNum,  PTT's number of the row when it was drawn: a hint
@@ -792,14 +792,14 @@ function gemDirectoryOpened(facts, title, picked) {
 //     the row's identity: one on the cursor is confirmed, one elsewhere is
 //     jumped to and confirmed, two or more are ambiguous (nothing is sent on
 //     either). A page without one is followed by the neighbouring pages,
-//     lastNum ± k·(rows − 4) for k = 1, 2: a full list (and the digest) looks
+//     lastNum ± k·(rows − 4) for k = 1, 2: a full list looks
 //     at lower numbers first (deletions lower them), search results at higher
 //     ones (articles joining the results raise them). A confirm that lands on
 //     another article (one more renumber) searches its page once more.
-// Never sent: # in search results (MODE_SELECT refuses it) and in the digest
-// (a hit there switches PTT to the full list, §8.1), and ← (it leaves search
-// results). Mail lists are not located: RMAIL refuses # and mail rows have no
-// row identity (#351). A board list (#360) would be one more list kind here,
+// Never sent: # in search results (MODE_SELECT refuses it) and ← (it leaves
+// search results). Mail lists are not located: RMAIL refuses # and mail rows
+// have no row identity (#351). Nor is the digest: it is a directory of the gem
+// area now (see "The digest" below), whose rows have no row identity. A board list (#360) would be one more list kind here,
 // verified by the board name on the cursor row, with no scan.
 //
 // The first step runs only on a verified screen: the port's screen when the
@@ -813,7 +813,7 @@ function gemDirectoryOpened(facts, title, picked) {
 // its command kinds (locate-*) read no rows into a held list
 // (ListSession.readsListRows).
 
-const LOCATE_LISTS = ['full', 'results', 'digest'];
+const LOCATE_LISTS = ['full', 'results'];
 // The list budget (list_session's CMD_PROBE_AFTER_MS / CMD_PROBE_WINDOW_MS /
 // CMD_HARD_MS): a list step answers in ~90 ms plus the 50 ms settle.
 export const LOCATE_PROBE_AFTER_MS = 250;
@@ -838,23 +838,23 @@ export function rowsMatching(facts, row) {
 
 const SUB_TITLE_RE = /(系列|文摘)《[^》]*》\s*$/;
 
-// Which list of the board `boardLower` the title row shows: 'results' or
-// 'digest' by its tail (menu.c#showtitle), 'full' without one (the tail can
-// be omitted with a long board description), null for another board or no
-// article list title.
+// Which list of the board `boardLower` the title row shows: 'results' by its
+// tail (menu.c#showtitle), 'full' without one (the tail can be omitted with a
+// long board description), null for another board, no article list title or
+// the 文摘 tail (no article list any more).
 function titleList(row0, boardLower) {
   const key = parseBoardKey(row0 || '');
   if (key == null) return null;
   const name = boardNameFromKey(key);
   const tail = SUB_TITLE_RE.exec(row0 || '');
-  const list = tail ? (tail[1] === '文摘' ? 'digest' : 'results') : 'full';
+  if (tail && tail[1] === '文摘') return null;
+  const list = tail ? 'results' : 'full';
   // A sub list's title names its board; a full list's may omit it.
   if (name == null) return list === 'full' ? list : null;
   return name.toLowerCase() === boardLower ? list : null;
 }
 
-// The list of the board PTT shows with its footer up ('full', 'results',
-// 'digest'), or null: another board, a prompt or box over the list, another
+// The list of the board PTT shows with its footer up ('full', 'results'), or null: another board, a prompt or box over the list, another
 // screen. The caption decides where it can (the new captions), the title
 // tail where it cannot (the legacy 文章選讀).
 function listShown(facts, boardLower) {
@@ -865,8 +865,8 @@ function listShown(facts, boardLower) {
   const byTitle = titleList(rowTexts[0], boardLower);
   if (!byTitle) return null;
   const caption = footerCaption(footer);
-  if (caption === '文摘列表') return 'digest';
-  if (caption === '系列文章') return byTitle === 'digest' ? null : 'results';
+  if (caption === '文摘列表') return null;
+  if (caption === '系列文章') return 'results';
   if (caption === '文章列表') return byTitle === 'full' ? 'full' : null;
   return byTitle;
 }
@@ -879,8 +879,8 @@ function parkedOn(facts, boardLower, list) {
   if (!facts || facts.curY < 3 || facts.curY > facts.rows - 2 || (facts.curX != null && facts.curX > 1)) return false;
   const rowTexts = facts.rowTexts || [];
   if (!(rowTexts[facts.rows - 1] || '').trim()) {
-    // Without its tail the title of search results or the digest reads like
-    // the full list's; a number jump never leaves the list it was sent on.
+    // Without its tail the title of search results reads like the full
+    // list's; a number jump never leaves the list it was sent on.
     const byTitle = titleList(rowTexts[0], boardLower);
     return byTitle === list || byTitle === 'full';
   }

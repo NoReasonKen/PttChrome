@@ -279,6 +279,14 @@ describe("PageRoute.locate: what it refuses and what supersedes it", () => {
     expect(port.sent).toEqual([]);
   });
 
+  it("does not locate in the old digest list: gem rows have no row identity", () => {
+    const port = recordedPttPort({ screen: screen() });
+    const route = new PageRoute(port);
+    const row = identityOf(was, 65619);
+    expect(route.locate({ board: "C_Chat", list: "digest", row, lastNum: 3 }, () => {})).toBe(false);
+    expect(port.sent).toEqual([]);
+  });
+
   it("is superseded by a newer run, which starts once PTT has answered the step in flight", () => {
     const port = recordedPttPort({
       screen: screen(),
