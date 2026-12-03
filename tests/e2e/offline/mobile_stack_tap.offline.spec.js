@@ -101,6 +101,10 @@ test('a tapped article that moved on the refreshed list is found by identity and
     const cards = [...document.querySelectorAll('[data-stack-layer]:not([data-stack-parked]) .listCard')];
     const own = cards.find(c => c.dataset.listAuthor === author && c.dataset.listTitle === title);
     const other = cards.find(c => c !== own && c.querySelector('.listCardBody') && c.getBoundingClientRect().height);
+    // The card's identity is its data-list-id (row_identity.js key); the
+    // author and title attributes only label it.
+    other.dataset.listId = own.dataset.listId;
+    own.dataset.listId = 'nobody||another article';
     own.dataset.listTitle = 'another article';
     other.dataset.listAuthor = author;
     other.dataset.listTitle = title;
@@ -120,7 +124,11 @@ test('a tapped article missing from the refreshed list gives a notice, keeps the
   // Held by element: the locator matches by the title that is about to change.
   const target = await layerCard(page, card).elementHandle();
   // Stand-in for an article deleted while the list was being refreshed.
-  await target.evaluate(body => { body.closest('.listCard').dataset.listTitle = 'deleted meanwhile'; });
+  await target.evaluate(body => { 
+    const c = body.closest('.listCard');
+    c.dataset.listId = 'nobody||deleted meanwhile';
+    c.dataset.listTitle = 'deleted meanwhile';
+  });
   await target.tap();
   await reply();
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });

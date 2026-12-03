@@ -149,6 +149,17 @@ CommandQueue.prototype = {
     this._maybeSendNext();
   },
 
+  // enqueue at the head of the queue, ahead of every pending command: the
+  // next step of a transaction whose previous answer was just verified
+  // (page_route.locate's confirmation and the caller's act), so a command
+  // queued meanwhile cannot come between them. Called from that answer's
+  // onDone, the queue is free and the command goes out at once.
+  enqueueNext: function(cmd) {
+    this._emit('enqueue', cmd);
+    this._pending.unshift(cmd);
+    this._maybeSendNext();
+  },
+
   // Evaluate the in-flight command against a settled screen. Call on every
   // screenSettled BEFORE the state-machine reducer runs, so the reducer sees
   // inFlightKind AFTER completion is accounted for.

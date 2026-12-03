@@ -1,10 +1,5 @@
-import {
-  parseListAuthor,
-  parseListTitle,
-  parseListDate,
-  pageArticleNums,
-  rowToText
-} from './comment_parse';
+import { pageArticleNums, rowToText } from './comment_parse';
+import { rowIdentity } from './row_identity';
 
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -26,11 +21,12 @@ function identity(value) {
   return date ? { author: value.author.toLowerCase(), title: value.title.trim().toLowerCase(), date } : null;
 }
 
-// This is a visible-list identity, not an AID: truncated titles can collide.
+// The row identity (row_identity.js) in the stored anchor's shape: a
+// visible-list identity, not an AID, so truncated titles can collide.
 // Mutable score/read-marker columns deliberately do not participate.
 export function searchResultIdentity(text) {
-  if (typeof text !== 'string') return null;
-  return identity({ author: parseListAuthor(text), title: parseListTitle(text), date: parseListDate(text) });
+  const id = rowIdentity(text);
+  return id && identity({ author: id.author, title: id.title, date: id.date });
 }
 
 export function validateSearchResultAnchor(value) {

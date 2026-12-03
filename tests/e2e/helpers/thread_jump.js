@@ -62,7 +62,8 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     }
     const subject = title => title.replace(/^(?:Re: )+/, '');
     const PAGE = 20;
-    // surface: article | info | list | authorPrompt | markReadPrompt; `filter`: the subject the
+    // surface: article | info | list | authorPrompt | markReadPrompt | boardPrompt
+    // | box (a pressanykey message over the list, `state.box`); `filter`: the subject the
     // results show, `byAuthor`: the author they show (`a`).
     const state = {
       surface: fromList ? 'list' : 'article', filter: null, byAuthor: null, digest: false, typed: '', cursor: open,
@@ -189,10 +190,16 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
           rows[1] = '請輸入看板名稱(按空白鍵自動搜尋): ' + state.typed;
           cursor = [2, 33 + state.typed.length];
         }
+        // A pressanykey box over the list (read.c#select_by_aid → vmsg).
+        if (state.surface === 'box') {
+          rows[BODY - 1] = state.box;
+          rows[BODY] = '                    請按任意鍵繼續';
+          cursor = [app.buf.rows, 1];
+        }
       }
       let data = '\x1b[2J';
       for (const [index, text] of Object.entries(rows)) {
-        const inverse = ['list', 'authorPrompt', 'boardPrompt'].includes(state.surface) && [0, 2].includes(Number(index));
+        const inverse = ['list', 'authorPrompt', 'boardPrompt', 'box'].includes(state.surface) && [0, 2].includes(Number(index));
         const encoded = encode(text);
         data += `\x1b[${Number(index) + 1};1H${inverse ? '\x1b[7m' + encoded.padEnd(80) : encoded}\x1b[0m`;
       }
@@ -203,6 +210,11 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       const list = view();
       // Leaving the box redraws the list (FULLUPDATE), the cursor on the article.
       if (state.surface === 'info') {
+        state.surface = 'list';
+        return;
+      }
+      // Any key closes the box; the list is drawn again.
+      if (state.surface === 'box') {
         state.surface = 'list';
         return;
       }
@@ -283,8 +295,15 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       } else if (token === 's') {
         state.surface = 'boardPrompt';
       } else if (/^#[\w-]{8}\r$/.test(token)) {
+        // read.c#select_by_aid: a box when the board has no such article.
+        // (Real PTT refuses # in the results with a box too; this PTT still
+        // searches them, as the routes from author results here rely on.)
         const at = list.findIndex(a => aidOf(a) === token.slice(1, 9));
         if (at >= 0) state.cursor = at + 1;
+        else if (!filtered()) {
+          state.surface = 'box';
+          state.box = '找不到這個文章代碼(AID)，可能是文章已消失，或是你找錯看板了';
+        }
       } else if (token === 'S') {
         state.filter = subject(list[state.cursor - 1].title);
         state.cursor = view().length;
@@ -309,7 +328,8 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
       setTimeout(() => app.onData(frame()), delay);
     };
-    window.__threadServer = { state, frame, articles, aidOf };
+    // `row(article, index)`: the list row PTT draws for it now, unselected.
+    window.__threadServer = { state, frame, articles, aidOf, row: (article, index) => listRow(article, index, false) };
     app.onData(frame());
   }, { thread, size, open, delay, fromList, legacy, digest, digestRedraw });
   if (fromList) {
