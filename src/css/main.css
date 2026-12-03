@@ -531,6 +531,20 @@ span.listCard[data-user-gone] .listCardLine,
 span.listCard[data-user-gone] .listCardLine * {
   color: #777777;
 }
+/* A directory in a gem directory (#325, js/gem_list.js): a folder mark before
+   its title, drawn from an outline folder (tabler's "folder") in the text's
+   colour, where PTT shows ◆. */
+span.listCard[data-gem-dir] .listCardTitleText::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.3em;
+  vertical-align: -0.12em;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 /* An empty user list (#199, render/list_card.js#buildListEmptyRow): one row (a
    card's height with cards) with the message centred in grey. */
 .listEmptyRow {

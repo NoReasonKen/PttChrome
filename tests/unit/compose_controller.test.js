@@ -80,7 +80,7 @@ function setup({ on = "article", layer = true } = {}) {
   const listSession = {
     aidJumpBoard: vi.fn(() => (on === "list" ? "Test" : null)),
     isUserList: vi.fn(() => false),
-    isDigestList: vi.fn(() => false),
+    isGemList: vi.fn(() => false),
     isMailList: vi.fn(() => mailbox),
     mailboxPresented: vi.fn(() => on === "mailbox"),
   };
@@ -206,7 +206,7 @@ describe("openCompose", () => {
   });
 
   test.each([
-    ["the digest list", (core) => core.listSession.isDigestList.mockReturnValue(true)],
+    ["a gem directory", (core) => core.listSession.isGemList.mockReturnValue(true)],
     ["the user list", (core) => core.listSession.isUserList.mockReturnValue(true)],
     ["search results or a busy list", (core) => core.listSession.aidJumpBoard.mockReturnValue(null)],
     ["another list session", (core) => (core.activeListSession = () => ({}))],
@@ -745,6 +745,64 @@ describe("disconnect", () => {
     ctrl.reset();
     expect(ctrl.mode).toBe("idle");
     expect(core.setModalOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe("leaving the page for a tap elsewhere (#325)", () => {
+  test("the page is asked to leave; once it closes, the tap runs", () => {
+    const { ctrl, snaps } = writing();
+    const next = vi.fn();
+    expect(ctrl.leaveThen(next)).toBe(true);
+    expect(ctrl.mode).toBe("writing");
+    expect(snaps.at(-1).leaveAsked).toBe(1);
+    expect(next).not.toHaveBeenCalled();
+    ctrl.cancelPage();
+    expect(ctrl.mode).toBe("idle");
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  test("a quote fetch in PTT's editor is left first: the tap waits for it", () => {
+    const { ctrl, session } = writing({ quote: "fetching" });
+    const next = vi.fn();
+    ctrl.leaveThen(next);
+    ctrl.cancelPage();
+    expect(ctrl.mode).toBe("leaving");
+    expect(next).not.toHaveBeenCalled();
+    session.answer({ kind: "cancel", source: "client", reason: COMPOSE_FAIL.cancelled, message: "" });
+    expect(ctrl.mode).toBe("idle");
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeping on editing drops the tap; a later cancel runs nothing", () => {
+    const { ctrl } = writing();
+    const next = vi.fn();
+    ctrl.leaveThen(next);
+    ctrl.keepEditing();
+    ctrl.cancelPage();
+    expect(ctrl.mode).toBe("idle");
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  test("a send or a disconnect instead of the leave drops the tap", () => {
+    const sent = writing();
+    const next = vi.fn();
+    sent.ctrl.leaveThen(next);
+    sent.ctrl.send(REPLY_PAYLOAD);
+    sent.session.answer({ kind: "done" });
+    expect(sent.ctrl.mode).toBe("idle");
+    const gone = writing({ quote: "fetching" });
+    gone.ctrl.leaveThen(next);
+    gone.ctrl.reset();
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  test("only the writing page can be asked", () => {
+    const { ctrl } = setup();
+    expect(ctrl.leaveThen(() => {})).toBe(false);
+    ctrl.open("reply");
+    expect(ctrl.mode).toBe("probe");
+    expect(ctrl.leaveThen(() => {})).toBe(false);
+    expect(ctrl.snapshot().leaveAsked || 0).toBe(0);
   });
 });
 

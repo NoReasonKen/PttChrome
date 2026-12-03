@@ -16,8 +16,8 @@ import { rowToText, cloneRow, articleContextFromScreen, findPageOverlap, resolve
 import { mergeListPage, flattenListBuffer, evictListBuffer, listGrowthDir, listNumRange, isHiddenListRow, pinnedRowKey, MAX_LIST_ROWS, MAX_LIST_TOTAL_ROWS, isLastReadStyledListRow, normalizeLastReadListRow, paintLastReadListRow, subjectOfListRow, readListRow } from './list_session';
 import { labelListCursor, pruneListToSegment, LIST_HEADER_ROWS } from './list_window';
 import { BRD_HEADER_ROWS, CLASS_ROOT_GEOMETRY, STANDARD_GEOMETRY, boardListRowNums, isClassRootScreen } from './board_list_parse';
-import { BOARD_LIST, isArticleListTitleRow, isMailListTitleRow, isUserListTitleRow, rowHasTitle, parseBoardName } from './screen_titles';
-import { isArticleListFooter, isBoardListFooter, isMailListFooter, userListFooterRow } from './screen_captions';
+import { BOARD_LIST, isArticleListTitleRow, isGemListTitleRow, isMailListTitleRow, isUserListTitleRow, rowHasTitle, parseBoardName } from './screen_titles';
+import { isArticleListFooter, isBoardListFooter, isGemListFooter, isMailListFooter, userListFooterRow } from './screen_captions';
 import { userListPageDisagrees } from './user_list';
 import { OWNER_BOARD_LIST } from './list_render_owner';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
@@ -979,14 +979,16 @@ TermView.prototype = {
         ((!this.useEasyReadingMode && !this._listBufferFrame()) || this.buf.easyReadingFunctionMode ||
         (!this._listBufferFrame() && this.buf.pageState != 3 &&
           !(this.buf.settledPageState === 3 && this.buf.pageLines.length)) ||
-        (this.buf.pageState != 3 && this.bbscore.articleHold && this.bbscore.articleHold.running))) {
+        (this.buf.pageState != 3 && ((this.bbscore.articleHold && this.bbscore.articleHold.running) ||
+          (this.bbscore.boardSearchHold && this.bbscore.boardSearchHold.holding && this.bbscore.boardSearchHold.overArticle))))) {
         // App-driven navigation (a jump by article code, a shortcut search)
         // drives PTT through screens between two pages. With easy reading on,
         // those screens are data: the page shown stays, at its geometry (#157).
         // Only frames that would draw the terminal grid are held; the list's
         // buffer and the article (which accumulates even before it has rows
         // to show) take their branches below; under an operation over an
-        // article (#209), the list's buffer is held too. A screen off the article still
+        // article (#209), and on the way from an article to the mailbox (#325),
+        // the list's buffer is held too. A screen off the article still
         // ends its accumulation, as the native branch does, so the next
         // article starts afresh.
         if (!this.buf.easyReadingFunctionMode) this._dropAccumulation();
@@ -1041,13 +1043,15 @@ TermView.prototype = {
         var lsSession = listOwnerOf(this.bbscore);
         var isMailList = !isBrdList && !!(lsSession && lsSession.isMailList && lsSession.isMailList());
         var isUserList = !isBrdList && !!(lsSession && lsSession.isUserList && lsSession.isUserList());
+        var isGemList = !isBrdList && !!(lsSession && lsSession.isGemList && lsSession.isGemList());
         // The enhance flags of an article-kind list: the mailbox and the user
         // list (#199) annotate by their own columns.
         var listEnhance = {
           pageState: 2,
           listEasyReading: true,
           mailList: isMailList || undefined,
-          userList: isUserList || undefined
+          userList: isUserList || undefined,
+          gemList: isGemList || undefined
         };
         if (this.buf.listRenderMode === 'buffer') {
           // 重繪前先把「使用者現在看著哪一列」從 DOM 的 scrollTop 擷取成內容錨：
@@ -1103,7 +1107,7 @@ TermView.prototype = {
               // the user list (#199) one with user columns.
               cardKind: isBrdList && this.showsClassRootList()
                 ? 'boardClass'
-                : isMailList ? 'mail' : isUserList ? 'user' : undefined,
+                : isMailList ? 'mail' : isUserList ? 'user' : isGemList ? 'gem' : undefined,
               scrollable:
                 this.buf.listRenderMode === 'buffer' && this._listWheelGates().wheelSmoothScroll
             }
@@ -2228,6 +2232,7 @@ TermView.prototype = {
   _navigationHeld: function() {
     var app = this.bbscore;
     return !!(app && ((app.aidNavigation && app.aidNavigation.active) ||
+      (app.listRoute && app.listRoute.active) ||
       (app.articleShortcutSearch && app.articleShortcutSearch.active) ||
       (app.reconnectResume && app.reconnectResume.holding) ||
       (app.boardNoteSkip && app.boardNoteSkip.active) ||
@@ -3833,6 +3838,9 @@ TermView.prototype = {
     // The online user list (#199): its rows carry no article title, so no
     // last-read styling, and its footer can sit above the last row.
     var user = !mail && (isUserListTitleRow(rowTexts[0]) || !!(ls && ls.isUserList && ls.isUserList()));
+    // A gem directory (#325): its items are numbered rows with no last-read
+    // styling, under its own title row and caption.
+    var gem = !mail && !user && (isGemListTitleRow(rowTexts[0]) || !!(ls && ls.isGemList && ls.isGemList()));
     var entries = [];
     // 只掃 entry 區 [LIST_HEADER_ROWS, rows-2]（與 accumulateBoardListLines、
     // list_session 各掃描點同範圍）。標題列會通過 isPinnedListRow：PttCurrent 的
@@ -3853,12 +3861,13 @@ TermView.prototype = {
         // and teach the session the SUBJECT; render re-paints every matching
         // row (buildListWindowLines). Otherwise an off-frame styled row stays
         // colored in the map forever (殘紅).
-        if (!user && isLastReadStyledListRow(row)) {
+        if (!user && !gem && isLastReadStyledListRow(row)) {
           normalizeLastReadListRow(row);
           if (ls) ls.noteLastRead(subjectOfListRow(row));
         }
         entries.push({ num: nums[i], key: null, row: row });
       } else if (
+        !gem &&
         isPinnedListRow(rowTexts[i]) &&
         (i !== buf.cur_y || rowTexts[i].indexOf('★') >= 0) &&
         // A mid-response frame can paint the server's cursor mark on a row that is
@@ -3959,7 +3968,7 @@ TermView.prototype = {
     // live frames only (a jump response blanks the bottom row — protocol §4 ✚ —
     // and must not poison the footer cache).
     if (
-      (mail || user || isArticleListTitleRow(rowTexts[0])) &&
+      (mail || user || gem || isArticleListTitleRow(rowTexts[0])) &&
       (rowTexts[2] || '').indexOf('編號') >= 0
     ) {
       this._listHeaderRows = [
@@ -3973,7 +3982,8 @@ TermView.prototype = {
     if (
       user
         ? footerRow >= 0
-        : mail ? isMailListFooter(rowTexts[buf.rows - 1]) : isArticleListFooter(rowTexts[buf.rows - 1])
+        : mail ? isMailListFooter(rowTexts[buf.rows - 1])
+          : gem ? isGemListFooter(rowTexts[buf.rows - 1]) : isArticleListFooter(rowTexts[buf.rows - 1])
     ) {
       this._listFooterRow = cloneRow(buf.lines[footerRow]);
     }
@@ -4003,7 +4013,9 @@ TermView.prototype = {
     // A user list with no users (#199: the friends view with no friend
     // online) is a list too: its window holds one empty-state row
     // (_emptyListRow), never PTT's grid.
-    var emptyUsers = !view && !!(ls.isUserList && ls.isUserList());
+    // A gem directory with nothing in it (#325) is one too.
+    var emptyGem = !view && !!(ls.isGemList && ls.isGemList());
+    var emptyUsers = !view && (emptyGem || !!(ls.isUserList && ls.isUserList()));
     if (!view && !emptyUsers) return null;
     if (emptyUsers) view = { seq: [], cursorAbs: -1, cursorPos: -1 };
     var listLines = this.buf.listLines || [];
@@ -4012,7 +4024,7 @@ TermView.prototype = {
       this._listHeaderRows[1],
       this._listHeaderRows[2]
     ];
-    if (emptyUsers) out.push(this._emptyListRow(ls.userListView() || 'all'));
+    if (emptyUsers) out.push(this._emptyListRow(emptyGem ? 'gem' : ls.userListView() || 'all'));
     // Last-read decoration: the map stores CLEAN rows (normalizeLastReadListRow
     // at accumulate); the highlight is re-painted here on a clone of EVERY row
     // whose subject matches the session's _lastReadTitle (pttbbs readdoent's

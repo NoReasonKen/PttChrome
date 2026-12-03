@@ -1,4 +1,4 @@
-// 水球／系統訊息收件匣（pref enableMessageInbox，預設開）：這次連線收到的水球與廣播
+// 通知（水球、系統訊息與新信提示的收件匣；pref enableMessageInbox，預設開）：這次連線收到的水球與廣播
 // 留在一份清單裡，鈴鐺（components/MessageInbox）打開來看。設計見 docs/message-inbox.md。
 //
 // - 收只看收到的資料、一個 byte 都不送；認不出的格式 ⇒ 不收（畫面照原生顯示）。唯一會
@@ -10,12 +10,18 @@
 // - 重畫去重：^L 重繪會把還在畫面上的水球列再送一次 ⇒ 跟最後一則一模一樣（同人同字）
 //   且在 REPAINT_WINDOW_MS 內就當成重畫。
 // - 新信提示：標題列中段的「你有新信件」由無變有時收一則（noteScreen，見 newMailOnScreen）。
+//   It is one item (#325), updated in place: the mail list's newest mails add
+//   their unread count once known (mailboxRecentUnread). Clear leaves it; it
+//   goes only when PTT's alert clears.
+// - The mail state (`state.mail`) is the one live source of the App Bar's new-mail
+//   hint (#325): tracked whatever the inbox pref says, never a copy kept with a page.
 import { b2u, WATERBALL_SCAN_RE, BROADCAST_SCAN_RE } from './string_util';
 import { readValuesWithDefault } from './pref_storage';
-import { parseBoardName, parseHeaderTitle } from './screen_titles';
-import { NEW_MAIL_MARK } from './mobile_app_bar';
+import { parseBoardName, parseHeaderTitle, isMailListTitleRow } from './screen_titles';
+import { mailListRowEntry } from './comment_parse';
 import { i18n } from './i18n';
 import { startWaterballReply } from './waterball_reply';
+import { openMailbox } from './mail_jump';
 
 export const MESSAGE_INBOX_ID = 'messageInbox';
 export const INBOX_LIMIT = 100;
@@ -85,15 +91,101 @@ export function latestSender(items) {
   return null;
 }
 
+export const NEW_MAIL_MARK = '你有新信件';
+
+// mail.c#load_mailalert: new mail means one of the NEWMAIL_CHECK_RANGE newest
+// mails is unread (maildoent's type: + M R unread, ' ' m r read).
+const NEWMAIL_CHECK_RANGE = 5;
+const MAIL_UNREAD_TYPES = new Set(['+', 'M', 'R']);
+const MAIL_READ_TYPES = new Set([' ', 'm', 'r']);
+// mail.c#mailtitle's capacity tag on row 2: 「(容量:n/m篇) 」, or 「(大小:n篇) 」.
+const MAIL_COUNT_RE = /\((?:容量|大小):(\d+)(?:\/\d+)?篇\)/;
+
+// What PTT will find on leaving the mailbox, read off the mail list `buf` (a
+// TermBuf) shows: PTT recomputes its alert only then (mail.c#m_read →
+// setmailalert), so over the list its title keeps 你有新信件 after the new mail
+// is read. true / false when the newest mails are on screen with their marks,
+// null otherwise (a tagged mail hides its mark).
+//
+// The capacity tag's count is no total: it is mail.c's mailkeep, counted at
+// login (chkmailbox → setupmailusage) and again only on a deletion, so a mail
+// that came since (one sent to oneself among them) is listed past it. It is
+// the least the mailbox holds; the newest mail is the last row shown when the
+// list ends on screen (a list row is left below it).
+export function mailboxNewMail(buf) {
+  const newest = newestMailTypes(buf);
+  if (!newest) return null;
+  let known = true;
+  for (const type of newest) {
+    if (MAIL_UNREAD_TYPES.has(type)) return true;
+    if (!MAIL_READ_TYPES.has(type)) known = false;
+  }
+  return known ? false : null;
+}
+
+// How many of the NEWMAIL_CHECK_RANGE newest mails (`range`, fewer in a
+// smaller mailbox) are unread, from the mail list `buf` shows: { unread,
+// range }, or null unless every one of them is on screen with its mark.
+export function mailboxRecentUnread(buf) {
+  const newest = newestMailTypes(buf);
+  if (!newest) return null;
+  let unread = 0;
+  for (const type of newest) {
+    if (MAIL_UNREAD_TYPES.has(type)) unread++;
+    else if (!MAIL_READ_TYPES.has(type)) return null;
+  }
+  return { unread, range: newest.length };
+}
+
+// The types of the newest mails (newest first, up to NEWMAIL_CHECK_RANGE) on
+// the mail list `buf` shows, undefined for one not on screen; null when the
+// list's end is not on screen.
+function newestMailTypes(buf) {
+  const m = MAIL_COUNT_RE.exec(buf.getRowText(2) || '');
+  const least = m ? parseInt(m[1], 10) : 0;
+  if (!least) return null;
+  const types = new Map();
+  let last = 0;
+  let lastRow = -1;
+  for (let row = 3; row < buf.rows - 1; row++) {
+    const entry = mailListRowEntry(buf.lines[row]);
+    if (!entry) continue;
+    types.set(entry.num, entry.type);
+    if (entry.num > last) {
+      last = entry.num;
+      lastRow = row;
+    }
+  }
+  if (last < least || lastRow >= buf.rows - 2) return null;
+  const out = [];
+  for (let num = last; num > Math.max(0, last - NEWMAIL_CHECK_RANGE); num--) out.push(types.get(num));
+  return out;
+}
+
 // 這個畫面看不看得出「有沒有新信」：mbbsd/menu.c#redraw_title 在 ISNEWMAIL 時把標題列中段
 // 換成「你有新信件」（主選單、看板列表、文章列表共用這條標題列）。true／false 只在 row 0
 // 認得出是標題列（【X】或看板標題）時給；文章、prompt、編輯器這類沒有標題列的畫面回 null
-// ＝不知道（看不到不代表沒有新信）。
-export function newMailOnScreen(row0, pageState) {
+// ＝不知道（看不到不代表沒有新信）。Over the mail list, `buf` (optional) gives the
+// mails' own marks, which PTT's title only catches up with once the mailbox is left.
+export function newMailOnScreen(row0, pageState, buf) {
   if (pageState === 3) return null;
   const r = row0 || '';
   if (!parseHeaderTitle(r) && !parseBoardName(r)) return null;
+  if (buf && isMailListTitleRow(r)) {
+    const rows = mailboxNewMail(buf);
+    if (rows !== null) return rows;
+  }
   return r.indexOf(NEW_MAIL_MARK) >= 0;
+}
+
+// The newest INBOX_LIMIT items; the new-mail item is never the one dropped.
+function capped(items) {
+  if (items.length <= INBOX_LIMIT) return items;
+  const mail = items.find((i) => i.kind === 'mail');
+  const rest = items.filter((i) => i !== mail).slice(0, mail ? INBOX_LIMIT - 1 : INBOX_LIMIT);
+  if (!mail) return rest;
+  const at = Math.min(items.indexOf(mail), rest.length);
+  return rest.slice(0, at).concat(mail, rest.slice(at));
 }
 
 function enabled() {
@@ -106,13 +198,13 @@ export function MessageInbox(core, opts) {
   this._listeners = new Set();
   this._carry = '';
   this._seq = 0;
-  this._mail = false;
-  this._state = { items: [], unread: 0, open: false };
+  // `mail`: whether there is new mail, as last seen (newMailOnScreen).
+  this._state = { items: [], unread: 0, open: false, mail: false };
   const buf = core && core.buf;
   if (buf && buf.addEventListener) {
     const self = this;
     buf.addEventListener('screenSettled', function() {
-      self.noteScreen(buf.getRowText(0), buf.pageState);
+      self.noteScreen(buf.getRowText(0), buf.pageState, buf);
     });
   }
 }
@@ -146,7 +238,7 @@ MessageInbox.prototype = {
     if (!enabled()) {
       // 使用中途關掉：已收的一起收掉（鈴鐺跟著消失）。
       this._carry = '';
-      if (this._state.items.length) this.clear();
+      if (this._state.items.length) this._set({ items: [], unread: 0, open: false });
       return [];
     }
     const r = scanMessages(this._carry, data);
@@ -159,7 +251,7 @@ MessageInbox.prototype = {
       // 跟同類最新一則比（中間夾一則廣播不影響水球的重畫判定，反之亦然）。
       if (isRepaint(items.find((i) => i.kind === msg.kind), msg, now)) continue;
       const item = { id: ++this._seq, kind: msg.kind, from: msg.from, text: msg.text, at: now };
-      items = [item].concat(items).slice(0, INBOX_LIMIT);
+      items = capped([item].concat(items));
       added.push(item);
     }
     if (!added.length) return [];
@@ -176,15 +268,41 @@ MessageInbox.prototype = {
 
   // screenSettled：標題列的新信提示由無變有 ⇒ 收一則（看得出沒有新信時才重新武裝，
   // 讀完信再來一封會再收一則）。認不出標題列的畫面不動狀態。回傳新收的那則或 null。
-  noteScreen: function(row0, pageState) {
-    if (!enabled()) return null;
-    const mail = newMailOnScreen(row0, pageState);
+  // The mail state follows even with the inbox off: the App Bar's hint reads it.
+  // The item is the one new-mail notice (#325): PTT's alert clearing removes
+  // it, and over the mail list it takes the newest mails' unread count in
+  // place once known.
+  noteScreen: function(row0, pageState, buf) {
+    const mail = newMailOnScreen(row0, pageState, buf);
     if (mail === null) return null;
-    const was = this._mail;
-    this._mail = mail;
-    if (!mail || was) return null;
-    const item = { id: ++this._seq, kind: 'mail', from: '', text: i18n('inbox_newMail'), at: this._now() };
-    this._add([item].concat(this._state.items).slice(0, INBOX_LIMIT), 1);
+    const recent = mail && buf && isMailListTitleRow(row0 || '') ? mailboxRecentUnread(buf) : null;
+    const was = this._state.mail;
+    const items = this._state.items;
+    const at = items.findIndex((i) => i.kind === 'mail');
+    if (!mail) {
+      if (at < 0) this._set({ mail });
+      else {
+        // The panel closes once nothing is left in it.
+        const rest = items.filter((i) => i.kind !== 'mail');
+        this._set(rest.length ? { mail, items: rest } : { mail, items: rest, unread: 0, open: false });
+      }
+      return null;
+    }
+    if (at >= 0) {
+      const item = items[at];
+      if (recent && (!item.recent || item.recent.unread !== recent.unread || item.recent.range !== recent.range)) {
+        const next = items.slice();
+        next[at] = Object.assign({}, item, { recent });
+        this._set({ mail, items: next });
+      } else this._set({ mail });
+      return null;
+    }
+    if (mail === was || !enabled()) {
+      this._set({ mail });
+      return null;
+    }
+    const item = { id: ++this._seq, kind: 'mail', from: '', text: i18n('inbox_newMail'), recent, at: this._now() };
+    this._set({ items: capped([item].concat(items)), mail, unread: this._state.open ? 0 : this._state.unread + 1 });
     return item;
   },
 
@@ -197,8 +315,9 @@ MessageInbox.prototype = {
     this.setOpen(!this._state.open);
   },
 
+  // The reader's Clear: the new-mail item stays until PTT's alert clears.
   clear: function() {
-    this._set({ items: [], unread: 0, open: false });
+    this._set({ items: this._state.items.filter((i) => i.kind === 'mail'), unread: 0, open: false });
   },
 
   // 點一則水球直接回覆：送的就是使用者自己會按的 Ctrl+R（view.sendKeyAsUser，跟真鍵盤
@@ -233,17 +352,27 @@ MessageInbox.prototype = {
     return true;
   },
 
+  // The new-mail item (#325): open the mailbox list (mail_jump.openMailbox).
+  // The list closes when the tap is taken; a refused one leaves it open under
+  // the hint telling why.
+  openMail: function() {
+    if (!openMailbox(this._core)) return false;
+    this.setOpen(false);
+    return true;
+  },
+
   // App.onClose：收件匣跟著連線走。
   reset: function() {
     if (this._cancelReply) this._cancelReply();
     this._carry = '';
-    this._mail = false;
-    this.clear();
+    this._set({ mail: false, items: [], unread: 0, open: false });
   }
 };
 
+// Any of the inbox's bells and lists (the floating one, the App Bar's, the
+// writing page's), each marked data-message-inbox.
 export function isMessageInboxTarget(el) {
-  return !!(el && typeof el.closest === 'function' && el.closest('#' + MESSAGE_INBOX_ID));
+  return !!(el && typeof el.closest === 'function' && el.closest('[data-message-inbox]'));
 }
 
 export default MessageInbox;

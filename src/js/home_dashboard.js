@@ -96,7 +96,7 @@ export const HOME_TRANSIT_RECHECK_MS = 250;
 export const ARRIVAL_HOLD_MS = 1000;
 
 const ZA_FAVORITE = '\x1af';
-const ZA_MAIL = '\x1am';
+export const ZA_MAIL = '\x1am';
 // The class root, PTT's board groups (menu.c za_cmds 'c' → Class(), #229).
 const ZA_CLASS = '\x1ac';
 // The online user list (menu.c za_cmds 'u' → t_users, #199).
@@ -139,17 +139,17 @@ export function isHomeScreen(facts) {
 
 // mail.c#m_read's answer when the mailbox has mail: the mail list, under its
 // title and caption (the rest is list easy reading's to judge).
-function isMailListScreen(facts) {
+export function isMailListScreen(facts) {
   const rowTexts = (facts && facts.rowTexts) || [];
   return isMailListTitleRow(rowTexts[0] || '') && isMailListFooter(rowTexts[rowTexts.length - 1] || '');
 }
 
 // How long a mail list PTT showed may take to be presented by easy reading.
-const MAIL_LIST_PRESENT_MS = 1000;
+export const MAIL_LIST_PRESENT_MS = 1000;
 
 // mail.c#m_read on an empty mailbox: vmsg("您沒有來信") on the bottom row.
 const NO_MAIL_NOTICE = '您沒有來信';
-function isNoMailNotice(facts) {
+export function isNoMailNotice(facts) {
   const rowTexts = (facts && facts.rowTexts) || [];
   return parseVmsgText(rowTexts[rowTexts.length - 1]) === NO_MAIL_NOTICE;
 }

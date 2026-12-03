@@ -21,7 +21,8 @@ import {
   boardNameFromKey,
   sameBoard,
   isMailListTitleRow,
-  isUserListTitleRow
+  isUserListTitleRow,
+  isGemListTitleRow
 } from './screen_titles';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { recordFor } from './reading_record';
@@ -31,14 +32,15 @@ import {
   readSearchResultsContext, MAX_SEARCH_RESULTS_FILTERS
 } from './search_results_context';
 import {
-  isSearchResultsFrame, searchResultsLanded, isBoardArticleList, isFullBoardListFrame, SEARCH_RESULT_NOTICE
+  isSearchResultsFrame, searchResultsLanded, SEARCH_RESULT_NOTICE,
+  isBoardGemFrame, isNoDigestNotice
 } from './search_results_screen';
 import { knownBoardEntryKeys, boardNoteDecision } from './board_note_skip';
 import { classifyListScreen } from './list_session';
 import { serializedOpHint } from './serialized_op_gate';
 import { parseVmsgText } from './push_screen';
 import { KEY_DISMISS } from './screen_dismiss';
-import { footerCaption, isDigestListFooter } from './screen_captions';
+import { footerCaption } from './screen_captions';
 import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
 
@@ -62,9 +64,9 @@ const KIND_OF_KEY = { '/': 'title', '?': 'title', a: 'author', Z: 'push', s: 'bo
 //      當條件，沒有 prompt；同一輪搜尋只能用一次（prev_modes & sr_mode ⇒ DONOTHING，
 //      畫面不動）。彈窗只**顯示**那個標題（cursorSubject），送的仍是 PTT 的 S。
 //   ^H read_cmd_search_newpost RS_NEWPOST  只列主題首篇，沒有 prompt，同樣只能一次
-//   Tab bbs_cmd_board_digest   進入／離開文摘（MODE_DIGEST），沒有 prompt；在搜尋結果裡
-//      會先離開搜尋再進文摘
-export const FILTER_KINDS = ['price', 'mark', 'solved', 'exclude', 'sameTitle', 'newPost', 'digest', 'digestLeave'];
+//   Tab bbs.c#enter_digest     the board's digest, a directory of its gem area (#325);
+//      no prompt, and the list it is pressed on stays as it was
+export const FILTER_KINDS = ['price', 'mark', 'solved', 'exclude', 'sameTitle', 'newPost', 'digest'];
 const FILTER_DEFS = {
   price: { key: 'A', send: 'A', input: 'text', maxBytes: 6,
     prompts: ['搜尋價格高於多少的文章: ', '增加條件 文章價格: '] },
@@ -76,8 +78,7 @@ const FILTER_DEFS = {
     prompts: ['增加條件 排除標題: '] },
   sameTitle: { key: 'S', send: 'S', input: 'none', once: true },
   newPost: { key: 'Backspace', send: '\x08', input: 'none', once: true },
-  digest: { key: 'Tab', send: '\t', input: 'none', adds: false },
-  digestLeave: { key: 'Tab', send: '\t', input: 'none', adds: false }
+  digest: { key: 'Tab', send: '\t', input: 'none', adds: false }
 };
 // Every kind a search can be built for: PTT's key and prompt fingerprint live in
 // these tables (SEARCH_KEY_OF, BOTTOM_PROMPTS) so the steps need no per-kind code.
@@ -87,7 +88,7 @@ FILTER_KINDS.forEach((k) => { SEARCH_KEY_OF[k] = FILTER_DEFS[k].send; });
 // exclude box checked, the digest is its own kind.
 export function sheetKindOfFilter(filter) {
   // The digest is gated like an article list's title search.
-  return filter === 'exclude' || filter === 'digest' || filter === 'digestLeave' ? 'title' : filter;
+  return filter === 'exclude' || filter === 'digest' ? 'title' : filter;
 }
 
 export function filterDef(kind) {
@@ -96,12 +97,10 @@ export function filterDef(kind) {
 
 const FILTER_KIND_OF_KEY = { A: 'price', G: 'mark', '!': 'exclude', S: 'sameTitle', Backspace: 'newPost', Tab: 'digest' };
 
-// The filter a key stands for on `facts`' screen: Tab leaves the digest it is in.
-export function filterKindOfKey(key, facts) {
-  if (!Object.prototype.hasOwnProperty.call(FILTER_KIND_OF_KEY, key)) return null;
-  const kind = FILTER_KIND_OF_KEY[key];
-  return kind === 'digest' && facts && isDigestListFooter((facts.rowTexts || [])[(facts.rows || 0) - 1])
-    ? 'digestLeave' : kind;
+// The filter a key stands for. `facts`, the screen, is not needed: Tab is the
+// digest's entry wherever it is pressed (#325).
+export function filterKindOfKey(key) {
+  return Object.prototype.hasOwnProperty.call(FILTER_KIND_OF_KEY, key) ? FILTER_KIND_OF_KEY[key] : null;
 }
 
 // 鍵盤攔得到的鍵 → 種類；不是搜尋鍵回 null。`s` 只在 availableSearchKinds 含 board 的
@@ -210,7 +209,7 @@ export function searchGateFacts(core) {
 //   其他（文章、prompt、編輯器…）→ 無。
 // The article list's kinds (#298): PTT's search filters. Going to a board (`s`)
 // is navigation, not a filter, and is no kind here (withBoardJump). The digest is
-// a mode, not a search: it has its own entry (digestKindOf).
+// no search: it has its own entry (digestKindOf).
 function articleListKinds() {
   return ['title', 'author', 'push', 'price', 'mark', 'sameTitle', 'newPost'];
 }
@@ -228,13 +227,13 @@ export function searchSheetKinds(available, kind) {
   return available.indexOf(kind) >= 0 ? available : [];
 }
 
-// The digest entry (Tab, the More sheet) of this frame: 'digest' to enter it,
-// 'digestLeave' inside it (the 文摘列表 caption stays even for a search made
-// inside it), null where there is no article list.
+// The digest entry (Tab, the More sheet) of this frame: 'digest' on an
+// article list, null elsewhere. The digest is a directory of the board's gem
+// area (#325), which is left like any directory, by Back.
 export function digestKindOf(facts) {
   if (!facts || availableSearchKinds(facts).indexOf('title') < 0) return null;
-  const rows = facts.rowTexts || [];
-  return isDigestListFooter(rows[(facts.rows || rows.length) - 1]) ? 'digestLeave' : 'digest';
+  if (isGemListTitleRow((facts.rowTexts || [])[0] || '')) return null;
+  return 'digest';
 }
 
 export function availableSearchKinds(facts) {
@@ -245,6 +244,8 @@ export function availableSearchKinds(facts) {
   // The online user list (#199): talk.c's s and / are its own, and easy
   // reading presents none of the searches there either.
   if (isUserListTitleRow((facts.rowTexts || [])[0] || '')) return [];
+  // A gem directory (#325): its title search only.
+  if (isGemListTitleRow((facts.rowTexts || [])[0] || '')) return facts.listOwner === OWNER_ARTICLE_LIST ? ['title'] : [];
   if (facts.listOwner === OWNER_ARTICLE_LIST) return articleListKinds(facts);
   if (facts.listOwner === OWNER_BOARD_LIST) return ['board'];
   const ctx = boardListContextKind(facts);
@@ -258,14 +259,14 @@ export function availableSearchKinds(facts) {
 // opens the search sheet. The help menu sheet asks it for its rows (#222).
 export function searchKeyOpensSheet(key, listOwner) {
   const facts = { listOwner: listOwner, rowTexts: [] };
-  const kind = searchKindOfKey(key) || sheetKindOfFilter(filterKindOfKey(key, facts));
+  const kind = searchKindOfKey(key) || sheetKindOfFilter(filterKindOfKey(key));
   return !!kind && withBoardJump(availableSearchKinds(facts)).indexOf(kind) >= 0;
 }
 
 // 鍵盤／IME 兩條攔截入口的判準。
 export function shouldInterceptSearchKey(opts) {
   const o = opts || {};
-  const kind = searchKindOfKey(o.key) || sheetKindOfFilter(filterKindOfKey(o.key, o.facts));
+  const kind = searchKindOfKey(o.key) || sheetKindOfFilter(filterKindOfKey(o.key));
   if (!kind) return false;
   if (o.ctrlKey || o.altKey || o.metaKey) return false;
   if (!easyReadingOn(o.prefs)) return false;
@@ -277,8 +278,7 @@ export function shouldInterceptSearchKey(opts) {
 // 是 noop（ContextMenu 還沒 mount）時回 false ⇒ 照原生送出，**絕不吞了又不開**。
 export function tryOpenSearchModal(core, key, e) {
   const kind = searchKindOfKey(key);
-  const rawFilter = kind ? null : filterKindOfKey(key);
-  const filter = rawFilter && core ? filterKindOfKey(key, searchGateFacts(core)) : rawFilter;
+  const filter = kind ? null : filterKindOfKey(key);
   if ((!kind && !filter) || !core || typeof core.openSearchModal !== 'function') return false;
   if (
     !shouldInterceptSearchKey({
@@ -364,16 +364,15 @@ export function buildSearchSteps(kind, text, cb) {
 }
 
 // Where a prompt-less filter lands when the board is not known: the caption it
-// proves (see submitSearch for the board-checked version). Searches and the
-// digest show as sub-lists; leaving the digest shows the full list.
+// proves (see submitSearch for the board-checked version). Searches show as
+// sub-lists; the digest is no list of the board (#325), so it proves nothing.
 function directFilterLanded(kind, facts) {
   const rows = facts.rowTexts || [];
   const last = rows[(facts.rows || rows.length) - 1] || '';
   const parked = facts.curY >= 3 && facts.curY < facts.rows - 1 && facts.curX <= 1;
   if (!parked) return false;
   const caption = footerCaption(last);
-  if (kind === 'digest') return caption === '文摘列表';
-  if (kind === 'digestLeave') return caption === '文章列表';
+  if (kind === 'digest') return false;
   return caption === '系列文章';
 }
 
@@ -432,6 +431,10 @@ function BoardSearchHold(core) {
   const owner = typeof core.activeListSession === 'function' ? core.activeListSession() : null;
   const shown = owner && owner === ls && ls.state === 'active' && ls.readingPosition ? ls.readingPosition() : null;
   this._keptBoard = shown && shown.board != null ? shown.board : null;
+  // Set by a run that leaves an article through its list for another page
+  // (the mailbox jump, #325): the list PTT passes is held too, as under an
+  // article operation (term_view's held branch), until the run clears it.
+  this.overArticle = false;
   const previous = core.boardSearchHold;
   core.boardSearchHold = this;
   if (previous && previous !== this) previous.release();
@@ -551,16 +554,14 @@ function trackInFlight(core, steps, flag) {
   return steps;
 }
 
-function knownSearchConditionLimit(core, facts, board, inDigest) {
-  const inDigestSearch = inDigest && readSearchResultsContext(core, board)?.filters[0].kind === 'digest';
-  if (!isSearchResultsFrame(facts, board, false, inDigestSearch)) return false;
-  // The digest is no condition (select_read counts predicates).
-  const conditions = readSearchResultsContext(core, board)?.filters.filter(filter => filter.kind !== 'digest');
+function knownSearchConditionLimit(core, facts, board) {
+  if (!isSearchResultsFrame(facts, board, false)) return false;
+  const conditions = readSearchResultsContext(core, board)?.filters;
   if (conditions?.length !== MAX_SEARCH_RESULTS_FILTERS) return false;
   // Different characters can encode to the same bytes in Big5. Only refuse
   // locally when all recorded conditions are also distinct on the wire.
   return new Set(conditions.map(filter =>
-    filter.kind === 'thread' ? 'thread' : filter.kind + ':' + u2b(filter.value)
+    filter.value == null ? filter.kind : filter.kind + ':' + u2b(filter.value)
   )).size === MAX_SEARCH_RESULTS_FILTERS;
 }
 
@@ -580,6 +581,14 @@ function searchConditionLimitNotice(facts, board) {
 // its prompt exit. Restoration follows the article-search and board-search policies.
 export function submitSearch(core, kind, text, cb) {
   const c = cb || {};
+  // A gem directory (the board's digest, #325) takes one search, gem.c's
+  // title search, which moves the selection to the match.
+  const ls = core?.listSession;
+  if (ls?.isGemList?.() && ls.state !== 'idle') {
+    return kind === 'title' && !!ls.gemTitleSearch(text, {
+      onDone: moved => { if (!moved) c.onFail?.('not-found'); }
+    });
+  }
   const facts = searchGateFacts(core);
   const shown = core?.listSession?.state === 'active' ? core.listSession.readingPosition?.() : null;
   // The visible list owns its board while background fill rewrites the raw
@@ -598,7 +607,7 @@ export function submitSearch(core, kind, text, cb) {
   }
   // Every condition takes a slot, whatever its input; the digest takes none.
   const adds = kind !== 'board' && def?.adds !== false && (SEARCH_KINDS.includes(kind) || !!def);
-  if (adds && (direct || normalizeSearchText(kind, text)) && knownSearchConditionLimit(core, facts, board, mode.digest)) {
+  if (adds && (direct || normalizeSearchText(kind, text)) && knownSearchConditionLimit(core, facts, board)) {
     c.onFail?.('search-limit');
     return true;
   }
@@ -613,22 +622,25 @@ export function submitSearch(core, kind, text, cb) {
   // list, whose results the page stack keeps (#303), is recorded as the
   // replayable `thread` (#328), with the title of the list's selected row. On
   // the full list it reads the cursor article's code with Q first, inside the
-  // list's frozen transaction (`#AID` + S). Inside the digest, where `#AID`
-  // selects no row, the selected row's digest number is kept instead (its
-  // number jump + S, the row's subject checked between). Without a code, a
-  // number or a title, or anywhere else, it stays a live-only sameTitle.
+  // list's frozen transaction (`#AID` + S). Without a code or a title, or
+  // anywhere else, it stays a live-only sameTitle.
   if (direct && adds) {
-    candidate = candidateSearchResults(core, board, { kind, value: '' }, mode.select, mode.digest);
+    candidate = candidateSearchResults(core, board, { kind, value: '' }, mode.select);
   }
   const keepsPages = !!core?.mobile && typeof core.activeListSession === 'function' && !!core.activeListSession();
   const threadRow = kind === 'sameTitle' && !mode.select && keepsPages && board
     ? core.listSession?.selectedPostInfoTarget?.() : null;
   const threadTitle = typeof threadRow?.title === 'string' && threadRow.title.trim() ? threadRow.title : null;
-  if (threadTitle && mode.digest) {
-    candidate = candidateSearchResults(core, board, { kind: 'thread', num: threadRow.num, title: threadTitle }, false, true) ||
+  // An S added to results from that list is kept by the result row it runs
+  // on and its title (#325): run again, that row is picked by its number and
+  // checked by its subject before S. Without the row it stays live-only.
+  const sameRow = kind === 'sameTitle' && mode.select && keepsPages && board
+    ? core.listSession?.selectedPostInfoTarget?.() : null;
+  if (sameRow && typeof sameRow.title === 'string' && sameRow.title.trim() && sameRow.num != null) {
+    candidate = candidateSearchResults(core, board, { kind: 'sameTitle', num: sameRow.num, title: sameRow.title }, true) ||
       candidate;
   }
-  const readAid = threadTitle && !mode.digest ? aid => {
+  const readAid = threadTitle ? aid => {
     if (!aid) return;
     candidate = candidateSearchResults(core, board, { kind: 'thread', aid, title: threadTitle }) || candidate;
   } : null;
@@ -642,19 +654,26 @@ export function submitSearch(core, kind, text, cb) {
         callbacks.onFail('search-limit');
         return;
       }
-      if (!adds && kind !== 'board') {
-        // Entering or leaving the digest drops every search, as PTT does
-        // (bbs.c#board_digest → board_select): the context, the search trail and
-        // the pages stacked above the board's full list go. The digest keeps
-        // that full list under it, so Back from it shows the list at once (#328).
-        clearSearchResultsContext(core);
-        core.articleShortcutSearch?.noteOtherSearch();
-        if (a?.digest) core.navigationStack?.digestEntered(searchPage, board);
-        else core.navigationStack?.leaveSearchPages(board);
-      } else if (a?.searchResults || (!(direct && a?.searchNotice) && isSearchResultsFrame(searchGateFacts(core), board, true, mode.digest)))
+      // PTT's digest in its gem area, or its notice that there is none
+      // (bbs.c#enter_digest, #325), over the list it leaves as it was, with
+      // any search on it. The list session holds the gem directory as a list
+      // of its own, or dismisses the notice, which the app tells in its own
+      // words.
+      if (a?.digestGem || a?.noDigest) {
+        if (a.digestGem) core.navigationStack?.gemEntered(searchPage);
+        else core.navigationStack?.searchEnded(searchPage, false);
+        if (a.noDigest && core.listSession) {
+          core.listSession._landingExplained = true;
+          core.view?.flashListHint?.(i18n('searchModal_noDigest'), 3000);
+        }
+        end('done');
+        if (c.onDone) c.onDone(a, b);
+        return;
+      }
+      if (a?.searchResults || (!(direct && a?.searchNotice) && isSearchResultsFrame(searchGateFacts(core), board, true)))
         recordSearchResults(core, candidate);
       // Only results verified on landing push a page; a notice pushes nothing.
-      if (!a?.digest) core.navigationStack?.searchEnded(searchPage, !!a?.searchResults);
+      core.navigationStack?.searchEnded(searchPage, !!a?.searchResults);
       end('done');
       if (c.onDone) c.onDone(a, b);
     },
@@ -685,7 +704,7 @@ export function submitSearch(core, kind, text, cb) {
   }] : buildSearchSteps(kind, text, readAid ? { ...callbacks, onAid: readAid } : callbacks);
   if (!built || !core) return false;
   // The native prompt distinguishes a new search from an added condition even
-  // on legacy captions. A generic select-mode list may instead be a digest.
+  // on legacy captions.
   // A typed board (not the batched known-board entry) shows PTT's prompt and
   // then the board: the page under the sheet is held until easy reading
   // presents the board (#190).
@@ -718,18 +737,17 @@ export function submitSearch(core, kind, text, cb) {
     if (hold) hold.opened();
     const prompt = searchGateFacts(core);
     const append = /^增加條件 /.test(prompt?.rowTexts[prompt.rows - 1] || '');
-    candidate = candidateSearchResults(core, board, { kind, value: normalizeSearchText(kind, text) }, append, mode.digest);
+    candidate = candidateSearchResults(core, board, { kind, value: normalizeSearchText(kind, text) }, append);
   };
   if (direct && board) {
     // The S step is last: a Q step may stand before it.
     built[built.length - 1].expect = (snapshot, landing) => {
       const last = landing.rowTexts[landing.rows - 1] || '';
       if (landing.curY === landing.rows - 1 && SEARCH_RESULT_NOTICE.test(last)) return { searchNotice: true };
-      if (kind === 'digest') return directFilterLanded(kind, landing) && isBoardArticleList(landing, board)
-        ? { digest: true } : false;
-      if (kind === 'digestLeave') return directFilterLanded(kind, landing) && isFullBoardListFrame(landing, board)
-        ? { digest: false } : false;
-      return searchResultsLanded(landing, board, mode.digest) ? { searchResults: true } : false;
+      if (kind === 'digest' && isBoardGemFrame(landing, board)) return { digestGem: true };
+      if (kind === 'digest' && isNoDigestNotice(landing)) return { noDigest: true };
+      if (kind === 'digest') return false;
+      return searchResultsLanded(landing, board) ? { searchResults: true } : false;
     };
   } else if (kind !== 'board' && board) {
     const expectPrompt = built[0].expect;
@@ -739,16 +757,16 @@ export function submitSearch(core, kind, text, cb) {
     // until results or a known rejection are verified, so a close/reload cannot
     // persist the preceding query while the new results are already visible.
     built[1].expect = (snapshot, landing) => {
-      if (openRejected) return searchResultsLanded(landing, board, mode.digest) ? { searchLimit: true } : false;
+      if (openRejected) return searchResultsLanded(landing, board) ? { searchLimit: true } : false;
       const last = landing.rowTexts[landing.rows - 1] || '';
       if (landing.curY === landing.rows - 1 && SEARCH_RESULT_NOTICE.test(last)) return { searchNotice: true };
-      return searchResultsLanded(landing, board, mode.digest) ? { searchResults: true } : false;
+      return searchResultsLanded(landing, board) ? { searchResults: true } : false;
     };
   }
   bm = recordFor(core).begin(kind === 'board' ? 'board-search' : 'article-search');
-  // A condition pushes its results over the list it is made on (#303); the
-  // digest and a board jump are no condition. The digest keeps the full list
-  // it is entered from under it (#328).
+  // A condition pushes its results over the list it is made on (#303), and
+  // the digest opens over the list Tab is pressed on (#325); a board jump is
+  // neither.
   if (adds) searchPage = core.navigationStack?.captureSearch() || null;
   else if (kind === 'digest') searchPage = core.navigationStack?.captureDigest() || null;
   // 列表好讀接管中：凍結交易、結果列表一落地就回好讀（最後一步從 prompt 送出，
@@ -759,8 +777,9 @@ export function submitSearch(core, kind, text, cb) {
     // key or from the search sheet. A condition pushed over shortcut search
     // results is not one: Back unwinds it to those results, which keep their
     // route back to the source article (#49, #303).
+    // Nor is the digest, which opens over them and leaves them as they were.
     const stacked = adds && searchPage && core.navigationStack.holdsShortcutResults();
-    if (core.articleShortcutSearch && !stacked) core.articleShortcutSearch.noteOtherSearch();
+    if (core.articleShortcutSearch && !stacked && kind !== 'digest') core.articleShortcutSearch.noteOtherSearch();
     return true;
   }
   if (hold) hold.release();
@@ -769,21 +788,14 @@ export function submitSearch(core, kind, text, cb) {
   return false;
 }
 
-// What the list on screen is: the digest (the 文摘列表 caption, which PTT keeps
-// even for a search made inside it), whether a search is in force (`select`),
-// and the conditions the live context knows. In the digest a search shows only
-// in that context; elsewhere the 系列文章 caption proves it.
+// What the list on screen is: whether a search is in force (`select`), and the
+// conditions the live context knows. The 系列文章 caption proves a search.
 function searchMode(core, facts, board) {
   const last = (facts?.rowTexts || [])[(facts?.rows || 0) - 1] || '';
-  const digest = isDigestListFooter(last);
   const context = board ? readSearchResultsContext(core, board) : null;
-  // A context counts inside the digest only when it says it was made there; any
-  // other is a stale search of the full list.
-  const trusted = !digest || context?.filters[0].kind === 'digest';
-  const conditions = context && trusted ? context.filters.filter(filter => filter.kind !== 'digest') : [];
-  const select = digest ? conditions.length > 0 : footerCaption(last) === '系列文章' ||
-    (!!board && isSearchResultsFrame(facts, board, !!context));
-  return { digest, select, conditions };
+  const conditions = context ? context.filters : [];
+  const select = footerCaption(last) === '系列文章' || (!!board && isSearchResultsFrame(facts, board, !!context));
+  return { select, conditions };
 }
 
 export function searchModeOf(core) {
@@ -807,7 +819,8 @@ export function filterRefusal(kind, mode) {
 }
 
 export function searchFailureHint(reason) {
-  return i18n(reason === 'search-limit' ? 'searchModal_conditionLimit'
+  return i18n(reason === 'not-found' ? 'gemSearch_notFound'
+    : reason === 'search-limit' ? 'searchModal_conditionLimit'
     : reason === 'search-applied' ? 'searchFilter_applied'
       : reason === 'search-needs-results' ? 'searchFilter_needsResults'
         : 'searchModal_failed');

@@ -1,4 +1,4 @@
-// 水球收件匣「回覆」最新一位以外的寄件人（docs/message-inbox.md「回覆」）。
+// 通知（js/message_inbox.js）「回覆」最新一位以外的寄件人（docs/message-inbox.md「回覆」）。
 //
 // 第一下 ^R 在兩種水球模式都指向最新一位寄件人；要回別人得在 PTT 原生的回覆畫面裡換人。
 // 兩種模式換人都是「再按 ^R」（讀碼 mbbsd/wmsg.c）：

@@ -6,11 +6,12 @@
 // kept for PttChrome's own operations (search, mark read, refresh) and is
 // exercised directly here.
 import { ListSession, transitionListSession, userListKeyClass } from "../../src/js/list_session";
-import { FRIEND_LIST_KEY, MAIL_LIST_KEY, USER_LIST_KEY } from "../../src/js/screen_titles";
+import { FRIEND_LIST_KEY, GEM_LIST_KEY_PREFIX, MAIL_LIST_KEY, USER_LIST_KEY, sameBoard } from "../../src/js/screen_titles";
 import { queryUser, promptUserQuery, queryAuthor } from "../../src/js/user_query";
 import { showListPostInfo } from "../../src/js/post_info";
 import { showBoardInfo } from "../../src/js/board_info";
 import { showWhereAmI } from "../../src/js/whereami";
+import { loadBig5Tables } from "./helpers/load_big5_tables";
 
 vi.mock("../../src/js/user_query", () => ({
   queryUser: vi.fn(() => true),
@@ -148,9 +149,9 @@ describe("ListSession `v` asks the read-state question in the choice sheet (#299
     }
   });
 
-  test("the digest list and search results keep refusing it", () => {
+  test("a gem directory and search results keep refusing it", () => {
     for (const setup of [
-      (s) => { s.isDigestList = () => true; },
+      (s) => { s.isGemList = () => true; },
       (s) => { s._selectMode = true; },
     ]) {
       const ctx = activeRefusalSession();
@@ -1135,11 +1136,10 @@ describe("i / I show the board information (#288)", () => {
     expect(ctx.s._classifyKey(keyEvent("i")).class).toBe("board-info");
   });
 
-  // The mailbox has no board; the digest list's table (bbs.c#digest_comms)
-  // has no `i`.
+  // The mailbox has no board; a gem directory's `i` is gem.c's own index.
   test.each([
     ["the mailbox", (s) => { s._boardName = MAIL_LIST_KEY; }],
-    ["the digest list", (s) => { s._footerText = " 文摘列表  (←)離開"; }],
+    ["a gem directory", (s) => { s.isGemList = () => true; }],
   ])("%s refuses i and I with the hint", (_, setUp) => {
     for (const key of ["i", "I"]) {
       const ctx = activeRefusalSession();
@@ -1153,6 +1153,115 @@ describe("i / I show the board information (#288)", () => {
       expect(ctx.s.wouldRefuse({ key })).toBe(true);
     }
     expect(showBoardInfo).not.toHaveBeenCalled();
+  });
+});
+
+// `#` jumps to an article by its code on a board's list (#253). A gem
+// directory (#325) is no board's list: gem.c's table has no `#`.
+describe("ListSession # on a gem directory", () => {
+  test("an article list takes # as the code jump; a gem directory refuses it", () => {
+    const list = activeRefusalSession();
+    expect(list.s.aidJumpBoard()).toBe("C_Chat");
+    expect(list.s._classifyKey(keyEvent("#")).class).toBe("aid-jump");
+    const gem = activeRefusalSession();
+    gem.s.isGemList = () => true;
+    expect(gem.s.aidJumpBoard()).toBeNull();
+    expect(gem.s._classifyKey(keyEvent("#")).class).toBe("unsupported");
+  });
+});
+
+// gem.c's `/` reads the keyword through getdata like every other PTT prompt:
+// the queue sends raw bytes, so a title search must arrive in Big5 like the
+// board's own search does. Sent as UTF-16 it reached PTT as `?` and matched
+// nothing (#325).
+describe("ListSession gemTitleSearch sends the keyword in Big5", () => {
+  beforeAll(() => loadBig5Tables());
+
+  test("a Chinese keyword is sent as its Big5 bytes", () => {
+    const ctx = activeRefusalSession();
+    ctx.s.isGemList = () => true;
+    ctx.s._freezeForTransaction = () => {};
+    expect(ctx.s.gemTitleSearch("測試")).toBe(true);
+    expect(ctx.enqueued.map((c) => [c.kind, c.keys])).toEqual([
+      ["gem-title-search", "/\xb4\xfa\xb8\xd5\r"],
+    ]);
+  });
+});
+
+// Back from the digest's root reveals the board's list or the results it was
+// opened over, and PTT's Left lands on them: the list keeps that layer as Back
+// from an article read from it does, rather than rebuilding it. A directory
+// left for its parent reveals no layer of the board's list (#325).
+describe("ListSession leaving the digest for the list it was opened over", () => {
+  const layer = { listPage: { selectMode: false, search: null } };
+  function leave(key, revealed) {
+    const ctx = activeRefusalSession();
+    const handoff = {};
+    ctx.s._core.navigationStack = {
+      handoff,
+      keptListLayer: (board) => (sameBoard(revealed, board) ? layer : null),
+    };
+    ctx.s._freezeForTransaction = () => {};
+    ctx.s._boardName = key;
+    ctx.s.state = "functionMode";
+    ctx.s._beginLeave();
+    return ctx;
+  }
+  const landing = (boardName) => ({
+    kind: "clean-list", boardName, rowTexts: new Array(24).fill(""), nums: new Array(24).fill(null),
+    rows: 24, curY: 5, curX: 0, cursorRowNum: null,
+  });
+  const DIGEST = GEM_LIST_KEY_PREFIX + "C_Chat ◆ [文摘]";
+
+  test("the board's list PTT answers with lands on its layer", () => {
+    const { s } = leave(DIGEST, "C_Chat");
+    expect(s._settleEvent(landing("C_Chat"))).toMatchObject({ keepsLayer: true, boardNameMatch: true });
+  });
+
+  test("a frame of the digest itself does not", () => {
+    const { s } = leave(DIGEST, "C_Chat");
+    expect(s._settleEvent(landing(DIGEST))).toMatchObject({ keepsLayer: false });
+  });
+
+  test("a directory left for its parent keeps no layer of the board's", () => {
+    const { s } = leave(GEM_LIST_KEY_PREFIX + "C_Chat ◆ [收藏] Kept", DIGEST);
+    expect(s._leaveHandoff).toBe(null);
+    expect(s._settleEvent(landing(DIGEST))).toMatchObject({ keepsLayer: false });
+  });
+});
+
+// A gem directory (#325) refuses every key gem.c's tables (announce_base_cmds,
+// bbs_global_cmds) do not bind, as `i`, `R`, `v`, `b` and `#`: the article
+// list's Q, Ctrl-Q, Ctrl-P and in-place keys included (`t` is gem.c's copy,
+// which the app does not present). A revealed gem page is judged the same.
+describe("ListSession: article-list keys on a gem directory", () => {
+  const KEYS = [
+    ["Q", {}],
+    ["q", { ctrlKey: true }],
+    ["p", { ctrlKey: true }],
+    ..."=\\]+[-<,.>{}t".split("").map((k) => [k, {}]),
+  ];
+
+  test.each(KEYS)("%s %o: refused with the hint, nothing sent", (key, mods) => {
+    const ctx = activeRefusalSession();
+    ctx.s.isGemList = () => true;
+    const e = keyEvent(key, mods);
+    ctx.s.onKeyDown(e);
+    expectRefused(ctx, e);
+    expect(ctx.hints).toEqual([[KEY_HINT, 4000, "error"]]);
+  });
+
+  test.each(KEYS)("%s %o: refused on a revealed gem page, kept on a board's", (key, mods) => {
+    const s = activeRefusalSession().s;
+    expect(s._classifyKey(keyEvent(key, mods), { boardName: GEM_LIST_KEY_PREFIX + "C_Chat" }).class).toBe("unsupported");
+    expect(s._classifyKey(keyEvent(key, mods), { boardName: "C_Chat" }).class).not.toBe("unsupported");
+  });
+
+  test("the article list keeps them", () => {
+    const s = activeRefusalSession().s;
+    expect(s._classifyKey(keyEvent("Q")).class).toBe("post-info");
+    expect(s._classifyKey(keyEvent("q", { ctrlKey: true })).class).toBe("author-query");
+    expect(s._classifyKey(keyEvent("p", { ctrlKey: true })).class).toBe("compose-post");
   });
 });
 
@@ -1204,7 +1313,7 @@ describe("b shows the board entry screen (#292)", () => {
     expect(ctx.s.boardNotesBoard()).toBe(null);
   });
 
-  test("R → poll results: handed to pollResults.start; the digest list and the mailbox refuse it", () => {
+  test("R → poll results: handed to pollResults.start; a gem directory and the mailbox refuse it", () => {
     const ctx = notesSession();
     const e = keyEvent("R");
     ctx.s.onKeyDown(e);
@@ -1213,7 +1322,7 @@ describe("b shows the board entry screen (#292)", () => {
     expect(ctx.sent).toEqual([]);
     expect(ctx.enqueued).toEqual([]);
     const digest = notesSession();
-    digest.s.isDigestList = () => true;
+    digest.s.isGemList = () => true;
     digest.s.onKeyDown(keyEvent("R"));
     expect(digest.pollStart).not.toHaveBeenCalled();
     expect(digest.hints).toEqual([[KEY_HINT, 4000, "error"]]);
@@ -1221,6 +1330,19 @@ describe("b shows the board entry screen (#292)", () => {
     mail.s._boardName = MAIL_LIST_KEY;
     mail.s.onKeyDown(keyEvent("R"));
     expect(mail.pollStart).not.toHaveBeenCalled();
+  });
+
+  // gem.c's tables (#325) bind no `b`: a gem directory refuses it and has
+  // no board entry screen.
+  test("a gem directory refuses b with the hint and has no board entry screen", () => {
+    const ctx = notesSession();
+    ctx.s.isGemList = () => true;
+    const e = keyEvent("b");
+    ctx.s.onKeyDown(e);
+    expectRefused(ctx, e);
+    expect(ctx.start).not.toHaveBeenCalled();
+    expect(ctx.s.boardNotesBoard()).toBe(null);
+    expect(ctx.s.wouldRefuse({ key: "b" })).toBe(true);
   });
 
   test("B (upper case) stays refused", () => {
@@ -1242,7 +1364,7 @@ describe("b shows the board entry screen (#292)", () => {
 });
 
 // Ctrl-W and Ctrl-Y, with their Alt aliases, show where the board is (#293);
-// the digest list's table has them as well, the mailbox has no board.
+// search results have them as well, the mailbox has no board.
 describe("Ctrl-W / Ctrl-Y show where the board is (#293)", () => {
   beforeEach(() => showWhereAmI.mockClear());
 
@@ -1284,12 +1406,25 @@ describe("Ctrl-W / Ctrl-Y show where the board is (#293)", () => {
     expect(ctx.hints).toEqual([]);
   });
 
-  test("also over search results and the digest list", () => {
+  test("also over search results", () => {
     const ctx = activeRefusalSession();
     ctx.s._footerText = " 系列文章  (←)離開";
     expect(ctx.s._classifyKey(keyEvent("w", { ctrlKey: true })).class).toBe("whereami");
-    ctx.s._footerText = " 文摘列表  (←)離開";
-    expect(ctx.s._classifyKey(keyEvent("y", { ctrlKey: true })).class).toBe("whereami");
+  });
+
+  // gem.c binds both to announce_cmd_whereami (#325): a gem directory hands
+  // them to showWhereAmI as an article list does, which reads gem.c's screen.
+  test.each([
+    ["w", 23],
+    ["y", 25],
+  ])("a gem directory hands Ctrl-%s to showWhereAmI too", (key, code) => {
+    const ctx = activeRefusalSession();
+    ctx.s.isGemList = () => true;
+    const e = keyEvent(key, { ctrlKey: true });
+    ctx.s.onKeyDown(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(showWhereAmI).toHaveBeenCalledWith(ctx.s._core, code);
+    expect(ctx.hints).toEqual([]);
   });
 
   test("the help sheet's Ctrl-W row is offered on an article list (wouldRefuse)", () => {

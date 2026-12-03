@@ -1,0 +1,612 @@
+// A board's digest in easy reading on the phone (#325). Since pttbbs c0ce95bf
+// the digest is a directory of the board's gem area (bbs.c#enter_digest →
+// gem.c#a_menu): easy reading presents it as a list of cards under the App
+// Bar's 「文摘」, its items open read-only copies of posts, 「到原文」 jumps to
+// the post on its board, and a title search moves the selection to the match.
+const { test, expect } = require('@playwright/test');
+const ptt = require('../helpers/ptt');
+const {
+  bootNestedShortcutSearch, waitList, waitArticle, hinted, tapCard, nativeBack
+} = require('../helpers/article_shortcut_search');
+const {
+  recordHints, recordedHints, holdLeaves, heldLeaves, releaseLeave, holdBackReply, heldBack: heldBackReply
+} = require('../helpers/stack_routes');
+const { reviewShot } = require('../helpers/shots');
+const { installPaintedFrameProbe, waitRectStable, waitScrollStable } = require('../helpers/layout');
+
+const SCREEN = '#mainContainer';
+// The live screen: a page stacked under it keeps a copy of its own.
+const LIVE_SCREEN = `${SCREEN}:not([data-stack-layer] *)`;
+// The cards of the items: a short list pads the page with blank cards.
+// The live list's cards: a page stacked under it keeps its own copy.
+const CARDS = `${SCREEN} .listCard[data-list-title]:not([data-stack-layer] *)`;
+const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
+const markSent = (page) => page.evaluate(() => { window.__sentMark = window.__gestureSent.length; });
+// What was sent, without the list's own cursor parking and its reads.
+const sentSinceMark = (page) => page.evaluate(() =>
+  window.__gestureSent.slice(window.__sentMark).map((s) => s.replace(/\f/g, ''))
+    .filter((s) => s && !s.startsWith('\x1b')));
+const listActive = (page) => expect.poll(() => page.evaluate(() =>
+  window.__app.listSession.state === 'active' && window.__app.commandQueue.idle && !window.__app.searchInFlight)).toBe(true);
+const more = async (page, key) => {
+  await page.locator('[data-key="__more"]').tap();
+  const entry = page.locator(`[data-key="${key}"]`);
+  await expect(entry).toBeVisible();
+  await entry.tap();
+};
+// A list kept alive under the page over it (NavigationStack), shown by Back
+// before PTT answers.
+const LAYER = '[data-stack-layer="articleList"]:not([data-stack-parked])';
+const pages = (page) => page.evaluate(() => window.__app.navigationStack.stack.pages.map((p) => p.kind));
+// The titles of the item cards under `root`, and the one the cursor is on.
+const cardsUnder = (page, root) => page.evaluate((root) => {
+  const layer = root.includes('data-stack-layer');
+  const all = [...document.querySelectorAll(`${root} .listCard[data-list-title]`)]
+    .filter((card) => layer || !card.closest('[data-stack-layer]'));
+  const selected = all.find((card) => card.querySelector('.listCardCursor')?.textContent.trim() === '>');
+  return { titles: all.map((card) => card.dataset.listTitle), selected: selected?.dataset.listTitle || null };
+}, root);
+// Back with PTT's Left held: what shows before PTT answers, then PTT's answer.
+// The hold is installed once: installed again it would hold its own sends.
+async function heldLeave(page) {
+  if (!(await page.evaluate(() => Array.isArray(window.__heldLeaves)))) await holdLeaves(page);
+  await nativeBack(page);
+  await expect.poll(() => heldLeaves(page)).toBe(1);
+}
+const surface = (page) => page.evaluate(() => window.__shortcutServer.state.surface);
+const gemHeld = (page) => page.evaluate(() => {
+  const ls = window.__app.listSession;
+  return ls.state === 'active' && ls._renderMode === 'buffer' && ls.isGemList();
+});
+
+const MAIN = '.main:not([data-stack-layer])';
+const VIEW = `${MAIN} .listBodyView`;
+const position = (page) => page.evaluate((root) => {
+  const session = window.__app.listSession;
+  const view = document.querySelector(root);
+  return { topNum: session.readingPosition().topNum, selected: session._selectedNum, scrollTop: Math.round(view.scrollTop) };
+}, VIEW);
+// Scrolls the list so the card titled `title` is at its top; scrolling moves
+// no PTT cursor.
+async function scrollToCard(page, title) {
+  await page.evaluate(([root, title]) => {
+    const view = document.querySelector(root);
+    const card = [...view.querySelectorAll('.listCard')].find((node) => node.dataset.listTitle.includes(title));
+    view.scrollTop += card.getBoundingClientRect().top - view.getBoundingClientRect().top;
+  }, [VIEW, title]);
+  await waitScrollStable(page, VIEW);
+  await listActive(page);
+}
+// The card at the top of the list shown (a revealed layer's while it shows)
+// and its offset from the list's top.
+const TOP_CARD = ([main, layer]) => {
+  const shown = document.querySelector(layer);
+  const view = shown && shown.offsetParent ? shown.querySelector('.listBodyView') || shown : document.querySelector(`${main} .listBodyView`);
+  const top = view?.getBoundingClientRect().top;
+  const card = view && [...view.querySelectorAll('.listCard')].find((node) => node.getBoundingClientRect().bottom > top + 1);
+  return card ? `${card.dataset.listTitle} @${Math.round(card.getBoundingClientRect().top - top)}` : null;
+};
+const topCard = (page) => page.evaluate(`(${TOP_CARD})(${JSON.stringify([MAIN, LAYER])})`);
+// The top card sampled just before each paint from now on, until read.
+async function sampleTopCard(page) {
+  await installPaintedFrameProbe(page);
+  await page.evaluate(`(() => {
+    const samples = [];
+    const sample = () => samples.push((${TOP_CARD})(${JSON.stringify([MAIN, LAYER])}));
+    window.__topCards = { samples, sample };
+    window.__paintedFrame.add(sample);
+  })()`);
+}
+const sampledTopCards = (page) => page.evaluate(() => {
+  const { samples, sample } = window.__topCards;
+  window.__paintedFrame.remove(sample);
+  window.__topCards = null;
+  return samples;
+});
+
+async function openList(page, options = {}) {
+  await bootNestedShortcutSearch(page, { startAtMain: true, ...options });
+  await ptt.applyPrefs(page, { enableEasyReading: true, easyReadingListPrefetchCount: 0 });
+  await page.evaluate(() => {
+    const server = window.__shortcutServer;
+    server.state.surface = 'list';
+    window.__app.onData(server.frame(true));
+  });
+  await waitList(page, { has: ['Alpha topic', 'Beta topic'] });
+  await listActive(page);
+  await recordHints(page);
+}
+
+async function openDigest(page) {
+  await more(page, '__digest');
+  await expect.poll(() => surface(page)).toBe('gem');
+  await expect.poll(() => gemHeld(page)).toBe(true);
+  await listActive(page);
+}
+
+test.describe('the digest in easy reading', () => {
+  test('More\'s 文摘 shows the digest as cards under 文摘 and the board; Back returns to the list where it was', async ({ page }) => {
+    await openList(page);
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    await markSent(page);
+    await openDigest(page);
+    expect((await sentSinceMark(page)).filter((s) => !/^\d+\r$/.test(s))).toEqual(['\t']);
+    const cards = page.locator(CARDS);
+    await expect(cards).toHaveCount(2);
+    // Number, title without PTT's ◇, author and date.
+    await expect(cards.nth(0)).toContainText('Beta topic');
+    await expect(cards.nth(0)).toContainText('alice');
+    await expect(cards.nth(0)).toContainText('09/01/26');
+    await expect(cards.nth(0)).toContainText('1');
+    await expect(cards.nth(1)).toContainText('Delta topic');
+    await expect(cards.nth(1)).toContainText('bob');
+    await expect(page.locator(LIVE_SCREEN)).not.toContainText('◇');
+    await expect(page.locator('#mobileAppBar [data-key="__title"]')).toHaveText(await text(page, 'mobileToolbar_digest'));
+    await expect(page.locator('#mobileAppBar [data-key="__subtitle"]')).toContainText('Test');
+    await reviewShot(page, 'digest-list');
+    await nativeBack(page);
+    await expect.poll(() => surface(page)).toBe('list');
+    await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
+    await listActive(page);
+    expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  test('Tab on the list opens the digest too', async ({ page }) => {
+    await openList(page);
+    await page.keyboard.press('Tab');
+    await expect.poll(() => surface(page)).toBe('gem');
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await expect(page.locator(CARDS)).toHaveCount(2);
+  });
+
+  test('a board with no digest: the app says so, PTT\'s notice is dismissed and the list stays', async ({ page }) => {
+    await openList(page);
+    await page.evaluate(() => { window.__shortcutServer.state.noDigest = true; });
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    await more(page, '__digest');
+    const noDigest = await text(page, 'searchModal_noDigest');
+    await expect.poll(() => hinted(page, noDigest)).toBe(true);
+    await listActive(page);
+    expect(await surface(page)).toBe('list');
+    await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
+    expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    expect(await hinted(page, '本看板還沒有文摘')).toBe(false);
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  test('a digest item opens read-only: push, reply and thread jumps are greyed, f/b and copy work; Back returns to the digest, then the list', async ({ page }) => {
+    await openList(page, { urls: true });
+    await openDigest(page);
+    await tapCard(page, 'Delta topic');
+    await expect.poll(() => surface(page)).toBe('gemArticle');
+    await waitArticle(page, 'Delta');
+    // Six fixed slots: push and reply stay in place, greyed.
+    await expect(page.locator('[data-key="X"]')).toBeDisabled();
+    await expect(page.locator('[data-key="__reply"]')).toBeDisabled();
+    await page.locator('[data-key="__more"]').tap();
+    for (const key of ['[', ']', '=']) await expect(page.locator(`[data-key="__threadNav"] [data-key="${key}"]`)).toBeDisabled();
+    for (const key of ['b', 'f']) await expect(page.locator(`[data-key="__threadNav"] [data-key="${key}"]`)).toBeEnabled();
+    await expect(page.locator('[data-key="__share"]')).toBeEnabled();
+    await expect(page.locator('[data-key="__gemOrigin"]')).toBeEnabled();
+    // 文章資訊 needs the board's article list: greyed over a digest item.
+    await expect(page.locator('[data-key="__postInfo"]')).toBeDisabled();
+    // The sheet has slid in before the shot.
+    await expect.poll(() => page.evaluate(() => document.getAnimations()
+      .every((a) => a.playState !== 'running' && a.playState !== 'pending')), { intervals: [50] }).toBe(true);
+    await reviewShot(page, 'digest-article-more');
+    await page.locator('[data-key="__threadNav"] [data-key="b"]').tap();
+    await waitArticle(page, 'Beta');
+    await nativeBack(page);
+    await expect.poll(() => surface(page)).toBe('gem');
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await expect(page.locator(CARDS)).toHaveCount(2);
+    await nativeBack(page);
+    await expect.poll(() => surface(page)).toBe('list');
+    await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
+  });
+
+  test('到原文 is greyed for an item with no URL line', async ({ page }) => {
+    await openList(page);
+    await openDigest(page);
+    await tapCard(page, 'Delta topic');
+    await waitArticle(page, 'Delta');
+    await page.locator('[data-key="__more"]').tap();
+    await expect(page.locator('[data-key="__gemOrigin"]')).toBeDisabled();
+  });
+
+  test('到原文 opens the post on its board by its code', async ({ page }) => {
+    await openList(page, { urls: true });
+    await openDigest(page);
+    await tapCard(page, 'Delta topic');
+    await waitArticle(page, 'Delta');
+    // A digest item takes no push: no comment bar over it; the post has one.
+    await expect(page.locator('#commentBar')).toBeHidden();
+    await more(page, '__gemOrigin');
+    await expect.poll(() => surface(page)).toBe('article');
+    await waitArticle(page, 'Delta');
+    await expect(page.locator('#commentBar')).toBeVisible();
+    expect(await page.evaluate(() => window.__shortcutServer.state.open.aid)).toBe('1gIeu-3D');
+    expect(await hinted(page, '操作逾時')).toBe(false);
+    // The item only copies the post: PTT is brought back to it by its route
+    // through the digest, never to the post by its page address (#353).
+    await expect.poll(() => pages(page)).toEqual(['articleList', 'articleList', 'article', 'article']);
+    const addresses = await page.evaluate(() => window.__app.navigationStack.stack.pages.map((p) => p.address));
+    expect(addresses[2]).toBeNull();
+    expect(addresses[3]).toMatchObject({ kind: 'article', board: 'Test', aid: '1gIeu-3D' });
+  });
+
+  test('a title search in the digest moves the selection to the match', async ({ page }) => {
+    await openList(page);
+    await openDigest(page);
+    expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(1);
+    await markSent(page);
+    await page.locator('[data-key="__search"]').tap();
+    const sheet = page.locator('[data-sheet="search"]');
+    await expect(sheet).toBeVisible();
+    await sheet.locator('input[name="searchKeyword"]').fill('delta');
+    await sheet.locator('input[name="searchKeyword"]').press('Enter');
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.gemPath[0].cursor)).toBe(1);
+    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
+    await listActive(page);
+    expect((await sentSinceMark(page)).filter((s) => !/^\d+\r$/.test(s))).toEqual(['/delta\r']);
+    expect(await surface(page)).toBe('gem');
+    await expect(page.locator(CARDS)).toHaveCount(2);
+  });
+
+  // PTT reads the keyword as bytes: a keyword the reader types in Chinese
+  // finds the item only when it is sent in Big5.
+  test('a title search in Chinese finds the item', async ({ page }) => {
+    await openList(page);
+    await page.evaluate(() => window.__shortcutServer.post({
+      aid: '1gIeu-5A', author: 'carol', title: '[閒聊] 測試主題', body: 'Chinese', digest: true
+    }));
+    await openDigest(page);
+    await expect(page.locator(CARDS)).toHaveCount(3);
+    await markSent(page);
+    await page.locator('[data-key="__search"]').tap();
+    const sheet = page.locator('[data-sheet="search"]');
+    await expect(sheet).toBeVisible();
+    await sheet.locator('input[name="searchKeyword"]').fill('測試');
+    await sheet.locator('input[name="searchKeyword"]').press('Enter');
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.gemPath[0].cursor)).toBe(2);
+    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(3);
+    await listActive(page);
+    expect((await sentSinceMark(page)).filter((s) => !/^\d+\r$/.test(s))).toEqual(['/\xb4\xfa\xb8\xd5\r']);
+  });
+
+  // Tab opens the digest over search results too. Back shows the results at
+  // once where the reader left them and keeps them there, as Back from an
+  // article read from them does: no frame shows them anywhere else.
+  test('Back from the digest opened on search results shows them where they were, every frame', async ({ page }) => {
+    await openList(page, { extraArticles: 40 });
+    await page.locator('[data-key="__search"]').tap();
+    const sheet = page.locator('[data-sheet="search"]');
+    await expect(sheet).toBeVisible();
+    await sheet.locator('.searchKindItem:has(input[value="title"]) label').tap();
+    await sheet.locator('input[name="searchKeyword"]').fill('Extra');
+    await sheet.locator('input[name="searchKeyword"]').press('Enter');
+    await expect(sheet).toHaveCount(0);
+    await waitList(page, { has: ['Extra topic 40'], lacks: ['Alpha topic', 'Delta topic'] });
+    await listActive(page);
+    await scrollToCard(page, 'Extra topic 25');
+    const before = await position(page);
+    const top = await topCard(page);
+    expect(top).toMatch(/Extra topic 25 @/);
+
+    await page.keyboard.press('Tab');
+    await expect.poll(() => surface(page)).toBe('gem');
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    await sampleTopCard(page);
+    await nativeBack(page);
+    await expect.poll(() => surface(page)).toBe('list');
+    await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
+    await listActive(page);
+    await waitRectStable(page, VIEW);
+    await listActive(page);
+    const samples = await sampledTopCards(page);
+    // Frames before Back took effect still show the digest.
+    const shown = samples.slice(samples.findIndex((sample) => /Extra/.test(sample || '')));
+    expect(shown.length).toBeGreaterThan(5);
+    expect([...new Set(shown)]).toEqual([top]);
+    expect(await position(page)).toEqual(before);
+    expect(await surface(page)).toBe('list');
+    expect(await page.evaluate(() => !!window.__shortcutServer.state.filter)).toBe(true);
+    expect(await pages(page)).toEqual(['articleList', 'articleList']);
+  });
+
+  test('a directory in the digest shows with a folder mark and opens as a page of its own; Back returns to the digest', async ({ page }) => {
+    await openList(page);
+    await page.evaluate(() => {
+      window.__shortcutServer.state.gemDirs = [{ title: '[收藏] Kept', items: [{ aid: '1gIeu-3B' }, { aid: '1gIeu-3D' }, { aid: '1gIeu-3A' }] }];
+    });
+    await openDigest(page);
+    const cards = page.locator(CARDS);
+    await expect(cards).toHaveCount(3);
+    await expect(cards.nth(2)).toHaveAttribute('data-gem-dir', '');
+    await expect(cards.nth(2)).toContainText('[收藏] Kept');
+    await expect(page.locator(LIVE_SCREEN)).not.toContainText('◆');
+    await reviewShot(page, 'digest-root-directory');
+    await tapCard(page, '[收藏] Kept');
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    await expect(cards).toHaveCount(3);
+    await expect(cards.nth(2)).toContainText('Alpha topic');
+    await expect(page.locator('#mobileAppBar [data-key="__title"]')).toHaveText('[收藏] Kept');
+    await reviewShot(page, 'digest-directory');
+    await tapCard(page, 'Alpha topic');
+    await expect.poll(() => surface(page)).toBe('gemArticle');
+    await waitArticle(page, 'Alpha');
+    await nativeBack(page);
+    await expect.poll(() => surface(page)).toBe('gem');
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await expect(page.locator('#mobileAppBar [data-key="__title"]')).toHaveText('[收藏] Kept');
+    await nativeBack(page);
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(1);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await expect(page.locator('#mobileAppBar [data-key="__title"]')).toHaveText(await text(page, 'mobileToolbar_digest'));
+    await expect(cards).toHaveCount(3);
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  // gem.c binds Ctrl-W / Ctrl-Y to its own 我在哪 (a_where_am_i): the z path
+  // and the title of every level down to the item under the cursor. The app
+  // reads it into its sheet and answers vmsg's pause; the directory stays.
+  test('我在哪 in a directory shows gem.c\'s path: the z path and every level; the directory stays', async ({ page }) => {
+    await openList(page);
+    await page.evaluate(() => {
+      window.__shortcutServer.state.gemDirs = [{ title: '[收藏] Kept', items: [{ aid: '1gIeu-3A' }] }];
+    });
+    await openDigest(page);
+    await tapCard(page, '[收藏] Kept');
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    await page.evaluate(() => window.__nativeGridGuard.reset());
+    await markSent(page);
+    await more(page, '__whereAmI');
+    const sheet = page.locator('[data-sheet="whereAmI"]');
+    await expect(sheet).toBeVisible();
+    const levels = sheet.locator('[data-whereami-level]');
+    await expect(levels).toHaveCount(3);
+    await expect(levels.nth(0)).toHaveText('◆ [文摘]');
+    await expect(levels.nth(1)).toHaveText('3. ◆ [收藏] Kept');
+    await expect(levels.nth(2)).toContainText('1. ');
+    await expect(levels.nth(2)).toContainText('Alpha topic');
+    await expect(sheet.locator('[data-whereami-path]')).toHaveText('z-3-1');
+    await page.waitForFunction(() => !window.__app.whereAmI.busy && window.__app.commandQueue.idle);
+    expect(await sentSinceMark(page)).toEqual(['\x17', ' ']);
+    await page.goBack();
+    await expect(sheet).toHaveCount(0);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    expect(await surface(page)).toBe('gem');
+    await expect(page.locator('#mobileAppBar [data-key="__title"]')).toHaveText('[收藏] Kept');
+    expect(await page.evaluate(() => window.__nativeGridGuard.hits)).toEqual([]);
+    expect(await hinted(page, await text(page, 'whereAmI_unavailable'))).toBe(false);
+  });
+
+  // Live layers (#325 M2): the digest stacks over the list it was opened
+  // from, an item over the digest and a directory over its parent, as an
+  // article over its list does; Back shows the page below at once.
+  test('Back from a digest item shows the digest at once, and Back from the digest the list, before PTT answers', async ({ page }) => {
+    await openList(page);
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    const list = await cardsUnder(page, `${SCREEN} .listBodyView`);
+    await openDigest(page);
+    await expect.poll(() => pages(page)).toEqual(['articleList', 'articleList']);
+    const digest = await cardsUnder(page, `${SCREEN} .listBodyView`);
+    expect(digest.titles).toEqual(['[Talk] Beta topic', '[Talk] Delta topic']);
+    await tapCard(page, 'Delta topic');
+    await waitArticle(page, 'Delta');
+    await expect.poll(() => pages(page)).toEqual(['articleList', 'articleList', 'article']);
+    // The previous item replaces the one read, over the same digest.
+    await page.locator('[data-key="__more"]').tap();
+    await page.locator('[data-key="__threadNav"] [data-key="b"]').tap();
+    await waitArticle(page, 'Beta');
+    await expect.poll(() => pages(page)).toEqual(['articleList', 'articleList', 'article']);
+
+    await heldLeave(page);
+    await expect(page.locator(LAYER)).toBeVisible();
+    expect((await cardsUnder(page, LAYER)).titles).toEqual(digest.titles);
+    expect(await surface(page)).toBe('gemArticle');
+    await releaseLeave(page);
+    await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
+    await expect.poll(() => surface(page)).toBe('gem');
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    expect(await pages(page)).toEqual(['articleList', 'articleList']);
+
+    await heldLeave(page);
+    await expect(page.locator(LAYER)).toBeVisible();
+    expect(await cardsUnder(page, LAYER)).toEqual(list);
+    expect(await surface(page)).toBe('gem');
+    await releaseLeave(page);
+    await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
+    await expect.poll(() => surface(page)).toBe('list');
+    await listActive(page);
+    expect(await cardsUnder(page, `${SCREEN} .listBodyView`)).toEqual(list);
+    expect(await pages(page)).toEqual(['articleList']);
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  test('a directory stacks over its parent: Back shows the parent at once', async ({ page }) => {
+    await openList(page);
+    await page.evaluate(() => {
+      window.__shortcutServer.state.gemDirs = [{ title: '[收藏] Kept', items: [{ aid: '1gIeu-3A' }] }];
+    });
+    await openDigest(page);
+    const digest = await cardsUnder(page, `${SCREEN} .listBodyView`);
+    await tapCard(page, '[收藏] Kept');
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    await expect.poll(() => pages(page)).toEqual(['articleList', 'articleList', 'articleList']);
+
+    await heldLeave(page);
+    await expect(page.locator(LAYER)).toBeVisible();
+    expect((await cardsUnder(page, LAYER)).titles).toEqual(digest.titles);
+    expect(await page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
+    await releaseLeave(page);
+    await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(1);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    expect(await pages(page)).toEqual(['articleList', 'articleList']);
+    await expect(page.locator('#mobileAppBar [data-key="__title"]')).toHaveText(await text(page, 'mobileToolbar_digest'));
+  });
+
+  // Routes back (#325 M2): the mailbox opened from the inbox over a gem page,
+  // and 到原文 over a gem item, keep that page alive under them. Back reveals
+  // it at once while PTT is brought back to it: the board (`s<board>⏎`), Tab
+  // to its digest, then each directory and the item by its number and →.
+  const MAILS = [{ from: 'erin', date: '11/12', title: '借書的事情', mark: '+' }];
+  const APP_BAR_INBOX = '.messageInboxInline';
+  const ARTICLE_LAYER = '[data-stack-layer="article"]';
+  const shownLayer = (layer) => `${layer}:not([data-stack-parked]):not([inert])`;
+  const sent = (page) => page.evaluate(() => window.__gestureSent.join(''));
+  const clearSent = (page) => page.evaluate(() => { window.__gestureSent.length = 0; });
+  const stackPages = (page) => page.evaluate(() => window.__app.navigationStack.stack.pages
+    .map((p) => [p.kind, p.jumpBack ? p.jumpBack.kind + ':' + (p.jumpBack.aid || p.jumpBack.board) : null]));
+  const settled = (page) => page.waitForFunction(() => {
+    const app = window.__app;
+    return !document.querySelector('[data-stack-layer]:not([data-stack-parked]), [data-article-exit-underlay]') && app.commandQueue.idle &&
+      !app.buf._settleTimer && (app.buf.pageState !== 2 || app.listSession.state === 'active');
+  });
+  const mailListShown = (page) => page.waitForFunction(() => {
+    const app = window.__app;
+    const ls = app.listSession;
+    return app.buf.pageState === 2 && ls.state === 'active' && ls._renderMode === 'buffer' && ls.isMailList() &&
+      app.commandQueue.idle && !app.buf._settleTimer &&
+      !document.querySelector('[data-stack-layer]:not([data-stack-parked]), [data-article-exit-underlay]');
+  });
+  async function tapNewMail(page) {
+    await page.locator(`${APP_BAR_INBOX} [data-inbox-bell]`).tap();
+    const item = page.locator(`${APP_BAR_INBOX} [data-inbox-open-mail]`);
+    await expect(item).toBeVisible();
+    await item.tap();
+  }
+  async function mailboxList(page, options = {}) {
+    await bootNestedShortcutSearch(page, { loggedIn: true, mailbox: MAILS, ...options });
+    await ptt.sendKey(page, 'ArrowLeft');
+    await waitList(page, { has: ['Alpha topic', 'Delta topic'] });
+    await settled(page);
+    await expect(page.locator(`${APP_BAR_INBOX} [data-inbox-bell]`)).toBeVisible();
+    await recordHints(page);
+  }
+  // The mailbox over the page shown, then Back: the page's layer shows at
+  // once, and PTT is brought back to it.
+  async function mailboxAndBack(page, layer) {
+    await clearSent(page);
+    await tapNewMail(page);
+    await mailListShown(page);
+    expect(await recordedHints(page)).toEqual([]);
+    await clearSent(page);
+    const release = await holdBackReply(page);
+    await nativeBack(page);
+    await heldBackReply(page);
+    await expect(page.locator(shownLayer(layer))).toBeVisible();
+    await release();
+    await expect(page.locator(layer)).toHaveCount(0, { timeout: 10000 });
+    await settled(page);
+  }
+
+  test('the mailbox over the digest: Back reveals the digest while PTT goes to the board and Tab', async ({ page }) => {
+    await mailboxList(page);
+    await openDigest(page);
+    const digest = await cardsUnder(page, `${SCREEN} .listBodyView`);
+    await clearSent(page);
+    await tapNewMail(page);
+    await mailListShown(page);
+    expect(await stackPages(page)).toEqual([['articleList', null], ['articleList', 'gem:Test'], ['articleList', null]]);
+    await clearSent(page);
+    const release = await holdBackReply(page);
+    await nativeBack(page);
+    await heldBackReply(page);
+    await expect(page.locator(shownLayer(LAYER))).toBeVisible();
+    expect((await cardsUnder(page, shownLayer(LAYER))).titles).toEqual(digest.titles);
+    await release();
+    await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
+    await settled(page);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    expect(await surface(page)).toBe('gem');
+    expect(await sent(page)).toMatch(/sTest\r[^]*\t/);
+    expect((await cardsUnder(page, `${SCREEN} .listBodyView`)).titles).toEqual(digest.titles);
+    await expect(page.locator('#mobileAppBar [data-key="__title"]')).toHaveText(await text(page, 'mobileToolbar_digest'));
+    expect(await stackPages(page)).toEqual([['articleList', null], ['articleList', null]]);
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  test('the mailbox over a directory: Back reveals it while PTT goes to the digest, then the directory by its number', async ({ page }) => {
+    await mailboxList(page);
+    await page.evaluate(() => {
+      window.__shortcutServer.state.gemDirs = [{ title: '[收藏] Kept', items: [{ aid: '1gIeu-3A' }] }];
+    });
+    await openDigest(page);
+    await tapCard(page, '[收藏] Kept');
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    await mailboxAndBack(page, LAYER);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    expect(await page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
+    expect(await sent(page)).toMatch(/sTest\r[^]*\t[^]*3\r[^]*\x1b\[C/);
+    await expect(page.locator('#mobileAppBar [data-key="__title"]')).toHaveText('[收藏] Kept');
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  test('the mailbox over a digest item: Back reveals the item while PTT opens it again by its number, still read-only', async ({ page }) => {
+    await mailboxList(page);
+    await openDigest(page);
+    await tapCard(page, 'Delta topic');
+    await waitArticle(page, 'Delta');
+    await settled(page);
+    await mailboxAndBack(page, ARTICLE_LAYER);
+    expect(await surface(page)).toBe('gemArticle');
+    await waitArticle(page, 'Delta');
+    expect(await sent(page)).toMatch(/sTest\r[^]*\t[^]*2\r/);
+    await expect(page.locator('[data-key="X"]')).toBeDisabled();
+    await expect(page.locator('[data-key="__reply"]')).toBeDisabled();
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  test('Back from the post 到原文 opened shows the digest item at once, and PTT opens it again', async ({ page }) => {
+    await openList(page, { urls: true });
+    await openDigest(page);
+    await tapCard(page, 'Delta topic');
+    await waitArticle(page, 'Delta');
+    await settled(page);
+    await more(page, '__gemOrigin');
+    await expect.poll(() => surface(page)).toBe('article');
+    await settled(page);
+    expect((await stackPages(page)).slice(-2)).toEqual([['article', 'gem:Test'], ['article', null]]);
+    await clearSent(page);
+    // The post is left by its board (s), not by ←: every send is held.
+    await page.evaluate(() => {
+      const send = window.__stubWSSent;
+      const held = [];
+      window.__heldSends = held;
+      window.__stubWSSent = (data) => { held.push(data); };
+      window.__releaseSends = () => { window.__stubWSSent = send; held.splice(0).forEach(send); };
+    });
+    await nativeBack(page);
+    await expect.poll(() => page.evaluate(() => window.__heldSends.length)).toBeGreaterThan(0);
+    await expect(page.locator(shownLayer(ARTICLE_LAYER))).toBeVisible();
+    await expect(page.locator('#commentBar')).toBeHidden();
+    expect(await surface(page)).toBe('article');
+    await page.evaluate(() => window.__releaseSends());
+    await expect(page.locator(ARTICLE_LAYER)).toHaveCount(0, { timeout: 10000 });
+    await settled(page);
+    expect(await surface(page)).toBe('gemArticle');
+    expect(await sent(page)).toMatch(/sTest\r[^]*\t[^]*2\r/);
+    await waitArticle(page, 'Delta');
+    await expect(page.locator('[data-key="X"]')).toBeDisabled();
+    await expect(page.locator('#commentBar')).toBeHidden();
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+});

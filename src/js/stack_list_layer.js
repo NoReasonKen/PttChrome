@@ -28,14 +28,18 @@ const mirrorsGrid = view => !!view.bbscore?.mobile && view.mobileSurface === 'gr
 const readyLists = new WeakMap();
 
 // Identity of a list card. An article is its author and title: its number can
-// move when earlier articles are deleted. A board is its name.
+// move when earlier articles are deleted. A board is its name, and an online
+// user their ID (#325).
 export function cardIdentity(card) {
   if (card.dataset.listBoard != null) return { board: card.dataset.listBoard };
+  if (card.dataset.userId != null) return { user: card.dataset.userId };
   return { author: card.dataset.listAuthor || '', title: card.dataset.listTitle || '' };
 }
 
 function sameIdentity(a, b) {
-  return a.board != null || b.board != null ? a.board === b.board : a.author === b.author && a.title === b.title;
+  if (a.board != null || b.board != null) return a.board === b.board;
+  if (a.user != null || b.user != null) return a.user === b.user;
+  return a.author === b.author && a.title === b.title;
 }
 
 export function findCard(root, id) {

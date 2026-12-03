@@ -12,12 +12,10 @@ import {
 import { takeStoredRecovery, storeRecovery } from './search_trail_storage';
 import { i18n } from './i18n';
 import {
-  isBoardArticleList as boardList, isSearchResultsFrame as resultList, searchResultsLanded, showsDigestFooter,
+  isBoardArticleList as boardList, isSearchResultsFrame as resultList, searchResultsLanded,
   SEARCH_RESULT_NOTICE as MESSAGE
 } from './search_results_screen';
-import { recordSearchResults, readSearchResultsContext, clearSearchResultsContext, isDigestSearch } from './search_results_context';
-import { listEntryOf } from './split_reader';
-import { landedOn } from './next_article';
+import { recordSearchResults, readSearchResultsContext, clearSearchResultsContext } from './search_results_context';
 import { footerCaption } from './screen_captions';
 import { PAGE } from './page_stack';
 import { coverWithArticle } from './hidden_article_route';
@@ -40,10 +38,9 @@ export function articleIdentity(core) {
   return { board: view._articleBoard, author: view._articleAuthor, title: view._articleTitle };
 }
 
-// The digest is no full list either (#328).
-const fullBoardList = (facts, board) => boardList(facts, board) && !resultList(facts, board) && !showsDigestFooter(facts);
-// The board's digest, itself or a search made in it: the caption is the same.
-const digestList = (facts, board) => showsDigestFooter(facts) && boardList(facts, board);
+// The old 文摘列表 list is no full list either.
+const fullBoardList = (facts, board) => boardList(facts, board) && !resultList(facts, board) &&
+  footerCaption(facts.rowTexts[facts.rows - 1]) !== '文摘列表';
 
 // Own article -> whole-board query -> source return transactions and their
 // bounded search trail (search_trail.js). Native Back from
@@ -111,22 +108,13 @@ export class ArticleShortcutSearch {
         !article.board || (kind === 'author' ? !article.author : !article.title)) return false;
     // The trail is board-scoped; an article elsewhere starts a new one.
     if (this.trail && !sameBoard(this.trail.board, article.board)) this.trail = null;
-    // Same-thread search reads the source's header in the full list, and a
-    // digest cannot lead a thread's context (search_results_context). An
-    // article opened from its board's digest itself (#328) has its number
-    // there ({ num }): its author search stays in the digest, and Back reopens
-    // it there by that number. The page stack knows it, also for a source an
-    // earlier search from it reopened by number, which the list session no
-    // longer shows.
-    const digest = kind === 'author' ? core.navigationStack?.digestBelow() : null;
     const origin = {
       ...article,
       query: { kind, value: kind === 'author' ? article.author : article.title },
-      position: recordFor(core).begin('article-shortcut-search'),
-      ...(digest && { digest })
+      position: recordFor(core).begin('article-shortcut-search')
     };
     this.pending = origin;
-    const fast = !digest && this._fastKeystrokeRoute(origin);
+    const fast = this._fastKeystrokeRoute(origin);
     const layerPage = core.articleGestures?.captureArticleLayer();
     this._cover();
     // A failed forward search adds no origin; its source stays where it was.
@@ -144,44 +132,11 @@ export class ArticleShortcutSearch {
         }
         origin.aid = info.aid;
         if (layerPage) core.navigationStack.notePost(layerPage, info);
-        if (origin.digest) this._digestQuery(origin, meta.boxOpen);
-        else if (fast && !meta.boxOpen) this._fastQuery(origin);
+        if (fast && !meta.boxOpen) this._fastQuery(origin);
         else this._selectThenQuery(origin, meta.boxOpen, 'forward');
       }
     });
     return true;
-  }
-
-  // PTT's `a` works inside the digest (read.c#read_common_cmds sits under
-  // digest_comms), so an article opened from the digest searches its author
-  // there, never in the board's full list (#328). The digest is verified
-  // before `a`: the info box a Q left over it is dismissed, or Left leaves the
-  // article for it. The author id waits for the fresh search prompt, as on
-  // the fast keystroke route.
-  _digestQuery(origin, boxOpen) {
-    const steps = buildSearchSteps('author', origin.query.value);
-    // An author the prompt cannot take is for the verified keystroke route to
-    // report.
-    if (!steps) return this._selectThenQuery(origin, boxOpen, 'forward');
-    this.core.listSession?.beginExternalNavigation({ fromIdle: true });
-    const ask = () => this._enqueue({
-      ...steps[0],
-      kind: 'shortcut-author-open',
-      fullRepaint: true,
-      expect: (snapshot, facts) => isSearchPromptFrame('author', facts) && {
-        fresh: FRESH_AUTHOR_PROMPT.test(facts.rowTexts[facts.rows - 1])
-      },
-      onDone: prompt => prompt.fresh
-        ? this._submit(origin, 'forward', steps[1], { offEntries: true, inDigest: true })
-        : this._leavePrompt(origin, () => this._fail())
-    });
-    this._enqueue({
-      keys: boxOpen ? ' ' : KEY_LEFT,
-      kind: 'shortcut-digest-return',
-      fullRepaint: true,
-      expect: (snapshot, facts) => facts.kind !== 'article' && digestList(facts, origin.board),
-      onDone: ask
-    });
   }
 
   // The fast keystroke route (#86) is taken only where the app knows PTT's
@@ -272,14 +227,14 @@ export class ArticleShortcutSearch {
 
   // PTT asked something else than expected, such as adding a condition to
   // results: an empty answer cancels it, and the verified keystroke route runs
-  // from the list (or `then`, inside the digest, where that route would leave it).
-  _leavePrompt(origin, then = () => this._selectThenQuery(origin, false, 'forward')) {
+  // from the list.
+  _leavePrompt(origin) {
     this._enqueue({
       keys: '\r',
       kind: 'shortcut-prompt-cancel',
       fullRepaint: true,
       expect: (snapshot, facts) => !isSearchPromptFrame('author', facts),
-      onDone: then
+      onDone: () => this._selectThenQuery(origin, false, 'forward')
     });
   }
 
@@ -288,10 +243,7 @@ export class ArticleShortcutSearch {
   // parked there by the results themselves. From the list, the first settle
   // of the results can still show the old cursor (ListSession's
   // RESUME_QUIET_MS).
-  // `inDigest`: the search was made inside the digest (#328), whose caption
-  // its results keep: their landing is judged by the prompt having gone and
-  // the list being parked, and they take the quiet wait.
-  _submit(origin, mode, step, { offEntries, inDigest = false }) {
+  _submit(origin, mode, step, { offEntries }) {
     const kind = origin.query.kind;
     this._enqueue({
       ...step,
@@ -304,14 +256,13 @@ export class ArticleShortcutSearch {
           return { notice: /找不到符合條件的文章/.test(last) ? 'articleShortcutSearch_empty' : 'articleShortcutSearch_failed' };
         }
         // `proven`: the caption names results; the legacy caption every list
-        // shares does not, nor does the digest's.
-        return searchResultsLanded(facts, origin.board, inDigest)
-          ? { results: true, proven: !inDigest && resultList(facts, origin.board, false) } : false;
+        // shares does not.
+        return searchResultsLanded(facts, origin.board)
+          ? { results: true, proven: resultList(facts, origin.board, false) } : false;
       },
       onDone: result => {
         if (result.notice) {
-          // PTT stays in the digest after a search there that found nothing.
-          this._dismissToList(origin, () => this._reopen(origin, result.notice, this.op.emptied, inDigest && 'subList'));
+          this._dismissToList(origin, () => this._reopen(origin, result.notice, this.op.emptied));
           return;
         }
         if (mode === 'forward') {
@@ -321,9 +272,7 @@ export class ArticleShortcutSearch {
           this.trail = rebuilt(this.trail);
         }
         const filter = kind === 'thread' ? { kind, aid: origin.aid, title: origin.title } : { kind, value: origin.query.value };
-        recordSearchResults(this.core, {
-          board: origin.board, filters: inDigest ? [{ kind: 'digest', value: '' }, filter] : [filter]
-        });
+        recordSearchResults(this.core, { board: origin.board, filters: [filter] });
         // Results proven by their caption and cursor are taken over at once
         // (#86). Under the legacy caption the list cannot tell them from the
         // full list, and takes them over after its quiet wait as before.
@@ -350,13 +299,11 @@ export class ArticleShortcutSearch {
       // Back from a condition added to the results reveals them (#303): its
       // Left is the list's to answer, and the route waits below them.
       if (core.navigationStack?.unwindsCondition()) return false;
-      // Results searched inside the digest: their Left leaves only the search.
-      const inDigest = isDigestSearch(readSearchResultsContext(core, board));
       clearSearchResultsContext(core);
       this.pending = null;
       this._begin({ missing: returnMissing });
       // The source article shown again needs no notice.
-      this._reopen(step.origin, null, returned, inDigest && 'results');
+      this._reopen(step.origin, null, returned);
       return true;
     }
     const at = this.trail.at;
@@ -386,12 +333,11 @@ export class ArticleShortcutSearch {
   // keeps rewriting the terminal behind them (blank footers after number
   // jumps, rows not yet decoded); its own board and numbering space are then
   // the evidence. Legacy captions cannot tell results from the full list, so
-  // a raw result caption still counts as results, and so does the digest's
-  // caption under a context searched inside the digest (#328).
+  // a raw result caption still counts as results.
   _listShown(board) {
     const facts = searchGateFacts(this.core);
     const session = this.core.listSession;
-    const results = resultList(facts, board, true, isDigestSearch(readSearchResultsContext(this.core, board)));
+    const results = resultList(facts, board, true);
     if (session?.state === 'active') {
       const shown = session.readingPosition();
       if (!shown || !sameBoard(boardNameFromKey(shown.board), board)) return null;
@@ -403,11 +349,7 @@ export class ArticleShortcutSearch {
 
   // Reopens the source by its code, then shows `notice` if any. This is no
   // resume after a disconnect: the notices are this search's own.
-  // `inDigest`: PTT is inside the digest the source was opened from (#328),
-  // on its search results ('results') or on the digest itself ('subList'):
-  // the source is reopened there by its number, as `#` and a board jump
-  // would leave the digest (aid_navigation.startSubNum).
-  _reopen(origin, notice, transition, inDigest = null) {
+  _reopen(origin, notice, transition) {
     const bookmark = { ...origin.position, feature: 'article-shortcut-return' };
     const reopened = result => {
       if (!result.ok) return this._stopMissing(origin);
@@ -419,20 +361,6 @@ export class ArticleShortcutSearch {
       if (notice) this._hint(notice);
     };
     const nav = this.core.aidNavigation;
-    const num = origin.digest?.num;
-    if (inDigest && num) {
-      // The number's row must still be the source before it opens.
-      const verify = rowText => {
-        const row = listEntryOf(rowText);
-        return !!row && row.num === num && !row.deleted && landedOn(row, origin);
-      };
-      if (!nav.startSubNum(origin.board, num, verify, result => {
-        // Back to its reading position, as the resume by code restores it.
-        if (result.ok) recordFor(this.core).end(bookmark, 'done', { only: 'article' });
-        reopened(result);
-      }, { from: inDigest, quiet: true })) this._fail();
-      return;
-    }
     if (!nav.startResume({
       kind: 'article', board: origin.board, aid: origin.aid, bookmark, quiet: true
     }, reopened)) this._fail();
@@ -574,9 +502,8 @@ export class ArticleShortcutSearch {
       const board = parseBoardName(facts?.rowTexts[0]);
       if (context && (this.core.buf.pageState === 1 ||
           (facts?.inputField && this.core.listSession?.state !== 'active' && !this.core.commandQueue?.inFlightKind) ||
-          // The digest is no search results, unless the context says the search was made
-          // inside it (the digest keeps its caption then, and leads the context).
-          (footerCaption(facts?.rowTexts[facts.rows - 1]) === '文摘列表' && context.filters[0].kind !== 'digest') ||
+          // The old 文摘列表 list is no search results.
+          footerCaption(facts?.rowTexts[facts.rows - 1]) === '文摘列表' ||
           (this.core.buf.pageState === 2 && this._listShown(context.board) === 'full') ||
           (board && !sameBoard(board, context.board)))) {
         clearSearchResultsContext(this.core);

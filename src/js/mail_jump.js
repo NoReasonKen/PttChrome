@@ -1,0 +1,305 @@
+// The water-ball inbox's new-mail item opens the mailbox list (#325). PTT
+// gives only a yes/no new-mail flag (menu.c#redraw_title), so the list is the
+// destination, not a mail.
+//
+// The list opens by Ctrl+Z m (psb.c bbs_global_cmds → ZA 'm' → mail.c#m_read),
+// home_dashboard.openMail's keys. ZA works in PTT's lists and menus, not in
+// the pager (pmore dispatches no bbs_global_cmds), so an article is left for
+// its list first (←, in the same send). After the mailbox PTT returns to the
+// main menu, not to the page the jump left (ZA quits to the menu).
+//
+// With easy reading on the phone the mailbox list is a jump page: the page it
+// was opened from stays alive under it (NavigationStack.captureMailbox), and
+// Back reveals it at once while the app brings PTT back to it by its route,
+// as for an article opened by its code (#281): an article by its board and
+// code, a board's article list by its board (aid_navigation.backToLayer).
+// That shows the board's full list; search results are shown again from
+// there by their search, run again behind their revealed layer
+// (list_session repeat-layer-search). A page without such a route (results
+// whose search cannot run again, a menu, a board list reached by PTT's own
+// keys) opens the mailbox as a new stack base, as a deep link does. A board
+// group's list opened from the dashboard is reached again by its route from
+// the class root, the online user list by Ctrl+Z u (list_route.js). An empty
+// mailbox stacks nothing: PTT is brought back by the same route, and results
+// or a list ZA reaches stay on screen while it runs (results by their search
+// run again there, resume_search_results).
+//
+// The home dashboard opens it as its own mailbox button does. The writing
+// page is left first through its own cancel (ComposeController.leaveThen):
+// the page asks to keep or discard a written text, and keeping on editing
+// drops the tap. The mailbox opens from the article or list the page was
+// opened from once PTT and the screen are back there.
+//
+// A tap is refused with the busy hint while another PTT sequence runs.
+// Design: docs/message-inbox.md.
+import { listRouter } from './list_route';
+import { serializedOpHint } from './serialized_op_gate';
+import { beginBoardSearchHold, searchGateFacts, submitSerializedSteps } from './article_search';
+import { articlePresented } from './article_hold';
+import { externalOriginAnchor } from './aid_navigation';
+import { ZA_MAIL, MAIL_LIST_PRESENT_MS, isHomeScreen, isMailListScreen, isNoMailNotice } from './home_dashboard';
+import { recordFor } from './reading_record';
+import { sameBoard } from './screen_titles';
+import { resumeSearchResults } from './resume_search_results';
+import { captureSearchResultAnchor } from './search_result_anchor';
+import { HINT_ERROR } from './status_hint';
+
+const KEY_LEFT = '\x1b[D';
+const STEP_TIMEOUT_MS = 3000;
+const HINT_MS = 3000;
+// How long the screen may take to come back to the article or list the
+// writing page was opened from, after the page was left.
+export const LEAVE_SETTLE_MS = 3000;
+const LEAVE_POLL_MS = 50;
+// The dashboard's own hints for the same outcomes (home_dashboard.openMail).
+const BUSY_HINT = '指令處理中，請稍候再試';
+const FAIL_HINT = '開不了信箱';
+const EMPTY_HINT = '信箱裡沒有信';
+// PTT's page states (term_buf): the main menu, a list, the pager.
+const MENU_PAGE = 1;
+const LIST_PAGE = 2;
+const ARTICLE_PAGE = 3;
+
+function hint(core, text, level) {
+  if (text) core?.view?.flashListHint?.(text, HINT_MS, level);
+}
+
+// Another operation drives PTT, or a page change is still under way.
+export function mailJumpBusy(core) {
+  const busy = serializedOpHint(core);
+  if (busy) return busy;
+  if (core.navigationStack?.handingOff || core.articleGestures?.holdsInput?.()) return BUSY_HINT;
+  if (core.boardSearchHold?.holding || core.homeDashboard?.state?.fetching) return BUSY_HINT;
+  return null;
+}
+
+const readingMail = (core) => !!core.easyReading?._readingMail?.();
+
+const mailboxShown = (core) => core.buf.pageState === LIST_PAGE && !!core.listSession?.isMailList?.();
+
+// The route back to the easy-reading article on screen: its board and code
+// (the article's URL line, or the jump that reached it). Null for a mail, or
+// an article whose code is not known.
+export function articleOrigin(core, bookmark) {
+  if (!articlePresented(core) || readingMail(core)) return null;
+  const board = core.aidNavigation?.readingBoard?.();
+  const post = core.aidNavigation?.currentPostAid?.();
+  if (!board || !post?.aid || !sameBoard(post.board, board)) return null;
+  const lineIndex = bookmark?.article?.lineIndex;
+  return { kind: 'aid', board: post.board, aid: post.aid, lineIndex: lineIndex == null ? null : lineIndex, label: '#' + post.aid };
+}
+
+// The route back to the easy-reading article list on screen: its board,
+// which shows its full list. Search results have it as well when their
+// search can run again there behind their layer, `left` (the page
+// NavigationStack.captureMailbox kept, with that search). Null otherwise.
+export function listOrigin(bookmark, left) {
+  const full = externalOriginAnchor(bookmark, null);
+  if (full) return full;
+  const search = left?.layer?.listPage?.search;
+  if (!search || !sameBoard(search.board, left.board)) return null;
+  return { kind: 'board', board: search.board, aid: null, lineIndex: null, label: search.board + ' 看板', list: null };
+}
+
+// The tap on the new-mail item. Returns whether it was taken (the inbox
+// closes its panel); a refused tap shows why.
+export function openMailbox(core) {
+  if (!core) return false;
+  const compose = core.composeController;
+  if (compose?.shown) {
+    if (compose.mode === 'writing' && compose.leaveThen(() => openAfterLeave(core))) return true;
+    hint(core, mailJumpBusy(core) || BUSY_HINT);
+    return false;
+  }
+  return openFromScreen(core);
+}
+
+// The writing page has closed: once PTT and the screen are back on the page
+// it was opened from (no operation left over it), the mailbox opens from
+// there. Past LEAVE_SETTLE_MS it is tried from whatever is shown.
+function openAfterLeave(core) {
+  const until = Date.now() + LEAVE_SETTLE_MS;
+  const check = () => {
+    if (settled(core) || Date.now() >= until) return void openFromScreen(core);
+    setTimeout(check, LEAVE_POLL_MS);
+  };
+  setTimeout(check);
+}
+
+function settled(core) {
+  if (mailJumpBusy(core) || core.articleHold?.holding || core.composeController?.shown) return false;
+  if (core.commandQueue && !core.commandQueue.idle) return false;
+  if (core.buf._settleTimer) return false;
+  const ls = core.listSession;
+  return articlePresented(core) || (ls?.state === 'active' && ls._renderMode === 'buffer');
+}
+
+// The mailbox list from the page shown now.
+export function openFromScreen(core) {
+  const busy = mailJumpBusy(core);
+  if (busy) {
+    hint(core, busy);
+    return false;
+  }
+  const home = core.homeDashboard;
+  if (home?.state?.visible) return home.openMail() !== false;
+  // Already in the mailbox: the list is shown, or a mail read from it, whose
+  // Back goes to the list.
+  if (mailboxShown(core)) return true;
+  if (readingMail(core)) return core.sendNavKeyAsUser?.('ArrowLeft') !== false;
+  const pageState = core.buf.pageState;
+  const facts = searchGateFacts(core);
+  // A prompt or a screen ZA does not answer on: nothing is sent.
+  if (![MENU_PAGE, LIST_PAGE, ARTICLE_PAGE].includes(pageState) || !facts || facts.inputField) {
+    hint(core, FAIL_HINT, HINT_ERROR);
+    return false;
+  }
+  return jump(core, pageState === ARTICLE_PAGE);
+}
+
+function jump(core, fromArticle) {
+  const record = recordFor(core);
+  let bookmark = record.begin('mail-jump');
+  const finish = (outcome) => {
+    if (bookmark) record.end(bookmark, outcome);
+    bookmark = null;
+  };
+  const gestures = core.articleGestures;
+  const dropLeft = () => {
+    if (left) gestures.dropPendingLayer();
+    left = null;
+  };
+  let left = null;
+  let origin = null;
+  let search = null;
+  let position = null;
+  if (fromArticle) {
+    // A gem item (#325) has no code of its own on its board: it is reached
+    // again through its digest (NavigationStack.gemRoute).
+    origin = articleOrigin(core, bookmark) ||
+      (core.listSession?.gemArticleShown?.() ? core.navigationStack?.gemRoute?.() || null : null);
+    if (origin && gestures?.captureMailboxLayer) left = gestures.captureMailboxLayer();
+  } else {
+    left = gestures?.captureMailboxLayer?.() || null;
+    // A board group's list: its route from the class root (list_route).
+    origin = left?.listRoute || listOrigin(bookmark, left);
+    if (!origin) dropLeft();
+    // Results: an empty mailbox gives them back by their search,
+    // run again on the board's full list, at the position the reader left.
+    if (origin?.kind === 'board' && left?.layer?.listPage?.search) {
+      search = left.layer.listPage.search;
+      position = captureSearchResultAnchor(core.buf, bookmark?.list);
+    }
+  }
+  // PTT's screens on the way are not drawn: the page stays until the mailbox
+  // list is presented (or the main menu is back).
+  const hold = beginBoardSearchHold(core);
+  // The article is left through its list (←): PTT draws that list before the
+  // mailbox, and the list session takes it back. It is no page of this jump,
+  // so it stays under the article until PTT shows the mailbox.
+  hold.overArticle = fromArticle;
+  const fail = () => {
+    stopWatch();
+    dropLeft();
+    hold.release();
+    finish('fail');
+    hint(core, FAIL_HINT, HINT_ERROR);
+  };
+  // PTT shows the mailbox list: easy reading presents it in the settle that
+  // brought it, and it slides in over the page left (ArticleGestures
+  // .landMailbox). One it does not present fails within MAIL_LIST_PRESENT_MS.
+  let watch = null;
+  const listShown = () => {
+    if (watch == null) return;
+    const ls = core.listSession;
+    if (ls?.state === 'active' && ls._renderMode === 'buffer' && ls.isMailList?.()) {
+      stopWatch();
+      finish('done');
+    }
+  };
+  const onSettled = () => queueMicrotask(listShown);
+  function stopWatch() {
+    clearTimeout(watch);
+    watch = null;
+    core.buf.removeEventListener?.('screenSettled', onSettled);
+  }
+  const awaitList = () => {
+    core.buf.addEventListener?.('screenSettled', onSettled);
+    watch = setTimeout(fail, MAIL_LIST_PRESENT_MS);
+    queueMicrotask(listShown);
+  };
+  // An empty mailbox (mail.c#m_read's vmsg over the main menu): a space
+  // clears it, and the page left is reached again by its route. Results
+  // stay on screen (the hold) while PTT runs their search again on
+  // the board's full list; the list then takes PTT's results over. A gem
+  // page (#325) stays on screen the same way while PTT goes to the board,
+  // Tab and the directories on its route (gemRoute).
+  const empty = () => {
+    dropLeft();
+    // A list ZA reaches (a board group's, the online user list) by its keys.
+    const routed = origin?.kind === 'boardList' || origin?.kind === 'userList';
+    const gemPage = origin?.kind === 'gem';
+    if (search || routed || gemPage) hold.opened();
+    const backThen = (ended) => (routed ? listRouter(core).run(origin, ended) : core.aidNavigation?.back(ended, { origin }));
+    const again = () => {
+      const landed = () => hold.land({});
+      const started = backThen(result => {
+        if (!result?.ok) return landed();
+        resumeSearchResults(core, search, landed, position);
+      });
+      if (!started) hold.release();
+    };
+    core.commandQueue.enqueue({
+      keys: ' ',
+      kind: 'mail-jump-empty',
+      timeoutMs: STEP_TIMEOUT_MS,
+      expect: (snap, facts) => !isNoMailNotice(facts) && (isHomeScreen(facts) || core.buf.pageState === MENU_PAGE),
+      onDone: () => {
+        finish('done');
+        hint(core, EMPTY_HINT);
+        if (search) return again();
+        if (routed || gemPage) {
+          if (!backThen(() => hold.land({}))) hold.land({});
+          return;
+        }
+        hold.land({});
+        if (origin) backThen(null);
+      },
+      onFail: fail,
+      onFlushed: fail
+    });
+  };
+  // A gem page (#325) is left for its board's list first, one ← per
+  // directory the stack knows PTT is in (one when it knows none), after the
+  // item's own: the item's pager dispatches no Ctrl+Z. A directory answers
+  // Ctrl+Z on pttbbs master (bbs_global_cmds), so its ← steps may not be
+  // needed there; they reach the mailbox either way.
+  const ls = core.listSession;
+  const gem = fromArticle ? !!ls?.gemArticleShown?.() : !!ls?.isGemList?.();
+  const gemLefts = gem ? Math.max(1, core.navigationStack?.gemDepth?.() || 0) : 0;
+  const steps = [
+    {
+      keys: KEY_LEFT.repeat((fromArticle ? 1 : 0) + gemLefts) + ZA_MAIL,
+      kind: 'mail-jump',
+      timeoutMs: STEP_TIMEOUT_MS,
+      expect: (snap, facts) => (isNoMailNotice(facts) ? { empty: true } : isMailListScreen(facts)),
+      onDone: (result) => {
+        hold.overArticle = false;
+        if (result && result.empty) return empty();
+        if (left) gestures.mailboxEnded(left, origin);
+        hold.land({});
+        awaitList();
+      },
+      onFail: fail,
+      onFlushed: fail
+    }
+  ];
+  const sent = submitSerializedSteps(core, steps, { kind: 'mail-jump' });
+  if (!sent) {
+    dropLeft();
+    hold.release();
+    finish('cancel');
+    hint(core, serializedOpHint(core) || BUSY_HINT);
+  }
+  return sent;
+}

@@ -16,6 +16,8 @@ import {
 import { u2b } from "../../src/js/string_util";
 import { setupI18n, i18n } from "../../src/js/i18n";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
+import { zh_TW } from "../../src/js/zh_TW_messages";
+import { en_US } from "../../src/js/en_US_messages";
 
 beforeAll(() => {
   loadBig5Tables();
@@ -68,6 +70,82 @@ test("新信提示：寄件人欄寫「信箱」、沒有回覆鈕", () => {
   expect(q('.inboxItem[data-inbox-kind="waterball"] [data-inbox-reply]')).not.toBeNull();
 });
 
+test("the panel is named 通知 (Notifications); the new-mail item adds the newest mails' unread count once known (#325)", () => {
+  for (const [key, zh, en] of [
+    ["inbox_title", "通知", "Notifications"],
+    ["options_enableMessageInbox", "通知", "Notifications"],
+    ["inbox_open", "通知（{count} 則未讀）", "Notifications ({count} unread)"],
+    ["inbox_newMailRecent", "最近 {range} 封有 {count} 封未讀", "{count} of the latest {range} unread"],
+  ]) {
+    expect(zh_TW[key].message).toBe(zh);
+    expect(en_US[key].message).toBe(en);
+  }
+  const app = fakeApp();
+  render(<InboxView pttchrome={app} />);
+  act(() => app.messageInbox.noteScreen("【主功能表】    你有新信件    批踢踢實業坊", 1));
+  expect(q("[data-inbox-bell]").getAttribute("aria-label")).toContain(i18n("inbox_title"));
+  fireEvent.click(q("[data-inbox-bell]"));
+  expect(q(".inboxTitle").textContent).toBe(i18n("inbox_title"));
+  const mail = () => q('.inboxItem[data-inbox-kind="mail"]');
+  expect(mail().querySelector(".inboxText").textContent).toBe(i18n("inbox_newMail"));
+  expect(mail().querySelector("[data-inbox-recent]")).toBeNull();
+  const TITLE = "【郵件選單】              你有新信件            看板《Test》";
+  const rows = { 0: TITLE, 2: "  編號   日 期 作 者          信  件  標  題          [外信:開] (容量:3/200篇) ",
+    3: "     1   11/12 erin           ◇ 標題", 4: "     2 + 11/12 erin           ◇ 標題", 5: ">    3 + 11/12 erin           ◇ 標題" };
+  const buf = { rows: 24, getRowText: (r) => rows[r] || "", lines: Array.from({ length: 24 }, (_, r) => [...(rows[r] || "")].map((ch) => ({ ch }))) };
+  act(() => app.messageInbox.noteScreen(TITLE, 2, buf));
+  expect(document.querySelectorAll('.inboxItem[data-inbox-kind="mail"]')).toHaveLength(1);
+  expect(mail().querySelector("[data-inbox-recent]").textContent)
+    .toBe(i18n("inbox_newMailRecent").replace("{range}", "3").replace("{count}", "2"));
+});
+
+test("清空 is not offered when the new-mail item is all there is, and leaves it otherwise (#325)", () => {
+  const app = fakeApp();
+  render(<InboxView pttchrome={app} />);
+  act(() => app.messageInbox.noteScreen("【主功能表】    你有新信件    批踢踢實業坊", 1));
+  fireEvent.click(q("[data-inbox-bell]"));
+  expect(q("[data-inbox-clear]")).toBeNull();
+  act(() => app.messageInbox.noteData(wire("aaa", "嗨")));
+  fireEvent.click(q("[data-inbox-clear]"));
+  expect(root()).not.toBeNull();
+  fireEvent.click(q("[data-inbox-bell]"));
+  expect([...document.querySelectorAll(".inboxItem")].map((li) => li.getAttribute("data-inbox-kind"))).toEqual(["mail"]);
+});
+
+test("新信那一則點了（或 Enter）開信箱（#325）", () => {
+  const app = fakeApp();
+  const openMail = vi.spyOn(app.messageInbox, "openMail").mockReturnValue(true);
+  render(<InboxView pttchrome={app} />);
+  act(() => app.messageInbox.noteScreen("【主功能表】    你有新信件    批踢踢實業坊", 1));
+  fireEvent.click(q("[data-inbox-bell]"));
+  const item = q("[data-inbox-open-mail]");
+  expect(item.getAttribute("role")).toBe("button");
+  expect(item.getAttribute("title")).toBe(i18n("inbox_openMail_title"));
+  expect(item.querySelector(".inboxAction").textContent).toBe(i18n("inbox_openMail"));
+  fireEvent.click(item);
+  expect(openMail).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(item, { key: "Enter" });
+  expect(openMail).toHaveBeenCalledTimes(2);
+  // A water ball is no mail: tapping it opens nothing.
+  act(() => app.messageInbox.noteData(wire("aaa", "嗨")));
+  fireEvent.click(q('.inboxItem[data-inbox-kind="waterball"] .inboxText'));
+  expect(openMail).toHaveBeenCalledTimes(2);
+});
+
+test("寫文頁自己的鈴鐺（placement compose）：桌機手機都畫，被收件匣的點擊判定認得", () => {
+  for (const mobile of [false, true]) {
+    const app = fakeApp({ mobile });
+    const view = render(<InboxView pttchrome={app} placement="compose" />);
+    act(() => app.messageInbox.noteData(wire("aaa", "嗨")));
+    const box = q(".messageInboxCompose");
+    expect(box).not.toBeNull();
+    expect(box.id).toBe("");
+    fireEvent.click(box.querySelector("[data-inbox-bell]"));
+    expect(isMessageInboxTarget(box.querySelector(".inboxText"))).toBe(true);
+    view.unmount();
+  }
+});
+
 test("不搶焦點、滑鼠事件不外洩；#messageInbox 被 App 的滑鼠入口認得", () => {
   const app = fakeApp();
   render(<InboxView pttchrome={app} />);
@@ -100,6 +178,18 @@ test("點外面收起；清空把鈴鐺一起收掉", () => {
   fireEvent.click(q("[data-inbox-bell]"));
   fireEvent.click(q("[data-inbox-clear]"));
   expect(root()).toBeNull();
+});
+
+test("面板沒有關閉鈕（#325）；鈴鐺再點一下收起", () => {
+  const app = fakeApp();
+  render(<InboxView pttchrome={app} />);
+  act(() => app.messageInbox.noteData(wire("aaa", "嗨")));
+  fireEvent.click(q("[data-inbox-bell]"));
+  expect(q(".inboxPanel")).not.toBeNull();
+  expect(q("[data-inbox-close]")).toBeNull();
+  expect(q("[data-inbox-clear]")).not.toBeNull();
+  fireEvent.click(q("[data-inbox-bell]"));
+  expect(q(".inboxPanel")).toBeNull();
 });
 
 test("桌機只畫浮動版、手機只畫 App Bar 內嵌版", () => {

@@ -36,7 +36,9 @@ import { clickableColStart } from './mouse_regions';
 import {
   parseStatusRow,
   isMoviePromptRow,
-  parseListRow
+  parseListRow,
+  u2b,
+  ansiHalfColorConv
 } from './string_util';
 import {
   keyEventToBytes,
@@ -75,6 +77,9 @@ import {
   USER_LIST_KEY,
   MENU_TITLES,
   boardNameFromKey,
+  gemListKeyOfRow,
+  isGemListKey,
+  gemBoardOfKey,
   isMailListTitleRow,
   isUserListKey,
   listHeaderReversed,
@@ -83,13 +88,13 @@ import {
   rowHasTitle,
   userListKeyOfRow
 } from './screen_titles';
-import { isArticleListFooter, isDigestListFooter, isMailListFooter, isSubListFooter, userListFooterRow } from './screen_captions';
+import { isArticleListFooter, isGemListFooter, isMailListFooter, isSubListFooter, userListFooterRow } from './screen_captions';
 import { recordFor, listRecordMatches, landingCursorNum } from './reading_record';
 import { parseUserListRow } from './user_list';
+import { parseGemListRow } from './gem_list';
 import { markReadPromptShown } from './mark_read_prompt';
 import {
-  readSearchResultsContext, recordSearchResults, clearSearchResultsContext, validateSearchResultsContext,
-  isDigestSearch
+  readSearchResultsContext, recordSearchResults, clearSearchResultsContext, validateSearchResultsContext
 } from './search_results_context';
 import { repeatSearch } from './repeat_search';
 import {
@@ -180,9 +185,13 @@ export function classifyListScreen(facts) {
   const lastRowText = rowTexts[rows - 1] || '';
   const mail = isMailListTitleRow(rowTexts[0]);
   const userKey = userListKeyOfRow(rowTexts[0]);
-  const boardName = mail ? MAIL_LIST_KEY : userKey != null ? userKey : parseBoardKey(rowTexts[0]);
+  const gemKey = gemListKeyOfRow(rowTexts[0]);
+  const boardName = mail ? MAIL_LIST_KEY : userKey != null ? userKey : gemKey != null ? gemKey : parseBoardKey(rowTexts[0]);
 
-  if (userKey != null) {
+  if (gemKey != null) {
+    const gem = classifyGemListScreen(facts);
+    if (gem) return Object.assign({ boardName }, gem);
+  } else if (userKey != null) {
     const user = classifyUserListScreen(facts);
     if (user) return Object.assign({ boardName }, user);
   } else if (
@@ -283,6 +292,36 @@ export function classifyUserListScreen(facts) {
   }
   if (!numbered) return { kind: 'clean-list', emptyList: true };
   if (curX > 1 || curY < 3 || curY >= footer || nums[curY] == null) return null;
+  return { kind: 'clean-list' };
+}
+
+// A gem directory (#325) as a clean list, or null: a board's digest since
+// pttbbs c0ce95bf (bbs.c#enter_digest) and the directories in it. The caller
+// checked the 精華文章 title. Row 2 is the reversed column header
+// (gem.c#announce_coldefs: 編號, 標  題, 編  選, 日  期), the footer carries a
+// gem caption (announce_caption), and every entry row that is not blank is a
+// numbered item (`%6d%c%c` after the cursor cell) with the cursor on one at
+// col 0. A directory with nothing in it shows one line of words on row 3
+// (「《精華區》尚在吸取天地間的日月精華中」) and is a clean list too,
+// { emptyList: true }.
+export function classifyGemListScreen(facts) {
+  const { rowTexts, curX, curY, rows, row0Reversed, row2Reversed } = facts;
+  const header = rowTexts[2] || '';
+  if (!row0Reversed || !row2Reversed || header.indexOf('編號') < 0 || header.indexOf('標  題') < 0) return null;
+  if (!isGemListFooter(rowTexts[rows - 1] || '')) return null;
+  const nums = pageArticleNums(rowTexts, curY);
+  let numbered = 0;
+  for (let i = 3; i <= rows - 2; ++i) {
+    const text = rowTexts[i] || '';
+    if (!text.trim()) continue;
+    if (nums[i] == null) {
+      if (i === 3 && !numbered && /尚在吸取/.test(text)) return { kind: 'clean-list', emptyList: true };
+      return null;
+    }
+    ++numbered;
+  }
+  if (!numbered) return { kind: 'clean-list', emptyList: true };
+  if (curX > 1 || curY < 3 || curY > rows - 2 || nums[curY] == null) return null;
   return { kind: 'clean-list' };
 }
 
@@ -459,7 +498,7 @@ function landsOnList(facts) {
   return !!facts && facts.kind === 'clean-list' && (hasNumberedEntryRow(facts) || !!facts.emptyList);
 }
 
-// 這份清單的編號空間：'select' ＝搜尋結果（MODE_SELECT）或文摘（MODE_DIGEST），
+// 這份清單的編號空間：'select' ＝搜尋結果（MODE_SELECT，舊版的文摘列表也算），
 // 'plain' ＝完整列表。依底列 caption（read.c#i_read_caption）。舊版 caption 一律
 // 「文章選讀」分不出來 ⇒ 當 plain（已知限制，同 screen_refresh 的 LEAVES_ON_S）。
 export function listModeOf(facts) {
@@ -648,6 +687,13 @@ export function transitionListSession(state, event) {
         if (event.kind !== 'clean-list') return stay;
         if (!event.hasNumberedRow && !event.emptyList) return stay; // 不變量 17／17a
         if (!event.engageEligible) return stay;
+        // A Back from the mailbox brought PTT back by its route (#325): the
+        // list the Back revealed takes over from its layer, where the reader
+        // left it, as after a leave (PTT's cursor follows the selection).
+        // Search results left on the way run their search again behind the
+        // layer.
+        if (event.keepsLayer && event.boardNameMatch && (event.layerResultsLeft || event.routeLanding))
+          return landOnLayer(event, stay);
         // _enterFunctionMode 依不變量 15 清過 _boardName ⇒ B 類實務上一律 rebuild；
         // 那是對的（原生鍵可以改寫清單內容與編號空間）。快路徑留給保住板名的
         // 凍結交易（L1 的 native-inplace 走自己的 _resumeInPlace，不經這裡）。
@@ -1386,17 +1432,22 @@ ListSession.prototype = {
     let board = this._boardName ?? this._layerBoard;
     // Back left an article for a revealed layer, or left search results for
     // the layer of the list they were searched from (#303): only the leave
-    // sent from those results lands on it, not a route of other owners.
+    // sent from those results lands on it, or the route the Back's handoff
+    // follows itself (the board of a list left for the mailbox, #325), not a
+    // route of other owners.
     const leaving = this.state === 'suspended' || this.state === 'functionMode';
     const layerForLeave = (key) => {
       const layer = leaving ? this._keptLayer(key) : null;
-      return layer && (this.state === 'suspended' || this._leaveHandoff === this._core.navigationStack?.handoff) ? layer : null;
+      const handoff = this._core.navigationStack?.handoff;
+      return layer && (this.state === 'suspended' || this._leaveHandoff === handoff || !!handoff?.jumpBack) ? layer : null;
     };
     let layer = layerForLeave(board);
     // A route through PTT's own keys (a far jump, an article refresh, a search
     // from the article) cleared the list's board, as leaving results does;
     // the layer Back revealed still says which list PTT's answer is (#127).
-    if (leaving && board == null && facts.boardName != null) {
+    // A gem directory left for the board's list or results it was opened
+    // over is answered by that list, whose layer Back revealed (#325).
+    if (leaving && (board == null || isGemListKey(board)) && facts.boardName != null) {
       layer = layerForLeave(facts.boardName);
       if (layer) board = facts.boardName;
     }
@@ -1419,26 +1470,27 @@ ListSession.prototype = {
       emptyList: !!facts.emptyList,
       engageEligible: this._engageEligible(),
       keepsLayer: !!layer,
+      // The layer was revealed by a Back whose handoff follows its own route
+      // (the mailbox jump's, #325).
+      routeLanding: !!layer && !!this._core.navigationStack?.handoff?.jumpBack,
       layerResultsLeft: this._layerResultsLeft(facts, layer),
       layerSearch: this._layerSearchState(layer)
     };
   },
 
   // PTT's answer is not the list the live layer shows, but a list of another
-  // number space: its full list under search results, or results or the
-  // digest over a full list (a search typed straight into PTT inside the
-  // digest, which the stack is not told of, #33, #328). Inside the digest
-  // both keep the 文摘列表 caption: results searched there were left when the
-  // Back answered unwinds a condition, since PTT's Left leaves every condition
-  // at once and stays in the digest (#328). Once their search ran again, PTT
-  // shows them.
+  // number space: its full list under search results, or results over a full
+  // list (a search typed straight into PTT, which the stack is not told of,
+  // #33). Once their search ran again, PTT shows them.
   _layerResultsLeft: function(facts, layer) {
     const page = layer && layer.listPage;
     if (!page) return false;
     if (!page.selectMode) return listModeOf(facts) === 'select';
     if (this._layerSearch && this._layerSearch.layer === layer && this._layerSearch.done) return false;
-    if (listModeOf(facts) !== 'select') return true;
-    return isDigestSearch(page.liveSearch) && !!this._core.navigationStack?.unwindsCondition?.();
+    // Results on the way while it runs again (an earlier condition's, before
+    // the row an S is added on is selected, #325) are not the layer's yet.
+    if (this.repeatsLayerSearch() && this._layerSearch.layer === layer) return true;
+    return listModeOf(facts) !== 'select';
   },
 
   // Whether the search of a revealed layer's results is running again in PTT
@@ -1487,8 +1539,24 @@ ListSession.prototype = {
   // The live layer a Back revealed over the list of `board` (a board key;
   // this list's by default), while PTT's answer is on its way
   // (NavigationStack.keptListLayer), or null.
+  // The key of the list PTT's answer `facts` to a leave lands on: this
+  // list's own, or the list PTT shows when this one has no key or is a gem
+  // directory, which is left for the list under it (#325).
+  _landingKey: function(facts) {
+    const key = this._boardName ?? this._layerBoard;
+    return key == null || isGemListKey(key) ? facts.boardName : key;
+  },
+
   _keptLayer: function(board = this._boardName) {
-    return this._core.navigationStack?.keptListLayer?.(boardNameFromKey(board)) || null;
+    const stack = this._core.navigationStack;
+    const name = boardNameFromKey(board);
+    if (name != null || !stack) return stack?.keptListLayer?.(name) || null;
+    // The online user list has no board name. Back from the mailbox brings
+    // PTT back to it by its route (#325), in either view: the layer the Back
+    // revealed is kept under the route's key.
+    const route = stack.handoff?.jumpBack;
+    return route?.kind === 'userList' && (board === USER_LIST_KEY || board === FRIEND_LIST_KEY)
+      ? stack.keptListLayer?.(route.board) || null : null;
   },
 
   // The reader's `action` on this list may spend the live layer it was shown
@@ -1645,13 +1713,13 @@ ListSession.prototype = {
         return this._presented();
       case 'resume-layer':
         this._layerSearch = null;
-        this._resumeFromLayer(facts, this._keptLayer(this._boardName ?? this._layerBoard ?? facts.boardName));
+        this._resumeFromLayer(facts, this._keptLayer(this._landingKey(facts)));
         return this._presented();
       // PTT left the layer's results for a list of no search the app knows.
       case 'drop-search-context':
         return clearSearchResultsContext(this._core);
       case 'repeat-layer-search':
-        return this._repeatLayerSearch(facts, this._keptLayer(this._boardName ?? this._layerBoard ?? facts.boardName));
+        return this._repeatLayerSearch(facts, this._keptLayer(this._landingKey(facts)));
       case 'cleanup':
         return this._cleanup();
       // 'move-selection' / 'begin-open*' carry key context; executed in onKeyDown.
@@ -1718,7 +1786,10 @@ ListSession.prototype = {
     // such a sequence (the compose page's quote fetch starts from the probe's
     // report, before the probe's reopened mail reaches the list): see
     // _handoffArticle.
-    const fromMail = this.isMailList() || (this.returningFromExternal() && this._externalFromMail);
+    // opts.toBoard: the sequence ends on a board's page whatever it started
+    // over (an AID run, as Back from the mailbox jump brings PTT back, #325).
+    const fromMail = !(opts && opts.toBoard) &&
+      (this.isMailList() || (this.returningFromExternal() && this._externalFromMail));
     this.state = 'functionMode';
     const board = this._boardName ?? this._layerBoard;
     // 'external'：**永不自動解除**（不變量 N1）。序列途中的 clean-list 幀很多，
@@ -1850,10 +1921,18 @@ ListSession.prototype = {
     return this.state === 'active' && this._renderMode === 'buffer' && this._boardName === MAIL_LIST_KEY;
   },
 
-  // The list held is a board's digest (文摘列表, MODE_DIGEST): its table
-  // (bbs.c#digest_comms) has fewer commands than the article list's.
-  isDigestList: function() {
-    return isDigestListFooter(this._footerText);
+  // The list held is a directory of a board's gem area (#325): its digest, or
+  // a directory in it. Its rows have gem.c's item columns, its items open
+  // read-only copies of posts, and none of the article list's entrances apply.
+  isGemList: function() {
+    return isGemListKey(this._boardName ?? this._helpBoard);
+  },
+
+  // A gem item is read over the gem directory held (#325): a read-only copy
+  // of a post in gem.c's pager, where push, reply and the thread keys do
+  // nothing.
+  gemArticleShown: function() {
+    return this.state === 'suspended' && this.isGemList();
   },
 
   // The list held is PTT's online user list (#199), either view: its rows have
@@ -1934,6 +2013,46 @@ ListSession.prototype = {
     ];
     this._enqueuePassthroughStep(steps, 0, function(landed) {
       self._resumeFromLanding(landed);
+    });
+    return true;
+  },
+
+  // A title search in a gem directory (#325): gem.c's `/` asks
+  // 「[搜尋]關鍵字:」 and moves the cursor to the next item whose title has the
+  // words (a_searchtitle: forward from the item after the cursor, wrapping;
+  // the cursor stays when none has). It filters nothing, so it is a frozen
+  // transaction like an in-place key: the list stays and is rebuilt from
+  // where PTT lands, its selection on the match. `cb.onDone(moved)` once the
+  // list is back. true = taken (sent, or the reader told why not).
+  gemTitleSearch: function(text, cb) {
+    const c = cb || {};
+    if (!this.isGemList() || this._boardName == null || !text) return false;
+    if (this.state === 'functionMode' && this._renderMode === 'frozen') {
+      if (this._view.flashListHint) this._view.flashListHint(this._busyText());
+      return true;
+    }
+    if (this.state !== 'active' || this._renderMode !== 'buffer') return false;
+    const from = this._boardName;
+    const before = this._selectedNum;
+    const r = transitionListSession(this.state, { type: 'key', keyClass: 'transact' });
+    this.state = r.next; // functionMode, render frozen
+    this._freezeForTransaction();
+    this._landingExplained = false;
+    const self = this;
+    // The queue sends raw bytes: the keyword goes out in Big5 as the board's
+    // own title search sends it, or PTT reads `?` and matches nothing.
+    const steps = [
+      {
+        keys: '/' + ansiHalfColorConv(u2b(text)) + '\r',
+        kind: 'gem-title-search',
+        expect: function(snap, facts) {
+          return facts.kind === 'clean-list' && facts.boardName === from;
+        }
+      }
+    ];
+    this._enqueuePassthroughStep(steps, 0, function(landed) {
+      self._resumeFromLanding(landed);
+      if (c.onDone) c.onDone(self._selectedNum !== before);
     });
     return true;
   },
@@ -2331,11 +2450,12 @@ ListSession.prototype = {
   },
 
   // The board whose entry screen `b` shows (#292, board_notes.js), or null:
-  // an article list's board, its search results and digest included (PTT
-  // binds `b` in both of read.c's tables); never the mailbox or the user list.
+  // an article list's board, its search results included (PTT binds `b`
+  // there); never the mailbox, the user list or the digest (#325: gem.c's
+  // tables bind no `b`).
   boardNotesBoard: function() {
     if (this.state !== 'active' || this._renderMode !== 'buffer') return null;
-    if (this._boardName == null || this.isMailList() || this.isUserList()) return null;
+    if (this._boardName == null || this.isMailList() || this.isUserList() || this.isGemList()) return null;
     return this._boardName;
   },
 
@@ -2964,7 +3084,8 @@ ListSession.prototype = {
   // and a list that is busy or held takes no command).
   aidJumpBoard: function() {
     if (this.state !== 'active' || this._renderMode !== 'buffer') return null;
-    if (this._boardName == null || this.isMailList() || this._selectMode) return null;
+    // A gem directory (#325) is no board's list: gem.c's table has no `#`.
+    if (this._boardName == null || this.isMailList() || this.isGemList() || this._selectMode) return null;
     return this._boardName;
   },
 
@@ -3091,7 +3212,10 @@ ListSession.prototype = {
     // The Back that revealed a live layer, if any: PTT's answer lands on the
     // layer it shows by then (#303). The leave's own landing ends it
     // (_dispatch), as do a failure and leaving the board.
-    this._leaveHandoff = this._keptLayer() ? this._core.navigationStack.handoff : null;
+    // The digest's root is left for the board's list or results it was
+    // opened over (#325); a directory's parent is no layer of the board's.
+    const board = isGemListKey(this._boardName) ? gemBoardOfKey(this._boardName) : this._boardName;
+    this._leaveHandoff = this._keptLayer(board) ? this._core.navigationStack.handoff : null;
     this._freezeForTransaction();
     const num = this._selectedNum;
     const self = this;
@@ -3633,38 +3757,42 @@ ListSession.prototype = {
     const users = page ? isUserListKey(page.boardName) : this.isUserList();
     if (users) return userListKeyClass(e);
     const mail = page ? page.boardName === MAIL_LIST_KEY : this.isMailList();
+    // A gem directory (#325) takes only what gem.c's tables bind
+    // (announce_base_cmds, bbs_global_cmds): the article list's Ctrl-Q,
+    // Ctrl-P, Q, `b` and in-place keys are refused there.
+    const gem = page ? isGemListKey(page.boardName) : this.isGemList();
     // Ctrl-Q queries the author of the article selected (#254, user_query.js).
-    if (e.ctrlKey && (e.key === 'q' || e.key === 'Q') && (page ? !mail : this._authorQueryList()))
+    if (e.ctrlKey && (e.key === 'q' || e.key === 'Q') && !gem && (page ? !mail : this._authorQueryList()))
       return { class: 'author-query' };
-    // Ctrl-W and Ctrl-Y show where the board is (#293, whereami.js); the digest
-    // list's table has them too, the mailbox has no board.
+    // Ctrl-W and Ctrl-Y show where the board is (#293, whereami.js); the
+    // mailbox has no board.
     if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === 'w' || e.key === 'y') && (page ? !mail : this._whereAmIList()))
       return { class: 'whereami', code: e.key === 'w' ? 23 : 25 };
     // Ctrl-P posts: the compose screen takes it when the core offers one
     // (core.openCompose); otherwise it is refused like the other Ctrl keys.
     // Over the mailbox it writes a new mail (mail.c#m_send, #230).
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (e.key === 'p' || e.key === 'P'))
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (e.key === 'p' || e.key === 'P') && !gem)
       return { class: 'compose-post' };
     if (e.ctrlKey) return { class: 'unsupported' }; // other Ctrl keys
     // The mailbox (#196) reads a mail with every key mail.c#mail_comms gives
     // mail_cmd_read (→ Enter r l L); its other commands (reply, forward,
     // delete, marks…) and the article list's in-place keys are refused below.
     // Q shows the selected article's information (#261, post_info.js).
-    if (!mail && e.key === 'Q') return { class: 'post-info' };
+    if (!mail && !gem && e.key === 'Q') return { class: 'post-info' };
     // i / I show the board information (#288, board_info.js); the mailbox has
-    // no board and the digest list's table no `i`.
+    // no board, and a gem directory's `i` is gem.c's own index.
     if (!mail && (e.key === 'i' || e.key === 'I'))
-      return { class: page || !this.isDigestList() ? 'board-info' : 'unsupported' };
+      return { class: page || !this.isGemList() ? 'board-info' : 'unsupported' };
     // R shows the board's poll results (#301, poll_results.js); the mailbox
-    // has no board and the digest list's table no `R`.
+    // has no board and gem.c's table no `R`.
     if (!mail && e.key === 'R')
-      return { class: page || !this.isDigestList() ? 'poll-results' : 'unsupported' };
+      return { class: page || !this.isGemList() ? 'poll-results' : 'unsupported' };
     // `v` asks PTT's read-state question (b_mark_read_unread), answered in the
-    // choice sheet (#299, mark_all_read.js). The digest and the search results
-    // have their own tables / numbering: refused.
+    // choice sheet (#299, mark_all_read.js). A gem directory and the search
+    // results have their own tables / numbering: refused.
     if (e.key === 'v' && !mail)
       return {
-        class: (page ? !page.selectMode : !this._selectMode && !this.isDigestList())
+        class: (page ? !page.selectMode : !this._selectMode && !this.isGemList())
           ? 'mark-read-choice'
           : 'unsupported'
       };
@@ -3712,6 +3840,7 @@ ListSession.prototype = {
         // 運作；這裡的檢查只防關掉途中的殘留呼叫。
         if (
           !mail &&
+          !gem &&
           e.key.length === 1 &&
           INPLACE_KEYS.indexOf(e.key) !== -1 &&
           this._autoResumeEnabled()
@@ -3723,8 +3852,8 @@ ListSession.prototype = {
         // (the search sheet takes it), and `Q` is PTT's article information.
         if (e.key === 'h' || e.key === 'H') return { class: 'help' };
         // `b` shows the board's entry screen as a page over the list (#292,
-        // board_notes.js); the mailbox binds no `b`.
-        if (e.key === 'b' && !mail) return { class: 'board-notes' };
+        // board_notes.js); the mailbox binds no `b`, nor do gem.c's tables.
+        if (e.key === 'b' && !mail) return { class: page || !this.isGemList() ? 'board-notes' : 'unsupported' };
         // `#` (jump to an article by its code) is presented as PttChrome's own
         // input (#253), where the list can take the jump.
         if (e.key === '#' && (page ? !mail && !page.selectMode && page.boardName : this.aidJumpBoard()))
@@ -4672,6 +4801,11 @@ ListSession.prototype = {
     // The identity of an article without a header (#77).
     const rowContext =
       lrIdx >= 0 ? articleContextFromListRow(rowToText(this._termBuf.listLines[lrIdx]), boardNameFromKey(this._boardName)) : null;
+    // A gem directory's item (#325): a directory opens a directory of its
+    // own (gem.c#a_menu_rec), a list rebuilt from PTT's landing.
+    const gemRow = this.isGemList() && lrIdx >= 0 ? parseGemListRow(this._termBuf.listLines[lrIdx]) : null;
+    const gemDir = !!gemRow?.dir;
+    let dirLanded = null;
     let landed = null;
     // The article WE are opening, by number — the only number that is known to
     // match the post actually on screen. _selectedNum is not: while the list is
@@ -4715,6 +4849,14 @@ ListSession.prototype = {
           keys: '\r',
           kind: 'open-enter',
           expect: function(snap, facts) {
+            // Enter on a directory opens it (gem.c#a_menu): any gem directory
+            // PTT answers with. Its key is its own, except while 你有新信件
+            // hides the title, when it is its parent's too.
+            if (gemDir) {
+              const opened = facts.kind === 'clean-list' && isGemListKey(facts.boardName);
+              if (opened) dirLanded = facts;
+              return opened;
+            }
             return facts.kind === 'article';
           },
           // No fullRepaint: entering an article always repaints by itself.
@@ -4722,6 +4864,7 @@ ListSession.prototype = {
           probeTimeoutMs: CMD_PROBE_WINDOW_MS,
           hardTimeoutMs: CMD_HARD_MS,
           onDone: function() {
+            if (dirLanded) return self._enterGemDirectory(dirLanded, gemRow.title);
             self._view.adoptListRowContext(rowContext);
             self.noteLastRead(lrSubject);
           },
@@ -4934,6 +5077,25 @@ ListSession.prototype = {
       this._view.flashListHint('列表已更新：這個位置已經不是剛剛點的文章', 4000);
   },
 
+  // A route back to a gem item (#325, aid_navigation._enqueueGemRoute) is
+  // about to open it from the directory `key`: the item is read over that
+  // directory (_handoffArticle), so it stays read-only (gemArticleShown).
+  noteGemRoute: function(key) {
+    if (this.returningFromExternal() && isGemListKey(key)) this._externalGemKey = key;
+  },
+
+  // PTT opened the gem directory the reader tapped (#325): the list is
+  // rebuilt from it, a list of its own, as any landing resumes it.
+  _enterGemDirectory: function(landed, title) {
+    if (this.state !== 'opening') return;
+    this._openedNum = null;
+    this._setLoading(false);
+    this.state = 'functionMode';
+    this._renderMode = 'frozen';
+    this._core.navigationStack?.gemDirectoryEntered?.(title);
+    this._resumeFromLanding(landed);
+  },
+
   _openFailed: function() {
     // The article already took over, or the list was left: nothing to fail.
     if (this.state === 'suspended' || this.state === 'idle') return;
@@ -4954,7 +5116,12 @@ ListSession.prototype = {
     const held = this._holdReason === 'external' || this._holdReason === 'passthrough';
     if (this._externalFromMail && held && this._boardName == null)
       this._boardName = MAIL_LIST_KEY;
+    // A gem item opened by a route back to it (#325, noteGemRoute) is read
+    // over its directory, as when the reader opened it there.
+    if (this._externalGemKey && held && this._boardName == null)
+      this._boardName = this._externalGemKey;
     this._externalFromMail = false;
+    this._externalGemKey = null;
     this._dropPendingViewport('article');
     this._holdReason = null; // context change: the article releases the hold
     this._cancelResumeProbe();
@@ -4981,6 +5148,7 @@ ListSession.prototype = {
     this._externalResumeNotice = null;
     this._layerBoard = null;
     this._externalFromMail = false;
+    this._externalGemKey = null;
     // 閱讀紀錄凍結：下面會清掉看板身分、鏡像期間也沒有列表視口 ⇒ 之後任何人問
     // 「使用者在看哪裡」都拿這一刻的視野（reading_record.freeze）。
     const pos = this.readingPosition();

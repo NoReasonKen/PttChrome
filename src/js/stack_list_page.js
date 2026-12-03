@@ -122,14 +122,6 @@ export class KeptListPage {
     return row;
   }
 
-  // The number of the entry PTT's selection is on as this page tracks it: the
-  // row it was last followed to, else the row the article was opened from;
-  // or null.
-  followedNum() {
-    const row = this.followed ?? this.selectedRow();
-    return (row >= 0 && listEntryOf(rowToText(this.frame.lines[row]))?.num) || null;
-  }
-
   // `article` was read with PTT's selection no longer followed
   // (StackListLayer.noteRead). Returns whether a row now shows read.
   noteRead(article) {

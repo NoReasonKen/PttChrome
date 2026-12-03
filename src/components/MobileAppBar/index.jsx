@@ -104,11 +104,6 @@ export const MobileAppBar = ({ pttchrome }) => {
           </div>
         ) : null}
       </div>
-      {appBar.newMail ? (
-        <span className="mobileAppBarBadge" data-key="__newMail" role="status">
-          {i18n("mobileAppBar_newMail")}
-        </span>
-      ) : null}
       <MessageInbox pttchrome={pttchrome} inline />
       {busy ? (
         <div

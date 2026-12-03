@@ -652,6 +652,16 @@ describe("transitionListSession (full table)", () => {
     const left = { keepsLayer: true, layerResultsLeft: true };
     T("functionMode", settle("clean-list", { ...left, layerSearch: "repeatable" }), "suspended", ["repeat-layer-search"]);
     T("functionMode", settle("clean-list", { ...left, layerSearch: null }), "active", ["drop-search-context", "resume-buffer", "rebuild"]);
+    // The Back's own route (the board of results left for the mailbox, #325)
+    // brought PTT to the full list: the quiet probe runs their search again
+    // behind the layer. A full list's layer is rebuilt from PTT's list as before.
+    const probe = (extra) => ({
+      type: "resume-probe", kind: "clean-list", holdReason: "passthrough", inFlightKind: null,
+      hasNumberedRow: true, engageEligible: true, boardNameMatch: true, landedNumInBuffer: false, ...extra,
+    });
+    T("functionMode", probe({ ...left, layerSearch: "repeatable" }), "suspended", ["repeat-layer-search"]);
+    T("functionMode", probe({ keepsLayer: true }), "active", ["resume-buffer", "rebuild"]);
+    T("functionMode", probe({ ...left, layerSearch: "repeatable", boardNameMatch: false }), "active", ["resume-buffer", "rebuild"]);
   });
 });
 

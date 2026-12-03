@@ -149,6 +149,7 @@ export const ComposeLayer = ({ pttchrome, mobile }) => {
   const onSend = useCallback((payload) => ctrl && ctrl.send(payload), [ctrl]);
   const onQuote = useCallback((mode) => ctrl && ctrl.fetchQuote(mode), [ctrl]);
   const onCancelRun = useCallback(() => ctrl && ctrl.cancelRun(), [ctrl]);
+  const onKeepEditing = useCallback(() => ctrl && ctrl.keepEditing(), [ctrl]);
   const onCloseNotice = useCallback(
     (edit) => ctrl && ctrl.closeNotice(edit),
     [ctrl],
@@ -168,6 +169,8 @@ export const ComposeLayer = ({ pttchrome, mobile }) => {
             onSend={onSend}
             quote={snap.quote}
             onQuote={onQuote}
+            leaveAsked={snap.leaveAsked || 0}
+            onKeepEditing={onKeepEditing}
           />
         </Suspense>
       )}

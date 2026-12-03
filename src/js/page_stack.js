@@ -8,8 +8,6 @@
 // row as its `folder`. An article list that shows
 // search results has `results`: over the list it was searched from when a list
 // search pushed it (#303), or over the source article of a shortcut search; an
-// article list in its digest state (Tab, the 文摘列表 caption) has `digest`, over
-// the full list it was entered from (#328), and so do results searched there; an
 // article has its `id` when known, and its article code `aid` when PTT proved
 // it.
 //
@@ -17,7 +15,7 @@
 // facts that bring PTT back to it from anywhere, or null for a page this
 // slice cannot address yet (board lists, search results, the digest, an
 // article whose code is unknown).
-import { sameBoard } from './screen_titles';
+import { MAIL_LIST_KEY, gemBoardOfKey, isGemListKey, sameBoard } from './screen_titles';
 import { pageAddress } from './page_address';
 
 // The kinds of stacked page. A layer's element carries its kind as
@@ -45,7 +43,7 @@ export function pushPage(stack, page, { fromBelow = false } = {}) {
 }
 
 const samePage = (a, b) => a.kind === b.kind && sameBoard(a.board, b.board) &&
-  !!a.results === !!b.results && !!a.digest === !!b.digest && (a.kind !== PAGE.ARTICLE || a.id === b.id);
+  !!a.results === !!b.results && (a.kind !== PAGE.ARTICLE || a.id === b.id);
 
 // A page shown outside a handoff and not opened from the current page (#35).
 // The stack keeps only what is still the way back from it; anything else
@@ -62,8 +60,9 @@ export function pageShown(stack, shown) {
     const pages = [...stack.pages.slice(0, n - 2), { ...below, layer: false }];
     return { stack: { ...stack, pages }, kept: n - 2 };
   }
+  // A gem item (#325) names its post's board under a directory of its own.
   const fromList = top?.kind === PAGE.ARTICLE && below?.kind === PAGE.ARTICLE_LIST &&
-    sameBoard(top.board, shown.board) && sameBoard(below.board, shown.board);
+    sameBoard(top.board, shown.board) && (sameBoard(below.board, shown.board) || isGemListKey(below.board));
   // Another article in place of the current one (the next one, a thread
   // move): PTT's selection in the list moved to it. The list keeps its layer
   // as the reader left it, its selection still on the article opened from it
@@ -105,22 +104,6 @@ export function backPastRevealed(stack) {
   return { stack: left, revealed: revealTarget(left) };
 }
 
-// The reader switched the list's mode (the digest, #298): every page stacked
-// above this board's full article list goes (search results, the digest and
-// its searches, the articles opened from them, the results of shortcut
-// searches started from those articles), and the full list stays as the real
-// page again, so its own lower page (a board list, the home dashboard) is
-// still what Back reveals. Null when the stack holds no such list: whatever it
-// holds was a way back from the searches only.
-export function popToList(stack, board) {
-  const at = stack.pages.findIndex(page => page.kind === PAGE.ARTICLE_LIST && !page.results && !page.digest &&
-    sameBoard(page.board, board));
-  if (at < 0) return null;
-  const pages = stack.pages.slice(0, at + 1);
-  pages[at] = { ...pages[at], layer: false };
-  return { stack: { ...stack, pages }, kept: at };
-}
-
 // What a reader can do on a page shown from its live layer, and whether it
 // spends the layer: asking PTT for the page's data anew does, and the layer's
 // pending work is dropped; using the page as it is does not. Leaving the page
@@ -156,7 +139,9 @@ export function boundLayers(stack, bound = LIVE_LAYER_BOUND) {
 // backtracking to the article the search started from (#49), or returns to the
 // article list the search was made from, the board's full list or the results
 // a condition was added to (#303); over any other page (the dashboard or a
-// board list the board was opened from) they reveal nothing.
+// board list the board was opened from) they reveal nothing. An article opened
+// by its code (#281) and the mailbox list opened from the inbox (#325) reveal
+// the page they were jumped to from, by the route kept on it (jumpBack).
 export function revealTarget(stack) {
   const n = stack.pages.length;
   if (n < 2) return null;
@@ -165,7 +150,19 @@ export function revealTarget(stack) {
   if (current.results && below.kind !== PAGE.ARTICLE && below.kind !== PAGE.ARTICLE_LIST) return null;
   // A board list opened from a board list names the row it was opened from.
   const opened = current.kind === PAGE.BOARD_LIST ? current.folder : current.board;
-  return below.layer && (sameBoard(below.board, opened) || (current.kind === PAGE.ARTICLE && below.jumpBack)) ? below : null;
+  const jumpedTo = current.kind === PAGE.ARTICLE || sameBoard(current.board, MAIL_LIST_KEY);
+  return below.layer && (sameBoard(below.board, opened) || (jumpedTo && below.jumpBack) || gemOpened(current, below))
+    ? below : null;
+}
+
+// A gem page (#325) over the page it was opened from: the board's digest over
+// its list, a directory over its parent, both gem directories of the board,
+// and an item over its directory, which names its post's board instead.
+function gemOpened(current, below) {
+  if (below.kind !== PAGE.ARTICLE_LIST) return false;
+  if (current.kind === PAGE.ARTICLE) return isGemListKey(below.board);
+  if (current.kind !== PAGE.ARTICLE_LIST || !isGemListKey(current.board)) return false;
+  return sameBoard(gemBoardOfKey(current.board), isGemListKey(below.board) ? gemBoardOfKey(below.board) : below.board);
 }
 
 // The reader is idle when no finger is down and nothing has scrolled

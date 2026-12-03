@@ -12,30 +12,30 @@ const MAX_QUERY_BYTES = { title: 63, author: 12, push: 6, price: 6, exclude: 59 
 // this description: it counts toward the live context (the limit, a second S is
 // refused locally) but never survives into a resume plan, a repeat or a layer's
 // stored search. A fresh S is recorded as the replayable `thread` instead
-// (#328): on the full list by the article code read with Q (`aid`), inside the
-// digest, where `#AID` selects no row, by the digest row it ran on (`num`);
-// both keep the row's title. sameTitle remains for an S added as a condition
-// and for one without a code or row.
+// (#328), by the article code read with Q (`aid`) and the row's title. An S added to results from that list is kept
+// by the result row it ran on and its title, `{ kind: 'sameTitle', num, title }`
+// (#325): run again, the number jump picks that row and its subject is checked
+// before S. A bare sameTitle (no row) stays live-only.
 const LIVE_ONLY_KINDS = ['sameTitle'];
-const FIXED_VALUES = { mark: 'm', solved: 's', newPost: '', digest: '' };
-// The digest (Tab) is the context's first filter when the results are inside it:
-// the conditions are PTT's search inside the digest list. It takes no condition
-// slot (select_read's cap counts predicates, and the digest is not one).
+// The digest (Tab) is no filter: it is a directory of the gem area (#325), and
+// a stored context naming it is stale.
+const FIXED_VALUES = { mark: 'm', solved: 's', newPost: '' };
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const isCore = value => value !== null && (typeof value === 'object' || typeof value === 'function');
 const validNum = value => Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
 
+const validTitle = title => typeof title === 'string' && !!title.trim() && title.length <= 200 && !CONTROL.test(title);
+
 function queryFilter(filter, live = false) {
   if (!isObject(filter)) return null;
   if (Object.prototype.hasOwnProperty.call(FIXED_VALUES, filter.kind))
     return filter.value === FIXED_VALUES[filter.kind] ? { kind: filter.kind, value: filter.value } : null;
+  if (filter.kind === 'sameTitle' && (filter.num !== undefined || filter.title !== undefined))
+    return validNum(filter.num) && validTitle(filter.title) ? { kind: 'sameTitle', num: filter.num, title: filter.title } : null;
   if (filter.kind === 'thread') {
-    if (typeof filter.title !== 'string' || !filter.title.trim() ||
-        filter.title.length > 200 || CONTROL.test(filter.title)) return null;
-    if (isAidc(filter.aid) && filter.num == null) return { kind: 'thread', aid: filter.aid, title: filter.title };
-    if (validNum(filter.num) && filter.aid == null) return { kind: 'thread', num: filter.num, title: filter.title };
-    return null;
+    if (!validTitle(filter.title)) return null;
+    return isAidc(filter.aid) && filter.num == null ? { kind: 'thread', aid: filter.aid, title: filter.title } : null;
   }
   if (LIVE_ONLY_KINDS.includes(filter.kind)) return live ? { kind: filter.kind, value: '' } : null;
   const max = MAX_QUERY_BYTES[filter.kind];
@@ -58,7 +58,8 @@ function queryFilter(filter, live = false) {
   return { kind: filter.kind, value };
 }
 
-const sameOrdinaryFilter = (a, b) => a.kind !== 'thread' && b.kind !== 'thread' &&
+const rowFilter = filter => filter.kind === 'thread' || (filter.kind === 'sameTitle' && filter.num != null);
+const sameOrdinaryFilter = (a, b) => !rowFilter(a) && !rowFilter(b) &&
   a.kind === b.kind && a.value === b.value;
 
 // Return an independent, bounded JSON descriptor safe to put in a resume plan.
@@ -68,16 +69,14 @@ export function validateSearchResultsContext(value, board, live = false) {
   if (!isObject(value) || typeof value.board !== 'string' || !BOARD_RE.test(value.board) ||
       (board !== undefined && !sameBoard(value.board, board)) ||
       !Array.isArray(value.filters) || !value.filters.length ||
-      value.filters.filter(filter => filter?.kind !== 'digest').length > MAX_SEARCH_RESULTS_FILTERS) return null;
+      value.filters.length > MAX_SEARCH_RESULTS_FILTERS) return null;
   const filters = Array.from(value.filters, filter => queryFilter(filter, live));
   if (filters.some(filter => !filter)) return null;
-  // Native S starts a fresh subject search; it cannot be an added filter. On
-  // the full list it leads, by its article code; inside the digest it comes
-  // right after the digest, by its digest row (`#AID` selects none there).
-  const inDigest = filters[0].kind === 'digest';
-  if (filters.some((filter, index) => filter.kind === 'thread' &&
-      (index !== (inDigest ? 1 : 0) || (filter.num != null) !== inDigest))) return null;
-  if (filters.some((filter, index) => filter.kind === 'digest' && index !== 0)) return null;
+  // Native S starts a fresh subject search; it cannot be an added filter: it
+  // leads, by its article code.
+  if (filters.some((filter, index) => filter.kind === 'thread' && index !== 0)) return null;
+  // An S kept by its result row is added to a search: it never leads one.
+  if (filters.some((filter, index) => filter.kind === 'sameTitle' && filter.num != null && index === 0)) return null;
   return { board: value.board, filters: filters.filter((filter, index) =>
     !filters.slice(0, index).some(previous => sameOrdinaryFilter(previous, filter))) };
 }
@@ -87,13 +86,6 @@ export function validateSearchResultsContext(value, board, live = false) {
 // without `live`, which rejects them.
 export function readSearchResultsContext(core, board) {
   return isCore(core) ? validateSearchResultsContext(contexts.get(core), board, true) : null;
-}
-
-// Whether `context` is a search made inside the digest (#328): the digest
-// leads it, and at least one condition follows. The digest's caption is its
-// searches' too, so only such a context tells results there.
-export function isDigestSearch(context) {
-  return !!context && context.filters[0].kind === 'digest' && context.filters.length > 1;
 }
 
 export function clearSearchResultsContext(core) {
@@ -111,20 +103,15 @@ export function recordSearchResults(core, context) {
 // Construct before submission, commit only after the expected results land.
 // Missing prior metadata or overflow makes the entire query unreconstructable;
 // retaining only its newest filters would silently change the search.
-// `inDigest`: the search is made inside the digest, so the digest leads the
-// conditions even when PTT's prompt starts a fresh search (no MODE_SELECT yet).
-export function candidateSearchResults(core, board, filter, append = false, inDigest = false) {
-  const stored = readSearchResultsContext(core, board);
-  const previous = append ? stored : inDigest && stored?.filters[0].kind === 'digest'
-    ? { board, filters: [stored.filters[0]] } : null;
+export function candidateSearchResults(core, board, filter, append = false) {
+  const previous = append ? readSearchResultsContext(core, board) : null;
   if (append && !previous) return null;
-  const lead = !previous && inDigest ? [{ kind: 'digest', value: '' }] : [];
   const next = queryFilter(filter, true);
   if (previous && next && previous.filters.some(prior => sameOrdinaryFilter(prior, next))) {
     return validateSearchResultsContext({ board, filters: previous.filters }, board, true);
   }
   return validateSearchResultsContext({
     board,
-    filters: [...(previous ? previous.filters : lead), filter]
+    filters: [...(previous ? previous.filters : []), filter]
   }, board, true);
 }

@@ -130,7 +130,7 @@ export function replyTarget(core) {
 }
 
 // A post's target: list easy reading presents a board's full article list
-// (not its search results, the digest, the mailbox or the user list) and the
+// (not its search results, a gem directory, the mailbox or the user list) and the
 // list takes a command. null otherwise.
 function postBoardKey(core) {
   const ls = core && core.listSession;
@@ -139,7 +139,7 @@ function postBoardKey(core) {
   // is false on a list reached before any article (list_session#_engageEligible).
   if (!ls || !easyReadingOn(readValuesWithDefault()) || !ls.aidJumpBoard) return null;
   if (typeof core.activeListSession === 'function' && core.activeListSession() !== ls) return null;
-  if (ls.isUserList?.() || ls.isDigestList?.() || ls.isMailList?.()) return null;
+  if (ls.isUserList?.() || ls.isGemList?.() || ls.isMailList?.()) return null;
   const key = ls.aidJumpBoard();
   return key == null ? null : key;
 }
@@ -219,6 +219,9 @@ export class ComposeController {
     // that fetch to give PTT back.
     this._quoteRun = null;
     this._pendingSend = null;
+    // What runs once the writing page has been left for a tap elsewhere
+    // (leaveThen), or null.
+    this._afterLeave = null;
     const session = core && core.compose;
     if (session) session.onChange = (progress) => this._progressed(progress);
   }
@@ -232,12 +235,13 @@ export class ComposeController {
     return this._state.mode !== 'idle';
   }
 
-  // { mode, kind, request, progress, notice, quote, canCancel }
+  // { mode, kind, request, progress, notice, quote, leaveAsked, canCancel }
   //   request   the writing page's request (kept while sending and after a
   //             failed send, so the page opens again on its draft)
   //   progress  { phase, screen } while PTT is driven
   //   notice    { title, message, source, editable }
   //   quote     { quote, all }: PTT's quote for each mode (a reply)
+  //   leaveAsked  counts the leaves asked of the writing page (leaveThen)
   snapshot() {
     const s = this._state;
     const p = s.progress;
@@ -257,6 +261,15 @@ export class ComposeController {
     this.core?.setModalOpen?.(MODAL_SOURCE, this.shown);
     const snap = this.snapshot();
     this._listeners.forEach((fn) => fn(snap));
+    const mode = this._state.mode;
+    if (this._afterLeave && mode !== 'writing' && mode !== 'leaving') {
+      const next = this._afterLeave;
+      this._afterLeave = null;
+      // The page closed: nothing was sent, and PTT is back where it was
+      // opened (a quote fetch's editor is left first). A send, a notice or
+      // a disconnect drops the tap.
+      if (mode === 'idle') next();
+    }
   }
 
   _hint(text, level) {
@@ -375,6 +388,23 @@ export class ComposeController {
     if (!this._quoteRun) return this._set(IDLE);
     this._set({ mode: 'leaving', progress: { phase: 'leaving', screen: null } });
     this.core.compose?.cancel();
+  }
+
+  // A tap elsewhere that leaves the writing page first (the inbox's new-mail
+  // item, #325): the page runs its own cancel, as its cancel button does (it
+  // asks to keep or discard a written text; ComposePage's leaveAsked), and
+  // `next` runs once the page has closed. Keeping on editing drops `next`
+  // (keepEditing). Returns whether the page was asked.
+  leaveThen(next) {
+    if (this._state.mode !== 'writing' || typeof next !== 'function') return false;
+    this._afterLeave = next;
+    this._set({ leaveAsked: (this._state.leaveAsked || 0) + 1 });
+    return true;
+  }
+
+  // The reader kept on editing: the tap that asked the page to leave is dropped.
+  keepEditing() {
+    this._afterLeave = null;
   }
 
   // PTT's own quote for the reply, mode 'quote' (Y) or 'all': fetched once per
@@ -544,6 +574,7 @@ export class ComposeController {
     const s = this._state;
     this._quoteRun = null;
     this._pendingSend = null;
+    this._afterLeave = null;
     if (s.mode === 'idle') return;
     const written = s.mode === 'writing' || s.mode === 'sending' || (s.notice && s.notice.editable);
     if (!written) return this._set(IDLE);

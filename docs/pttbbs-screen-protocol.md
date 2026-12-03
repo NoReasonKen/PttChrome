@@ -1476,6 +1476,16 @@ client 交易（`whereami.js`，每一鍵都等前一鍵的回答）：
    每層都讀得出、路徑與層數相符、底列有 pause；列表重畫（`showsHeldList`）＝這個看板沒有「我在哪」。
 2. 讀到就開 app 自己的 sheet／dialog，同時送一個空白回答 pause，expect 回到原本那份列表。
 3. 失敗：畫面是「我在哪?」但讀不出來 ⇒ 送空白離開；其他畫面一律不猜、不送任何鍵。
+
+**The gem area's 我在哪 (#325; source-confirmed, no recorded screen).** Since the board's digest is its gem area
+(`bbs.c#enter_digest` → `gem.c#a_menu`), Ctrl-W / Ctrl-Y there are gem.c's own: `announce_base_cmds` binds both to
+`announce_cmd_whereami` → `a_where_am_i`. From row 1 (`move(1, 0); clrtobot()`, row 0 keeps 【精華文章】): row 1
+「我在哪？ 」 (a full-width question mark) and, bold, the z path `z-<n>-<n>…` (each level's cursor, 1-based; a path too
+long for the row has `...` in place of its middle levels); row 2 the root's title; then one row per level, indented one
+column per level, `%2d. %s`: its number in the level above and its title, the last being the item under the cursor
+(a deep path has the row `... (中間已省略) ...` in place of the levels left out); then `vmsg(NULL)`'s pause on the last
+row. `whereami_parse.parseGemWhereAmI` reads it into the same sheet (the z path in place of 位置), and the transaction
+is the one above. gem.c's tables bind no `b` (進板畫面), so the digest refuses it.
 - **滑鼠**：新版伺服器端有 locator 反白、指令列／標題列（新信）hotspot、滾輪捲列表（§1.1），只在 client 送 xterm 滑鼠回報時才有作用。
   滾輪把 `base` 移 ±1 會打破看板列表的分頁對齊；本 client 只在原生畫面（`listRenderMode === 'native'`）且使用者開了
   `mouseServerReport` 才回報，正確性不受影響，細節見 `docs/board-list-smooth-scroll.md` §2.2。

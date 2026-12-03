@@ -8,6 +8,7 @@ import { loadBig5Tables } from "./helpers/load_big5_tables";
 import ComposePage from "../../src/components/ComposePage";
 import { setupI18n, i18n } from "../../src/js/i18n";
 import { composeDraftKey, readComposeDraft, writeComposeDraft } from "../../src/js/compose_draft";
+import { MessageInbox } from "../../src/js/message_inbox";
 
 beforeAll(() => {
   loadBig5Tables();
@@ -455,6 +456,55 @@ describe("cancel confirmation", () => {
     act(() => dismissers[dismissers.length - 1]());
     await waitFor(() => expect(screen.queryByTestId("composeConfirm")).toBe(null));
     expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  // A tap elsewhere that leaves the page first (the inbox's new-mail item,
+  // #325): the controller's leaveAsked runs the page's own cancel.
+  test("a leave asked of the page runs its cancel: an empty page closes at once", () => {
+    const { onCancel, props } = renderPage(POST, { leaveAsked: 0 });
+    expect(onCancel).not.toHaveBeenCalled();
+    props({ leaveAsked: 1 });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  test("a leave asked of a page with text asks; keep editing tells the controller", async () => {
+    const onKeepEditing = vi.fn();
+    const { onCancel, props } = renderPage(POST, { leaveAsked: 0, onKeepEditing });
+    type("composeText", "body");
+    props({ leaveAsked: 1, onKeepEditing });
+    fireEvent.click(await confirmButton("composePage_continueEditing"));
+    expect(onKeepEditing).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(field("composeText").value).toBe("body");
+    await waitFor(() => expect(screen.queryByTestId("composeConfirm")).toBe(null));
+    // The same count again asks nothing.
+    props({ leaveAsked: 1, onKeepEditing });
+    expect(screen.queryByTestId("composeConfirm")).toBe(null);
+  });
+
+  // #325: the writing page's own bell shows only with something new.
+  test("the inbox bell appears only with new mail or unread water balls, icon only", () => {
+    const messageInbox = new MessageInbox({});
+    const pttchrome = { messageInbox, mobile: true, registerSheetDismiss: () => () => {} };
+    renderPage(POST, { pttchrome });
+    const bell = () => document.querySelector("[data-inbox-bell]");
+    expect(bell()).toBeNull();
+    act(() =>
+      messageInbox.noteScreen("【主功能表】    你有新信件    批踢踢實業坊", 1),
+    );
+    expect(bell()).not.toBeNull();
+    expect(bell().hasAttribute("data-new-mail")).toBe(true);
+    expect(bell().textContent).toBe("");
+    expect(bell().getAttribute("aria-label")).toContain(i18n("mobileAppBar_newMail"));
+    act(() => messageInbox.setOpen(true));
+    // Open stays (it is being read), then the read list goes quiet again.
+    act(() => messageInbox.noteScreen("【主功能表】        你有新信件        批踢踢實業坊", 1));
+    expect(bell()).not.toBeNull();
+    act(() => messageInbox.setOpen(false));
+    expect(bell()).not.toBeNull();
+    // The new mail read, its item goes (#325), and with it the bell.
+    act(() => messageInbox.noteScreen("【主功能表】                    批踢踢實業坊", 1));
+    expect(bell()).toBeNull();
   });
 
   test("Escape asks; Escape in the dialog continues editing", async () => {

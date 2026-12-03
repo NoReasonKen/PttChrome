@@ -404,6 +404,9 @@ BoardListSession.prototype = {
       : null;
     if (consumed === 'done' && (this._renderMode === 'frozen' || this.state === 'opening'))
       this._armFrozenWatchdog();
+    // The lists a board list route passes are not the reader's (#325): it
+    // lands the list when it ends (landRoute).
+    if (this._core.listRoute?.active) return;
     // The Back command may complete on a partial response. A later complete
     // landing can still restore the revealed parent before idle seeds it.
     if (this.state === 'idle' && this._resumeParentFromLayer(facts, this._revealedParentPage())) return;
@@ -1823,10 +1826,28 @@ BoardListSession.prototype = {
     return true;
   },
 
+  // The board list a Back revealed: from a page over it, or from the page a
+  // jump went to from it (the mailbox, #325), reached by its route.
   _revealedParentPage: function() {
     const stack = this._core.navigationStack;
-    return stack?.handoff?.level === PAGE.BOARD_LIST && stack.showsLayerOf(PAGE.BOARD_LIST)
+    const h = stack?.handoff;
+    return h && (h.level === PAGE.BOARD_LIST || h.jumpBack) && stack.showsLayerOf(PAGE.BOARD_LIST)
       ? stack.shownLayer()?.listPage?.session : null;
+  },
+
+  // A board list route ended (list_route.js, #325). On the list it
+  // reached, the list the Back revealed takes over from its layer, checked as
+  // any revealed parent. Otherwise PTT's screen is the real page, as for any
+  // page the stack cannot reach.
+  landRoute: function(ok) {
+    const facts = this._collectFacts(null);
+    if (ok && this._resumeParentFromLayer(facts, this._revealedParentPage())) return;
+    this._core.navigationStack?.routeMissed?.();
+    // The route stopped where PTT is: a board list PTT shows is read there at
+    // once (the route's end is known), not painted natively until the resume
+    // probe's quiet time.
+    if (this.state === 'functionMode' && facts.ctx === 'brdlist') return this.resumeNow();
+    this._dispatch(this._settleEvent(facts, null), facts);
   },
 
   // Whether PTT's landing page marks a board the list holds unread or read

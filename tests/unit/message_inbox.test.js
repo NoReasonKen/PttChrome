@@ -8,6 +8,8 @@ import {
   latestSender,
   MessageInbox,
   newMailOnScreen,
+  mailboxNewMail,
+  mailboxRecentUnread,
   INBOX_LIMIT,
   REPAINT_WINDOW_MS,
   CARRY_LIMIT
@@ -315,13 +317,37 @@ describe("新信提示", () => {
     expect(inbox.state.items).toHaveLength(1);
   });
 
-  test("讀完信（提示消失）再來一封 ⇒ 再收一則", () => {
+  // #325: the new-mail notice is one item, kept until PTT's alert clears.
+  test("讀完信（提示消失）那則就消失；再來一封 ⇒ 又是一則", () => {
     const inbox = make();
     show(MENU_MAIL);
     show(MENU);
+    expect(inbox.state.items).toEqual([]);
     now += 60000;
     show(MENU_MAIL);
-    expect(inbox.state.items.map((i) => i.at)).toEqual([61000, 1000]);
+    expect(inbox.state.items.map((i) => i.at)).toEqual([61000]);
+  });
+
+  test("the new-mail item cannot be cleared by hand: Clear leaves it", () => {
+    const inbox = make();
+    inbox.noteData(wire("aaa", "一"));
+    show(MENU_MAIL);
+    inbox.setOpen(true);
+    inbox.clear();
+    expect(inbox.state.items).toEqual([expect.objectContaining({ kind: "mail" })]);
+    expect(inbox.state).toMatchObject({ unread: 0, open: false });
+    // Only PTT's alert clearing takes it away.
+    show(MENU);
+    expect(inbox.state.items).toEqual([]);
+  });
+
+  test("the new-mail item is kept past INBOX_LIMIT", () => {
+    const inbox = make();
+    show(MENU_MAIL);
+    for (let i = 0; i < INBOX_LIMIT + 5; i++) inbox.noteData(wire("u" + i, "m" + i));
+    expect(inbox.state.items).toHaveLength(INBOX_LIMIT);
+    expect(inbox.state.items.filter((i) => i.kind === "mail")).toHaveLength(1);
+    expect(inbox.state.items[0].from).toBe("u" + (INBOX_LIMIT + 4));
   });
 
   test("登入時就有新信 ⇒ 第一個看得到標題列的畫面收一則", () => {
@@ -351,5 +377,171 @@ describe("新信提示", () => {
     const inbox = make();
     show(MENU_MAIL);
     expect(inbox.state.items).toEqual([]);
+  });
+
+  // #325 F: the mail state is the App Bar's hint, live.
+  test("the mail state follows every title row, and holds over screens without one", () => {
+    const inbox = make();
+    expect(inbox.state.mail).toBe(false);
+    show(MENU_MAIL);
+    expect(inbox.state.mail).toBe(true);
+    show("作者  someone 看板 Test", 3);
+    show("請按任意鍵繼續", 0);
+    expect(inbox.state.mail).toBe(true);
+    show(MENU);
+    expect(inbox.state.mail).toBe(false);
+  });
+
+  test("the mail state is tracked with the inbox turned off, without an item", () => {
+    setPrefs({ enableMessageInbox: false });
+    const inbox = make();
+    const seen = [];
+    inbox.onChange((st) => seen.push(st.mail));
+    show(MENU_MAIL);
+    expect(inbox.state.mail).toBe(true);
+    expect(inbox.state.items).toEqual([]);
+    show(MENU);
+    expect(seen).toEqual([false, true, false]);
+  });
+
+  test("a disconnect forgets the mail state", () => {
+    const inbox = make();
+    show(MENU_MAIL);
+    inbox.reset();
+    expect(inbox.state.mail).toBe(false);
+  });
+});
+
+// mail.c#m_read recomputes PTT's alert only when the mailbox is left
+// (setmailalert), so over the mail list its title keeps 你有新信件 after the
+// new mail is read. The rows tell, by mail.c#load_mailalert's rule: one of the
+// five newest mails unread (maildoent's type + M R).
+describe("mailboxNewMail", () => {
+  beforeAll(() => setupI18n());
+  const TITLE = "【郵件選單】              你有新信件            看板《Test》";
+  const header = (count) => "  編號   日 期 作 者          信  件  標  題          [外信:開] (容量:" + count + "/200篇) ";
+  const mailRow = (num, type, cursor = false) =>
+    (cursor ? ">" : " ") + String(num).padStart(5) + " " + type + " 11/12 erin           ◇ 標題";
+  // A TermBuf-shaped mail list: `types` from the oldest shown, numbered from `first`.
+  function mailList(types, { first = 1, count = first + types.length - 1, rows = 24 } = {}) {
+    const text = { 0: TITLE, 2: header(count) };
+    types.forEach((t, i) => {
+      text[3 + i] = mailRow(first + i, t, i === types.length - 1);
+    });
+    const line = (r) => [...(text[r] || "")].map((ch) => ({ ch }));
+    return {
+      rows,
+      getRowText: (r) => text[r] || "",
+      lines: Array.from({ length: rows }, (_, r) => line(r)),
+    };
+  }
+
+  test("the five newest mails decide: one unread is new mail, all read is none", () => {
+    expect(mailboxNewMail(mailList([" ", "r", "m", " ", "+"]))).toBe(true);
+    expect(mailboxNewMail(mailList(["M", " ", " ", " ", " "]))).toBe(true);
+    expect(mailboxNewMail(mailList(["R", " ", " ", " ", " "]))).toBe(true);
+    expect(mailboxNewMail(mailList([" ", "r", "m", " ", " "]))).toBe(false);
+    // Older than the five newest: PTT does not look there.
+    expect(mailboxNewMail(mailList(["+", " ", "r", "m", " ", " "]))).toBe(false);
+    expect(mailboxNewMail(mailList([" ", " "]))).toBe(false);
+  });
+
+  test("unknown when a newest mail is off screen, tagged, or the count is missing", () => {
+    // The list shows mails 1-5 of 30.
+    expect(mailboxNewMail(mailList([" ", " ", " ", " ", " "], { count: 30 }))).toBe(null);
+    // A tagged mail (D) hides its read mark.
+    expect(mailboxNewMail(mailList([" ", " ", "D", " ", " "]))).toBe(null);
+    // ...but an unread one among the rest still answers.
+    expect(mailboxNewMail(mailList([" ", "+", "D", " ", " "]))).toBe(true);
+    const noCount = mailList([" ", "+"]);
+    noCount.getRowText = (r) => (r === 2 ? "" : noCount.lines[r].map((c) => c.ch).join(""));
+    expect(mailboxNewMail(noCount)).toBe(null);
+  });
+
+  // mail.c's mailkeep (the capacity tag's count) is counted at login and on a
+  // deletion only, so a mail that came later is listed past it.
+  test("a mail listed past the capacity tag's count is among the newest", () => {
+    expect(mailboxNewMail(mailList([" ", "r", "m", " ", " ", "+"], { count: 5 }))).toBe(true);
+    expect(mailboxNewMail(mailList([" ", "+", "m", " ", " ", " ", " "], { count: 5 }))).toBe(false);
+    // The list's end is on screen only while a row is left below it.
+    const full = Array.from({ length: 20 }, () => " ");
+    expect(mailboxNewMail(mailList(full, { count: 18 }))).toBe(null);
+    expect(mailboxNewMail(mailList(full.slice(0, 18).concat("+"), { count: 18 }))).toBe(true);
+    // Mails 1-5 of a list the tag says holds 30: the newest are off screen.
+    expect(mailboxNewMail(mailList([" ", " ", " ", " ", " "], { count: 30 }))).toBe(null);
+  });
+
+  test("over the mail list the rows answer before PTT's title, which only catches up later", () => {
+    expect(newMailOnScreen(TITLE, 2, mailList([" ", " "]))).toBe(false);
+    expect(newMailOnScreen(TITLE, 2, mailList([" ", "+"]))).toBe(true);
+    // Unknown from the rows: PTT's title stands.
+    expect(newMailOnScreen(TITLE, 2, mailList([" ", " "], { count: 30 }))).toBe(true);
+    // Another list's title is never read as a mailbox.
+    expect(newMailOnScreen("【板主:someone】      你有新信件      看板《Test》", 2, mailList([" ", " "]))).toBe(true);
+  });
+
+  test("reading the new mail drops the state over the mail list, and its item with it", () => {
+    const inbox = new MessageInbox({});
+    inbox.noteScreen(TITLE, 2, mailList([" ", "+"]));
+    expect(inbox.state.mail).toBe(true);
+    expect(inbox.state.items).toHaveLength(1);
+    inbox.noteScreen(TITLE, 2, mailList([" ", " "]));
+    expect(inbox.state.mail).toBe(false);
+    expect(inbox.state.items).toEqual([]);
+    inbox.noteScreen(TITLE, 2, mailList([" ", " "]));
+    inbox.noteScreen("【主功能表】                    批踢踢實業坊", 1);
+    expect(inbox.state.items).toEqual([]);
+  });
+
+  test("the newest mails' unread count, once every one of them is known", () => {
+    expect(mailboxRecentUnread(mailList([" ", "r", "m", " ", "+"]))).toEqual({ unread: 1, range: 5 });
+    expect(mailboxRecentUnread(mailList(["+", " ", "M", "R", " ", "+"]))).toEqual({ unread: 3, range: 5 });
+    expect(mailboxRecentUnread(mailList([" ", "+"]))).toEqual({ unread: 1, range: 2 });
+    expect(mailboxRecentUnread(mailList([" ", " "]))).toEqual({ unread: 0, range: 2 });
+    // A tagged mail hides its mark; mails off screen are not known.
+    expect(mailboxRecentUnread(mailList([" ", "+", "D", " ", " "]))).toBe(null);
+    expect(mailboxRecentUnread(mailList([" ", " ", " ", " ", " "], { count: 30 }))).toBe(null);
+  });
+
+  test("the new-mail item takes the count in place, without counting as another notice", () => {
+    const inbox = new MessageInbox({});
+    inbox.noteScreen("【主功能表】        你有新信件        批踢踢實業坊", 1);
+    const [item] = inbox.state.items;
+    expect(item.recent).toBe(null);
+    expect(inbox.state.unread).toBe(1);
+    inbox.noteScreen(TITLE, 2, mailList([" ", "+", "+"]));
+    expect(inbox.state.items).toEqual([expect.objectContaining({ id: item.id, kind: "mail", recent: { unread: 2, range: 3 } })]);
+    inbox.noteScreen(TITLE, 2, mailList([" ", "r", "+"]));
+    expect(inbox.state.items[0]).toMatchObject({ id: item.id, recent: { unread: 1, range: 3 } });
+    // Not known from this page: the count read last stays.
+    inbox.noteScreen(TITLE, 2, mailList([" ", " ", " ", " ", " "], { count: 30 }));
+    expect(inbox.state.items[0].recent).toEqual({ unread: 1, range: 3 });
+    expect(inbox.state.unread).toBe(1);
+  });
+});
+
+describe("the new-mail item opens the mailbox (#325)", () => {
+  // The home dashboard shown: the tap goes to its mailbox button's own open.
+  const atHome = (opened) => ({
+    buf: { pageState: 1 },
+    view: { flashListHint: vi.fn() },
+    homeDashboard: { state: { visible: true, fetching: false }, openMail: vi.fn(() => opened) },
+  });
+
+  test("a tap taken closes the panel", () => {
+    const core = atHome(true);
+    const inbox = new MessageInbox(core);
+    inbox.setOpen(true);
+    expect(inbox.openMail()).toBe(true);
+    expect(core.homeDashboard.openMail).toHaveBeenCalled();
+    expect(inbox.state.open).toBe(false);
+  });
+
+  test("a tap refused leaves the panel open", () => {
+    const core = atHome(false);
+    const inbox = new MessageInbox(core);
+    inbox.setOpen(true);
+    expect(inbox.openMail()).toBe(false);
+    expect(inbox.state.open).toBe(true);
   });
 });

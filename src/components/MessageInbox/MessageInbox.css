@@ -1,4 +1,4 @@
-/* 水球收件匣（MessageInbox/index.jsx）。
+/* 通知（MessageInbox/index.jsx）。
    桌機：視窗右上角浮動（文章工具側欄展開時 right 由 JS 讓開）。z-index 同 AID 返回鈕：
    高於終端機（≤3）與側欄（140），低於 Mantine overlay（200）⇒ 對話框開著時被遮罩蓋住。
    手機：App Bar 裡的一顆按鈕（.messageInboxInline），清單從 App Bar 下緣展開。
@@ -67,6 +67,7 @@
   top: 42px;
   right: 0;
   width: min(360px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
   max-height: min(60vh, 480px);
   display: flex;
   flex-direction: column;
@@ -83,6 +84,57 @@
   position: fixed;
   top: calc(64px + var(--safe-top, 0px));
   right: 8px;
+}
+
+/* The writing page's own bell (#325), in its action row: the page covers the
+   App Bar and the floating bell. Its list drops down inside the page. */
+.messageInboxCompose {
+  position: relative;
+  top: auto;
+  right: auto;
+  z-index: auto;
+  flex: 0 0 auto;
+}
+
+.messageInboxCompose .inboxBell {
+  border-color: transparent;
+  background: transparent;
+}
+
+.messageInboxCompose .inboxPanel {
+  z-index: 5;
+}
+
+/* New mail: the bell flashes from its resting colour to bright yellow (the
+   App Bar's and the writing page's alike); no motion, a steady yellow. */
+.inboxBell[data-new-mail] {
+  color: #ffe033;
+  animation: inboxBellFlash 1.2s ease-in-out infinite;
+}
+
+@keyframes inboxBellFlash {
+  0%,
+  100% {
+    color: var(--mobile-chrome-text-secondary);
+  }
+  50% {
+    color: #ffe033;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inboxBell[data-new-mail] {
+    animation: none;
+    color: #ffe033;
+  }
+}
+
+.inboxItemMail {
+  cursor: pointer;
+}
+
+.inboxItemMail:hover {
+  background: #22222a;
 }
 
 .inboxHeader {
@@ -154,4 +206,11 @@
   margin-top: 2px;
   word-break: break-word;
   white-space: pre-wrap;
+}
+
+/* The new-mail item's count of the newest mails unread (#325). */
+.inboxDetail {
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.75;
 }

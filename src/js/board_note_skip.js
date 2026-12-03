@@ -216,6 +216,7 @@ BoardNoteSkip.prototype = {
     const c = this._core || {};
     return !!(
       (c.aidNavigation && c.aidNavigation.active) ||
+      (c.listRoute && c.listRoute.active) ||
       (c.longPush && c.longPush.busy) ||
       (c.compose && c.compose.busy) ||
       (c.logout && c.logout.active)

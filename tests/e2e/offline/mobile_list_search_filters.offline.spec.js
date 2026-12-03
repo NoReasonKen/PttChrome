@@ -1,17 +1,17 @@
 // The easy-reading article list's other search filters on the phone (#298).
 // Price, marked (G), same title (S) and thread starters (Backspace) are kinds of
 // the search sheet, continuing on a second segmented row next to the old four; the title kind has a
-// 排除 box for `!`. The digest is a mode, not a search: its one entry is in the
-// toolbar's More sheet (「文摘」, 「離開文摘」 inside it). PTT drops every search on
-// entering or leaving the digest (bbs.c#board_digest → board_select), and the
-// app's own stacked pages, search trail and results context go with them. Keys,
-// prompts and results are the desktop spec's (list_search_filters.offline.spec.js).
+// 排除 box for `!`. The digest is not a search: its one entry is in the
+// toolbar's More sheet (「文摘」), and it opens the board's gem area
+// (bbs.c#enter_digest) as a page over the list or results, which stay below.
+// The digest itself is mobile_gem_digest.offline.spec.js. Keys, prompts and
+// results are the desktop spec's (list_search_filters.offline.spec.js).
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const {
   bootNestedShortcutSearch, waitList, waitArticle, waitIdle, hinted, tapShortcut, tapCard, nativeBack
 } = require('../helpers/article_shortcut_search');
-const { recordHints, dashboardVisible, holdBackReply, heldBack } = require('../helpers/stack_routes');
+const { recordHints } = require('../helpers/stack_routes');
 
 const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
 const sheet = (page) => page.locator('[data-sheet="search"]');
@@ -40,7 +40,7 @@ const ownState = (page) => page.evaluate(() => {
     pages: app.navigationStack.stack.pages.length,
     layers: app.navigationStack.captured.filter(Boolean).length,
     trail: !!app.articleShortcutSearch.trail,
-    ptt: server.digest ? (server.filter ? 'digest+search' : 'digest') : server.filter ? 'results' : 'full'
+    ptt: server.surface === 'gem' ? 'digest' : server.filter ? 'results' : 'full'
   };
 });
 
@@ -231,39 +231,39 @@ test.describe('the board jump, in the More sheet', () => {
 });
 
 test.describe('the digest, in the More sheet', () => {
-  test('More holds the digest entry only; it turns into its exit inside the digest', async ({ page }) => {
+  test('More holds the digest entry only', async ({ page }) => {
     await openList(page);
     await page.locator('[data-key="__more"]').tap();
     await expect(page.locator('[data-panel="more"] [data-key^="__filter-"]')).toHaveCount(0);
     await expect(page.locator('[data-key="__digest"]')).toHaveText(await text(page, 'mobileToolbar_digest'));
-    await page.locator('[data-key="__digest"]').tap();
-    await waitList(page, { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic'] });
-    await listActive(page);
-    await page.locator('[data-key="__more"]').tap();
-    await expect(page.locator('[data-key="__digest"]')).toHaveText(await text(page, 'mobileToolbar_digestLeave'));
   });
 
-  test('entering and leaving the digest sends the Tab alone; the full list returns where it was', async ({ page }) => {
-    await openList(page);
-    await page.keyboard.press('ArrowDown');
-    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
-    await markSent(page);
-    await more(page, '__digest');
-    await waitList(page, { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic'] });
+  test('a digest longer than a page opens and fills with list prefetch on', async ({ page }) => {
+    await bootNestedShortcutSearch(page, { startAtMain: true, extraArticles: 60, digestExtras: true });
+    await ptt.applyPrefs(page, { enableEasyReading: true });
+    await page.evaluate(() => {
+      const server = window.__shortcutServer;
+      server.state.surface = 'list';
+      window.__app.onData(server.frame(true));
+    });
+    await waitList(page, { has: ['Alpha topic'] });
     await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['\t']);
-    await markSent(page);
+    await recordHints(page);
     await more(page, '__digest');
-    await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.surface)).toBe('gem');
+    await waitList(page, { has: ['Extra topic'], lacks: ['Alpha topic', 'Re: [Talk] Beta topic'] });
     await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['\t']);
-    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    await expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle), { timeout: 10000 }).toBe(true);
+    await page.waitForTimeout(1500); // sleep-ok: proves no step timeout comes afterwards; a negative assertion can only wait
+    expect(await hinted(page, '操作逾時')).toBe(false);
+    expect(await page.evaluate(() => window.__app.listSession.state)).toBe('active');
   });
 
-  // Two article shortcut searches stack their articles under the results. Tab
-  // from those results is PTT's board_digest: the searches are dropped there
-  // (board_select), so the app's stack, trail and context drop them too.
-  test('Tab from stacked search results leaves no search layer, trail or condition; Back is the digest\'s own', async ({ page }) => {
+  // Two article shortcut searches stack their articles under the results. The
+  // digest opened from those results is PTT's gem area (bbs.c#enter_digest):
+  // the search stays behind it, so the results stay as its live layer, with
+  // their trail, and Back from the digest shows them again.
+  test('the digest opened from stacked search results stacks over them; Back returns to the results', async ({ page }) => {
     await bootNestedShortcutSearch(page);
     await tapShortcut(page, 'author');
     await waitList(page, { has: ['Alpha topic', 'Beta topic'], lacks: ['Delta topic'] });
@@ -273,103 +273,22 @@ test.describe('the digest, in the More sheet', () => {
     await waitList(page, { has: ['Re: [Talk] Beta topic'], lacks: ['Alpha topic'] });
     await waitIdle(page);
     const before = await ownState(page);
-    expect(before.pages).toBeGreaterThanOrEqual(2);
-    expect(before.layers).toBeGreaterThanOrEqual(1);
     expect(before.trail).toBe(true);
+    expect(before.ptt).toBe('results');
 
     await markSent(page);
     await more(page, '__digest');
-    await waitList(page, { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic', 'Re: [Talk] Beta topic'] });
+    await expect.poll(async () => (await ownState(page)).ptt).toBe('digest');
     await listActive(page);
-    // Only the Tab went out: PTT dropped the searches, nothing is replayed.
     expect(await sentSinceMark(page)).toEqual(['\t']);
-    expect(await ownState(page)).toEqual({ pages: expect.any(Number), layers: 0, trail: false, ptt: 'digest' });
-    expect((await ownState(page)).pages).toBeLessThanOrEqual(1);
-    // No stacked layer is left to reveal.
-    await expect(page.locator('[data-stack-layer]:not([data-stack-parked])')).toHaveCount(0);
+    expect(await ownState(page)).toEqual({ pages: before.pages + 1, layers: before.layers + 1, trail: true, ptt: 'digest' });
 
-    // Back from the digest is the digest's own Left: PTT leaves it for the
-    // board's full list. No search comes back.
     await markSent(page);
     await nativeBack(page);
-    await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
+    await waitList(page, { has: ['Re: [Talk] Beta topic'], lacks: ['Alpha topic'] });
     await listActive(page);
     const lefts = await page.evaluate(() => window.__gestureSent.slice(window.__sentMark).filter((s) => s.startsWith('\x1b[D')));
     expect(lefts).toHaveLength(1);
-    expect(await ownState(page)).toMatchObject({ layers: 0, trail: false, ptt: 'full' });
-  });
-
-  test('inside the digest: leaving it drops the searches made there, with no layer or trail left', async ({ page }) => {
-    await openList(page);
-    await more(page, '__digest');
-    await waitList(page, { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic'] });
-    await listActive(page);
-    await openSheet(page, 'price');
-    await input(page).fill('300');
-    await input(page).press('Enter');
-    await waitList(page, { has: ['Delta topic'], lacks: ['Beta topic'] });
-    await listActive(page);
-    expect((await ownState(page)).ptt).toBe('digest+search');
-    // An article opened from those results stacks the list under it.
-    await tapCard(page, '[Talk] Delta topic');
-    await waitArticle(page, 'Delta');
-    await nativeBack(page);
-    await waitList(page, { has: ['Delta topic'], lacks: ['Beta topic'] });
-    await listActive(page);
-
-    await markSent(page);
-    await more(page, '__digest');
-    await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
-    await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['\t']);
-    expect(await ownState(page)).toMatchObject({ layers: 0, trail: false, ptt: 'full' });
-    await expect(page.locator('[data-stack-layer]:not([data-stack-parked])')).toHaveCount(0);
-  });
-
-  // The searches' pages go, the pages below the board's list stay: after the
-  // digest round trip, Back from the full list reveals the home dashboard the
-  // board was opened from at once, as it did before the reader searched.
-  test('2 stacked searches, 文摘, 離開文摘: Back still reveals the home layer at once', async ({ page }) => {
-    await bootNestedShortcutSearch(page, { startAtMain: true, homeMenu: true, dynamicRows: true, ptList: true });
-    await page.evaluate(() => {
-      const home = window.__app.homeDashboard;
-      home._state.fetchedAt = Date.now();
-      home._set({ boards: [{ name: 'Test', desc: 'controlled' }] });
-    });
-    await dashboardVisible(page);
-    await page.locator('#homeDashboard [data-home-board="Test"]').tap();
-    await waitList(page, { has: ['Alpha topic', 'Delta topic'] });
-    await listActive(page);
-    await tapCard(page, '[Talk] Alpha topic');
-    await waitArticle(page, 'Alpha');
-    await tapShortcut(page, 'author');
-    await waitList(page, { has: ['Alpha topic', 'Beta topic'], lacks: ['Delta topic'] });
-    await tapCard(page, '[Talk] Beta topic');
-    await waitArticle(page, 'Beta');
-    await tapShortcut(page, 'thread');
-    await waitList(page, { has: ['Re: [Talk] Beta topic'], lacks: ['Alpha topic'] });
-    await waitIdle(page);
-    const pages = () => page.evaluate(() => window.__app.navigationStack.stack.pages.map((p) =>
-      p.kind + (p.digest ? ':digest' : '') + (p.results ? ':results' : '')));
-    expect((await pages()).length).toBeGreaterThanOrEqual(5);
-
-    await more(page, '__digest');
-    await waitList(page, { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic'] });
-    await listActive(page);
-    // The digest stays over the board's full list, whose layer Back from it shows (#328).
-    expect(await pages()).toEqual(['home', 'articleList', 'articleList:digest']);
-    await more(page, '__digest');
-    await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
-    await listActive(page);
-    expect(await pages()).toEqual(['home', 'articleList']);
-    expect(await ownState(page)).toMatchObject({ trail: false, ptt: 'full' });
-
-    const release = await holdBackReply(page);
-    await nativeBack(page);
-    await heldBack(page);
-    await expect(page.locator('[data-stack-layer="home"]')).toBeVisible();
-    await release();
-    await dashboardVisible(page);
-    await expect(page.locator('[data-stack-layer="home"]')).toHaveCount(0, { timeout: 10000 });
+    expect(await ownState(page)).toEqual(before);
   });
 });

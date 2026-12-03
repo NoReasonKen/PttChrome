@@ -2,7 +2,7 @@
 // (mbbsd/bbs.c#whereami) as row texts. The rows follow its printf formats:
 // "%-40.40s %.13s" for the root, "%*s %-13.13s %-37.37s %.13s" under it.
 
-import { isWhereAmIScreen, parseWhereAmI, whereAmIPaused } from "../../src/js/whereami_parse";
+import { isWhereAmIScreen, parseGemWhereAmI, parseWhereAmI, whereAmIPaused } from "../../src/js/whereami_parse";
 
 const ROWS = 24;
 const PAUSE = "                         請按任意鍵繼續";
@@ -91,5 +91,57 @@ describe("parseWhereAmI", () => {
     expect(parseWhereAmI(noPath)).toBeNull();
     expect(parseWhereAmI(["【板主:test】", "我在哪?", "", "", ""])).toBeNull();
     expect(parseWhereAmI(["Test 看板", "", "", "", "", ""])).toBeNull();
+  });
+});
+
+// A gem directory's Ctrl-W / Ctrl-Y (#325) is gem.c#a_where_am_i, not
+// bbs.c#whereami: 「我在哪？ 」 and the z path on row 1, the root's title on
+// row 2, then each level indented one column deeper, "%2d. %s": its number in
+// the level above and its title, the last one the item under the cursor;
+// vmsg's pause on the last row.
+function gemScreen(lines, { zpath = "z-3-1", pause = PAUSE } = {}) {
+  const out = ["【精華文章】  ◆ [文摘]  看板《Test》", "我在哪？ " + zpath, ...lines];
+  while (out.length < ROWS - 1) out.push("");
+  out.push(pause);
+  return out;
+}
+
+describe("parseGemWhereAmI", () => {
+  test("reads the z path and every level, root first, with its number", () => {
+    const rows = gemScreen(["Test 精華區", "  3. [收藏] Kept", "   1. Alpha topic"]);
+    expect(isWhereAmIScreen(rows)).toBe(true);
+    expect(whereAmIPaused(rows)).toBe(true);
+    expect(parseWhereAmI(rows)).toBeNull();
+    expect(parseGemWhereAmI(rows)).toEqual({
+      gem: true,
+      zpath: "z-3-1",
+      levels: [
+        { num: null, title: "Test 精華區" },
+        { num: 3, title: "[收藏] Kept" },
+        { num: 1, title: "Alpha topic" },
+      ],
+    });
+  });
+
+  test("a level left out of a deep path reads as PTT's elision", () => {
+    const rows = gemScreen(["Test 精華區", "  1. A", "  ... (中間已省略) ...", "    12. Deep item"], { zpath: "z-1-...-12" });
+    expect(parseGemWhereAmI(rows).levels).toEqual([
+      { num: null, title: "Test 精華區" },
+      { num: 1, title: "A" },
+      { num: null, title: "... (中間已省略) ...", elided: true },
+      { num: 12, title: "Deep item" },
+    ]);
+  });
+
+  test("an empty directory's item has no title", () => {
+    expect(parseGemWhereAmI(gemScreen(["Test 精華區", "  1. "], { zpath: "z-1" })).levels)
+      .toEqual([{ num: null, title: "Test 精華區" }, { num: 1, title: "" }]);
+  });
+
+  test("null for the board's 我在哪, a level without its number, or no level", () => {
+    expect(parseGemWhereAmI(screen(TWO_LEVELS))).toBeNull();
+    expect(parseGemWhereAmI(gemScreen(["Test 精華區", "  [收藏] Kept"]))).toBeNull();
+    expect(parseGemWhereAmI(gemScreen([]))).toBeNull();
+    expect(parseGemWhereAmI(gemScreen(["Test 精華區", "  1. A"], { zpath: "" }))).toBeNull();
   });
 });

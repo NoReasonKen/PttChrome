@@ -11,6 +11,8 @@ import {
   openToolbarCompose,
 } from "../../src/js/mobile_toolbar";
 import { KeyMap } from "../../src/js/term_keyboard";
+import { zh_TW } from "../../src/js/zh_TW_messages";
+import { en_US } from "../../src/js/en_US_messages";
 
 const ROWS = 24;
 const frame = (rows) => {
@@ -182,14 +184,16 @@ describe("toolbarContextFromFacts", () => {
     expect(toolbarContextFromFacts(frame(LIST), 2).whereAmI).toBeFalsy();
     expect(sameToolbarContext({ search: [], whereAmI: true }, { search: [], whereAmI: false })).toBe(false);
   });
-  // #298: the digest is a mode with one More entry, on the article list only.
-  test("digest entry (More): enter or leave by the caption; none on the mailbox or an article", () => {
+  // #298, #325: one More entry, 文摘, on the article list only; the digest
+  // is a gem directory, which has no entry of its own to leave it.
+  test("digest entry (More): on any article list; none on the mailbox or an article", () => {
     expect(EMPTY_TOOLBAR_CONTEXT.digest).toBeNull();
     expect(toolbarContextFromFacts(frame(LIST), 2).digest).toBe("digest");
-    expect(toolbarContextFromFacts(frame({ ...LIST, 23: " 文摘列表  [←]離開 [→]閱讀" }), 2).digest).toBe("digestLeave");
+    expect(toolbarContextFromFacts(frame({ ...LIST, 23: " 文摘列表  [←]離開 [→]閱讀" }), 2).digest).toBe("digest");
     expect(toolbarContextFromFacts(frame(MAIL_LIST), 2).digest).toBeNull();
     expect(toolbarContextFromFacts(frame({ 23: READ_ROW }), 3).digest).toBeNull();
-    expect(sameToolbarContext({ search: [], digest: "digest" }, { search: [], digest: "digestLeave" })).toBe(false);
+    expect(zh_TW.mobileToolbar_digestLeave).toBeUndefined();
+    expect(en_US.mobileToolbar_digestLeave).toBeUndefined();
   });
   test("設為全部已讀（更多）：只有文章列表；prompt 開著、文章、主功能表不給", () => {
     expect(toolbarContextFromFacts(frame(LIST), 2).markAllRead).toBe(true);

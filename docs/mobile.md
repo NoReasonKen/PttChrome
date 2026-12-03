@@ -460,7 +460,17 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
   （`mobileToolbarContext` 的 `appBar` 欄位、`sameToolbarContext` 一併比）。判斷順序：pageState 3 → article（`view._articleTitle`，
   與 `_articleAuthor/_articleBoard` 同一個檔頭事件記；副標＝看板）；文章列表（listOwner 或 `boardListContextKind==='article-list'`；
   row 0 是 `【板主:x】` ⇒ 必須先於 menu）→ `parseBoardName`；看板列表 → row 0【X】；其他 row 0【X】（`screen_titles.parseHeaderTitle`）→ menu；
-  都不是 ⇒ 沿用 prev（不閃）。`newMail`＝row 0 含「你有新信件」（`menu.c#redraw_title`）。
+  都不是 ⇒ 沿用 prev（不閃）。
+- A gem directory (a board's digest, #325, docs/easy-reading.md 「看板文摘」) is a list of its own: title 「文摘」 at the
+  digest's root and a nested directory's own title (its ◆ dropped), the board as subtitle (`gemBar`). The row 0 title
+  that `mailAlert` replaces with 你有新信件 comes from the stack's record of the directory opened (`opts.gemTitle`).
+- The new-mail hint is not part of `appBarFromFacts`, and is the inbox bell alone (no 新信件 text badge): the bell
+  (`MessageInbox`, `data-new-mail`, aria-label names the new mail) flashes from its resting white to bright yellow
+  (`inboxBellFlash`; `prefers-reduced-motion`: steady yellow). It reads the inbox's mail state
+  (`message_inbox` `state.mail`, docs/message-inbox.md) live, so no copy of the App Bar kept with a live layer, a held
+  article or a page over the screen can show an old one (#325). It shows on every screen, articles included, and
+  whether or not the inbox is on. Guarded by `mobile_mail_easy_reading.offline.spec.js` ("the App Bar new-mail hint"),
+  `tests/unit/mobile_app_bar.test.jsx` and `tests/unit/message_inbox.test.js`.
 - Articles show three lines (#66, the owner's decision): the title; the author ID with nickname (the 作者 row
   without its board field, `view._articleByline`); the board on the left and the time on the right (the header's 時間
   row as PTT shows it, `view._articleTime`). Lines 2 and 3 use the subtitle style (12px, line height 16px). Other
@@ -500,7 +510,7 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
   `tests/unit/article_hold.test.js`.
 - **無返回鍵**（使用者定案）。AID 跳文的「返回原文」不屬 App Bar：是浮在 App Bar 正下方置中的 `components/AidBackButton`（桌機共用，見 `docs/easy-reading.md`「返回原文」UI）；**不可放底部**（會被工具列蓋掉，回歸守 `mobile_app_bar.offline.spec.js`）。事件規則同工具列（mousedown preventDefault＋stopPropagation）。z-index 150（低於 Mantine overlay 200）。
 - **點標題捲回頂端**（pref `mobileAppBarScrollTop`，預設開）：`app_bar_scroll_top.scrollContentToTop`，只綁在標題塊
-  （新信徽章、收件匣不算）。捲動對象：首頁儀表板開著 ⇒ 它的容器；卡片列表視口在 DOM 上 ⇒ `screen.scrollListTo(0)`
+  （收件匣鈴鐺不算）。捲動對象：首頁儀表板開著 ⇒ 它的容器；卡片列表視口在 DOM 上 ⇒ `screen.scrollListTo(0)`
   （**不可直接寫列表視口的 scrollTop**：頂端保留區會被算進去，平滑動畫也會被保留區重設殺掉）；其餘 ⇒ `view.mainDisplay`。
   自己不送鍵；列表捲到頂後照平常往上捲的規則補頁。reduced-motion 直接跳。守護 unit `app_bar_scroll_top`、offline e2e `mobile_app_bar`。
 - Geometry: height `MOBILE_APPBAR_PX` (64 = 22 + 16 + 16 + 5 above and below; #66 raised it from 48 for three lines)
@@ -602,3 +612,8 @@ explicitly focused keyboard control; restoration does not depend on mouseover.
   focus trap 把焦點搬進 sheet／對話框時新焦點會**繼承** `:focus-visible` ⇒ 點開就有焦點框。改記最後一次輸入
   （capture 的 pointerdown／keydown → `<html data-input-modality>`），`main.css` 在 `pointer` 時拿掉 `:focus-visible` 的 outline。
   守護 `focus_ring.test.js`、`mobile_sheet.offline.spec.js`。
+
+- The writing page's own inbox bell (`MessageInbox placement="compose"`, beside Send; the page covers the App Bar) shows only while
+  something is new (new mail or unread water balls) or its list is open; icon only, the same flash. The inbox panel is
+  never wider than the viewport minus 16px (`max-width`), and the writing page's one is fixed to the right edge under the
+  bell, so it is always fully on screen (#325). Cancel and the Send group do not shrink, the title truncates.

@@ -1,0 +1,276 @@
+// The inbox's new-mail item (src/js/mail_jump.js, #325): which pages open the
+// mailbox list and how, against a fake core. The keys' answer and the page
+// stack are covered end to end by
+// tests/e2e/offline/mobile_inbox_mail_jump.offline.spec.js.
+
+// Only what mail_jump takes from them: their real graphs import each other.
+vi.mock("../../src/js/article_search", () => ({
+  submitSerializedSteps: vi.fn(),
+  beginBoardSearchHold: vi.fn(),
+  searchGateFacts: vi.fn(),
+}));
+vi.mock("../../src/js/article_hold", () => ({ articlePresented: vi.fn() }));
+vi.mock("../../src/js/reading_record", () => ({ recordFor: vi.fn() }));
+
+import { openMailbox, openFromScreen, mailJumpBusy, LEAVE_SETTLE_MS } from "../../src/js/mail_jump";
+import { submitSerializedSteps, beginBoardSearchHold, searchGateFacts } from "../../src/js/article_search";
+import { articlePresented } from "../../src/js/article_hold";
+import { recordFor } from "../../src/js/reading_record";
+import { HINT_ERROR } from "../../src/js/status_hint";
+import { setupI18n } from "../../src/js/i18n";
+
+beforeAll(() => setupI18n());
+
+const BUSY = "指令處理中，請稍候再試";
+const FAIL = "開不了信箱";
+const PLAIN_LIST = { list: { mode: "plain", board: "Test" } };
+
+// on: 'list' (Test's full article list), 'article' (an easy-reading article of
+// Test), 'mail' (a mail read from the mailbox), 'mailbox', 'home' or 'prompt'.
+function setup({ on = "list", compose = null, bookmark = PLAIN_LIST } = {}) {
+  const hold = { land: vi.fn(), release: vi.fn(), opened: vi.fn(), holding: false };
+  beginBoardSearchHold.mockReturnValue(hold);
+  searchGateFacts.mockReturnValue({ inputField: false, rowTexts: [] });
+  articlePresented.mockReturnValue(on === "article" || on === "mail");
+  const record = { begin: vi.fn(() => bookmark), end: vi.fn() };
+  recordFor.mockReturnValue(record);
+  submitSerializedSteps.mockReset();
+  submitSerializedSteps.mockReturnValue(true);
+  const left = { kind: on === "article" ? "article" : "articleList" };
+  const core = {
+    buf: {
+      pageState: { list: 2, mailbox: 2, article: 3, mail: 3, home: 1, prompt: 5 }[on],
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    },
+    view: { flashListHint: vi.fn() },
+    listSession: { state: "active", _renderMode: "buffer", isMailList: () => on === "mailbox" },
+    easyReading: { _readingMail: () => on === "mail" },
+    aidNavigation: {
+      readingBoard: () => "Test",
+      currentPostAid: () => ({ board: "Test", aid: "1gIeu-3A" }),
+      back: vi.fn(),
+    },
+    articleGestures: {
+      holdsInput: () => false,
+      captureMailboxLayer: vi.fn(() => left),
+      mailboxEnded: vi.fn(),
+      dropPendingLayer: vi.fn(),
+    },
+    navigationStack: { handingOff: false },
+    homeDashboard: { state: { visible: on === "home", fetching: false }, openMail: vi.fn(() => true) },
+    commandQueue: { idle: true, enqueue: vi.fn() },
+    sendNavKeyAsUser: vi.fn(() => true),
+    composeController: compose,
+  };
+  return { core, hold, record, left };
+}
+
+const hints = (core) => core.view.flashListHint.mock.calls.map((c) => [c[0], c[2]]);
+const stepOf = () => submitSerializedSteps.mock.calls[0][1][0];
+
+describe("from a page PTT's Ctrl+Z answers on", () => {
+  // The wait for the mailbox list to be presented never runs out here.
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test("a board's full list sends Ctrl+Z m and keeps the list under the mailbox", () => {
+    const { core, hold, left } = setup();
+    expect(openMailbox(core)).toBe(true);
+    expect(submitSerializedSteps).toHaveBeenCalledWith(core, expect.any(Array), { kind: "mail-jump" });
+    expect(stepOf().keys).toBe("\x1am");
+    expect(core.articleGestures.captureMailboxLayer).toHaveBeenCalled();
+    stepOf().onDone(true);
+    expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, expect.objectContaining({ kind: "board", board: "Test" }));
+    expect(hold.land).toHaveBeenCalled();
+    expect(hints(core)).toEqual([]);
+  });
+
+  test("an article is left for its list in the same send; its route back is its code", () => {
+    const { core, left } = setup({ on: "article" });
+    expect(openMailbox(core)).toBe(true);
+    expect(stepOf().keys).toBe("\x1b[D\x1am");
+    stepOf().onDone(true);
+    expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, expect.objectContaining({ kind: "aid", board: "Test", aid: "1gIeu-3A" }));
+  });
+
+  // PTT's gem area answers no Ctrl+Z of its own: a gem page (#325) is left
+  // for its board's list first, one ← per gem level, in the same send.
+  test("a gem directory is left for its board's list, one ← per level, then Ctrl+Z m", () => {
+    const { core } = setup();
+    core.listSession.isGemList = () => true;
+    core.navigationStack.gemDepth = () => 2;
+    expect(openMailbox(core)).toBe(true);
+    expect(stepOf().keys).toBe("\x1b[D\x1b[D\x1am");
+  });
+
+  test("a gem item is left for its directory, then for its board's list", () => {
+    const { core } = setup({ on: "article" });
+    core.listSession.gemArticleShown = () => true;
+    core.aidNavigation.currentPostAid = () => null;
+    core.navigationStack.gemDepth = () => 1;
+    expect(openMailbox(core)).toBe(true);
+    expect(stepOf().keys).toBe("\x1b[D\x1b[D\x1am");
+  });
+
+  test("a gem page the stack does not know is left by one ←", () => {
+    const { core } = setup();
+    core.listSession.isGemList = () => true;
+    expect(openMailbox(core)).toBe(true);
+    expect(stepOf().keys).toBe("\x1b[D\x1am");
+  });
+
+  test("results kept with a search to run again come back by their board", () => {
+    const { core, left } = setup({ bookmark: { list: { mode: "select", board: "Test" } } });
+    Object.assign(left, { board: "Test", layer: { listPage: { search: { board: "Test", filters: [{ kind: "title", value: "Beta" }] } } } });
+    expect(openMailbox(core)).toBe(true);
+    expect(core.articleGestures.captureMailboxLayer).toHaveBeenCalled();
+    expect(core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
+    stepOf().onDone(true);
+    expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, expect.objectContaining({ kind: "board", board: "Test", list: null }));
+  });
+
+  test("a list with no route back (results whose search cannot run again) opens the mailbox with no page kept", () => {
+    const { core } = setup({ bookmark: { list: { mode: "select", board: "Test" } } });
+    expect(openMailbox(core)).toBe(true);
+    expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
+    stepOf().onDone(true);
+    expect(core.articleGestures.mailboxEnded).not.toHaveBeenCalled();
+  });
+
+  test("PTT not showing the mailbox fails with a hint and drops the page kept", () => {
+    const { core, hold, record } = setup();
+    openMailbox(core);
+    stepOf().onFail();
+    expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
+    expect(hold.release).toHaveBeenCalled();
+    expect(record.end).toHaveBeenCalledWith(expect.anything(), "fail");
+    expect(hints(core)).toEqual([[FAIL, HINT_ERROR]]);
+  });
+
+  test("a send the wire refuses drops the page kept and gives the busy hint", () => {
+    const { core, hold } = setup();
+    submitSerializedSteps.mockReturnValue(false);
+    expect(openMailbox(core)).toBe(false);
+    expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
+    expect(hold.release).toHaveBeenCalled();
+    expect(hints(core)).toEqual([[BUSY, undefined]]);
+  });
+
+  test("an empty mailbox clears PTT's notice and goes back to the page by its route", () => {
+    const { core, hold } = setup();
+    openMailbox(core);
+    stepOf().onDone({ empty: true });
+    expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
+    const clear = core.commandQueue.enqueue.mock.calls[0][0];
+    expect(clear.keys).toBe(" ");
+    clear.onDone();
+    expect(hold.land).toHaveBeenCalled();
+    expect(hints(core)).toEqual([["信箱裡沒有信", undefined]]);
+    expect(core.aidNavigation.back).toHaveBeenCalledWith(null, { origin: expect.objectContaining({ kind: "board", board: "Test" }) });
+  });
+
+  test("an empty mailbox from a list reached by ZA takes that list's route, with the page held until it ends", () => {
+    const { core, hold, left } = setup();
+    const route = { kind: "userList", root: "\x1au", view: "friends", label: "" };
+    left.listRoute = route;
+    core.listRoute = { run: vi.fn(() => true) };
+    openMailbox(core);
+    stepOf().onDone({ empty: true });
+    core.commandQueue.enqueue.mock.calls[0][0].onDone();
+    expect(core.aidNavigation.back).not.toHaveBeenCalled();
+    expect(core.listRoute.run).toHaveBeenCalledWith(route, expect.any(Function));
+    expect(hold.land).not.toHaveBeenCalled();
+    core.listRoute.run.mock.calls[0][1]({ ok: true });
+    expect(hold.land).toHaveBeenCalled();
+  });
+});
+
+describe("other pages", () => {
+  test("the home dashboard opens it as its mailbox button does", () => {
+    const { core } = setup({ on: "home" });
+    expect(openMailbox(core)).toBe(true);
+    expect(core.homeDashboard.openMail).toHaveBeenCalled();
+    expect(submitSerializedSteps).not.toHaveBeenCalled();
+  });
+
+  test("the mailbox list shown already sends nothing; a mail read from it goes back to the list", () => {
+    const shown = setup({ on: "mailbox" });
+    expect(openMailbox(shown.core)).toBe(true);
+    expect(submitSerializedSteps).not.toHaveBeenCalled();
+    const mail = setup({ on: "mail" });
+    expect(openMailbox(mail.core)).toBe(true);
+    expect(mail.core.sendNavKeyAsUser).toHaveBeenCalledWith("ArrowLeft");
+    expect(submitSerializedSteps).not.toHaveBeenCalled();
+  });
+
+  test("a prompt or a screen Ctrl+Z does not answer on sends nothing and says so", () => {
+    const { core } = setup({ on: "prompt" });
+    expect(openMailbox(core)).toBe(false);
+    expect(submitSerializedSteps).not.toHaveBeenCalled();
+    expect(hints(core)).toEqual([[FAIL, HINT_ERROR]]);
+  });
+
+  test("another PTT sequence running refuses the tap with its own hint", () => {
+    const { core } = setup();
+    core.articleHold = { held: true };
+    expect(mailJumpBusy(core)).toBeTruthy();
+    expect(openMailbox(core)).toBe(false);
+    expect(submitSerializedSteps).not.toHaveBeenCalled();
+    expect(hints(core)).toHaveLength(1);
+    const handoff = setup();
+    handoff.core.navigationStack.handingOff = true;
+    expect(openFromScreen(handoff.core)).toBe(false);
+    expect(hints(handoff.core)).toEqual([[BUSY, undefined]]);
+  });
+});
+
+describe("from the writing page", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const composeAt = (mode) => {
+    const c = { mode, shown: true, leaveThen: vi.fn((next) => { c.next = next; return true; }) };
+    return c;
+  };
+
+  test("the page is left first; the mailbox opens from the page it was opened from once that is back", () => {
+    vi.useFakeTimers();
+    const compose = composeAt("writing");
+    const { core } = setup({ compose });
+    expect(openMailbox(core)).toBe(true);
+    expect(compose.leaveThen).toHaveBeenCalled();
+    expect(submitSerializedSteps).not.toHaveBeenCalled();
+    // The page closed, but PTT's list is not back yet.
+    compose.shown = false;
+    core.commandQueue.idle = false;
+    compose.next();
+    vi.advanceTimersByTime(200);
+    expect(submitSerializedSteps).not.toHaveBeenCalled();
+    core.commandQueue.idle = true;
+    vi.advanceTimersByTime(100);
+    expect(submitSerializedSteps).toHaveBeenCalledTimes(1);
+    expect(stepOf().keys).toBe("\x1am");
+  });
+
+  test("a screen that never settles is tried as it is after LEAVE_SETTLE_MS", () => {
+    vi.useFakeTimers();
+    const compose = composeAt("writing");
+    const { core } = setup({ compose });
+    openMailbox(core);
+    compose.shown = false;
+    core.buf._settleTimer = 1;
+    compose.next();
+    vi.advanceTimersByTime(LEAVE_SETTLE_MS - 100);
+    expect(submitSerializedSteps).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(submitSerializedSteps).toHaveBeenCalledTimes(1);
+  });
+
+  test("a compose screen other than the writing page refuses the tap", () => {
+    const compose = composeAt("sending");
+    const { core } = setup({ compose });
+    expect(openMailbox(core)).toBe(false);
+    expect(compose.leaveThen).not.toHaveBeenCalled();
+    expect(hints(core)).toEqual([[BUSY, undefined]]);
+  });
+});

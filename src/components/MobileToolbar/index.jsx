@@ -42,6 +42,7 @@ import {
   openToolbarCompose,
   THREAD_NAV_KEYS,
   toolbarSlots,
+  GEM_NAV_KEYS,
 } from "../../js/mobile_toolbar";
 import { toolbarDiag, toolbarContextId } from "../../js/toolbar_diag";
 import { userListToggleLabel } from "../../js/user_list";
@@ -496,6 +497,17 @@ export const MobileToolbar = ({
       whenReady(() => dl.shareCurrentPostLink(title));
   }, [pttchrome, context, whenReady]);
 
+  // 到原文 over a gem item (#325): the post it copies, by its URL line's code.
+  const onGemOrigin = useCallback(() => {
+    setPanel(null);
+    setConfirmLogout(false);
+    whenReady(() => {
+      const nav = pttchrome.aidNavigation;
+      if (!nav?.jumpToGemOrigin?.())
+        pttchrome.view?.flashListHint?.(i18n("gemOrigin_failed"), 3000);
+    });
+  }, [pttchrome, whenReady]);
+
   // Switch board (#262): over an easy-reading article it opens the board sheet
   // like `s` does; with easy reading off the native `s` is the way.
   const onSwitchBoard = useCallback(() => {
@@ -760,7 +772,7 @@ export const MobileToolbar = ({
           IconThumbUp,
           i18n("mobileToolbar_push"),
           pushAction,
-          { aria: i18n("mobileKeypad_push") },
+          { aria: i18n("mobileKeypad_push"), disabled: !!context.gemArticle },
         );
       case "search":
         return navBtn(
@@ -777,6 +789,7 @@ export const MobileToolbar = ({
             context.mail ? "mobileToolbar_replyMail" : "mobileToolbar_reply",
           ),
           () => sendAction("reply"),
+          { disabled: !!context.gemArticle },
         );
       case "post":
         return navBtn(
@@ -786,6 +799,7 @@ export const MobileToolbar = ({
             context.postMail ? "mobileToolbar_postMail" : "mobileToolbar_post",
           ),
           () => sendAction("post"),
+          { disabled: !!context.gemList },
         );
       case "refresh":
         // 冷卻中：反灰＋倒數秒數取代 label（倒數由 screenRefresh.cooldownLeftMs 驅動，
@@ -1129,11 +1143,25 @@ export const MobileToolbar = ({
             {i18n("mobileToolbar_share")}
           </button>
         ) : null}
-        {context.postInfo ? (
+        {context.gemArticle ? (
+          <button
+            type="button"
+            className="nomouse_command mobileSheetItem pttRipple"
+            data-key="__gemOrigin"
+            disabled={!context.gemOrigin}
+            onClick={onGemOrigin}
+          >
+            {i18n("gemOrigin")}
+          </button>
+        ) : null}
+        {/* A digest item (#325) keeps it greyed: it needs the board's
+            article list. */}
+        {context.postInfo || context.gemArticle ? (
           <button
             type="button"
             className="nomouse_command mobileSheetItem pttRipple"
             data-key="__postInfo"
+            disabled={!context.postInfo}
             onClick={onPostInfo}
           >
             {i18n("postInfo_title")}
@@ -1167,6 +1195,7 @@ export const MobileToolbar = ({
                 type="button"
                 className="nomouse_command mobileSheetItem pttRipple"
                 data-key={k.key}
+                disabled={!!context.gemArticle && !GEM_NAV_KEYS.includes(k.key)}
                 onClick={() => {
                   setPanel(null);
                   sendKey(k.key);

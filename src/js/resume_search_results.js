@@ -18,8 +18,6 @@ export function resumeSearchResults(core, context, done, position) {
     return;
   }
   const bookmark = recordFor(core).begin('article-search');
-  // A search made inside the digest keeps the 文摘列表 caption (context digest first).
-  const inDigest = search.filters[0].kind === 'digest';
   let finished = false;
   const finish = (ok, restored = {}) => {
     if (finished) return;
@@ -64,7 +62,8 @@ export function resumeSearchResults(core, context, done, position) {
     if (finished) return;
     const filter = search.filters[index];
     hold();
-    const thread = filter.kind === 'thread';
+    // A same-title search runs on a row: S, after that row is selected.
+    const thread = filter.kind === 'thread' || (filter.kind === 'sameTitle' && filter.num != null);
     const steps = thread ? null : buildSearchSteps(filter.kind, filter.value);
     if (!thread && !steps) return finish(false);
     const submit = () => enqueue({
@@ -73,7 +72,7 @@ export function resumeSearchResults(core, context, done, position) {
       expect: (snapshot, facts) => {
         const last = facts.rowTexts[facts.rows - 1] || '';
         if (facts.curY === facts.rows - 1 && SEARCH_RESULT_NOTICE.test(last)) return { notice: true };
-        return searchResultsLanded(facts, search.board, inDigest) ? { results: true } : false;
+        return searchResultsLanded(facts, search.board) ? { results: true } : false;
       },
       onDone: result => {
         if (result.notice) return dismissFailure();
@@ -81,9 +80,9 @@ export function resumeSearchResults(core, context, done, position) {
         else restoreSearchResultPosition(core, search, position, restored => finish(!restored.interrupted, restored));
       }
     });
-    // A prompt-less filter (Backspace) is one step, with no prompt to open. A
-    // thread inside the digest selects its digest row first, as a repeat does
-    // (#328); a row with another subject now cannot be replaced by a guess.
+    // A prompt-less filter (Backspace) is one step, with no prompt to open. An
+    // S added to results selects its result row first, as a repeat does
+    // (#325); a row with another subject now cannot be replaced by a guess.
     if (thread && filter.num) enqueue({
       ...threadRowStep(filter), kind: 'search-resume-select',
       onDone: result => result.selected ? submit() : finish(false)

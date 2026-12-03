@@ -2,9 +2,9 @@
 // A price, G marked (m/s) and S same title / Backspace thread starters are kinds
 // of the search sheet next to title, author, push and board; `!` is the title
 // kind's 排除 box. Keys: A, G and ! open the sheet on their kind; S, Backspace
-// and Tab send at once. Tab is the digest, a mode: PTT drops every search on
-// entering or leaving it (bbs.c#board_digest → board_select), and so do the
-// app's own search trail and context. Prompts and results follow pttbbs
+// and Tab send at once. Tab opens the board's digest, a directory of its gem
+// area (bbs.c#enter_digest), shown as a list of its own. Prompts and results
+// follow pttbbs
 // read.c#select_read / ask_filter_predicate; the controlled PTT is
 // helpers/article_shortcut_search.js. The phone's entrances are in
 // mobile_list_search_filters.offline.spec.js.
@@ -316,96 +316,26 @@ test.describe('same title (S) and thread starters (Backspace) keys', () => {
   });
 });
 
-// The digest is a mode: PTT drops the search on entering and leaving it
-// (bbs.c#board_digest), and the app's own trail, context and stacked pages go too.
-const ownState = (page) => page.evaluate(() => {
-  const app = window.__app;
-  return {
-    trail: !!app.articleShortcutSearch.trail,
-    layers: document.querySelectorAll('[data-stack-layer]').length,
-    surface: window.__shortcutServer.state.digest ? 'digest' : window.__shortcutServer.state.filter ? 'results' : 'full'
-  };
+// The digest is a directory of the board's gem area (bbs.c#enter_digest), held
+// as an easy-reading list of its own; Left leaves it for the list it came from.
+const gemShown = (page) => page.evaluate(() => {
+  const ls = window.__app.listSession;
+  return window.__shortcutServer.state.surface === 'gem' && ls.state === 'active' && ls.isGemList();
 });
 
 test.describe('digest (Tab)', () => {
-  test('Tab enters the digest list; Tab again returns to the full list where it was', async ({ page }) => {
+  test('Tab opens the digest in the board\'s gem area; Left returns to the full list where it was', async ({ page }) => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
     await expect.poll(() => selectedNum(page)).toBe(102);
     await markSent(page);
     await page.keyboard.press('Tab');
-    await waitList(page, { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic'] });
+    await expect.poll(() => gemShown(page)).toBe(true);
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['\t']);
-    await markSent(page);
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowLeft');
     await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
     await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['\t']);
     await expect.poll(() => selectedNum(page)).toBe(102);
-  });
-
-  test('Tab inside search results drops the searches, as PTT does (no conditions carried)', async ({ page }) => {
-    await openList(page);
-    await page.keyboard.press('Backspace');
-    await waitList(page, { has: ['Alpha topic'], lacks: ['Re: [Talk] Beta topic'] });
-    await listActive(page);
-    await markSent(page);
-    await page.keyboard.press('Tab');
-    await waitList(page, { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic'] });
-    await listActive(page);
-    // Only the Tab went out: nothing is replayed after it.
-    expect(await sentSinceMark(page)).toEqual(['\t']);
-    expect(await page.evaluate(() => window.__shortcutServer.state.filter)).toBeNull();
-    // The digest's own Left leaves it for the full list; no search comes back.
-    await page.keyboard.press('ArrowLeft');
-    await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic', 'Re: [Talk] Beta topic'] });
-  });
-
-  test('a search inside the digest is ordinary; Tab leaving it drops that search too', async ({ page }) => {
-    await openList(page);
-    await page.keyboard.press('Tab');
-    await waitList(page, { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic'] });
-    await listActive(page);
-    await page.keyboard.press('A');
-    await submitSheet(page, '300');
-    await waitList(page, { has: ['Delta topic'], lacks: ['Beta topic'] });
-    await listActive(page);
-    // Exclude is allowed inside a search made in the digest.
-    await page.keyboard.press('!');
-    await expect(dialog(page).getByRole('checkbox')).toBeEnabled();
-    await page.keyboard.press('Escape');
-    await expect(dialog(page)).toHaveCount(0);
-    await markSent(page);
-    await page.keyboard.press('Tab');
-    await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
-    await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['\t']);
-    expect(await ownState(page)).toMatchObject({ surface: 'full', trail: false });
-  });
-
-  test('the digest keeps the search keys: A works inside it', async ({ page }) => {
-    await openList(page);
-    await page.keyboard.press('Tab');
-    await waitList(page, { has: ['Beta topic'], lacks: ['Alpha topic'] });
-    await listActive(page);
-    await page.keyboard.press('Shift+A');
-    await expect(dialog(page)).toBeVisible();
-  });
-
-  test('Left leaves a search made in the digest for the digest, then the digest for the full list', async ({ page }) => {
-    await openList(page);
-    await page.keyboard.press('Tab');
-    await waitList(page, { has: ['Beta topic'], lacks: ['Alpha topic'] });
-    await listActive(page);
-    await page.keyboard.press('A');
-    await submitSheet(page, '300');
-    await waitList(page, { has: ['Delta topic'], lacks: ['Beta topic'] });
-    await listActive(page);
-    await page.keyboard.press('ArrowLeft');
-    await waitList(page, { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic'] });
-    await listActive(page);
-    await page.keyboard.press('ArrowLeft');
-    await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
   });
 });

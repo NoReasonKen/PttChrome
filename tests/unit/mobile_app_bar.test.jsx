@@ -11,6 +11,9 @@ import { MobileAppBar } from "../../src/components/MobileAppBar";
 import { MOBILE_APPBAR_PX } from "../../src/js/mobile_layout";
 import { setupI18n, i18n } from "../../src/js/i18n";
 import appBarCss from "../../src/components/MobileAppBar/MobileAppBar.css?raw";
+import inboxCss from "../../src/components/MessageInbox/MessageInbox.css?raw";
+import { MessageInbox } from "../../src/js/message_inbox";
+import { DEFAULT_PREFS, writeValues } from "../../src/js/pref_storage";
 
 beforeAll(() => {
   setupI18n();
@@ -19,7 +22,7 @@ beforeAll(() => {
 function makeCore({ mobile = true, appBar } = {}) {
   const listeners = new Set();
   const ctxListeners = new Set();
-  let ctx = { push: false, search: [], appBar: appBar || { kind: "menu", title: "主功能表", subtitle: "", newMail: false } };
+  let ctx = { push: false, search: [], appBar: appBar || { kind: "menu", title: "主功能表", subtitle: "" } };
   return {
     mobile,
     onMobileChange: (fn) => {
@@ -54,20 +57,63 @@ test("非手機不渲染；mobile 變化時跟著出現／消失", () => {
   expect(bar()).toBeNull();
 });
 
-test("標題／副標／新信件跟著畫面走；空標題顯示預設名", () => {
+test("標題／副標跟著畫面走；空標題顯示預設名", () => {
   const core = makeCore();
   render(<MobileAppBar pttchrome={core} />);
   expect(bar().querySelector('[data-key="__title"]').textContent).toBe("主功能表");
   expect(bar().querySelector('[data-key="__subtitle"]')).toBeNull();
-  act(() => core.setAppBar({ kind: "article", title: "[問卦] 測試", subtitle: "Gossiping", newMail: false }));
+  act(() => core.setAppBar({ kind: "article", title: "[問卦] 測試", subtitle: "Gossiping" }));
   expect(bar().dataset.kind).toBe("article");
   expect(bar().querySelector('[data-key="__title"]').textContent).toBe("[問卦] 測試");
   expect(bar().querySelector('[data-key="__subtitle"]').textContent).toBe("Gossiping");
   expect(bar().querySelector('[data-key="__time"]')).toBeNull();
   expect(bar().querySelector('[data-key="__byline"]')).toBeNull();
-  act(() => core.setAppBar({ kind: "menu", title: "", subtitle: "", newMail: true }));
+  act(() => core.setAppBar({ kind: "menu", title: "", subtitle: "" }));
   expect(bar().querySelector('[data-key="__title"]').textContent).toBe(i18n("mobileAppBar_defaultTitle"));
-  expect(bar().querySelector('[data-key="__newMail"]')).not.toBeNull();
+});
+
+// #325 F: the new-mail hint is the inbox's mail state, live, whatever the
+// screen context (a revealed page's copy of the App Bar) says.
+describe("the new-mail hint", () => {
+  const MENU = "【主功能表】                    批踢踢實業坊";
+  const MENU_MAIL = "【主功能表】        你有新信件        批踢踢實業坊";
+  afterEach(() => window.localStorage.removeItem("pttchrome.pref.v1"));
+
+  function withInbox() {
+    const core = makeCore();
+    core.messageInbox = new MessageInbox(core);
+    return core;
+  }
+
+  test("follows the inbox's mail state, not the App Bar of the screen context", () => {
+    const core = withInbox();
+    render(<MobileAppBar pttchrome={core} />);
+    const hint = () => bar().querySelector("[data-inbox-bell][data-new-mail]");
+    expect(hint()).toBeNull();
+    act(() => core.messageInbox.noteScreen(MENU_MAIL, 1));
+    // The bell alone says it: no text badge, the name keeps the words.
+    expect(bar().querySelector(".mobileAppBarBadge")).toBeNull();
+    expect(bar().querySelector('[data-key="__newMail"]')).toBeNull();
+    expect(hint().textContent).not.toContain(i18n("mobileAppBar_newMail"));
+    expect(hint().getAttribute("aria-label")).toContain(i18n("mobileAppBar_newMail"));
+    // A page's own copy of the App Bar, as a revealed live layer shows it.
+    act(() => core.setAppBar({ kind: "list", title: "Test", subtitle: "", newMail: false }));
+    expect(hint()).not.toBeNull();
+    // An article has no title row: what was known stays.
+    act(() => core.messageInbox.noteScreen("作者  someone 看板 Test", 3));
+    expect(hint()).not.toBeNull();
+    act(() => core.messageInbox.noteScreen(MENU, 1));
+    expect(hint()).toBeNull();
+  });
+
+  test("shows with the message inbox turned off", () => {
+    writeValues({ ...DEFAULT_PREFS, enableMessageInbox: false });
+    const core = withInbox();
+    render(<MobileAppBar pttchrome={core} />);
+    act(() => core.messageInbox.noteScreen(MENU_MAIL, 1));
+    expect(bar().querySelector("[data-inbox-bell][data-new-mail]")).not.toBeNull();
+    expect(core.messageInbox.state.items).toEqual([]);
+  });
 });
 
 // #66: an article's App Bar has three lines: title; author; board left, time right.
@@ -79,7 +125,6 @@ test("文章三行：標題／作者帶暱稱／看板與時間同一行（時�
       subtitle: "C_Chat",
       time: "Thu Oct 29 23:10:05 2026",
       byline: "wowBenny (阿 B)",
-      newMail: false,
     },
   });
   render(<MobileAppBar pttchrome={core} />);
@@ -162,7 +207,7 @@ test("三行放得下：App Bar 高 64px，文字區不超出", () => {
     render(
       <MobileAppBar
         pttchrome={makeCore({
-          appBar: { kind: "article", title: "t", subtitle: "b", time: "x", byline: "a (n)", newMail: false },
+          appBar: { kind: "article", title: "t", subtitle: "b", time: "x", byline: "a (n)" },
         })}
       />,
     );
@@ -175,4 +220,12 @@ test("三行放得下：App Bar 高 64px，文字區不超出", () => {
   } finally {
     style.remove();
   }
+});
+
+// #325: the bell flashes (and holds a steady colour under reduced motion).
+test("the new-mail bell flashes; reduced motion holds it steady yellow", () => {
+  const css = inboxCss;
+  expect(css).toMatch(/\.inboxBell\[data-new-mail\][^}]*animation: inboxBellFlash/);
+  const reduced = css.slice(css.indexOf("prefers-reduced-motion", css.indexOf("inboxBellFlash {")));
+  expect(reduced).toMatch(/\.inboxBell\[data-new-mail\][^}]*animation: none;[^}]*color: #ffe033/);
 });

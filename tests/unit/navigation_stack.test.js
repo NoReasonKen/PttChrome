@@ -156,3 +156,65 @@ test('the article page of a mail is on the mailbox', () => {
   const stack = new NavigationStack(core);
   expect(stack._articlePage()).toEqual({ kind: PAGE.ARTICLE, board: '【郵件選單】', id: '【郵件選單】\nk' });
 });
+
+// The page the inbox's new-mail item leaves (#325) stays under the mailbox
+// list only with a route back, and only once list easy reading presents that
+// list (the stacking itself: mobile_inbox_mail_jump.offline.spec.js).
+describe('the page kept for the mailbox list', () => {
+  function kept() {
+    const { core } = fakeCore();
+    const stack = new NavigationStack(core);
+    const captured = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: { destroy: vi.fn() }, jump: true, toMailbox: true };
+    stack.pending = captured;
+    core.listSession = { state: 'active', _renderMode: 'buffer', isMailList: () => false };
+    return { core, stack, captured };
+  }
+  const ORIGIN = { kind: 'board', board: 'Test', aid: null, lineIndex: null, label: 'Test 看板' };
+
+  test('without a route back it is dropped', () => {
+    const { stack, captured } = kept();
+    expect(stack.mailboxEnded(captured, null)).toBe(false);
+    expect(captured.layer.destroy).toHaveBeenCalled();
+    expect(stack.pending).toBeNull();
+  });
+
+  test('with one it waits for the mailbox list to be presented', () => {
+    const { core, stack, captured } = kept();
+    expect(stack.mailboxEnded(captured, ORIGIN)).toBe(true);
+    expect(captured.mailboxOrigin).toBe(ORIGIN);
+    expect(stack.mailboxLanding()).toBeNull();
+    core.listSession.isMailList = () => true;
+    expect(stack.mailboxLanding()).toBe(captured);
+    core.listSession._renderMode = 'native';
+    expect(stack.mailboxLanding()).toBeNull();
+  });
+
+  test('a page no longer pending is not taken for it', () => {
+    const { stack, captured } = kept();
+    stack.pending = { kind: PAGE.ARTICLE, board: 'Test' };
+    expect(stack.mailboxEnded(captured, ORIGIN)).toBe(false);
+    expect(captured.mailboxOrigin).toBeUndefined();
+  });
+});
+
+// A digest item revealed by Back (#325) is read-only like the live one: the
+// page it was captured from says so, and no comment is offered on it.
+describe('a revealed digest item', () => {
+  function revealing(toolbar) {
+    const { core } = fakeCore();
+    const stack = new NavigationStack(core);
+    stack.handoff = { shownTarget: () => PAGE.ARTICLE, layer: {}, toolbar };
+    return stack;
+  }
+
+  test('is told from a revealed board article', () => {
+    expect(revealing({ gemArticle: true }).showsGemArticleLayer()).toBe(true);
+    expect(revealing({ gemArticle: false }).showsGemArticleLayer()).toBe(false);
+    expect(revealing(null).showsGemArticleLayer()).toBe(false);
+  });
+
+  test('is no layer when nothing is revealed', () => {
+    const { core } = fakeCore();
+    expect(new NavigationStack(core).showsGemArticleLayer()).toBe(false);
+  });
+});

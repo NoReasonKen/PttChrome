@@ -44,6 +44,7 @@ import { composeKindKey, isMailKind, isReplyKind } from "../../js/compose_kind";
 import { USER_ID_RE } from "../../js/user_list";
 import { useDialogBack } from "../useDialogBack";
 import MobileColorHelper from "./MobileColorHelper";
+import MessageInbox from "../MessageInbox";
 import { useReplyQuote } from "./useReplyQuote";
 
 const InputHelperModal = lazy(() => import("../ContextMenu/InputHelperModal"));
@@ -227,6 +228,8 @@ export const ComposePage = ({
   onSend,
   quote,
   onQuote,
+  leaveAsked = 0,
+  onKeepEditing,
 }) => {
   const req = request || { kind: "post" };
   // A board reply or a mail reply: PTT's quote, the Re: title.
@@ -295,7 +298,19 @@ export const ComposePage = ({
     setConfirmOpen(false);
     onCancel();
   }, [draftKey, onCancel]);
-  const continueEditing = useCallback(() => setConfirmOpen(false), []);
+  const continueEditing = useCallback(() => {
+    setConfirmOpen(false);
+    if (onKeepEditing) onKeepEditing();
+  }, [onKeepEditing]);
+  // A tap elsewhere asks the page to leave (the inbox's new-mail item, #325):
+  // the same cancel as the cancel button. Each ask counts once; the count the
+  // page mounts with is an earlier page's.
+  const leaveSeen = useRef(leaveAsked);
+  useEffect(() => {
+    if (leaveAsked === leaveSeen.current) return;
+    leaveSeen.current = leaveAsked;
+    if (show) requestCancel();
+  }, [leaveAsked, show, requestCancel]);
 
   useDialogBack(pttchrome, show, requestCancel);
   // Registered after the page's own entry, so Back reaches it first.
@@ -483,7 +498,11 @@ export const ComposePage = ({
 
   const actions = (
     <Group justify="space-between" wrap="nowrap" data-testid="composeActions">
-      <Button variant="default" onClick={requestCancel}>
+      <Button
+        variant="default"
+        onClick={requestCancel}
+        style={{ flex: "none" }}
+      >
         {i18n("composePage_cancel")}
       </Button>
       <Text fw={600} truncate>
@@ -496,14 +515,19 @@ export const ComposePage = ({
             ? " · " + req.board
             : ""}
       </Text>
-      <Button
-        type="submit"
-        form={formId}
-        disabled={!canSend}
-        aria-keyshortcuts="Control+Enter Meta+Enter"
-      >
-        {i18n("composePage_send")}
-      </Button>
+      <Group gap="xs" wrap="nowrap" style={{ flex: "none" }}>
+        {/* The page covers the App Bar's bell: the inbox shows here too, its
+            new-mail item leaving the page first (#325). */}
+        <MessageInbox pttchrome={pttchrome} placement="compose" />
+        <Button
+          type="submit"
+          form={formId}
+          disabled={!canSend}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+        >
+          {i18n("composePage_send")}
+        </Button>
+      </Group>
     </Group>
   );
 

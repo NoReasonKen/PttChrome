@@ -29,7 +29,9 @@
 // setting, so every board on one server shows the same format. PTT1 shows the new
 // captions: cassettes up to 10-08 are old, cassettes from 10-25 are new. PTT2 is
 // unverified and unreachable from PttChrome. Keep the old branch as a fallback.
-// 精華區 caption（announce.c）本專案沒有消費端（精華區靠 row 0【精華文章】），故不收。
+// The gem area's captions (gem.c#announce_caption): 精華列表, 精華管理 for a
+// moderator, 標記項目 while items are marked for copying. A board's digest is
+// a directory of it (#325), held by list easy reading.
 //
 // 只認**行首**第一個 token（允許前導空白）：caption 本來就從 col 0 起印；新版中段
 // 提示是動態的（psb.c#vs_cmd_bar 依 prio／權限／寬度增減），只做 indexOf 會讓提示
@@ -44,9 +46,10 @@ export const EDITOR_CAPTION = '編輯文章';
 // The online user list (#199): one caption for both views (all users and
 // friends only), with or without users.
 export const USER_LIST_CAPTION = '休閒聊天';
+export const GEM_LIST_CAPTIONS = ['精華列表', '精華管理', '標記項目'];
 
 const KNOWN_CAPTIONS = new Set(
-  [].concat(ARTICLE_LIST_CAPTIONS, MAIL_LIST_CAPTIONS, BOARD_LIST_CAPTIONS, [EDITOR_CAPTION, USER_LIST_CAPTION])
+  [].concat(ARTICLE_LIST_CAPTIONS, MAIL_LIST_CAPTIONS, BOARD_LIST_CAPTIONS, GEM_LIST_CAPTIONS, [EDITOR_CAPTION, USER_LIST_CAPTION])
 );
 
 // 最後一列的 caption；不是已知 caption 回 null。
@@ -65,12 +68,6 @@ export function isSubListFooter(lastRowText) {
   return SUB_LIST_CAPTIONS.indexOf(footerCaption(lastRowText)) >= 0;
 }
 
-// A board's digest (MODE_DIGEST, #288): bbs.c#digest_comms has fewer
-// commands than the article list (no `i`). The old caption cannot tell it.
-export function isDigestListFooter(lastRowText) {
-  return footerCaption(lastRowText) === '文摘列表';
-}
-
 // 文章列表（非信箱）的底列。
 export function isArticleListFooter(lastRowText) {
   return ARTICLE_LIST_CAPTIONS.indexOf(footerCaption(lastRowText)) >= 0;
@@ -79,6 +76,11 @@ export function isArticleListFooter(lastRowText) {
 // 信箱（currstat == RMAIL）的底列。
 export function isMailListFooter(lastRowText) {
   return MAIL_LIST_CAPTIONS.indexOf(footerCaption(lastRowText)) >= 0;
+}
+
+// The gem area's footer (#325).
+export function isGemListFooter(lastRowText) {
+  return GEM_LIST_CAPTIONS.indexOf(footerCaption(lastRowText)) >= 0;
 }
 
 // The online user list's footer (#199).

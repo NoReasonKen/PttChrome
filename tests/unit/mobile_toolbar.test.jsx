@@ -216,6 +216,19 @@ describe("依畫面的動作（文章／信件／文章列表）", () => {
     expect(core.postInfo.fromArticle).toHaveBeenCalledTimes(1);
   });
 
+  // #325: a digest item is read in gem.c's pager, not over the board's
+  // article list: 文章資訊 stays in More, greyed.
+  test("文章資訊 over a digest item: in More, greyed", async () => {
+    const core = makeCore({ context: { ...ARTICLE, push: false, reply: false, switchBoard: false, gemArticle: true } });
+    core.postInfo = { fromArticle: vi.fn(() => true) };
+    renderBar(core);
+    await openMore();
+    expect(byKey("__postInfo").textContent).toBe(i18n("postInfo_title"));
+    expect(byKey("__postInfo").disabled).toBe(true);
+    fireEvent.click(byKey("__postInfo"));
+    expect(core.postInfo.fromArticle).not.toHaveBeenCalled();
+  });
+
   // #292: the board entry screen, in More over a board's article list.
   test("board entry screen (More): goes through boardNotes.start; absent when it cannot be shown", async () => {
     const core = makeCore({ context: { push: false, search: [], boardNotes: true } });
