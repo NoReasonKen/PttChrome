@@ -9,11 +9,13 @@
 //               Keys with no recorded answer time out, as a silent PTT does.
 //     post:     the article PTT shows, { board, aid } | null
 //     manual:   answers wait for port.reply() instead of coming at once
+//     busy:     the queue has other commands ahead (port.idle() is false)
 //
 //   port.sent         every key sequence sent, in order
+//   port.steps        every step sent ({ keys, kind, next, ... }), in order
 //   port.reply()      answer the step in flight (manual mode)
 //   port.disconnect() the connection goes away: the step in flight is dropped
-export function recordedPttPort({ screen, answers = {}, post = null, connected = true, manual = false } = {}) {
+export function recordedPttPort({ screen, answers = {}, post = null, connected = true, manual = false, busy = false } = {}) {
   const remaining = {};
   for (const keys of Object.keys(answers)) remaining[keys] = [].concat(answers[keys]);
   let current = screen;
@@ -34,11 +36,14 @@ export function recordedPttPort({ screen, answers = {}, post = null, connected =
 
   const port = {
     sent: [],
+    steps: [],
     screen: () => current,
     post: () => post,
     connected: () => connected,
+    idle: () => !busy && !pending,
     send(step, handlers) {
       port.sent.push(step.keys);
+      port.steps.push(step);
       if (manual) pending = { step, handlers };
       else answer(step, handlers);
     },

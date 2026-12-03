@@ -27,15 +27,20 @@ const mirrorsGrid = view => !!view.bbscore?.mobile && view.mobileSurface === 'gr
 // history keeps its detached renderer and the existing live-layer bound.
 const readyLists = new WeakMap();
 
-// Identity of a list card. An article is its author and title: its number can
-// move when earlier articles are deleted. A board is its name.
+// Identity of a list card. An article is its row identity's key
+// (row_identity.js, the card's data-list-id): its number can move when
+// earlier articles are deleted. A board is its name, a user their ID. A card
+// with none (a deleted article) has the empty key.
 export function cardIdentity(card) {
   if (card.dataset.listBoard != null) return { board: card.dataset.listBoard };
-  return { author: card.dataset.listAuthor || '', title: card.dataset.listTitle || '' };
+  if (card.dataset.userId != null) return { user: card.dataset.userId };
+  return { key: card.dataset.listId || '' };
 }
 
 function sameIdentity(a, b) {
-  return a.board != null || b.board != null ? a.board === b.board : a.author === b.author && a.title === b.title;
+  if (a.board != null || b.board != null) return a.board === b.board;
+  if (a.user != null || b.user != null) return a.user === b.user;
+  return a.key === b.key;
 }
 
 export function findCard(root, id) {
