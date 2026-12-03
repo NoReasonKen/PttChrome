@@ -208,7 +208,6 @@ describe("changedRows（活 buffer）", () => {
     lines[1] = row(seg("[d]刪除 (y)回應"));
     const winProps = (ls, extra) =>
       props(ls, {
-        listEasyReading: true,
         easyReading: true,
         rowIdentityStable: true,
         ...extra,
@@ -264,7 +263,6 @@ describe("changedRows（活 buffer）", () => {
 describe("rowIdentityStable（列表好讀視窗的快照列）", () => {
   const winProps = (lines) =>
     props(lines, {
-      listEasyReading: true,
       easyReading: true,
       rowIdentityStable: true,
     });
@@ -293,7 +291,6 @@ describe("rowIdentityStable（列表好讀視窗的快照列）", () => {
     const after = Array.from(s.container.children);
     for (let i = 0; i < before.length; ++i) expect(after[i + 2]).toBe(before[i]);
     expectMatchesFullRebuild(s, pool.slice(), {
-      listEasyReading: true,
       easyReading: true,
     });
   });
@@ -311,7 +308,6 @@ describe("rowIdentityStable（列表好讀視窗的快照列）", () => {
     const after = Array.from(s.container.children);
     for (let i = 0; i < 4; ++i) expect(after[i]).toBe(before[i + 1]);
     expectMatchesFullRebuild(s, shifted, {
-      listEasyReading: true,
       easyReading: true,
     });
   });
@@ -324,7 +320,6 @@ describe("rowIdentityStable（列表好讀視窗的快照列）", () => {
     const next = [blank, pool[0], blank, pool[1], blank];
     s.update(winProps(next));
     expectMatchesFullRebuild(s, next, {
-      listEasyReading: true,
       easyReading: true,
     });
     // 一個節點只會出現在一個位置。

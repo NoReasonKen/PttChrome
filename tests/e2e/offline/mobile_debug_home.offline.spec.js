@@ -64,7 +64,9 @@ test('record from home through board and article navigation, then export on home
 
   await page.locator('#homeDashboard [data-home-board="C_Chat"]').tap();
   await boardOpened(page);
-  for (let i = 0; i < 2; i++) await ptt.sendKey(page, 'ArrowUp');
+  // Up past the deleted article above PTT's cursor (the list shows it, #366)
+  // to the article the recording opens.
+  for (let i = 0; i < 3; i++) await ptt.sendKey(page, 'ArrowUp');
   await ptt.sendKey(page, 'Enter');
   await articleRead(page);
   await openNextArticle(page, homeNext);

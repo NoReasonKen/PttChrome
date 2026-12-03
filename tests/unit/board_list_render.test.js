@@ -5,10 +5,10 @@
 // render_list_scroll.test.js 守住；這一支只釘住**看板列表專屬**的兩件事：
 //   1. body 從 row 3 起（board.c 的 `while (++myrow < b_lines)`，myrow 從 2 起算），
 //      header 3 列與 footer 留在容器直系子層、不跟著捲；
-//   2. **pageState pin 成 1（MENU）且不帶 listEasyReading / inListContext** ——
+//   2. **pageState pin 成 1（MENU）且不帶 inListContext** ——
 //      computeAnnotations 的 PAGE_LIST 分支會對每一列跑 parseListAuthor ＋黑名單
 //      比對，而看板列的「作者欄」（cols 17-28）落在看板名／類別上：誤命中就
-//      整個看板從清單消失。pin 成 1 只跑 applyFunctionKeys，功能鍵按鈕零損失
+//      整個看板被換成「（本文已被黑名單）」通知列。pin 成 1 只跑 applyFunctionKeys，功能鍵按鈕零損失
 //      （functionKeyRows(1, n) 與 (2, n) 回傳相同，見 footer_keys.js）。
 import { mountScreen, unmountAll } from "./helpers/mount_screen";
 import { row, seg } from "./helpers/screen_fixtures";
@@ -111,9 +111,9 @@ describe("REGRESSION：pageState 必須 pin 成 1，不得沿用列表(2)的標�
     expect(m.container.querySelector("[data-list-author]")).toBeNull();
   });
 
-  test("對照組：同一列改用 pageState 2 + listEasyReading 就會被整列隱藏", () => {
-    const m = mountWith({ pageState: 2, listEasyReading: true });
-    expect(hiddenRows(m).length).toBeGreaterThan(0);
+  test("對照組：同一列改用 pageState 2 就會被換成黑名單通知列", () => {
+    const m = mountWith({ pageState: 2 });
+    expect(m.container.querySelector(".listBodyView").textContent).toContain("（本文已被黑名單）");
   });
 });
 

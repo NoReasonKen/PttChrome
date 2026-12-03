@@ -339,11 +339,10 @@ export const SCENARIOS = [
     easyReading: false,
   }),
 
-  // 列表好讀視窗：deleted / blacklist 一律隱藏（hidden，不是通知列）。
+  // 列表好讀視窗：與原生列表同一套標註（#366）：刪除文原樣、黑名單換成通知列。
   scenario("list_easy_reading", LIST_LINES, {
     blacklist: new Set(["adman"]),
     pageState: 2,
-    listEasyReading: true,
     easyReading: true,
   }),
 
@@ -353,7 +352,6 @@ export const SCENARIOS = [
   // 換了父節點。
   scenario("list_easy_reading_scrolled", LIST_SCROLL_LINES, {
     pageState: 2,
-    listEasyReading: true,
     easyReading: true,
     listScroll: {
       bodyStart: 3,

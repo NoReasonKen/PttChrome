@@ -94,10 +94,9 @@ describe("畫面 blacklist dropHidden", () => {
 });
 
 // Board list (pageState 2). Author at col 17-28, title from col 29 (same calibration
-// as parseListAuthor). Two modes keyed by enhance.listEasyReading:
-//   - easy-reading (listEasyReading:true): deleted + blacklist rows HIDDEN.
-//   - native (listEasyReading absent): deleted rows render as-is; blacklist rows
-//     render a「(本文已被黑名單)」notice line, NOT hidden.
+// as parseListAuthor). The native grid and the easy-reading list render list rows
+// the same way (#366): deleted rows as-is; blacklisted rows as a
+// 「（本文已被黑名單）」notice line. No list row is hidden.
 const IDX_PREFIX = " 350024 + 2 6/14 "; // length 17 → author starts at col 17
 const listRow = (author, title) =>
   line(IDX_PREFIX + (author + " ".repeat(12)).slice(0, 12) + title);
@@ -120,34 +119,7 @@ const hiddenRows = container =>
 const noticeRows = container =>
   bbsrows(container).filter(n => (n.textContent || "").includes("（本文已被黑名單）"));
 
-describe("畫面 board-list easy-reading mode (listEasyReading:true → 全部隱藏)", () => {
-  test("titleBlacklist keyword hides the matching row (visibility:hidden)", () => {
-    const container = renderList({ titleBlacklist: ["廣告"], listEasyReading: true });
-    expect(bbsrows(container).length).toBe(3);
-    expect(hiddenRows(container).length).toBe(1);
-    expect(noticeRows(container).length).toBe(0);
-  });
-
-  test("dropHidden removes the matching row entirely", () => {
-    const container = renderList({
-      titleBlacklist: ["廣告"],
-      listEasyReading: true,
-      dropHidden: true
-    });
-    expect(bbslines(container).length).toBe(2);
-    expect(dataRows(container)).toEqual([0, 2]);
-  });
-
-  test("author blacklist hides the row", () => {
-    const container = renderList({
-      blacklist: new Set(["anyuser"]),
-      listEasyReading: true
-    });
-    expect(hiddenRows(container).length).toBe(1);
-  });
-});
-
-describe("畫面 board-list native mode (無 listEasyReading → 黑名單通知列/刪除文原生)", () => {
+describe("畫面 board-list (黑名單通知列/刪除文原生，好讀與原生相同)", () => {
   test("author blacklist → 通知列「(本文已被黑名單) <作者>」，非隱藏", () => {
     const container = renderList({ blacklist: new Set(["anyuser"]) });
     expect(hiddenRows(container).length).toBe(0);
@@ -236,11 +208,8 @@ describe("畫面 發文/覆蓋畫面繼承 pageState 2 時不得跑黑名單", (
     expect(container.querySelectorAll("[data-list-author]").length).toBe(0);
   });
 
-  test("好讀視窗模式下同樣不得隱藏", () => {
-    const container = renderCompose({
-      titleBlacklist: ["vtub"],
-      listEasyReading: true
-    });
+  test("不得隱藏任何列", () => {
+    const container = renderCompose({ titleBlacklist: ["vtub"] });
     expect(hiddenRows(container).length).toBe(0);
   });
 });
@@ -276,9 +245,9 @@ describe("畫面 真實列表的表頭/footer 不得被關鍵字吃掉", () => {
 
 // REGRESSION (bug: 按 v 設定已讀未讀記錄時黑名單持續失效). The v prompt overlays a
 // question on the board list whose status row no longer parses as LIST(2), so the
-// per-frame pageState would be e.g. NORMAL(0) and un-hide every blacklisted row for
+// per-frame pageState would be e.g. NORMAL(0) and drop every blacklist notice for
 // the whole prompt. term_view keeps a sticky `inListContext` flag that survives such
-// overlay screens; computeAnnotations must keep hiding list rows when it is set even
+// overlay screens; computeAnnotations must keep marking list rows when it is set even
 // though pageState !== 2.
 function renderListCtx(enhanceExtra) {
   return mountScreen({ lines: listLines, forceWidth: 50, enableLinkInlinePreview: false, enableLinkHoverPreview: false, enhance: Object.assign(
@@ -287,43 +256,34 @@ function renderListCtx(enhanceExtra) {
       ) }).container;
 }
 
-const hiddenCount = container =>
-  bbsrows(container).filter(
-    n => n.style && n.style.visibility === "hidden"
-  ).length;
-
-// The v prompt is an easy-reading (listEasyReading) T2 transaction → listEasyReading
-// stays true (derived from the engaged session state), so blacklist rows behind the
-// overlay stay HIDDEN even when the overlay frame stops parsing as LIST(2).
-describe("畫面 list blacklist sticky inListContext (easy-reading v prompt)", () => {
-  test("pageState 0 + inListContext + listEasyReading → author blacklist still hides", () => {
+describe("畫面 list blacklist sticky inListContext (v prompt)", () => {
+  test("pageState 0 + inListContext → author blacklist still shows the notice", () => {
     const container = renderListCtx({
       blacklist: new Set(["anyuser"]),
       pageState: 0,
-      inListContext: true,
-      listEasyReading: true
+      inListContext: true
     });
-    expect(hiddenCount(container)).toBe(1);
+    expect(noticeRows(container).length).toBe(1);
+    expect(hiddenRows(container).length).toBe(0);
   });
 
-  test("pageState 0 + inListContext + listEasyReading → title blacklist still hides", () => {
+  test("pageState 0 + inListContext → title blacklist still shows the notice", () => {
     const container = renderListCtx({
       titleBlacklist: ["廣告"],
       pageState: 0,
-      inListContext: true,
-      listEasyReading: true
+      inListContext: true
     });
-    expect(hiddenCount(container)).toBe(1);
+    expect(noticeRows(container).length).toBe(1);
   });
 
-  test("pageState 0 without inListContext → nothing hidden (no over-hiding)", () => {
+  test("pageState 0 without inListContext → no notice (no over-marking)", () => {
     const container = renderListCtx({
       blacklist: new Set(["anyuser"]),
       titleBlacklist: ["廣告"],
       pageState: 0,
-      inListContext: false,
-      listEasyReading: true
+      inListContext: false
     });
-    expect(hiddenCount(container)).toBe(0);
+    expect(noticeRows(container).length).toBe(0);
+    expect(hiddenRows(container).length).toBe(0);
   });
 });

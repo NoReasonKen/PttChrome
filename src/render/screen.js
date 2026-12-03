@@ -1147,6 +1147,7 @@ export class ScreenController {
         listTitle: ann && ann.listTitle,
         listRead: ann && ann.listRead,
         listNewPush: ann && ann.listNewPush,
+        blacklistNotice: ann && ann.blacklistNotice,
       }).node;
     }
     const built = buildRow({

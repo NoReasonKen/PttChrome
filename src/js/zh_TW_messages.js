@@ -1351,6 +1351,9 @@
   "list_emptyFriends": {
     "message": "目前沒有上線的好友"
   },
+  "list_unopenable": {
+    "message": "這篇文章無法開啟（已刪除、已鎖定或在黑名單中）"
+  },
   "list_emptyUsers": {
     "message": "目前沒有上線的使用者"
   },

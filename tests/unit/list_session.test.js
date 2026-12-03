@@ -22,11 +22,11 @@ import {
   flattenListBuffer,
   shouldStopListPrefetch,
   moveListSelection,
-  visibleListIndices,
   messageSpans,
   messageOnSettle,
 } from "../../src/js/list_session";
 import { LIST_HEADER_ROWS } from "../../src/js/list_window";
+import { recordFor } from "../../src/js/reading_record";
 import { recordSearchResults } from "../../src/js/search_results_context";
 import { MAIL_LIST_KEY } from "../../src/js/screen_titles";
 import { LIST_CARD_ROWS } from "../../src/js/mobile_layout";
@@ -955,38 +955,6 @@ describe("evictListBuffer (total-row cap)", () => {
     evictListBuffer(m2, pivot, 300, -1);
     expect(sorted(m2)[299]).toBe(1299 - 10);
   });
-  // Test 板清板：上限算原始列數時，隔著一大段
-  // 隱藏的刪除文，剛補的頁一進來就被砍 ⇒ 永遠補不到下一列可見列。
-  it("隱藏列不計入上限：可見列 ≤ cap 時一列都不砍", () => {
-    const m = mapOf(range(1, 790)); // 214..766 隱藏
-    const hidden = (row) => {
-      const n = Number(row.slice(1));
-      return n >= 214 && n <= 766;
-    };
-    const r = evictListBuffer(m, 767, 300, -1, { isHidden: hidden, hardCap: 1200 });
-    expect(r).toEqual({ evictedUp: false, evictedDown: false });
-    expect(m.size).toBe(790);
-    // 對照：不帶 isHidden（舊行為）剛補進的頂端被砍。
-    const m2 = mapOf(range(1, 790));
-    evictListBuffer(m2, 767, 300, -1);
-    expect(sorted(m2)[0]).toBeGreaterThan(213);
-  });
-  it("可見列超過 cap：砍到可見列＝cap，隱藏列順手一起丟", () => {
-    const m = mapOf(range(1, 400)); // 偶數隱藏 ⇒ 可見 200
-    const hidden = (row) => Number(row.slice(1)) % 2 === 0;
-    evictListBuffer(m, 400, 150, 0, { isHidden: hidden });
-    const kept = sorted(m);
-    expect(kept.filter((n) => n % 2 === 1).length).toBe(150);
-    expect(kept[kept.length - 1]).toBe(400);
-  });
-  it("總列數超過 hardCap：即使可見列很少也砍（離樞紐最遠的一端）", () => {
-    const m = mapOf(range(1, 1500));
-    const hidden = (row) => Number(row.slice(1)) < 1490;
-    const r = evictListBuffer(m, 1490, 300, -1, { isHidden: hidden, hardCap: 1200 });
-    expect(m.size).toBe(1200);
-    expect(sorted(m)[0]).toBe(301);
-    expect(r).toEqual({ evictedUp: true, evictedDown: false });
-  });
   it("null pivot (pinned tail) is treated as bottom → evicts the top", () => {
     const m = mapOf([10, 11, 12, 13]);
     const r = evictListBuffer(m, null, 2);
@@ -1088,8 +1056,8 @@ describe("bufferEdgeNum (anchored prefetch targets)", () => {
 // ---------------------------------------------------------------------------
 
 // 最小 ListSession stub：buffer 內 count 篇（numStart 起連號），無黑名單。
-// 列文字給 rowToText 用（_visibleIndices），格式取自真實列。
-function demandSession({ numStart = 100, count = 60 } = {}) {
+// 列文字給 rowToText 用，格式取自真實列；rowText(n) 換掉第 n 篇的列。
+function demandSession({ numStart = 100, count = 60, rowText = null } = {}) {
   const enqueued = [];
   const loading = [];
   const banners = [];
@@ -1107,7 +1075,7 @@ function demandSession({ numStart = 100, count = 60 } = {}) {
     componentScreen: { setListScrollOffset: (px) => offsets.push(px) },
   };
   const mkRow = (n) => {
-    const text = ` ${String(n)} + 2 6/14 someoneA     □ [閒聊] 文章 ${n}`.padEnd(80);
+    const text = ((rowText && rowText(n)) || ` ${String(n)} + 2 6/14 someoneA     □ [閒聊] 文章 ${n}`).padEnd(80);
     return [...text].map((ch) => ({ ch, isLeadByte: false }));
   };
   const nums = [];
@@ -1187,6 +1155,139 @@ describe("leaving the list for a menu", () => {
     expect(flushed).not.toHaveBeenCalled();
     expect(queue.inFlightKind).toBe("mail-jump-empty");
     expect(queue.hasKind("prefetch")).toBe(false);
+  });
+});
+
+// #366: the easy-reading list shows deleted and blacklisted articles as rows
+// (the selection may rest on them), and neither opens.
+describe("deleted and blacklisted articles in the easy-reading list", () => {
+  // 100..109: 103 deleted, 105 by a blacklisted author, 107 locked.
+  const rowText = (n) =>
+    n === 103
+      ? `    103     6/14 -            □ (本文已被刪除) [someoneA]`
+      : n === 105
+        ? `    105 + 2 6/14 blocked      □ [閒聊] 文章 105`
+        : n === 107
+          ? `    107  -- 6/14 someoneA     鎖 [閒聊] 文章 107`
+          : null;
+  const listed = () => {
+    const h = demandSession({ numStart: 100, count: 10, rowText });
+    h.s._renderMode = "buffer";
+    h.s._view.blacklist = new Set(["blocked"]);
+    h.s._edgeUp = true;
+    h.s._edgeDown = true;
+    return h;
+  };
+  const opens = (enqueued) => enqueued.filter((c) => /^open/.test(c.kind || ""));
+
+  test("they stay in the list, and the selection moves onto them", () => {
+    const { s } = listed();
+    expect(s._sequence().length).toBe(10);
+    s._selectedNum = 102;
+    s.onKeyDown({ key: "ArrowDown", preventDefault() {} });
+    expect(s._selectedNum).toBe(103);
+    s.onKeyDown({ key: "ArrowDown", preventDefault() {} });
+    s.onKeyDown({ key: "ArrowDown", preventDefault() {} });
+    expect(s._selectedNum).toBe(105);
+  });
+
+  test("Enter, → and the footer's open bytes on one send nothing; the list stays and says why", () => {
+    for (const num of [103, 105, 107]) {
+      const { s, enqueued, banners } = listed();
+      s._selectedNum = num;
+      s.onKeyDown({ key: "Enter", preventDefault() {} });
+      s.onKeyDown({ key: "ArrowRight", preventDefault() {} });
+      s.onFunctionKey("\r");
+      expect(opens(enqueued)).toEqual([]);
+      expect(s.state).toBe("active");
+      expect(s._selectedNum).toBe(num);
+      expect(banners.length).toBe(3);
+    }
+  });
+
+  test("a tap on one selects it and opens nothing", () => {
+    const { s, enqueued } = listed();
+    s._selectedNum = 100;
+    s.onMouseClick(LIST_HEADER_ROWS + 5, 40);
+    expect(s._selectedNum).toBe(105);
+    expect(opens(enqueued)).toEqual([]);
+    expect(s.state).toBe("active");
+  });
+
+  test("an article beside them still opens", () => {
+    const { s, enqueued } = listed();
+    s._selectedNum = 104;
+    s.onKeyDown({ key: "Enter", preventDefault() {} });
+    expect(opens(enqueued).map((c) => c.keys)).toEqual(["104\r"]);
+  });
+
+  test("a run of them counts towards the background fill's target", () => {
+    const { s, enqueued } = demandSession({
+      numStart: 100,
+      count: 40,
+      rowText: (n) => `${String(n).padStart(7)}     6/14 -            □ (本文已被刪除) [someoneA]`,
+    });
+    s._renderMode = "buffer";
+    s._fillTarget = 40;
+    s._maybeFill();
+    expect(enqueued).toEqual([]);
+  });
+});
+
+// #366: a post (or a new mail) ends on PTT's list at PTT's own cursor, which
+// the list's background reading may have moved: PTT's cursor is parked on the
+// row the list's record expects before the list is left.
+describe("parking PTT's cursor for an external sequence (beginExternalNavigation park)", () => {
+  const parked = () => {
+    const h = demandSession({ numStart: 100, count: 30 });
+    h.s._renderMode = "buffer";
+    h.s._topNum = 110;
+    h.s._selectedNum = 115;
+    h.s._serverNum = 101;
+    return h;
+  };
+
+  test("the selection is jumped to before anything else is sent, and is what the list expects back", () => {
+    const { s, enqueued } = parked();
+    expect(s.parkPosition()).toMatchObject({ board: "C_Chat", topNum: 110, cursorNum: 115 });
+    s.beginExternalNavigation({ park: true });
+    expect(s.state).toBe("functionMode");
+    expect(enqueued.map((c) => c.keys)).toEqual(["115\r"]);
+    expect(enqueued[0].fullRepaint).toBe(true);
+    expect(recordFor(s._core).peekBehindList()).toMatchObject({ topNum: 110, cursorNum: 115 });
+  });
+
+  // The held list keeps its numbers while PTT renumbers (#359); the list
+  // returns rebuilt at PTT's numbers.
+  test("the jump and the place returned to are PTT's numbers of the reader's rows", () => {
+    const { s, enqueued } = parked();
+    s._view.listNumberOffset = () => 2;
+    expect(s.parkPosition()).toMatchObject({ topNum: 108, cursorNum: 113 });
+    s.beginExternalNavigation({ park: true });
+    expect(enqueued.map((c) => c.keys)).toEqual(["113\r"]);
+    expect(recordFor(s._core).peekBehindList()).toMatchObject({ topNum: 108, cursorNum: 113 });
+  });
+
+  test("no jump when PTT's cursor is known to be on the selection already", () => {
+    const { s, enqueued } = parked();
+    s._serverNum = 115;
+    s.beginExternalNavigation({ park: true });
+    expect(enqueued).toEqual([]);
+  });
+
+  test("a pinned selection parks where the list refresh parks: the first row the reader sees", () => {
+    const { s, enqueued } = parked();
+    s._selectedNum = null;
+    s._selectedPinnedKey = "boss|[公告] pinned";
+    expect(s.parkPosition()).toMatchObject({ topNum: 110, cursorNum: 110 });
+    s.beginExternalNavigation({ park: true });
+    expect(enqueued.map((c) => c.keys)).toEqual(["110\r"]);
+  });
+
+  test("without park nothing is sent", () => {
+    const { s, enqueued } = parked();
+    s.beginExternalNavigation();
+    expect(enqueued).toEqual([]);
   });
 });
 
@@ -1351,8 +1452,7 @@ describe("demand 邊距（提早預補隱藏 round-trip 延遲）", () => {
     s._maybeDemand(1);
     expect(enqueued).toEqual([]);
   });
-  // 隱藏列連續超過總列數硬上限：剛補的頁被整段砍回去，再補也沒進展 ⇒ 停手，
-  // 不可以無限 PgUp（Test 板清板的極端版）。
+  // 剛補的頁被上限整段砍回去，再補也沒進展 ⇒ 停手，不可以無限 PgUp。
   test("成長停滯（noteGrowthStalled）→ 該方向的 demand／fill 都不再送；evict 那一端後解除", () => {
     const { s, enqueued } = demandSession({ count: 80 });
     s._topNum = 130; // top pos = 30 < 2B ⇒ 平常會往上補
@@ -2072,47 +2172,6 @@ describe("遠跳落點頁被丟掉時改成重建", () => {
       );
       expect(pf.length).toBeGreaterThan(0);
     });
-  });
-});
-
-describe("visibleListIndices (mirrors Screen#computeAnnotations PAGE_LIST)", () => {
-  const rows = [
-    " 350024 + 2 6/14 a0930307148  R: [閒聊] 烙印勇士384",
-    " 350025 + 3 6/14 conquer1988  □   [閒聊] 已在轉頭找的中間",
-    " 350026 + 1 6/14 HarunoYukino □ [廢文] 政治先不論",
-  ];
-  it("author blacklist hit drops the row", () => {
-    expect(visibleListIndices(rows, new Set(["conquer1988"]), [])).toEqual([
-      0, 2,
-    ]);
-  });
-  it("title keyword hit drops the row", () => {
-    expect(visibleListIndices(rows, new Set(), ["廢文"])).toEqual([0, 1]);
-  });
-  it("no blacklists → everything visible", () => {
-    expect(visibleListIndices(rows, new Set(), [])).toEqual([0, 1, 2]);
-  });
-  it("刪除文（作者欄 -）即使無黑名單也隱藏（開文會 wedge，比照黑名單）", () => {
-    const withDeleted = [
-      rows[0],
-      " 350025     7/04 -            □ (本文已被刪除) <wh40917>",
-      rows[2],
-    ];
-    expect(visibleListIndices(withDeleted, new Set(), [])).toEqual([0, 2]);
-    // 黑名單同時生效時規則疊加
-    expect(
-      visibleListIndices(withDeleted, new Set(["harunoyukino"]), [])
-    ).toEqual([0]);
-  });
-  // pttbbs bbs.c#read_post：檔名 'L' 開頭（鎖文）→ READ_SKIP，Enter 畫面不動，跟刪除文
-  // 一樣會讓序列化開文等到逾時。列表上的樣子是 mark「鎖」＋推文欄 "--"（bbs.c#readdoent）。
-  it("鎖文（鎖、推文欄 --）即使無黑名單也隱藏（開文會 wedge，比照刪除文）", () => {
-    const withLocked = [
-      rows[0],
-      " 350025  -- 7/04 someone      鎖 [問卦] 被鎖的文章",
-      rows[2],
-    ];
-    expect(visibleListIndices(withLocked, new Set(), [])).toEqual([0, 2]);
   });
 });
 
@@ -3258,20 +3317,15 @@ describe("_sequence 記憶化", () => {
     expect(opened.length).toBe(gated.length + 1);
   });
 
-  test("黑名單換新集合（改設定）→ 快取失效（重算）", () => {
+  // #366: a blacklisted article is a row too, so the blacklists do not change
+  // the sequence.
+  test("黑名單改設定 → 序列不變（沿用快取）", () => {
     const { s } = demandSession({ count: 30 });
     const before = s._sequence();
     s._view.blacklist = new Set(["someoneA"]);
-    // 「有沒有重算」＝有沒有回一個新陣列。命中與否是 visibleListIndices 自己的
-    // 測試在管（這裡的假列欄位不照 readdoent 版面對齊，不適合驗過濾結果）。
-    expect(s._sequence()).not.toBe(before);
-  });
-
-  test("標題黑名單換新陣列 → 快取失效（重算）", () => {
-    const { s } = demandSession({ count: 30 });
-    const before = s._sequence();
     s._view.titleBlacklist = ["文章"];
-    expect(s._sequence()).not.toBe(before);
+    expect(s._sequence()).toBe(before);
+    expect(before.length).toBe(30);
   });
 
   test("就地 push 進 listLines（不換參考）也要失效——長度是第二道網", () => {

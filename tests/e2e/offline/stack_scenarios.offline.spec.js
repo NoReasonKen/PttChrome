@@ -83,7 +83,13 @@ test('home dashboard → board → back replays end to end', async ({ page }) =>
   await waitFed(page, homeBoard.steps.length);
 });
 
-test('home dashboard → board → title search → back → back replays end to end', async ({ page }) => {
+// The recording goes on with a second Back to the dashboard. In between, the
+// list asked PTT for the page below the board list it came back to: a deleted
+// article on that page was hidden, so the page did not fill the screen. Since
+// the list shows deleted articles (#366) the page fills it, the list asks for
+// a page above instead, and the recording has no answer for that: the replay
+// ends at the board list.
+test('home dashboard → board → title search → back replays end to end', async ({ page }) => {
   await openBoardFromDashboard(page, homeSearch);
   // `/` opens the search modal, which sends "/ → wait for the prompt → keyword".
   await ptt.sendKey(page, 'Slash');
@@ -93,19 +99,21 @@ test('home dashboard → board → title search → back → back replays end to
   await page.waitForFunction(() => window.__app.searchInFlight === false);
   await waitFed(page, fedBefore(homeSearch, 'back', 1));
   await listActive(page);
+  const back = homeSearch.steps.findIndex(step => step.on === 'back');
   await ptt.sendKey(page, 'ArrowLeft');
-  await waitFed(page, fedBefore(homeSearch, 'back', 2));
-  await listActive(page);
-  await ptt.sendKey(page, 'ArrowLeft');
-  await dashboardVisible(page);
-  await waitFed(page, homeSearch.steps.length);
+  await waitFed(page, back + 1);
+  // The board list again, at the article the reader left it on.
+  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum))
+    .toBe(homeSearch.steps[back + 1].num);
 });
 
 // The list kept behind a next-article pull only moves PTT's selection back to
 // the article opened from it (#123): Back sends no rebuild.
 test('home dashboard → board → article → next article → back → back replays end to end', async ({ page }) => {
   await openBoardFromDashboard(page, homeNext);
-  for (let i = 0; i < 2; i++) await ptt.sendKey(page, 'ArrowUp');
+  // Up past the deleted article above PTT's cursor (the list shows it, #366)
+  // to the article the recording opens.
+  for (let i = 0; i < 3; i++) await ptt.sendKey(page, 'ArrowUp');
   await ptt.sendKey(page, 'Enter');
   await articleRead(page);
   await openNextArticle(page, homeNext);

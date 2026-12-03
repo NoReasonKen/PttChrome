@@ -33,7 +33,6 @@ const props = (from, to) => ({
   enableLinkHoverPreview: false,
   enhance: {
     pageState: 2,
-    listEasyReading: true,
     easyReading: true,
     listScroll: { bodyStart: 3, viewportPx: VIEWPORT_PX, scrollable: true },
   },

@@ -48,9 +48,9 @@ do not count as reader input. See `src/js/scroll_restore_follow.js` and
 |---|---|---|
 | `long-push` 長推文 | 文章：文末 | 文章：原列 |
 | `compose-reply` reply from an article (#208) | No restore: PTT lands on the article list, whose end holds the reply | Probe, cancel, failure: article reopened at its origin row |
-| `compose-post` post from the article list (#208) | No restore: the list shows the new post | List origin |
+| `compose-post` post from the article list (#208) | List origin: PTT's cursor was parked on the selection before `Ctrl-P` (#366, `ListSession.parkPosition`) | List origin |
 | `compose-mailReply` reply to an open mail (#230) | No restore: PTT lands on the mailbox list | Probe, cancel, failure: mail reopened at its origin row |
-| `compose-mail` new mail from the mailbox list (#230) | No restore: the mailbox list | Mailbox list origin |
+| `compose-mail` new mail from the mailbox list (#230) | Mailbox list origin (parked as for a post) | Mailbox list origin |
 | `aid-jump` AID 跳文 | 不還原（目的地就是結果） | 不還原 |
 | `aid-back` 返回 | 文章：原列（取自返回錨）；手機從文章跳文代碼的返回（#281，原文已從活層顯示）不還原，真文章接手活層當下的位置 | 不還原 |
 | `article-aid-jump` 文章裡跳至文章代碼（`#`、貼上，#281） | 不還原（目的地就是結果） | 失敗（找不到，重開原文）：文章原列 |

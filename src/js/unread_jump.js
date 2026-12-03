@@ -12,7 +12,7 @@
 // M 標記的未讀是 'M'。這裡的「未讀」＝ '+' 與 'M'（兩者都是 brc_unread == 1）。
 // 'D'（tag）、'!'（solved）蓋掉了未讀資訊 ⇒ 中性：不算未讀、也不算進已讀連續數。
 
-import { isHiddenListText, listFilterOf } from './list_row_filter';
+import { isUnopenableListText, listFilterOf } from './list_row_filter';
 import { charCells } from './string_util';
 import { refreshTargetOf } from './screen_refresh';
 import { submitSerializedSteps, beginInFlight, endInFlight } from './article_search';
@@ -47,8 +47,8 @@ export function listRowMark(text) {
 }
 
 // 一頁畫面 → 有編號的文章 [{ num, mark }]，由新到舊。置底（★，無編號）不算；
-// 列表好讀會藏起來的列（刪除文、鎖文、黑名單：list_row_filter#isHiddenListText）標記是
-// 中性——不會跳到使用者在列表上看不到的那篇。nums ＝ list_session facts.nums（游標列的
+// 列表上開不了的列（刪除文、鎖文、黑名單：list_row_filter#isUnopenableListText）標記是
+// 中性——不會跳到使用者在列表上點了也不開的那篇。nums ＝ list_session facts.nums（游標列的
 // 編號已補回）；filter ＝ listFilterOf(view)。
 export function pageUnreadEntries(rowTexts, nums, rows, filter) {
   const out = [];
@@ -58,7 +58,7 @@ export function pageUnreadEntries(rowTexts, nums, rows, filter) {
     const num = nums ? nums[r] : null;
     if (num == null) continue;
     const text = rowTexts[r] || '';
-    const mark = isHiddenListText(text, f.blacklist, f.titleKeywords) ? null : listRowMark(text);
+    const mark = isUnopenableListText(text, f.blacklist, f.titleKeywords) ? null : listRowMark(text);
     out.push({ num: num, mark: mark });
   }
   out.sort(function(a, b) {

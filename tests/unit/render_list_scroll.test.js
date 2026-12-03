@@ -32,7 +32,6 @@ const props = (scrollable = true, lines = LINES) => ({
   enableLinkHoverPreview: false,
   enhance: {
     pageState: 2,
-    listEasyReading: true,
     easyReading: true,
     listScroll: { bodyStart: 3, viewportPx: 400, scrollable },
   },

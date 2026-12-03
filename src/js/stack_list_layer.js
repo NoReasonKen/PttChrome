@@ -28,14 +28,19 @@ const mirrorsGrid = view => !!view.bbscore?.mobile && view.mobileSurface === 'gr
 const readyLists = new WeakMap();
 
 // Identity of a list card. An article is its row identity's key
-// (row_identity.js, the card's data-list-id): its number can move when
-// earlier articles are deleted. A board is its name, a user their ID, a gem
-// row its title (list_card.gemCardIdentity, #325). A card with none (a
-// deleted article) has the empty key.
+// (row_identity.js, the card's data-list-id), with its number only as the
+// tie-break among cards of one key: one author's articles of one date under
+// one title, and deleted articles, which have the empty key (#366). The number
+// alone is not enough, as it moves when earlier articles are deleted. A board
+// is its name, a user their ID, a gem row its title (list_card.gemCardIdentity,
+// #325).
 export function cardIdentity(card) {
   if (card.dataset.listBoard != null) return { board: card.dataset.listBoard };
   if (card.dataset.userId != null) return { user: card.dataset.userId };
-  return { key: card.dataset.listId || '' };
+  return {
+    key: card.dataset.listId || '',
+    num: card.querySelector('.listCardNum')?.textContent.trim() || ''
+  };
 }
 
 function sameIdentity(a, b) {
@@ -44,11 +49,22 @@ function sameIdentity(a, b) {
   return a.key === b.key;
 }
 
+// The card of `id` in `root`. Among the articles with its key, the one with
+// its number, else the one numbered nearest to it, else the first.
 export function findCard(root, id) {
+  let best = null;
+  let bestGap = Infinity;
   for (const card of root.querySelectorAll('.listCard')) {
-    if (sameIdentity(cardIdentity(card), id)) return card;
+    const other = cardIdentity(card);
+    if (!sameIdentity(other, id)) continue;
+    if (id.board != null || id.user != null || other.num === id.num) return card;
+    const gap = Math.abs(Number(other.num) - Number(id.num));
+    if (!best || gap < bestGap) {
+      best = card;
+      bestGap = Number.isNaN(gap) ? Infinity : gap;
+    }
   }
-  return null;
+  return best;
 }
 
 // The first card at the top of the viewport and its offset from that top.

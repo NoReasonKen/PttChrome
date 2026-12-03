@@ -72,7 +72,6 @@ describe("mail list rows", () => {
     const lines = [mailRow(" ", " ", "alice"), mailRow("+", ">", "bob"), row(seg(""))];
     const { annotations } = computeAnnotations(lines, {
       pageState: 2,
-      listEasyReading: true,
       mailList: true,
       blacklist: new Set(["alice", "bob"]),
       titleBlacklist: ["聚會"],

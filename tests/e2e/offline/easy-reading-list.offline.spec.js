@@ -593,6 +593,12 @@ test.describe('文章列表好读模式（离线）', () => {
     });
     await nextFrames(page);
     await waitState(page, (x) => x.queueIdle);
+    // The page read in above used part of the top reserve, which is put back
+    // only once the list has not scrolled for a moment, moving scrollTop by
+    // the same amount (render/screen.js#_syncListReserve). It can still be
+    // pending here: let it land before the frames are watched.
+    await page.waitForFunction(() => window.__app.view.componentScreen?._listReserveTimer == null);
+    await nextFrames(page);
     // Every painted frame (helpers/layout.installPaintedFrameProbe): what the
     // reader sees of the list, and whether PTT's own screen reached the page.
     await installPaintedFrameProbe(page);
@@ -1199,7 +1205,8 @@ test.describe('文章列表好读模式（离线）', () => {
     }
   });
 
-  test('黑名单作者列被隐藏、视窗由邻近列补满（仍 24 行、无空洞）', async ({ page }) => {
+  // #366: a blacklisted author's rows stay in the list as notice rows.
+  test('黑名單作者列換成通知列、仍是一列（序列不變、畫面高度不變）', async ({ page }) => {
     test.setTimeout(60000);
     const logs = ptt.attachConsole(page);
     try {
@@ -1230,34 +1237,35 @@ test.describe('文章列表好读模式（离线）', () => {
       });
       expect(author).toBeTruthy();
 
+      const before = await page.evaluate(() => window.__app.listSession._sequence().length);
       await ptt.applyPrefs(page, { blacklist: author });
-      await expect
-        .poll(() =>
-          page.evaluate((a) =>
-            Array.from(document.querySelectorAll('#mainContainer [data-type="bbsline"]')).some(
-              (el) => el.textContent.toLowerCase().includes(a)
-            ), author)
-        )
-        .toBe(false);
-      const res = await page.evaluate((a) => {
-        const lines = Array.from(
-          document.querySelectorAll('#mainContainer [data-type="bbsline"]')
-        ).map((el) => el.textContent.toLowerCase());
+      const noticeRows = () =>
+        page.evaluate(() =>
+          Array.from(document.querySelectorAll('#mainContainer [data-type="bbsline"]')).filter((el) =>
+            el.textContent.includes('（本文已被黑名單）')
+          ).length
+        );
+      await expect.poll(noticeRows).toBeGreaterThan(0);
+      const res = await page.evaluate(() => {
+        const lines = document.querySelectorAll('#mainContainer [data-type="bbsline"]');
         const v = document.querySelector('#mainContainer .listBodyView');
         return {
           domRows: lines.length,
-          hasAuthor: lines.some((t) => t.includes(a)),
+          hidden: Array.from(document.querySelectorAll('#mainContainer span[type="bbsrow"]')).filter(
+            (el) => el.style.visibility === 'hidden'
+          ).length,
           listLen: window.__app.buf.listLines.length,
           seqLen: window.__app.listSession._sequence().length,
           viewportPx: v ? v.clientHeight : -1,
           chh: window.__app.view.chh
         };
-      }, author);
-      expect(res.hasAuthor).toBe(false);
-      // 隱藏列直接從序列消失（不留空隙），畫面高度不變。
+      });
+      // 序列一列都沒少、沒有隱藏列，畫面高度不變。
+      expect(res.seqLen).toBe(before);
+      expect(res.hidden).toBe(0);
       expect(res.domRows).toBe(4 + Math.max(res.seqLen, 20));
       expectPxNear(res.viewportPx, 20 * res.chh);
-      expect(res.listLen).toBeGreaterThanOrEqual(20); // 缓冲仍保留隐藏列
+      expect(res.listLen).toBeGreaterThanOrEqual(20);
     } catch (e) {
       console.log('--- console tail ---');
       for (const l of logs.slice(-25)) console.log(l);

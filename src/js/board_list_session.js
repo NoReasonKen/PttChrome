@@ -15,7 +15,7 @@
 //      抓頁只要一腿跳號（board_list_parse.boardListFetchTarget），連「錨點跳號
 //      ＋PgUp/PgDn」的兩腿都省了，也不必處理 PgUp/PgDn 的 wrap（board.c:1760-1785）。
 //   2. 沒有置底文、沒有黑名單過濾 ⇒ 序列就是整份緩衝，`windowVisibleSequence` /
-//      `visibleListIndices` / pinned 那整套全部不需要。
+//      pinned 那整套全部不需要。
 //   3. Keys that edit the list or change its number space (`a`/`D`/`m`/`y`/`/`…)
 //      are refused (#192). The view switches `c`/`C` and `S` (#221) are kept:
 //      a frozen transaction rebuilds the list from PTT's new page alone.

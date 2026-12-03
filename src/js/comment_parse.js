@@ -784,7 +784,7 @@ export function parseListArticleNumLoose(text) {
 }
 
 // 這一列**真的長得像看板文章列表的一列**嗎？黑名單標註（screen_annotations 的
-// PAGE_LIST 分支）與 visibleListIndices 的逐列守門。
+// PAGE_LIST 分支）與 list_row_filter#isUnopenableListText 的逐列守門。
 //
 // 為什麼需要它：`term_buf.setPageState` 沒有 reset 分支（見 docs/pttbbs-screen-
 // protocol.md §5.1），從列表叫出來的整頁畫面（Ctrl-P 發文、板規、精華區…）會**沿用**

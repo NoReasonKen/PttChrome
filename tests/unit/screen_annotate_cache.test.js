@@ -71,7 +71,6 @@ describe("annotationsKey / sameKey", () => {
       enableXMention: true,
       mergeSameAuthorComments: true,
       inListContext: false,
-      listEasyReading: false,
       dropHidden: true,
       onAidClick
     },
@@ -118,7 +117,6 @@ describe("annotationsKey / sameKey", () => {
     ["enableXMention", e => (e.enableXMention = false)],
     ["mergeSameAuthorComments", e => (e.mergeSameAuthorComments = false)],
     ["inListContext", e => (e.inListContext = true)],
-    ["listEasyReading", e => (e.listEasyReading = true)],
     ["dropHidden", e => (e.dropHidden = false)],
     ["titleBlacklist", e => (e.titleBlacklist = ["其他"])]
   ])("enhance.%s 變動 ⇒ 失效", (_name, mutate) => {

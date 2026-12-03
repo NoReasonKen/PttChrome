@@ -65,14 +65,16 @@ export const RESTORE_TABLE = {
   // AID 跳文：目的地就是結果（不還原）；返回的列由返回堆疊的錨帶（end 的 opts）。
   // Replying and posting (#208): a reply that is out lands on PTT's list, whose
   // end holds it; a probe, a cancel or a failure reopens the article at the
-  // reader's row. A post starts and ends on the list.
+  // reader's row. A post starts and ends on the list, which returns to the
+  // reader's row and viewport whatever the outcome (#366: PTT's cursor was
+  // parked on that row before Ctrl-P, ListSession.parkPosition).
   'compose-reply': { done: NONE, cancel: cell('origin'), fail: cell('origin') },
-  'compose-post': { done: NONE, cancel: cell(null, 'origin'), fail: cell(null, 'origin') },
+  'compose-post': { done: cell(null, 'origin'), cancel: cell(null, 'origin'), fail: cell(null, 'origin') },
   // Mail (#230): a mail reply ends on the mailbox list as a reply ends on the
   // article list (the mail reopened at the reader's row unless it is out); a
   // new mail starts and ends on the mailbox list as a post does.
   'compose-mailReply': { done: NONE, cancel: cell('origin'), fail: cell('origin') },
-  'compose-mail': { done: NONE, cancel: cell(null, 'origin'), fail: cell(null, 'origin') },
+  'compose-mail': { done: cell(null, 'origin'), cancel: cell(null, 'origin'), fail: cell(null, 'origin') },
   'aid-jump': { done: NONE, cancel: NONE, fail: NONE },
   'aid-back': { done: cell('origin'), cancel: NONE, fail: NONE },
   // 文章裡跳至文章代碼（#281，aid_navigation.jumpFromArticle）：落地就是結果；找不到

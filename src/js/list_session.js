@@ -15,7 +15,7 @@
 import { listRowSpan, listFillRows } from './mobile_layout';
 import { i18n } from './i18n';
 import { reportBug } from './bug_event';
-import { isHiddenListText } from './list_row_filter';
+import { isUnopenableListText } from './list_row_filter';
 import {
   parseListAuthor,
   parseListTitle,
@@ -972,26 +972,26 @@ export function paintLastReadListRow(row, fg) {
   }
 }
 
-// Pure "stop prefetching?" decision. We page until enough VISIBLE (non-blacklisted)
-// rows are accumulated (`target`), but cap total pages (`maxPages`) so a board with a
-// high blacklist hit rate can't page forever. End-of-board (cursor didn't move on a
-// page command) is detected separately by the queue expect and is authoritative.
+// Pure "stop prefetching?" decision. We page until enough rows are accumulated
+// (`target`; deleted and blacklisted articles are rows too, #366), but cap total
+// pages (`maxPages`). End-of-board (cursor didn't move on a page command) is
+// detected separately by the queue expect and is authoritative.
 export function shouldStopListPrefetch({ visibleCount, target, pageCount, maxPages }) {
   return visibleCount >= target || pageCount >= maxPages;
 }
 
-// Pure selection movement over the VISIBLE (rendered, non-hidden) rows. `visibleIndices`
-// is the ascending list of absolute listLines indices that survive the blacklist drop;
-// `currentAbs` is the currently-selected absolute index (may be -1/stale). Returns the
-// new absolute index after moving `delta` visible steps, clamped to the ends. When the
-// current selection is not itself visible (e.g. it got blacklisted) we snap to the
-// nearest visible row in the direction of travel before stepping. Returns -1 only when
-// there are no visible rows at all.
+// Pure selection movement over the rendered rows. `visibleIndices` is the ascending
+// list of absolute listLines indices in the navigable sequence (the pinned tail gated,
+// windowVisibleSequence); `currentAbs` is the currently-selected absolute index (may
+// be -1/stale). Returns the new absolute index after moving `delta` steps, clamped to
+// the ends. When the current selection is not itself in the sequence (e.g. it got
+// evicted) we snap to the nearest row in the direction of travel before stepping.
+// Returns -1 only when there are no rows at all.
 export function moveListSelection(visibleIndices, currentAbs, delta) {
   if (!visibleIndices.length) return -1;
   let pos = visibleIndices.indexOf(currentAbs);
   if (pos === -1) {
-    // The current selection was dropped (e.g. it just got blacklisted). Find the
+    // The current selection was dropped (e.g. it just got evicted). Find the
     // insertion point: `idx` = first visible row whose absolute index is > currentAbs
     // (== count of visible rows strictly before it). A single step then lands on the
     // visible neighbour in the direction of travel — moving down → first row below,
@@ -1020,7 +1020,7 @@ export function moveListSelection(visibleIndices, currentAbs, delta) {
 // prefetch is still two server roundtrips — 2-3 pages cover the first screens;
 // demand fetches the rest as the user actually navigates.
 const FILL_MAX_PAGES = 3;
-// Total-row cap: bounds the map / flatten / visibleListIndices cost. The end
+// Total-row cap: bounds the map / flatten / redraw cost. The end
 // FARTHEST from the selection is evicted; demand re-fetches it later.
 export const MAX_LIST_ROWS = 300;
 // Last line of defense against a freeze with no exit at all: a no-progress
@@ -1797,14 +1797,25 @@ ListSession.prototype = {
   // 預設落點，之後序列的 `<編號>⏎` 就與本地選取對不上。停泊起來、序列收尾後由
   // 靜置探針 rebuild（驗證並套用待還原的視野），與看板錨返回同一條路。
   // 列表好讀沒開（不 eligible）就維持 idle：原生列表本來就是使用者要的畫面。
+  //
+  // opts.park (a post or a new mail, #366): PTT's cursor is first jumped to
+  // parkPosition's cursorNum. Those sequences end on PTT's list at PTT's own
+  // cursor, which the list's reading may have moved anywhere (prefetch pages,
+  // a pinned sync), and the list returns to the reader's place only when it
+  // lands there (listRecordMatches). The jump is the first command on the
+  // queue after the flush, so it goes before the sequence's own keys.
   beginExternalNavigation: function(opts) {
     if (this.state === 'idle' && !(opts && opts.fromIdle && this._engageEligible())) return;
+    const park = opts && opts.park ? this.parkPosition() : null;
     // 身後的列表（閱讀紀錄）：外部序列會清掉看板身分 ⇒ 之後回到列表一律 rebuild。
     // 先把使用者的視野交給閱讀紀錄，rebuild 時驗證（同板、同編號空間、游標仍在
     // 這一篇）才還原。看板身分已經被上一趟清掉（長推文探路後的第二次序幕）時保留
     // 舊的那份 —— 這時量到的是空的。
-    const pos = this.readingPosition();
+    const pos = park || this.readingPosition();
     if (pos && pos.board != null) recordFor(this._core).noteBehindList(pos);
+    // PTT's cursor known on that row already (no command on the wire) ⇒ no jump.
+    const parked = this._serverNum === (park && park.cursorNum) && this._queue.idle;
+    const parkNum = park && park.cursorNum != null && !parked ? park.cursorNum : null;
     // Started over the mailbox or a mail read from it, or chained right after
     // such a sequence (the compose page's quote fetch starts from the probe's
     // report, before the probe's reopened mail reaches the list): see
@@ -1820,6 +1831,14 @@ ListSession.prototype = {
     // 從中間截斷（deep link 跳文、長推文）。
     this._enterFunctionMode(null, { hold: 'external' });
     this._externalFromMail = fromMail;
+    // A park that fails leaves the sequence to run from where PTT's cursor
+    // is: the sequence reads its own screens, and the list then returns to
+    // PTT's landing page instead of the reader's place.
+    const self = this;
+    if (parkNum != null)
+      this._enqueueCursorJump(parkNum, null, 'park-jump', function() {}, function() {
+        self._diag('listSession.parkFailed', { num: parkNum });
+      });
     // A route that keeps the list's number space (the next-article pull in the
     // full list) leaves the list it left kept: its layer says which list it is (#123).
     if (opts && opts.keepsListing) this._layerBoard = board;
@@ -2148,6 +2167,28 @@ ListSession.prototype = {
     return Object.assign({}, pos, { cursorNum: landingCursorNum(pos, this._bodyRows()) });
   },
 
+  // Where a post or a new mail parks PTT's cursor before it starts (#366,
+  // beginExternalNavigation's opts.park), as the reading position the list
+  // returns to: the selection, or for a pinned selection (no number to jump
+  // to) the row the list refresh parks on (landingCursorNum). null unless the
+  // list is shown from the buffer.
+  //
+  // Its numbers are PTT's: the held list keeps the numbers it was loaded with
+  // while PTT renumbers (#359), and the list returns rebuilt from PTT's page,
+  // at PTT's numbers. So the jump goes to PTT's number of the reader's row as
+  // the last page read in showed it, and the restore compares the landing
+  // with that number.
+  parkPosition: function() {
+    if (this.state !== 'active' || this._renderMode !== 'buffer') return null;
+    const pos = this.readingPosition();
+    if (!pos) return null;
+    const offset = this._view.listNumberOffset?.() || 0;
+    const ptt = num => (num == null ? null : num - offset);
+    const shown = Object.assign({}, pos, { topNum: ptt(pos.topNum), cursorNum: ptt(pos.cursorNum) });
+    if (shown.cursorNum != null) return shown;
+    return Object.assign(shown, { cursorNum: landingCursorNum(shown, this._bodyRows()) });
+  },
+
   _nativeListRecord: function() {
     const buf = this._termBuf;
     if (!buf || !buf.getRowText || !buf.isUnicolor) return null;
@@ -2312,6 +2353,7 @@ ListSession.prototype = {
       return;
     }
     e.preventDefault();
+    if (this._refuseUnopenable(key.class)) return;
 
     if (key.class === 'aid-jump') {
       requestAidJump(this._core);
@@ -3030,6 +3072,7 @@ ListSession.prototype = {
       this._beginHelp();
       return true;
     }
+    if (this._refuseUnopenable(cls.class)) return true;
     if (this._userListKey(cls, null)) return true;
     const r = transitionListSession(this.state, { type: 'key', keyClass: cls.class });
     this.state = r.next;
@@ -3267,7 +3310,7 @@ ListSession.prototype = {
   },
 
   // 'begin-leave' executor (v5 T2): ←/q/e as a serialized transaction over the
-  // frozen snapshot — no native flash (blacklist/deleted rows stay hidden while
+  // frozen snapshot — no native flash (the easy-reading rows stay on screen while
   // the response is on the wire). The completing settle routes through the
   // functionMode table: menu → cleanup (left the board), clean-list → resume
   // (MODE_SELECT exit / thread hop landed back on a list). Timeout/miss =
@@ -3622,14 +3665,14 @@ ListSession.prototype = {
     if (!layer || listModeOf(facts) !== (layer.listPage.selectMode ? 'select' : 'plain')) return false;
     const newest = layer.listPage.newestNum();
     if (newest == null) return false;
-    // A row the list hides (deleted, locked, blacklisted) is no new article
-    // to the reader (#238).
+    // A row the list does not open (deleted, locked, blacklisted) is no new
+    // article to the reader (#238).
     const view = this._view;
     for (let r = 3; r <= facts.rows - 2; ++r)
       if (
         facts.nums[r] != null &&
         facts.nums[r] > newest &&
-        !isHiddenListText(facts.rowTexts[r], view.blacklist, view.titleBlacklist)
+        !isUnopenableListText(facts.rowTexts[r], view.blacklist, view.titleBlacklist)
       )
         return true;
     return false;
@@ -4086,6 +4129,8 @@ ListSession.prototype = {
     this._forceRedraw();
 
     const keyClass = this._selectedNum == null ? 'open-pinned' : 'open';
+    // A deleted, locked or blacklisted article is selected and stays so (#366).
+    if (this._refuseUnopenable(keyClass)) return;
     const r = transitionListSession(this.state, { type: 'key', keyClass: keyClass });
     this.state = r.next;
     for (let i = 0; i < r.actions.length; ++i) {
@@ -4427,7 +4472,7 @@ ListSession.prototype = {
       !wantAnchor &&
       follow === 0 &&
       shouldStopListPrefetch({
-        visibleCount: this._visibleIndices().length,
+        visibleCount: (this._termBuf.listLines || []).length,
         target: this._fillTarget,
         pageCount: this._fillPages,
         maxPages: FILL_MAX_PAGES
@@ -4487,8 +4532,8 @@ ListSession.prototype = {
     this._chainState = null;
   },
 
-  // term_view.accumulateListLines：往 direction 補進來的頁被總列數硬上限整段砍回去
-  //（隱藏列連續超過 MAX_LIST_TOTAL_ROWS，evictListBuffer 註解）⇒ 這個方向再補也不會
+  // term_view.accumulateListLines：往 direction 補進來的頁被列數上限整段砍回去
+  //（保護區之外沒有可砍的，evictListBuffer 註解）⇒ 這個方向再補也不會
   // 有進展，停手（demand／fill 都不再往這邊送）。**不是**邊界：不設 _edgeUp/_edgeDown
   //（_edgeDown 會放出置底文）。重建緩衝或那一端之後被 evict 時解除（noteEvicted）。
   noteGrowthStalled: function(direction) {
@@ -5584,22 +5629,20 @@ ListSession.prototype = {
     return this._termBuf.rows - 4;
   },
 
-  // The navigable sequence: blacklist-filtered absolute listLines indices,
-  // pinned tail gated behind a confirmed bottom edge (native parity: 置底文
-  // exist only on the board's last page).
+  // The navigable sequence: every absolute listLines index (deleted and
+  // blacklisted articles are rows too, #366), pinned tail gated behind a
+  // confirmed bottom edge (native parity: 置底文 exist only on the board's last
+  // page).
   //
-  // 記憶化：這是 O(緩衝列數) 的 rowToText（緩衝上限 MAX_LIST_ROWS=300），而原生
-  // 捲動下每個 scroll 事件都要換算一次位置＋判 demand ⇒ 不快取就是每幀重算整份。
-  // 失效判準全是**參考比對**，四個來源都只換不改：`listLines`/`listLineNums` 由
-  // flattenListBuffer 每次產生新陣列（term_view.accumulateListLines），
-  // blacklist/titleBlacklist 由 parseBlacklist/parseTitleBlacklist 換新集合
-  // （pttchrome.jsx 的 pref 套用點）。`_edgeDown` 是 pinned 門控的輸入 ⇒ 一併入 key。
+  // 記憶化：原生捲動下每個 scroll 事件都要換算一次位置＋判 demand ⇒ 不快取就是
+  // 每幀重算整份（緩衝上限 MAX_LIST_ROWS=300）。失效判準全是**參考比對**：
+  // `listLines`/`listLineNums` 由 flattenListBuffer 每次產生新陣列
+  // （term_view.accumulateListLines），只換不改。`_edgeDown` 是 pinned 門控的輸入
+  // ⇒ 一併入 key。
   _sequence: function() {
     const buf = this._termBuf;
     const nums = buf.listLineNums || [];
     const lines = buf.listLines || [];
-    const bl = this._view.blacklist;
-    const tbl = this._view.titleBlacklist;
     const c = this._seqCache;
     if (
       c &&
@@ -5607,12 +5650,10 @@ ListSession.prototype = {
       c.nums === nums &&
       c.len === lines.length &&
       c.numLen === nums.length &&
-      c.edgeDown === this._edgeDown &&
-      c.blacklist === bl &&
-      c.titleBlacklist === tbl
+      c.edgeDown === this._edgeDown
     )
       return c.seq;
-    const seq = windowVisibleSequence(this._visibleIndices(), nums, this._edgeDown);
+    const seq = windowVisibleSequence(lines.map((l, i) => i), nums, this._edgeDown);
     this._seqCache = {
       lines: lines,
       nums: nums,
@@ -5621,8 +5662,6 @@ ListSession.prototype = {
       len: lines.length,
       numLen: nums.length,
       edgeDown: this._edgeDown,
-      blacklist: bl,
-      titleBlacklist: tbl,
       seq: seq
     };
     return seq;
@@ -5639,8 +5678,8 @@ ListSession.prototype = {
     const cursorAbs = this._resolveSelectedIndex();
     const cursor = seq.indexOf(cursorAbs);
     if (cursor !== -1) return cursor;
-    // Selection lost (blacklisted / evicted / pinned re-gated): snap to the
-    // nearest surviving row, same rule as moveListSelection.
+    // Selection lost (evicted / pinned re-gated): snap to the nearest
+    // surviving row, same rule as moveListSelection.
     const snapped = moveListSelection(seq, cursorAbs, 0);
     return snapped === -1 ? seq.length - 1 : seq.indexOf(snapped);
   },
@@ -5909,7 +5948,7 @@ ListSession.prototype = {
   // results included; the mail list is i_read too). The top reserve is capped
   // by it (list_scroll.listReservePx), as the board list's is, so a fast fling
   // uses the reserve up exactly at #1 instead of leaving blank space above it
-  // (#255). Rows hidden by the blacklists only make it an overestimate.
+  // (#255).
   _rowsAboveHeld: function() {
     const nums = this._termBuf.listLineNums || [];
     for (let i = 0; i < nums.length; ++i) {
@@ -6452,13 +6491,27 @@ ListSession.prototype = {
     }
   },
 
-  _visibleIndices: function() {
-    const lines = this._termBuf.listLines || [];
-    const texts = [];
-    for (let i = 0; i < lines.length; ++i) texts.push(rowToText(lines[i]));
-    // Mail and user rows are never hidden: the filter reads article columns.
-    if (this.isMailList() || this.isUserList()) return texts.map((t, i) => i);
-    return visibleListIndices(texts, this._view.blacklist, this._view.titleBlacklist);
+  // The selected row is an article the list shows but cannot open (deleted,
+  // locked, blacklisted: list_row_filter#isUnopenableListText, #366): PTT
+  // answers Enter on a deleted or locked article with nothing (read_post →
+  // READ_SKIP), and a blacklisted one is not shown. The mailbox and the user
+  // list have other columns, and every row of theirs opens.
+  _selectionUnopenable: function() {
+    if (this.isMailList() || this.isUserList()) return false;
+    const idx = this._resolveSelectedIndex();
+    if (idx < 0) return false;
+    const row = (this._termBuf.listLines || [])[idx];
+    if (!row) return false;
+    return isUnopenableListText(rowToText(row), this._view.blacklist, this._view.titleBlacklist);
+  },
+
+  // An open of such a row sends nothing and says why; the list stays where it is.
+  _refuseUnopenable: function(keyClass) {
+    if (keyClass !== 'open' && keyClass !== 'open-pinned') return false;
+    if (!this._selectionUnopenable()) return false;
+    this._diag('listSession.openRefused', { num: this._selectedNum });
+    if (this._view.flashListHint) this._view.flashListHint(i18n('list_unopenable'), 3000);
+    return true;
   },
 
   // ---- misc -------------------------------------------------------------------
@@ -6508,9 +6561,9 @@ export function pinnedRowKey(text) {
 //
 // **剛長出來的那一端不砍**（grewDir，見 listGrowthDir）：補頁只朝使用者捲的方向抓，
 // 該丟的是另一端。只看「離樞紐的序號距離」會在樞紐落在中段時把剛補進來的那一頁
-// 原樣砍掉 ⇒ 緩衝不長、demand 的水位（**可見**列數 top < 2B）永遠不到 ⇒ 每 ~90ms
-// 再補一頁、停不下來。序號距離與可見列數的落差來自刪文／黑名單隱藏列（C_Chat 刪文
-// 多就容易踩到）；實測長度卡在 230 不再增加，
+// 原樣砍掉 ⇒ 緩衝不長、demand 的水位（列數 top < 2B）永遠不到 ⇒ 每 ~90ms
+// 再補一頁、停不下來。當年序號距離與列數的落差來自被隱藏的刪文／黑名單列（C_Chat
+// 刪文多就容易踩到；#366 起它們照樣是列）；實測長度卡在 230 不再增加，
 // 進一篇文章重建緩衝才恢復。另一端只砍到保護區為止，再多的才退回下面的平衡規則。
 // **保護區兩邊不對稱**：樞紐＝視口**頂**，視口在它下方 ⇒ 往上長（砍底端）要保住樞紐
 // 以下 EVICT_PROTECT_BELOW 列（視口＋餘裕）；往下長（砍頂端）時樞紐以上根本不在畫面
@@ -6518,44 +6571,27 @@ export function pinnedRowKey(text) {
 // 長度卡在 222：視口上方只有幾十列，全在保護區內
 // ⇒ 退回平衡規則、又把剛補的底端砍掉）。grewDir=0（兩端都動、遠跳、不知道）＝原規則。
 //
-// **上限算的是可見列，不是原始列**（`opts.isHidden`，見 isHiddenListRow）：上限存在
-// 是為了重繪成本，而隱藏列（刪除文／黑名單）根本不渲染（term_view 只畫 seq）。
-// 用原始列數當上限時，可見列之間隔著一大段刪除文（Test 板每週清板，
-// 214..766 幾乎全刪）就永遠補不過去——剛補的頁離視口
-// 超過上限，一合併就被砍、demand 的水位（可見列）永遠不到 ⇒ 一路 PgUp 到第 1 篇再重來。
-// 隱藏列也不是免費的（一列 ≈16KB 的 TermChar）⇒ 另有總列數硬上限 `opts.hardCap`；
-// 撞到它而砍掉剛長出來的那一端時，由呼叫端回報成長停滯（ListSession.noteGrowthStalled）。
-// 沒給 opts ＝每列都可見、沒有硬上限（舊行為，看板列表用這個）。
+// 剛長出來的那一端仍被平衡規則整段砍回去時（保護區之外沒有可砍的），由呼叫端回報
+// 成長停滯（ListSession.noteGrowthStalled），否則就是同一頁一直補。
 //
 // Mutates numMap in place; the pinned map is never evicted (a handful of rows at
 // most). Returns which end(s) got dropped so the session can clear the matching
 // _edgeUp/_edgeDown flag — demand must be able to re-fetch an evicted segment.
 export const EVICT_PROTECT_BELOW = 100;
 export const EVICT_PROTECT_ABOVE = 10;
-export function evictListBuffer(numMap, pivotNum, cap, grewDir, opts) {
+export function evictListBuffer(numMap, pivotNum, cap, grewDir) {
   const r = { evictedUp: false, evictedDown: false };
   if (!numMap || numMap.size <= cap) return r;
-  const isHidden = opts && opts.isHidden;
-  const hardCap = opts && opts.hardCap > 0 ? Math.max(opts.hardCap, cap) : Infinity;
   const nums = Array.from(numMap.keys()).sort((a, b) => a - b);
-  // 每列的權重：可見 1、隱藏 0。
-  const vis = new Array(nums.length);
-  let visible = 0;
-  for (let i = 0; i < nums.length; ++i) {
-    vis[i] = isHidden && isHidden(numMap.get(nums[i])) ? 0 : 1;
-    visible += vis[i];
-  }
   const sel = pivotNum == null ? Infinity : pivotNum;
   let lo = 0;
   let hi = nums.length - 1;
-  const over = () => visible > cap || hi - lo + 1 > hardCap;
+  const over = () => hi - lo + 1 > cap;
   const dropLo = () => {
-    visible -= vis[lo];
     numMap.delete(nums[lo++]);
     r.evictedUp = true;
   };
   const dropHi = () => {
-    visible -= vis[hi];
     numMap.delete(nums[hi--]);
     r.evictedDown = true;
   };
@@ -6566,19 +6602,10 @@ export function evictListBuffer(numMap, pivotNum, cap, grewDir, opts) {
         pivotIdx = i;
         break;
       }
-    // 保護區也以可見列計（視口裡的是可見列）。
-    let visBelow = 0;
-    for (let i = pivotIdx + 1; i <= hi; ++i) visBelow += vis[i];
-    let visAbove = 0;
-    for (let i = lo; i < pivotIdx && i <= hi; ++i) visAbove += vis[i];
     while (over()) {
-      if (grewDir < 0 && visBelow > EVICT_PROTECT_BELOW) {
-        visBelow -= vis[hi];
-        dropHi();
-      } else if (grewDir > 0 && visAbove > EVICT_PROTECT_ABOVE) {
-        visAbove -= vis[lo];
-        dropLo();
-      } else break;
+      if (grewDir < 0 && hi - pivotIdx > EVICT_PROTECT_BELOW) dropHi();
+      else if (grewDir > 0 && Math.min(pivotIdx, hi + 1) - lo > EVICT_PROTECT_ABOVE) dropLo();
+      else break;
     }
   }
   while (over()) {
@@ -6587,10 +6614,6 @@ export function evictListBuffer(numMap, pivotNum, cap, grewDir, opts) {
   }
   return r;
 }
-
-// 好讀列表緩衝的總列數硬上限（含隱藏列；可見列上限是 MAX_LIST_ROWS）。≈37 頁全隱藏的
-// 刪除文，記憶體 ≈ 1200 × 16KB。
-export const MAX_LIST_TOTAL_ROWS = 1200;
 
 // numMap 的序號範圍 { lo, hi }；空 map ⇒ { lo: Infinity, hi: -Infinity }。
 export function listNumRange(numMap) {
@@ -6646,36 +6669,4 @@ export function bufferEdgeNum(nums, direction) {
   }
   for (let i = nums.length - 1; i >= 0; --i) if (nums[i] != null) return nums[i];
   return null;
-}
-
-// Which absolute listLines indices survive the blacklist drop. MUST mirror the
-// PAGE_LIST branch of Screen.js#computeAnnotations (the render-side hide): an
-// author hit on the parsed author column, else a title-keyword hit. Kept here as
-// a pure text function so local navigation can walk exactly the rows the user
-// sees. `rowTexts` = listLines mapped through rowToText.
-export function visibleListIndices(rowTexts, blacklistSet, titleKeywords) {
-  const hasBlacklist = blacklistSet && blacklistSet.size > 0;
-  const hasTitle = titleKeywords && titleKeywords.length > 0;
-  const out = [];
-  for (let i = 0; i < rowTexts.length; ++i) {
-    if (!hiddenListRowText(rowTexts[i], hasBlacklist && blacklistSet, hasTitle && titleKeywords))
-      out.push(i);
-  }
-  return out;
-}
-
-// 單列版的 visibleListIndices 判斷（兩者共用這一份，不變量 10）。判準本身在
-// list_row_filter#isHiddenListText（所有功能共用的唯一一份）：不是列表形的列一律可見
-// （與 computeAnnotations 的同一道守門對稱）；刪除文與鎖文開不了（pttbbs read_post →
-// READ_SKIP，序列化開文會卡住）⇒ 跟黑名單命中一樣藏。
-function hiddenListRowText(text, blacklistSet, titleKeywords) {
-  return isHiddenListText(text, blacklistSet, titleKeywords);
-}
-
-// 緩衝裡的一列（TermChar 陣列）在好讀視窗會不會被隱藏——evictListBuffer 用它把隱藏列
-// 排除在列數上限之外（見該函式註解）。
-export function isHiddenListRow(row, blacklistSet, titleKeywords) {
-  const hasBlacklist = blacklistSet && blacklistSet.size > 0;
-  const hasTitle = titleKeywords && titleKeywords.length > 0;
-  return hiddenListRowText(rowToText(row), hasBlacklist && blacklistSet, hasTitle && titleKeywords);
 }

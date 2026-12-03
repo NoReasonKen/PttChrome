@@ -528,3 +528,27 @@ test('search results shown again after a search from an article opened from them
   expect((await cards(page)).filter(card => card.num).map(card => `${card.num} ${card.author}`)).toEqual(['1 dave', '2 dave', '3 dave']);
   expect(await page.evaluate(() => window.__threadServer.state)).toMatchObject({ byAuthor: 'dave', filter: null });
 });
+
+// Rows that look the same to the reader: several articles by one author under
+// one title, as on a board people test on, and deleted articles, which show
+// no author or title of their own (#366). Back puts the row that was at the top
+// back at the top, not the first row above it that looks the same.
+for (const { name, look } of [
+  { name: 'articles by one author under one title', look: { author: 'tester', title: '[Test] Same title' } },
+  { name: 'deleted articles', look: { author: '-', title: '(本文已被刪除) [tester]' } }
+]) {
+  test(`Back keeps the row at the top of the view among ${name}`, async ({ page }) => {
+    const same = Array.from({ length: OPEN - 1 }, (_, i) => ({ num: i + 1, ...look, date: '11/20' }));
+    let before = null;
+    await bootThreadBoard(page, {
+      open: OPEN, size: 1190, fromList: true, thread: same,
+      beforeOpen: async page => {
+        before = await topEntry(page);
+        // A row above it looks the same.
+        expect(Number((await cards(page))[0].num)).toBeLessThan(Number(before.num));
+      }
+    });
+    await back(page);
+    expect(await topEntry(page)).toEqual(before);
+  });
+}

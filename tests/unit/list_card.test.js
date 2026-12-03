@@ -119,6 +119,31 @@ describe("buildListCard：文章列表", () => {
   });
 });
 
+// #366: the easy-reading list shows a blacklisted article as a row, in the
+// format of a deleted article, with the native notice text.
+describe("buildListCard：黑名單文章（blacklistNotice）", () => {
+  const chars = listRow("someone", "□ [心得] 手機卡片測試");
+  const notice = " 350024 + 2 6/14 -            □ （本文已被黑名單） someone";
+
+  test("標題行是通知文字、作者欄是 -，原標題不出現；序號與日期照原列", () => {
+    const { node } = buildListCard({
+      chars,
+      row: 5,
+      kind: "article",
+      forceWidth: 16,
+      blacklistNotice: notice,
+    });
+    const title = text(node.querySelector(".listCardTitle .listCardMain"));
+    expect(title).toBe("□ （本文已被黑名單） someone");
+    expect(text(node)).not.toContain("手機卡片測試");
+    expect(text(node.querySelector(".listCardAuthor"))).toBe("-");
+    expect(text(node.querySelector(".listCardNum"))).toBe("350024");
+    expect(text(node.querySelector(".listCardInfo"))).toContain("6/14");
+    expect(node.hasAttribute("data-list-author")).toBe(false);
+    expect(node.hasAttribute("data-list-title")).toBe(false);
+  });
+});
+
 describe("buildListCard：看板列表（board.c#brdlist_renderer 欄位）", () => {
   // %7d 序號 [0,7)、隱板字 [7]、未讀 [8,10)、板名 [10,23)、類別 [23,28)、◎ [28,30)、
   // 敘述 [30,64)、人氣 [64,67)、板主 [67,80)
@@ -298,7 +323,6 @@ describe("ScreenController：只在 enhance.listCards 時畫卡片", () => {
     enableLinkHoverPreview: false,
     enhance: {
       pageState: 2,
-      listEasyReading: true,
       easyReading: true,
       listCards,
       listScroll: { bodyStart: 3, viewportPx: 320, scrollable: true },
@@ -324,6 +348,18 @@ describe("ScreenController：只在 enhance.listCards 時畫卡片", () => {
       expect(n.querySelector(`[data-type="bbsline"][data-row="${r}"]`)).not.toBe(null);
       expect(n.textContent).toBe("");
     }
+  });
+
+  test("卡片模式：黑名單作者的列是一張通知卡片，不是隱藏列（#366）", () => {
+    const p = props("article");
+    p.enhance.blacklist = new Set(["bob"]);
+    const m = mountScreen(p);
+    const cards = m.container.querySelectorAll(".listBodyView > .listCard");
+    expect(cards.length).toBe(2);
+    expect(cards[1].style.visibility).not.toBe("hidden");
+    expect(text(cards[1])).toContain("（本文已被黑名單） bob");
+    expect(text(cards[1])).not.toContain("第二篇");
+    expect(text(cards[0])).toContain("第一篇");
   });
 
   test("桌機（沒有 listCards）：一張卡片都沒有、header／footer 照畫", () => {

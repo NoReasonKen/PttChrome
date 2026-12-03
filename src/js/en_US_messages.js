@@ -1336,6 +1336,9 @@ export const en_US = {
   "list_emptyFriends": {
     "message": "No friends online"
   },
+  "list_unopenable": {
+    "message": "This article can't be opened (deleted, locked or blacklisted)"
+  },
   "list_emptyUsers": {
     "message": "No users online"
   },
