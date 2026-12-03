@@ -30,7 +30,7 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 
 | 入口 | 呼叫 | 用途 |
 |---|---|---|
-| `read:<板名>` | `enter_board`＋`Read()` | 文章列表；看板有 notes 就先畫進板畫面（`bbs.c#Read` 的 `board_note_time`＝`bupdate`） |
+| `read:<板名>` | `enter_board`＋`Read()` | 文章列表；看板有 notes 就先畫進板畫面（`bbs.c#Read` 的 `board_note_time`＝`bupdate`）。場景 seed 有 U 列時先註冊那些使用者，回文改寄作者信箱（`mail_reply`）才找得到作者 |
 | `fav` | `fav_load`＋`fav_add_board`（seed 的 F 列）＋`Favorite()` | 看板列表（我的最愛） |
 | `menu` | `main_menu()` | 主功能表 |
 | `menu:newmail` | `currutmp->alerts \|= ALERT_NEW_MAIL`＋`main_menu()` | 有新信的主功能表 |
@@ -41,10 +41,10 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 
 ### seed.tsv（UTF-8，generate.sh 轉 Big5；tab 分隔）
 
-`B` 開看板（之後的 A／G／N 屬於它）、`A` 一篇文章（flags `m` 標記、`b` 置底）、`G <count> <owner> <title>`
+`B` 開看板（之後的 A／G／N 屬於它；第 6 欄 flags `r`＝`BRD_NOREPLY` 不開放回覆）、`A` 一篇文章（flags `m` 標記、`b` 置底）、`G <count> <owner> <title>`
 批次產生、`N` 一列進板畫面、`F` 加進我的最愛、`W <userid> <text>` 一顆水球（只有 `wmsg` 入口會送進
 `currutmp`，其他場景的畫面不受影響）、`L <text>` 給上一篇 A 加一行內文（沒有 L 的文章內文仍是 `body`）。
-`U <userid>` 一個存在的使用者、`M <from> <date> <flags> <title>` tester 信箱裡的一封信（內文用 `L` 列；flags `r` 已讀、`m` 標記），都只有 `mail` 入口用。
+`U <userid>` 一個存在的使用者、`M <from> <date> <flags> <title>` tester 信箱裡的一封信（內文用 `L` 列；flags `r` 已讀、`m` 標記），都只有 `mail` 入口用（U 列也可以由 `read:` 場景自己的 seed 帶）。
 場景也能帶自己的 `seed` 列（`capture.mjs` 接在共用 seed 後面，只給那個場景用）。格式細節在 `driver.c` 檔頭。
 
 - **置底**：upstream 現行的置底是 `boardheader_t.bottom[]` 裡的 AID 參照（指回 `.DIR` 裡掛
@@ -88,6 +88,8 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 | `compose_quote_all` | `read:Test`／24 | 同上，引文答 `a⏎` | 全文引用（作者那行以外都留） |
 | `compose_quote_long` | `read:Quote`／24（場景 seed：五十行內文） | 同上，編輯器裡 ^A^F 兩次 | 引文超過一個畫面：翻頁、視窗重疊一行、`~` 列是結尾；二層引言、空行照 PTT 規則 |
 | `compose_quote_wide` | `read:Quote`／24（場景 seed：長行與中文寬字） | 同上，編輯器裡 ^A ↓↓ →×79、^A ↓×4 →×144 | 超過 79 欄的行：游標移過右緣讓 edit_margin 換到 72、144；寬字在右緣畫 `?`、在左緣畫 `<` |
+| `compose_reply_author` | `read:Test`／24（場景 seed：使用者 alice） | `1` ⏎ ⏎ `y` `m⏎` `y⏎` `n⏎` `answer` ^X `s⏎` `n⏎` 空白 | #324 回文只寄作者信箱：目的地答 `m⏎` 進 `mail_reply` 的 keepTitle（`【回  信】`）、quote、editor、saveMenu（`寄出 私人信件`）、keepCopy、`信件已寄出`、回到文章列表 |
+| `compose_noreply` | `read:NoReply`／24（場景 seed：`r` 旗標的看板、alice 的文章） | ⏎ `y` `n⏎` ⏎；`y` `y⏎` `y⏎` `y⏎` ^Q `y` 空白 ⏎；`y` `y⏎` `y⏎` `n⏎` `answer` ^X `s⏎` `n⏎` 空白 | #324 不開放回覆的看板：`很抱歉, 本板不開放回覆文章，要改回信給作者嗎？ [y/N]`（noReply）。探路答 `n⏎` 回列表再開文章；拿引文、寄出都答 `y⏎` 改走 `mail_reply` |
 | `compose_mail_new` | `mail`／24（場景 seed：兩封信、使用者 alice／bob） | ^P `alice` ⏎ `Hello mail` ⏎ `answer` ^X `s⏎` `n⏎` 空白 | #230 新信每一步：recipient（`【站內寄信】`＋`請輸入使用者代號:`）、title（`主題：`）、editor、saveMenu（`寄出 私人信件`）、keepCopy（`自存底稿(Y/N)？[N]`）、`信件已寄出` 提示、回到信箱列表 |
 | `compose_mail_new_abort` | `mail`／24（同上） | ^P ^C ^P `nobody⏎` 空白 | recipient 的 ^C 靜默回列表；不存在的 ID ⇒ `這裡沒有這個人啦！` 提示（refused）、回列表 |
 | `compose_mail_reply` | `mail`／24（同上） | ⏎ `y` `y⏎` `n⏎` `answer` ^X `s⏎` `y⏎` 空白 | 讀信中回信：keepTitle（`【回  信】`）、quote、editor、saveMenu、keepCopy、`信件已寄出`、回到信箱列表（自存底稿多一封） |

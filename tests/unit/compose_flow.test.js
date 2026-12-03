@@ -103,6 +103,52 @@ describe("nextComposeKeys", () => {
   });
 });
 
+describe("a board reply to the author's mailbox only (#324)", () => {
+  const author = (over) => reply({ destination: "mail", ...over });
+  const typed = { ...initialProgress(), typed: true };
+
+  test("the plan keeps the destination and the reader's keep-a-copy choice", () => {
+    expect(author({ keepCopy: true })).toMatchObject({ destination: "mail", keepCopy: true });
+    expect(author()).toMatchObject({ destination: "mail", keepCopy: false });
+    // Keep a copy is a mail's question: a board reply never answers it.
+    expect(reply({ keepCopy: true }).keepCopy).toBe(false);
+    expect(reply({ destination: "nowhere" }).destination).toBe("board");
+  });
+
+  test("m at the destination prompt, whenever PTT offers the mailbox", () => {
+    const full = { kind: "replyDestination", board: true, mail: true, both: true };
+    expect(nextComposeKeys(author(), full).keys).toBe("m\r");
+    // do_generalboardreply when the reader may not post here: mail or quit.
+    const blocked = { kind: "replyDestination", board: false, mail: true, both: false, boardBlocked: true };
+    expect(nextComposeKeys(author(), blocked).keys).toBe("m\r");
+    const boardOnly = { kind: "replyDestination", board: true, mail: false, both: false };
+    expect(nextComposeKeys(author(), boardOnly).fail.reason).toBe(FLOW_FAIL.mailNotOffered);
+  });
+
+  test("y at a board with replies closed, which offers to mail the author", () => {
+    expect(nextComposeKeys(author(), { kind: "noReply" }).keys).toBe("y\r");
+    // Any other destination is PTT's refusal, in its words.
+    expect(nextComposeKeys(reply(), { kind: "noReply", message: "本板不開放回覆文章" }).fail).toEqual({
+      reason: "noReply",
+      source: "ptt",
+      message: "本板不開放回覆文章",
+    });
+  });
+
+  test("mail_reply's own screens: the save menu says mail, keep a copy is answered", () => {
+    const menu = (target) => ({ kind: "saveMenu", target });
+    expect(nextComposeKeys(author(), menu("mail"), typed).keys).toBe("s\r");
+    expect(nextComposeKeys(author(), menu("reply"), typed).fail.reason).toBe(FLOW_FAIL.wrongTarget);
+    const copy = { kind: "keepCopy", defaultChoice: "Y" };
+    expect(nextComposeKeys(author(), copy, saved).keys).toBe("n\r");
+    expect(nextComposeKeys(author({ keepCopy: true }), copy, saved).keys).toBe("y\r");
+    expect(nextComposeKeys(reply(), copy, saved).fail.reason).toBe(FLOW_FAIL.unknownScreen);
+    const sent = nextComposeKeys(author(), { kind: "mailSent" }, saved);
+    expect(sent.keys).toBe(" ");
+    expect(nextComposeKeys(author(), { kind: "other" }, sent.progress)).toEqual({ done: true });
+  });
+});
+
 describe("abortKeys", () => {
   test.each([
     ["noReply", "n\r"],

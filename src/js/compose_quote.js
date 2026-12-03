@@ -62,7 +62,12 @@ export function quoteKeys(mode, screen, answered) {
   if (answered) return null;
   switch (s.kind) {
     case 'replyDestination':
-      return s.board ? 'f\r' : null;
+      // The board's quote; where PTT offers only the author's mailbox
+      // (do_generalboardreply, #324), mail_reply's, which quotes the same.
+      return s.board ? 'f\r' : s.mail ? 'm\r' : null;
+    case 'noReply':
+      // BRD_NOREPLY: take PTT's offer to mail the author (mail.c#mail_reply).
+      return 'y\r';
     case 'groupReply':
       // mailbox_reply on a group mail: the original sender only.
       return 'r\r';

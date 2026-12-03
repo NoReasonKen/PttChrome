@@ -14,13 +14,15 @@
 //   wmsg:<模式>  先收下 seed 的 W 列水球（write_request），再進主功能表；模式 default＝一般
 //                水球、ofo＝一對一（UF_WMSG_OFO）。之後送 ^R 就是 upstream 的回水球畫面。
 // seed 檔（Big5，tab 分隔）：
-//   B <brdname> <class> <desc> <板主 ID，多位用 />          開一個看板（之後的 A／N 屬於它）
+//   B <brdname> <class> <desc> <板主 ID，多位用 />[ <flags>] 開一個看板（之後的 A／N 屬於它）；
+//                                                          flags: r=BRD_NOREPLY (replies closed)
 //   A <owner> <date> <score>     <flags> <title>          一篇文章；flags: m=marked b=置底
 //   G <count> <owner> <title>                             批次 count 篇「<title> <i>」（無內文）
 //   N <text>                                              一列進板畫面（notes）
 //   F <brdname>                                           加進我的最愛
 //   W <userid> <text>                                     一顆水球（依序收，只有 wmsg 入口用）
-//   U <userid>                                            an existing user (can receive mail; mail entry only)
+//   U <userid>                                            an existing user (can receive mail; the mail entry, or a
+//                                                         read: entry whose scene seeds U rows)
 //   M <from> <date> <flags> <title>                       a mail in tester's mailbox (body from L rows; flags: r=read m=marked)
 #include "bbs.h"
 #include <poll.h>
@@ -228,6 +230,7 @@ static void seed(const char *path)
             STRLCPY(bh->bclass, f[2]);
             STRLCPY(bh->desc, f[3]);
             seed_moderators(bh, f[4]);
+            if (n >= 6 && strchr(f[5], 'r')) bh->brdattr |= BRD_NOREPLY;
             bh->nuser = 42;
             bid++;
             SHM->Bnumber = bid;
@@ -428,6 +431,12 @@ int main(int argc, char *argv[])
     if (strncmp(entry, "read:", 5) == 0) {
         // currboard 先清空：brc_initial_board 看到同名會走捷徑、不設 currbid。
         currboard = "";
+        // A scene with U rows answers a board reply to the author's mailbox
+        // (bbs.c#do_reply → mail.c#mail_reply finds the author's account).
+        if (mail_user_count) {
+            register_mail_users();
+            currutmp->uid = usernum;
+        }
         if (enter_board(entry + 5) < 0) die("enter_board");
         Read();
     } else if (strcmp(entry, "fav") == 0) {
