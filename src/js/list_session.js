@@ -1551,6 +1551,9 @@ ListSession.prototype = {
     const stack = this._core.navigationStack;
     const name = boardNameFromKey(board);
     if (name != null || !stack) return stack?.keptListLayer?.(name) || null;
+    // A gem directory (#325) has no board name: its layer is kept under its
+    // key, which names its board's gem area.
+    if (isGemListKey(board)) return stack.keptListLayer?.(board) || null;
     // The online user list has no board name. Back from the mailbox brings
     // PTT back to it by its route (#325), in either view: the layer the Back
     // revealed is kept under the route's key.

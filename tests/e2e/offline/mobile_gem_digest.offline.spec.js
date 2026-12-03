@@ -575,6 +575,81 @@ test.describe('the digest in easy reading', () => {
     expect(await hinted(page, '操作逾時')).toBe(false);
   });
 
+  // A gem page at a later item: PTT's Tab and → put its cursor on the first
+  // item again (gem.c#a_menu); the list Back revealed takes the page back as
+  // the reader left it and brings PTT's cursor to its selection.
+  const LATER = { extraArticles: 30, digestExtras: true };
+  async function laterItem(page) {
+    await page.keyboard.press('End');
+    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBeGreaterThan(20);
+    await listActive(page);
+    await waitScrollStable(page, VIEW);
+    const before = await position(page);
+    expect(before.scrollTop).toBeGreaterThan(0);
+    return before;
+  }
+  const gemCursor = (page) => page.evaluate(() => {
+    const path = window.__shortcutServer.state.gemPath;
+    return path[path.length - 1].cursor + 1;
+  });
+
+  test('the mailbox over the digest at a later item: Back keeps the selection and the view, and PTT\'s cursor on it', async ({ page }) => {
+    await mailboxList(page, LATER);
+    await openDigest(page);
+    const before = await laterItem(page);
+    await mailboxAndBack(page, LAYER);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    await waitScrollStable(page, VIEW);
+    expect(await position(page)).toEqual(before);
+    expect(await gemCursor(page)).toBe(before.selected);
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  test('the mailbox over a directory at a later item: Back keeps the selection and the view', async ({ page }) => {
+    await mailboxList(page, { extraArticles: 30 });
+    await page.evaluate(() => {
+      const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+      const items = Array.from({ length: 30 }, (_, index) => ({ aid: '1gIeu-4' + alphabet[index] }));
+      window.__shortcutServer.state.gemDirs = [{ title: '[收藏] Kept', items }];
+    });
+    await openDigest(page);
+    await tapCard(page, '[收藏] Kept');
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    const before = await laterItem(page);
+    await mailboxAndBack(page, LAYER);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    await waitScrollStable(page, VIEW);
+    expect(await page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
+    expect(await position(page)).toEqual(before);
+    expect(await gemCursor(page)).toBe(before.selected);
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  test('the mailbox over a later digest item: Back to the item, then Back to the digest where it was', async ({ page }) => {
+    await mailboxList(page, LATER);
+    await openDigest(page);
+    const before = await laterItem(page);
+    await tapCard(page, 'Extra topic 30');
+    await waitArticle(page, 'Extra 30');
+    await settled(page);
+    await mailboxAndBack(page, ARTICLE_LAYER);
+    expect(await surface(page)).toBe('gemArticle');
+    await waitArticle(page, 'Extra 30');
+    await nativeBack(page);
+    await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
+    await expect.poll(() => surface(page)).toBe('gem');
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    await waitScrollStable(page, VIEW);
+    expect(await position(page)).toEqual(before);
+    expect(await gemCursor(page)).toBe(before.selected);
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
   test('Back from the post 到原文 opened shows the digest item at once, and PTT opens it again', async ({ page }) => {
     await openList(page, { urls: true });
     await openDigest(page);
@@ -607,6 +682,30 @@ test.describe('the digest in easy reading', () => {
     await waitArticle(page, 'Delta');
     await expect(page.locator('[data-key="X"]')).toBeDisabled();
     await expect(page.locator('#commentBar')).toBeHidden();
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
+  // A digest item is no post on the board's list: nothing follows it there,
+  // so no next-article card ends it, before and after the post it copies.
+  test('Back from the post 到原文 opened: the digest item ends with no next article, as when it was opened', async ({ page }) => {
+    await openList(page, { urls: true });
+    await openDigest(page);
+    await tapCard(page, 'Beta topic');
+    await waitArticle(page, 'Beta');
+    await settled(page);
+    await expect(page.locator('#nextArticleCard')).toBeHidden();
+    await more(page, '__gemOrigin');
+    await expect.poll(() => surface(page)).toBe('article');
+    await waitArticle(page, 'Beta');
+    await settled(page);
+    // The post itself has one: the board's list goes on after it.
+    await expect(page.locator('#nextArticleCard')).toBeVisible();
+    await nativeBack(page);
+    await expect(page.locator(ARTICLE_LAYER)).toHaveCount(0, { timeout: 10000 });
+    await settled(page);
+    expect(await surface(page)).toBe('gemArticle');
+    await waitArticle(page, 'Beta');
+    await expect(page.locator('#nextArticleCard')).toBeHidden();
     expect(await hinted(page, '操作逾時')).toBe(false);
   });
 });
