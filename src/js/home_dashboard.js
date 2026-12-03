@@ -79,8 +79,6 @@ export const HOME_FAV_FETCH_FLAG = 'homeFavFetchInFlight';
 export const HOME_FAV_CACHE_KEY = 'pttchrome.homeFavorites.v1';
 export const HOME_RECENT_KEY = RECENT_BOARD_HISTORY_KEY;
 export const LEGACY_HOME_RECENT_KEY = LEGACY_RECENT_BOARD_HISTORY_KEY;
-// 快取多久算新鮮（面板打開時超過就自動重抓一次）。
-export const FAV_TTL_MS = 5 * 60 * 1000;
 // 最多讀幾頁（一頁 20 個）：抓太多頁＝面板開著要等很久，我的最愛通常一兩頁。
 export const FAV_MAX_PAGES = 5;
 export const RECENT_LIMIT = HISTORY_RECENT_LIMIT;
@@ -237,13 +235,15 @@ export function mergeFavEntries(pages) {
     });
 }
 
-// 快取新不新鮮：沒抓過、或超過 TTL ⇒ 該抓。剛失敗過的 TTL 內不重試（失敗＝這個帳號／
-// 版本認不出來，一直重試只是一直送鍵）。
-export function shouldFetchFavorites(state, now) {
+// Whether home reads the favorites on its own: only while this page has not
+// read them yet (what shows until then is the previous visit's cache). After
+// that the favorites change only when the reader refreshes (#359, CONCEPTS.md
+// "A page changes only when the reader refreshes"), and a failed read is not
+// retried on its own either (a failure means this account's or server's
+// screens were not recognised: retrying only sends keys again).
+export function shouldFetchFavorites(state) {
   const s = state || {};
-  if (s.fetching) return false;
-  if (s.failedAt != null && now - s.failedAt < FAV_TTL_MS) return false;
-  return s.fetchedAt == null || now - s.fetchedAt >= FAV_TTL_MS;
+  return !s.fetching && s.failedAt == null && s.fetchedAt == null;
 }
 
 // 最近看板：新的放最前、不分大小寫去重、最多 RECENT_LIMIT 個。
@@ -842,7 +842,7 @@ HomeDashboard.prototype = {
   },
 
   _scheduleAutoFetch: function() {
-    if (this._autoTimer || !shouldFetchFavorites(this._state, Date.now())) return;
+    if (this._autoTimer || !shouldFetchFavorites(this._state)) return;
     const self = this;
     this._autoTimer = setTimeout(function() {
       self._autoTimer = null;
@@ -850,7 +850,7 @@ HomeDashboard.prototype = {
       // A sheet over home (the board search) or a help visit owns the wire.
       if (self._core.modalShown || self._helpHeld()) return;
       if (!isHomeScreen(self._facts())) return;
-      if (shouldFetchFavorites(self._state, Date.now())) self.fetchFavorites();
+      if (shouldFetchFavorites(self._state)) self.fetchFavorites();
     }, AUTO_FETCH_DELAY_MS);
   },
 

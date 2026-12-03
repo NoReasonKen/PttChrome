@@ -841,8 +841,10 @@ export function transitionListSession(state, event) {
 
 // Pure list-buffer accumulation core (no DOM / no TermChar). A board page contributes
 // `entries`: { num:int|null, key:string|null, row:any }. Numbered rows (num!=null) are
-// written into `numMap` keyed by article number, OVERWRITING any existing entry — so a
-// re-painted page's live changes (推文數, `v` 已讀標記) replace the stale clone. Number-
+// written into `numMap` keyed by article number, replacing any existing entry. An
+// article list admits only the entries its held list lets through (held_list.js,
+// #359): rows shown are replaced only while their page is still being painted, or
+// when they are retaken. Number-
 // less ★pinned rows go into `pinnedMap` keyed by their TITLE slice (`key`) — NOT the
 // whole row text: the push-count column of a pinned row changes live, and a text-keyed
 // map would then grow a duplicate row (v3 design bug 5a). Mutates the maps in place.
@@ -1349,6 +1351,8 @@ ListSession.prototype = {
       this._armFrozenWatchdog();
     // While the layer Back revealed is still the page shown.
     noticeNewArticles(this, !this._view.holdsListRows?.('article'), this._landsNewerArticles(facts));
+    // Articles new since the list was loaded, which a page read in held back.
+    if (this._view.takeNewListRows?.() && !this._selectMode) this._core.navigationStack?.noticeNewRows?.();
     this._dispatch(this._settleEvent(facts, consumed), facts);
     const message = !this._queue.inFlightKind && !consumed && messageOnSettle(facts);
     if (message && (this.state === 'active' || this.state === 'functionMode') && this._renderMode !== 'native')
@@ -1721,6 +1725,7 @@ ListSession.prototype = {
         this._resumeBuffer(facts);
         return this._presented();
       case 'resume-in-place':
+        this._markLandedRead(facts);
         this._resumeInPlace(facts);
         return this._presented();
       case 'resume-layer':
@@ -3126,6 +3131,24 @@ ListSession.prototype = {
     return this._selectedNum != null && this._selectedNum === this._serverNum && this._queue.idle;
   },
 
+  // How the page PTT paints now reads rows in for the reader past the rows
+  // loaded (term_view's held list, held_list.js): -1 above and 1 below (a page
+  // fill), 0 a jump away (End, Home, a number), or null: any other page adds
+  // no row to the list shown (#359).
+  readsListRows: function() {
+    const kind = this._queue.inFlightKind;
+    if (kind === 'prefetch-up' || kind === 'prefetch-anchor-up') return -1;
+    if (kind === 'prefetch-down' || kind === 'prefetch-anchor-down') return 1;
+    if (kind === 'jump-end' || kind === 'jump-home' || kind === 'jump-number') return 0;
+    return null;
+  },
+
+  // The command whose answer PTT paints now, or null: the held list keeps
+  // the rows one answer read in when the next answer starts.
+  listAnswer: function() {
+    return this._queue.inFlight || null;
+  },
+
   // A sync jump that continues with `next` however it lands.
   _enqueueCursorSyncJumpThen: function(kind, next) {
     this._enqueueCursorSyncJump(kind, next, next, next);
@@ -3346,7 +3369,7 @@ ListSession.prototype = {
         // 按 t 之類）算在緩衝內：錨不動（不變量 N6）。
         // An in-place key does not spend the live layer the list was shown
         // from (#125): the rows the reader left stay as they were.
-        if (inBuf) self._resumeInPlace(landed, { keepRows: true });
+        if (inBuf) self._resumeInPlace(landed);
         else {
           // Landing beyond the rows loaded rebuilds the list from PTT.
           self._spendLayer('jumpBeyondRows');
@@ -3369,10 +3392,8 @@ ListSession.prototype = {
   // _anchorOverride ⇒ 使用者自己捲出來的位置被 read.c 的分頁蓋掉，視野瞬間跳走。
   // 這裡只做兩件事：採用落點當選取／server 游標，然後把它帶進視野（不變量 N6）。
   _resumeInPlace: function(facts, opts) {
-    // PTT's page merges into the buffer again. A resize repaints the same
-    // page, and an in-place key leaves the rows as they were (#125): both keep
-    // rows held for the reader.
-    if (!opts?.preserveSelection && !opts?.keepRows) this._view.releaseListRows?.('article');
+    // PTT's page changes no row shown (held_list.js, #359): only the rows to
+    // retake take PTT's rendering.
     this._holdReason = null;
     this._cancelResumeProbe();
     this._resumedAt = performance.now();
@@ -3403,7 +3424,7 @@ ListSession.prototype = {
         }
       }
     }
-    // 同步重繪：把落地那一頁併回緩衝（t 的 tag 標記之類的逐列變化靠這一趟生效）。
+    // 同步重繪：要重拿的列（t 的 tag 標記之類，retakeListRow）靠這一趟生效。
     // 錨（_topNum/_topPinnedKey/_scrollFrac）一律不碰。
     this._forceRedraw();
     if (opts?.preserveSelection) return;
@@ -4643,9 +4664,12 @@ ListSession.prototype = {
     // articles there (_moreBelow).
     if (!up) this._newerBelow = false;
     const chained = this._chainState !== null && this._chainState.dir === dir;
+    // PTT's number of the edge row: the held list numbers its rows as when
+    // they were loaded, and knows how far PTT has renumbered them (#359).
+    const edge = bufferEdgeNum(this._termBuf.listLineNums, dir);
     const base = chained
       ? this._chainState.lastLanded
-      : bufferEdgeNum(this._termBuf.listLineNums, dir);
+      : edge == null ? null : edge - (this._view.listNumberOffset?.() || 0);
     // 每一次補頁的起因與當下視口（錄製期間）：「補頁停不下來」要看的是 top 有沒有
     // 隨補頁增加（demand 的水位是 top < 2B）。
     if (this._core.debugRecorder && this._core.debugRecorder.isRecording) {
@@ -4784,6 +4808,11 @@ ListSession.prototype = {
             // window-first demand pass (_maybeFill no-ops while busy).
             self._maybeFill();
           } else self._maybeFill();
+          // The chain lasts one run of pages. PTT may renumber the list
+          // before the reader asks for more (#359): the next run jumps to
+          // the edge row again, whose page shows the rows held at PTT's
+          // numbers now, and the held list (term_view) learns the shift.
+          if (self._queue.idle) self._breakChain();
         }
       },
       // Prefetch timeout is BENIGN: treat as the edge and stop paging that way
@@ -5083,12 +5112,14 @@ ListSession.prototype = {
     return !!got && got !== wantKey;
   },
 
-  // Nothing is opened: stay on the list, merge PTT's current page into the
-  // buffer at the reader's position, and say why.
+  // Nothing is opened: stay on the list as the reader sees it, every row and
+  // the selection as they were (#359), and say why. PTT's cursor rests on
+  // another article than the row of its number: it counts as unknown.
   _openMismatched: function(landed) {
     this._core.articleGestures?.dropPendingLayer();
     this.state = 'active';
-    this._resumeInPlace(landed);
+    this._resumeInPlace(landed, { preserveSelection: true });
+    this._serverNum = null;
     if (this._view.flashListHint)
       this._view.flashListHint('列表已更新：這個位置已經不是剛剛點的文章', 4000);
   },
@@ -5343,8 +5374,20 @@ ListSession.prototype = {
     this._resumeInPlace(facts, { preserveSelection: true });
   },
 
+  // Back from an article with no live layer of the list: the list keeps its
+  // rows (#359), and the article read, the one PTT's cursor rests on, shows
+  // read on the row held for it, found by identity.
+  _markLandedRead: function(facts) {
+    const r = facts && facts.curY;
+    if (r == null || r < 3 || r > facts.rows - 2 || !facts.rowTexts) return;
+    this._view.markListRowRead?.(facts.rowTexts[r] || '', facts.nums ? facts.nums[r] : null);
+  },
+
+  // The reader saw PTT's page in the native mirror: the list shows it, its
+  // rows replacing the rows of their numbers (held_list.js, #359).
   _resumeBuffer: function(facts) {
     this._view.releaseListRows?.('article');
+    this._view.showPttListPage?.();
     this._holdReason = null;
     this._cancelResumeProbe();
     this._resumedAt = performance.now(); // 不變量 N4：殘餘幀不得打到 active 的 catch-all

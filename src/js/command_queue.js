@@ -279,6 +279,12 @@ CommandQueue.prototype = {
     return this._inFlight ? this._inFlight.kind : null;
   },
 
+  // The command in flight, or null: frames painted while it waits belong to
+  // its answer.
+  get inFlight() {
+    return this._inFlight;
+  },
+
   // 這條佇列上（在飛的 ＋ 排隊中的）有沒有 kind 以 `prefix` 開頭的命令？
   // 前景導覽鍵的**冪等守門**：Home/End 連按時只該排一筆交易，第二筆會排在
   // 第一筆後面，把使用者拉去同一個落點兩次（多一趟 round-trip，還會讓

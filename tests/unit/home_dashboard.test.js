@@ -20,7 +20,6 @@ import {
   withBoardUnread,
   withFavPageUnread,
   HomeDashboard,
-  FAV_TTL_MS,
   FAV_MAX_PAGES,
   RECENT_LIMIT,
   AUTO_FETCH_DELAY_MS,
@@ -243,14 +242,15 @@ test("mergeFavEntries：依編號排、同號去重", () => {
   ]);
 });
 
-test("shouldFetchFavorites：沒抓過或過期才抓；剛失敗的 TTL 內不重試；抓的途中不再抓", () => {
-  const now = 10 * FAV_TTL_MS;
-  expect(shouldFetchFavorites({ fetchedAt: null }, now)).toBe(true);
-  expect(shouldFetchFavorites({ fetchedAt: now - FAV_TTL_MS + 1 }, now)).toBe(false);
-  expect(shouldFetchFavorites({ fetchedAt: now - FAV_TTL_MS }, now)).toBe(true);
-  expect(shouldFetchFavorites({ fetchedAt: null, failedAt: now - 1 }, now)).toBe(false);
-  expect(shouldFetchFavorites({ fetchedAt: null, failedAt: now - FAV_TTL_MS }, now)).toBe(true);
-  expect(shouldFetchFavorites({ fetchedAt: null, fetching: true }, now)).toBe(false);
+// #359: after the first read, the favorites change only on the reader's refresh.
+test("shouldFetchFavorites: only a page that has not read the favorites yet reads them on its own", () => {
+  expect(shouldFetchFavorites({ fetchedAt: null })).toBe(true);
+  expect(shouldFetchFavorites({ fetchedAt: 1 })).toBe(false);
+  // However old the read: no timer reads them again.
+  expect(shouldFetchFavorites({ fetchedAt: Date.now() - 24 * 3600 * 1000 })).toBe(false);
+  // A failed read waits for the reader's refresh.
+  expect(shouldFetchFavorites({ fetchedAt: null, failedAt: 1 })).toBe(false);
+  expect(shouldFetchFavorites({ fetchedAt: null, fetching: true })).toBe(false);
 });
 
 test("pushRecentBoard：新的在前、不分大小寫去重、最多 RECENT_LIMIT 個", () => {
@@ -1062,7 +1062,7 @@ describe("HomeDashboard：自動抓我的最愛", () => {
     expect(home.state.boards).toHaveLength(FAV_MAX_PAGES * 20);
   });
 
-  test("落地認不出（不是我的最愛）⇒ 失敗：停在原生畫面、提示、TTL 內不再自動抓", () => {
+  test("落地認不出（不是我的最愛）⇒ 失敗：停在原生畫面、提示、不再自動抓", () => {
     const { core, home, enqueued, hints, show } = makeCore();
     show(mainMenu());
     home.fetchFavorites();
@@ -1077,7 +1077,9 @@ describe("HomeDashboard：自動抓我的最愛", () => {
     expect(enqueued).toHaveLength(1);
   });
 
-  test("抓完 TTL 內回到主功能表不重抓", () => {
+  // #359: the favorites change only on the reader's refresh, however long
+  // ago they were read.
+  test("once read, home does not read the favorites again on its own, even an hour later", () => {
     const { home, enqueued, show, land } = makeCore();
     show(mainMenu());
     home.fetchFavorites();
@@ -1086,6 +1088,11 @@ describe("HomeDashboard：自動抓我的最愛", () => {
     show(ARTICLE_LIST());
     show(mainMenu());
     vi.advanceTimersByTime(AUTO_FETCH_DELAY_MS);
+    expect(enqueued).toHaveLength(2);
+    vi.setSystemTime(Date.now() + 60 * 60 * 1000);
+    show(ARTICLE_LIST());
+    show(mainMenu());
+    vi.advanceTimersByTime(AUTO_FETCH_DELAY_MS * 4);
     expect(enqueued).toHaveLength(2);
   });
 
@@ -1707,7 +1714,7 @@ test("favoritesChanged: after the board list reorders the favorites (#221), home
   const { home } = makeCore();
   home._state.fetchedAt = Date.now();
   home._state.failedAt = Date.now();
-  expect(shouldFetchFavorites(home._state, Date.now())).toBe(false);
+  expect(shouldFetchFavorites(home._state)).toBe(false);
   home.favoritesChanged();
-  expect(shouldFetchFavorites(home._state, Date.now())).toBe(true);
+  expect(shouldFetchFavorites(home._state)).toBe(true);
 });

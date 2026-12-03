@@ -1123,6 +1123,18 @@ export class NavigationStack {
     return !!this.handoff?.noticeNewContent();
   }
 
+  // A page read in for the reader listed articles new since the article list
+  // shown was loaded, which wait for a refresh (#359): the brief notice of
+  // #128, outside a Back. Search results and the home dashboard show none.
+  // Returns whether it shows.
+  noticeNewRows() {
+    if (this.handoff) return false;
+    const top = this._top();
+    if (top?.kind !== PAGE.ARTICLE_LIST || top.results) return false;
+    this.core.view.flashListHint?.(i18n('stack_newArticles'), STACK_NOTICE_MS);
+    return true;
+  }
+
   // Whether Back is showing the page of `kind` again from its live layer, and
   // PTT is answering the Back to that page.
   showsLayerOf(kind) {
