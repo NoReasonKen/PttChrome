@@ -7,7 +7,7 @@ import { serializedOpHint } from './serialized_op_gate';
 import { ArticleHorizontalGesture, ARTICLE_TAP_SLOP } from './article_horizontal_gesture';
 import { PAGE } from './page_stack';
 import { StackEntry } from './stack_entry';
-import { createUnderlay, holdSurfaces, raiseSurfaces, releaseSurfaces, paintSurfaces, slideDuration, freezeScroll } from './stack_motion';
+import { createUnderlay, holdSurfaces, raiseSurfaces, releaseSurfaces, paintSurfaces, slideDuration, freezeScroll, pageArea } from './stack_motion';
 import { STACK_NOTICE_MS, FrozenScreenLayer } from './stack_layer';
 import { cloneRow } from './comment_parse';
 import { isMainMenuRow } from './page_route';
@@ -712,6 +712,7 @@ export class ArticleGestures {
     this.loginFrame = null;
     this._dropFrozenLogin();
     this._loginCovers(false);
+    this._loginBar(false);
     releaseSurfaces(this.exitSurfaces);
     this._blankTerminal(false);
     this.exitUnderlay.remove();
@@ -935,23 +936,34 @@ export class ArticleGestures {
   // screen, frozen as drawn, never the main menu natively; the terminal stays
   // blank under it until the real page takes over (_removeExit). `left` is
   // told once that page has slid away.
+  // Either way the page sliding is the whole area between the bars, opaque as
+  // an ordinary login's: the login screen frozen as drawn (the terminal's grid
+  // alone is smaller), under the App Bar of an ordinary login.
   _coverWithLogin(on, left) {
     if (!this.exitUnderlay) return left?.();
+    this._loginCovers(false);
+    this._dropFrozenLogin();
     if (on) {
-      this._dropFrozenLogin();
+      // The screen drawn now is the first login screen kept: it settled as
+      // the login started (ReconnectResume._onSettled).
+      this.loginFrame = this._screenFrame();
       this._watchLoginFrames();
+      // From where the page is, off screen.
+      this._freezeLogin(this.loginFrame, this.exitSurfaces[0]?.node.style.translate || '0px 0');
     } else {
       this._stopWatchingLogin();
-      this._freezeLogin();
+      this._freezeLogin(this.loginFrame, '0px 0');
+      this.loginFrame = null;
     }
-    this._loginCovers(false);
+    this._loginBar(true);
     this._blankTerminal(!on);
     const duration = slideDuration();
     for (const { node } of this.exitSurfaces) node.style.transition = `translate ${duration}ms ease-out`;
     this._paintExit(on ? 0 : window.innerWidth);
     this.core.setModalOpen(MODAL_SOURCE, !on);
-    if (on) this.loginCoverTimer = setTimeout(() => this._loginCovers(true), duration);
-    if (left) setTimeout(left, duration);
+    // Arrived: the live terminal, identical, takes over from the frozen copy.
+    if (on) this.loginCoverTimer = setTimeout(() => { this._dropFrozenLogin(); this._loginCovers(true); }, duration);
+    if (left) setTimeout(() => { if (!this.stack.loginOnTop()) this._loginBar(false); left(); }, duration);
   }
 
   // Once the login page has slid in, the screen is an ordinary login's: the
@@ -963,6 +975,19 @@ export class ArticleGestures {
     this.core.view.mainDisplay.parentNode?.classList.toggle('stackLoginCovers', on);
   }
 
+  // The App Bar of an ordinary login, over black: no title of the kept page,
+  // whose App Bar is under it, shows through.
+  _loginBar(on) {
+    document.getElementById('mobileAppBar')?.classList.toggle('stackLoginBar', on);
+  }
+
+  // The screen as drawn now, its rows copied.
+  _screenFrame() {
+    const screen = this.core.view.componentScreen?.props;
+    if (!screen?.lines) return null;
+    return { lines: this.core.buf.lines.map(cloneRow), forceWidth: screen.forceWidth, enhance: screen.enhance };
+  }
+
   // Each login screen that sits still is kept as drawn. A frame is drawn
   // before it settles, so the main menu's first frame, which ends the login,
   // never replaces the login screen kept.
@@ -971,9 +996,8 @@ export class ArticleGestures {
     const core = this.core;
     const buf = core.buf;
     const keep = () => {
-      const screen = core.view.componentScreen?.props;
-      if (!screen?.lines || buf.changed || isMainMenuRow(buf.getRowText(0, 0, buf.cols))) return;
-      this.loginFrame = { lines: buf.lines.map(cloneRow), forceWidth: screen.forceWidth, enhance: screen.enhance };
+      if (buf.changed || isMainMenuRow(buf.getRowText(0, 0, buf.cols))) return;
+      this.loginFrame = this._screenFrame() || this.loginFrame;
     };
     buf.addEventListener('screenSettled', keep);
     this.unwatchLogin = () => buf.removeEventListener('screenSettled', keep);
@@ -984,15 +1008,13 @@ export class ArticleGestures {
     this.unwatchLogin = null;
   }
 
-  // The last login screen, over the terminal on the page leaving: it slides
-  // with the page.
-  _freezeLogin() {
-    const frame = this.loginFrame;
-    this.loginFrame = null;
+  // A login screen `frame`, over the terminal on the page sliding, from
+  // `translate`: it slides with the page, filling the area between the bars.
+  _freezeLogin(frame, translate) {
     if (!frame || this.frozenLogin) return;
-    this.frozenLogin = new FrozenScreenLayer(this.core.view, 'login', frame);
+    this.frozenLogin = new FrozenScreenLayer(this.core.view, 'login', frame, pageArea());
     const surface = raiseSurfaces([this.frozenLogin.el])[0];
-    surface.node.style.translate = '0px 0';
+    surface.node.style.translate = translate;
     // Laid out where it starts, so the slide away moves it.
     void surface.node.offsetWidth;
     this.exitSurfaces.push(surface);

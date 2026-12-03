@@ -288,15 +288,16 @@ const terminalOnTop = page => page.evaluate(main => {
   return !!hit && document.querySelector(main).contains(hit);
 }, MAIN);
 
-// Where the kept page shows through, at points across the whole viewport: its
-// corners, the App Bar, the toolbar, the edges, the centre and the strips
-// around the terminal's grid. At each point the elements there are read from
-// the top down to the first opaque one; a kept page's element among them
+// Where the kept page shows through, in the page, at points across the
+// viewport between `left` and `right`: the top and bottom edges, the App Bar,
+// the strips between the bars and the terminal's grid (smaller than the app
+// area), the toolbar and the middle. At each point the elements there are read
+// from the top down to the first opaque one; a kept page's element among them
 // shows. A translucent element does not hide what is under it. The kept page
 // is its underlay, its layers, its comment bar and any text of its
 // (`keptText`); they take no touch (inert, no pointer events), so they are
 // made hit-testable meanwhile.
-const keptShowing = (page, keptText = 'Alpha') => page.evaluate(keptText => {
+function keptAt({ keptText = 'Alpha', left = 0, right = innerWidth } = {}) {
   const roots = ':is(.stackUnderlay, [data-stack-layer], #commentBar)';
   const hittable = document.createElement('style');
   hittable.textContent = `${roots}, ${roots} * { pointer-events: auto !important; }`;
@@ -311,30 +312,56 @@ const keptShowing = (page, keptText = 'Alpha') => page.evaluate(keptText => {
   const ownText = el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('');
   const kept = el => !!el.closest('.stackUnderlay, [data-stack-layer]:not([data-stack-layer="login"]), #commentBar') ||
     ownText(el).includes(keptText);
-  const w = innerWidth, h = innerHeight;
+  const h = innerHeight;
   const bar = document.getElementById('mobileAppBar')?.getBoundingClientRect();
   const toolbar = document.getElementById('mobileToolbar')?.getBoundingClientRect();
-  const points = {
-    topLeft: [2, 2], topRight: [w - 3, 2], bottomLeft: [2, h - 3], bottomRight: [w - 3, h - 3],
-    appBar: [w / 2, bar ? bar.top + bar.height / 2 : 20], toolbar: [w / 2, toolbar ? toolbar.top + toolbar.height / 2 : h - 20],
-    left: [2, h / 2], right: [w - 3, h / 2], centre: [w / 2, h / 2], upper: [w / 2, h / 4], lower: [w / 2, (3 * h) / 4],
-    // Between the bars and the terminal's grid, which is smaller than the app area.
-    belowAppBar: [w / 2, bar ? bar.bottom + 4 : 70], aboveToolbar: [w / 2, toolbar ? toolbar.top - 4 : h - 50]
+  const xs = { left: left + 2, middle: (left + right) / 2, right: right - 3 };
+  const ys = {
+    top: 2, appBar: bar ? bar.top + bar.height / 2 : 20, belowAppBar: bar ? bar.bottom + 4 : 70,
+    upper: h / 4, centre: h / 2, lower: (3 * h) / 4,
+    aboveToolbar: toolbar ? toolbar.top - 4 : h - 50, toolbar: toolbar ? toolbar.top + toolbar.height / 2 : h - 20, bottom: h - 3
   };
   const shows = {};
-  for (const [name, [x, y]] of Object.entries(points)) {
-    for (const el of document.elementsFromPoint(x, y)) {
-      if (kept(el)) {
-        shows[name] = (el.id ? '#' + el.id : '') + '.' + [...el.classList].join('.');
-        break;
+  for (const [yName, y] of Object.entries(ys)) {
+    for (const [xName, x] of Object.entries(xs)) {
+      for (const el of document.elementsFromPoint(x, y)) {
+        if (kept(el)) {
+          shows[`${yName}-${xName}`] = (el.id ? '#' + el.id : '') + '.' + [...el.classList].join('.');
+          break;
+        }
+        if (opaque(el)) break;
       }
-      if (opaque(el)) break;
     }
   }
   hittable.remove();
   for (const el of inert) el.inert = true;
   return shows;
-}, keptText);
+}
+const installKeptAt = page => page.evaluate(`window.__keptAt = ${keptAt.toString()}`);
+const keptShowing = async (page, options = {}) => {
+  await installKeptAt(page);
+  return page.evaluate(options => window.__keptAt(options), options);
+};
+
+// The login page caught halfway through sliding in: its slide paused there,
+// where the kept page shows on it (right of its edge) and beside it.
+const keptShowingMidSlide = async page => {
+  await installKeptAt(page);
+  return page.evaluate(async () => {
+    const frozen = () => document.querySelector('[data-stack-layer="login"]');
+    for (let i = 0; i < 60 && !frozen(); i++) await new Promise(resolve => requestAnimationFrame(resolve));
+    if (!frozen()) return { missed: true };
+    const slides = document.getAnimations().filter(animation => animation.transitionProperty === 'translate');
+    for (const slide of slides) {
+      slide.pause();
+      slide.currentTime = slide.effect.getComputedTiming().duration / 2;
+    }
+    const edge = frozen().getBoundingClientRect().left;
+    const result = { slides: slides.length, edge, on: window.__keptAt({ left: edge }), beside: window.__keptAt({ right: edge }) };
+    for (const slide of slides) slide.play();
+    return result;
+  });
+};
 
 // The chrome around the screen: the App Bar's text, the toolbar's usable
 // buttons, and whether the comment bar shows.
@@ -375,13 +402,24 @@ test('PTT\'s login screens slide in over the kept page, take no Back, and slide 
     window.__stubWSSent = data => { window.__out.push(data); };
   });
   await showLoginScreen(page, '您想刪除其他重複登入的連線嗎？[Y/n] ');
+  // It slides in as a whole opaque page: only its edge moves over the kept
+  // page, which shows beside it.
+  const midSlide = await keptShowingMidSlide(page);
+  expect(midSlide.missed).toBeUndefined();
+  expect(midSlide.slides).toBeGreaterThan(0);
+  expect(midSlide.edge).toBeGreaterThan(50);
+  expect(midSlide.edge).toBeLessThan(await page.evaluate(() => innerWidth) - 50);
+  expect(midSlide.on).toEqual({});
+  expect(Object.keys(midSlide.beside).length).toBeGreaterThan(0);
   await expect.poll(() => loginOnTop(page)).toBe(true);
   // The login screen is the top page; the kept page stays below it.
   await expect.poll(() => terminalOnTop(page)).toBe(true);
   await expect(page.locator(MAIN)).toContainText('重複登入');
   await expect(page.locator('[data-article-exit-underlay]')).toHaveCount(1);
   await expect(KEPT('article')(page)).toBeAttached();
-  // The whole screen is an ordinary login: nothing of the kept page shows.
+  // Once it has arrived, the whole screen is an ordinary login: nothing of
+  // the kept page shows.
+  await expect(page.locator('.stackLoginCovers')).toHaveCount(1);
   await reviewShot(page, 'login-on-top-after-reconnect');
   expect(await keptShowing(page)).toEqual({});
   expect(await chrome(page)).toEqual(LOGIN_CHROME);

@@ -104,6 +104,17 @@
   background-color: transparent;
 }
 
+/* The login screen frozen on the login page sliding, on an ordinary
+   login's background, and the App Bar meanwhile as an ordinary login's over
+   black: opaque over the kept page. */
+.main[data-stack-layer="login"] {
+  background-color: black;
+}
+
+#mobileAppBar.stackLoginBar {
+  background: linear-gradient(var(--mobile-chrome-background), var(--mobile-chrome-background)), black;
+}
+
 /* A page being opened shows only the loading state until PTT answers (#36). */
 .stackEntryLoading > * {
   visibility: hidden;

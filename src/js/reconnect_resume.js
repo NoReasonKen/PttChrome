@@ -493,11 +493,8 @@ ReconnectResume.prototype = {
   // dashboard shows it, live); its run is (_dispatch).
   _onFrame: function() {
     // PTT's login screens are stacked over the kept page until its main menu
-    // (#348).
-    if (this._kept && this._core.connectState === 1) {
-      if (this._atMainMenu()) this._core.navigationStack?.loginEnded?.();
-      else this._core.navigationStack?.loginShown?.();
-    }
+    // (#348), from its first frame.
+    if (this._kept && this._core.connectState === 1 && this._atMainMenu()) this._core.navigationStack?.loginEnded?.();
     if (this.holding || !this._pending || this._pending.fromOpen || this._core.connectState !== 1) return;
     if (!this._atMainMenu() || !enabled()) return;
     this._hold('arrival', RECOVERY_ARRIVAL_HOLD_MS);
@@ -661,6 +658,10 @@ ReconnectResume.prototype = {
 
   // Every settle ends the arrival hold unless it set the run off (_dispatch).
   _onSettled: function() {
+    // A login screen shows once PTT has drawn it: the screen settles only on
+    // what PTT wrote, while a repaint on the new connection still shows the
+    // kept page's own screen (#348).
+    if (this._kept && this._core.connectState === 1 && !this._atMainMenu()) this._core.navigationStack?.loginShown?.();
     try {
       this._judgeSettled();
     } finally {
