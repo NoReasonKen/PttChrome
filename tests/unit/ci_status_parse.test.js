@@ -293,7 +293,7 @@ describe("noRunAction：這一輪查不到 run 要等還是放棄", () => {
 describe("ciRunsStarted", () => {
   const autoMerge = {
     name: "Dependabot auto-merge",
-    event: "pull_request_target",
+    event: "pull_request",
     path: ".github/workflows/dependabot-auto-merge.yml",
     status: "completed",
     conclusion: "skipped",
@@ -318,7 +318,7 @@ describe("ciRunsStarted", () => {
 
 describe("runMark / runsFailed", () => {
   const prTest = { name: "PR Test", status: "completed", conclusion: "success" };
-  // pull_request_target 的 dependabot workflow：非 dependabot 的 PR 一律 skipped。
+  // pull_request 的 dependabot workflow：非 dependabot 的 PR 一律 skipped。
   const depSkipped = {
     name: "Dependabot auto-merge",
     status: "completed",
