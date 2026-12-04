@@ -155,22 +155,6 @@ export function spendsLayer(action) {
   return SPENDS_LAYER[action];
 }
 
-// Live layers kept at once. Pages deeper than this keep only their identity,
-// and Back to them waits for PTT as without a stack. Measured on a phone (#48):
-// eight layers of full search results and very long articles hold about 261k
-// nodes, about 65MB, and each costs at most about 150ms once, when its page is
-// left.
-export const LIVE_LAYER_BOUND = 8;
-
-// Release the oldest live layers beyond `bound`. Returns the depths released.
-export function boundLayers(stack, bound = LIVE_LAYER_BOUND) {
-  const live = stack.pages.map((page, depth) => (page.layer ? depth : -1)).filter(depth => depth >= 0);
-  const released = live.slice(0, Math.max(0, live.length - bound));
-  if (!released.length) return { stack, released };
-  const pages = stack.pages.map((page, depth) => (released.includes(depth) ? { ...page, layer: false } : page));
-  return { stack: { ...stack, pages }, released };
-}
-
 // The lower page that Back may reveal: it has a live layer and is the page the
 // current one was opened from. Back from search results follows search
 // backtracking to the article the search started from (#49), or returns to the

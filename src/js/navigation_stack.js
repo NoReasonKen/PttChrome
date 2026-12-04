@@ -15,7 +15,7 @@
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { sameBoard } from './screen_titles';
 import {
-  createPageStack, pushPage, popPage, popToList, revealTarget, withLayer, backPastRevealed, spendsLayer, boundLayers, pageShown, PAGE,
+  createPageStack, pushPage, popPage, popToList, revealTarget, withLayer, backPastRevealed, spendsLayer, pageShown, PAGE,
   withArticleCode,
   withAddress
 } from './page_stack';
@@ -413,12 +413,6 @@ export class NavigationStack {
     if (pending.kind === PAGE.ARTICLE_LIST && page.kind === PAGE.ARTICLE && !pending.jumpBack) pending.layer?.opened?.();
     this.captured[depth] = pending;
     this.stack = pushPage(this.stack, page, { fromBelow: true });
-    const bounded = boundLayers(this.stack);
-    for (const released of bounded.released) {
-      this.captured[released]?.layer?.destroy();
-      this.captured[released] = undefined;
-    }
-    this.stack = bounded.stack;
   }
 
   // The article opened from the article list was entered. Only the matching

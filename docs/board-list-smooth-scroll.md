@@ -213,7 +213,7 @@ records "was the newest article read" with the home dashboard's `newestArticleUn
 (refresh, native passthrough: `spend(action, 'board')`) release it. The A-class keys (`v`/`V`/`t`) do not: they retake only the row acted on
 (`retakeListRow(num, null, 'board')`), so that row takes PTT's new look while the other rows stay put. The landing check is also looser here (#122, rebuild only on a confirmed mismatch):
 when the cursor row cannot be checked (no cursor number, a number outside the buffer, an unreadable board name), a list shown from its layer is kept unless another row of the landing page contradicts it
-(`_listContradicts`); a readable cursor-row board name that differs still rebuilds. Without a live layer (desktop, beyond the live-layer bound, handoff timeout)
+(`_listContradicts`); a readable cursor-row board name that differs still rebuilds. Without a live layer (desktop, a page recovered after a reopen, handoff timeout)
 it merges as before. Guarded by the #122 group in `mobile_stack_board_reveal.offline.spec.js` (rewriting PTT's replies to simulate the list changing while inside a board).
 When a board on the landing page with the same number and board name has a different unread ˇ from the buffer's (the board just visited excepted, since it follows the reader's own reading),
 「有新文章」 ("new articles") flashes once through `NavigationStack.noticeNewContent` ([#128](https://github.com/NoReasonKen/PttChrome/issues/128);
