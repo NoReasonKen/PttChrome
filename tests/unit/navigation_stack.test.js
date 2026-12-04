@@ -2,7 +2,8 @@
 // whatever page PTT shows next, and the page being left is not that answer.
 // Also the post-time order a list layer's selection follows (#74).
 import { NavigationStack, postedBefore } from '../../src/js/navigation_stack';
-import { PAGE, NO_ROUTE_BACK } from '../../src/js/page_stack';
+import { PAGE, NO_ROUTE_BACK, withAddress } from '../../src/js/page_stack';
+import { listOrigin } from '../../src/js/mail_jump';
 import { openArticleKey, Handoff } from '../../src/js/stack_handoff';
 import { setupI18n, i18n } from '../../src/js/i18n';
 
@@ -255,6 +256,56 @@ describe("a gem page's digest address", () => {
     expect(stack()._gemOf({ kind: PAGE.ARTICLE, board: 'Other' },
       { board: ROOT_KEY, gemPick: { num: 1, title: 'x', dir: false } }, { kind: PAGE.ARTICLE_LIST, board: ROOT_KEY })).toBeNull();
   });
+});
+
+// A gem directory entered some other way than the digest's Tab (#325), such
+// as PTT's own z to the board's gem area, is stacked without the digest's
+// root: it has no digest address. The mailbox opened over it keeps it with
+// no route back, and Back from the mailbox reveals it stalled with the
+// not-followed message, sending nothing.
+test('a gem directory entered without the digest has no address: Back from the mailbox over it stalls and sends nothing', () => {
+  const { core } = fakeCore();
+  const bugs = [];
+  const hints = [];
+  core.debugRecorder.log = (tag, info) => tag === 'bug' && bugs.push(info);
+  core.view.flashListHint = text => hints.push(text);
+  core.view.setListLoading = () => {};
+  core.aidNavigation = { startBring: vi.fn(() => true) };
+  const layerOf = () => ({ show: vi.fn(), hide: vi.fn(), destroy: vi.fn(), fitViewport: () => true, el: new EventTarget() });
+  const Z_KEY = '【精華文章】Test ◆ Test 精華區';
+  const stack = new NavigationStack(core);
+  stack._showsSearchResults = () => false;
+  stack.stack = { pages: [withAddress({ kind: PAGE.ARTICLE_LIST, board: 'Test' })] };
+  const below = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: layerOf() };
+  expect(stack._gemOf({ kind: PAGE.ARTICLE_LIST, board: Z_KEY }, below, stack.stack.pages[0])).toBeNull();
+  stack.pending = below;
+  stack._enter({ kind: PAGE.ARTICLE_LIST, board: Z_KEY }, () => true);
+  expect(stack.stack.pages[1]).toEqual(expect.objectContaining({ board: Z_KEY, address: null }));
+  expect(stack.stack.pages[1].gem).toBeUndefined();
+
+  core.listSession = { state: 'active', _renderMode: 'buffer', isMailList: () => false, _boardName: Z_KEY };
+  core.buf.pageState = 2;
+  stack._stacksBoards = () => true;
+  const captured = { kind: PAGE.ARTICLE_LIST, board: Z_KEY, layer: layerOf(), title: '精華區' };
+  stack.captureList = () => (stack.pending = captured);
+  expect(stack.captureMailbox()).toBe(captured);
+  expect(captured.listRoute).toBeUndefined();
+  // The mailbox jump finds no way back to it either (mail_jump.listOrigin).
+  expect(listOrigin(null, captured)).toBeNull();
+  expect(stack.mailboxEnded(captured, null)).toBe(true);
+  core.listSession.isMailList = () => true;
+  core.listSession._boardName = '【郵件選單】';
+  stack._enterList('【郵件選單】');
+  expect(stack.stack.pages.map((p) => p.board)).toEqual(['Test', Z_KEY, '【郵件選單】']);
+
+  const send = vi.fn(() => true);
+  expect(stack.begin({ level: PAGE.ARTICLE_LIST, send, finish: vi.fn(), cancel: vi.fn() })).toBe(true);
+  expect(captured.layer.show).toHaveBeenCalledWith(true);
+  expect(stack.handoff.stalled).toBe(true);
+  expect(send).not.toHaveBeenCalled();
+  expect(core.aidNavigation.startBring).not.toHaveBeenCalled();
+  expect(hints).toEqual([i18n('stack_pttNotFollowingNoRetry')]);
+  expect(bugs).toEqual([]);
 });
 
 // A digest item revealed by Back (#325) is read-only like the live one: the

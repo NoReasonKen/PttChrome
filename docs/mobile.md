@@ -496,6 +496,11 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
     info box gives the AID; leaving it redraws the list with the cursor on the article), reads the cursor row and
     opens the article again at the reader's row (reading record `headerless-reopen`): three round trips, each article
     once (`reopenStep`). With no board before it (a notice after login) the App Bar keeps its default title.
+  - A gem item (#325) is never read that way: gem.c's pager has no post info box, and the item is a copy read over its
+    directory (`list_session.gemArticleShown`). One whose file starts with no header (PTT prints its first line as body
+    text) shows as it is; opened from its card, the card's row is its identity (`gem_list.gemItemContext`: its title
+    on the gem area's board), so the App Bar shows that title and the item stacks over its directory. Reached by f/b it
+    has no row, and the App Bar shows its default title.
   - A step that fails its check holds the article (#193, `article_hold.js`, as for a far same-thread jump in
     `docs/thread-jump.md`): the message 「無法讀取文章資訊，下拉重新整理以重試。」, a bug event, keys wait, and pull-to-refresh
     retries from what PTT shows. On the article itself, it is presented and repainted, and the failed article is tried again

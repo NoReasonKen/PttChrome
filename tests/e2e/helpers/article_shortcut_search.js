@@ -187,13 +187,16 @@ const NESTED_ARTICLES = [
 //   else cancels. `state.readAnswers` records each answer line.
 // `pushCounts`: list rows show each article's push count in the
 //   recommendation column; `window.__shortcutServer.articles` can change it.
+// `headerlessDigest`: carol's Echo topic, last in the digest, is a file
+//   whose first line is no PTT header (`W作者: …`): PTT prints it as body
+//   text, so the item opens with no header, and gem.c's pager answers no Q.
 // `ptList`: screens behave as PTT's do where the default server simplifies: a
 //   list's footer names its keys, (y)回應 among them, `s<board>` from a list
 //   lands on the board's full list, and the main menu has its title bar.
-async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = false, boardEntry = null, legacyCaptions = false, extraArticles = 0, digestExtras = false, leadingArticles = 0, homeMenu = false, dynamicRows = false, pinned = false, alphaLines = 0, urls = false, images = false, ptList = false, aidLinks = false, readMarks = false, mailbox = null, pushCounts = false } = {}) {
+async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = false, boardEntry = null, legacyCaptions = false, extraArticles = 0, digestExtras = false, leadingArticles = 0, homeMenu = false, dynamicRows = false, pinned = false, alphaLines = 0, urls = false, images = false, ptList = false, aidLinks = false, readMarks = false, mailbox = null, pushCounts = false, headerlessDigest = false } = {}) {
   if (startAtMain) await bootOffline(page, ptt);
   else await bootGestureArticle(page);
-  await installNestedServer(page, { surface: loggedIn || startAtMain ? 'main' : 'article', boardEntry, legacyCaptions, extraArticles, digestExtras, leadingArticles, homeMenu, dynamicRows, pinned, alphaLines, urls, images, ptList, aidLinks, readMarks, mailbox, pushCounts });
+  await installNestedServer(page, { surface: loggedIn || startAtMain ? 'main' : 'article', boardEntry, legacyCaptions, extraArticles, digestExtras, leadingArticles, homeMenu, dynamicRows, pinned, alphaLines, urls, images, ptList, aidLinks, readMarks, mailbox, pushCounts, headerlessDigest });
   if (startAtMain) {
     await waitScreenSettled(page, { 0: '主功能表' });
     return;
@@ -336,6 +339,13 @@ async function installNestedServer(page, session) {
           (state.squeezedFooter ? '(h)說明 (←/q)離開 ' : '(y)回應(X%)推文(h)說明(←)離開 ')
       };
       for (let row = 4; row < Math.min(22, termRows - 1); row++) rows[row] = bodyLine(article, row);
+      // A first line that is no header: PTT prints it, and the lines after
+      // it, as body text.
+      if (article.headerless) {
+        rows[0] = `W作者: ${article.author} (${article.author}) 看板: ${state.articleBoard}`;
+        rows[1] = '標題: ' + article.title;
+        rows[2] = '時間: Mon Sep  1 12:00:00 2025';
+      }
       if (session.aidLinks && article.body === 'Alpha')
         rows[5] = session.aidLinks === 'boardless' ? 'See #1gIeu-3B' : 'See #1gIeu-3B (Test)';
       if (session.aidLinks && article.body === 'Beta') rows[5] = 'See #1gIeu-3C (Other)';
@@ -1304,7 +1314,10 @@ async function installNestedServer(page, session) {
     articles: [...leading, ...NESTED_ARTICLES.map(a => a.body === 'Alpha' && session.alphaLines
       ? { ...a, lines: session.alphaLines, ...(session.urls ? { text: { 6: `※ 文章網址: https://www.ptt.cc/bbs/Test/${a.fn}.html` } } : {}) }
       : a),
-      ...extras, ...(session.pinned ? [{
+      ...extras, ...(session.headerlessDigest ? [{
+      aid: '1gIeu-3E', fn: 'M.1783270974.A.0CE', author: 'carol', title: '[Talk] Echo topic', body: 'Echo', push: 5, digest: true,
+      headerless: true
+    }] : []), ...(session.pinned ? [{
       aid: '1gIeu-3P', author: 'mod', title: '[Notice] Pinned rules', body: 'Rules', pinned: true
     }] : [])],
     session

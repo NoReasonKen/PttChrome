@@ -91,7 +91,7 @@ import {
 import { isArticleListFooter, isGemListFooter, isMailListFooter, isSubListFooter, userListFooterRow } from './screen_captions';
 import { recordFor, listRecordMatches, landingCursorNum } from './reading_record';
 import { parseUserListRow } from './user_list';
-import { parseGemListRow } from './gem_list';
+import { gemItemContext, parseGemListRow } from './gem_list';
 import { gemRowMatches } from './page_route';
 import { markReadPromptShown } from './mark_read_prompt';
 import {
@@ -1962,6 +1962,13 @@ ListSession.prototype = {
   // nothing.
   gemArticleShown: function() {
     return this.state === 'suspended' && this.isGemList();
+  },
+
+  // The key of the gem directory the gem item shown is read over
+  // (gemArticleShown), or null: what noteGemRoute takes to keep the item
+  // read there once PTT shows it again.
+  gemItemKey: function() {
+    return this.gemArticleShown() ? this._boardName ?? this._helpBoard : null;
   },
 
   // The list held is PTT's online user list (#199), either view: its rows have
@@ -4859,12 +4866,13 @@ ListSession.prototype = {
     // checked against this before Enter opens anything.
     const wantKey =
       lrIdx >= 0 ? articleIdentity(rowToText(this._termBuf.listLines[lrIdx])) : null;
-    // The identity of an article without a header (#77).
-    const rowContext =
-      lrIdx >= 0 ? articleContextFromListRow(rowToText(this._termBuf.listLines[lrIdx]), boardNameFromKey(this._boardName)) : null;
     // A gem directory's item (#325): a directory opens a directory of its
     // own (gem.c#a_menu_rec), a list rebuilt from PTT's landing.
     const gemRow = this.isGemList() && lrIdx >= 0 ? parseGemListRow(this._termBuf.listLines[lrIdx]) : null;
+    // The identity of an article without a header (#77), and of a gem item
+    // whose file starts with no header.
+    const rowContext = gemRow ? gemItemContext(gemRow, gemBoardOfKey(this._boardName))
+      : lrIdx >= 0 ? articleContextFromListRow(rowToText(this._termBuf.listLines[lrIdx]), boardNameFromKey(this._boardName)) : null;
     const gemDir = !!gemRow?.dir;
     let dirLanded = null;
     let landed = null;

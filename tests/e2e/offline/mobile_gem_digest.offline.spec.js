@@ -208,6 +208,85 @@ test.describe('the digest in easy reading', () => {
     await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
   });
 
+  // A digest item whose file starts with no header: PTT prints its first line
+  // (`W作者: …`) as body text, and gem.c's pager has no post info box (Q) to
+  // read the item's details from. The item opens as it is, read-only.
+  const watchReopen = (page) => page.evaluate(() => {
+    const app = window.__app;
+    window.__bugs = [];
+    window.__reopenStarted = 0;
+    app.debugRecorder = { isRecording: true, log: (tag, info) => tag === 'bug' && window.__bugs.push(info) };
+    const start = app.headerlessReopen._start.bind(app.headerlessReopen);
+    app.headerlessReopen._start = (...args) => {
+      window.__reopenStarted++;
+      return start(...args);
+    };
+  });
+  async function expectNothingRead(page) {
+    expect((await sentSinceMark(page)).filter((s) => s.includes('Q'))).toEqual([]);
+    expect(await page.evaluate(() => window.__reopenStarted)).toBe(0);
+    expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(false);
+    expect(await page.evaluate(() => window.__bugs)).toEqual([]);
+    for (const key of ['headerlessReopen_busy', 'headerlessReopen_failed', 'articleHold_unknownScreen'])
+      expect(await hinted(page, await text(page, key))).toBe(false);
+  }
+  async function expectEcho(page) {
+    await expect.poll(() => surface(page)).toBe('gemArticle');
+    await waitArticle(page, 'Echo');
+    await expect(page.locator(LIVE_SCREEN)).toContainText('W作者: carol');
+    // Read-only, and not locked.
+    await expect(page.locator('[data-key="X"]')).toBeDisabled();
+    await expect(page.locator('[data-key="__more"]')).toBeEnabled();
+  }
+  // Back shows the digest at once, before PTT answers.
+  async function backToDigest(page, digest) {
+    await heldLeave(page);
+    await expect(page.locator(LAYER)).toBeVisible();
+    expect((await cardsUnder(page, LAYER)).titles).toEqual(digest.titles);
+    expect(await surface(page)).toBe('gemArticle');
+    await releaseLeave(page);
+    await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
+    await expect.poll(() => surface(page)).toBe('gem');
+    await expect.poll(() => gemHeld(page)).toBe(true);
+  }
+  async function openHeaderlessDigest(page) {
+    await openList(page, { headerlessDigest: true });
+    await openDigest(page);
+    const digest = await cardsUnder(page, `${SCREEN} .listBodyView`);
+    expect(digest.titles).toEqual(['[Talk] Beta topic', '[Talk] Delta topic', '[Talk] Echo topic']);
+    await watchReopen(page);
+    await markSent(page);
+    return digest;
+  }
+  const appBar = (page) => page.evaluate(() => ['__title', '__subtitle']
+    .map((key) => document.querySelector(`#mobileAppBar [data-key="${key}"]`)?.textContent || ''));
+
+  test('a digest item with no header opens as it is under its card\'s title: nothing read, nothing held; Back shows the digest at once', async ({ page }) => {
+    const digest = await openHeaderlessDigest(page);
+    await tapCard(page, 'Echo topic');
+    await expectEcho(page);
+    await expect.poll(() => appBar(page)).toEqual(['[Talk] Echo topic', 'Test']);
+    await backToDigest(page, digest);
+    await expectNothingRead(page);
+  });
+
+  test('f from a digest item onto one with no header opens it as it is; b and Back still work', async ({ page }) => {
+    const digest = await openHeaderlessDigest(page);
+    await tapCard(page, 'Delta topic');
+    await waitArticle(page, 'Delta');
+    await page.locator('[data-key="__more"]').tap();
+    await page.locator('[data-key="__threadNav"] [data-key="f"]').tap();
+    await expectEcho(page);
+    await page.locator('[data-key="__more"]').tap();
+    await page.locator('[data-key="__threadNav"] [data-key="b"]').tap();
+    await waitArticle(page, 'Delta');
+    await page.locator('[data-key="__more"]').tap();
+    await page.locator('[data-key="__threadNav"] [data-key="f"]').tap();
+    await expectEcho(page);
+    await backToDigest(page, digest);
+    await expectNothingRead(page);
+  });
+
   test('到原文 is greyed for an item with no URL line', async ({ page }) => {
     await openList(page);
     await openDigest(page);

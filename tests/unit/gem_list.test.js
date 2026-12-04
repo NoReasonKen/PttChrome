@@ -21,7 +21,7 @@ import { footerCaption, isGemListFooter } from "../../src/js/screen_captions";
 import { ListSession } from "../../src/js/list_session";
 import { PostInfo } from "../../src/js/post_info";
 import { UserQuery } from "../../src/js/user_query";
-import { parseGemListRow } from "../../src/js/gem_list";
+import { gemItemContext, parseGemListRow } from "../../src/js/gem_list";
 import { parseListArticleNum } from "../../src/js/comment_parse";
 import { appBarFromFacts } from "../../src/js/mobile_app_bar";
 import { toolbarSlots, toolbarContextFromFacts, EMPTY_TOOLBAR_CONTEXT } from "../../src/js/mobile_toolbar";
@@ -213,4 +213,14 @@ describe("article-list actions in the digest (#325)", () => {
     expect(new UserQuery(fakeCore(true, "active")).authorAvailable()).toBe(false);
   });
 
+});
+
+// A gem item whose file starts with no PTT header is known by the row it was
+// opened from (term_view.adoptListRowContext): its title, on the gem area's
+// board. 編選 is who put it there, no author of the file's.
+test("an item's row is its identity; a directory's is none", () => {
+  const item = { num: 3, dir: false, title: "[Talk] Echo topic", owner: "carol", date: "[09/01/26]" };
+  expect(gemItemContext(item, "Test")).toEqual({ author: null, board: "Test", title: "[Talk] Echo topic", byline: null, time: null });
+  expect(gemItemContext({ ...item, dir: true }, "Test")).toBeNull();
+  expect(gemItemContext(null, "Test")).toBeNull();
 });

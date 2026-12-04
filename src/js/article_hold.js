@@ -24,11 +24,23 @@ export const LANDING_MS = 5000;
 
 // An article the refresh cannot name (one without a header has no board):
 // easy reading presents it as PTT shows it, which reads its identity again.
-function articleShown(core) {
+// `gemKey`: the hold is over a gem item (#325) read over that directory.
+// gem.c's pager is no READING pager, so its footer never offers 回應: a pager
+// without it is the item still shown, read over its directory again (the
+// target's gemKey). One with it is a board's article PTT moved on to.
+function articleShown(core, gemKey = null) {
   const facts = searchGateFacts(core);
   if (!facts || facts.inputField || core.buf.pageState !== 3) return null;
   const last = core.buf.getRowText(core.buf.rows - 1);
-  return atPagerStatusRow(last) && parsePagerFooterContext(last) === 'reading' ? { kind: 'article-shown' } : null;
+  if (!atPagerStatusRow(last)) return null;
+  const context = parsePagerFooterContext(last);
+  if (context === 'reading') return { kind: 'article-shown', gemKey: null };
+  return gemKey && context === 'unknown' ? { kind: 'article-shown', gemKey } : null;
+}
+
+// The gem directory the gem item shown is read over (#325), or null.
+function gemItemKey(core) {
+  return core.listSession?.gemItemKey?.() || null;
 }
 
 // Whether easy reading presents an article now, outside its native mirror.
@@ -51,6 +63,11 @@ export class ArticleHold {
     // A copy of the article over the reading area for an operation that opens
     // it again (run's opts.cover), or null.
     this._runCover = null;
+    // The gem directory the article held, or the one the operation runs
+    // over, is a gem item of (#325), or null: taken before the list session
+    // is parked, which lets the directory go.
+    this.gemKey = null;
+    this._runGemKey = null;
   }
 
   // An operation PttChrome runs itself over an easy-reading article (a long
@@ -70,6 +87,7 @@ export class ArticleHold {
     this._clearLanding();
     this._dropRunCover();
     this.running = source;
+    this._runGemKey = gemItemKey(core);
     if (opts && opts.cover) this._runCover = coverWithArticle(core.view);
     this.appBar = core._screenContext?.appBar || null;
     core._refreshScreenContext?.();
@@ -161,6 +179,7 @@ export class ArticleHold {
 
   _released() {
     if (!this.held) this.appBar = null;
+    this._runGemKey = null;
     this.core._refreshScreenContext?.();
     this.core.view.navigationEnded?.();
   }
@@ -180,11 +199,14 @@ export class ArticleHold {
     }
     if (bug) reportBug(core, source, reason, {});
     this.running = null;
+    const runGemKey = this._runGemKey;
+    this._runGemKey = null;
     this._clearLanding();
     if (this.held) {
       cover?.destroy();
     } else {
       this.held = true;
+      this.gemKey = runGemKey || gemItemKey(core);
       this.cover = cover || coverWithArticle(core.view);
       this.appBar = appBar || core._screenContext?.appBar || null;
       if (!parked) {
@@ -218,7 +240,10 @@ export class ArticleHold {
   retry() {
     if (!this.held) return false;
     const core = this.core;
-    const target = refreshTargetOf(core) || articleShown(core);
+    // A gem item is never refreshed as its board's article: PTT showing it
+    // still is presented as it is (articleShown).
+    const gemShown = this.gemKey ? articleShown(core, this.gemKey) : null;
+    const target = (gemShown?.gemKey && gemShown) || refreshTargetOf(core) || articleShown(core);
     // A failed recovery (aid_navigation._recover) runs again from wherever PTT is.
     if (!target && core.aidNavigation?.retryRecovery?.()) return true;
     if (!target) {
@@ -230,6 +255,9 @@ export class ArticleHold {
     if (target.kind === 'article' && core.aidNavigation?.refresh()) return true;
     core.easyReading?.settleFunctionMode();
     if (target.kind === 'article-shown') {
+      // The item is read over its directory again once PTT shows it
+      // (list_session._handoffArticle).
+      if (target.gemKey) core.listSession?.noteGemRoute?.(target.gemKey);
       this._repaint();
       return true;
     }
@@ -272,6 +300,7 @@ export class ArticleHold {
 
   _release() {
     this.held = false;
+    this.gemKey = null;
     this.cover?.destroy();
     this.cover = null;
     this.appBar = null;

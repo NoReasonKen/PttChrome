@@ -59,6 +59,17 @@ export function gemTitleText(title) {
   return String(title || '').replace(/^[◆◇◎]\s*/, '').trim();
 }
 
+// An item opened from its row (parseGemListRow's) as the identity of the
+// file it shows, `board` the gem area's: a file whose first line is no PTT
+// header (PTT prints it as body text) has nothing else
+// (term_view.adoptListRowContext). A header, when there is one, stays the
+// authority. 編選 is who put the item there, no author of the file's. Null
+// for a directory.
+export function gemItemContext(row, board) {
+  if (!row || row.dir || !row.title) return null;
+  return { author: null, board: board || null, title: row.title, byline: null, time: null };
+}
+
 function parseColumns(text) {
   const num = NUMBER_RE.exec(text(0, GEM_TITLE_COL_START));
   if (!num) return null;
