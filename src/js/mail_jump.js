@@ -6,10 +6,12 @@
 // home_dashboard.openMail's keys. ZA works in PTT's lists and menus, a gem
 // directory included (gem.c#a_menu_rec takes bbs_global_cmds), not in the
 // pager (pmore and gem.c's More_ex dispatch no bbs_global_cmds), so an article
-// or a gem item is left for its list first: one ←, in the same send, which
-// the pager always answers with the list it was opened from. After the
-// mailbox PTT returns to the main menu, not to the page the jump left (ZA
-// quits to the menu).
+// or a gem item is left for its list first: one ←, which the pager answers
+// with the list it was opened from (in the same send from an article; from a
+// gem item as a step of its own, checked to show the gem directory). Ctrl+Z
+// in a gem directory rests on pttbbs master's gem.c; a mailbox that does not
+// appear there is logged as a bug. After the mailbox PTT returns to the main
+// menu, not to the page the jump left (ZA quits to the menu).
 //
 // With easy reading on the phone the mailbox list is a jump page: the page it
 // was opened from stays alive under it (NavigationStack.captureMailbox), and
@@ -27,7 +29,9 @@
 // user list by Ctrl+Z u (list_route.js). An empty
 // mailbox stacks nothing: PTT is brought back by the same route, and results
 // or a list ZA reaches stay on screen while it runs (results by their search
-// run again there, resume_search_results).
+// run again there, resume_search_results). A page without a route back
+// stays on screen over PTT's main menu, as the page PTT did not follow that a
+// Back from the mailbox would reveal (NavigationStack.keepUnrouted).
 //
 // The home dashboard opens it as its own mailbox button does. The writing
 // page is left first through its own cancel (ComposeController.leaveThen):
@@ -44,10 +48,12 @@ import { articlePresented } from './article_hold';
 import { externalOriginAnchor } from './aid_navigation';
 import { ZA_MAIL, MAIL_LIST_PRESENT_MS, isHomeScreen, isMailListScreen, isNoMailNotice } from './home_dashboard';
 import { recordFor } from './reading_record';
-import { sameBoard } from './screen_titles';
+import { isGemListKey, sameBoard } from './screen_titles';
+import { reportBug } from './bug_event';
 import { resumeSearchResults } from './resume_search_results';
 import { captureSearchResultAnchor } from './search_result_anchor';
 import { HINT_ERROR } from './status_hint';
+import { i18n } from './i18n';
 
 const KEY_LEFT = '\x1b[D';
 const STEP_TIMEOUT_MS = 3000;
@@ -186,8 +192,9 @@ function jump(core, fromArticle) {
     left = gestures?.captureMailboxLayer?.() || null;
   } else {
     left = gestures?.captureMailboxLayer?.() || null;
-    // A board group's list: its route from the class root (list_route).
-    origin = left?.listRoute || listOrigin(bookmark, left);
+    // A board group's list: its route from the class root (list_route). A
+    // list that cannot prove it is the board's full list has none.
+    origin = left?.noRoute ? null : left?.listRoute || listOrigin(bookmark, left);
     // Results: an empty mailbox gives them back by their search,
     // run again on the board's full list, at the position the reader left.
     if (origin?.kind === 'board' && left?.layer?.listPage?.search) {
@@ -244,8 +251,28 @@ function jump(core, fromArticle) {
   // the board's full list; the list then takes PTT's results over. A gem
   // page (#325) stays on screen the same way while PTT goes to the board,
   // Tab and the directories of its digest address (PageRoute.bring).
-  const empty = () => {
+  // A page with no route back stays where it is (ArticleGestures
+  // .keepUnrouted) once PTT's notice is cleared: the layer a Back from the
+  // mailbox would reveal, one PTT did not follow, sending nothing. Without
+  // its layer an article stays held as when PTT does not show the mailbox
+  // (fail). Returns whether the page stayed.
+  const keepUnrouted = () => {
+    if (left && gestures.keepUnrouted(left)) {
+      left = null;
+      hold.release();
+      hint(core, i18n('mailJump_emptyNoRoute'), HINT_ERROR);
+      return true;
+    }
     dropLeft();
+    if (!hold.overArticle || !core.articleHold?.hold) return false;
+    core.articleHold.hold({ source: 'mailJump', reason: 'emptyMailboxNoRoute', message: 'mailJump_emptyNotReturned' });
+    hold.release();
+    return true;
+  };
+  const empty = () => {
+    if (origin) dropLeft();
+    // The article stays held over PTT's main menu until that is decided.
+    if (fromArticle && !origin) hold.overArticle = true;
     // A list ZA reaches (a board group's, the online user list) by its keys.
     const routed = origin?.kind === 'boardList' || origin?.kind === 'userList';
     const gemPage = origin?.kind === 'gem';
@@ -266,6 +293,7 @@ function jump(core, fromArticle) {
       expect: (snap, facts) => !isNoMailNotice(facts) && (isHomeScreen(facts) || core.buf.pageState === MENU_PAGE),
       onDone: () => {
         finish('done');
+        if (!origin && keepUnrouted()) return;
         hint(core, EMPTY_HINT);
         if (search) return again();
         if (routed || gemPage) {
@@ -281,20 +309,43 @@ function jump(core, fromArticle) {
   };
   // Ctrl+Z m where PTT shows a list or a menu, a gem directory included
   // (#325); from the pager, after the one ← to the list it was opened from.
+  // gem.c's pager is left by a ← of its own, checked to show the gem
+  // directory the item was read from before Ctrl+Z m goes out.
+  const gemItem = fromArticle && !!core.listSession?.gemArticleShown?.();
+  // Ctrl+Z m in a gem directory (from one, or from an item once ← showed
+  // it): pttbbs master's gem.c#a_menu_rec takes it, the production server is
+  // not proven to, so PTT answering it with no mailbox is logged.
+  const inGemDirectory = gemItem || (!fromArticle && !!core.listSession?.isGemList?.());
+  const leaveGemItem = {
+    keys: KEY_LEFT,
+    kind: 'mail-jump-leave',
+    timeoutMs: STEP_TIMEOUT_MS,
+    expect: (snap, facts) => facts?.kind === 'clean-list' && isGemListKey(facts.boardName),
+    onFail: fail,
+    onFlushed: fail
+  };
   const steps = [
+    ...(gemItem ? [leaveGemItem] : []),
     {
-      keys: (fromArticle ? KEY_LEFT : '') + ZA_MAIL,
+      keys: (fromArticle && !gemItem ? KEY_LEFT : '') + ZA_MAIL,
       kind: 'mail-jump',
       timeoutMs: STEP_TIMEOUT_MS,
       expect: (snap, facts) => (isNoMailNotice(facts) ? { empty: true } : isMailListScreen(facts)),
       onDone: (result) => {
         hold.overArticle = false;
-        if (result && result.empty) return empty();
+        // A gem item's directory, shown by its ←, is taken back by the list
+        // session, which leaves it on this settle of PTT's notice over the
+        // main menu and flushes the queue: the space goes out once every
+        // owner has seen that settle.
+        if (result && result.empty) return gemItem ? void queueMicrotask(empty) : empty();
         if (left) gestures.mailboxEnded(left, origin);
         hold.land({});
         awaitList();
       },
-      onFail: fail,
+      onFail: () => {
+        if (inGemDirectory) reportBug(core, 'mailJump', 'gemDirectoryMailboxNotShown', {});
+        fail();
+      },
       onFlushed: fail
     }
   ];

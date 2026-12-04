@@ -21,6 +21,7 @@ import { subjectOfListText } from "../../src/js/list_session";
 import { parseStatusRow } from "../../src/js/string_util";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { recordSearchResults, readSearchResultsContext } from "../../src/js/search_results_context";
+import { digestAddress } from "../../src/js/page_address";
 
 vi.useFakeTimers();
 
@@ -2869,6 +2870,70 @@ describe("failure over an easy-reading article", () => {
     failRefresh(h);
     expect(hold.hold).not.toHaveBeenCalled();
     expect(h.hints.at(-1)).toMatch(/^重新整理失敗：.*（已停在原生畫面）$/);
+  });
+});
+
+// A digest page (#325) PTT is brought back to by its digest address: a
+// failure stays on the page, so nothing speaks of the native screen, and a
+// route a disconnect cut leaves the stack to the reconnect.
+describe("a digest page's route", () => {
+  const DIGEST = digestAddress("C_Chat", ["Beta"], "an item", { path: [2], item: 2 });
+  const failBoardJump = (h) => {
+    settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
+    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS);
+    settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
+    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS);
+    settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
+    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS * 4);
+  };
+
+  test("a failed resume of a digest page names no native screen", () => {
+    const h = makeHarness({ listState: "idle", screenRows: MAIN_MENU_SCREEN });
+    h.core.listSession.endExternalNavigation = vi.fn();
+    const onEnd = vi.fn();
+    expect(h.nav.startResume({ kind: "digest", board: "C_Chat", address: DIGEST, bookmark: { feature: "reconnect-resume" } }, onEnd)).toBe(true);
+    failBoardJump(h);
+    expect(h.nav.active).toBe(false);
+    expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+    const last = h.hints[h.hints.length - 1];
+    expect(last).toContain("回到斷線前的位置失敗：");
+    expect(h.hints.some(m => m.includes("原生"))).toBe(false);
+  });
+
+  // App.onClose marks the connection closed, then flushes the queue: the
+  // stack keeps the revealed layer for the reconnect (NavigationStack
+  // .awaitConnection), so the route's end is no page PTT did not follow.
+  test.each([
+    ["disconnected", false],
+    ["superseded", true]
+  ])("a Back to a digest page cut by a disconnect (%s) leaves the stack to the reconnect", (_, portConnected) => {
+    const h = makeHarness({ screenRows: MAIN_MENU_SCREEN });
+    let connected = true;
+    h.core.pageRoute = new PageRoute(commandQueuePort({ queue: h.queue, buf: h.termBuf, post: () => null, connected: () => connected }));
+    h.core.conn = { isConnected: true };
+    h.core.navigationStack = { handingOff: true, routeMissed: vi.fn() };
+    const origin = { kind: "gem", board: "C_Chat", address: DIGEST, aid: null, lineIndex: null, label: "C_Chat" };
+    const onEnd = vi.fn();
+    expect(h.nav.back(onEnd, { origin, revealed: true })).toBe(true);
+    const before = h.hints.length;
+    h.core.conn.isConnected = false;
+    connected = portConnected;
+    h.queue.flush();
+    expect(h.nav.active).toBe(false);
+    expect(h.core.navigationStack.routeMissed).not.toHaveBeenCalled();
+    expect(h.hints.slice(before)).toEqual([]);
+    expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+  });
+
+  test("a Back to a digest page PTT could not reach stalls on its layer", () => {
+    const h = makeHarness({ screenRows: MAIN_MENU_SCREEN });
+    h.core.conn = { isConnected: true };
+    h.core.navigationStack = { handingOff: true, routeMissed: vi.fn() };
+    const origin = { kind: "gem", board: "C_Chat", address: DIGEST, aid: null, lineIndex: null, label: "C_Chat" };
+    h.nav.back(vi.fn(), { origin, revealed: true });
+    failBoardJump(h);
+    expect(h.core.navigationStack.routeMissed).toHaveBeenCalledTimes(1);
+    expect(h.hints.some(m => m.includes("原生"))).toBe(false);
   });
 });
 

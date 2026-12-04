@@ -355,13 +355,16 @@ AidNavigation.prototype = {
   },
 
   // extra: fields the run's end result carries besides { ok: false, error }
-  // (`missed`: PTT answered that no such article is there).
-  _fail: function(msg, extra) {
+  // (`missed`: PTT answered that no such article is there). `stays`: the
+  // reader's page stays shown (a digest page, #325), so the message speaks of
+  // no native screen; it is not part of the result.
+  _fail: function(msg, failExtra) {
+    const { stays = false, ...extra } = failExtra || {};
     this.active = false;
     this.opHint = null;
     // 停在哪裡都一樣：把列表 session 的外部 hold 交回靜置探針（否則列表好讀會
     // 卡在原生鏡像直到下一次開文）。身後的列表紀錄留著，回到同一份列表時還原。
-    recordFor(this._core).releaseExternal(extra && extra.landed ? { landed: true } : undefined);
+    recordFor(this._core).releaseExternal(extra.landed ? { landed: true } : undefined);
     // A run started over an easy-reading article leaves the reader on it, held
     // (#209): the frames it held still show that article. Elsewhere PTT's
     // screen is shown as it is.
@@ -372,7 +375,7 @@ AidNavigation.prototype = {
       if (overArticle) {
         this._core.articleHold.hold({ source: 'aidNavigation', reason: msg, text: what + msg + '，下拉重新整理以重試。' });
       } else {
-        this._hint(what + msg + '（已停在原生畫面）', 0, HINT_ERROR);
+        this._hint(what + msg + (stays ? '' : '（已停在原生畫面）'), 0, HINT_ERROR);
       }
     };
     if (this._refreshing) {
@@ -1031,7 +1034,9 @@ AidNavigation.prototype = {
       );
       return;
     }
-    this._fail(routeFailure(result, address));
+    // A digest page (#325) that could not be reached: nothing claims a
+    // native screen, as on a Back to one (_backToDigestEnded).
+    this._fail(routeFailure(result, address), { stays: address.kind === ADDRESS.DIGEST });
   },
 
   // The article the route opened: hand it the list row it was opened from
@@ -1206,17 +1211,23 @@ AidNavigation.prototype = {
   // the list session's again. It did not: the layer the Back revealed stays,
   // as one PTT did not follow (NavigationStack.routeMissed), with its
   // message and pull to retry; nothing else is said or dropped here.
+  // A route a disconnect cut is no page PTT did not follow: the stack keeps
+  // the revealed layer for the reconnect (NavigationStack.awaitConnection),
+  // which brings PTT there again, and nothing is said (as in _bringEnded).
   _backToDigestEnded: function(address, revealed, result) {
     if (!result.arrived) {
+      const msg = routeFailure(result, address);
+      if (result.reason === 'disconnected' || this._core.conn?.isConnected === false) {
+        this._quietEnd = true;
+        return this._fail(msg);
+      }
       const stack = this._core.navigationStack;
       stack?.routeMissed?.();
-      const msg = routeFailure(result, address);
       // Without a stalled layer (no live layer was revealed) the reader is
       // told here, without the native view's wording: nothing drops to it.
       const told = !!stack?.handingOff || this._overArticle;
-      this._quietEnd = !!stack?.handingOff;
-      if (!told) this._quietEnd = true;
-      this._fail(msg);
+      this._quietEnd = !told || !!stack?.handingOff;
+      this._fail(msg, { stays: true });
       if (!told) this._hint('回不到精華區：' + msg, 0, HINT_ERROR);
       return;
     }

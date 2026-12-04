@@ -957,15 +957,26 @@ export class ArticleGestures {
   // revealed it: the real page has slid away under it, at once.
   _keepCurrent() {
     if (this.exitUnderlay || this.track || this.sendingBack) return false;
-    const level = this.stack.currentKind();
-    return this.stack.keepCurrent({
-      present: (layer, title, appBar) => {
-        this.exitLevel = level;
-        this._ensureExit({ layer, title, appBar });
-        this._paintExit(window.innerWidth);
-      },
-      ...this._handoffParts()
-    });
+    return this.stack.keepCurrent({ present: this._presentKept(this.stack.currentKind()), ...this._handoffParts() });
+  }
+
+  // An empty mailbox answered the jump from `left`, a page with no route
+  // back (#325): it stays shown in its own place as a layer PTT did not
+  // follow (NavigationStack.keepUnrouted). Returns whether it stays.
+  keepUnrouted(left) {
+    if (!left || this.exitUnderlay || this.track || this.sendingBack) return false;
+    // It shows as the mailbox list's Back would reveal it.
+    return this.stack.keepUnrouted(left, { present: this._presentKept(PAGE.ARTICLE_LIST), ...this._handoffParts() });
+  }
+
+  // Shows a kept page of kind `level` in place of the page shown, which has
+  // slid away under it at once.
+  _presentKept(level) {
+    return (layer, title, appBar) => {
+      this.exitLevel = level;
+      this._ensureExit({ layer, title, appBar });
+      this._paintExit(window.innerWidth);
+    };
   }
 
   // PTT's login screens after a reconnect (#348) are the real page, stacked

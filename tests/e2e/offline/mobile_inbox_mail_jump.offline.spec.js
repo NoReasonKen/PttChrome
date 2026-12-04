@@ -40,6 +40,7 @@ const sent = page => page.evaluate(() => window.__gestureSent.join(''));
 const clearSent = page => page.evaluate(() => { window.__gestureSent.length = 0; });
 const surface = page => page.evaluate(() => window.__shortcutServer.state.surface);
 const label = (page, key) => page.evaluate(k => window.__i18n(k), key);
+const hinted = (page, text) => recordedHints(page).then(hints => hints.some(hint => hint.includes(text)));
 
 // The real page has taken over and settled.
 const settled = page => page.waitForFunction(() => {
@@ -490,6 +491,43 @@ test.describe('the inbox new-mail item opens the mailbox list', () => {
     expect(await sent(page)).toMatch(/sTest\r[\s\S]*\t[\s\S]*3\r[\s\S]*\x1b\[C/);
     expect(await serverList(page)).toBe('gem');
     expect(await page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
+  });
+
+  // A list whose caption cannot prove it is the board's full list (the legacy
+  // caption every list shares, #325) has no route back: the board would show
+  // the full list, maybe not the one left. Back from the mailbox reveals it
+  // as a page PTT cannot follow, and sends nothing for it.
+  test('from a list with the legacy caption: Back from the mailbox reveals it, stalled, and sends nothing for it', async ({ page }) => {
+    await boardList(page, { legacyCaptions: true });
+    await tapNewMail(page, APP_BAR_INBOX);
+    await mailListShown(page);
+    expect(await stackPages(page)).toEqual([['articleList', 'none:undefined'], ['articleList', null]]);
+    await clearSent(page);
+    await nativeBack(page);
+    await expect(page.locator(shownLayer(LIST_LAYER))).toBeVisible();
+    await expect(page.locator('.ListHint')).toContainText(/PTT 沒有跟著回到這一頁，可繼續返回上一頁|PTT did not follow/, { timeout: 10000 });
+    expect(await sent(page)).toBe('');
+    expect(await surface(page)).toBe('mailList');
+    expect(await hinted(page, '原生畫面')).toBe(false);
+  });
+
+  // The same list, and the mailbox turns out empty: PTT is left on its main
+  // menu, and the list stays on screen as the page a Back from the mailbox
+  // would reveal, stalled, with nothing sent for it.
+  test('an empty mailbox from a list with the legacy caption: the list stays, stalled, and PTT is not sent back to the board', async ({ page }) => {
+    await boardList(page, { legacyCaptions: true, homeMenu: true });
+    await page.evaluate(() => { window.__shortcutServer.state.mails = []; });
+    await tapNewMail(page, APP_BAR_INBOX);
+    const emptyNoRoute = await label(page, 'mailJump_emptyNoRoute');
+    await expect.poll(() => recordedHints(page)).toContain(emptyNoRoute);
+    await expect(page.locator(shownLayer(LIST_LAYER))).toBeVisible();
+    await expect(page.locator(`${shownLayer(LIST_LAYER)} .listCard`, { hasText: 'Alpha topic' })).toBeVisible();
+    // The empty mailbox is said last, over the page's not-followed message.
+    expect((await recordedHints(page)).at(-1)).toBe(emptyNoRoute);
+    expect(await page.evaluate(() => window.__app.articleGestures.stack.handingOff)).toBe(true);
+    expect(await surface(page)).toBe('main');
+    expect(await sent(page)).not.toContain('sTest');
+    expect(await hinted(page, '原生畫面')).toBe(false);
   });
 
   test('after Back from the mailbox to the board list, its digest opens', async ({ page }) => {

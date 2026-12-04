@@ -21,6 +21,7 @@ import {
   NO_ROUTE_BACK
 } from './page_stack';
 import { ADDRESS } from './page_address';
+import { gemTitleText } from './gem_list';
 import { StackListLayer } from './stack_list_layer';
 import { boardListRouteOf, userListRoute } from './list_route';
 import { StackHomeLayer } from './stack_home_layer';
@@ -66,6 +67,11 @@ export function postedBefore(time, than) {
 export function revealedListBoard(revealed) {
   return revealed?.page.kind === PAGE.ARTICLE_LIST ? revealed.page.board || null : null;
 }
+
+// A page left with no route back (#325): PTT is never brought to it, not even
+// by the address its kind would have (an article list that cannot prove it
+// is the board's full list), so a Back to it stalls with the no-retry message.
+const unrouted = page => ({ ...page, jumpBack: NO_ROUTE_BACK, address: null });
 
 export class NavigationStack {
   constructor(core) {
@@ -323,6 +329,10 @@ export class NavigationStack {
       const route = userListRoute(core.listSession?.userListView?.(), captured.board);
       return route ? Object.assign(captured, { listRoute: route }) : captured;
     }
+    // A list whose caption cannot prove it is the board's full list (the
+    // legacy caption every list shares), and no search results to run again:
+    // its board would show the full list, maybe not the one left.
+    if (!captured.fullList && !captured.layer?.listPage?.search) captured.noRoute = true;
     return captured;
   }
 
@@ -333,7 +343,7 @@ export class NavigationStack {
     const top = this._top();
     const board = listBoard(this.core);
     if (top?.kind !== PAGE.ARTICLE_LIST || !isGemListKey(top.board) || !sameBoard(top.board, board)) return '';
-    return gemTitleOfKey(top.board).replace(/^◆\s*/, '') || top.gemTitle || '';
+    return gemTitleText(gemTitleOfKey(top.board)) || top.gemTitle || '';
   }
 
   // The way back to the gem page on top of the stack (#325) for a jump from
@@ -352,6 +362,8 @@ export class NavigationStack {
   // item opened from a gem directory with an address adds the title of the
   // row it was opened from, with that row's number as a hint.
   _gemOf(page, pending, below) {
+    // A jump's page (to the post an item copies) is no page of the digest.
+    if (pending.jump) return null;
     if (pending.toGem && page.kind === PAGE.ARTICLE_LIST && isGemListKey(page.board)) {
       const board = gemBoardOfKey(page.board);
       return board ? { board, path: [], item: null, hints: { path: [] } } : null;
@@ -389,12 +401,61 @@ export class NavigationStack {
 
   // PTT shows the mailbox list the page `captured` (captureMailbox's) was
   // left for: Back from it goes to that page by `origin`. Without a route
-  // back the page is no lower page. Returns whether it is kept.
-  // Without a route back the page is kept all the same (#325): Back reveals
-  // it and stalls there, as on a page PTT does not follow (begin).
+  // back the page is kept all the same (#325): Back reveals it and stalls
+  // there, as on a page PTT does not follow (begin). Returns whether it is
+  // kept.
   mailboxEnded(captured, origin) {
     if (!captured || this.pending !== captured) return false;
     captured.mailboxOrigin = origin || NO_ROUTE_BACK;
+    return true;
+  }
+
+  // An empty mailbox (#325) answered the jump from the page `captured`
+  // (captureMailbox's), which has no route back: PTT is on its main menu.
+  // The page stays shown as the layer a Back from the mailbox would reveal
+  // (mailboxEnded): one PTT did not follow, with the no-retry message, that
+  // sends nothing. A later Back reveals the layers below and brings PTT to
+  // each by its address, as after a reconnect (keepCurrent). The page is
+  // shown by `present(layer, title, appBar)`, as the mailbox list's Back
+  // shows it; the other options are begin's.
+  // Returns whether the page is kept.
+  keepUnrouted(captured, { present, follow, reveal, finish, hint, cover }) {
+    const core = this.core;
+    if (!captured?.layer || this.pending !== captured || this.handoff) return false;
+    let top = this._top();
+    // The page left heads the stack, or starts one of its own.
+    if (!top || top.kind !== captured.kind || !sameBoard(top.board, captured.board) || top.id !== captured.id) {
+      this._discard();
+      top = { kind: captured.kind, board: captured.board, id: captured.id };
+      this.stack = { pages: [top] };
+    }
+    const n = this.stack.pages.length;
+    this.pending = null;
+    captured.jumpBack = NO_ROUTE_BACK;
+    this.stack = withLayer(this.stack);
+    this.stack.pages[n - 1] = unrouted(this.stack.pages[n - 1]);
+    this.captured[n - 1]?.layer?.destroy();
+    this.captured[n - 1] = captured;
+    // The mailbox list the Back would have left: a stand-in that goes when
+    // the handoff ends.
+    const mailbox = { kind: PAGE.ARTICLE_LIST, board: MAIL_LIST_KEY, kept: true };
+    this.stack = { ...this.stack, pages: [...this.stack.pages, mailbox] };
+    this._markRouted();
+    const revealed = this._revealIn(this.stack);
+    if (!revealed) {
+      this.captured.length = n - 1;
+      captured.layer.destroy();
+      this.stack = popPage(this.stack).stack;
+      return false;
+    }
+    present(revealed.layer, revealed.title, revealed.appBar);
+    const h = this.handoff = new Handoff(core, revealed, {
+      level: mailbox.kind, board: top.board, left: mailbox.board, end: how => this.handoff === h && this._end(how),
+      follow, reveal, finish, hint, cover
+    });
+    h.unrouted = true;
+    h.start(() => h.bringFirst());
+    core.commentBar?.refresh();
     return true;
   }
 
@@ -529,7 +590,8 @@ export class NavigationStack {
     if (left.kind === PAGE.ARTICLE && !left.address && !gemItem && pending.post && sameBoard(pending.post.board, left.board))
       this.stack.pages[depth] = withAddress({ ...left, aid: pending.post.aid });
     if (pending.jumpBack) {
-      this.stack.pages[depth] = { ...this.stack.pages[depth], jumpBack: pending.jumpBack };
+      const left = this.stack.pages[depth];
+      this.stack.pages[depth] = pending.jumpBack.kind === NO_ROUTE_BACK.kind ? unrouted(left) : { ...left, jumpBack: pending.jumpBack };
     }
     // A gem page (#325) records its digest address as it is stacked.
     const gem = this._gemOf(page, pending, this.stack.pages[depth]);

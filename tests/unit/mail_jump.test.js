@@ -17,7 +17,7 @@ import { submitSerializedSteps, beginBoardSearchHold, searchGateFacts } from "..
 import { articlePresented } from "../../src/js/article_hold";
 import { recordFor } from "../../src/js/reading_record";
 import { HINT_ERROR } from "../../src/js/status_hint";
-import { setupI18n } from "../../src/js/i18n";
+import { setupI18n, i18n } from "../../src/js/i18n";
 
 beforeAll(() => setupI18n());
 
@@ -106,16 +106,95 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
     expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, left.listRoute);
   });
 
-  test("a gem item is left for its directory by its pager's one ←; its route back is its digest address", () => {
+  // gem.c's pager answers ← with the directory the item was read from: that
+  // is checked before Ctrl+Z m goes out.
+  test("a gem item is left for its directory by ← as a step of its own; its route back is its digest address", () => {
     const { core, left } = setup({ on: "article" });
     core.listSession.gemArticleShown = () => true;
     core.aidNavigation.currentPostAid = () => null;
     const origin = { kind: "gem", board: "Test", address: { kind: "digest", board: "Test", path: ["A"], item: "x" } };
     core.navigationStack.gemOrigin = () => origin;
     expect(openMailbox(core)).toBe(true);
-    expect(stepOf().keys).toBe("\x1b[D\x1am");
-    stepOf().onDone(true);
+    const [leave, mail] = submitSerializedSteps.mock.calls[0][1];
+    expect(leave.keys).toBe("\x1b[D");
+    expect(leave.expect(null, { kind: "clean-list", boardName: "【精華文章】Test ◆ A" })).toBeTruthy();
+    expect(leave.expect(null, { kind: "article", boardName: null })).toBeFalsy();
+    expect(leave.expect(null, { kind: "clean-list", boardName: "Test" })).toBeFalsy();
+    expect(mail.keys).toBe("\x1am");
+    leave.onDone?.(true);
+    mail.onDone(true);
     expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, origin);
+  });
+
+  // The directory ← showed is the list session's again, and PTT's notice over
+  // the main menu makes it leave that list, flushing the queue: the space
+  // goes out after that settle, not into the flush.
+  test("a gem item's empty mailbox clears PTT's notice once the settle that showed it is over", async () => {
+    const { core } = setup({ on: "article" });
+    core.listSession.gemArticleShown = () => true;
+    core.aidNavigation.currentPostAid = () => null;
+    core.navigationStack.gemOrigin = () => ({ kind: "gem", board: "Test", address: { kind: "digest", board: "Test", path: [], item: "x" } });
+    openMailbox(core);
+    const [, mail] = submitSerializedSteps.mock.calls[0][1];
+    mail.onDone({ empty: true });
+    expect(core.commandQueue.enqueue).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(core.commandQueue.enqueue.mock.calls[0][0].keys).toBe(" ");
+  });
+
+  // pttbbs master's gem.c#a_menu_rec takes Ctrl+Z (bbs_global_cmds); the
+  // production server is not proven to: a mailbox that does not appear from
+  // a gem directory is logged.
+  test("a gem directory whose Ctrl+Z m shows no mailbox logs a bug", () => {
+    const { core } = setup();
+    core.listSession.isGemList = () => true;
+    core.debugRecorder = { log: vi.fn() };
+    openMailbox(core);
+    stepOf().onFail();
+    expect(core.debugRecorder.log).toHaveBeenCalledWith("bug", expect.objectContaining({ source: "mailJump", reason: "gemDirectoryMailboxNotShown" }));
+  });
+
+  test("a gem item's Ctrl+Z m that shows no mailbox, once ← showed the directory, logs the same bug", () => {
+    const { core } = setup({ on: "article" });
+    core.listSession.gemArticleShown = () => true;
+    core.aidNavigation.currentPostAid = () => null;
+    core.navigationStack.gemOrigin = () => null;
+    core.debugRecorder = { log: vi.fn() };
+    openMailbox(core);
+    const [leave, mail] = submitSerializedSteps.mock.calls[0][1];
+    mail.onFail();
+    expect(core.debugRecorder.log).toHaveBeenCalledWith("bug", expect.objectContaining({ source: "mailJump", reason: "gemDirectoryMailboxNotShown" }));
+    core.debugRecorder.log.mockClear();
+    leave.onFail();
+    expect(core.debugRecorder.log).not.toHaveBeenCalledWith("bug", expect.objectContaining({ reason: "gemDirectoryMailboxNotShown" }));
+  });
+
+  // A disconnect flushes the step: no answer of PTT's to judge.
+  test("a gem directory's Ctrl+Z m cut by a disconnect logs no bug", () => {
+    const { core } = setup();
+    core.listSession.isGemList = () => true;
+    core.debugRecorder = { log: vi.fn() };
+    openMailbox(core);
+    stepOf().onFlushed();
+    expect(core.debugRecorder.log).not.toHaveBeenCalled();
+  });
+
+  test("a list's mailbox that does not appear logs no gem bug", () => {
+    const { core } = setup();
+    core.debugRecorder = { log: vi.fn() };
+    openMailbox(core);
+    stepOf().onFail();
+    expect(core.debugRecorder.log).not.toHaveBeenCalled();
+  });
+
+  // A list whose caption cannot prove it the full list (NavigationStack
+  // .captureMailbox's noRoute) gets no route from the reading record.
+  test("a list kept with no route back stays under the mailbox with none, whatever the reading record says", () => {
+    const { core, left } = setup();
+    left.noRoute = true;
+    openMailbox(core);
+    stepOf().onDone(true);
+    expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, null);
   });
 
   test("results kept with a search to run again come back by their board", () => {
@@ -193,6 +272,70 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
     expect(hold.land).toHaveBeenCalled();
     expect(hints(core)).toEqual([["信箱裡沒有信", undefined]]);
     expect(core.aidNavigation.back).toHaveBeenCalledWith(null, { origin: expect.objectContaining({ kind: "board", board: "Test" }) });
+  });
+
+  // A page with no route back (#325) stays on screen over PTT's main menu as
+  // the page PTT did not follow that a Back from the mailbox would reveal
+  // (ArticleGestures.keepUnrouted): nothing is sent for it.
+  const emptyOver = (opts, tweak) => {
+    const set = setup(opts);
+    tweak?.(set);
+    openMailbox(set.core);
+    stepOf().onDone({ empty: true });
+    const clear = set.core.commandQueue.enqueue.mock.calls[0][0];
+    expect(clear.keys).toBe(" ");
+    expect(set.core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
+    clear.onDone();
+    return set;
+  };
+
+  test.each([
+    ["a list that cannot prove it is the full list", {}, ({ left }) => { left.noRoute = true; }],
+    ["results whose search cannot run again", { bookmark: { list: { mode: "select", board: "Test" } } }, null],
+    ["a board list reached by PTT's own keys", { bookmark: null }, ({ left }) => { left.kind = "boardList"; }],
+    ["an article whose code is not known", { on: "article" }, ({ core }) => { core.aidNavigation.currentPostAid = () => null; }]
+  ])("an empty mailbox over %s keeps that page where it is", (_, opts, tweak) => {
+    const { core, hold, left } = emptyOver(opts, (set) => {
+      set.core.articleGestures.keepUnrouted = vi.fn(() => true);
+      set.core.articleHold = { hold: vi.fn() };
+      tweak?.(set);
+    });
+    expect(core.articleGestures.keepUnrouted).toHaveBeenCalledWith(left);
+    expect(core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
+    expect(core.articleHold.hold).not.toHaveBeenCalled();
+    expect(core.aidNavigation.back).not.toHaveBeenCalled();
+    expect(hold.land).not.toHaveBeenCalled();
+    expect(hold.release).toHaveBeenCalled();
+    expect(hints(core)).toEqual([[i18n("mailJump_emptyNoRoute"), HINT_ERROR]]);
+  });
+
+  // Without its layer the article stays held as when PTT does not show the
+  // mailbox (rule 4), over PTT's main menu.
+  test("an empty mailbox over an article with no route back and no layer keeps the article held", () => {
+    const { core, hold } = emptyOver({ on: "article" }, ({ core }) => {
+      core.aidNavigation.currentPostAid = () => null;
+      core.articleGestures.keepUnrouted = vi.fn(() => false);
+      core.articleHold = { hold: vi.fn() };
+    });
+    expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
+    expect(core.articleHold.hold).toHaveBeenCalledWith(expect.objectContaining({
+      source: "mailJump", message: "mailJump_emptyNotReturned"
+    }));
+    expect(hold.release).toHaveBeenCalled();
+    expect(hold.land).not.toHaveBeenCalled();
+    expect(core.aidNavigation.back).not.toHaveBeenCalled();
+    expect(hints(core)).toEqual([]);
+  });
+
+  test("an empty mailbox over a list with no route back and no layer gives PTT's page", () => {
+    const { core, hold } = emptyOver({}, ({ core, left }) => {
+      left.noRoute = true;
+      core.articleGestures.keepUnrouted = vi.fn(() => false);
+    });
+    expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
+    expect(hold.land).toHaveBeenCalled();
+    expect(core.aidNavigation.back).not.toHaveBeenCalled();
+    expect(hints(core)).toEqual([["信箱裡沒有信", undefined]]);
   });
 
   test("an empty mailbox from a list reached by ZA takes that list's route, with the page held until it ends", () => {

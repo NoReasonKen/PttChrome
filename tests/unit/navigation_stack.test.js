@@ -3,7 +3,7 @@
 // Also the post-time order a list layer's selection follows (#74).
 import { NavigationStack, postedBefore } from '../../src/js/navigation_stack';
 import { PAGE, NO_ROUTE_BACK } from '../../src/js/page_stack';
-import { openArticleKey } from '../../src/js/stack_handoff';
+import { openArticleKey, Handoff } from '../../src/js/stack_handoff';
 import { setupI18n, i18n } from '../../src/js/i18n';
 
 beforeAll(() => setupI18n());
@@ -191,6 +191,25 @@ describe('the page kept for the mailbox list', () => {
     expect(stack.mailboxLanding()).toBeNull();
   });
 
+  // A list whose caption cannot prove it the board's full list (the legacy
+  // caption every list shares) has no route the app can trust: s<board> may
+  // show another list than the one left.
+  test('a list that cannot prove it is the full list is kept with no route back', () => {
+    const capture = (over) => {
+      const { core } = fakeCore();
+      Object.assign(core, { mobile: true, listSession: { _boardName: 'Test' } });
+      const stack = new NavigationStack(core);
+      stack._stacksBoards = () => true;
+      const captured = { kind: PAGE.ARTICLE_LIST, board: 'Test', fullList: false, layer: { listPage: {} }, ...over };
+      stack.captureList = () => captured;
+      expect(stack.captureMailbox()).toBe(captured);
+      return captured;
+    };
+    expect(capture({}).noRoute).toBe(true);
+    expect(capture({ fullList: true }).noRoute).toBeFalsy();
+    expect(capture({ layer: { listPage: { search: { board: 'Test' } } } }).noRoute).toBeFalsy();
+  });
+
   test('a page no longer pending is not taken for it', () => {
     const { stack, captured } = kept();
     stack.pending = { kind: PAGE.ARTICLE, board: 'Test' };
@@ -221,6 +240,13 @@ describe("a gem page's digest address", () => {
       { board: '【精華文章】Test ◆ Beta', gemPick: { num: 5, title: 'an item', dir: false } },
       { kind: PAGE.ARTICLE_LIST, board: '【精華文章】Test ◆ Beta', gem: dir });
     expect(item).toEqual({ board: 'Test', path: ['Beta'], item: 'an item', hints: { path: [2], item: 5 } });
+  });
+
+  // A jump's page (到原文 from an item) is no gem page of the digest.
+  test('none for a page a jump reached', () => {
+    const below = { kind: PAGE.ARTICLE_LIST, board: ROOT_KEY, gem: root };
+    expect(stack()._gemOf({ kind: PAGE.ARTICLE, board: 'Other' },
+      { board: ROOT_KEY, jump: true, gemPick: { num: 1, title: 'x', dir: false } }, below)).toBeNull();
   });
 
   test('none without the row opened or a parent with an address', () => {
@@ -274,5 +300,120 @@ describe('the new-articles notice for rows a page held back', () => {
     expect(noticeOn({ kind: PAGE.ARTICLE_LIST, results: true })).toEqual({ shown: false, hints: [] });
     expect(noticeOn({ kind: PAGE.HOME })).toEqual({ shown: false, hints: [] });
     expect(noticeOn({ kind: PAGE.ARTICLE_LIST }, {})).toEqual({ shown: false, hints: [] });
+  });
+});
+
+// A page left for the mailbox with no route back (#325) is one PTT cannot
+// follow by design: revealed by a later Back, it stalls there with the
+// no-retry message, as on the first Back (bringFirst), and logs no bug.
+test('a later Back to a page with no route back stalls there and logs no bug', () => {
+  const { core } = fakeCore();
+  const bugs = [];
+  const hints = [];
+  core.debugRecorder.log = (tag, info) => tag === 'bug' && bugs.push(info);
+  core.view.flashListHint = text => hints.push(text);
+  const stack = new NavigationStack(core);
+  const layer = { show() {}, hide() {}, destroy() {}, el: new EventTarget() };
+  const revealed = { page: { kind: PAGE.ARTICLE, board: 'Test' }, layer, jumpBack: NO_ROUTE_BACK };
+  const h = stack.handoff = new Handoff(core, revealed, { level: PAGE.ARTICLE_LIST, board: 'Test', end: how => stack._end(how) });
+  h.sendFollow();
+  expect(h.stalled).toBe(true);
+  expect(stack.handoff).toBe(h);
+  expect(bugs).toEqual([]);
+  expect(hints).toEqual([i18n('stack_pttNotFollowingNoRetry')]);
+});
+
+// An empty mailbox over a page with no route back (#325): PTT is on its
+// main menu, and the page stays shown as the layer a Back from the mailbox
+// would reveal, stalled with the no-retry message; nothing is sent for it,
+// and a later Back reveals the layers below.
+describe('a page an empty mailbox leaves with no route back', () => {
+  const layerOf = () => ({ show: vi.fn(), hide: vi.fn(), destroy: vi.fn(), fitViewport: () => true, el: new EventTarget() });
+  function keptOver({ pages, below = [], captured }) {
+    const { core, ends } = fakeCore();
+    const bugs = [];
+    const hints = [];
+    core.debugRecorder.log = (tag, info) => {
+      if (tag === 'bug') bugs.push(info);
+      if (info.mark === 'end') ends.push(info.how);
+    };
+    core.view.flashListHint = text => hints.push(text);
+    core.view.setListLoading = () => {};
+    core.aidNavigation = { startBring: vi.fn(() => true) };
+    const stack = new NavigationStack(core);
+    stack.stack = { pages };
+    below.forEach((lower, i) => { stack.captured[i] = lower; });
+    stack.pending = captured;
+    const present = vi.fn();
+    const finish = vi.fn();
+    const kept = stack.keepUnrouted(captured, { present, finish, follow: vi.fn(() => true) });
+    return { core, ends, bugs, hints, stack, present, finish, kept };
+  }
+  const HOME = { kind: PAGE.HOME, board: 'Test', layer: true, address: { kind: 'home' } };
+  const LIST = { kind: PAGE.ARTICLE_LIST, board: 'Test', address: { kind: 'articleList', board: 'Test', anchor: null } };
+
+  test('the page stays shown, stalled with the no-retry message, and nothing is sent', () => {
+    const captured = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: layerOf(), title: 'Test', jump: true, toMailbox: true };
+    const home = { kind: PAGE.HOME, layer: layerOf(), title: 'home' };
+    const { core, bugs, hints, stack, present, kept } = keptOver({ pages: [HOME, LIST], below: [home], captured });
+    expect(kept).toBe(true);
+    expect(present).toHaveBeenCalledWith(captured.layer, 'Test', undefined);
+    expect(captured.layer.show).toHaveBeenCalledWith(true);
+    expect(stack.handoff.stalled).toBe(true);
+    expect(stack.pending).toBeNull();
+    // The list's own address (the board's full list) is no route back.
+    expect(stack.stack.pages[1]).toEqual(expect.objectContaining({ kind: PAGE.ARTICLE_LIST, board: 'Test', address: null, jumpBack: NO_ROUTE_BACK }));
+    expect(core.aidNavigation.startBring).not.toHaveBeenCalled();
+    expect(hints).toEqual([i18n('stack_pttNotFollowingNoRetry')]);
+    expect(bugs).toEqual([]);
+    // Pull-to-refresh sends nothing either.
+    expect(stack.retryStalled(() => {})).toBe(false);
+    expect(core.aidNavigation.startBring).not.toHaveBeenCalled();
+  });
+
+  test('a Back reveals the layer below and brings PTT there by its address', () => {
+    const captured = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: layerOf(), title: 'Test', jump: true, toMailbox: true };
+    const home = { kind: PAGE.HOME, layer: layerOf(), title: 'home' };
+    const { core, bugs, stack } = keptOver({ pages: [HOME, LIST], below: [home], captured });
+    expect(stack.backDuringHandoff()).toBe(true);
+    expect(captured.layer.destroy).toHaveBeenCalled();
+    expect(home.layer.show).toHaveBeenCalledWith(true);
+    expect(core.aidNavigation.startBring).toHaveBeenCalledWith({ kind: 'home' }, expect.any(Function));
+    expect(bugs).toEqual([]);
+  });
+
+  test('with no layer below, a Back leaves it for the page PTT shows', () => {
+    const captured = { kind: PAGE.BOARD_LIST, board: null, layer: layerOf(), title: '分類看板', jump: true, toMailbox: true };
+    const { ends, bugs, stack, finish, kept } = keptOver({ pages: [{ kind: PAGE.BOARD_LIST, board: 'C_Chat' }], captured });
+    expect(kept).toBe(true);
+    expect(stack.backDuringHandoff()).toBe(true);
+    expect(stack.handoff).toBeNull();
+    expect(finish).toHaveBeenCalled();
+    expect(ends).toEqual(['unexpected']);
+    expect(bugs).toEqual([]);
+  });
+
+  test('a page no longer pending is not kept', () => {
+    const captured = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: layerOf() };
+    const { core } = fakeCore();
+    const stack = new NavigationStack(core);
+    stack.pending = { kind: PAGE.ARTICLE, board: 'Test', layer: layerOf() };
+    expect(stack.keepUnrouted(captured, { present: vi.fn() })).toBe(false);
+    expect(stack.handoff).toBeNull();
+  });
+
+  // A page left for the mailbox list with no route back (mailboxEnded) is
+  // not brought back by its own address either: Back to it stalls.
+  test('under the mailbox list it keeps no address', () => {
+    const { core } = fakeCore();
+    core.listSession = { state: 'active', _renderMode: 'buffer', isMailList: () => true };
+    const stack = new NavigationStack(core);
+    stack.stack = { pages: [LIST] };
+    const captured = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: layerOf(), jump: true, toMailbox: true };
+    stack.pending = captured;
+    stack.mailboxEnded(captured, null);
+    stack._enterList('【郵件選單】');
+    expect(stack.stack.pages[0]).toEqual(expect.objectContaining({ board: 'Test', address: null, jumpBack: NO_ROUTE_BACK }));
+    expect(stack._revealIn(stack.stack)?.page.address).toBeNull();
   });
 });

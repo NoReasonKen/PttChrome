@@ -1863,6 +1863,8 @@
   "stack_actionNotRun": { "message": "PTT 尚未就緒，操作未執行" },
   "stack_pttNotFollowing": { "message": "PTT 沒有跟著回到這一頁，下拉更新可重試" },
   "stack_pttNotFollowingNoRetry": { "message": "PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
+  "mailJump_emptyNoRoute": { "message": "信箱裡沒有信；PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
+  "mailJump_emptyNotReturned": { "message": "信箱裡沒有信，PTT 沒有回到這一頁，下拉重新整理以重試" },
   "articleShortcutDrawer_title": {
     "message": "文章捷徑"
   },

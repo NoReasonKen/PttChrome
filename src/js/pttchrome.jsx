@@ -235,7 +235,9 @@ export const App = function() {
     // article of that board's, its address is its digest's.
     post: () => (this.listSession?.gemArticleShown?.() ? null : this.aidNavigation.currentPostAid()),
     connected: () => this.isConnected(),
-    openingDigestItem: key => this.listSession?.noteGemRoute?.(key)
+    openingDigestItem: key => this.listSession?.noteGemRoute?.(key),
+    // gem.c's pager takes no s<board>: a route from it backs out first.
+    gemItemShown: () => !!this.listSession?.gemArticleShown?.()
   }));
   this.articleShortcutSearch = new ArticleShortcutSearch(this);
   // A failed article operation holds the article until pull-to-refresh (#193).

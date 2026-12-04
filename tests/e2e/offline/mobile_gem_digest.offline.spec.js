@@ -646,6 +646,144 @@ test.describe('the digest in easy reading', () => {
     expect(await hinted(page, '原生畫面')).toBe(false);
   });
 
+  // Two quick Backs from the mailbox (#325): the second, made before PTT has
+  // answered the first, reveals the page below at once, and PTT ends on that
+  // page, with nothing said.
+  const DIGEST_LAYER = (title) => page => page.locator(shownLayer(LAYER), { hasText: title });
+  async function twoQuickBacks(page, first) {
+    await clearSent(page);
+    await page.evaluate(() => { window.__shortcutServer.state.holdResponses = true; });
+    await nativeBack(page);
+    await expect(first(page)).toBeVisible();
+    await nativeBack(page);
+    await expect(DIGEST_LAYER('Delta topic')(page)).toBeVisible();
+    await expect(first(page)).toHaveCount(0);
+    await page.evaluate(() => window.__shortcutServer.releaseResponses());
+    await expect(page.locator('[data-stack-layer]:not([data-stack-parked])')).toHaveCount(0, { timeout: 10000 });
+    await settled(page);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    expect(await surface(page)).toBe('gem');
+    expect(await page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(1);
+    expect((await cardsUnder(page, `${SCREEN} .listBodyView`)).titles.join(' ')).toContain('Delta topic');
+    await expect(page.locator('#mobileAppBar [data-key="__title"]')).toHaveText(await text(page, 'mobileToolbar_digest'));
+    expect(await stackPages(page)).toEqual([['articleList', null], ['articleList', null]]);
+    expect(await hinted(page, '操作逾時')).toBe(false);
+    expect(await hinted(page, 'PTT 沒有跟著')).toBe(false);
+  }
+
+  test('two quick Backs from the mailbox over a directory reveal the directory, then the digest, and PTT ends on the digest', async ({ page }) => {
+    await mailboxList(page);
+    await page.evaluate(() => {
+      window.__shortcutServer.state.gemDirs = [{ title: '[收藏] Kept', items: [{ aid: '1gIeu-3A' }] }];
+    });
+    await openDigest(page);
+    await tapCard(page, '[收藏] Kept');
+    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(2);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    await listActive(page);
+    await tapNewMail(page);
+    await mailListShown(page);
+    await twoQuickBacks(page, DIGEST_LAYER('Alpha topic'));
+  });
+
+  test('two quick Backs from the mailbox over a digest item reveal the item, then the digest, and PTT ends on the digest', async ({ page }) => {
+    await itemThenMailbox(page);
+    await twoQuickBacks(page, page => page.locator(shownLayer(ARTICLE_LAYER)));
+  });
+
+  // A digest item read by b, the page without a route back, then the mailbox.
+  async function itemReadByB(page, options) {
+    await mailboxList(page, options);
+    await openDigest(page);
+    await tapCard(page, 'Delta topic');
+    await waitArticle(page, 'Delta');
+    await page.locator('[data-key="__more"]').tap();
+    await page.locator('[data-key="__threadNav"] [data-key="b"]').tap();
+    await waitArticle(page, 'Beta');
+    await settled(page);
+  }
+
+  test('two quick Backs from the mailbox over a digest item read by b: the item, stalled, then the digest, and PTT ends on the digest', async ({ page }) => {
+    await itemReadByB(page);
+    await tapNewMail(page);
+    await mailListShown(page);
+    await twoQuickBacks(page, page => page.locator(shownLayer(ARTICLE_LAYER)));
+    // Nothing was sent for the item read by b: PTT went to the digest only.
+    expect(await sent(page)).toMatch(/sTest\r[^]*\t/);
+  });
+
+  // The mailbox turned out empty (#325): PTT is left on its main menu. The
+  // item read by b has no route back, so it stays on screen, as the page a
+  // Back from the mailbox would reveal: stalled, with nothing sent for it.
+  test('an empty mailbox over a digest item read by b: the item stays, stalled, and PTT is not sent back to it', async ({ page }) => {
+    await itemReadByB(page, { homeMenu: true });
+    await page.evaluate(() => { window.__shortcutServer.state.mails = []; });
+    await clearSent(page);
+    await tapNewMail(page);
+    const emptyNoRoute = await text(page, 'mailJump_emptyNoRoute');
+    await expect.poll(() => recordedHints(page)).toContain(emptyNoRoute);
+    await expect(page.locator(shownLayer(ARTICLE_LAYER))).toBeVisible();
+    await expect(page.locator(shownLayer(ARTICLE_LAYER))).toContainText('Beta');
+    // The empty mailbox is said last, over the page's not-followed message.
+    expect((await recordedHints(page)).at(-1)).toBe(emptyNoRoute);
+    expect(await page.evaluate(() => window.__app.articleGestures.stack.handingOff)).toBe(true);
+    expect(await page.evaluate(() => window.__app.articleHold?.held || false)).toBe(false);
+    expect(await surface(page)).toBe('main');
+    expect(await sent(page)).not.toContain('sTest');
+    // Back reveals the digest and brings PTT to it.
+    await clearSent(page);
+    await nativeBack(page);
+    await expect(DIGEST_LAYER('Delta topic')(page)).toBeVisible();
+    await expect(page.locator('[data-stack-layer]:not([data-stack-parked])')).toHaveCount(0, { timeout: 10000 });
+    await settled(page);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    expect(await sent(page)).toMatch(/sTest\r[^]*\t/);
+    expect(await hinted(page, '原生畫面')).toBe(false);
+  });
+
+  // From a digest item, ← shows its directory before Ctrl+Z m: the list the
+  // run passes leaves on the same frame as PTT's empty-mailbox notice.
+  test('an empty mailbox over a digest item: the item stays while PTT opens it again', async ({ page }) => {
+    await mailboxList(page, { homeMenu: true });
+    await openDigest(page);
+    await tapCard(page, 'Delta topic');
+    await waitArticle(page, 'Delta');
+    await settled(page);
+    await page.evaluate(() => { window.__shortcutServer.state.mails = []; });
+    await clearSent(page);
+    await tapNewMail(page);
+    await expect.poll(() => recordedHints(page)).toContain('信箱裡沒有信');
+    await expect(page.locator('[data-stack-layer]:not([data-stack-parked])')).toHaveCount(0, { timeout: 10000 });
+    await settled(page);
+    await expect.poll(() => surface(page)).toBe('gemArticle');
+    await waitArticle(page, 'Delta');
+    expect(await sent(page)).toMatch(/\x1b\[D[^]*\x1am[^]* [^]*sTest\r[^]*\t[^]*2\r/);
+    await expect(page.locator('[data-key="__reply"]')).toBeDisabled();
+    expect(await hinted(page, '開不了信箱')).toBe(false);
+  });
+
+  // PTT's digest changed behind the cards (#325): the row at the tapped card's
+  // number is another item now. The tap opens nothing and says so.
+  test('a digest card tapped after the digest changed: the notice says so, and nothing is opened', async ({ page }) => {
+    await openList(page);
+    await page.evaluate(() => {
+      window.__shortcutServer.state.gemDirs = [{ title: '[收藏] Kept', items: [{ aid: '1gIeu-3A' }] }];
+    });
+    await openDigest(page);
+    // Beta leaves PTT's digest: its item 2 is the directory now.
+    await page.evaluate(() => { window.__shortcutServer.state.gemPath[0].items.splice(0, 1); });
+    await markSent(page);
+    await tapCard(page, 'Delta topic');
+    await expect.poll(() => recordedHints(page)).toContainEqual(expect.stringContaining('精華區已更新'));
+    await listActive(page);
+    expect(await surface(page)).toBe('gem');
+    expect(await page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(1);
+    // The number jump only: no ⏎ opened what PTT's cursor is on.
+    expect((await sentSinceMark(page)).join('')).not.toMatch(/2\r[^]*\r/);
+    await expect(page.locator(CARDS, { hasText: 'Delta topic' })).toBeVisible();
+    expect(await hinted(page, '原生畫面')).toBe(false);
+  });
+
   // A gem page at a later item: PTT's Tab and → put its cursor on the first
   // item again (gem.c#a_menu); the list Back revealed takes the page back as
   // the reader left it and brings PTT's cursor to its selection.

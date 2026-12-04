@@ -93,6 +93,9 @@ export class Handoff {
     // PTT did not follow (#346): the revealed layer stays shown, nothing more
     // is sent to PTT, and the layers below stay for the next Backs.
     this.stalled = false;
+    // The page PTT is not sent to is one with no route back (#325): stalled
+    // by design, not a failure.
+    this.unrouted = false;
     // The route of a retry under way (#347), as a token its answer is judged by.
     this.retrying = null;
     // After a reconnect (#348): PTT's own Back no longer leads to the pages
@@ -332,10 +335,14 @@ export class Handoff {
     if (last) Object.assign(this, last);
     this.legs = [];
     this.stalled = true;
-    this.mark('stalled', { how, target: this.target });
-    reportBug(this.core, 'stackHandoff', how === 'timeout' ? 'handoffTimeout' : 'unexpectedAnswer', {
-      level: this.level, target: this.target, pageState: this.core.buf.pageState
-    });
+    this.mark('stalled', { how, target: this.target, unrouted: this.unrouted });
+    // A page with no route back stalls by design, as on a first Back to it
+    // (bringFirst): no bug.
+    if (!this.unrouted) {
+      reportBug(this.core, 'stackHandoff', how === 'timeout' ? 'handoffTimeout' : 'unexpectedAnswer', {
+        level: this.level, target: this.target, pageState: this.core.buf.pageState
+      });
+    }
     this.notFollowed();
     this.dropAction(how);
   }
@@ -382,6 +389,8 @@ export class Handoff {
   // Back had just been answered, and `run` runs on the real page.
   resume(run) {
     this.stalled = false;
+    // The page PTT is on again has a route: a later stall is a failure.
+    this.unrouted = false;
     this.sentAt = performance.now();
     this.presentedAt = null;
     this.mark('retried', { target: this.target });
@@ -729,7 +738,10 @@ export class Handoff {
     this.followTimer = null;
     // A page left for the mailbox with no way back (#325): PTT is not sent
     // anywhere, and the page stays as one it did not follow.
-    if (this.jumpBack?.kind === NO_ROUTE_BACK.kind) return this.end('unexpected');
+    if (this.jumpBack?.kind === NO_ROUTE_BACK.kind) {
+      this.unrouted = true;
+      return this.end('unexpected');
+    }
     if (this.follow?.(this.level, this.jumpBack, !!this.layer && !this.legs.length)) {
       return this.mark('sent', { level: this.level, target: this.target });
     }

@@ -3224,20 +3224,16 @@ ListSession.prototype = {
         //（置底列、已刪除列、facts 沒帶 rowTexts 的呼叫端），把它們一起擋掉會製造
         // 一批新的「按了就切原生」假陽性。這道守門是純粹加法的安全網——只有在
         // 「讀得出來、而且確定是別篇」時才拒絕。
-        // A gem row (#325): the title on PTT's cursor row (page_route's
-        // digest match). Another row there is said, and nothing more is
-        // sent for the row the reader chose.
-        if (anchor && anchor.gem && !gemRowMatches(landed.rowTexts && landed.rowTexts[landed.curY], anchor.gem.title, anchor.gem.dir)) {
-          self._serverNum = null;
-          if (self._view.flashListHint) self._view.flashListHint(GEM_ROW_MOVED_HINT, 4000);
-          if (onMoved) return onMoved();
-          onFail();
-          return;
-        }
-        if (anchor && !anchor.gem && checkCursorAnchor(landed, anchor) === 'moved') {
+        // A gem row (#325) is checked by the title on PTT's cursor row
+        // (page_route's digest match), and fails the same way, its message
+        // naming the gem area.
+        const moved = anchor && (anchor.gem
+          ? !gemRowMatches(landed.rowTexts && landed.rowTexts[landed.curY], anchor.gem.title, anchor.gem.dir)
+          : checkCursorAnchor(landed, anchor) === 'moved');
+        if (moved) {
           self._serverNum = null;
           if (onMoved) return onMoved();
-          self._fail('列表已變動，游標對不上選取的文章');
+          self._fail('列表已變動，游標對不上選取的文章', anchor.gem ? { message: GEM_ROW_MOVED_HINT + RETRY_HINT } : undefined);
           return;
         }
         onSynced();
@@ -5153,9 +5149,11 @@ ListSession.prototype = {
 
   // The page route is about to open a digest item (#325, PageRoute's digest
   // steps) from the directory `key`: the item is read over that directory
-  // (_handoffArticle), so it stays read-only (gemArticleShown).
+  // (_handoffArticle), so it stays read-only (gemArticleShown). Null: that
+  // open did not arrive, and no item is read over the directory.
   noteGemRoute: function(key) {
-    if (this.returningFromExternal() && isGemListKey(key)) this._externalGemKey = key;
+    if (key == null) this._externalGemKey = null;
+    else if (this.returningFromExternal() && isGemListKey(key)) this._externalGemKey = key;
   },
 
   // PTT opened the gem directory the reader tapped (#325): the list is

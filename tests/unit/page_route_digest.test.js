@@ -213,6 +213,93 @@ describe("PageRoute.bring: a digest address", () => {
     expect(results[0].arrived).toBe(true);
   });
 
+  it("sends every step after Tab at the head of the queue", () => {
+    const port = recordedPttPort({
+      screen: mainMenu(),
+      answers: {
+        "sTest\r": boardList(),
+        "\t": gemDir("◆ [文摘]", ROOT),
+        "2\r": [gemDir("◆ [文摘]", ROOT, 2), gemDir("◆ Beta", BETA, 2)],
+        [RIGHT]: gemDir("◆ Beta", BETA),
+        "\r": itemOpened()
+      }
+    });
+    bring(port, digestAddress("Test", ["Beta"], "second", { path: [2], item: 2 }));
+    expect(port.steps.map(step => [step.keys, !!step.next])).toEqual([
+      ["sTest\r", false], ["\t", false], ["2\r", true], [RIGHT, true], ["2\r", true], ["\r", true]
+    ]);
+  });
+
+  it("ends 'timeout' at the step PTT did not answer", () => {
+    const port = recordedPttPort({
+      screen: mainMenu(),
+      answers: { "sTest\r": boardList(), "\t": gemDir("◆ [文摘]", ROOT), "2\r": "timeout" }
+    });
+    const { results } = bring(port, digestAddress("Test", ["Beta"], null, { path: [2] }));
+    expect(results).toEqual([{ arrived: false, reason: "timeout", stoppedAt: "digest-pick" }]);
+  });
+
+  // The digest steps in flight while the route is ended from outside: a
+  // disconnect, or a newer bring().
+  const midRoute = () => {
+    const port = recordedPttPort({
+      screen: mainMenu(),
+      manual: true,
+      answers: { "sTest\r": boardList(), "\t": gemDir("◆ [文摘]", ROOT) }
+    });
+    const route = new PageRoute(port);
+    const results = [];
+    route.bring(digestAddress("Test", ["Beta"], null, { path: [2] }), r => results.push(r));
+    port.reply();
+    port.reply();
+    expect(port.sent).toEqual(["sTest\r", "\t", "2\r"]);
+    return { port, route, results };
+  };
+
+  it("ends 'disconnected' when the connection goes mid-route", () => {
+    const { port, results } = midRoute();
+    port.disconnect();
+    expect(results).toEqual([{ arrived: false, reason: "disconnected", stoppedAt: "digest-pick" }]);
+  });
+
+  it("ends 'superseded' when another bring takes over mid-route", () => {
+    const { route, results } = midRoute();
+    route.bring(digestAddress("Test", []), () => {});
+    expect(results).toEqual([{ arrived: false, reason: "superseded", stoppedAt: "digest-pick" }]);
+  });
+
+  it("ends at digest-open when ⏎ does not open the item, and takes back the item it was about to open", () => {
+    const port = recordedPttPort({
+      screen: mainMenu(),
+      answers: {
+        "sTest\r": boardList(),
+        "\t": gemDir("◆ [文摘]", ROOT),
+        "3\r": gemDir("◆ [文摘]", ROOT, 3),
+        "\r": gemDir("◆ [文摘]", ROOT, 3)
+      }
+    });
+    const opening = [];
+    port.openingDigestItem = key => opening.push(key);
+    const { results } = bring(port, digestAddress("Test", [], "readme", { path: [], item: 3 }));
+    expect(port.sent).toEqual(["sTest\r", "\t", "3\r", "\r"]);
+    expect(results).toEqual([{ arrived: false, reason: "unexpected", stoppedAt: "digest-open" }]);
+    expect(opening).toEqual([gemListKeyOfRow("【精華文章】    ◆ [文摘]    看板《Test》"), null]);
+  });
+
+  // gem.c's pager is no board's: s<board> is never sent into it, even when
+  // its footer reads like a board article's.
+  it("backs out of a digest item before going to the board, whatever its footer says", () => {
+    const pager = facts("article", { pageState: 3 }, { 1: " 標題 an item", 23: " 瀏覽 第 1/1 頁 (100%) (y)回應(X%)推文(h)說明(←)離開 " });
+    const from = gemItem => {
+      const port = recordedPttPort({ screen: pager, manual: true });
+      port.gemItemShown = () => gemItem;
+      new PageRoute(port).bring(digestAddress("Test", []), () => {});
+      return port.sent[0];
+    };
+    expect(from(false)).toBe("sTest\r");
+    expect(from(true)).not.toBe("sTest\r");
+  });
+
   it("refuses a digest address with a missing title", () => {
     const port = recordedPttPort({ screen: mainMenu() });
     expect(new PageRoute(port).bring({ kind: "digest", board: "Test", path: [""], item: null }, () => {})).toBe(false);

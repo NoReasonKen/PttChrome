@@ -40,7 +40,10 @@
 //                                landing; never asks PTT)
 //   connected()                  whether the connection is up
 //   openingDigestItem(key)       optional: a digest item is about to be opened
-//                                from the gem directory of list key `key`
+//                                from the gem directory of list key `key`;
+//                                null once that open did not arrive
+//   gemItemShown()               optional: whether PTT shows a digest item,
+//                                in gem.c's pager
 //   idle()                       whether no command is queued or in flight
 //   send(step, { done, fail })   send step.keys and judge each answer with
 //                                step.expect(facts) (facts: list_session's
@@ -71,7 +74,7 @@ import { footerCaption, isArticleListFooter, isSubListFooter } from './screen_ca
 import { isPinnedListRow, pageArticleNums } from './comment_parse';
 import { BOARD_RE, isAidc } from './aid_codec';
 import { sameRow } from './row_identity';
-import { parseGemListRowText } from './gem_list';
+import { gemTitleText, parseGemListRowText } from './gem_list';
 import { ADDRESS, articleAddress, articleListAddress, digestAddress, homeAddress } from './page_address';
 
 // ---- Landing judgements of each step ----
@@ -226,6 +229,12 @@ export function menuBoardLanding(facts, boardLower) {
 // The last-row text guards are belt-and-braces. AID_NOT_FOUND_RE must NOT be scanned
 // any higher: on a real landing row rows-2 is an ordinary article row, and a title
 // containing 「找不到」 would become a false reject.
+// ⏎ opened the article (or the digest item) under PTT's cursor: the pager
+// shows it, its status row at the bottom.
+function articleOpened(facts) {
+  return facts.kind === 'article' || !!parseStatusRow((facts.rowTexts || [])[facts.rows - 1] || '');
+}
+
 export function aidSearchLanded(facts) {
   if (!facts || facts.boardName == null) return false;
   if (facts.curY < 3 || facts.curY > facts.rows - 2) return false;
@@ -360,6 +369,8 @@ PageRoute.prototype = {
   _end: function(run, result) {
     if (this._run !== run) return;
     this._run = null;
+    // The digest item the route was about to open was not opened.
+    if (run.openingItem && !result.arrived && this._port.openingDigestItem) this._port.openingDigestItem(null);
     if (run.onEnd) run.onEnd(result);
   },
 
@@ -381,8 +392,10 @@ PageRoute.prototype = {
       return;
     }
     // From an article PTT shows as a board's (its footer offers 回應), s and #
-    // work in the pager itself. Anything else backs out to the main menu first.
-    if (run.address.kind !== ADDRESS.HOME && parsePagerFooterContext(rowTexts[rows - 1] || '') === 'reading') {
+    // work in the pager itself. Anything else backs out to the main menu
+    // first, a digest item included: gem.c's pager is no board's.
+    const gemItem = !!this._port.gemItemShown?.();
+    if (run.address.kind !== ADDRESS.HOME && !gemItem && parsePagerFooterContext(rowTexts[rows - 1] || '') === 'reading') {
       this._boardJump(run, false);
       return;
     }
@@ -604,17 +617,7 @@ PageRoute.prototype = {
   },
 
   _open: function(run) {
-    this._send(
-      run,
-      'open',
-      {
-        keys: '\r',
-        kind: 'aid-open',
-        expect: facts =>
-          facts.kind === 'article' || !!parseStatusRow((facts.rowTexts || [])[facts.rows - 1] || '')
-      },
-      () => this._arrive(run)
-    );
+    this._send(run, 'open', { keys: '\r', kind: 'aid-open', expect: articleOpened }, () => this._arrive(run));
   },
 
   // ---- The digest (#325, #350) ----
@@ -661,6 +664,7 @@ PageRoute.prototype = {
         {
           keys: num + '\r',
           kind: 'digest-pick',
+          next: true,
           expect: facts => (gemListShown(facts, boardLower) && facts.cursorRowNum === num ? facts : false)
         },
         onLanded,
@@ -688,24 +692,23 @@ PageRoute.prototype = {
       {
         keys: KEY_RIGHT,
         kind: 'digest-dir',
+        next: true,
         expect: facts => (gemListShown(facts, boardLower) && gemDirectoryOpened(facts, want.title, picked) ? facts : false)
       },
       facts => this._digestLevel(run, depth + 1, facts)
     );
   },
 
+  // The list session is told before ⏎: it reads the item as the directory's
+  // in the settle that shows it, before the step's answer is judged. A route
+  // that ends before the item opened takes that back (_end).
   _digestOpen: function(run, picked) {
-    if (this._port.openingDigestItem) this._port.openingDigestItem(picked.boardName);
-    this._send(
-      run,
-      'digest-open',
-      {
-        keys: '\r',
-        kind: 'digest-open',
-        expect: facts =>
-          facts.kind === 'article' || !!parseStatusRow((facts.rowTexts || [])[facts.rows - 1] || '')
-      },
-      () => this._arrive(run)
+    if (this._port.openingDigestItem) {
+      run.openingItem = true;
+      this._port.openingDigestItem(picked.boardName);
+    }
+    this._send(run, 'digest-open', { keys: '\r', kind: 'digest-open', next: true, expect: articleOpened }, () =>
+      this._arrive(run)
     );
   }
 };
@@ -745,8 +748,6 @@ function gemRowsTitled(facts, want) {
   return nums;
 }
 
-// A directory's title as its title row shows it (the item's, with PTT's mark).
-const dirTitle = title => String(title || '').replace(/^[◆◇◎]\s*/, '').trim();
 
 // → opened the directory titled `title` from the screen `picked`: the title
 // row names it (a long title may be cut there or on its row), and the rows
@@ -755,9 +756,9 @@ const dirTitle = title => String(title || '').replace(/^[◆◇◎]\s*/, '').tri
 function gemDirectoryOpened(facts, title, picked) {
   const rowsBelow = f => (f.rowTexts || []).slice(1, -1).join('\n');
   if (rowsBelow(facts) === rowsBelow(picked)) return false;
-  const shown = dirTitle(gemTitleOfKey(facts.boardName));
+  const shown = gemTitleText(gemTitleOfKey(facts.boardName));
   if (!shown) return true;
-  const want = dirTitle(title);
+  const want = gemTitleText(title);
   return shown === want || shown.startsWith(want) || want.startsWith(shown);
 }
 
@@ -1124,10 +1125,13 @@ Object.assign(PageRoute.prototype, {
 // connection state. post(): the article PTT shows, by its URL line or the
 // last verified landing (AidNavigation.currentPostAid). openingDigestItem:
 // the list session reads the item over its directory (list_session.noteGemRoute).
-export function commandQueuePort({ queue, buf, post, connected, openingDigestItem }) {
+export function commandQueuePort({ queue, buf, post, connected, openingDigestItem, gemItemShown }) {
   return {
     openingDigestItem(key) {
       if (openingDigestItem) openingDigestItem(key);
+    },
+    gemItemShown() {
+      return !!(gemItemShown && gemItemShown());
     },
     screen() {
       const rowTexts = [];

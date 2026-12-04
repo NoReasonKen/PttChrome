@@ -52,13 +52,20 @@ export function parseGemListRowText(text) {
   return parseColumns((start, end) => cells.slice(start, end).join(''));
 }
 
+// A gem title without PTT's mark: gem.c stores `◆ ` before a directory's
+// title and `◇ ` before a file's (`◎` on some), and its title row shows a
+// directory's title with that mark.
+export function gemTitleText(title) {
+  return String(title || '').replace(/^[◆◇◎]\s*/, '').trim();
+}
+
 function parseColumns(text) {
   const num = NUMBER_RE.exec(text(0, GEM_TITLE_COL_START));
   if (!num) return null;
   const titled = text(GEM_TITLE_COL_START, GEM_TITLE_COL_END).trim();
   const mark = titled.charAt(0);
   const dir = mark === '◆';
-  const title = mark === '◆' || mark === '◇' ? titled.slice(1).trim() : titled;
+  const title = gemTitleText(titled);
   return {
     num: parseInt(num[1], 10),
     dir: dir,
