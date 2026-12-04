@@ -48,12 +48,11 @@ import { articlePresented } from './article_hold';
 import { externalOriginAnchor } from './aid_navigation';
 import { ZA_MAIL, MAIL_LIST_PRESENT_MS, isHomeScreen, isMailListScreen, isNoMailNotice } from './home_dashboard';
 import { recordFor } from './reading_record';
-import { isGemListKey, sameBoard } from './screen_titles';
+import { boardNameFromKey, isGemListKey, sameBoard } from './screen_titles';
 import { reportBug } from './bug_event';
 import { resumeSearchResults } from './resume_search_results';
 import { captureSearchResultAnchor } from './search_result_anchor';
 import { HINT_ERROR } from './status_hint';
-import { i18n } from './i18n';
 
 const KEY_LEFT = '\x1b[D';
 const STEP_TIMEOUT_MS = 3000;
@@ -101,13 +100,22 @@ export function articleOrigin(core, bookmark) {
 }
 
 // The route back to the easy-reading article list on screen: its board,
-// which shows its full list. Search results have it as well when their
-// search can run again there behind their layer, `left` (the page
-// NavigationStack.captureMailbox kept, with that search). Null otherwise.
+// which shows its full list. With `left`, the page
+// NavigationStack.captureMailbox kept, the route is that page's alone: a
+// list its caption proves the board's full list (the reading record's list
+// may not know its mode), or results whose search can run again there behind
+// their layer. Without it, the reading record's full list. Null otherwise.
 export function listOrigin(bookmark, left) {
-  const full = externalOriginAnchor(bookmark, null);
-  if (full) return full;
-  const search = left?.layer?.listPage?.search;
+  if (!left) return externalOriginAnchor(bookmark, null);
+  if (left.fullList) {
+    const board = boardNameFromKey(left.board);
+    if (!board) return null;
+    // The record restores the list's viewport when it is that list's.
+    const rec = bookmark?.list;
+    const list = rec && rec.mode !== 'select' && sameBoard(rec.board, left.board) ? rec : null;
+    return { kind: 'board', board, aid: null, lineIndex: null, label: board + ' 看板', list };
+  }
+  const search = left.layer?.listPage?.search;
   if (!search || !sameBoard(search.board, left.board)) return null;
   return { kind: 'board', board: search.board, aid: null, lineIndex: null, label: search.board + ' 看板', list: null };
 }
@@ -257,15 +265,16 @@ function jump(core, fromArticle) {
   // its layer an article stays held as when PTT does not show the mailbox
   // (fail). Returns whether the page stayed.
   const keepUnrouted = () => {
-    if (left && gestures.keepUnrouted(left)) {
+    if (left && gestures.keepUnrouted(left, 'mailJump_emptyNoRoute')) {
       left = null;
       hold.release();
-      hint(core, i18n('mailJump_emptyNoRoute'), HINT_ERROR);
       return true;
     }
     dropLeft();
     if (!hold.overArticle || !core.articleHold?.hold) return false;
-    core.articleHold.hold({ source: 'mailJump', reason: 'emptyMailboxNoRoute', message: 'mailJump_emptyNotReturned' });
+    core.articleHold.hold({
+      source: 'mailJump', reason: 'emptyMailboxNoRoute', message: 'mailJump_emptyNotReturned', bug: false
+    });
     hold.release();
     return true;
   };
@@ -333,11 +342,7 @@ function jump(core, fromArticle) {
       expect: (snap, facts) => (isNoMailNotice(facts) ? { empty: true } : isMailListScreen(facts)),
       onDone: (result) => {
         hold.overArticle = false;
-        // A gem item's directory, shown by its ←, is taken back by the list
-        // session, which leaves it on this settle of PTT's notice over the
-        // main menu and flushes the queue: the space goes out once every
-        // owner has seen that settle.
-        if (result && result.empty) return gemItem ? void queueMicrotask(empty) : empty();
+        if (result && result.empty) return empty();
         if (left) gestures.mailboxEnded(left, origin);
         hold.land({});
         awaitList();

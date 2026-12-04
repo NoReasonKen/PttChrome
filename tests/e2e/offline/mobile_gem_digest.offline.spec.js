@@ -712,6 +712,40 @@ test.describe('the digest in easy reading', () => {
     expect(await sent(page)).toMatch(/sTest\r[^]*\t/);
   });
 
+  // Three quick Backs from a mail read in the mailbox over the item read by b
+  // (#325): the mailbox, the item and the digest are revealed at once. Once
+  // PTT is back in the mailbox, the item, which has no route back, is passed:
+  // PTT is brought to the digest by its address, as after a first Back to
+  // the item, and does not stay in the mailbox.
+  test('three quick Backs from a mail over a digest item read by b: PTT ends on the digest', async ({ page }) => {
+    await itemReadByB(page);
+    await tapNewMail(page);
+    await mailListShown(page);
+    await tapCard(page, '借書的事情');
+    await expect.poll(() => surface(page)).toBe('mailRead');
+    await expect.poll(() => page.evaluate(() => !!window.__app.easyReading._readingMail())).toBe(true);
+    await settled(page);
+    await clearSent(page);
+    await page.evaluate(() => { window.__hints.length = 0; window.__shortcutServer.state.holdResponses = true; });
+    await nativeBack(page);
+    await expect(page.locator(shownLayer(LAYER), { hasText: '借書的事情' })).toBeVisible();
+    await nativeBack(page);
+    await expect(page.locator(shownLayer(ARTICLE_LAYER))).toBeVisible();
+    await nativeBack(page);
+    await expect(DIGEST_LAYER('Delta topic')(page)).toBeVisible();
+    await page.evaluate(() => window.__shortcutServer.releaseResponses());
+    await expect(page.locator('[data-stack-layer]:not([data-stack-parked])')).toHaveCount(0, { timeout: 10000 });
+    await settled(page);
+    await expect.poll(() => gemHeld(page)).toBe(true);
+    expect(await surface(page)).toBe('gem');
+    expect(await page.evaluate(() => window.__shortcutServer.state.gemPath.length)).toBe(1);
+    expect(await stackPages(page)).toEqual([['articleList', null], ['articleList', null]]);
+    // The mail was left by ←, then PTT went to the digest: board, then Tab.
+    expect(await sent(page)).toMatch(/^\x1b\[D[^]*sTest\r[^]*\t/);
+    expect(await hinted(page, 'PTT 沒有跟著')).toBe(false);
+    expect(await hinted(page, '操作逾時')).toBe(false);
+  });
+
   // The mailbox turned out empty (#325): PTT is left on its main menu. The
   // item read by b has no route back, so it stays on screen, as the page a
   // Back from the mailbox would reveal: stalled, with nothing sent for it.
@@ -724,8 +758,9 @@ test.describe('the digest in easy reading', () => {
     await expect.poll(() => recordedHints(page)).toContain(emptyNoRoute);
     await expect(page.locator(shownLayer(ARTICLE_LAYER))).toBeVisible();
     await expect(page.locator(shownLayer(ARTICLE_LAYER))).toContainText('Beta');
-    // The empty mailbox is said last, over the page's not-followed message.
+    // The empty mailbox's message is the page's one not-followed message.
     expect((await recordedHints(page)).at(-1)).toBe(emptyNoRoute);
+    expect(await recordedHints(page)).not.toContain(await text(page, 'stack_pttNotFollowingNoRetry'));
     expect(await page.evaluate(() => window.__app.articleGestures.stack.handingOff)).toBe(true);
     expect(await page.evaluate(() => window.__app.articleHold?.held || false)).toBe(false);
     expect(await surface(page)).toBe('main');

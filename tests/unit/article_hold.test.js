@@ -78,6 +78,16 @@ describe('ArticleHold', () => {
     expect(core.boardListSession.beginExternalNavigation).toHaveBeenCalled();
   });
 
+  // A stop by design (an empty mailbox over an article with no route back,
+  // #325) holds the article the same way, with no bug event.
+  test('a hold by design logs no bug', () => {
+    const { core, hints, logs } = makeCore();
+    core.articleHold.hold({ source: 'mailJump', reason: 'emptyMailboxNoRoute', message: 'mailJump_emptyNotReturned', cover: fakeCover(), bug: false });
+    expect(core.articleHold.held).toBe(true);
+    expect(logs).toEqual([]);
+    expect(hints).toEqual([{ text: i18n('mailJump_emptyNotReturned'), level: HINT_ERROR }]);
+  });
+
   test('keys wait with the message while the toolbar offers refresh under the article App Bar', () => {
     const { core } = makeCore();
     core.articleHold.hold({ source: 'articleResize', reason: 'fail', message: 'articleResize_failed', cover: fakeCover() });

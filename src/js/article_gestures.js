@@ -963,10 +963,10 @@ export class ArticleGestures {
   // An empty mailbox answered the jump from `left`, a page with no route
   // back (#325): it stays shown in its own place as a layer PTT did not
   // follow (NavigationStack.keepUnrouted). Returns whether it stays.
-  keepUnrouted(left) {
+  keepUnrouted(left, notice) {
     if (!left || this.exitUnderlay || this.track || this.sendingBack) return false;
     // It shows as the mailbox list's Back would reveal it.
-    return this.stack.keepUnrouted(left, { present: this._presentKept(PAGE.ARTICLE_LIST), ...this._handoffParts() });
+    return this.stack.keepUnrouted(left, { present: this._presentKept(PAGE.ARTICLE_LIST), notice, ...this._handoffParts() });
   }
 
   // Shows a kept page of kind `level` in place of the page shown, which has

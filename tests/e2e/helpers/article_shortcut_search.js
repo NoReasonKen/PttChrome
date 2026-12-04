@@ -582,6 +582,15 @@ async function installNestedServer(page, session) {
       if (state.surface === 'mailList') return mailFrame(termRows);
       if (state.surface === 'article') {
         rows = articleRows(state.open, termRows);
+      } else if (state.surface === 'mailRead') {
+        // A mail read from the mailbox list (mail.c#mail_read, pmore): its
+        // header, its body and the pager's footer (helpers/mail_box.js).
+        const mail = state.mails[state.mailCursor - 1];
+        rows = {
+          0: '作者  ' + mail.from + ' (' + mail.from + ')', 1: '標題  ' + mail.title, 2: '時間  Thu Nov 12 10:00:00 2026',
+          4: 'Mail body from ' + mail.from + '.', 6: '--',
+          [termRows - 1]: '  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 01~07 行  (R)回信 (h)說明 (←)離開 '
+        };
       } else if (state.surface === 'main' || state.surface === 'nomail') {
         rows = { 0: '【主功能表】' + (state.mailAlert ? '     你有新信件     ' : ''), 3: '  (B)oard 看板列表', [termRows - 1]: '我是測試主選單' };
         if (state.surface === 'nomail') rows[termRows - 1] = padCells(' ◆ 您沒有來信', 64) + '[按任意鍵繼續] ';
@@ -876,11 +885,22 @@ async function installNestedServer(page, session) {
         if (key === '\x1b[D' || key === 'q' || key === 'e') {
           state.surface = 'main';
           state.mailAlert = state.mails.some(mail => mail.mark === '+');
+        } else if ((key === '\r' || key === '\x1b[C') && last) {
+          const mail = state.mails[state.mailCursor - 1];
+          if (mail.mark === '+') mail.mark = ' ';
+          state.surface = 'mailRead';
         } else if (/^\d+\r$/.test(key)) state.mailCursor = Math.min(Math.max(1, parseInt(key, 10)), last);
         else if (key === '\x1b[A') state.mailCursor = Math.max(1, state.mailCursor - 1);
         else if (key === '\x1b[B') state.mailCursor = Math.min(last, state.mailCursor + 1);
         else if (key === '\x1b[1~') state.mailCursor = 1;
         else if (key === '\x1b[4~') state.mailCursor = last;
+        return rest.slice(key.length);
+      }
+      // pmore over a mail: ← or q leaves for the mailbox list.
+      if (state.surface === 'mailRead') {
+        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
+        const key = sequence ? sequence[0] : rest[0];
+        if (key === '\x1b[D' || key === 'q') state.surface = 'mailList';
         return rest.slice(key.length);
       }
       if (state.surface === 'nomail') {

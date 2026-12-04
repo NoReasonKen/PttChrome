@@ -417,9 +417,10 @@ export class NavigationStack {
   // sends nothing. A later Back reveals the layers below and brings PTT to
   // each by its address, as after a reconnect (keepCurrent). The page is
   // shown by `present(layer, title, appBar)`, as the mailbox list's Back
-  // shows it; the other options are begin's.
+  // shows it; `notice`, an i18n key, replaces the stack's not-followed
+  // message the page first shows; the other options are begin's.
   // Returns whether the page is kept.
-  keepUnrouted(captured, { present, follow, reveal, finish, hint, cover }) {
+  keepUnrouted(captured, { present, notice, follow, reveal, finish, hint, cover }) {
     const core = this.core;
     if (!captured?.layer || this.pending !== captured || this.handoff) return false;
     let top = this._top();
@@ -453,7 +454,7 @@ export class NavigationStack {
       level: mailbox.kind, board: top.board, left: mailbox.board, end: how => this.handoff === h && this._end(how),
       follow, reveal, finish, hint, cover
     });
-    h.unrouted = true;
+    h.notice = notice || null;
     h.start(() => h.bringFirst());
     core.commentBar?.refresh();
     return true;

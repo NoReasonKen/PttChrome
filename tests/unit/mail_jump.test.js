@@ -36,7 +36,8 @@ function setup({ on = "list", compose = null, bookmark = PLAIN_LIST } = {}) {
   recordFor.mockReturnValue(record);
   submitSerializedSteps.mockReset();
   submitSerializedSteps.mockReturnValue(true);
-  const left = { kind: on === "article" ? "article" : "articleList" };
+  // A list's caption proves it Test's full list (NavigationStack.captureMailbox).
+  const left = on === "article" ? { kind: "article" } : { kind: "articleList", board: "Test", fullList: true };
   const core = {
     buf: {
       pageState: { list: 2, mailbox: 2, article: 3, mail: 3, home: 1, prompt: 5 }[on],
@@ -126,22 +127,6 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
     expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, origin);
   });
 
-  // The directory ← showed is the list session's again, and PTT's notice over
-  // the main menu makes it leave that list, flushing the queue: the space
-  // goes out after that settle, not into the flush.
-  test("a gem item's empty mailbox clears PTT's notice once the settle that showed it is over", async () => {
-    const { core } = setup({ on: "article" });
-    core.listSession.gemArticleShown = () => true;
-    core.aidNavigation.currentPostAid = () => null;
-    core.navigationStack.gemOrigin = () => ({ kind: "gem", board: "Test", address: { kind: "digest", board: "Test", path: [], item: "x" } });
-    openMailbox(core);
-    const [, mail] = submitSerializedSteps.mock.calls[0][1];
-    mail.onDone({ empty: true });
-    expect(core.commandQueue.enqueue).not.toHaveBeenCalled();
-    await Promise.resolve();
-    expect(core.commandQueue.enqueue.mock.calls[0][0].keys).toBe(" ");
-  });
-
   // pttbbs master's gem.c#a_menu_rec takes Ctrl+Z (bbs_global_cmds); the
   // production server is not proven to: a mailbox that does not appear from
   // a gem directory is logged.
@@ -197,9 +182,19 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
     expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, null);
   });
 
+  // The reading record may not know the list's mode (reading_record's list
+  // mode null): the caption the page was kept with proves the full list.
+  test("a list its caption proves the full list comes back by its board, whatever mode the reading record has", () => {
+    const record = { list: { mode: null, board: "Test", topNum: 40 } };
+    const { core, left } = setup({ bookmark: record });
+    openMailbox(core);
+    stepOf().onDone(true);
+    expect(core.articleGestures.mailboxEnded).toHaveBeenCalledWith(left, expect.objectContaining({ kind: "board", board: "Test", list: record.list }));
+  });
+
   test("results kept with a search to run again come back by their board", () => {
     const { core, left } = setup({ bookmark: { list: { mode: "select", board: "Test" } } });
-    Object.assign(left, { board: "Test", layer: { listPage: { search: { board: "Test", filters: [{ kind: "title", value: "Beta" }] } } } });
+    Object.assign(left, { board: "Test", fullList: false, layer: { listPage: { search: { board: "Test", filters: [{ kind: "title", value: "Beta" }] } } } });
     expect(openMailbox(core)).toBe(true);
     expect(core.articleGestures.captureMailboxLayer).toHaveBeenCalled();
     expect(core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
@@ -211,6 +206,7 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
   // Back reveals it as a page PTT cannot follow (NavigationStack.mailboxEnded).
   test("a list with no route back (results whose search cannot run again) stays under the mailbox with no route", () => {
     const { core, left } = setup({ bookmark: { list: { mode: "select", board: "Test" } } });
+    left.fullList = false;
     expect(openMailbox(core)).toBe(true);
     expect(core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
     stepOf().onDone(true);
@@ -291,8 +287,8 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
 
   test.each([
     ["a list that cannot prove it is the full list", {}, ({ left }) => { left.noRoute = true; }],
-    ["results whose search cannot run again", { bookmark: { list: { mode: "select", board: "Test" } } }, null],
-    ["a board list reached by PTT's own keys", { bookmark: null }, ({ left }) => { left.kind = "boardList"; }],
+    ["results whose search cannot run again", { bookmark: { list: { mode: "select", board: "Test" } } }, ({ left }) => { left.fullList = false; }],
+    ["a board list reached by PTT's own keys", { bookmark: null }, ({ left }) => { Object.assign(left, { kind: "boardList", board: null, fullList: false }); }],
     ["an article whose code is not known", { on: "article" }, ({ core }) => { core.aidNavigation.currentPostAid = () => null; }]
   ])("an empty mailbox over %s keeps that page where it is", (_, opts, tweak) => {
     const { core, hold, left } = emptyOver(opts, (set) => {
@@ -300,13 +296,14 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
       set.core.articleHold = { hold: vi.fn() };
       tweak?.(set);
     });
-    expect(core.articleGestures.keepUnrouted).toHaveBeenCalledWith(left);
+    // The empty mailbox's message is the page's one not-followed message.
+    expect(core.articleGestures.keepUnrouted).toHaveBeenCalledWith(left, "mailJump_emptyNoRoute");
     expect(core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
     expect(core.articleHold.hold).not.toHaveBeenCalled();
     expect(core.aidNavigation.back).not.toHaveBeenCalled();
     expect(hold.land).not.toHaveBeenCalled();
     expect(hold.release).toHaveBeenCalled();
-    expect(hints(core)).toEqual([[i18n("mailJump_emptyNoRoute"), HINT_ERROR]]);
+    expect(hints(core)).toEqual([]);
   });
 
   // Without its layer the article stays held as when PTT does not show the
@@ -318,9 +315,11 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
       core.articleHold = { hold: vi.fn() };
     });
     expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
+    // By design, no bug; its message offers no retry.
     expect(core.articleHold.hold).toHaveBeenCalledWith(expect.objectContaining({
-      source: "mailJump", message: "mailJump_emptyNotReturned"
+      source: "mailJump", message: "mailJump_emptyNotReturned", bug: false
     }));
+    expect(i18n("mailJump_emptyNotReturned")).not.toMatch(/retry|重試/i);
     expect(hold.release).toHaveBeenCalled();
     expect(hold.land).not.toHaveBeenCalled();
     expect(core.aidNavigation.back).not.toHaveBeenCalled();

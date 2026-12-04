@@ -748,7 +748,6 @@ function gemRowsTitled(facts, want) {
   return nums;
 }
 
-
 // → opened the directory titled `title` from the screen `picked`: the title
 // row names it (a long title may be cut there or on its row), and the rows
 // below changed. While 你有新信件 hides the title, the changed rows alone,

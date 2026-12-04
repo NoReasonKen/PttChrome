@@ -304,9 +304,10 @@ describe('the new-articles notice for rows a page held back', () => {
 });
 
 // A page left for the mailbox with no route back (#325) is one PTT cannot
-// follow by design: revealed by a later Back, it stalls there with the
-// no-retry message, as on the first Back (bringFirst), and logs no bug.
-test('a later Back to a page with no route back stalls there and logs no bug', () => {
+// follow by design: revealed by a later Back, PTT is brought by address from
+// there on, as on the first Back (bringFirst). The page itself has none: it
+// stays with the no-retry message and logs no bug.
+test('a later Back to a page with no route back brings PTT by address from there and logs no bug', () => {
   const { core } = fakeCore();
   const bugs = [];
   const hints = [];
@@ -318,6 +319,7 @@ test('a later Back to a page with no route back stalls there and logs no bug', (
   const h = stack.handoff = new Handoff(core, revealed, { level: PAGE.ARTICLE_LIST, board: 'Test', end: how => stack._end(how) });
   h.sendFollow();
   expect(h.stalled).toBe(true);
+  expect(h.routed).toBe(true);
   expect(stack.handoff).toBe(h);
   expect(bugs).toEqual([]);
   expect(hints).toEqual([i18n('stack_pttNotFollowingNoRetry')]);
@@ -329,7 +331,7 @@ test('a later Back to a page with no route back stalls there and logs no bug', (
 // and a later Back reveals the layers below.
 describe('a page an empty mailbox leaves with no route back', () => {
   const layerOf = () => ({ show: vi.fn(), hide: vi.fn(), destroy: vi.fn(), fitViewport: () => true, el: new EventTarget() });
-  function keptOver({ pages, below = [], captured }) {
+  function keptOver({ pages, below = [], captured, notice }) {
     const { core, ends } = fakeCore();
     const bugs = [];
     const hints = [];
@@ -346,7 +348,7 @@ describe('a page an empty mailbox leaves with no route back', () => {
     stack.pending = captured;
     const present = vi.fn();
     const finish = vi.fn();
-    const kept = stack.keepUnrouted(captured, { present, finish, follow: vi.fn(() => true) });
+    const kept = stack.keepUnrouted(captured, { present, notice, finish, follow: vi.fn(() => true) });
     return { core, ends, bugs, hints, stack, present, finish, kept };
   }
   const HOME = { kind: PAGE.HOME, board: 'Test', layer: true, address: { kind: 'home' } };
@@ -369,6 +371,17 @@ describe('a page an empty mailbox leaves with no route back', () => {
     // Pull-to-refresh sends nothing either.
     expect(stack.retryStalled(() => {})).toBe(false);
     expect(core.aidNavigation.startBring).not.toHaveBeenCalled();
+  });
+
+  // The empty mailbox's message stands for the page's first not-followed
+  // message: the reader is told once (#325).
+  test('a notice replaces the first not-followed message only', () => {
+    const captured = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: layerOf(), title: 'Test', jump: true, toMailbox: true };
+    const home = { kind: PAGE.HOME, layer: layerOf(), title: 'home' };
+    const { hints, stack } = keptOver({ pages: [HOME, LIST], below: [home], captured, notice: 'mailJump_emptyNoRoute' });
+    expect(hints).toEqual([i18n('mailJump_emptyNoRoute')]);
+    stack.handoff.notFollowed();
+    expect(hints).toEqual([i18n('mailJump_emptyNoRoute'), i18n('stack_pttNotFollowingNoRetry')]);
   });
 
   test('a Back reveals the layer below and brings PTT there by its address', () => {

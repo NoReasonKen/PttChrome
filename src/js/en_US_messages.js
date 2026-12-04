@@ -1849,7 +1849,7 @@ export const en_US = {
   "stack_pttNotFollowing": { "message": "PTT did not follow to this page. Pull down to refresh to retry" },
   "stack_pttNotFollowingNoRetry": { "message": "PTT did not follow to this page; you can keep going back" },
   "mailJump_emptyNoRoute": { "message": "The mailbox is empty; PTT did not follow to this page, you can keep going back" },
-  "mailJump_emptyNotReturned": { "message": "The mailbox is empty, and PTT did not return to this page. Pull down to refresh to retry" },
+  "mailJump_emptyNotReturned": { "message": "The mailbox is empty, and PTT did not return to this page. Pull down to refresh to show PTT's current page" },
   "articleShortcutDrawer_title": {
     "message": "Article shortcuts"
   },

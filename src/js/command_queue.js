@@ -286,6 +286,21 @@ CommandQueue.prototype = {
     this._maybeIdle();
   },
 
+  // Drop only the commands `owner` queued (cmd.owner), the one in flight
+  // included: an owner leaving its page releases its own commands, never a
+  // transaction another owner runs through that page (the mailbox jump's
+  // space over PTT's notice, a page route's steps, #325).
+  flushOwner: function(owner) {
+    this._pending = this._pending.filter(c => c.owner !== owner);
+    const cmd = this._inFlight;
+    if (!cmd || cmd.owner !== owner) return;
+    this._emit('flush', cmd);
+    this._finish();
+    if (cmd.onFlushed) cmd.onFlushed();
+    this._maybeSendNext();
+    this._maybeIdle();
+  },
+
   get inFlightKind() {
     return this._inFlight ? this._inFlight.kind : null;
   },

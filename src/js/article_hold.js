@@ -170,14 +170,15 @@ export class ArticleHold {
   // already on screen, or none to copy the article shown now (a covered run's
   // cover, when one is up: an operation inside the run, such as the AID
   // navigation of a jump by code, may hold the article itself); `parked`:
-  // the caller already parked the sessions and entered the native mirror.
-  hold({ source, reason, message, text, cover, appBar, parked = false }) {
+  // the caller already parked the sessions and entered the native mirror;
+  // `bug`: false when the stop is by design, which is no bug event.
+  hold({ source, reason, message, text, cover, appBar, parked = false, bug = true }) {
     const core = this.core;
     if (this._runCover) {
       if (cover) this._dropRunCover();
       else cover = this._takeRunCover();
     }
-    reportBug(core, source, reason, {});
+    if (bug) reportBug(core, source, reason, {});
     this.running = null;
     this._clearLanding();
     if (this.held) {

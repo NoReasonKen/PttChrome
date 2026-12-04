@@ -1081,6 +1081,9 @@ const NATIVE_RESUME_HINT = '（操作完成後自動恢復好讀）';
 const RETRY_HINT = '，下拉重新整理以重試';
 const FAILED_KEY_HINT = '列表操作失敗：下拉重新整理以重試';
 // PTT's row of the number chosen in a gem directory has another title (#325).
+// The owner of the commands the list session queues: leaving the list
+// releases only these (_cleanup).
+const LIST_QUEUE_OWNER = 'listSession';
 const GEM_ROW_MOVED_HINT = '精華區已更新：這個位置已經不是剛剛選的項目';
 // A sequence of PttChrome's own landed on a screen that is not the list (#206).
 const LANDING_UNRECOGNISED = '列表操作的結果無法辨識';
@@ -2726,7 +2729,8 @@ ListSession.prototype = {
         self._fail('游標同步逾時');
       }, syncFail ? function() {
         syncFail();
-        self._fail('列表已變動，游標對不上選取的文章');
+        // A gem row's message names the gem area, as the sync's own (#325).
+        self._fail('列表已變動，游標對不上選取的文章', self.isGemList() ? { message: GEM_ROW_MOVED_HINT + RETRY_HINT } : undefined);
       } : undefined);
       return;
     }
@@ -2905,7 +2909,7 @@ ListSession.prototype = {
     hold.dismissed = true;
     if (box.kind === 'anyKey') hold.message = landingBoxText(last);
     const self = this;
-    this._queue.enqueue({
+    this._enqueue({
       keys: box.bytes,
       kind: 'landing-dismiss',
       fullRepaint: true,
@@ -2942,7 +2946,7 @@ ListSession.prototype = {
       function() {
         return true; // any settle is the response
       };
-    this._queue.enqueue({
+    this._enqueue({
       keys: step.keys,
       kind: step.kind || 'native-key',
       // 尾附 \f：PTT 完全忽略某個鍵時（無權限、MODE_SELECT 下的 Ctrl-D…）是
@@ -3180,7 +3184,7 @@ ListSession.prototype = {
   _enqueueCursorJump: function(num, anchor, kind, onSynced, onFail, onMoved) {
     const self = this;
     let landed = null;
-    this._queue.enqueue({
+    this._enqueue({
       keys: String(num) + '\r',
       kind: kind,
       expect: function(snap, facts) {
@@ -3344,7 +3348,7 @@ ListSession.prototype = {
     // synced to: that row takes PTT's rendering even while the rows the reader
     // left are kept (#125).
     if (bytes === 't') this._view.retakeListRow?.(this._selectedNum, this._selectedPinnedKey);
-    this._queue.enqueue({
+    this._enqueue({
       keys: bytes,
       kind: 'native-inplace',
       // 保證必有一幀可判定：thread() 找不到目標時回原位，畫面幾乎沒有變化。
@@ -3627,7 +3631,7 @@ ListSession.prototype = {
   _enqueueLeaveKey: function() {
     const self = this;
     this._serverNum = null; // the landing (menu / main list) re-teaches it
-    this._queue.enqueue({
+    this._enqueue({
       keys: '\x1b[D',
       kind: 'leave-board',
       expect: function(snap, facts) {
@@ -3751,7 +3755,7 @@ ListSession.prototype = {
     this._prunePivotOverride = null; // far jump: keep the landing segment
     const self = this;
     let landed = null;
-    this._queue.enqueue({
+    this._enqueue({
       keys: String(num) + '\r',
       kind: 'jump-number',
       expect: function(snap, facts) {
@@ -4730,7 +4734,7 @@ ListSession.prototype = {
       return;
     }
     if (!chained) {
-      this._queue.enqueue({
+      this._enqueue({
         keys: String(base) + '\r',
         kind: up ? 'prefetch-anchor-up' : 'prefetch-anchor-down',
         expect: function(snap, facts) {
@@ -4768,7 +4772,7 @@ ListSession.prototype = {
         }
       });
     }
-    this._queue.enqueue({
+    this._enqueue({
       keys: up ? '\x1b[5~' : '\x1b[6~',
       kind: up ? 'prefetch-up' : 'prefetch-down',
       expect: function(snap, facts) {
@@ -4878,7 +4882,7 @@ ListSession.prototype = {
     this._queue.flushPending();
     this._expediteBackground();
     const self = this;
-    this._queue.enqueue({
+    this._enqueue({
       keys: String(num) + '\r',
       kind: 'open-jump',
       expect: function(snap, facts) {
@@ -4905,7 +4909,7 @@ ListSession.prototype = {
         // A gem row (#325) is checked by its title before ⏎ opens it.
         if (gemRow && !gemRowMatches(landed.rowTexts && landed.rowTexts[landed.curY], gemRow.title, gemRow.dir))
           return self._openMismatched(landed, GEM_ROW_MOVED_HINT);
-        self._queue.enqueue({
+        self._enqueue({
           keys: '\r',
           kind: 'open-enter',
           expect: function(snap, facts) {
@@ -4988,7 +4992,7 @@ ListSession.prototype = {
       self._openFailed();
     };
     const enqueueEnter = function() {
-      self._queue.enqueue({
+      self._enqueue({
         keys: '\r',
         kind: 'open-enter',
         expect: function(snap, facts) {
@@ -5048,7 +5052,7 @@ ListSession.prototype = {
       for (let y = parkY + delta; ; y += delta) {
         const stepY = y;
         const isLast = stepY === targetY;
-        self._queue.enqueue({
+        self._enqueue({
           keys: delta > 0 ? '\x1b[B' : '\x1b[A',
           kind: kindPrefix + '-step',
           expect: function(snap, facts) {
@@ -5069,7 +5073,7 @@ ListSession.prototype = {
       }
     };
     const enqueueEnd = function() {
-      self._queue.enqueue({
+      self._enqueue({
         keys: '\x1b[4~', // End: park on the last page (pinned rows included)
         kind: kindPrefix + '-end',
         expect: function(snap, facts) {
@@ -5096,7 +5100,7 @@ ListSession.prototype = {
         onFail: fail
       });
     };
-    this._queue.enqueue({
+    this._enqueue({
       keys: String(anchor) + '\r',
       kind: kindPrefix + '-jump',
       expect: function(snap, facts) {
@@ -5324,7 +5328,7 @@ ListSession.prototype = {
     this._holdReason = null;
     this._setLoading(true);
     this._armFrozenWatchdog();
-    this._queue.enqueue({
+    this._enqueue({
       keys: box ? box.bytes : '\f',
       fullRepaint: !!box,
       kind: 'list-retry',
@@ -5500,6 +5504,12 @@ ListSession.prototype = {
     if (pos !== top) this._setAnchorPos(seq, pos, 0);
   },
 
+  // Every command of the list session's goes through here, marked as its own.
+  _enqueue: function(cmd) {
+    cmd.owner = LIST_QUEUE_OWNER;
+    this._queue.enqueue(cmd);
+  },
+
   _cleanup: function() {
     this._core.listResize?.cancel();
     this._leaveHandoff = null;
@@ -5513,7 +5523,10 @@ ListSession.prototype = {
       this._frozenWatchdog = null;
     }
     this._breakChain();
-    this._queue.flush();
+    // Only the list session's own commands: a transaction another owner runs
+    // through the menu that ended the list (the mailbox jump's space over
+    // PTT's notice, a page route's steps, #325) goes on.
+    this._queue.flushOwner(LIST_QUEUE_OWNER);
     this._setLoading(false);
     this._selectMode = false;
     if (this._view.hideListOverlay) this._view.hideListOverlay();
@@ -6227,7 +6240,7 @@ ListSession.prototype = {
     // 落地那一幀的 facts（與 _beginJumpNumber 同寫法）：onDone 要用它檢查
     // 落點頁有沒有真的進緩衝。
     let landed = null;
-    this._queue.enqueue({
+    this._enqueue({
       keys: '\x1b[4~',
       kind: 'jump-end',
       onSend: function() {
@@ -6303,7 +6316,7 @@ ListSession.prototype = {
     this._expediteBackground();
     this._setLoading(true);
     let landed = null;
-    this._queue.enqueue({
+    this._enqueue({
       keys: '\x1b[1~',
       kind: 'jump-home',
       onSend: function() {

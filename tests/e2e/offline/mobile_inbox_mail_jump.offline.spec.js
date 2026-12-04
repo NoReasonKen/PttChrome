@@ -171,8 +171,8 @@ async function writingPage(page) {
 }
 
 // The board's Alpha article, opened from its list, with a URL line.
-async function openArticle(page) {
-  await boardList(page, { urls: true });
+async function openArticle(page, options = {}) {
+  await boardList(page, { urls: true, ...options });
   await tapCard(page, '[Talk] Alpha topic');
   await waitArticle(page, 'Alpha');
   await settled(page);
@@ -342,6 +342,29 @@ test.describe('the inbox new-mail item opens the mailbox list', () => {
     expect(await page.evaluate(() => window.__app.listSession.state)).not.toBe('active');
     await expect(page.locator('.main:not([data-stack-layer]) .listCard')).toHaveCount(0);
     expect(await stackPages(page)).toEqual([['articleList', null], ['article', null]]);
+  });
+
+  // PTT redraws after each key, as over a real connection (#325): the list
+  // ← passes settles on its own before PTT's empty-mailbox notice. The space
+  // that clears the notice is the jump's own, and leaving that list releases
+  // only the list's own commands: the article reopens by its code.
+  test('an empty mailbox from an article, PTT redrawing after each key: the article reopens by its code', async ({ page }) => {
+    await openArticle(page, { homeMenu: true });
+    await page.evaluate(() => {
+      const state = window.__shortcutServer.state;
+      state.mails = [];
+      state.keyFrameMs = 300;
+    });
+    await clearSent(page);
+    await tapNewMail(page, APP_BAR_INBOX);
+    await expect.poll(() => recordedHints(page), { timeout: 10000 }).toContain('信箱裡沒有信');
+    await expect.poll(() => sent(page), { timeout: 10000 }).toMatch(/#1gIeu-3A\r/);
+    await waitArticle(page, 'Alpha');
+    await settled(page);
+    expect(await surface(page)).toBe('article');
+    expect(await sent(page)).toMatch(/\x1b\[D\x1am[^]* [^]*#1gIeu-3A\r/);
+    expect(await hinted(page, '開不了信箱')).toBe(false);
+    expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(false);
   });
 
   test('from the article Back revealed: a second jump stacks over it again, and Back reveals it again', async ({ page }) => {
@@ -522,8 +545,9 @@ test.describe('the inbox new-mail item opens the mailbox list', () => {
     await expect.poll(() => recordedHints(page)).toContain(emptyNoRoute);
     await expect(page.locator(shownLayer(LIST_LAYER))).toBeVisible();
     await expect(page.locator(`${shownLayer(LIST_LAYER)} .listCard`, { hasText: 'Alpha topic' })).toBeVisible();
-    // The empty mailbox is said last, over the page's not-followed message.
+    // The empty mailbox's message is the page's one not-followed message.
     expect((await recordedHints(page)).at(-1)).toBe(emptyNoRoute);
+    expect(await recordedHints(page)).not.toContain(await label(page, 'stack_pttNotFollowingNoRetry'));
     expect(await page.evaluate(() => window.__app.articleGestures.stack.handingOff)).toBe(true);
     expect(await surface(page)).toBe('main');
     expect(await sent(page)).not.toContain('sTest');

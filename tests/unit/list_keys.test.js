@@ -70,6 +70,10 @@ function makeSession() {
       this.pendingFlushed = (this.pendingFlushed || 0) + 1;
     },
     flushPendingKind() {},
+    // Leaving the list releases the list session's own commands (#325).
+    flushOwner() {
+      this.flushed = (this.flushed || 0) + 1;
+    },
     hasKind: () => false,
     enqueue(cmd) {
       enqueued.push(cmd);

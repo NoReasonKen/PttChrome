@@ -4,6 +4,7 @@
 // (leave, align) goes on without a notice, as on an article list.
 import { ListSession } from "../../src/js/list_session";
 import { textCellWidth } from "../../src/js/string_util";
+import { GEM_LIST_KEY_PREFIX } from "../../src/js/screen_titles";
 
 const pad = (text, cells) => text + " ".repeat(Math.max(0, cells - textCellWidth(text)));
 // gem.c#announce_renderer's row: cursor, number, title column, 編選, date.
@@ -50,6 +51,25 @@ describe("a gem row PTT's cursor was synced to", () => {
     expect(synced).not.toHaveBeenCalled();
     expect(failed).not.toHaveBeenCalled();
     expect(ls._fail).toHaveBeenCalledTimes(1);
+    const [reason, opts] = ls._fail.mock.calls[0];
+    expect(reason).toMatch(/列表已變動/);
+    expect(opts.message).toMatch(/^精華區已更新/);
+  });
+
+  // A native key whose caller is told of the failure (onSyncFail): the
+  // list's message names the gem area all the same.
+  test("another row there under a native key names the gem area", () => {
+    const { ls } = session();
+    let moved = null;
+    Object.assign(ls, {
+      state: "active", _boardName: GEM_LIST_KEY_PREFIX + "Test", _selectedNum: 2,
+      _cursorOnSelection: () => false, _freezeForTransaction: vi.fn(),
+      _enqueueCursorSyncJump: (kind, done, fail, onMoved) => { moved = onMoved; }
+    });
+    const syncFail = vi.fn();
+    ls._beginPassthroughBytes("x", { onSyncFail: syncFail, hint: null });
+    moved();
+    expect(syncFail).toHaveBeenCalled();
     const [reason, opts] = ls._fail.mock.calls[0];
     expect(reason).toMatch(/列表已變動/);
     expect(opts.message).toMatch(/^精華區已更新/);
