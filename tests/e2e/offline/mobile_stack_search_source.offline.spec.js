@@ -1321,3 +1321,44 @@ test('a revealed source with inline previews goes when PTT shows the main menu i
   await expect(page.locator('#homeDashboard')).toBeVisible();
   await expect(page.locator(ARTICLE_LAYER)).toHaveCount(0);
 });
+
+// Every stacked page keeps its live layer until Back leaves it (#375): however
+// deep the searches nest, Back shows each page below at once, as it was left,
+// before PTT answers.
+test('Back through more than eight nested pages reveals every layer at once as it was left', async ({ page }) => {
+  await sourceFromList(page);
+  const listRoot = `${MAIN} .listBodyView`;
+  // What each page showed as the reader left it, bottom first.
+  const left = [{ layer: 'articleList' }, { layer: 'article', row: await rowAtTop(page, MAIN) }];
+  const stackState = () => page.evaluate(() => {
+    const nav = window.__app.navigationStack;
+    return { pages: nav.stack.pages.length, layers: nav.stack.pages.filter(entry => entry.layer).length };
+  });
+  for (let level = 0; level < 5; level++) {
+    await tapShortcut(page, 'author');
+    await waitList(page, AUTHOR_RESULTS);
+    left.push({ layer: 'articleList', offset: Math.round(await cardOffset(page, listRoot, 'Beta topic')) });
+    await tapCard(page, '[Talk] Beta topic');
+    await waitArticle(page, 'Beta');
+    left.push({ layer: 'article', row: await rowAtTop(page, MAIN) });
+  }
+  // The reader is on the last article; every page below it has its layer.
+  const deep = await stackState();
+  expect(deep.pages).toBeGreaterThan(8);
+  expect(deep.layers).toBe(deep.pages - 1);
+
+  left.pop(); // the page the reader is on
+  while (left.length) {
+    const below = left.pop();
+    await settled(page);
+    const release = await holdSends(page, /[\s\S]/);
+    await nativeBack(page);
+    await expect.poll(() => page.evaluate(() => window.__heldSends.length)).toBeGreaterThan(0);
+    const layer = below.layer === 'article' ? ARTICLE_LAYER : LIST_LAYER;
+    await expect(page.locator(layer)).toBeVisible();
+    if (below.row) expect(await rowAtTop(page, ARTICLE_LAYER)).toEqual(below.row);
+    else if (below.offset !== undefined) expect(Math.round(await cardOffset(page, LIST_LAYER, 'Beta topic'))).toBe(below.offset);
+    await release();
+    await expect(page.locator(layer)).toHaveCount(0, { timeout: 10000 });
+  }
+});

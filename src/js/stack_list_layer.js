@@ -24,7 +24,7 @@ const sameSize = (a, b) => Math.abs(a - b) < 1;
 const mirrorsGrid = view => !!view.bbscore?.mobile && view.mobileSurface === 'grid';
 
 // Only one hidden list per terminal stays connected and laid out. Deeper
-// history keeps its detached renderer and the existing live-layer bound.
+// history keeps its detached renderer.
 const readyLists = new WeakMap();
 
 // Identity of a list card. An article is its row identity's key

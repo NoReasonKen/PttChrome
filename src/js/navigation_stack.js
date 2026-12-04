@@ -15,7 +15,7 @@
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { MAIL_LIST_KEY, USER_LIST_KEY, gemBoardOfKey, gemTitleOfKey, isGemListKey, sameBoard } from './screen_titles';
 import {
-  createPageStack, pushPage, popPage, revealTarget, withLayer, backPastRevealed, spendsLayer, boundLayers, pageShown, PAGE,
+  createPageStack, pushPage, popPage, revealTarget, withLayer, backPastRevealed, spendsLayer, pageShown, PAGE,
   withArticleCode,
   withAddress,
   NO_ROUTE_BACK
@@ -604,12 +604,6 @@ export class NavigationStack {
     if (pending.kind === PAGE.ARTICLE_LIST && page.kind === PAGE.ARTICLE && !pending.jumpBack) pending.layer?.opened?.();
     this.captured[depth] = pending;
     this.stack = pushPage(this.stack, page, { fromBelow: true });
-    const bounded = boundLayers(this.stack);
-    for (const released of bounded.released) {
-      this.captured[released]?.layer?.destroy();
-      this.captured[released] = undefined;
-    }
-    this.stack = bounded.stack;
   }
 
   // The article opened from the article list was entered. Only the matching

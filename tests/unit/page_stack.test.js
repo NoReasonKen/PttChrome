@@ -1,10 +1,15 @@
 import {
   createPageStack, pushPage, popPage, revealTarget, withLayer, handoffStep, HANDOFF_IDLE_MS, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS,
-  backPastRevealed, spendsLayer, boundLayers, LIVE_LAYER_BOUND, pageShown, withAddress, withArticleCode
+  backPastRevealed, spendsLayer, pageShown, withAddress, withArticleCode
 } from '../../src/js/page_stack';
 
 const list = (board, extra) => ({ kind: 'articleList', board, layer: true, ...extra });
 const article = board => ({ kind: 'article', board });
+// A stack whose page at `depth` has no live layer, as a page recovered after a
+// reopen has none (#345).
+const withoutLayer = (stack, ...depths) => ({
+  ...stack, pages: stack.pages.map((page, i) => (depths.includes(i) ? { ...page, layer: false } : page))
+});
 
 test('Back from an article reveals the article list it was opened from', () => {
   let stack = pushPage(createPageStack(), list('C_Chat'));
@@ -137,7 +142,7 @@ describe('Back while PTT still answers an earlier Back', () => {
   });
 
   test('a page below without a live layer is followed to without a reveal', () => {
-    const { stack } = boundLayers(homeListArticle(), 1);
+    const stack = withoutLayer(homeListArticle(), 0);
     const next = backPastRevealed(stack);
     expect(next.revealed).toBeNull();
     expect(next.stack.pages.map(page => page.kind)).toEqual(['home', 'articleList']);
@@ -201,18 +206,20 @@ describe('search results', () => {
   });
 });
 
-describe('live layer bound', () => {
-  test('beyond the bound the oldest live layer is released, and Back to its page reveals nothing', () => {
-    const { stack, released } = boundLayers(homeListArticle(), 1);
-    expect(released).toEqual([0]);
-    expect(revealTarget(stack)).toMatchObject({ kind: 'articleList' });
-    expect(revealTarget(popPage(stack).stack)).toBeNull();
-  });
-
-  test('within the bound every layer stays', () => {
-    const { stack, released } = boundLayers(homeListArticle(), LIVE_LAYER_BOUND);
-    expect(released).toEqual([]);
-    expect(revealTarget(popPage(stack).stack)).toMatchObject({ kind: 'home' });
+describe('a deep stack', () => {
+  test('keeps every live layer, and Back reveals each page below at once', () => {
+    // A board's list, then articles and result lists searched from them.
+    let stack = withLayer(pushPage(createPageStack(), list('C_Chat')));
+    for (let i = 1; i < 12; i++) {
+      const page = i % 2 ? article('C_Chat') : list('C_Chat', { results: true });
+      stack = pushPage(withLayer(stack), page, { fromBelow: true });
+    }
+    expect(stack.pages).toHaveLength(12);
+    expect(stack.pages.slice(0, -1).every(page => page.layer)).toBe(true);
+    for (let depth = 10; depth >= 0; depth--) {
+      expect(revealTarget(stack)).toBe(stack.pages[depth]);
+      stack = popPage(stack).stack;
+    }
   });
 });
 
@@ -260,12 +267,12 @@ describe('a page shown without an open', () => {
     // Search backtracking reopened the source article by its code, or
     // rebuilt the results under an article, after their layers were released.
     const source = pushPage(withLayer(route()), results('C_Chat'), { fromBelow: true });
-    const reopened = pageShown(boundLayers(source, 1).stack, opened('C_Chat', 'A'));
+    const reopened = pageShown(withoutLayer(source, 0, 1), opened('C_Chat', 'A'));
     expect(reopened.kept).toBe(2);
     expect(reopened.stack.pages.map(page => page.kind)).toEqual(['home', 'articleList', 'article']);
     expect(revealTarget(reopened.stack)).toBeNull();
     const nested = pushPage(withLayer(source), opened('C_Chat', 'B'), { fromBelow: true });
-    const rebuilt = pageShown(boundLayers(nested, 1).stack, results('C_Chat'));
+    const rebuilt = pageShown(withoutLayer(nested, 0, 1, 2), results('C_Chat'));
     expect(rebuilt.kept).toBe(3);
     expect(rebuilt.stack.pages.map(page => page.kind)).toEqual(['home', 'articleList', 'article', 'articleList']);
     expect(revealTarget(rebuilt.stack)).toBeNull();
