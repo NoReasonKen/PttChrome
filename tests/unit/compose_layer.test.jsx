@@ -47,7 +47,7 @@ function fakeCore() {
   const listSession = {
     aidJumpBoard: () => "Test",
     isUserList: () => false,
-    isDigestList: () => false,
+    isGemList: () => false,
     isMailList: () => false,
   };
   const core = {

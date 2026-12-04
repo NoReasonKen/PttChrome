@@ -110,6 +110,8 @@ function makeCore(opts = {}) {
       addEventListener: (name, fn) => (listeners[name] = fn),
     },
     easyReading: { _enabled: opts.easy !== false, _functionMode: !!opts.functionMode },
+    ...(opts.listSession && { listSession: opts.listSession }),
+    ...(opts.navigationStack && { navigationStack: opts.navigationStack }),
     view: {
       mainDisplay: { getBoundingClientRect: () => ({ left: 10, width: 640, bottom: 480 }) },
       lastRowDiv: { getBoundingClientRect: () => ({ top: 460, height: 20 }) },
@@ -181,6 +183,25 @@ describe("CommentBar：何時出現、畫在哪", () => {
     const { bar, settle } = makeCore(opts);
     settle();
     expect(bar.state.visible).toBe(false);
+  });
+  // A digest item (#325) is a read-only copy of a post in gem.c's pager,
+  // which takes no push: the bar is not offered over it, nor over its layer
+  // shown before PTT presents it.
+  test.each([
+    ["a digest item", { listSession: { gemArticleShown: () => true } }],
+    ["a digest item's layer", { navigationStack: { showsArticleLayer: () => true, showsGemArticleLayer: () => true } }],
+  ])("%s ⇒ 不出現", (_l, opts) => {
+    const { bar, settle } = makeCore(opts);
+    settle();
+    expect(bar.state.visible).toBe(false);
+    expect(bar.state.available).toBe(false);
+  });
+  test("a board article's layer ⇒ 出現", () => {
+    const { bar, settle } = makeCore({
+      lines: [], navigationStack: { showsArticleLayer: () => true, showsGemArticleLayer: () => false }
+    });
+    settle();
+    expect(bar.state.visible).toBe(true);
   });
   test("送出時切進原生鏡像 ⇒ 收起；回到好讀 ⇒ 再出現", () => {
     const t = makeCore();

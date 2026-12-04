@@ -203,6 +203,12 @@ the board, then the same title, quote and leaving steps, and `⏎` back to the a
   draft (`clearComposeDraft`, close) or keep editing. Back or Escape inside the dialog is keep editing. An empty text closes at
   once.
 - `Ctrl+Enter` (`⌘+Enter`) sends, as in the long-comment box. A tap outside the page does not close it; cancel or Back does.
+- **The inbox's bell** ([#325](https://github.com/NoReasonKen/PttChrome/issues/325), docs/message-inbox.md): the page covers
+  the App Bar, so the water-ball inbox has its own bell in the page's action row, beside Send. Its new-mail item leaves the
+  page first through the page's own cancel (`ComposeController.leaveThen`: the snapshot's `leaveAsked` counts these asks and
+  the page runs its cancel on each), so a page with text asks as above; keep editing drops the tap (`keepEditing`). Once the
+  page has closed (mode `idle`, after `leaving` when a quote fetch was running) the mailbox list opens from the article or
+  list the page was opened from. A send, a notice or a disconnect drops it.
 
 ### Send: the answer at each screen
 
@@ -354,7 +360,7 @@ help menu and article comparison from sending anything.
 - Unit: `tests/unit/compose_screen.test.js`, `compose_flow.test.js`, `compose_text.test.js`, `compose_draft.test.js`,
   `compose_session.test.js` (the session against the upstream scenes, `compose_mail_*` included: an answer only for the keys
   the scene sent),
-  `compose_controller.test.js`, `compose_page.test.jsx`, `compose_layer.test.jsx`.
+  `compose_controller.test.js` (`leaveThen` included), `compose_page.test.jsx`, `compose_layer.test.jsx`.
 - Upstream screens: the `compose_*` scenes of `tools/ptt-src-screens` (`docs/ptt-src-screens.md`), fixtures under
   `tests/unit/fixtures/ptt_src_screens/`.
 - Offline e2e: `tests/e2e/offline/mobile_compose.offline.spec.js` replays those scenes behind the stub WebSocket, answering a
@@ -368,6 +374,8 @@ help menu and article comparison from sending anything.
   All three replay through
   `tests/e2e/helpers/compose_scene.js`. The native grid guard judges every frame on `offline-mobile`, so a native screen
   showing fails the case.
+- Leaving the page for the inbox's new-mail item (keep the draft; keep editing):
+  `tests/e2e/offline/mobile_inbox_mail_jump.offline.spec.js`.
 - The native reply route that remains (a board article whose page declines): `er_function_mode.offline.spec.js`, with
   `openCompose` declining. The mail entrances (keys, footer, toolbar, `Ctrl-P`) and their refusals: `list_keys.test.js`,
   `easy_reading_leftover_key.test.js`, `easy_reading_text_input.test.js`, `mobile_toolbar.test.js(x)`.

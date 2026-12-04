@@ -3,7 +3,9 @@
 // the list's More sheet (phone). PTT's own Ctrl-W / Ctrl-Y (mbbsd/bbs.c#whereami)
 // draws the board's place in its class tree and waits on pressanykey; the app
 // reads that screen (whereami_parse.parseWhereAmI) and shows it as its own card
-// (mobile: sheet; desktop: dialog), asked from PTT once.
+// (mobile: sheet; desktop: dialog), asked from PTT once. In the digest (#325)
+// the keys are gem.c's own: its screen is the gem path
+// (whereami_parse.parseGemWhereAmI), shown in the same card.
 //
 // PTT's screen is never shown: it is held under the list while the sequence runs,
 // each key going out only after PTT answered the one before
@@ -20,7 +22,7 @@ import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
 import { recordFor } from './reading_record';
 import { serializedOpHint } from './serialized_op_gate';
-import { isWhereAmIScreen, parseWhereAmI, whereAmIPaused } from './whereami_parse';
+import { isWhereAmIScreen, parseGemWhereAmI, parseWhereAmI, whereAmIPaused } from './whereami_parse';
 
 const SOURCE = 'whereAmI';
 const HINT_MS = 3000;
@@ -101,7 +103,8 @@ export class WhereAmI {
         // without a board (`bid` 0: whereami does nothing).
         expect: (snapshot, facts) => {
           const rows = facts && facts.rowTexts;
-          const where = parseWhereAmI(rows);
+          // A gem directory's is gem.c's own screen (#325).
+          const where = parseWhereAmI(rows) || parseGemWhereAmI(rows);
           if (where && whereAmIPaused(rows)) return { where };
           return ls.showsHeldList() ? { list: true } : false;
         },

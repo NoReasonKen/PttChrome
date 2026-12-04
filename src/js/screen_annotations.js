@@ -6,6 +6,7 @@
 // src/components/Screen.jsx 裡，2026-08 核心渲染鏈去 React 化時原樣搬出來——
 // 純 JS renderer 與（過渡期的）React <Screen> 共用同一份，逐列加工不得有第二份
 // 實作（見 docs/enhanced-addon.md 踩坑：好讀/原生曾各複製一份而發散出 bug）。
+import { parseGemListRow } from './gem_list';
 import {
   rowToText,
   annotateComment,
@@ -395,6 +396,7 @@ export function computeAnnotations(
     listEasyReading,
     mailList,
     userList,
+    gemList,
     onAidClick,
   } = enhance;
   const hasBlacklist = blacklist && blacklist.size > 0;
@@ -1080,7 +1082,13 @@ export function computeAnnotations(
       if (isMailRowRead(lines[row])) result[row] = { listRead: true };
     }
     // The user list (userList, #199) has neither: its rows are users.
-    for (let row = 0; !mailList && !userList && row < lines.length; ++row) {
+    // A gem directory (gemList, #325): its rows are items, identified by
+    // their title and 編選 (gem_list.parseGemListRow); nothing is hidden.
+    for (let row = 0; gemList && row < lines.length; ++row) {
+      const item = parseGemListRow(lines[row]);
+      if (item) result[row] = { listAuthor: item.owner || null, listTitle: item.title };
+    }
+    for (let row = 0; !mailList && !userList && !gemList && row < lines.length; ++row) {
       const text = rowToText(lines[row]);
       // 這一列必須先「長得像列表列」才准跑黑名單／才准掛 data-list-*。
       // 上面那兩個輸入（pageState、inListContext）都是**黏的**，從列表叫出來的

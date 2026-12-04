@@ -7,11 +7,11 @@
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { OWNER_ARTICLE_LIST, OWNER_BOARD_LIST } from './list_render_owner';
 import { MAIL_LIST_KEY, USER_LIST_KEY, isUserListKey, sameBoard } from './screen_titles';
-import { handoffStep, PAGE, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS } from './page_stack';
+import { handoffStep, PAGE, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS, NO_ROUTE_BACK } from './page_stack';
 import { i18n } from './i18n';
 import { STACK_NOTICE_MS, LOCAL_INPUT, stopLocal } from './stack_layer';
 import { searchGateFacts, searchKindOfKey, withBoardJump } from './article_search';
-import { isFullBoardListFrame, showsDigestFooter } from './search_results_screen';
+import { isFullBoardListFrame } from './search_results_screen';
 import { homeKeyAction } from './home_dashboard';
 import { articleLeftoverKey, articleReadingKey, handleArticleFindKey } from './easy_reading';
 import { ctrlAliasKey, isAltRemapEvent, isBrowserClipboardEvent, keyEventToBytes } from './term_keyboard';
@@ -50,15 +50,17 @@ export class Handoff {
   // App Bar, toolbar and post), or null for the dark fallback. `board`: the
   // page left's board. `end(how)` ends the handoff through the stack.
   // `level`, `follow`, `reveal`, `finish`, `hint` and `cover`: see
-  // NavigationStack.begin.
-  constructor(core, revealed, { level, board, end, follow, reveal, finish, hint, cover }) {
+  // NavigationStack.begin. `left`: the board of the page left, whose list
+  // presenting itself again is no answer when it is a list of another key (a
+  // gem directory, #325).
+  constructor(core, revealed, { level, board, left = null, end, follow, reveal, finish, hint, cover }) {
     this.core = core;
+    this.left = left;
     this.layer = revealed?.layer || null;
     this.level = level;
     this.target = revealed?.page.kind || (level === PAGE.ARTICLE ? PAGE.ARTICLE_LIST : null);
     this.id = revealed?.page.id;
     this.results = !!revealed?.page.results;
-    this.digest = !!revealed?.page.digest;
     this.board = board;
     this.jumpBack = revealed?.jumpBack || null;
     // Where PTT is brought to retry a stalled layer (#347), or null.
@@ -91,6 +93,10 @@ export class Handoff {
     // PTT did not follow (#346): the revealed layer stays shown, nothing more
     // is sent to PTT, and the layers below stay for the next Backs.
     this.stalled = false;
+    // The i18n key of the next not-followed message instead of the stack's
+    // own, once: an empty mailbox's over the page it keeps (#325), so the
+    // reader is told once.
+    this.notice = null;
     // The route of a retry under way (#347), as a token its answer is judged by.
     this.retrying = null;
     // After a reconnect (#348): PTT's own Back no longer leads to the pages
@@ -307,7 +313,9 @@ export class Handoff {
   // true, the action having been handled by sending nothing.
   notFollowed(what) {
     if (what) this.diagAction('notFollowed', { what });
-    this.core.view.flashListHint?.(i18n(this.address ? 'stack_pttNotFollowing' : 'stack_pttNotFollowingNoRetry'), STACK_NOTICE_MS, HINT_ERROR);
+    const key = this.notice || (this.address ? 'stack_pttNotFollowing' : 'stack_pttNotFollowingNoRetry');
+    this.notice = null;
+    this.core.view.flashListHint?.(i18n(key), STACK_NOTICE_MS, HINT_ERROR);
     return true;
   }
 
@@ -558,9 +566,6 @@ export class Handoff {
   // reopened by its code, #49), and the later list Backs are covered as well.
   // While the results' own search runs again behind their layer, PTT's next
   // frames are that search's, not an answer: nothing is covered then.
-  // Inside the digest PTT's Left stays in it (#328): it covers the Backs down
-  // to the digest itself, and the later ones (to its full list) follow. The
-  // digest's caption is its searches' too, so only the answered Left tells it.
   coverListLegs(board) {
     if (!this.legs.length || this.followTimer != null || this.presentedAt != null) return;
     if (this.core.listSession?.repeatsLayerSearch?.()) return;
@@ -570,13 +575,7 @@ export class Handoff {
       !this.jumpBack && sameBoard(this.board, board);
     if (!(condition(this) || fromArticle)) return;
     const facts = searchGateFacts(this.core);
-    if (this.legs.every(condition) && isFullBoardListFrame(facts, board)) return this.coverLegs(this.legs.length);
-    if (!condition(this) || !this.digest || this.core.commandQueue?.inFlightKind || !showsDigestFooter(facts)) return;
-    // The Backs whose page is in the digest, from the first. When the last of
-    // them shows results, their search runs again there, as on the full list.
-    let count = 0;
-    while (count < this.legs.length && condition(this.legs[count]) && this.legs[count].digest) count++;
-    if (count) this.coverLegs(count);
+    if (this.legs.every(condition) && isFullBoardListFrame(facts, board)) this.coverLegs(this.legs.length);
   }
 
   // PTT's one Left answered the first `count` later Backs too.
@@ -641,8 +640,9 @@ export class Handoff {
     const leg = {
       level: left.kind, target: revealed?.page.kind || null, id: revealed?.page.id,
       address: revealed?.page.address || null,
-      results: !!revealed?.page.results, digest: !!revealed?.page.digest,
-      board: revealed?.jumpBack?.board || left.board, jumpBack: revealed?.jumpBack || null,
+      results: !!revealed?.page.results,
+      board: (revealed?.page.kind === PAGE.ARTICLE_LIST && revealed.page.board) || revealed?.jumpBack?.board || left.board,
+      jumpBack: revealed?.jumpBack || null, left: left.board || null,
       targetPost: revealed?.post || null, identity: left.kind === PAGE.ARTICLE ? last.id : null
     };
     // PTT is not following: the page is revealed and nothing is sent for it.
@@ -733,6 +733,19 @@ export class Handoff {
   sendFollow() {
     if (this.ended || this.stalled) return;
     this.followTimer = null;
+    // A page left for the mailbox with no way back (#325), reached by a later
+    // Back: as on a first Back to it (NavigationStack.begin), PTT is brought
+    // by address from here on. The page itself has none, so it stays as one
+    // PTT did not follow, with no bug; each Back below it brings PTT there.
+    // Backs already made past it go straight to the last page revealed.
+    if (this.jumpBack?.kind === NO_ROUTE_BACK.kind) {
+      const last = this.legs[this.legs.length - 1];
+      if (last) Object.assign(this, last);
+      this.legs = [];
+      this.mark('unrouted', { level: this.level, target: this.target });
+      this.bringFirst();
+      return;
+    }
     if (this.follow?.(this.level, this.jumpBack, !!this.layer && !this.legs.length)) {
       return this.mark('sent', { level: this.level, target: this.target });
     }
@@ -779,6 +792,8 @@ export class Handoff {
       // results, presents itself again once it has.
       const board = listBoard(core);
       if (!board) return;
+      // A gem directory being left (#325) presents itself again first.
+      if (this.left && board === this.left && !sameBoard(board, this.board)) return;
       if (!sameBoard(board, this.board)) return this.end('unexpected');
       this.coverListLegs(board);
     }
@@ -799,7 +814,7 @@ export class Handoff {
       return;
     }
     const pageState = core.buf.pageState;
-    if (this.jumpBack && core.aidNavigation?.active) return;
+    if (this.jumpBack && (core.aidNavigation?.active || core.listRoute?.active)) return;
     if (!this.target) {
       // The page being left until a session presents its page; any other
       // screen is PTT's answer.

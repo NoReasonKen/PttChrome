@@ -231,8 +231,13 @@ export const App = function() {
   this.pageRoute = new PageRoute(commandQueuePort({
     queue: this.commandQueue,
     buf: this.buf,
-    post: () => this.aidNavigation.currentPostAid(),
-    connected: () => this.isConnected()
+    // A gem item (#325) shows the URL line of the post it copies: it is no
+    // article of that board's, its address is its digest's.
+    post: () => (this.listSession?.gemArticleShown?.() ? null : this.aidNavigation.currentPostAid()),
+    connected: () => this.isConnected(),
+    openingDigestItem: key => this.listSession?.noteGemRoute?.(key),
+    // gem.c's pager takes no s<board>: a route from it backs out first.
+    gemItemShown: () => !!this.listSession?.gemArticleShown?.()
   }));
   this.articleShortcutSearch = new ArticleShortcutSearch(this);
   // A failed article operation holds the article until pull-to-refresh (#193).

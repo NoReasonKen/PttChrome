@@ -394,23 +394,18 @@ describe("upstream pttbbs 產的新信提示（menu.c#redraw_title）", () => {
   const plain = screenAt(mainMenuFx, "menu");
   const mail = screenAt(mainMenuNewMailFx, "menu");
 
-  test("有新信：收件匣、首頁儀表板、手機 App Bar 都看得出來；主功能表照樣認得", () => {
+  // The inbox's mail state is also the mobile App Bar's hint (#325).
+  test("有新信：收件匣（與手機 App Bar）、首頁儀表板都看得出來；主功能表照樣認得", () => {
     expect(newMailOnScreen(mail.rowTexts[0], mail.buf.pageState)).toBe(true);
     expect(hasNewMail(mail.rowTexts[0])).toBe(true);
-    expect(appBarFromFacts(mail.facts, { pageState: mail.buf.pageState })).toMatchObject({
-      kind: "menu",
-      newMail: true,
-    });
+    expect(appBarFromFacts(mail.facts, { pageState: mail.buf.pageState })).toMatchObject({ kind: "menu" });
     expect(isHomeScreen(mail.facts)).toBe(true);
   });
 
-  test("沒有新信：三處都是 false", () => {
+  test("沒有新信：兩處都是 false", () => {
     expect(newMailOnScreen(plain.rowTexts[0], plain.buf.pageState)).toBe(false);
     expect(hasNewMail(plain.rowTexts[0])).toBe(false);
-    expect(appBarFromFacts(plain.facts, { pageState: plain.buf.pageState })).toMatchObject({
-      kind: "menu",
-      newMail: false,
-    });
+    expect(appBarFromFacts(plain.facts, { pageState: plain.buf.pageState })).toMatchObject({ kind: "menu" });
   });
 });
 

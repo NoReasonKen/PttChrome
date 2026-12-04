@@ -109,13 +109,3 @@
     opacity: 0.6;
   }
 }
-
-.mobileAppBarBadge {
-  flex: none;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: var(--mobile-chrome-badge);
-  color: var(--mobile-chrome-on-badge);
-  font-size: 12px;
-  line-height: 18px;
-}

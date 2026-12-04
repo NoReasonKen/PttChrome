@@ -19,6 +19,8 @@ import {
 import { recordFor } from "../../src/js/reading_record";
 import { setupI18n, i18n } from "../../src/js/i18n";
 
+import homeCss from "../../src/components/HomeDashboard/HomeDashboard.css?raw";
+
 beforeAll(() => {
   setupI18n();
 });
@@ -195,7 +197,7 @@ test("手機：不畫大標題（在 App Bar）；「開信箱」一直都在，
   unmount();
   render(<HomeDashboard pttchrome={{ homeDashboard: fakeHome({ newMail: true }), mobile: true }} />);
   const newMail = root().querySelector(".homeHeader [data-home-mail]");
-  expect(newMail.textContent).toBe(i18n("home_newMail") + " · " + i18n("home_openMail"));
+  expect(newMail.textContent).toBe(i18n("home_openMail"));
   expect(newMail.hasAttribute("data-new-mail")).toBe(true);
   expect(root().querySelector(".homeTitle")).toBeNull();
 });
@@ -326,4 +328,12 @@ test("another dashboard copy unmounting leaves the shown dashboard registered", 
   home.detachRoot(copy);
   expect(home.rootElement()).toBe(el);
   copy.remove();
+});
+
+test("新信閃動由 data-new-mail 驅動；CSS 有 reduced-motion 時關動畫、留穩定的紅底、沒有紅框或光圈（#325）", () => {
+  expect(homeCss).toMatch(/\.homeMail\[data-new-mail\][^}]*animation:\s*homeMailPulse/);
+  const reduced = homeCss.match(/prefers-reduced-motion: reduce\) \{[^}]*\}[^}]*\}/)[0];
+  expect(reduced).toMatch(/\.homeMail\[data-new-mail\][^}]*animation:\s*none/);
+  expect(reduced).toMatch(/background:\s*#d71f1f/);
+  expect(reduced).not.toMatch(/box-shadow|border/);
 });

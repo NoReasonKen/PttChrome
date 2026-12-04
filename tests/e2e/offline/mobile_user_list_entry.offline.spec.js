@@ -238,3 +238,114 @@ test.describe('keys on the online user list', () => {
     expect(await guardHits(page)).toEqual([]);
   });
 });
+
+// The mailbox opened from the inbox's new-mail item over the user list
+// (#325): PTT keeps no path back from the mailbox, so Back brings it there by
+// Ctrl+Z u, in the view the list was left in.
+test.describe('the mailbox over the user list', () => {
+  const LIST_LAYER = '[data-stack-layer="articleList"]:not([data-stack-parked])';
+  const mailListShown = (page) => page.waitForFunction(() => {
+    const app = window.__app;
+    const ls = app.listSession;
+    return ls.state === 'active' && ls._renderMode === 'buffer' && ls.isMailList() && app.commandQueue.idle &&
+      !app.buf._settleTimer && !document.querySelector('[data-stack-layer]:not([data-stack-parked])');
+  });
+  // Where the list is read: the user on its top card in view, its offset,
+  // and the selected number.
+  const readAt = (page) => main(page).evaluate((el) => {
+    const view = el.querySelector('.listBodyView') || el;
+    const top = view.getBoundingClientRect().top;
+    const card = [...el.querySelectorAll('.listCard[data-user-id]')].find((c) => c.getBoundingClientRect().bottom > top + 1);
+    return {
+      top: card && card.dataset.userId, offset: card && Math.round(card.getBoundingClientRect().top - top),
+      num: window.__app.listSession._selectedNum
+    };
+  });
+  const keysSince = (page, n) => page.evaluate((i) => window.__userListSent.slice(i).join('').replace(/\f/g, ''), n);
+
+  // The title row's 你有新信件 raises the new-mail item.
+  const raiseMail = (page) => page.evaluate(() => {
+    window.__userListServer.state.newMail = true;
+    window.__stubWSSent('\f');
+  });
+
+  async function openMailOver(page, { raise = true } = {}) {
+    if (raise) await raiseMail(page);
+    await page.locator('.messageInboxInline [data-inbox-bell]').tap();
+    await page.locator('.messageInboxInline [data-inbox-open-mail]').tap();
+    await mailListShown(page);
+    expect((await stackPages(page)).slice(0, 2)).toEqual(['home:【休閒聊天】', 'articleList:【休閒聊天】']);
+    expect(await stackPages(page)).toHaveLength(3);
+  }
+
+  test('Back shows the user list at once, and PTT is brought back by Ctrl+Z u', async ({ page }) => {
+    await openUserList(page, { count: 30 });
+    await openMailOver(page);
+    const before = await sent(page);
+    await ptt.sendKey(page, 'ArrowLeft');
+    await expect(page.locator(LIST_LAYER)).toBeVisible();
+    await expect(page.locator(LIST_LAYER).locator('.listCard[data-user-id="user001"]')).toBeVisible();
+    await expect(page.locator(LIST_LAYER)).toHaveCount(0, { timeout: 10000 });
+    await userListActive(page);
+    expect(await keysSince(page, before)).toBe('\x1au');
+    expect(await userListSurface(page)).toBe('list:all');
+    expect(await stackPages(page)).toEqual(['home:【休閒聊天】', 'articleList:【休閒聊天】']);
+    expect((await cardIds(page))[0]).toBe('user001');
+    expect(await guardHits(page)).toEqual([]);
+
+    // The dashboard is still below it.
+    await ptt.sendKey(page, 'ArrowLeft');
+    await expect(dashboard(page)).toBeVisible();
+  });
+
+  test('Back keeps where the list was read: its scroll and its selection, with PTT\'s cursor on it', async ({ page }) => {
+    await openUserList(page, { count: 60 });
+    // The mail comes first: PTT's redraw for it shows the page its cursor is on.
+    await raiseMail(page);
+    await expect(page.locator('.messageInboxInline [data-inbox-bell]')).toBeVisible();
+    for (let i = 0; i < 2; i++) {
+      await ptt.sendKey(page, 'PageDown');
+      await userListActive(page);
+    }
+    // PgDn scrolls smoothly: the place left is where the scroll comes to rest.
+    let left = null;
+    await expect.poll(async () => {
+      const previous = left;
+      left = await readAt(page);
+      return JSON.stringify(previous) === JSON.stringify(left);
+    }, { intervals: [200] }).toBe(true);
+    expect(left.num).toBeGreaterThan(10);
+    expect(left.top).not.toBe('user001');
+    await openMailOver(page, { raise: false });
+    await ptt.sendKey(page, 'ArrowLeft');
+    await expect(page.locator(LIST_LAYER)).toBeVisible();
+    await expect(page.locator(LIST_LAYER)).toHaveCount(0, { timeout: 10000 });
+    await userListActive(page);
+    expect(await readAt(page)).toEqual(left);
+    // PTT's cursor follows the selection.
+    await expect.poll(() => page.evaluate(() => window.__userListServer.state.cursor)).toBe(left.num);
+    expect(await guardHits(page)).toEqual([]);
+  });
+
+  test('the friends view is shown again with f when PTT shows all users', async ({ page }) => {
+    await openUserList(page, { count: 30, friends: [3, 12] });
+    await ptt.sendKey(page, 'f');
+    await expect.poll(() => cardIds(page)).toEqual(['user003', 'user012']);
+    await userListActive(page);
+    await openMailOver(page);
+    // The account's view flag changed meanwhile (another login, say).
+    await page.evaluate(() => { window.__userListServer.state.view = 'all'; });
+    const before = await sent(page);
+    await ptt.sendKey(page, 'ArrowLeft');
+    await expect(page.locator(LIST_LAYER)).toBeVisible();
+    await expect(page.locator(LIST_LAYER)).toHaveCount(0, { timeout: 10000 });
+    await userListActive(page);
+    // Ctrl+Z u, then f once (the list's own page reads may follow).
+    expect(await keysSince(page, before)).toMatch(/^\x1auf(?![fF])/);
+    expect(await userListSurface(page)).toBe('list:friends');
+    expect(await view(page)).toBe('friends');
+    expect(await cardIds(page)).toEqual(['user003', 'user012']);
+    expect(await stackPages(page)).toEqual(['home:【休閒聊天】', 'articleList:【休閒聊天】']);
+    expect(await guardHits(page)).toEqual([]);
+  });
+});

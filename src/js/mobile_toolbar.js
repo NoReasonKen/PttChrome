@@ -60,8 +60,8 @@
 //   contentTools：「更多」裡的全選／上傳圖片／圖片上傳紀錄。主功能表（含子選單）不給：那裡沒有
 //            內容可選、上傳也只能退回複製到剪貼簿，卻會把 sheet 撐到蓋住整個選單（遮罩點不到）。
 //   search ：可開的搜尋種類，與鍵盤攔截同一個判準（article_search.availableSearchKinds）。
-//   digest ：文摘（Tab，#298）是模式不是搜尋：「更多」裡一項，'digest'（進入）或 'digestLeave'
-//            （在文摘裡離開），文章列表才有。
+//   digest ：文摘（Tab，#298）不是搜尋：「更多」裡一項 'digest'，文章列表才有。文摘是精華區
+//            的一個目錄（#325），用返回離開，沒有「離開文摘」。
 //   appBar ：頂部 App Bar 的標題（mobile_app_bar.js），同一次計算、同一個通知。
 // 判準刻意不看好讀開關：推鈕送的是 X，好讀關掉時就是 PTT 原生推文。
 
@@ -70,7 +70,8 @@ import { atPagerStatusRow } from './long_push_gate';
 import { availableSearchKinds, digestKindOf, searchGateFacts } from './article_search';
 import { boardListContextKind, classifyBoardListScreen } from './board_list_parse';
 import { refreshTargetFromFacts, refreshOffered, homeDashboardShown } from './screen_refresh';
-import { isMailListTitleRow } from './screen_titles';
+import { isGemListTitleRow, isMailListTitleRow } from './screen_titles';
+import { isGemListFooter } from './screen_captions';
 import { OWNER_ARTICLE_LIST } from './list_render_owner';
 import { appBarFromFacts, sameAppBar, EMPTY_APP_BAR } from './mobile_app_bar';
 import { MOBILE_KEYPAD_PUSH_KEY } from './mobile_layout';
@@ -80,7 +81,7 @@ import { screenPages } from './input_page';
 export const EMPTY_TOOLBAR_CONTEXT = Object.freeze({
   push: false, reply: false, mail: false, share: false, threadNav: false, post: false, postMail: false,
   unreadJump: false, aidJump: false, markAllRead: false, boardCountsSwitch: false, boardCounts: false, boardSort: false, boardSortFavorites: false, help: false, contentTools: false, refresh: false, end: false,
-  userListToggle: null, userQuery: false, postInfo: false, boardInfo: false, boardNotes: false, whereAmI: false, pollResults: false, articleMovie: false, queryPage: false, search: [], digest: null, boardJump: false, appBar: EMPTY_APP_BAR, locked: false
+  userListToggle: null, gemList: false, gemArticle: false, gemOrigin: false, userQuery: false, postInfo: false, boardInfo: false, boardNotes: false, whereAmI: false, pollResults: false, articleMovie: false, queryPage: false, search: [], digest: null, boardJump: false, appBar: EMPTY_APP_BAR, locked: false
 });
 
 // 送鍵表：key 是 term_view.sendKeyAsUser 的 keyName（單字元或 KeyMap 裡的具名鍵），
@@ -127,8 +128,10 @@ export function hasHelpHint(lastRowText) {
 export const TOOLBAR_SLOT_COUNT = 6;
 export function toolbarSlots(c) {
   const ctx = c || EMPTY_TOOLBAR_CONTEXT;
-  const first = ctx.push ? 'push' : ctx.search && ctx.search.length ? 'search' : null;
-  const second = ctx.reply ? 'reply' : ctx.post ? 'post' : null;
+  // A gem item (#325) is read-only: push and reply keep their places, greyed.
+  // A gem directory keeps the post slot, greyed.
+  const first = ctx.push || ctx.gemArticle ? 'push' : ctx.search && ctx.search.length ? 'search' : null;
+  const second = ctx.reply || ctx.gemArticle ? 'reply' : ctx.post || ctx.gemList ? 'post' : null;
   return [first, second, 'refresh', 'end', 'keys', 'more'];
 }
 
@@ -140,6 +143,10 @@ export const THREAD_NAV_KEYS = Object.freeze([
   { key: 'b', label: 'mobileToolbar_articlePrev' },
   { key: 'f', label: 'mobileToolbar_articleNext' }
 ]);
+
+// The article keys a gem item (#325) takes in gem.c's pager
+// (more_list_nav_cmds): the previous and next item. The thread keys are greyed.
+export const GEM_NAV_KEYS = Object.freeze(['b', 'f']);
 
 // The mailbox is a list (End, help work) but no article list: its title row
 // names the board last visited, and the article list's entrances (post, jump
@@ -161,22 +168,30 @@ export function toolbarContextFromFacts(facts, pageState, opts) {
   // 狀態列留著，光看底列還是 pager；這時推／回文／到底按下去只會打進 prompt。
   const pager = pageState === 3 && !facts.inputField && atPagerStatusRow(last);
   const mail = pager && parsePagerFooterContext(last) === 'mail';
-  const article = pager && !mail;
   const o = opts || {};
+  // A gem item read over its directory (#325, opts.gemArticle): a read-only
+  // copy of a post. A gem directory: the board's digest or one in it.
+  const gemArticle = pager && !mail && !!o.gemArticle;
+  const gemList = !pager && !facts.inputField && isGemListTitleRow((facts.rowTexts || [])[0] || '') && isGemListFooter(last);
+  const article = pager && !mail && !gemArticle;
   const lists = !facts.inputField && (isArticleList(facts) || isMailList(facts) || !!classifyBoardListScreen(facts));
   const menu = boardListContextKind(facts) === 'menu';
   const userListToggle = pager ? null : userListToggleTarget(facts);
   // The user list (#199) is held like an article list, but has no posts.
-  const articles = !pager && !userListToggle && isArticleList(facts);
+  const articles = !pager && !userListToggle && !gemList && isArticleList(facts);
   // The mailbox's post slot writes a new mail (#230).
   const mailbox = !pager && isMailList(facts);
   return {
     push: article,
-    reply: pager,
+    reply: pager && !gemArticle,
     mail: mail,
-    share: article,
+    share: article || gemArticle,
     switchBoard: article,
-    threadNav: article,
+    threadNav: article || gemArticle,
+    gemArticle: gemArticle,
+    gemList: gemList,
+    // 到原文 needs the core's say (mobileToolbarContext): the item's URL line.
+    gemOrigin: false,
     post: articles || mailbox,
     postMail: mailbox,
     unreadJump: articles,
@@ -198,7 +213,7 @@ export function toolbarContextFromFacts(facts, pageState, opts) {
     })),
     end: pager || lists,
     search: availableSearchKinds(facts),
-    // The digest entry (More sheet): 'digest' or 'digestLeave', never over a mailbox.
+    // The digest entry (More sheet): 'digest', never over a mailbox.
     digest: articles ? digestKindOf(facts) : null,
     // Going to a board is navigation, no search kind of the article list's sheet.
     boardJump: articles,
@@ -235,12 +250,18 @@ export function mobileToolbarContext(core) {
   const view = (core && core.view) || {};
   const prev = core && core._screenContext && core._screenContext.appBar;
   const ls = core && core.listSession;
+  const gemArticle = !!(ls && ls.gemArticleShown && ls.gemArticleShown());
   const ctx = toolbarContextFromFacts(facts, core && core.buf ? core.buf.pageState : null, {
+    gemArticle: gemArticle,
     articleTitle: view._articleTitle,
     articleBoard: view._articleBoard,
     articleTime: view._articleTime,
     articleByline: view._articleByline,
     prev: prev,
+    // The gem directory the stack knows is shown (#325): its title, while
+    // 你有新信件 hides it from PTT's title row.
+    gemTitle: (core && core.navigationStack && core.navigationStack.shownGemTitle &&
+      core.navigationStack.shownGemTitle()) || '',
     connected: !!(core && core.conn && core.conn.isConnected),
     listOpened: !!(ls && ls.currentAnchor && ls.currentAnchor()),
     home: homeDashboardShown(core),
@@ -258,12 +279,15 @@ export function mobileToolbarContext(core) {
   const er = core && core.easyReading;
   const aidJump = (ctx.post && ls && ls.aidJumpBoard && ls.aidJumpBoard()) ||
     (ctx.switchBoard && er && er.aidJumpBoard && er.aidJumpBoard());
-  return aidJump ? { ...withMovie, aidJump: true } : withMovie;
+  const withAid = aidJump ? { ...withMovie, aidJump: true } : withMovie;
+  const gemOrigin = ctx.gemArticle && core.aidNavigation && core.aidNavigation.gemOriginTarget &&
+    !!core.aidNavigation.gemOriginTarget();
+  return gemOrigin ? { ...withAid, gemOrigin: true } : withAid;
 }
 
 const FLAGS = [
   'push', 'reply', 'mail', 'share', 'switchBoard', 'threadNav', 'post', 'postMail', 'unreadJump', 'aidJump', 'markAllRead', 'boardCountsSwitch', 'boardCounts', 'boardSort', 'boardSortFavorites', 'help', 'contentTools', 'refresh', 'end',
-  'boardJump', 'userQuery', 'postInfo', 'boardInfo', 'boardNotes', 'whereAmI', 'pollResults', 'articleMovie', 'queryPage', 'locked'
+  'boardJump', 'userQuery', 'postInfo', 'boardInfo', 'boardNotes', 'whereAmI', 'pollResults', 'articleMovie', 'queryPage', 'locked', 'gemList', 'gemArticle', 'gemOrigin'
 ];
 
 export function sameToolbarContext(a, b) {

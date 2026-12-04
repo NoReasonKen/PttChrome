@@ -9,6 +9,8 @@ import {
   searchSheetKinds,
   withBoardJump,
   digestKindOf,
+  FILTER_KINDS,
+  filterDef,
   buildSearchSteps,
   filterKindOfKey,
   isSearchPromptFrame,
@@ -133,8 +135,14 @@ function nativeCore(frame) {
 
 // The page stack as a Tab sees it: `captured`, what captureDigest keeps.
 const stack = (captured) => ({
-  captureDigest: vi.fn(() => captured), digestEntered: vi.fn(), leaveSearchPages: vi.fn(), searchEnded: vi.fn(),
+  captureDigest: vi.fn(() => captured), gemEntered: vi.fn(), searchEnded: vi.fn(),
 });
+// The board's digest in its gem area (gem.c#a_menu), as Tab opens it.
+function gem() {
+  const f = list(" 精華列表  (F)寄回信箱 (c)複製項目 (→)讀取資料 (/)搜尋", { listOwner: null });
+  f.rowTexts[0] = "【精華文章】  ◆ [文摘]  看板《Test》";
+  return f;
+}
 
 describe("keys and availability", () => {
   test.each([
@@ -151,20 +159,20 @@ describe("keys and availability", () => {
     expect(filterKindOfKey("g")).toBeNull();
     expect(filterKindOfKey("a")).toBeNull();
   });
-  test("Tab leaves the digest it is in", () => {
-    expect(filterKindOfKey("Tab", list(DIGEST))).toBe("digestLeave");
-    expect(filterKindOfKey("Tab", list(FULL))).toBe("digest");
+  // PTT's digest is a directory of the gem area (#325), no state of the list
+  // that Tab would leave: Tab enters it wherever it is pressed.
+  test("Tab is the digest's entry", () => {
+    expect(filterKindOfKey("Tab")).toBe("digest");
   });
   test("the article list's sheet kinds are PTT's filters; the board jump is not one of them", () => {
     const kinds = ["title", "author", "push", "price", "mark", "sameTitle", "newPost"];
     expect(availableSearchKinds(list(FULL))).toEqual(kinds);
-    // PTT's key table works inside the digest too (read_common_cmds under digest_comms).
-    expect(availableSearchKinds(list(DIGEST))).toEqual(kinds);
   });
-  test("the digest is a mode with its own entry: enter, or leave inside it", () => {
+  test("the digest has one entry, and no kind leaves it", () => {
     expect(digestKindOf(list(FULL))).toBe("digest");
     expect(digestKindOf(list(RESULTS))).toBe("digest");
-    expect(digestKindOf(list(DIGEST))).toBe("digestLeave");
+    expect(FILTER_KINDS).not.toContain("digestLeave");
+    expect(filterDef("digestLeave")).toBeNull();
     expect(digestKindOf({ rowTexts: blank(), rows: ROWS, listOwner: null })).toBeNull();
   });
   test("no filter on the mailbox, a board list, an open prompt or an article", () => {
@@ -186,9 +194,6 @@ describe("keys and availability", () => {
     expect(shouldInterceptSearchKey({ key: "A", facts, prefs, ctrlKey: true })).toBe(false);
     expect(shouldInterceptSearchKey({ key: "A", facts: list(FULL, { listOwner: "board-list" }), prefs })).toBe(false);
     expect(shouldInterceptSearchKey({ key: "A", facts, prefs: { ...prefs, enableEasyReading: false } })).toBe(false);
-    // The digest keeps the search keys and adds Tab.
-    expect(shouldInterceptSearchKey({ key: "S", facts: list(DIGEST), prefs })).toBe(true);
-    expect(shouldInterceptSearchKey({ key: "Tab", facts: list(DIGEST), prefs })).toBe(true);
     expect(shouldInterceptSearchKey({ key: "Tab", facts: list(FULL, { listOwner: "board-list" }), prefs })).toBe(false);
   });
   test("the help menu asks whether the list takes a key", () => {
@@ -273,7 +278,6 @@ describe("steps", () => {
     ["sameTitle", "S"],
     ["newPost", "\x08"],
     ["digest", "\t"],
-    ["digestLeave", "\t"],
   ])("%s is one step with no prompt", (kind, key) => {
     const steps = buildSearchSteps(kind, "");
     expect(steps).toHaveLength(1);
@@ -293,16 +297,13 @@ describe("steps", () => {
     expect(onAid).toHaveBeenLastCalledWith(null);
     expect(steps[1].expect(null, list(RESULTS))).toBe(true);
   });
-  test("one-step landing: results for S and Backspace, the digest for Tab", () => {
+  test("one-step landing: results for S and Backspace; Tab lands in the gem area, never on a 文摘列表 list", () => {
     const [same] = buildSearchSteps("sameTitle", "");
     expect(same.expect(null, list(RESULTS))).toBe(true);
     expect(same.expect(null, list(FULL))).toBe(false);
     const [enter] = buildSearchSteps("digest", "");
-    expect(enter.expect(null, list(DIGEST))).toBe(true);
+    expect(enter.expect(null, list(DIGEST))).toBe(false);
     expect(enter.expect(null, list(RESULTS))).toBe(false);
-    const [leave] = buildSearchSteps("digestLeave", "");
-    expect(leave.expect(null, list(FULL))).toBe(true);
-    expect(leave.expect(null, list(DIGEST))).toBe(false);
   });
 });
 
@@ -398,49 +399,31 @@ describe("same title (S)", () => {
     settle(list(RESULTS));
     expect(readSearchResultsContext(core, "Test").filters.map((f) => f.kind)).toEqual(["title", "sameTitle"]);
   });
-  // Inside the digest `#AID` selects no row: S is kept by the digest row it
-  // ran on and its title, read from the list's selected row, so no Q goes out
-  // first (#328).
-  test("inside the digest, S from the mobile easy-reading list is kept by its digest row and title, with no Q", () => {
-    const { core, queue, sent, settle } = nativeCore(list(DIGEST));
+  // From the mobile easy-reading list, an S added to results is kept by the
+  // result row it ran on and its title, so it can run again (#325).
+  test("S added to results from the mobile easy-reading list is kept by its row and title", () => {
+    const { core, queue, sent, settle } = nativeCore(list(RESULTS));
     mobileList(core, queue);
     core._title = "□ [Talk] Beta topic";
-    core._num = 2;
+    core._num = 3;
+    recordSearchResults(core, { board: "Test", filters: [{ kind: "title", value: "Talk" }] });
     expect(tryOpenSearchModal(core, "S", null)).toBe(true);
     expect(sent).toEqual(["S\f"]);
-    settle(list(DIGEST));
-    expect(core.searchInFlight).toBe(false);
-    expect(readSearchResultsContext(core, "Test").filters).toEqual([
-      { kind: "digest", value: "" },
-      { kind: "thread", num: 2, title: "□ [Talk] Beta topic" },
+    settle(list(RESULTS));
+    const kept = readSearchResultsContext(core, "Test");
+    expect(kept.filters).toEqual([
+      { kind: "title", value: "Talk" },
+      { kind: "sameTitle", num: 3, title: "□ [Talk] Beta topic" },
     ]);
-    expect(validateSearchResultsContext(readSearchResultsContext(core, "Test"), "Test")).not.toBeNull();
-    // A second S there is refused, as PTT would do nothing.
+    expect(validateSearchResultsContext(kept, "Test")).toEqual(kept);
     expect(filterRefusal("sameTitle", searchModeOf(core))).toBe("search-applied");
-  });
-  test("inside the digest, S without a row number, or off the mobile list, stays live-only", () => {
-    const pinned = nativeCore(list(DIGEST));
-    mobileList(pinned.core, pinned.queue);
-    pinned.core._title = "□ [Talk] Beta topic";
-    tryOpenSearchModal(pinned.core, "S", null);
-    pinned.settle(list(DIGEST));
-    expect(readSearchResultsContext(pinned.core, "Test").filters.map((f) => f.kind)).toEqual(["digest", "sameTitle"]);
-    const desktop = nativeCore(list(DIGEST));
-    desktop.core._title = "□ [Talk] Beta topic";
-    desktop.core._num = 2;
-    tryOpenSearchModal(desktop.core, "S", null);
-    expect(desktop.sent).toEqual(["S\f"]);
-    desktop.settle(list(DIGEST));
-    expect(readSearchResultsContext(desktop.core, "Test").filters.map((f) => f.kind)).toEqual(["digest", "sameTitle"]);
   });
   test("a replayable S (a thread) refuses a second S like a same-title one", () => {
     const thread = { kind: "thread", aid: "1gIeu-3A", title: "[Talk] x" };
-    const mode = { select: true, digest: false, conditions: [thread] };
+    const mode = { select: true, conditions: [thread] };
     expect(filterRefusal("sameTitle", mode)).toBe("search-applied");
     expect(filterRefusal("newPost", mode)).toBeNull();
     expect(filterRefusal("sameTitle", { ...mode, select: false })).toBeNull();
-    const row = { kind: "thread", num: 2, title: "[Talk] x" };
-    expect(filterRefusal("sameTitle", { select: true, digest: true, conditions: [row] })).toBe("search-applied");
   });
   test("it works on the cursor row, so nothing is held back when no title shows", () => {
     const { core, sent } = nativeCore(list(FULL));
@@ -488,27 +471,10 @@ describe("running a filter", () => {
     expect(onFail).toHaveBeenCalledWith("search-needs-results");
     expect(sent).toEqual([]);
   });
-  test("searchModeOf: results, the digest, and a search made inside the digest", () => {
-    expect(searchModeOf(nativeCore(list(FULL)).core)).toMatchObject({ digest: false, select: false });
-    expect(searchModeOf(nativeCore(list(RESULTS)).core)).toMatchObject({ digest: false, select: true });
-    const { core } = nativeCore(list(DIGEST));
-    expect(searchModeOf(core)).toMatchObject({ digest: true, select: false });
-    recordSearchResults(core, { board: "Test", filters: [{ kind: "digest", value: "" }, { kind: "title", value: "a" }] });
-    expect(searchModeOf(core)).toMatchObject({ digest: true, select: true });
-  });
-  test("a search inside the digest keeps the digest's 文摘列表 caption and leads its context with the digest", () => {
-    const { core, sent, settle } = nativeCore(list(DIGEST));
-    expect(submitSearch(core, "title", "foo")).toBe(true);
-    settle(prompt("搜尋標題: ", DIGEST));
-    settle(list(DIGEST));
-    expect(core.searchInFlight).toBe(false);
-    expect(sent[sent.length - 1]).toBe("foo\r");
-    expect(readSearchResultsContext(core, "Test").filters).toEqual([
-      { kind: "digest", value: "" },
-      { kind: "title", value: "foo" },
-    ]);
-    // Replayable: the digest is entered first, then the condition.
-    expect(validateSearchResultsContext(readSearchResultsContext(core, "Test"))?.filters).toHaveLength(2);
+  test("searchModeOf: results or not; a 文摘列表 caption is no mode of its own", () => {
+    expect(searchModeOf(nativeCore(list(FULL)).core)).toEqual({ select: false, conditions: [] });
+    expect(searchModeOf(nativeCore(list(RESULTS)).core)).toEqual({ select: true, conditions: [] });
+    expect(searchModeOf(nativeCore(list(DIGEST)).core)).not.toHaveProperty("digest");
   });
   test("price submits A, waits for its prompt, then sends the digits", () => {
     const { core, sent, settle } = nativeCore(list(FULL));
@@ -561,44 +527,42 @@ describe("running a filter", () => {
     settle(notice);
     expect(readSearchResultsContext(core, "Test")).toBeNull();
   });
-  // The stacked pages above the board's full list go, and the digest keeps
-  // that list under it (#328): from results, the full list's own layer.
-  test("Tab enters the digest as PTT does: the search, the trail, the stacked pages go", () => {
+  // PTT's digest is a directory of the board's gem area (bbs.c#enter_digest,
+  // #325): it opens over the list Tab was pressed on, which stays as it was,
+  // with any search on it.
+  test("Tab from results opens the digest over them, and their search stays", () => {
     const { core, sent, settle } = nativeCore(list(RESULTS));
     recordSearchResults(core, { board: "Test", filters: [{ kind: "title", value: "foo" }] });
     core.articleShortcutSearch = { noteOtherSearch: vi.fn() };
-    core.navigationStack = stack(null);
+    const page = {};
+    core.navigationStack = stack(page);
     expect(tryOpenSearchModal(core, "Tab", null)).toBe(true);
     expect(sent).toEqual(["\t\f"]);
-    expect(core.navigationStack.digestEntered).not.toHaveBeenCalled();
-    settle(list(DIGEST));
+    settle(gem());
     expect(core.searchInFlight).toBe(false);
-    expect(readSearchResultsContext(core, "Test")).toBeNull();
-    expect(core.navigationStack.digestEntered).toHaveBeenCalledWith(null, "Test");
-    expect(core.navigationStack.leaveSearchPages).not.toHaveBeenCalled();
-    expect(core.navigationStack.searchEnded).not.toHaveBeenCalled();
-    expect(core.articleShortcutSearch.noteOtherSearch).toHaveBeenCalled();
+    expect(core.navigationStack.gemEntered).toHaveBeenCalledWith(page);
+    expect(readSearchResultsContext(core, "Test").filters).toEqual([{ kind: "title", value: "foo" }]);
+    expect(core.articleShortcutSearch.noteOtherSearch).not.toHaveBeenCalled();
   });
-  test("Tab from the full list keeps it under the digest", () => {
-    const { core, settle } = nativeCore(list(FULL));
+  test("a board with no digest keeps its list, with the app's hint", () => {
+    const { core, settle, flashListHint } = nativeCore(list(FULL));
     const page = {};
     core.navigationStack = stack(page);
     tryOpenSearchModal(core, "Tab", null);
-    settle(list(DIGEST));
-    expect(core.navigationStack.digestEntered).toHaveBeenCalledWith(page, "Test");
+    settle(prompt("                        本看板還沒有文摘。"));
+    expect(core.searchInFlight).toBe(false);
+    expect(core.navigationStack.searchEnded).toHaveBeenCalledWith(page, false);
+    // The app's words (searchModal_noDigest) for PTT's notice.
+    expect(flashListHint).toHaveBeenCalledTimes(1);
+    expect(flashListHint.mock.calls[0][1]).toBe(3000);
   });
-  test("Tab inside the digest leaves it for the full list and drops the searches made there", () => {
-    const { core, sent, settle } = nativeCore(list(DIGEST));
-    recordSearchResults(core, { board: "Test", filters: [{ kind: "digest", value: "" }, { kind: "title", value: "a" }] });
-    core.navigationStack = stack(null);
-    expect(tryOpenSearchModal(core, "Tab", null)).toBe(true);
-    expect(sent).toEqual(["\t\f"]);
+  test("a 文摘列表 list is not where Tab lands", () => {
+    const { core, settle } = nativeCore(list(FULL));
+    core.navigationStack = stack({});
+    tryOpenSearchModal(core, "Tab", null);
     settle(list(DIGEST));
     expect(core.searchInFlight).toBe(true);
-    settle(list(FULL));
-    expect(core.searchInFlight).toBe(false);
-    expect(readSearchResultsContext(core, "Test")).toBeNull();
-    expect(core.navigationStack.leaveSearchPages).toHaveBeenCalledTimes(1);
+    expect(core.navigationStack.gemEntered).not.toHaveBeenCalled();
   });
   test("a Tab that does not land leaves the stack alone", () => {
     const { core, queue } = nativeCore(list(FULL));
@@ -606,8 +570,7 @@ describe("running a filter", () => {
     core.navigationStack = stack(page);
     tryOpenSearchModal(core, "Tab", null);
     queue.flush();
-    expect(core.navigationStack.leaveSearchPages).not.toHaveBeenCalled();
-    expect(core.navigationStack.digestEntered).not.toHaveBeenCalled();
+    expect(core.navigationStack.gemEntered).not.toHaveBeenCalled();
   });
   test("a busy operation swallows the key with its hint", () => {
     const { core, sent, flashListHint } = nativeCore(list(FULL));

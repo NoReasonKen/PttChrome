@@ -20,6 +20,8 @@
 import { charCells } from './string_util';
 
 export const WHEREAMI_TITLE = '我在哪?';
+// gem.c's title: a full-width question mark.
+export const GEM_WHEREAMI_TITLE = '我在哪？';
 const PATH_LABEL = '位置:';
 const PAUSE_TEXT = '請按任意鍵繼續';
 // Cells of one field and the space that follows it.
@@ -40,9 +42,12 @@ function cellSlice(text, from, to) {
   return out;
 }
 
-// Whether the screen is PTT's 我在哪 (its title on row 1, whatever else).
+// Whether the screen is PTT's 我在哪 (its title on row 1, whatever else): the
+// board's, or a gem directory's (parseGemWhereAmI).
 export function isWhereAmIScreen(rowTexts) {
-  return !!rowTexts && String(rowTexts[1] || '').trim() === WHEREAMI_TITLE;
+  if (!rowTexts) return false;
+  const title = String(rowTexts[1] || '').trim();
+  return title === WHEREAMI_TITLE || title.startsWith(GEM_WHEREAMI_TITLE);
 }
 
 // Whether the screen waits on pressanykey (the last row's bar).
@@ -102,4 +107,44 @@ export function parseWhereAmI(rowTexts) {
   if (names.length !== levels.length || names.some((n) => !n)) return null;
   if (levels.slice(1).some((level, i) => level.board !== names[i + 1])) return null;
   return { levels, path, names };
+}
+
+// A gem directory's 我在哪 (#325), gem.c#a_where_am_i (announce_cmd_whereami,
+// Ctrl-W / Ctrl-Y in the gem area, the board's digest included). From row 1:
+//   row 1      「我在哪？ 」 and the z path, `z-<n>-<n>…`: each level's cursor,
+//              1-based (`...` in place of middle levels that do not fit)
+//   row 2      the root's title
+//   rows 3..   one level per row, indented one column per level, "%2d. %s":
+//              its number in the level above and its title; the last is the
+//              item under the cursor (an empty directory's has no title). A
+//              deep path has the row 「... (中間已省略) ...」 for the levels left
+//              out
+//   last row   vmsg's pause
+const GEM_ELIDED = '... (中間已省略) ...';
+const GEM_LEVEL = /^\s*(\d+)\. ?(.*)$/;
+
+// The screen as { gem: true, zpath, levels: [{ num, title, elided? }] }, root
+// first (its num null), or null when it is not gem.c's 我在哪 or a row does
+// not read as gem.c prints it.
+export function parseGemWhereAmI(rowTexts) {
+  if (!rowTexts) return null;
+  const head = String(rowTexts[1] || '').trim();
+  if (!head.startsWith(GEM_WHEREAMI_TITLE)) return null;
+  const zpath = head.slice(GEM_WHEREAMI_TITLE.length).trim();
+  if (!/^z(-(\d+|\.\.\.))+$/.test(zpath)) return null;
+  const rootTitle = String(rowTexts[2] || '').trim();
+  if (!rootTitle) return null;
+  const levels = [{ num: null, title: rootTitle }];
+  for (let r = 3; r < rowTexts.length - 1; ++r) {
+    const text = String(rowTexts[r] || '').replace(/\s+$/, '');
+    if (!text.trim()) break;
+    if (text.trim() === GEM_ELIDED) {
+      levels.push({ num: null, title: GEM_ELIDED, elided: true });
+      continue;
+    }
+    const m = GEM_LEVEL.exec(text);
+    if (!m) return null;
+    levels.push({ num: Number(m[1]), title: m[2].trim() });
+  }
+  return levels.length > 1 ? { gem: true, zpath, levels } : null;
 }

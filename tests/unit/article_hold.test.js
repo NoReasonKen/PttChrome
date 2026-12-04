@@ -78,6 +78,16 @@ describe('ArticleHold', () => {
     expect(core.boardListSession.beginExternalNavigation).toHaveBeenCalled();
   });
 
+  // A stop by design (an empty mailbox over an article with no route back,
+  // #325) holds the article the same way, with no bug event.
+  test('a hold by design logs no bug', () => {
+    const { core, hints, logs } = makeCore();
+    core.articleHold.hold({ source: 'mailJump', reason: 'emptyMailboxNoRoute', message: 'mailJump_emptyNotReturned', cover: fakeCover(), bug: false });
+    expect(core.articleHold.held).toBe(true);
+    expect(logs).toEqual([]);
+    expect(hints).toEqual([{ text: i18n('mailJump_emptyNotReturned'), level: HINT_ERROR }]);
+  });
+
   test('keys wait with the message while the toolbar offers refresh under the article App Bar', () => {
     const { core } = makeCore();
     core.articleHold.hold({ source: 'articleResize', reason: 'fail', message: 'articleResize_failed', cover: fakeCover() });
@@ -159,6 +169,68 @@ describe('ArticleHold', () => {
     core.commandQueue.enqueue.mock.calls[0][0].onFail('timeout');
     expect(core.articleHold.held).toBe(true);
     expect(hints.at(-1)).toEqual({ text: i18n('articleHold_retryTimeout'), level: HINT_ERROR });
+  });
+
+  // A gem item (#325) is read in gem.c's pager, which is no READING pager:
+  // its footer never offers 回應. A hold over one recognises that pager as
+  // the item still shown, presents it as PTT shows it, and keeps it read
+  // over its directory (list_session.noteGemRoute), as before the hold.
+  describe('a hold over a gem item', () => {
+    const GEM_KEY = '【精華文章】Test ◆ [文摘]';
+    const GEM_ROW = '  瀏覽 第 1/4 頁 ( 25%)  目前顯示: 第 01~23 行  (f)下篇文章 (←)離開(h)說明 ';
+    const ITEM = { 0: 'W作者: carol (carol) 看板: Test', 23: GEM_ROW };
+    const overGem = () => {
+      const made = makeCore();
+      const { core } = made;
+      core.view._articleBoard = null;
+      core.listSession.gemItemKey = vi.fn(() => GEM_KEY);
+      // Parked, the list session no longer holds the directory.
+      core.listSession.beginExternalNavigation = vi.fn(() => { core.listSession.gemItemKey = () => null; });
+      core.listSession.noteGemRoute = vi.fn();
+      return made;
+    };
+
+    test('a pull presents the item as PTT shows it, still read over its directory', () => {
+      const { core, show, logs } = overGem();
+      core.articleHold.hold({ source: 'articleResize', reason: 'fail', message: 'articleResize_failed', cover: fakeCover() });
+      show(ITEM, 3);
+      core.commandQueue.enqueue = vi.fn(() => expect(core.listSession.noteGemRoute).toHaveBeenCalledWith(GEM_KEY));
+      expect(core.articleHold.retry()).toBe(true);
+      expect(core.articleHold.held).toBe(false);
+      expect(core.aidNavigation.refresh).not.toHaveBeenCalled();
+      expect(core.commandQueue.enqueue).toHaveBeenCalledWith(expect.objectContaining({ keys: '\f', kind: 'article-retry' }));
+      expect(logs.filter((l) => l.info.reason === 'unknownScreen')).toEqual([]);
+    });
+
+    test('an operation over the item that fails after parking the list holds it the same way', () => {
+      const { core, show } = overGem();
+      expect(core.articleHold.run('articleMovie')).toBe(true);
+      core.listSession.beginExternalNavigation();
+      core.articleHold.fail('articleMovie', { reason: 'timeout', message: 'articleHold_unpresented', parked: true });
+      show(ITEM, 3);
+      expect(core.articleHold.retry()).toBe(true);
+      expect(core.listSession.noteGemRoute).toHaveBeenCalledWith(GEM_KEY);
+    });
+
+    // PTT moved on to a board's article (a jump from the item): that one is
+    // no gem item.
+    test('a READING pager shown instead is presented as a board article', () => {
+      const { core, show } = overGem();
+      core.articleHold.hold({ source: 'aidNavigation', reason: 'miss', text: 'failed', cover: fakeCover() });
+      show({ 0: 'Body of article 610 by dan.', 23: READ_ROW }, 3);
+      expect(core.articleHold.retry()).toBe(true);
+      expect(core.listSession.noteGemRoute).not.toHaveBeenCalled();
+    });
+
+    test('over a board article, the same pager is a screen it cannot recognise', () => {
+      const { core, show, hints } = makeCore();
+      core.view._articleBoard = null;
+      core.articleHold.hold({ source: 'articleResize', reason: 'fail', message: 'articleResize_failed', cover: fakeCover() });
+      show(ITEM, 3);
+      expect(core.articleHold.retry()).toBe(false);
+      expect(core.articleHold.held).toBe(true);
+      expect(hints.at(-1)).toEqual({ text: i18n('articleHold_unknownScreen'), level: HINT_ERROR });
+    });
   });
 
   // A held failure over the mailbox or a mail (compose, #230): the hold's pull

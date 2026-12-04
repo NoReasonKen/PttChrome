@@ -306,6 +306,24 @@ describe("ReconnectResume（何時出發）", () => {
     });
   });
 
+  // A gem item copied from an article carries that article's URL line: the
+  // stack's digest address, not the URL line, says which page was read (#325).
+  test("a gem item resumes as the gem item, by its digest address", () => {
+    const h = harness();
+    const address = { kind: "digest", board: "Test", path: ["Beta"], item: "second", hints: { path: [2], item: 2 } };
+    h.core.navigationStack = { currentAddress: () => address, keptOffline: () => false };
+    h.settle(MAIN_MENU);
+    h.rr.capture(false);
+    h.settle(MAIN_MENU);
+    vi.advanceTimersByTime(OPEN_RESUME_DELAY_MS);
+    const plan = h.core.aidNavigation.startResume.mock.calls[0][0];
+    expect(plan).toMatchObject({ kind: "digest", board: "Test", address });
+    expect(plan.aid).toBeUndefined();
+    // The item's reading line is kept; a digest list position is not.
+    expect(plan.bookmark.article).toMatchObject({ lineIndex: 37 });
+    expect(plan.bookmark.list).toBeNull();
+  });
+
   test("在主功能表斷線 ⇒ 沒有東西可回", () => {
     const h = harness({ pageState: 0 });
     h.core.listSession.readingPosition = () => null;

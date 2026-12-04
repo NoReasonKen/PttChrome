@@ -1,6 +1,6 @@
 import {
   createPageStack, pushPage, popPage, revealTarget, withLayer, handoffStep, HANDOFF_IDLE_MS, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS,
-  backPastRevealed, spendsLayer, pageShown, popToList, withAddress, withArticleCode
+  backPastRevealed, spendsLayer, pageShown, withAddress, withArticleCode
 } from '../../src/js/page_stack';
 
 const list = (board, extra) => ({ kind: 'articleList', board, layer: true, ...extra });
@@ -53,6 +53,24 @@ describe('verified jump-back anchors', () => {
       expect(revealTarget(stack)).toEqual(withAddress(lower));
     }
   );
+
+  // The mailbox list opened from the inbox (#325) reveals the page it was
+  // opened from by the route kept on it; a list without that route does not.
+  test.each([['article', aidJumpBack], ['articleList', boardJumpBack]])(
+    'reveals the %s the mailbox list was opened from', (kind, jumpBack) => {
+      const lower = { kind, board: 'C_Chat', layer: true, jumpBack };
+      const stack = pushPage(pushPage(createPageStack(), lower), list('【郵件選單】'), { fromBelow: true });
+      expect(revealTarget(stack)).toEqual(withAddress(lower));
+      const plain = pushPage(pushPage(createPageStack(), { kind, board: 'C_Chat', layer: true }), list('【郵件選單】'), { fromBelow: true });
+      expect(revealTarget(plain)).toBeNull();
+    }
+  );
+
+  test('another board\'s list over a page with a route back reveals nothing', () => {
+    const lower = { kind: 'articleList', board: 'C_Chat', layer: true, jumpBack: boardJumpBack };
+    const stack = pushPage(pushPage(createPageStack(), lower), list('Gossiping'), { fromBelow: true });
+    expect(revealTarget(stack)).toBeNull();
+  });
 
   test('spends the revealed page jump-back anchor on Back', () => {
     const lower = { ...article('C_Chat'), layer: true, jumpBack: aidJumpBack };
@@ -307,75 +325,32 @@ describe('handoff readiness', () => {
   });
 });
 
-// #298: entering or leaving the digest pops the searches' pages only.
-const home = () => ({ kind: 'home', board: 'C_Chat', layer: true });
-
-test('popToList keeps the board list and what is below it, and drops the search pages above', () => {
-  let stack = pushPage(createPageStack(), home());
-  stack = pushPage(stack, list('C_Chat'), { fromBelow: true });
-  stack = pushPage(stack, article('C_Chat'), { fromBelow: true });
-  stack = pushPage(stack, list('C_Chat', { results: true }), { fromBelow: true });
-  stack = pushPage(stack, article('C_Chat'), { fromBelow: true });
-  const popped = popToList(stack, 'c_chat');
-  expect(popped.kept).toBe(1);
-  expect(popped.stack.pages.map(p => p.kind)).toEqual(['home', 'articleList']);
-  // The list is the real page again; the home layer is still what Back reveals.
-  expect(popped.stack.pages[1].layer).toBe(false);
-  expect(revealTarget(popped.stack)).toMatchObject({ kind: 'home' });
-});
-
-test('popToList: a list with nothing above it is kept as it is; results pages are not the base', () => {
-  const stack = pushPage(pushPage(createPageStack(), home()), list('C_Chat'), { fromBelow: true });
-  expect(popToList(stack, 'C_Chat').stack.pages).toHaveLength(2);
-  const onlyResults = pushPage(createPageStack(), list('C_Chat', { results: true }));
-  expect(popToList(onlyResults, 'C_Chat')).toBeNull();
-});
-
-test('popToList: no list of this board in the stack (an article base with its results) is null', () => {
-  let stack = pushPage(createPageStack(), article('C_Chat'));
-  stack = pushPage(stack, list('C_Chat', { results: true }), { fromBelow: true });
-  expect(popToList(stack, 'C_Chat')).toBeNull();
-  expect(popToList(stack, 'Other')).toBeNull();
-});
-
-// The digest (#298) is the list page in its other state (#328): the full list
-// is kept under it, Back from the digest reveals that full list, and leaving
-// the digest (Tab) leaves the full list as the real page.
-describe('the digest over its full list', () => {
-  const digested = () => {
-    let stack = pushPage(createPageStack(), home());
-    stack = pushPage(stack, list('C_Chat'), { fromBelow: true });
-    return pushPage(stack, list('C_Chat', { digest: true, layer: false }), { fromBelow: true });
-  };
-
-  test('Back from the digest reveals the full list', () => {
-    expect(revealTarget(digested())).toMatchObject({ kind: 'articleList', board: 'C_Chat' });
-    expect(revealTarget(digested()).digest).toBeUndefined();
+// A board's digest (#325) is a gem directory, a list of its own: it stacks over
+// the board's list it was opened from, a directory over its parent and an item
+// over its directory, each revealed by Back.
+describe('gem pages', () => {
+  const GEM = '【精華文章】';
+  test('the digest reveals its board\'s list, a directory its parent, an item its directory', () => {
+    const board = list('C_Chat');
+    let stack = pushPage(createPageStack(), board);
+    stack = pushPage(stack, list(GEM + 'C_Chat ◆ [文摘]'), { fromBelow: true });
+    expect(revealTarget(stack)).toBe(stack.pages[0]);
+    expect(stack.pages[0]).toEqual(withAddress(board));
+    const digest = stack.pages[1];
+    stack = pushPage(stack, list(GEM + 'C_Chat ◆ 收藏'), { fromBelow: true });
+    expect(revealTarget(stack)).toBe(digest);
+    const dir = stack.pages[2];
+    stack = pushPage(stack, article('C_Chat'), { fromBelow: true });
+    expect(revealTarget(stack)).toBe(dir);
   });
 
-  test('results searched in the digest reveal the digest, which reveals the full list', () => {
-    const stack = pushPage(withLayer(digested()), list('C_Chat', { digest: true, results: true }), { fromBelow: true });
-    expect(revealTarget(stack)).toMatchObject({ digest: true });
-    expect(revealTarget(stack).results).toBeUndefined();
-    const past = revealTarget(backPastRevealed(stack).stack);
-    expect(past).toMatchObject({ kind: 'articleList', board: 'C_Chat' });
-    expect(past.digest).toBeUndefined();
-  });
-
-  test('popToList drops the digest and its searches for the full list', () => {
-    const stack = pushPage(withLayer(digested()), list('C_Chat', { digest: true, results: true }), { fromBelow: true });
-    const popped = popToList(stack, 'C_Chat');
-    expect(popped.kept).toBe(1);
-    expect(popped.stack.pages.map(p => p.kind + (p.digest ? ':digest' : ''))).toEqual(['home', 'articleList']);
-  });
-
-  test('the full list shown another way is the lower page again, not the digest', () => {
-    const { stack, kept } = pageShown(digested(), { kind: 'articleList', board: 'C_Chat' });
-    expect(kept).toBe(1);
-    expect(stack.pages.map(p => p.kind + (p.digest ? ':digest' : ''))).toEqual(['home', 'articleList']);
-    // The digest shown again is the same page.
-    const again = digested();
-    expect(pageShown(again, { kind: 'articleList', board: 'C_Chat', digest: true })).toEqual({ stack: again, kept: 3 });
+  test('a digest over another board\'s list, or an item over a plain list of another board, reveals nothing', () => {
+    let stack = pushPage(createPageStack(), list('Gossiping'));
+    stack = pushPage(stack, list(GEM + 'C_Chat ◆ [文摘]'), { fromBelow: true });
+    expect(revealTarget(stack)).toBeNull();
+    let other = pushPage(createPageStack(), list(GEM + 'C_Chat ◆ [文摘]'));
+    other = pushPage(other, list('C_Chat'), { fromBelow: true });
+    expect(revealTarget(other)).toBeNull();
   });
 });
 

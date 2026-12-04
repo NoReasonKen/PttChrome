@@ -1,6 +1,6 @@
 // @unit-env browser
 // real-input: tests/e2e/offline/mobile_gesture_latency.offline.spec.js
-import { StackListLayer } from '../../src/js/stack_list_layer';
+import { StackListLayer, findCard } from '../../src/js/stack_list_layer';
 import { mountScreen, unmountAll } from './helpers/mount_screen';
 import { row, seg, listRow } from './helpers/screen_fixtures';
 import { listRowSpan } from '../../src/js/mobile_layout';
@@ -145,4 +145,18 @@ test('a width change during a drag keeps the lower list horizontally stationary'
   view.mainDisplay.style.width = '320px';
   expect(layer.fitViewport()).toBe(true);
   expect(layer.el.getBoundingClientRect().left).toBe(before);
+});
+
+// The online user list's cards carry no author or title (#325): each is its
+// user, so the reading position found again is that user's card.
+test('a user card is found by its user, not as the first card', () => {
+  const root = document.createElement('div');
+  for (const id of ['user001', 'user002', 'user003']) {
+    const card = document.createElement('div');
+    card.className = 'listCard';
+    card.dataset.userId = id;
+    root.appendChild(card);
+  }
+  expect(findCard(root, { user: 'user003' })?.dataset.userId).toBe('user003');
+  expect(findCard(root, { user: 'user004' })).toBe(null);
 });

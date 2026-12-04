@@ -685,6 +685,32 @@ describe("CommandQueue", () => {
       expect(onFlushed).toHaveBeenCalled();
     });
   });
+  // An owner leaving its page releases only the commands it queued (#325):
+  // the mailbox jump's space over PTT's notice, or a page route's steps, go
+  // on through the menu that ended the list.
+  describe("flushOwner", () => {
+    test("another owner's command in flight stays, and its queue goes on", () => {
+      const { q, sent } = makeQueue();
+      q.enqueue(cmd("A", { kind: "mail-jump-empty" }));
+      q.enqueue(cmd("B", { kind: "prefetch-up", owner: "listSession" }));
+      q.enqueue(cmd("C", { kind: "aid-board" }));
+      q.flushOwner("listSession");
+      expect(q.inFlightKind).toBe("mail-jump-empty");
+      settleWith(q, true);
+      expect(sent).toEqual(["A", "C"]);
+    });
+
+    test("its own command in flight is dropped, with onFlushed, and the next goes out", () => {
+      const { q, sent } = makeQueue();
+      const onFlushed = vi.fn();
+      q.enqueue(cmd("A", { kind: "prefetch-down", owner: "listSession", onFlushed }));
+      q.enqueue(cmd("B", { kind: "aid-board" }));
+      q.flushOwner("listSession");
+      expect(onFlushed).toHaveBeenCalled();
+      expect(sent).toEqual(["A", "B"]);
+      expect(q.inFlightKind).toBe("aid-board");
+    });
+  });
   // A settle that only carries screen data received before the command went
   // out (a flushed command's late answer, held back by local repaints) is no
   // answer to it: the aid board jump once took the search results its Back

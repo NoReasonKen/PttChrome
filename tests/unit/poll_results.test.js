@@ -67,10 +67,10 @@ describe("the poll results (#301)", () => {
     const modals = new Set();
     const ls = {
       held: false,
-      digest: false,
+      gem: false,
       boardNotesBoard: vi.fn(() => board),
-      isDigestList() {
-        return this.digest;
+      isGemList() {
+        return this.gem;
       },
       showsHeldList() {
         return this.held;
@@ -113,7 +113,7 @@ describe("the poll results (#301)", () => {
 
   const pageEl = () => document.querySelector("[data-board-notes-page]");
 
-  test("`R` asks PTT once, holds the list and owns the wire; not on the digest list", () => {
+  test("`R` asks PTT once, holds the list and owns the wire; not on a gem directory", () => {
     const { core, ls, poll, modals, hints } = liveCore();
     expect(showPollResults(core)).toBe(true);
     const steps = ls.beginScreenPage.mock.calls[0][0];
@@ -126,7 +126,7 @@ describe("the poll results (#301)", () => {
     expect(hints).toEqual([[i18n("pollResults_busy"), undefined]]);
     expect(poll.phase).toBe("asking");
     const digest = liveCore();
-    digest.ls.digest = true;
+    digest.ls.gem = true;
     expect(digest.poll.available()).toBe(false);
     expect(digest.core.boardNotes.available()).toBe(true);
     expect(showPollResults(digest.core)).toBe(false);

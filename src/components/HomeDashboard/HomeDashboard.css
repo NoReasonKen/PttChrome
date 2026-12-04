@@ -70,10 +70,29 @@ body.stackHoldHome #homeDashboard {
   cursor: default;
 }
 
+/* New mail: no border or ring change; the fill pulses from the button's own
+   dark grey to a bright red and back, the text staying white (#325). */
 .homeMail[data-new-mail] {
-  border-color: #b33;
-  background: #4a1414;
   color: #fff;
+  animation: homeMailPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes homeMailPulse {
+  0%,
+  100% {
+    background: #1c1c22;
+  }
+  50% {
+    background: #d71f1f;
+  }
+}
+
+/* No motion: a steady bright red fill. */
+@media (prefers-reduced-motion: reduce) {
+  .homeMail[data-new-mail] {
+    animation: none;
+    background: #d71f1f;
+  }
 }
 
 .homeSection {

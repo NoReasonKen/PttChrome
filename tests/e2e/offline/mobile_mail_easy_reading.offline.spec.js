@@ -11,7 +11,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { beginArticleTouch } = require('../helpers/article_gestures');
-const { bootMailbox, mailListActive, mailSurface, MAILS } = require('../helpers/mail_box');
+const { bootMailbox, deliverMail, mailListActive, mailSurface, MAILS } = require('../helpers/mail_box');
 const { touchDrag, rightClickElement } = require('../helpers/real_input');
 const { waitRectStable } = require('../helpers/layout');
 
@@ -386,5 +386,110 @@ test.describe('easy-reading mail in the page stack', () => {
     expect(await page.evaluate(() => window.__app.articleGestures.stack.pending)).toBe(null);
     await expect(page.locator(HOME_LAYER)).toHaveCount(0);
     await expect(page.locator(UNDERLAY)).toHaveCount(0);
+  });
+});
+
+// The App Bar's new-mail hint (#325 F) follows what is known now, never a
+// copy kept with a live layer. PTT recomputes its alert only when the mailbox
+// is left (mail.c#m_read → setmailalert), so its title keeps 你有新信件 over
+// the mail list after the new mail is read; the hint follows PTT's own rule
+// (mail.c#load_mailalert: one of the five newest mails unread) over the rows.
+// The hint is the App Bar bell's new-mail mark.
+const NEW_MAIL_BELL = '#mobileAppBar [data-inbox-bell][data-new-mail]';
+const newMail = (page) => page.evaluate((sel) => !!document.querySelector(sel), NEW_MAIL_BELL);
+const pttTitleMarksNewMail = (page) => page.evaluate(() => window.__app.buf.getRowText(0).includes('你有新信件'));
+// Whether the hint shows while the Back is still held, once React has drawn.
+const hintWhileHeld = (page) => page.evaluate(async () => {
+  for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+  if (!window.__app.navigationStack.handoff || !window.__heldLeaves.length) return 'not held';
+  return !!document.querySelector('#mobileAppBar [data-inbox-bell][data-new-mail]');
+});
+
+test.describe('the App Bar new-mail hint', () => {
+  test('reading the only new mail drops the hint on the mail list, and Back home keeps it dropped', async ({ page }) => {
+    await openMailList(page);
+    await expect.poll(() => newMail(page)).toBe(true);
+    await ptt.sendKey(page, 'Enter');
+    await mailRead(page);
+    // A mail has no title row: what was known before still holds.
+    await expect.poll(() => newMail(page)).toBe(true);
+    await ptt.sendKey(page, 'ArrowLeft');
+    await mailListActive(page);
+    expect(await pttTitleMarksNewMail(page)).toBe(true);
+    await expect.poll(() => newMail(page)).toBe(false);
+    await holdLeaves(page);
+    await ptt.sendKey(page, 'ArrowLeft');
+    await expect.poll(() => heldLeaves(page)).toBe(1);
+    await expect(page.locator(HOME_LAYER)).toBeVisible();
+    expect(await hintWhileHeld(page)).toBe(false);
+    await releaseLeave(page);
+    await expect(page.locator(HOME_LAYER)).toHaveCount(0, { timeout: 10000 });
+    expect(await pttTitleMarksNewMail(page)).toBe(false);
+    await expect.poll(() => newMail(page)).toBe(false);
+  });
+
+  test('a new mail still unread keeps the hint after another is read', async ({ page }) => {
+    const mails = MAILS.map((m, i) => (i === MAILS.length - 2 ? { ...m, mark: '+' } : m));
+    await openMailList(page, { mails });
+    await ptt.sendKey(page, 'Enter');
+    await mailRead(page);
+    await ptt.sendKey(page, 'ArrowLeft');
+    await mailListActive(page);
+    await expect.poll(() => newMail(page)).toBe(true);
+    await ptt.sendKey(page, 'ArrowLeft');
+    await expect(dashboard(page)).toBeVisible();
+    await expect(page.locator(HOME_LAYER)).toHaveCount(0, { timeout: 10000 });
+    expect(await pttTitleMarksNewMail(page)).toBe(true);
+    await expect.poll(() => newMail(page)).toBe(true);
+  });
+
+  test('a mail arriving over the mail list shows on the dashboard Back reveals, kept from before it came', async ({ page }) => {
+    const mails = MAILS.map((m) => ({ ...m, mark: m.mark === '+' ? ' ' : m.mark }));
+    await openMailList(page, { mails });
+    await expect.poll(() => newMail(page)).toBe(false);
+    await deliverMail(page, { from: 'grace', date: '11/20', title: '新的信' });
+    await expect.poll(() => newMail(page)).toBe(true);
+    await holdLeaves(page);
+    await ptt.sendKey(page, 'ArrowLeft');
+    await expect.poll(() => heldLeaves(page)).toBe(1);
+    await expect(page.locator(HOME_LAYER)).toBeVisible();
+    expect(await hintWhileHeld(page)).toBe(true);
+    await releaseLeave(page);
+    await expect(page.locator(HOME_LAYER)).toHaveCount(0, { timeout: 10000 });
+    await expect.poll(() => newMail(page)).toBe(true);
+  });
+
+  // PTT's capacity tag keeps the count it took at login (mail.c's mailkeep),
+  // so a mail that came later is listed past it.
+  test('entering and leaving the mailbox without reading keeps one new-mail item', async ({ page }) => {
+    const mails = MAILS.map((m) => ({ ...m, mark: m.mark === '+' ? ' ' : m.mark }));
+    await bootMailbox(page, { mails });
+    await deliverMail(page, { from: 'grace', date: '11/20', title: '新的信' });
+    await expect.poll(() => newMail(page)).toBe(true);
+    const mailItems = () => page.evaluate(() => {
+      const s = window.__app.messageInbox.state;
+      return { items: s.items.filter((i) => i.kind === 'mail').length, unread: s.unread, mail: s.mail };
+    });
+    expect(await mailItems()).toEqual({ items: 1, unread: 1, mail: true });
+    const enterings = [
+      () => page.locator('[data-home-mail]').tap(),
+      async () => {
+        await page.locator('.messageInboxInline [data-inbox-bell]').tap();
+        await page.locator('.messageInboxInline [data-inbox-open-mail]').tap();
+      }
+    ];
+    for (const enter of enterings) {
+      await enter();
+      await mailListActive(page);
+      await expect(cards(page)).toHaveCount(6);
+      await ptt.sendKey(page, 'ArrowLeft');
+      await expect(dashboard(page)).toBeVisible();
+      await expect(page.locator(HOME_LAYER)).toHaveCount(0, { timeout: 10000 });
+      await expect.poll(() => mailSurface(page)).toBe('menu');
+      await page.waitForFunction(() => window.__app.commandQueue.idle && !window.__app.buf._settleTimer);
+      expect((await mailItems()).items).toBe(1);
+    }
+    // Opening the panel read the one item; nothing came after it.
+    expect(await mailItems()).toEqual({ items: 1, unread: 0, mail: true });
   });
 });

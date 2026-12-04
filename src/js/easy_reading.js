@@ -1568,6 +1568,12 @@ EasyReading.prototype._teardownAccumulationOffArticle = function() {
                         view.mainContainer.style.paddingBottom);
   if (!hasPage && !hasPadding)
     return;
+  // App-driven navigation holds the article on screen through the screens it
+  // passes (term_view's held branch): the frame drawn when the hold ends is
+  // forced and clears the page then. Clearing it now would scroll the
+  // article still shown to its top (the mailbox jump, #325).
+  if (view._heldFrame && typeof view._navigationHeld === 'function' && view._navigationHeld())
+    return;
   view.hideEasyReadingOverlays();
   this._forceRepaint();
 };

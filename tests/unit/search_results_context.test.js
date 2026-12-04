@@ -129,28 +129,35 @@ test('a verified thread source can precede added ordinary filters but cannot rep
   expect(validateSearchResultsContext(context([thread, thread]))).toBeNull();
 });
 
-// Inside the digest `#AID` selects no row, so an S made there is kept by the
-// digest row it ran on and that row's title, right after the digest (#328).
-test('a thread inside the digest is kept by its digest row and title, right after the digest only', () => {
+// PTT's digest is a directory of the gem area (#325), not a state of the
+// article list a search could be made in: a stored context naming it is stale.
+test('a context led by the digest, or a thread kept by a row number, is refused', () => {
   const digest = { kind: 'digest', value: '' };
-  const row = { kind: 'thread', num: 2, title: '□ [Talk] Beta topic' };
-  expect(validateSearchResultsContext(context([digest, row, title('extra')]))).toEqual(context([digest, row, title('extra')]));
-  // A digest row number names nothing on the full list, nor after a condition.
-  expect(validateSearchResultsContext(context([row]))).toBeNull();
-  expect(validateSearchResultsContext(context([digest, title('extra'), row]))).toBeNull();
-  // The full list's thread keeps requiring its article code, and a code
-  // selects nothing inside the digest.
+  expect(validateSearchResultsContext(context([digest]))).toBeNull();
+  expect(validateSearchResultsContext(context([digest, title('extra')]))).toBeNull();
+  expect(validateSearchResultsContext(context([digest, { kind: 'thread', num: 2, title: 'x' }]))).toBeNull();
+  expect(validateSearchResultsContext(context([{ kind: 'thread', num: 2, title: 'x' }]))).toBeNull();
   expect(validateSearchResultsContext(context([{ kind: 'thread', title: 'x' }]))).toBeNull();
-  expect(validateSearchResultsContext(context([digest, { kind: 'thread', aid: '1gIeu-3B', title: 'x' }]))).toBeNull();
-  expect(validateSearchResultsContext(context([digest, { ...row, aid: '1gIeu-3B' }]))).toBeNull();
-  for (const num of [0, -1, 1.5, '2', null]) {
-    expect(validateSearchResultsContext(context([digest, { ...row, num }]))).toBeNull();
-  }
-  expect(validateSearchResultsContext(context([digest, { ...row, title: ' ' }]))).toBeNull();
-  expect(validateSearchResultsContext(context([digest, { ...row, title: 'x\r' }]))).toBeNull();
 });
 
 test('unknown stored properties are omitted from sanitized descriptors', () => {
   const value = { ...context([{ ...title('topic'), keys: '\r' }]), extra: 'ignored' };
   expect(validateSearchResultsContext(value)).toEqual(context([title('topic')]));
+});
+
+// An S added to results is kept by the result row it ran on and that row's
+// title (#325): it is run again by that row's number, checked by its subject.
+// It follows a search; it cannot lead one.
+test('a same-title condition is kept by its row and title, after a search only', () => {
+  const same = { kind: 'sameTitle', num: 3, title: '□ [Talk] Beta topic' };
+  expect(validateSearchResultsContext(context([title('Talk'), same]))).toEqual(context([title('Talk'), same]));
+  expect(validateSearchResultsContext(context([same]))).toBeNull();
+  for (const num of [0, -1, 1.5, '2', null]) {
+    expect(validateSearchResultsContext(context([title('Talk'), { ...same, num }]))).toBeNull();
+  }
+  expect(validateSearchResultsContext(context([title('Talk'), { ...same, title: ' ' }]))).toBeNull();
+  // Without its row it stays live-only.
+  expect(validateSearchResultsContext(context([title('Talk'), { kind: 'sameTitle', value: '' }]))).toBeNull();
+  expect(validateSearchResultsContext(context([title('Talk'), { kind: 'sameTitle', value: '' }]), 'Test', true))
+    .toEqual(context([title('Talk'), { kind: 'sameTitle', value: '' }]));
 });

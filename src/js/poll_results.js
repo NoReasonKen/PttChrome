@@ -7,7 +7,7 @@
 // (docs/pttbbs-screen-protocol.md, "The poll results"). A board without a
 // results file makes more() return -1 before it draws anything, and
 // vmsg(「目前沒有任何投票的結果。」) waits at the last row over the list, as a
-// banner (「 ◆ … [按任意鍵繼續]」). The digest list's table has no `R`.
+// banner (「 ◆ … [按任意鍵繼續]」). A gem directory's table has no `R`.
 //
 // The results are long coloured text in PTT's 80 columns, so they show on the
 // page of PTT's own screen (screen_page.js, shared with the board entry
@@ -41,10 +41,10 @@ export const POLL_RESULTS = Object.freeze({
     busy: 'pollResults_busy', wait: 'pollResults_wait', screen: '投票結果'
   }),
   under: LIST_UNDER,
-  // An article list, not the digest list.
+  // An article list, not a gem directory.
   available(core) {
     const ls = core.listSession;
-    return BOARD_NOTES.available(core) && !(ls.isDigestList && ls.isDigestList());
+    return BOARD_NOTES.available(core) && !(ls.isGemList && ls.isGemList());
   },
   subtitle: BOARD_NOTES.subtitle,
   // A board without results: the banner's one key, and PTT's message as the

@@ -79,6 +79,7 @@ do not count as reader input. See `src/js/scroll_restore_follow.js` and
 | `unread-jump` 跳到第一篇未讀 | 不還原（目的就是移動） | 不還原：停在翻到的那頁（使用者拍板） |
 | `home-favorites` 首頁抓我的最愛（含重新整理／下拉） | 首頁：原處（清單換新後停在同一張卡片） | 首頁：原處（停在 PTT 給的畫面，回到首頁時） |
 | `home-mail` 首頁開信箱 | 首頁：原處（從信箱回到首頁時） | 首頁：原處 |
+| `mail-jump` the inbox's new-mail item opens the mailbox list (#325) | No restoration: the mailbox list is the destination; the page left keeps its position as a live layer | No restoration |
 | `split-open` 雙欄閱讀點左欄換文 | 不還原（目的地就是結果） | 不還原：取消＝零送出；失敗停在 PTT 給的畫面（原文已離開） |
 | `next-article` 好讀文末點下一篇標題卡 | 不還原（目的地就是結果） | 不還原：同 `split-open` |
 | `article-swipe-exit` accepted article exit (swipe, or ← and system Back over a revealed list) | No restoration; the existing user-navigation route owns the destination | No restoration; canceled drags and refused sends never navigate |

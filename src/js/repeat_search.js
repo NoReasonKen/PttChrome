@@ -1,12 +1,12 @@
-import { buildSearchSteps, searchGateFacts } from './article_search';
+import { buildSearchSteps } from './article_search';
 import { SLOW_STEP_BUDGET, AID_NOT_FOUND_RE, aidSearchLanded, numJumpLanded } from './aid_navigation';
-import { isBoardArticleList, searchResultsLanded, showsDigestFooter, SEARCH_RESULT_NOTICE } from './search_results_screen';
+import { isBoardArticleList, searchResultsLanded, SEARCH_RESULT_NOTICE } from './search_results_screen';
 import { validateSearchResultsContext } from './search_results_context';
 import { subjectOfListText, subjectOfListTitle } from './comment_parse';
 import { subjectMatches } from './long_push_anchor';
 
-// Inside the digest `#AID` selects no row, so a same-title search made there
-// is kept by its digest row number (#328) and selected again by that number.
+// An S added to results is kept by its result row (#325) and selected again
+// by that row's number.
 // PTT's S reads the cursor row's subject alone (read.c#select_read, RS_TITLE):
 // once the jump lands, `selected` says whether the row still has the recorded
 // title's subject, without which S would be another search. Shared with the
@@ -33,8 +33,6 @@ export function threadRowStep(thread) {
 export function repeatSearch(core, context, done) {
   const search = validateSearchResultsContext(context);
   if (!search || !core.commandQueue) return false;
-  // A search made inside the digest keeps the 文摘列表 caption (context digest first).
-  const inDigest = search.filters[0].kind === 'digest';
   let finished = false;
   const finish = ok => {
     if (finished) return;
@@ -57,7 +55,8 @@ export function repeatSearch(core, context, done) {
   });
   const run = index => {
     const filter = search.filters[index];
-    const thread = filter.kind === 'thread';
+    // A same-title search runs on a row: S, after that row is selected.
+    const thread = filter.kind === 'thread' || (filter.kind === 'sameTitle' && filter.num != null);
     const steps = thread ? null : buildSearchSteps(filter.kind, filter.value);
     if (!thread && !steps) return finish(false);
     const submit = () => enqueue({
@@ -66,7 +65,7 @@ export function repeatSearch(core, context, done) {
       expect: (snapshot, facts) => {
         const last = facts.rowTexts[facts.rows - 1] || '';
         if (facts.curY === facts.rows - 1 && SEARCH_RESULT_NOTICE.test(last)) return { notice: true };
-        return searchResultsLanded(facts, search.board, inDigest) ? { results: true } : false;
+        return searchResultsLanded(facts, search.board) ? { results: true } : false;
       },
       onDone: result => {
         if (result.notice) dismiss();
@@ -74,8 +73,8 @@ export function repeatSearch(core, context, done) {
         else finish(true);
       }
     });
-    // A prompt-less filter (Backspace) is one step, with no prompt to open. A
-    // thread inside the digest selects its row first; one whose row has
+    // A prompt-less filter (Backspace) is one step, with no prompt to open. An
+    // S added to results (#325) selects its row first; one whose row has
     // another subject now cannot be replaced by a guess.
     if (thread && filter.num) enqueue({
       ...threadRowStep(filter), kind: 'repeat-search-select',
@@ -86,11 +85,7 @@ export function repeatSearch(core, context, done) {
   };
   const first = search.filters[0];
   if (first.kind !== 'thread') {
-    // PTT's Left from results inside the digest lands on the digest itself
-    // (#328): the Tab would leave it, so only the conditions run there.
-    const start = inDigest && showsDigestFooter(searchGateFacts(core)) ? 1 : 0;
-    if (start < search.filters.length) run(start);
-    else finish(true);
+    run(0);
     return true;
   }
   // Native S reads the selected article: on the full list, select the

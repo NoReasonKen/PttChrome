@@ -27,6 +27,10 @@
 //               left in, from user 1.
 //               `window.__userListServer.refuseUsers = true` plays a guest
 //               (no PERM_LOGINOK): Ctrl+Z u redraws the main menu.
+//   mailbox     (#325) `window.__userListServer.state.newMail = true` puts
+//               你有新信件 in the title bar's middle (menu.c#redraw_title);
+//               Ctrl+Z m shows the mailbox list (two mails, the cursor on the
+//               last), and Ctrl+Z u from there the user list again.
 //   query       (#199 phase 2) the fields from row 1, the plan of a user from
 //               row 7 (`plans`) or the 「目前沒有名片」 line, the 請按任意鍵繼續
 //               bar on the last row. The key leaving it is answered after
@@ -98,7 +102,11 @@ async function bootUserList(page, { count = 60, friends = [], gone = 0, delay = 
     }
     const ROWS = app.buf.rows;
     const PAGE = ROWS - 4;
-    const state = { surface: 'menu', view: 'all', cursor: 1, typed: '', query: null, flood: null, alert: null };
+    const state = { surface: 'menu', view: 'all', cursor: 1, typed: '', query: null, flood: null, alert: null, newMail: false };
+    const MAILS = [
+      [1, ' ', '10/28', 'alice', '◇ 週末聚餐的時間'],
+      [2, '+', '11/12', 'erin', '◇ 借書的事情'],
+    ];
     // The users PTT lists: `users` as they are, or as PTT took them last.
     const snapshot = () => {
       const now = Date.now();
@@ -129,8 +137,20 @@ async function bootUserList(page, { count = 60, friends = [], gone = 0, delay = 
       s += at(ROWS - 1) + '\x1b[7m' + pad(MAIN_MENU.status, 79 - width(MAIN_MENU.right)) + MAIN_MENU.right + SGR;
       return s + at(FIRST_ITEM_ROW + MAIN_MENU.cursor, 20);
     };
-    const titleBar = title => '\x1b[1;37;44m' + pad(title, 33) + '\x1b[33m批踢踢實業坊\x1b[37m' +
-      pad('', 4) + pad('看板《SomeBoard》', 30) + SGR + ' ';
+    const titleBar = title => '\x1b[1;37;44m' + pad(title, 33) + '\x1b[33m' + (state.newMail ? '你有新信件' : '批踢踢實業坊') +
+      '\x1b[37m' + pad('', state.newMail ? 6 : 4) + pad('看板《SomeBoard》', 30) + SGR + ' ';
+    const mailFrame = () => {
+      let d = at(0) + '\x1b[7m' + pad('【郵件選單】              ' + (state.newMail ? '你有新信件' : '批踢踢實業坊') +
+        '              看板《SomeBoard》', 80) + SGR;
+      d += at(1) + '[←]離開 [→]閱讀 [R]回信 [x]轉寄 [d]刪除 [^P]寄信 [h]說明';
+      d += at(2) + '\x1b[7m' + pad('  編號   日 期 作 者          信  件  標  題', 60) + '[外信:開] (容量:2/200篇) ' + SGR;
+      MAILS.forEach(([num, mark, date, from, subject]) => {
+        d += at(2 + num) + (num === state.cursor ? '>' : ' ') + String(num).padStart(5) + ' ' + mark + ' ' +
+          date.padEnd(6) + from.padEnd(15) + subject;
+      });
+      d += at(ROWS - 1) + '\x1b[7m' + pad(' 信件列表  (R)回信 (x)站內轉寄 (d)刪信 (^P)寄發新信', 70) + '(h)說明 ' + SGR;
+      return d + at(2 + state.cursor);
+    };
     const userRow = (u, num, cursor) => {
       const lead = (cursor ? '>' : ' ') + padLeft(String(num), 6) + ' ' + u.pager + ' ';
       if (u.gone) return lead + '< 離站中..>';
@@ -195,7 +215,8 @@ async function bootUserList(page, { count = 60, friends = [], gone = 0, delay = 
       at(ROWS - 1, 79);
     const frame = () => {
       const s = state.surface === 'list' ? listFrame() : state.surface === 'query' ? queryFrame()
-        : state.surface === 'prompt' ? promptFrame() : state.surface === 'alert' ? alertFrame() : menuFrame();
+        : state.surface === 'prompt' ? promptFrame() : state.surface === 'alert' ? alertFrame()
+        : state.surface === 'mail' ? mailFrame() : menuFrame();
       return '\x1b[H\x1b[2J' + encode(s);
     };
     const move = to => {
@@ -204,6 +225,18 @@ async function bootUserList(page, { count = 60, friends = [], gone = 0, delay = 
     };
     const TOKEN = /\x1b\[[0-9;]*[A-Za-z~]|\x1a[\s\S]|\d+\r|[\s\S]/g;
     const apply = token => {
+      if (token === '\x1am' && (state.surface === 'menu' || state.surface === 'list')) {
+        state.surface = 'mail';
+        state.cursor = MAILS.length;
+        return;
+      }
+      if (state.surface === 'mail') {
+        if (token === '\x1au') {
+          state.surface = 'list';
+          state.cursor = 1;
+        } else if (/^\d+\r$/.test(token)) state.cursor = Math.min(Math.max(1, parseInt(token, 10)), MAILS.length);
+        return;
+      }
       if (state.surface === 'menu') {
         if (token === '\x1au' && !window.__userListServer.refuseUsers) {
           state.surface = 'list';

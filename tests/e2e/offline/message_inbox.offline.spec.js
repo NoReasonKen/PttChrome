@@ -1,4 +1,4 @@
-// 水球收件匣（src/js/message_inbox.js、docs/message-inbox.md）的整合守門（真瀏覽器、離線）。
+// 通知（src/js/message_inbox.js、docs/message-inbox.md）的整合守門（真瀏覽器、離線）。
 //
 // 解析／去重／跨包接續由 tests/unit/message_inbox.test.js 守；這裡守 unit 抓不到的接線：
 //   1. 真的 App.onData 收到水球位元組（appFocused，失焦通知那條不跑）→ 鈴鐺出現、帶未讀數；
@@ -33,7 +33,7 @@ async function feedBig5(page, text) {
 const waterball = (from, msg) =>
   '\x1b[1;1H\x1b[1;33;46m★' + from + '\x1b[0;1;37;45m ' + msg + ' \x1b[m\x1b[K';
 
-test.describe('水球收件匣', () => {
+test.describe('通知', () => {
   test.beforeEach(async ({ page }) => {
     await bootOffline(page, ptt);
     await feedRaw(page, '\x1b[2J\x1b[H  OFFLINE MESSAGE INBOX TEST  ');
@@ -151,6 +151,30 @@ test.describe('水球收件匣', () => {
     await expect(page.locator('.inboxItem[data-inbox-kind="mail"] .inboxText')).toHaveText(label);
     await expect(page.locator('[data-inbox-reply]')).toHaveCount(0);
     await expectOnlyFence(page, async () => page.keyboard.press('x'), 'x', '沒送任何鍵（只有對照的 x）');
+  });
+
+  // #325: new mail is one item that Clear leaves; PTT's alert clearing takes it.
+  test('the new-mail item stays through 清空 and goes once PTT has no new mail', async ({ page }) => {
+    await feedBig5(page, waterball('friend01', '嗨'));
+    await waitScreenSettled(page, { 0: 'friend01' });
+    await feedBig5(page, '\x1b[2J\x1b[H【主功能表】        你有新信件        批踢踢實業坊');
+    await waitScreenSettled(page, { 0: '你有新信件' });
+    // PTT draws its title again: still one item.
+    await feedBig5(page, '\x1b[2J\x1b[H【主功能表】        你有新信件        批踢踢實業坊');
+    await waitScreenSettled(page, { 0: '你有新信件' });
+    await page.locator('[data-inbox-bell]').click();
+    const title = await page.evaluate(() => window.__i18n('inbox_title'));
+    await expect(page.locator('.inboxTitle')).toHaveText(title);
+    await expect(page.locator('.inboxItem[data-inbox-kind="mail"]')).toHaveCount(1);
+    await page.locator('[data-inbox-clear]').click();
+    await expect(page.locator('.inboxPanel')).toHaveCount(0);
+    await page.locator('[data-inbox-bell]').click();
+    await expect(page.locator('.inboxItem')).toHaveCount(1);
+    await expect(page.locator('.inboxItem[data-inbox-kind="mail"]')).toHaveCount(1);
+    await expect(page.locator('[data-inbox-clear]')).toHaveCount(0);
+    await feedBig5(page, '\x1b[2J\x1b[H【主功能表】                    批踢踢實業坊');
+    await waitScreenSettled(page, { 0: '主功能表' });
+    await expect(page.locator('#messageInbox')).toHaveCount(0);
   });
 
   test('pref 關掉就不收', async ({ page }) => {

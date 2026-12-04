@@ -25,10 +25,9 @@ const chip = (page, kind) => sheet(page).locator(`.searchKindItem:has(input[valu
 const listActive = (page) => expect.poll(() => page.evaluate(() =>
   window.__app.listSession.state === 'active' && window.__app.commandQueue.idle && !window.__app.searchInFlight)).toBe(true);
 const pages = (page) => page.evaluate(() =>
-  window.__app.navigationStack.stack.pages.map((p) => p.kind + (p.digest ? ':digest' : '') + (p.results ? ':results' : '')));
+  window.__app.navigationStack.stack.pages.map((p) => p.kind + (p.results ? ':results' : '')));
 const ptState = (page) => page.evaluate(() => {
   const server = window.__shortcutServer.state;
-  if (server.digest) return server.filter ? 'digest+results' : 'digest';
   return server.filter ? 'results' : 'full';
 });
 
@@ -573,6 +572,49 @@ test('Back from a condition added to a same-title search shows the S results at 
   expect(flash).toBe(0);
 });
 
+// A same-title search (S) added to results is remembered as the result row
+// it ran on and that row's title, so Back from a condition added on its
+// results shows them at once and keeps them: PTT runs the search before it,
+// selects that row by its number, checks its subject, then S (#325).
+test('Back from a condition added to an S added to results shows those results and keeps them', async ({ page }) => {
+  await boardFromDashboard(page);
+  await search(page, 'title', 'Talk');
+  await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
+  await listActive(page);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
+  await search(page, 'sameTitle');
+  await waitList(page, { has: ['Beta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
+  await listActive(page);
+  const sameTitle = await cards(page, `${MAIN} .listBodyView`);
+  await search(page, 'title', 'Re:');
+  await waitList(page, { has: ['Re: [Talk] Beta topic'], lacks: ['□ [Talk] Beta topic', 'Alpha topic', 'Delta topic'] });
+  await listActive(page);
+  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:results', 'articleList:results', 'articleList:results']);
+
+  await page.evaluate(() => {
+    const send = window.__stubWSSent;
+    window.__sentSinceBack = [];
+    window.__stubWSSent = data => {
+      window.__sentSinceBack.push(data);
+      return send(data);
+    };
+  });
+  await nativeBack(page);
+  await settled(page);
+  await waitList(page, { has: ['Beta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
+  await listActive(page);
+  expect(await ptState(page)).toBe('results');
+  expect(await cards(page, `${MAIN} .listBodyView`)).toEqual(sameTitle);
+  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:results', 'articleList:results']);
+  const sent = await page.evaluate(() => window.__sentSinceBack);
+  expect(sent.join('')).toMatch(/Talk\r[\s\S]*2\r[\s\S]*S/);
+  // The results of the search before S are not the layer's: the list takes
+  // nothing from them (no selection of its own is synced there).
+  expect(sent.filter(data => /^2\r/.test(data))).toHaveLength(1);
+});
+
 test('a condition made on the full list shown after results that could not run again stacks over it', async ({ page }) => {
   await boardFromDashboard(page);
   await search(page, 'title', 'Alpha');
@@ -769,313 +811,3 @@ for (const [what, notice, trigger] of [
     expect(await position(page)).toEqual(before);
   });
 }
-
-// The digest (Tab, #298) is a state of the board's list, not a page opened
-// from it: entering it slides nothing. The full list shown on Tab stays alive
-// under it, so Back from the digest shows that list at once, at its rows,
-// scroll and selection, while PTT's Left follows (#328).
-const DIGEST = { has: ['Beta topic', 'Delta topic'], lacks: ['Alpha topic'] };
-const more = async (page, key) => {
-  await page.locator('[data-key="__more"]').tap();
-  const entry = page.locator(`[data-key="${key}"]`);
-  await expect(entry).toBeVisible();
-  await entry.tap();
-};
-// How each handoff ends from now on.
-const watchEnds = page => page.evaluate(() => {
-  const stack = window.__app.navigationStack;
-  const end = stack._end.bind(stack);
-  window.__ends = [];
-  stack._end = (how) => {
-    window.__ends.push(how);
-    return end(how);
-  };
-});
-const ends = page => page.evaluate(() => window.__ends);
-
-test('Back from the digest shows the full list at once, at its rows, scroll and selection; Back from it shows the dashboard', async ({ page }) => {
-  await boardFromDashboard(page);
-  await page.keyboard.press('ArrowUp');
-  await listActive(page);
-  const full = await cards(page, VIEW);
-  const at = await position(page);
-  expect(full.selected).toBeTruthy();
-
-  await more(page, '__digest');
-  await waitList(page, DIGEST);
-  await settled(page);
-  expect(await ptState(page)).toBe('digest');
-  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest']);
-
-  await watchEnds(page);
-  await holdLeaves(page);
-  await nativeBack(page);
-  await expect.poll(() => heldLeaves(page)).toBe(1);
-  // PTT has not answered: the layer is the full list as the reader left it.
-  await expect(page.locator(LAYER)).toBeVisible();
-  expect(await cards(page, LAYER)).toEqual(full);
-  expect(await ptState(page)).toBe('digest');
-
-  await releaseLeave(page);
-  await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
-  await waitList(page, FULL_LIST);
-  await settled(page);
-  expect(await cards(page, VIEW)).toEqual(full);
-  expect(await position(page)).toEqual(at);
-  expect(await ptState(page)).toBe('full');
-  expect(await pages(page)).toEqual(['home', 'articleList']);
-  expect(await ends(page)).toEqual(['presented']);
-
-  await nativeBack(page);
-  await expect.poll(() => heldLeaves(page)).toBe(1);
-  await expect(page.locator(HOME_LAYER)).toBeVisible();
-  await releaseLeave(page);
-  await dashboardVisible(page);
-});
-
-// A search typed straight into PTT inside the digest is not told to the stack
-// (#33): Back still reveals the full list kept under the digest, but PTT's
-// Left only leaves that search and stays in the digest. The real page is
-// PTT's digest then, not the full list's rows over it (#328). The digest
-// shown does not take PTT's results: a shown list changes only when the
-// reader refreshes it (#359).
-test('Back from a search typed straight into PTT inside the digest lands on PTT\'s digest, not the full list', async ({ page }) => {
-  await boardFromDashboard(page);
-  await more(page, '__digest');
-  await waitList(page, DIGEST);
-  await settled(page);
-  const digest = await cards(page, VIEW);
-  await page.evaluate(() => window.__app.conn.send('/Delta\r'));
-  await expect.poll(() => ptState(page)).toBe('digest+results');
-  await settled(page);
-  expect(await cards(page, VIEW)).toEqual(digest);
-
-  await watchEnds(page);
-  await holdLeaves(page);
-  await nativeBack(page);
-  await expect.poll(() => heldLeaves(page)).toBe(1);
-  await releaseLeave(page);
-  await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
-  await waitList(page, DIGEST);
-  await settled(page);
-  expect(await ptState(page)).toBe('digest');
-  expect(await cards(page, VIEW)).toEqual(digest);
-  expect((await pages(page)).at(-1)).toBe('articleList:digest');
-  expect(await ends(page)).not.toContain('timeout');
-});
-
-// Searches inside the digest stack as pages over it, as on the full list.
-// PTT's Left from them leaves every condition but stays in the digest, whose
-// 文摘列表 caption is the searches' too (#328).
-const DIGEST_ALL = { has: ['Beta topic', 'Delta topic', 'Echo topic'], lacks: ['Alpha topic'] };
-const DIGEST_ALICE = { has: ['Beta topic', 'Echo topic'], lacks: ['Alpha topic', 'Delta topic'] };
-const DIGEST_ECHO = { has: ['Echo topic'], lacks: ['Alpha topic', 'Beta topic', 'Delta topic'] };
-
-// Dashboard → board Test → 文摘 → author alice → condition title Echo.
-// Returns the cards of each list on the way.
-async function conditionInDigest(page) {
-  await boardFromDashboard(page);
-  await page.evaluate(() => window.__shortcutServer.post({
-    aid: '1gIeu-3E', author: 'alice', title: '[Talk] Echo topic', body: 'Echo', digest: true
-  }));
-  const full = await cards(page, VIEW);
-  await more(page, '__digest');
-  await waitList(page, DIGEST_ALL);
-  await settled(page);
-  const digest = await cards(page, VIEW);
-  await search(page, 'author', 'alice');
-  await waitList(page, DIGEST_ALICE);
-  await settled(page);
-  expect(await ptState(page)).toBe('digest+results');
-  const alice = await cards(page, VIEW);
-  await search(page, 'title', 'Echo');
-  await waitList(page, DIGEST_ECHO);
-  await settled(page);
-  expect(await ptState(page)).toBe('digest+results');
-  expect(await pages(page)).toEqual(
-    ['home', 'articleList', 'articleList:digest', 'articleList:digest:results', 'articleList:digest:results']);
-  return { full, digest, alice };
-}
-
-test('searches inside the digest unwind one page per Back, each shown at once, to the digest and its full list', async ({ page }) => {
-  const { full, digest, alice } = await conditionInDigest(page);
-  await watchEnds(page);
-  await holdLeaves(page);
-  const step = async (below, list, state, kinds) => {
-    await nativeBack(page);
-    await expect.poll(() => heldLeaves(page)).toBe(1);
-    await expect(page.locator(LAYER)).toBeVisible();
-    expect(await cards(page, LAYER)).toEqual(below);
-    await releaseLeave(page);
-    await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
-    await waitList(page, list);
-    await settled(page);
-    expect(await ptState(page)).toBe(state);
-    expect(await pages(page)).toEqual(kinds);
-  };
-
-  // PTT left both conditions for the digest; the author search runs again there.
-  await step(alice, DIGEST_ALICE, 'digest+results', ['home', 'articleList', 'articleList:digest', 'articleList:digest:results']);
-  expect(await cards(page, VIEW)).toEqual(alice);
-  await step(digest, DIGEST_ALL, 'digest', ['home', 'articleList', 'articleList:digest']);
-  expect(await cards(page, VIEW)).toEqual(digest);
-  await step(full, FULL_LIST, 'full', ['home', 'articleList']);
-  expect(await ends(page)).not.toContain('timeout');
-
-  await nativeBack(page);
-  await expect.poll(() => heldLeaves(page)).toBe(1);
-  await expect(page.locator(HOME_LAYER)).toBeVisible();
-  await releaseLeave(page);
-  await dashboardVisible(page);
-});
-
-// PTT's one Left from the condition already left both searches for the
-// digest, so the second quick Back sends none: it would leave the digest.
-test('two quick Backs from a condition inside the digest stop on the digest, with one Left', async ({ page }) => {
-  const { digest } = await conditionInDigest(page);
-  await holdLeaves(page);
-  await nativeBack(page);
-  await expect.poll(() => heldLeaves(page)).toBe(1);
-  await nativeBack(page);
-  await expect(page.locator(LAYER)).toBeVisible();
-  expect(await cards(page, LAYER)).toEqual(digest);
-  await releaseLeave(page);
-
-  await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
-  await waitList(page, DIGEST_ALL);
-  await settled(page);
-  expect(await sentLeaves(page)).toHaveLength(1);
-  expect(await ptState(page)).toBe('digest');
-  expect(await cards(page, VIEW)).toEqual(digest);
-  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest']);
-});
-
-// A same-title search (S) inside the digest cannot select its article by its
-// code (`#AID` selects no row there): it is remembered by its digest row and
-// title, and runs again as that row's number, then S once the row still has
-// that subject. Back from a condition added on its results shows them at once
-// and keeps them, instead of PTT's digest (#328).
-test('Back from a condition added to a same-title search inside the digest shows the S results at once and keeps them', async ({ page }) => {
-  await boardFromDashboard(page);
-  await page.evaluate(() => window.__shortcutServer.post({
-    aid: '1gIeu-3E', author: 'carol', title: 'Re: [Talk] Beta topic', body: 'Echo', digest: true
-  }));
-  await more(page, '__digest');
-  await waitList(page, { has: ['Beta topic', 'Delta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic'] });
-  await settled(page);
-  // The first digest row, away from the newest one PTT's cursor sits on.
-  await ptt.sendKey(page, 'Home');
-  await listActive(page);
-  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(1);
-  await search(page, 'sameTitle');
-  await waitList(page, { has: ['Beta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
-  await settled(page);
-  expect(await ptState(page)).toBe('digest+results');
-  const sameTitle = await cards(page, VIEW);
-  await search(page, 'title', 'Re:');
-  await waitList(page, { has: ['Re: [Talk] Beta topic'], lacks: ['□ [Talk] Beta topic', 'Alpha topic', 'Delta topic'] });
-  await settled(page);
-  expect(await pages(page)).toEqual(
-    ['home', 'articleList', 'articleList:digest', 'articleList:digest:results', 'articleList:digest:results']);
-
-  await watchEnds(page);
-  await holdLeaves(page);
-  await nativeBack(page);
-  await expect.poll(() => heldLeaves(page)).toBe(1);
-  // PTT has not answered: the S results are shown from the layer.
-  await expect(page.locator(LAYER)).toBeVisible();
-  expect(await cards(page, LAYER)).toEqual(sameTitle);
-  await releaseLeave(page);
-  await expect(page.locator(LAYER)).toHaveCount(0, { timeout: 10000 });
-  await waitList(page, { has: ['Beta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
-  await settled(page);
-  expect(await ptState(page)).toBe('digest+results');
-  expect(await cards(page, VIEW)).toEqual(sameTitle);
-  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest', 'articleList:digest:results']);
-  expect(await ends(page)).not.toContain('timeout');
-});
-
-// The author shortcut from an article opened in the digest searches the
-// digest, as the search sheet does there: PTT's `a` works inside the digest
-// (read_common_cmds), so the app never leaves it for the board's full list.
-// The results stack over their source article over the digest; Back reopens
-// the source inside the digest, and the next Back shows the digest.
-const DIGEST_BY_ALICE = { has: ['Beta topic'], lacks: ['Alpha topic', 'Delta topic'] };
-const serverOn = page => page.evaluate(() => {
-  const { surface, digest, filter } = window.__shortcutServer.state;
-  return { surface, digest, results: !!filter };
-});
-test('the author shortcut from an article opened in the digest searches the digest, and Back returns through its source to the digest', async ({ page }) => {
-  await boardFromDashboard(page);
-  await more(page, '__digest');
-  await waitList(page, DIGEST);
-  await settled(page);
-  const digest = await cards(page, VIEW);
-  await tapCard(page, '[Talk] Beta topic');
-  await waitArticle(page, 'Beta');
-  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest', 'article']);
-
-  await tapShortcut(page, 'author');
-  await waitList(page, DIGEST_BY_ALICE);
-  await settled(page);
-  expect(await serverOn(page)).toEqual({ surface: 'list', digest: true, results: true });
-  expect(await pages(page)).toEqual(
-    ['home', 'articleList', 'articleList:digest', 'article', 'articleList:digest:results']);
-
-  await nativeBack(page);
-  await waitArticle(page, 'Beta');
-  await settled(page);
-  expect(await serverOn(page)).toEqual({ surface: 'article', digest: true, results: false });
-  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest', 'article']);
-
-  await nativeBack(page);
-  await waitList(page, DIGEST);
-  await settled(page);
-  expect(await serverOn(page)).toEqual({ surface: 'list', digest: true, results: false });
-  expect((await cards(page, VIEW)).titles).toEqual(digest.titles);
-  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest']);
-});
-
-// The source reopened inside the digest is still an article opened from the
-// digest: a second author search from it, made without leaving it, searches
-// the digest again, and Back from it shows the source with the digest's next
-// article, then the digest (#328). In the full list Beta's author also wrote
-// Alpha, and the next article after Beta is its reply.
-test('a second author shortcut from the source reopened inside the digest searches the digest again', async ({ page }) => {
-  await boardFromDashboard(page);
-  await more(page, '__digest');
-  await waitList(page, DIGEST);
-  await settled(page);
-  const digest = await cards(page, VIEW);
-  await tapCard(page, '[Talk] Beta topic');
-  await waitArticle(page, 'Beta');
-  await tapShortcut(page, 'author');
-  await waitList(page, DIGEST_BY_ALICE);
-  await settled(page);
-  await nativeBack(page);
-  await waitArticle(page, 'Beta');
-  await settled(page);
-  expect(await serverOn(page)).toEqual({ surface: 'article', digest: true, results: false });
-  await expect(page.locator('#nextArticleCard')).toContainText('Delta topic');
-
-  await tapShortcut(page, 'author');
-  await waitList(page, DIGEST_BY_ALICE);
-  await settled(page);
-  expect(await serverOn(page)).toEqual({ surface: 'list', digest: true, results: true });
-  expect(await pages(page)).toEqual(
-    ['home', 'articleList', 'articleList:digest', 'article', 'articleList:digest:results']);
-
-  await nativeBack(page);
-  await waitArticle(page, 'Beta');
-  await settled(page);
-  expect(await serverOn(page)).toEqual({ surface: 'article', digest: true, results: false });
-  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest', 'article']);
-  await expect(page.locator('#nextArticleCard')).toContainText('Delta topic');
-
-  await nativeBack(page);
-  await waitList(page, DIGEST);
-  await settled(page);
-  expect(await serverOn(page)).toEqual({ surface: 'list', digest: true, results: false });
-  expect((await cards(page, VIEW)).titles).toEqual(digest.titles);
-  expect(await pages(page)).toEqual(['home', 'articleList', 'articleList:digest']);
-});

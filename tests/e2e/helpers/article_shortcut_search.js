@@ -172,6 +172,8 @@ const NESTED_ARTICLES = [
 //   login does, so reconnect/open resume may capture and store a plan.
 // `homeMenu`: the main menu has My Favorites, so the home dashboard shows on it.
 // `dynamicRows`: model negotiated terminal rows separately from application layout.
+// `digestExtras`: the extra articles are in the digest too, so it runs past
+//   one page, as a real board's digest does.
 // `leadingArticles`: that many of alice's articles come before Alpha, so her
 //   search results list them above Alpha and Beta.
 // `alphaLines`: Alpha runs that many lines, over several PTT pages.
@@ -185,13 +187,16 @@ const NESTED_ARTICLES = [
 //   else cancels. `state.readAnswers` records each answer line.
 // `pushCounts`: list rows show each article's push count in the
 //   recommendation column; `window.__shortcutServer.articles` can change it.
+// `headerlessDigest`: carol's Echo topic, last in the digest, is a file
+//   whose first line is no PTT header (`W作者: …`): PTT prints it as body
+//   text, so the item opens with no header, and gem.c's pager answers no Q.
 // `ptList`: screens behave as PTT's do where the default server simplifies: a
 //   list's footer names its keys, (y)回應 among them, `s<board>` from a list
 //   lands on the board's full list, and the main menu has its title bar.
-async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = false, boardEntry = null, legacyCaptions = false, extraArticles = 0, leadingArticles = 0, homeMenu = false, dynamicRows = false, pinned = false, alphaLines = 0, urls = false, images = false, ptList = false, aidLinks = false, readMarks = false, pushCounts = false } = {}) {
+async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = false, boardEntry = null, legacyCaptions = false, extraArticles = 0, digestExtras = false, leadingArticles = 0, homeMenu = false, dynamicRows = false, pinned = false, alphaLines = 0, urls = false, images = false, ptList = false, aidLinks = false, readMarks = false, mailbox = null, pushCounts = false, headerlessDigest = false } = {}) {
   if (startAtMain) await bootOffline(page, ptt);
   else await bootGestureArticle(page);
-  await installNestedServer(page, { surface: loggedIn || startAtMain ? 'main' : 'article', boardEntry, legacyCaptions, extraArticles, leadingArticles, homeMenu, dynamicRows, pinned, alphaLines, urls, images, ptList, aidLinks, readMarks, pushCounts });
+  await installNestedServer(page, { surface: loggedIn || startAtMain ? 'main' : 'article', boardEntry, legacyCaptions, extraArticles, digestExtras, leadingArticles, homeMenu, dynamicRows, pinned, alphaLines, urls, images, ptList, aidLinks, readMarks, mailbox, pushCounts, headerlessDigest });
   if (startAtMain) {
     await waitScreenSettled(page, { 0: '主功能表' });
     return;
@@ -222,7 +227,7 @@ async function installNestedServer(page, session) {
   const extras = Array.from({ length: Math.min(60, Math.max(0, session.extraArticles || 0)) }, (_, index) => ({
     aid: '1gIeu-4' + alphabet[index], author: 'alice',
     title: '[Talk] Extra topic ' + String(index + 1).padStart(2, '0'),
-    body: 'Extra ' + String(index + 1).padStart(2, '0'), push: 5
+    body: 'Extra ' + String(index + 1).padStart(2, '0'), push: 5, digest: !!session.digestExtras
   }));
   const leading = Array.from({ length: Math.min(30, Math.max(0, session.leadingArticles || 0)) }, (_, index) => ({
     aid: '1gIeu-2' + alphabet[index], author: 'alice',
@@ -242,14 +247,14 @@ async function installNestedServer(page, session) {
     // `squeezedFooter`: the pager footer has room only for its short hints,
     //   as a very long article's (more.c#common_pmore_footer_handler).
     const state = {
-      surface: session.surface, board: 'Test', articleBoard: 'Test', filter: null, digest: false, keepPlain: null, modes: new Set(), notice: null, cursor: 0, open: articles.find(article => article.body === 'Alpha'), line: 1,
+      surface: session.surface, board: 'Test', articleBoard: 'Test', filter: null, modes: new Set(), notice: null, cursor: 0, open: articles.find(article => article.body === 'Alpha'), line: 1,
       deleted: new Set(session.deleted || []), prompt: null, promptless: false, squeezedFooter: false,
       // backPause: { kind: 'pause' | 'vmsg', message }: the next Back from an
       // article answers with that pause first (#189).
       backPause: null, pausing: null,
       terminalRows: session.dynamicRows ? app.buf.rows : 24,
       applicationRows: session.dynamicRows ? app.buf.rows : 24, sizeChanges: [],
-      replyDelayMs: 90, holdResponses: false, queuedResponses: 0,
+      replyDelayMs: 90, keyFrameMs: 0, noDigest: false, holdResponses: false, queuedResponses: 0,
       // Ctrl-Q on the list (read.c#read_cmd_query → talk.c#my_query): the
       // author's query screen, or nothing at all for an author in
       // `goneAuthors` (getuser fails). `querySleepMs`: PTT's sleep after the
@@ -289,11 +294,18 @@ async function installNestedServer(page, session) {
       // pages (space / PgDn page on, ← or q leave, and PTT draws the list with
       // no pressanykey); `poll: 'none'` has no results file, so more() draws
       // nothing and vmsg's banner waits over the list.
-      poll: 'results', pollPage: 1, pollPages: 2
+      poll: 'results', pollPage: 1, pollPages: 2,
+      // `session.mailbox` (#325): the account's mailbox, as helpers/mail_box.js
+      // draws it. Ctrl+Z m on the list or the main menu opens the mail list
+      // (menu.c ZA 'm' → mail.c#m_read; pmore does not answer it), or
+      // vmsg("您沒有來信") over the main menu with no mail; ← q e leave it for
+      // the main menu. `mailAlert`: menu.c#redraw_title's 你有新信件 on the
+      // title rows, recomputed on leaving the mailbox (m_read → setmailalert).
+      mails: (session.mailbox || []).map(mail => ({ ...mail })), mailCursor: (session.mailbox || []).length,
+      mailAlert: (session.mailbox || []).some(mail => mail.mark === '+')
     };
     const listed = () => {
-      const all = articles.filter(article => !state.deleted.has(article.aid) && (!state.filter || !article.pinned) &&
-        (!state.digest || article.digest));
+      const all = articles.filter(article => !state.deleted.has(article.aid) && (!state.filter || !article.pinned));
       return state.filter ? all.filter(state.filter.match) : all;
     };
     const selected = () => listed()[state.cursor];
@@ -327,6 +339,13 @@ async function installNestedServer(page, session) {
           (state.squeezedFooter ? '(h)說明 (←/q)離開 ' : '(y)回應(X%)推文(h)說明(←)離開 ')
       };
       for (let row = 4; row < Math.min(22, termRows - 1); row++) rows[row] = bodyLine(article, row);
+      // A first line that is no header: PTT prints it, and the lines after
+      // it, as body text.
+      if (article.headerless) {
+        rows[0] = `W作者: ${article.author} (${article.author}) 看板: ${state.articleBoard}`;
+        rows[1] = '標題: ' + article.title;
+        rows[2] = '時間: Mon Sep  1 12:00:00 2025';
+      }
       if (session.aidLinks && article.body === 'Alpha')
         rows[5] = session.aidLinks === 'boardless' ? 'See #1gIeu-3B' : 'See #1gIeu-3B (Test)';
       if (session.aidLinks && article.body === 'Beta') rows[5] = 'See #1gIeu-3C (Other)';
@@ -543,14 +562,48 @@ async function installNestedServer(page, session) {
       rows[termRows - 1] = '▄'.repeat(15) + ' 請按任意鍵繼續 ' + '▄'.repeat(15);
       return rows;
     };
+    // The mail list (mail.c#mailtitle, maildoent; helpers/mail_box.js): its
+    // rows carry their own colours, as PTT paints them.
+    const mailFrame = termRows => {
+      const pageRows = termRows - 4;
+      const box = state.mails;
+      const top = Math.floor((state.mailCursor - 1) / pageRows) * pageRows + 1;
+      const right = '(容量:' + box.length + '/200篇) ';
+      const mailRow = (mail, num, cursor) => (cursor ? '>' : ' ') + String(num).padStart(5) + ' ' + mail.mark + ' ' +
+        mail.date.padEnd(6) + mail.from.padEnd(15) + (mail.title.startsWith('Re: ') ? 'R: ' + mail.title.slice(4) : '◇ ' + mail.title);
+      const rows = {
+        0: [['\x1b[1;37;44m', padCells('【郵件選單】' + (state.mailAlert ? ' '.repeat(10) + '    你有新信件    ' + ' '.repeat(12)
+          : ' '.repeat(14) + '批踢踢實業坊' + ' '.repeat(16)) + `看板《${state.board}》`, 80)]],
+        1: [['', '[←]離開 [→]閱讀 [R]回信 [x]轉寄 [d]刪除 [^P]寄信 [h]說明']],
+        2: [['\x1b[30;47m', padCells('  編號   日 期 作 者          信  件  標  題', 80 - cellWidth(right) - 10) + '[外信:開] '], ['\x1b[42m', right]],
+        [termRows - 1]: [['\x1b[34;46m', ' 信件列表 '], ['\x1b[30;47m', padCells(' (R)回信 (x)站內轉寄 (d)刪信 (^P)寄發新信', 60) + '(h)說明 ']]
+      };
+      for (let i = 0; i < pageRows && top + i <= box.length; i++)
+        rows[3 + i] = [['', mailRow(box[top + i - 1], top + i, top + i === state.mailCursor)]];
+      let data = '\x1b[H\x1b[2J';
+      for (const [row, segments] of Object.entries(rows))
+        data += `\x1b[${Number(row) + 1};1H` + segments.map(([sgr, text]) => sgr + encode(text)).join('') + '\x1b[0m';
+      return data + `\x1b[${4 + state.mailCursor - top};1H`;
+    };
     const frame = (fullRepaint = false) => {
       const termRows = session.dynamicRows ? state.applicationRows : 24;
       const bodyRows = termRows - 4;
       let rows, cursor = [termRows, 80], inverse = [];
+      if (state.surface === 'mailList') return mailFrame(termRows);
       if (state.surface === 'article') {
         rows = articleRows(state.open, termRows);
-      } else if (state.surface === 'main') {
-        rows = { 0: '【主功能表】', 3: '  (B)oard 看板列表', [termRows - 1]: '我是測試主選單' };
+      } else if (state.surface === 'mailRead') {
+        // A mail read from the mailbox list (mail.c#mail_read, pmore): its
+        // header, its body and the pager's footer (helpers/mail_box.js).
+        const mail = state.mails[state.mailCursor - 1];
+        rows = {
+          0: '作者  ' + mail.from + ' (' + mail.from + ')', 1: '標題  ' + mail.title, 2: '時間  Thu Nov 12 10:00:00 2026',
+          4: 'Mail body from ' + mail.from + '.', 6: '--',
+          [termRows - 1]: '  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 01~07 行  (R)回信 (h)說明 (←)離開 '
+        };
+      } else if (state.surface === 'main' || state.surface === 'nomail') {
+        rows = { 0: '【主功能表】' + (state.mailAlert ? '     你有新信件     ' : ''), 3: '  (B)oard 看板列表', [termRows - 1]: '我是測試主選單' };
+        if (state.surface === 'nomail') rows[termRows - 1] = padCells(' ◆ 您沒有來信', 64) + '[按任意鍵繼續] ';
         if (session.homeMenu) rows[4] = '  (F)avorite 我 的 最愛';
         // PTT's menu title fills its row, as the app's menu screen expects.
         if (session.ptList) inverse = [0];
@@ -587,6 +640,43 @@ async function installNestedServer(page, session) {
         inverse = [0];
       } else if (state.surface === 'whereAmI') {
         rows = whereAmIRows(termRows);
+      } else if (state.surface === 'gem' && state.gemWhere) {
+        rows = gemWhereRows(termRows);
+        inverse = [0];
+      } else if (state.surface === 'gem') {
+        // The board's digest as PTT shows it since pttbbs c0ce95bf: a
+        // directory of its gem area (bbs.c#enter_digest → gem.c#a_menu).
+        // gem.c#announce_header: 【精華文章】, the menu's title (or 你有新信件)
+        // and the board, 系列《》 while a search is kept (menu.c#redraw_title).
+        // announce_renderer at 80 columns: the cursor cell, `%6d%c%c` in the
+        // 9-cell number column, the 46-cell title (◇ a file, ◆ a directory),
+        // the 13-cell 編選 and `[mm/dd/yy]`. announce_caption: 精華列表, or
+        // 精華管理 for a moderator.
+        const level = gemLevel();
+        const mid = state.mailAlert ? '    你有新信件    ' : `  ${level.title}  `;
+        rows = {
+          0: `【精華文章】${mid}${state.filter ? '系列' : '看板'}《${state.board}》`,
+          1: '[→]讀取資料 [/]搜尋 [i]目錄索引',
+          2: '  編號   標  題                                         編  選       日  期    ',
+          [termRows - 1]: ` ${state.gemModerator ? '精華管理' : '精華列表'}  (F)寄回信箱 (c)複製項目 (→)讀取資料 (/)搜尋       (←)離開 (h)說明`
+        };
+        inverse = [0, 2];
+        const start = Math.floor(level.cursor / bodyRows) * bodyRows;
+        level.items.slice(start, start + bodyRows).forEach((item, offset) => {
+          const index = start + offset;
+          rows[3 + offset] = (index === level.cursor ? '>' : ' ') + `${String(index + 1).padStart(6)}.  ` +
+            padCells(item.title, 46) + padCells(item.owner, 13) + '[09/01/26]';
+        });
+        if (!level.items.length) rows[3] = '  《精華區》尚在吸取天地間的日月精華中... :)';
+        cursor = [4 + level.cursor - start, 1];
+        if (state.gemPrompt != null) {
+          rows[termRows - 2] = ' [搜尋]關鍵字:' + state.gemPrompt;
+          cursor = [termRows - 1, 15 + cellWidth(state.gemPrompt)];
+        }
+      } else if (state.surface === 'gemArticle') {
+        // more_ex over the item's file: a copy of the post, with pmore's footer.
+        rows = articleRows(state.open, termRows);
+        rows[termRows - 1] = `  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 01~${termRows - 1} 行  (h)說明 (←/q)離開 `;
       } else if (state.surface === 'boardInfo') {
         rows = boardInfoRows(termRows);
         inverse = [0];
@@ -608,18 +698,18 @@ async function installNestedServer(page, session) {
       } else {
         const entries = listed();
         rows = {
-          0: `【板主：test】看板《${state.board}》`,
+          0: `【板主：test】${state.mailAlert ? '    你有新信件    ' : ''}看板《${state.board}》`,
           1: '[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄',
           2: '  編號    日 期 作  者       文  章  標  題',
           [termRows - 1]: session.legacyCaptions ? ' 文章選讀 [←]離開 [→]閱讀'
-            : (state.digest ? ' 文摘列表 ' : state.filter ? ' 系列文章 ' : ' 文章列表 ') +
+            : (state.filter ? ' 系列文章 ' : ' 文章列表 ') +
               (session.ptList ? ' (^P)發表 (y)回應 (X)推文 (→)閱讀 (←)離開' : ' [←]離開 [→]閱讀')
         };
         inverse = [0, 2];
         const start = Math.max(0, Math.min(state.cursor - Math.floor(bodyRows / 2), entries.length - bodyRows));
         entries.slice(start, start + bodyRows).forEach((article, offset) => {
           const index = start + offset;
-          const num = article.pinned ? '      ★' : String(state.filter || state.digest ? index + 1 : 101 + index).padStart(7);
+          const num = article.pinned ? '      ★' : String(state.filter ? index + 1 : 101 + index).padStart(7);
           // The current-generation cursor marker replaces the first column.
           const mark = index === state.cursor ? '>' : ' ';
           const unread = state.unread.has(article.aid) ? '+' : ' ';
@@ -688,19 +778,102 @@ async function installNestedServer(page, session) {
       state.surface = 'list';
       newest();
     };
-    // read_cmd_quit in a search (MODE_SELECT) leaves the search only, even inside
-    // the digest; board_digest (Tab, or Left in the digest) leaves the digest and
-    // any search with it, and the full list keeps its place (getkeep).
-    const leaveDigest = () => {
-      const keep = state.keepPlain || selected();
-      state.filter = null;
-      state.digest = false;
-      state.modes = new Set();
-      state.keepPlain = null;
-      state.cursor = Math.max(0, listed().indexOf(keep));
+    // read_cmd_quit in a search (MODE_SELECT) leaves the search only.
+    // The digest's items (gem_digest.c#digest_item: `◇ <title>`, owned by
+    // the post's author) and `state.gemDirs`, directories a moderator made
+    // in it: { title, items: [{ aid } | a directory] }, an item by its post.
+    const gemFile = article => ({ title: '◇ ' + article.title, owner: article.author, article });
+    const gemDir = dir => ({
+      title: '◆ ' + dir.title, owner: 'test',
+      items: dir.items.map(item => item.items ? gemDir(item) : gemFile(articles.find(article => article.aid === item.aid)))
+    });
+    const gemDigestItems = () => [
+      ...articles.filter(article => article.digest && !state.deleted.has(article.aid)).map(gemFile),
+      ...(state.gemDirs || []).map(gemDir)
+    ];
+    const gemLevel = () => state.gemPath[state.gemPath.length - 1];
+    // gem.c#a_where_am_i (Ctrl-W / Ctrl-Y in a gem directory, #325): from row
+    // 1, 「我在哪？ 」 and the z path (each level's cursor, 1-based), the
+    // root's title, then each level one column deeper, "%2d. %s": its number
+    // in the level above and its title, the last the item under the cursor;
+    // vmsg's bar on the last row.
+    const gemWhereRows = termRows => {
+      const path = state.gemPath;
+      const rows = {
+        0: `【精華文章】  ${gemLevel().title}  看板《${state.board}》`,
+        1: '我在哪？ z' + path.map(level => '-' + (level.cursor + 1)).join(''),
+        2: path[0].title
+      };
+      path.forEach((level, index) => {
+        const title = index + 1 < path.length ? path[index + 1].title : level.items[level.cursor]?.title || '';
+        rows[3 + index] = ' '.repeat(index + 1) + String(level.cursor + 1).padStart(2) + '. ' + title;
+      });
+      rows[termRows - 1] = '▄'.repeat(15) + ' 請按任意鍵繼續 ' + '▄'.repeat(15);
+      return rows;
+    };
+    const gemKey = (rest, page) => {
+      const level = gemLevel();
+      const last = level.items.length - 1;
+      // vmsg after 我在哪: any one key draws the directory again.
+      if (state.gemWhere) {
+        state.gemWhere = false;
+        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
+        return rest.slice(sequence ? sequence[0].length : 1);
+      }
+      if (rest[0] === '\x17' || rest[0] === '\x19') {
+        state.gemWhere = true;
+        return rest.slice(1);
+      }
+      if (state.gemPrompt != null) {
+        const end = rest.indexOf('\r');
+        if (end < 0) {
+          state.gemPrompt += rest;
+          return '';
+        }
+        // PTT reads the keyword's bytes and compares them with the titles'
+        // Big5 bytes, ASCII letters in either case.
+        const lower = bytes => bytes.replace(/[A-Z]/g, ch => ch.toLowerCase());
+        const text = lower(state.gemPrompt + rest.slice(0, end));
+        state.gemPrompt = null;
+        // a_searchtitle: forward from the item after the cursor, wrapping.
+        for (let step = 1; text && step <= level.items.length; step++) {
+          const at = (level.cursor + step) % level.items.length;
+          if (lower(encode(level.items[at].title)).includes(text)) {
+            level.cursor = at;
+            break;
+          }
+        }
+        return rest.slice(end + 1);
+      }
+      const jump = /^(\d+)\r/.exec(rest);
+      if (jump) {
+        const index = Number(jump[1]) - 1;
+        if (index >= 0 && index <= last) level.cursor = index;
+        return rest.slice(jump[0].length);
+      }
+      const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
+      const key = sequence ? sequence[0] : rest[0];
+      if (key === '\x1b[D' || key === 'q') {
+        state.gemPath.pop();
+        if (!state.gemPath.length) state.surface = 'list';
+      } else if (key === '\x1b[A') level.cursor = Math.max(0, level.cursor - 1);
+      else if (key === '\x1b[B') level.cursor = Math.min(last, level.cursor + 1);
+      else if (key === '\x1b[5~') level.cursor = Math.max(0, level.cursor - page);
+      else if (key === '\x1b[6~') level.cursor = Math.min(last, level.cursor + page);
+      else if (key === '\x1b[1~') level.cursor = 0;
+      else if (key === '\x1b[4~') level.cursor = Math.max(0, last);
+      else if (key === '/') state.gemPrompt = '';
+      else if (key === '\x1b[C' || key === 'r' || key === '\r') {
+        const item = level.items[level.cursor];
+        if (item?.article) {
+          state.open = item.article;
+          state.line = 1;
+          state.surface = 'gemArticle';
+        } else if (item?.items) state.gemPath.push({ title: item.title, items: item.items, cursor: 0 });
+      }
+      return rest.slice(key.length);
     };
     const leaveFilter = () => {
-      if (!state.filter) return leaveDigest();
       const current = selected();
       state.filter = null;
       state.modes = new Set();
@@ -715,7 +888,61 @@ async function installNestedServer(page, session) {
           : session.boardEntry === 'movie' ? 'boardMovie' : 'list';
     };
     const step = rest => {
+      if (state.surface === 'mailList') {
+        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]|^\d+\r/.exec(rest);
+        const key = sequence ? sequence[0] : rest[0];
+        const last = state.mails.length;
+        if (key === '\x1b[D' || key === 'q' || key === 'e') {
+          state.surface = 'main';
+          state.mailAlert = state.mails.some(mail => mail.mark === '+');
+        } else if ((key === '\r' || key === '\x1b[C') && last) {
+          const mail = state.mails[state.mailCursor - 1];
+          if (mail.mark === '+') mail.mark = ' ';
+          state.surface = 'mailRead';
+        } else if (/^\d+\r$/.test(key)) state.mailCursor = Math.min(Math.max(1, parseInt(key, 10)), last);
+        else if (key === '\x1b[A') state.mailCursor = Math.max(1, state.mailCursor - 1);
+        else if (key === '\x1b[B') state.mailCursor = Math.min(last, state.mailCursor + 1);
+        else if (key === '\x1b[1~') state.mailCursor = 1;
+        else if (key === '\x1b[4~') state.mailCursor = last;
+        return rest.slice(key.length);
+      }
+      // pmore over a mail: ← or q leaves for the mailbox list.
+      if (state.surface === 'mailRead') {
+        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
+        const key = sequence ? sequence[0] : rest[0];
+        if (key === '\x1b[D' || key === 'q') state.surface = 'mailList';
+        return rest.slice(key.length);
+      }
+      if (state.surface === 'nomail') {
+        state.surface = 'main';
+        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
+        return rest.slice(sequence ? sequence[0].length : 1);
+      }
+      if (rest.startsWith('\x1am')) {
+        // A gem directory answers Ctrl+Z too (gem.c#a_menu_rec layers psb's
+        // bbs_global_cmds): ZA quits the gem menus on the way to the mailbox.
+        if (session.mailbox && ['list', 'main', 'gem'].includes(state.surface)) {
+          if (state.surface === 'gem') state.gemPath = [];
+          state.surface = state.mails.length ? 'mailList' : 'nomail';
+        }
+        return rest.slice(2);
+      }
       if (state.surface === 'boardInfo') return boardInfoKey(rest, session.dynamicRows ? state.applicationRows : 24);
+      // The gem area (gem.c#a_menu over psb): psb's moves and number jump,
+      // → r Enter to open an item, / to search a title, ← q to leave.
+      if (state.surface === 'gem') return gemKey(rest, session.dynamicRows ? state.applicationRows - 4 : 20);
+      // more_ex over a gem file: f/b read the next/previous item, ← q leave.
+      if (state.surface === 'gemArticle') {
+        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
+        const key = sequence ? sequence[0] : rest[0];
+        const level = gemLevel();
+        if (key === '\x1b[D' || key === 'q') state.surface = 'gem';
+        else if ((key === 'f' || key === 'b') && level.items[level.cursor + (key === 'f' ? 1 : -1)]?.article) {
+          level.cursor += key === 'f' ? 1 : -1;
+          state.open = level.items[level.cursor].article;
+        }
+        return rest.slice(key.length);
+      }
       // Any key leaves the query screen (one escape sequence is one key); PTT
       // sleeps before it draws the list again.
       if (state.surface === 'query') {
@@ -856,7 +1083,7 @@ async function installNestedServer(page, session) {
           state.backPause = null;
           state.surface = 'backPause';
         } else if (state.surface === 'article') state.surface = 'list';
-        else if (state.filter || state.digest) leaveFilter();
+        else if (state.filter) leaveFilter();
         else state.surface = 'main';
         return rest.slice(3);
       }
@@ -865,7 +1092,7 @@ async function installNestedServer(page, session) {
       const jump = /^(\d+)\r/.exec(rest);
       if (jump && state.surface === 'list') {
         const num = Number(jump[1]);
-        const index = state.filter || state.digest ? num - 1 : num - 101;
+        const index = state.filter ? num - 1 : num - 101;
         state.cursor = Math.min(Math.max(0, index), listed().length - 1);
         return rest.slice(jump[0].length);
       }
@@ -974,16 +1201,15 @@ async function installNestedServer(page, session) {
       } else if (head === '\x08' && state.surface === 'list') {
         search(article => !/^Re:/.test(article.title), 'newPost');
       } else if (head === '\t' && state.surface === 'list') {
-        if (state.digest) leaveDigest();
-        else {
-          // board_digest leaves a search first; the full list keeps its place.
-          const current = selected();
-          state.filter = null;
-          state.modes = new Set();
-          state.keepPlain = current;
-          state.digest = true;
-          state.surface = 'list';
-          newest();
+        // PTT as it is since pttbbs c0ce95bf (bbs.c#enter_digest): Tab opens
+        // the digest in the board's gem area, or a vmsg when the board has
+        // none; the list and its search stay as they were.
+        if (state.noDigest || !articles.some(article => article.digest)) {
+          state.surface = 'empty';
+          state.notice = '本看板還沒有文摘。';
+        } else {
+          state.surface = 'gem';
+          state.gemPath = [{ title: '◆ [文摘]', items: gemDigestItems(), cursor: 0 }];
         }
       } else if (head === 'S' && state.surface === 'list') {
         const wanted = subject(selected().title);
@@ -998,7 +1224,12 @@ async function installNestedServer(page, session) {
           // PTT no longer has the board: the screen stays.
         } else if (head === 's') {
           // From an article the board jump keeps its subset (aid_navigation).
-          if (state.surface === 'main' || (session.ptList && state.surface === 'list')) state.filter = null;
+          // Entering the board from the main menu starts on its full list
+          // (bbs.c#enter_board resets currmode).
+          if (state.surface === 'main' || (session.ptList && state.surface === 'list')) {
+            state.filter = null;
+            if (state.surface === 'main') state.modes = new Set();
+          }
           state.board = value;
           enterBoard();
         } else if (!state.filter) {
@@ -1043,6 +1274,18 @@ async function installNestedServer(page, session) {
       let rest = bytes.replace(/\f/g, '');
       const responds = rest.length > 0 || bytes.includes('\f');
       if (session.dynamicRows && rest) state.applicationRows = state.terminalRows;
+      // `keyFrameMs`: PTT redraws after each key of a send, as over a real
+      // connection, each redraw that long after the one before.
+      if (state.keyFrameMs && !session.dynamicRows && !state.holdResponses && rest) {
+        let at = 0;
+        while (rest) {
+          rest = step(rest);
+          const screen = frame();
+          at += state.keyFrameMs;
+          setTimeout(() => app.onData(screen), at);
+        }
+        return;
+      }
       while (rest) rest = step(rest);
       if (responds) {
         if (session.dynamicRows) respond(bytes.replace(/\f/g, '') ? frame(bytes.includes('\f')) : render(storedScreen, true));
@@ -1066,8 +1309,15 @@ async function installNestedServer(page, session) {
     };
     app.onData(frame(true));
   }, {
-    articles: [...leading, ...NESTED_ARTICLES.map(a => a.body === 'Alpha' && session.alphaLines ? { ...a, lines: session.alphaLines } : a),
-      ...extras, ...(session.pinned ? [{
+    // A long Alpha with `urls` names its URL on its first page (line 6), so
+    // the app knows its code before it is read to the end.
+    articles: [...leading, ...NESTED_ARTICLES.map(a => a.body === 'Alpha' && session.alphaLines
+      ? { ...a, lines: session.alphaLines, ...(session.urls ? { text: { 6: `※ 文章網址: https://www.ptt.cc/bbs/Test/${a.fn}.html` } } : {}) }
+      : a),
+      ...extras, ...(session.headerlessDigest ? [{
+      aid: '1gIeu-3E', fn: 'M.1783270974.A.0CE', author: 'carol', title: '[Talk] Echo topic', body: 'Echo', push: 5, digest: true,
+      headerless: true
+    }] : []), ...(session.pinned ? [{
       aid: '1gIeu-3P', author: 'mod', title: '[Notice] Pinned rules', body: 'Rules', pinned: true
     }] : [])],
     session

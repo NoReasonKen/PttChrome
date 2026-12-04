@@ -75,7 +75,7 @@ so its budget is `aid_navigation.SLOW_STEP_BUDGET` (as the board entry of an AID
   `target()` returns `{ kind: 'article-retry' }`, which the busy check does not drop (keys wait during the hold, the refresh does not). `ArticleHold.retry()` reads PTT's screen
   as `refreshTargetOf` does: an article is reopened by the article refresh (reading position restored), a list or the home dashboard is presented in easy reading (an article list
   engages the list session when the hold could not park it, as after a resize), an article the refresh cannot name (one without a header) is presented as shown and repainted (`\f`), whose settle reads its
-  identity again (a repaint that times out holds again with 「重新整理逾時，下拉重新整理以重試。」), and a screen neither can read keeps the hold with 「無法辨識 PTT 目前的畫面，未重試。」 and a bug event, sending nothing.
+  identity again (a gem item, #325, is recognised by gem.c's pager, whose footer never offers 回應, when the hold or its operation started over one, and is read over its directory again, `list_session.noteGemRoute`) (a repaint that times out holds again with 「重新整理逾時，下拉重新整理以重試。」), and a screen neither can read keeps the hold with 「無法辨識 PTT 目前的畫面，未重試。」 and a bug event, sending nothing.
 - Once a list refresh (article list or board list) is sent, it spends that list's live layer (`NavigationStack.spend('refresh', list)`,
   [#125](https://github.com/NoReasonKen/PttChrome/issues/125)): actions remembered during the handoff are void, the rows kept for that list (#120, #122) are released,
   and every row afterwards is PTT's current data. A refresh during a handoff takes the pending-action path above, and only the `refresh()` after the real screen takes over spends the layer.

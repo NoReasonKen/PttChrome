@@ -271,3 +271,196 @@ test('board groups: a board opened from a class root row opens over the class ro
   await expect(page.locator(BOARD_LAYER)).toHaveCount(0, { timeout: 10000 });
   await expect.poll(() => cardsIn(page, MAIN)).toEqual(ROOT_CARDS);
 });
+
+// ---- The mailbox opened over a board group's list (#325) ----
+// PTT keeps no path to a nested board list: after the mailbox it is in the
+// mailbox list, and Ctrl+Z reaches only the class root. Back from the mailbox
+// shows the class's list at once from its layer, while the app brings PTT back
+// by the route the stack knows: Ctrl+Z c, the class row's number jump, its
+// name checked, then → into it. PTT here answers by itself from now on; its
+// title rows carry 你有新信件, so the inbox lists the new-mail item.
+const NEW_MAIL_TITLE = '【看板列表】          你有新信件          批踢踢實業坊';
+const MAIL_ROWS = [
+  [1, ' ', '10/28', 'alice', '◇ 週末聚餐的時間'],
+  [2, '+', '11/12', 'erin', '◇ 借書的事情'],
+];
+
+// PTT answering every key the app sends from now on: the class root (its rows
+// in `rootOrder`, CLASS_ROOT's indexes), a class's list, the mailbox list.
+// `start`: the surface PTT shows and its cursor (a class's list's last row by
+// default).
+async function answerByItself(page, start = null) {
+  await takeCapture(page);
+  await page.evaluate(({ root, list, mails, title, start }) => {
+    const app = window.__app;
+    const REV = '\x1b[7m';
+    const OFF = '\x1b[0m';
+    const width = (s) => [...s].reduce((w, ch) => w + (ch.charCodeAt(0) < 0x80 ? 1 : 2), 0);
+    const pad = (s, n) => s + ' '.repeat(Math.max(0, n - width(s)));
+    const at = (row, col) => '\x1b[' + row + ';' + (col || 1) + 'H';
+    const encode = (text) => [...text].map((ch) => {
+      const c = ch.charCodeAt(0);
+      return c < 0x80 ? ch : String.fromCharCode(window.lib.u2bArray[2 * c], window.lib.u2bArray[2 * c + 1]);
+    }).join('');
+    const state = window.__groupServer = { surface: 'list', cursor: list.length, ...start, rootOrder: root.map((_, i) => i), keys: [] };
+    const rootFrame = () => {
+      let d = '\x1b[H\x1b[2J' + at(1) + REV + pad('【分類看板】          你有新信件          批踢踢實業坊', 80) + OFF;
+      state.rootOrder.forEach((index, i) => {
+        const [mark, desc, bm] = root[index];
+        const num = String(i + 1).padStart(7, ' ') + ' ' + mark;
+        d += at(8 + i) + ' '.repeat(10) + (i + 1 === state.cursor ? '>' + num.slice(1) : num) + pad(desc, 40) + bm;
+      });
+      d += at(24) + REV + pad(' 分類看板  (m)加入最愛 (v)已讀/未讀 (t)標記 (y)只列最愛     (←)回上層 (h)說明', 79) + OFF;
+      return d + at(7 + state.cursor, 11);
+    };
+    const listFrame = () => {
+      let d = '\x1b[H\x1b[2J' + at(1) + REV + pad(title, 80) + OFF;
+      d += at(2) + '[y]只列最愛 [→]進入 [s]找看板 [/]搜尋 [c]新文章 [S]排序 [PgUp]上頁 [PgDn]下頁';
+      d += at(3) + REV + pad('   編號   看  板       類別   中   文   敘   述               人氣 板   主', 80) + OFF;
+      list.forEach(([name, desc], i) => {
+        const head = String(i + 1).padStart(7, ' ') + '   ';
+        d += at(4 + i) + (i + 1 === state.cursor ? '>' + head.slice(1) : head) + name.padEnd(13, ' ') + desc;
+      });
+      d += at(24) + REV + pad(' 看板列表  (m)加入最愛 (v)已讀/未讀 (t)標記                 (←)回上層 (h)說明', 79) + OFF;
+      return d + at(3 + state.cursor);
+    };
+    const mailFrame = () => {
+      let d = '\x1b[H\x1b[2J' + at(1) + REV + pad('【郵件選單】              你有新信件              看板《TestBoard》', 80) + OFF;
+      d += at(2) + '[←]離開 [→]閱讀 [R]回信 [x]轉寄 [d]刪除 [^P]寄信 [h]說明';
+      d += at(3) + REV + pad('  編號   日 期 作 者          信  件  標  題', 60) + '[外信:開] (容量:2/200篇) ' + OFF;
+      mails.forEach(([num, mark, date, from, subject]) => {
+        d += at(3 + num) + (num === state.cursor ? '>' : ' ') + String(num).padStart(5) + ' ' + mark + ' ' + date.padEnd(6) + from.padEnd(15) + subject;
+      });
+      d += at(24) + REV + pad(' 信件列表  (R)回信 (x)站內轉寄 (d)刪信 (^P)寄發新信', 70) + '(h)說明 ' + OFF;
+      return d + at(3 + state.cursor, 1);
+    };
+    const frames = { root: rootFrame, list: listFrame, mail: mailFrame };
+    const counts = { root: () => state.rootOrder.length, list: () => list.length, mail: () => mails.length };
+    const press = (rest) => {
+      const jump = /^(\d+)\r/.exec(rest);
+      if (jump) {
+        state.cursor = Math.min(Math.max(1, Number(jump[1])), counts[state.surface]());
+        return rest.slice(jump[0].length);
+      }
+      for (const [key, act] of [
+        ['\x1am', () => Object.assign(state, { surface: 'mail', cursor: mails.length })],
+        ['\x1ac', () => Object.assign(state, { surface: 'root', cursor: 1 })],
+        ['\x1b[C', () => { if (state.surface === 'root' && root[state.rootOrder[state.cursor - 1]][1].startsWith('臺灣大學')) Object.assign(state, { surface: 'list', cursor: 1 }); }],
+        ['\x1b[D', () => { if (state.surface === 'list') Object.assign(state, { surface: 'root', cursor: state.rootOrder.indexOf(1) + 1 }); }],
+        ['\x1b[4~', () => { state.cursor = counts[state.surface](); }],
+        ['\x1b[1~', () => { state.cursor = 1; }],
+      ]) {
+        if (rest.startsWith(key)) {
+          act();
+          return rest.slice(key.length);
+        }
+      }
+      const esc = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
+      return rest.slice(esc ? esc[0].length : 1);
+    };
+    window.__stubWSSent = (data) => {
+      state.keys.push(data);
+      let rest = data.replace(/\f/g, '');
+      while (rest) rest = press(rest);
+      setTimeout(() => app.onData(encode(frames[state.surface]())), 20);
+    };
+  }, { root: CLASS_ROOT, list: CLASS_LIST, mails: MAIL_ROWS, title: NEW_MAIL_TITLE, start });
+}
+
+const groupKeys = (page) => page.evaluate(() => window.__groupServer.keys.join('').replace(/\f/g, ''));
+const stackKinds = (page) => page.evaluate(() => window.__app.navigationStack.stack.pages.map((p) => p.kind));
+const mailListShown = (page) => page.waitForFunction(() => {
+  const app = window.__app;
+  const ls = app.listSession;
+  return ls.state === 'active' && ls._renderMode === 'buffer' && ls.isMailList() && app.commandQueue.idle &&
+    !app.buf._settleTimer && !document.querySelector('[data-stack-layer]:not([data-stack-parked])');
+});
+
+// From the class root, the class on row 2 is open, PTT answers by itself, and
+// the new-mail item opened the mailbox over the class's list.
+async function mailboxOverClass(page) {
+  await openClassRoot(page);
+  await openRootRow(page, 2);
+  await drawClassList(page, 1);
+  await answerFill(page, drawClassList, CLASS_LIST.length);
+  await answerByItself(page);
+  // The title row's 你有新信件 raises the new-mail item.
+  await page.evaluate(() => window.__stubWSSent('\f'));
+  await page.locator('.messageInboxInline [data-inbox-bell]').tap();
+  await page.locator('.messageInboxInline [data-inbox-open-mail]').tap();
+  await mailListShown(page);
+  expect(await stackKinds(page)).toEqual(['home', 'boardList', 'boardList', 'articleList']);
+  await page.evaluate(() => { window.__groupServer.keys = []; });
+}
+
+test('the mailbox over a class\'s list: Back shows that list at once, and PTT is brought back by its route from the class root', async ({ page }) => {
+  await mailboxOverClass(page);
+  await ptt.sendKey(page, 'ArrowLeft');
+  await expect(page.locator(BOARD_LAYER)).toBeVisible();
+  expect(await cardsIn(page, BOARD_LAYER)).toEqual(['TestBoard', 'SubGroup']);
+  await boardListEngaged(page);
+  await expect(page.locator(BOARD_LAYER)).toHaveCount(0, { timeout: 10000 });
+  await expect.poll(() => cardsIn(page, MAIN)).toEqual(['TestBoard', 'SubGroup']);
+  expect(await groupKeys(page)).toMatch(/^(\x1b\[D)?\x1ac2\r\x1b\[C/);
+  expect(await page.evaluate(() => window.__groupServer.surface)).toBe('list');
+  expect(await stackKinds(page)).toEqual(['home', 'boardList', 'boardList']);
+
+  // The class root is still below it, as PTT has it.
+  await edgeSwipe(page);
+  await expect(page.locator(BOARD_LAYER)).toBeVisible();
+  expect(await cardsIn(page, BOARD_LAYER)).toContain('#2');
+  await boardListEngaged(page);
+  await expect(page.locator(BOARD_LAYER)).toHaveCount(0, { timeout: 10000 });
+  await expect.poll(() => cardsIn(page, MAIN)).toEqual(ROOT_CARDS);
+  expect(await page.evaluate(() => window.__groupServer.surface)).toBe('root');
+});
+
+test('the mailbox over a class\'s list: a class row that moved on the class root is found by its name', async ({ page }) => {
+  await mailboxOverClass(page);
+  // 臺灣大學 moved from row 2 to row 3.
+  await page.evaluate(() => { window.__groupServer.rootOrder = [0, 2, 1, 3, 4, 5]; });
+  await ptt.sendKey(page, 'ArrowLeft');
+  await boardListEngaged(page);
+  await expect(page.locator(BOARD_LAYER)).toHaveCount(0, { timeout: 10000 });
+  await expect.poll(() => cardsIn(page, MAIN)).toEqual(['TestBoard', 'SubGroup']);
+  expect(await groupKeys(page)).toMatch(/\x1ac2\r3\r\x1b\[C/);
+  expect(await page.evaluate(() => window.__groupServer.surface)).toBe('list');
+});
+
+test('the mailbox over a class\'s list: a class gone from the class root keeps that list, with PTT not following', async ({ page }) => {
+  await mailboxOverClass(page);
+  // 臺灣大學 is gone.
+  await page.evaluate(() => { window.__groupServer.rootOrder = [0, 2, 3, 4, 5]; });
+  await ptt.sendKey(page, 'ArrowLeft');
+  // The route ends where PTT is, on the class root: PTT did not follow the
+  // Back, so the class's list stays shown with the message, as after any
+  // Back PTT does not follow (#346).
+  await expect.poll(() => page.evaluate(() => window.__groupServer.surface)).toBe('root');
+  await expect(page.locator('.ListHint')).toContainText(/PTT 沒有跟著回到這一頁|PTT did not follow/, { timeout: 10000 });
+  await expect(page.locator(BOARD_LAYER)).toBeVisible();
+  expect(await cardsIn(page, BOARD_LAYER)).toEqual(['TestBoard', 'SubGroup']);
+  expect(await groupKeys(page)).not.toContain('\x1b[C');
+});
+
+test('the mailbox over the class root itself: Back shows it at once, and PTT is brought back by Ctrl+Z c', async ({ page }) => {
+  await openClassRoot(page);
+  await answerByItself(page, { surface: 'root', cursor: CLASS_ROOT.length });
+  // The title row's 你有新信件 raises the new-mail item.
+  await page.evaluate(() => window.__stubWSSent('\f'));
+  await page.locator('.messageInboxInline [data-inbox-bell]').tap();
+  await page.locator('.messageInboxInline [data-inbox-open-mail]').tap();
+  await mailListShown(page);
+  expect(await stackKinds(page)).toEqual(['home', 'boardList', 'articleList']);
+  await page.evaluate(() => { window.__groupServer.keys = []; });
+
+  await ptt.sendKey(page, 'ArrowLeft');
+  await expect(page.locator(BOARD_LAYER)).toBeVisible();
+  expect(await cardsIn(page, BOARD_LAYER)).toEqual(ROOT_CARDS);
+  await boardListEngaged(page);
+  await expect(page.locator(BOARD_LAYER)).toHaveCount(0, { timeout: 10000 });
+  await expect.poll(() => cardsIn(page, MAIN)).toEqual(ROOT_CARDS);
+  expect(await groupKeys(page)).toMatch(/^(\x1b\[D)?\x1ac/);
+  expect(await groupKeys(page)).not.toContain('\x1b[C');
+  expect(await page.evaluate(() => window.__groupServer.surface)).toBe('root');
+  expect(await stackKinds(page)).toEqual(['home', 'boardList']);
+});

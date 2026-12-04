@@ -101,6 +101,7 @@ function makeSession({ curY = 5, topNum = 350010, landing = [350024, 350039], ro
     flushPending() {},
     flushPendingKind() {},
     flushKind() {},
+    flushOwner() {},
     hasKind: () => false,
     enqueue: (cmd) => enqueued.push(cmd),
     onSettle: () => null,

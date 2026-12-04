@@ -62,14 +62,14 @@ export class BoardInfo {
 
   // Whether the information can be asked for now: list easy reading presents
   // a board's article list (its full list or search results; not the
-  // mailbox, the user list or the digest list, whose tables have no `i`) and
+  // mailbox, the user list or a gem directory, whose tables have no board `i`) and
   // is idle, and nothing else runs on the wire. The predicate of every
   // entrance (the key, the context menu, More).
   available() {
     const core = this.core;
     const ls = core && core.listSession;
     if (this.phase !== 'idle' || !ls) return false;
-    if (ls.isUserList() || ls.isMailList() || ls.isDigestList()) return false;
+    if (ls.isUserList() || ls.isMailList() || ls.isGemList()) return false;
     if (ls.state !== 'active' || !core.buf || core.buf.listRenderMode !== 'buffer') return false;
     if (typeof core.activeListSession === 'function' && core.activeListSession() !== ls) return false;
     return !serializedOpHint(core);

@@ -1,3 +1,4 @@
+import { listRouter } from './list_route';
 import { contextTargetKind } from './context_menu_diag';
 import { stopAndroidFling } from './android_bridge';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
@@ -514,9 +515,41 @@ export class ArticleGestures {
     if (!this.stack.backDuringHandoff() && this.backsDuringSlide != null) this.backsDuringSlide++;
   }
 
+  // The inbox's new-mail item opens the mailbox from the shown page (#325):
+  // that page is kept as the lower page (NavigationStack.captureMailbox).
+  // Returns the captured page, or null.
+  captureMailboxLayer() {
+    return this.stack.captureMailbox();
+  }
+
+  // PTT shows the mailbox list the page `left` was left for: with `origin`,
+  // the route back to it, the list slides in over it once presented, now
+  // when it already is (landMailbox); otherwise `left` is no lower page.
+  mailboxEnded(left, origin) {
+    if (this.stack.mailboxEnded(left, origin)) this.landMailbox();
+  }
+
+  // The mailbox list presented over the page captured for it slides in from
+  // the right over that page and stacks on it. Returns whether it did.
+  landMailbox() {
+    if (!this.stack.mailboxLanding()) return false;
+    this._beginEntry();
+    this.stack.pagePresented(PAGE.ARTICLE_LIST);
+    this.entry?.answered();
+    return true;
+  }
+
   // A session presented a real page: an article list, a board list or the
   // home dashboard. `another`: a board list other than the one shown before.
   pagePresented(kind, { another = false } = {}) {
+    if (kind === PAGE.ARTICLE_LIST && this.landMailbox()) return;
+    // The digest or a gem directory (#325), which PTT has already answered,
+    // slides in over the list it was opened from and stacks on it.
+    if (kind === PAGE.ARTICLE_LIST && this.stack.gemLanding()) {
+      if (!this.entry?.loading) this._beginEntry();
+      this.stack.pagePresented(kind);
+      return this.entry?.answered();
+    }
     if (this.entry?.loading && kind === this.entry.from) {
       // A board list opened from a board list's row, such as a class group,
       // stacks over it like a board.
@@ -639,9 +672,11 @@ export class ArticleGestures {
     this.sendingBack = true;
     let sent = false;
     try {
-      sent = jumpBack
-        ? !!core.aidNavigation?.backToLayer(jumpBack, revealed)
-        : core.sendNavKeyAsUser('ArrowLeft');
+      sent = jumpBack?.kind === 'boardList' || jumpBack?.kind === 'userList'
+        ? listRouter(core).run(jumpBack)
+        : jumpBack
+          ? !!core.aidNavigation?.backToLayer(jumpBack, revealed)
+          : core.sendNavKeyAsUser('ArrowLeft');
     } finally {
       this.sendingBack = false;
       record.end(bookmark, sent ? 'done' : 'cancel');
@@ -760,10 +795,14 @@ export class ArticleGestures {
     this.panel.setAttribute('aria-modal', 'true');
     this.panel.setAttribute('aria-label', i18n('articleShortcutDrawer_title'));
     this.panel.tabIndex = -1;
+    // A gem item (#325) is a read-only copy with no thread on its board: the
+    // drawer's actions keep their places, greyed.
+    const gemArticle = !!mobileToolbarContext(this.core).gemArticle;
     for (const action of ACTIONS) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'nomouse_command pttRipple';
+      button.disabled = gemArticle;
       button.setAttribute('data-article-shortcut', action.key);
       button.textContent = i18n(action.label);
       button.addEventListener('click', event => {
@@ -785,7 +824,8 @@ export class ArticleGestures {
   // there then says so.
   _runShortcut(action) {
     const held = this.stack.handingOff;
-    const gate = !this.opened ? 'closed' : this.settling ? 'settling' : !held && !this.available() ? 'unavailable' : null;
+    const gate = !this.opened ? 'closed' : this.settling ? 'settling' : !held && !this.available() ? 'unavailable'
+      : mobileToolbarContext(this.core).gemArticle ? 'gem' : null;
     if (gate) return this.diag.log('shortcutRefused', null, { action: action.key, gate });
     this.close(true);
     const run = () => {
@@ -917,15 +957,26 @@ export class ArticleGestures {
   // revealed it: the real page has slid away under it, at once.
   _keepCurrent() {
     if (this.exitUnderlay || this.track || this.sendingBack) return false;
-    const level = this.stack.currentKind();
-    return this.stack.keepCurrent({
-      present: (layer, title, appBar) => {
-        this.exitLevel = level;
-        this._ensureExit({ layer, title, appBar });
-        this._paintExit(window.innerWidth);
-      },
-      ...this._handoffParts()
-    });
+    return this.stack.keepCurrent({ present: this._presentKept(this.stack.currentKind()), ...this._handoffParts() });
+  }
+
+  // An empty mailbox answered the jump from `left`, a page with no route
+  // back (#325): it stays shown in its own place as a layer PTT did not
+  // follow (NavigationStack.keepUnrouted). Returns whether it stays.
+  keepUnrouted(left, notice) {
+    if (!left || this.exitUnderlay || this.track || this.sendingBack) return false;
+    // It shows as the mailbox list's Back would reveal it.
+    return this.stack.keepUnrouted(left, { present: this._presentKept(PAGE.ARTICLE_LIST), notice, ...this._handoffParts() });
+  }
+
+  // Shows a kept page of kind `level` in place of the page shown, which has
+  // slid away under it at once.
+  _presentKept(level) {
+    return (layer, title, appBar) => {
+      this.exitLevel = level;
+      this._ensureExit({ layer, title, appBar });
+      this._paintExit(window.innerWidth);
+    };
   }
 
   // PTT's login screens after a reconnect (#348) are the real page, stacked

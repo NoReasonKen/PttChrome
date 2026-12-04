@@ -599,8 +599,9 @@ the client then holds the article with a message (`articleMovie_lost`) instead o
 - client 對照：`src/js/aid_navigation.js`（點 AID 連結的四段式交易＋返回時的反向重放）、`src/js/nav_history.js`（錨點兩級：aid / board；刻意沒有序號級）與列表好讀的貼上 passthrough（`list_session.js#onPaste`）——後者刻意**不**代按 Enter、不特判 AID，讓上述原生行為原樣呈現。
 - **列定位（#357，`src/js/page_route.js#locate`）**：把 PTT 游標帶到「畫面上那一列代表的文章」，不信編號（見 §11.3「同編號不等於同一篇」）。列身分＝作者＋日期＋標題（`src/js/row_identity.js`），知道 AIDc 時以 AIDc 為準。
   - 完整列表且知道 AIDc：`#<AIDc>⏎`，落點判定同上（底列留空、沿用 park）；游標列身分明顯是別篇 ⇒ unexpected。找不到框 ⇒ Space 關框、回 gone；拒絕框 ⇒ Space 關框、回 refused。`bring` 遇到拒絕框也一樣先關框（以前把框留在畫面上）。
-  - 其餘（搜尋結果 MODE_SELECT、文摘、不知 AIDc 的完整列表）：**不送 `#`（搜尋結果會被拒）也不送 ←（會離開搜尋結果）**，改送 `<舊編號>⏎`，在落點那頁找同身分的列：在游標列 ⇒ 到了；在別列 ⇒ 再 `<該編號>⏎` 確認；同頁兩列以上 ⇒ ambiguous（不再送鍵）；都沒有 ⇒ 以舊編號 ± k×(rows−4) 各方向最多兩頁探測（搜尋結果先往大號找，完整列表／文摘先往小號找），落到已看過的頁就停止該方向；全無 ⇒ gone。確認時又被重新編號 ⇒ 只在新落點頁再找一次。
+  - 其餘（搜尋結果 MODE_SELECT、不知 AIDc 的完整列表）：**不送 `#`（搜尋結果會被拒）也不送 ←（會離開搜尋結果）**，改送 `<舊編號>⏎`，在落點那頁找同身分的列：在游標列 ⇒ 到了；在別列 ⇒ 再 `<該編號>⏎` 確認；同頁兩列以上 ⇒ ambiguous（不再送鍵）；都沒有 ⇒ 以舊編號 ± k×(rows−4) 各方向最多兩頁探測（搜尋結果先往大號找，完整列表先往小號找），落到已看過的頁就停止該方向；全無 ⇒ gone。確認時又被重新編號 ⇒ 只在新落點頁再找一次。
   - 數字跳號後舊版 server 底列留空（§4 ✚、§6 M1）⇒ 落點用 park 位置＋標題列判斷，不等底列 caption。開始前先確認 PTT 正顯示目標列表：佇列閒置時讀目前畫面，否則先送 `\f`。整趟上限 4 秒（timeout）；驗證之後的每一步排在佇列最前面。
+  - 不定位的列表：信件列表（RMAIL 拒絕 `#`、信件列沒有列身分，#351）與文摘。文摘在 pttbbs c0ce95bf 之後是精華區的目錄，不再是 `文摘《板名》` 文章列表，精華區列沒有列身分；`locate({ list: 'digest' })` 回 false、不送任何鍵（文摘的路由見 `page_route.js` 的 The digest 段）。
 
 ## 8.2 `Q` 文章資訊框交易（`view_postinfo`，CONFIRMED）
 
@@ -1480,6 +1481,16 @@ client 交易（`whereami.js`，每一鍵都等前一鍵的回答）：
    每層都讀得出、路徑與層數相符、底列有 pause；列表重畫（`showsHeldList`）＝這個看板沒有「我在哪」。
 2. 讀到就開 app 自己的 sheet／dialog，同時送一個空白回答 pause，expect 回到原本那份列表。
 3. 失敗：畫面是「我在哪?」但讀不出來 ⇒ 送空白離開；其他畫面一律不猜、不送任何鍵。
+
+**The gem area's 我在哪 (#325; source-confirmed, no recorded screen).** Since the board's digest is its gem area
+(`bbs.c#enter_digest` → `gem.c#a_menu`), Ctrl-W / Ctrl-Y there are gem.c's own: `announce_base_cmds` binds both to
+`announce_cmd_whereami` → `a_where_am_i`. From row 1 (`move(1, 0); clrtobot()`, row 0 keeps 【精華文章】): row 1
+「我在哪？ 」 (a full-width question mark) and, bold, the z path `z-<n>-<n>…` (each level's cursor, 1-based; a path too
+long for the row has `...` in place of its middle levels); row 2 the root's title; then one row per level, indented one
+column per level, `%2d. %s`: its number in the level above and its title, the last being the item under the cursor
+(a deep path has the row `... (中間已省略) ...` in place of the levels left out); then `vmsg(NULL)`'s pause on the last
+row. `whereami_parse.parseGemWhereAmI` reads it into the same sheet (the z path in place of 位置), and the transaction
+is the one above. gem.c's tables bind no `b` (進板畫面), so the digest refuses it.
 - **滑鼠**：新版伺服器端有 locator 反白、指令列／標題列（新信）hotspot、滾輪捲列表（§1.1），只在 client 送 xterm 滑鼠回報時才有作用。
   滾輪把 `base` 移 ±1 會打破看板列表的分頁對齊；本 client 只在原生畫面（`listRenderMode === 'native'`）且使用者開了
   `mouseServerReport` 才回報，正確性不受影響，細節見 `docs/board-list-smooth-scroll.md` §2.2。

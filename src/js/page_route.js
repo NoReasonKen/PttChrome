@@ -21,11 +21,15 @@
 // would not do the step: a board it will not open, a code search it does not
 // allow there), 'unexpected' (PTT answered with a screen the route cannot
 // continue from), 'timeout' (no answer), 'disconnected' (the connection went
-// away mid-route), 'superseded' (a newer bring() took over).
+// away mid-route), 'superseded' (a newer bring() took over), 'ambiguous'
+// (more than one digest row has the title looked for; nothing is opened).
 // stoppedAt names the step that ended the route: 'escape' (backing out to the
 // main menu), 'board' (s<board>), 'board-entry' (the board's entry screen),
 // 'leave-results' (out of search results to the full list), 'article-code'
-// (#<code>, and closing PTT's not-found box), 'open' (Enter on the article).
+// (#<code>, and closing PTT's not-found box), 'open' (Enter on the article),
+// and for a digest address 'digest' (Tab), 'digest-pick' (PTT's cursor to the
+// row of a title), 'digest-dir' (→ into a directory), 'digest-open' (Enter on
+// an item). A digest row that is not there ends 'gone'.
 //
 // PTT is an injected port, so the route is tested against recorded screens
 // (tests/unit/helpers/recorded_ptt_port.js) and runs in production over the
@@ -35,6 +39,11 @@
 //                                (proved by its URL line or the last verified
 //                                landing; never asks PTT)
 //   connected()                  whether the connection is up
+//   openingDigestItem(key)       optional: a digest item is about to be opened
+//                                from the gem directory of list key `key`;
+//                                null once that open did not arrive
+//   gemItemShown()               optional: whether PTT shows a digest item,
+//                                in gem.c's pager
 //   idle()                       whether no command is queued or in flight
 //   send(step, { done, fail })   send step.keys and judge each answer with
 //                                step.expect(facts) (facts: list_session's
@@ -47,14 +56,26 @@
 // screen per step: back out with ← to the main menu (or jump straight from an
 // article PTT shows as a board's), s<board>⏎, dismiss the board's entry screen,
 // leave search results, #<code>⏎, ⏎ to open. Every step's landing judgement
-// lives here, below; the routes still in aid_navigation.js share them.
+// lives here, below; the routes still in aid_navigation.js share them. The
+// digest's steps have a section of their own at the end of PageRoute.
 import { parsePagerFooterContext, parseStatusRow } from './string_util';
-import { MAIN_MENU, boardNameFromKey, parseBoardKey, parseBoardName, rowHasTitle } from './screen_titles';
+import {
+  MAIN_MENU,
+  boardNameFromKey,
+  gemBoardOfKey,
+  gemTitleOfKey,
+  isGemListKey,
+  isGemListTitleRow,
+  parseBoardKey,
+  parseBoardName,
+  rowHasTitle
+} from './screen_titles';
 import { footerCaption, isArticleListFooter, isSubListFooter } from './screen_captions';
 import { isPinnedListRow, pageArticleNums } from './comment_parse';
 import { BOARD_RE, isAidc } from './aid_codec';
 import { sameRow } from './row_identity';
-import { ADDRESS, articleAddress, articleListAddress, homeAddress } from './page_address';
+import { gemTitleText, parseGemListRowText } from './gem_list';
+import { ADDRESS, articleAddress, articleListAddress, digestAddress, homeAddress } from './page_address';
 
 // ---- Landing judgements of each step ----
 // Shared with the routes still in aid_navigation.js (which re-exports them)
@@ -75,6 +96,8 @@ export const AID_NOT_FOUND_RE = /找不到|不合法|不正確/;
 // preamble can run (pmore, i_read list, domenu) and is a no-side-effect dismiss
 // on a pressanykey screen.
 export const KEY_LEFT = '\x1b[D';
+// → opens the gem row under PTT's cursor (gem.c#a_menu_rec).
+const KEY_RIGHT = '\x1b[C';
 
 // row 0 是不是主功能表。term_buf.setPageState / classifyListScreen 走的是
 // screen_titles 的同一組判定；deep_link_controller 拿這個當它**唯一的**
@@ -206,6 +229,12 @@ export function menuBoardLanding(facts, boardLower) {
 // The last-row text guards are belt-and-braces. AID_NOT_FOUND_RE must NOT be scanned
 // any higher: on a real landing row rows-2 is an ordinary article row, and a title
 // containing 「找不到」 would become a false reject.
+// ⏎ opened the article (or the digest item) under PTT's cursor: the pager
+// shows it, its status row at the bottom.
+function articleOpened(facts) {
+  return facts.kind === 'article' || !!parseStatusRow((facts.rowTexts || [])[facts.rows - 1] || '');
+}
+
 export function aidSearchLanded(facts) {
   if (!facts || facts.boardName == null) return false;
   if (facts.curY < 3 || facts.curY > facts.rows - 2) return false;
@@ -264,6 +293,7 @@ function validAddress(address) {
   if (address.kind === ADDRESS.HOME) return homeAddress();
   if (address.kind === ADDRESS.ARTICLE_LIST) return articleListAddress(address.board, address.anchor);
   if (address.kind === ADDRESS.ARTICLE) return articleAddress(address.board, address.aid);
+  if (address.kind === ADDRESS.DIGEST) return digestAddress(address.board, address.path, address.item, address.hints);
   return null;
 }
 
@@ -311,8 +341,10 @@ PageRoute.prototype = {
     const post = this._port.post();
     if (post) return articleAddress(post.board, post.aid);
     // A board's full article list: its title row names the board, and neither
-    // the title nor the footer says search results or the digest.
-    if (screen.pageState !== 2 || isSubListTitle(row0) || isSubListFooter(rowTexts[rows - 1] || '')) return null;
+    // the title nor the footer says search results or the digest. A gem
+    // directory (#325) names its board too, and is no article list.
+    if (screen.pageState !== 2 || isSubListTitle(row0) || isSubListFooter(rowTexts[rows - 1] || '') ||
+        isGemListTitleRow(row0)) return null;
     return articleListAddress(parseBoardName(row0));
   },
 
@@ -337,6 +369,8 @@ PageRoute.prototype = {
   _end: function(run, result) {
     if (this._run !== run) return;
     this._run = null;
+    // The digest item the route was about to open was not opened.
+    if (run.openingItem && !result.arrived && this._port.openingDigestItem) this._port.openingDigestItem(null);
     if (run.onEnd) run.onEnd(result);
   },
 
@@ -358,8 +392,10 @@ PageRoute.prototype = {
       return;
     }
     // From an article PTT shows as a board's (its footer offers 回應), s and #
-    // work in the pager itself. Anything else backs out to the main menu first.
-    if (run.address.kind !== ADDRESS.HOME && parsePagerFooterContext(rowTexts[rows - 1] || '') === 'reading') {
+    // work in the pager itself. Anything else backs out to the main menu
+    // first, a digest item included: gem.c's pager is no board's.
+    const gemItem = !!this._port.gemItemShown?.();
+    if (run.address.kind !== ADDRESS.HOME && !gemItem && parsePagerFooterContext(rowTexts[rows - 1] || '') === 'reading') {
       this._boardJump(run, false);
       return;
     }
@@ -400,6 +436,7 @@ PageRoute.prototype = {
       why = this._port.connected() ? NOT_ARRIVED.SUPERSEDED : NOT_ARRIVED.DISCONNECTED;
     else if (reason === 'refused') why = NOT_ARRIVED.REFUSED;
     else if (reason === 'gone') why = NOT_ARRIVED.GONE;
+    else if (reason === 'ambiguous') why = NOT_ARRIVED.AMBIGUOUS;
     this._end(run, { arrived: false, reason: why, stoppedAt: run.step });
   },
 
@@ -483,6 +520,10 @@ PageRoute.prototype = {
   _onBoard: function(run, sub) {
     if (sub) {
       this._leaveResults(run);
+      return;
+    }
+    if (run.address.kind === ADDRESS.DIGEST) {
+      this._digestEnter(run);
       return;
     }
     const aid = run.address.kind === ADDRESS.ARTICLE ? run.address.aid : run.address.anchor;
@@ -576,25 +617,155 @@ PageRoute.prototype = {
   },
 
   _open: function(run) {
+    this._send(run, 'open', { keys: '\r', kind: 'aid-open', expect: articleOpened }, () => this._arrive(run));
+  },
+
+  // ---- The digest (#325, #350) ----
+  // A board's digest is a directory of its gem area (bbs.c#enter_digest →
+  // gem.c#a_menu): Tab from the board's full list opens it. Its address names
+  // each directory below it and the item by title. At each level, one
+  // verified step at a time: PTT's cursor goes to the hint number and the
+  // title on its row is checked; when it differs, the one row of that title on
+  // the page PTT shows is picked instead (none: 'gone'; more than one:
+  // 'ambiguous'). Then → opens a directory, checked by its title row (or,
+  // while 你有新信件 hides it, by rows that changed), and ⏎ opens the item.
+
+  _digestEnter: function(run) {
+    const boardLower = run.boardLower;
     this._send(
       run,
-      'open',
+      'digest',
+      { keys: '\t', kind: 'digest-enter', expect: facts => (gemListShown(facts, boardLower) ? facts : false) },
+      facts => this._digestLevel(run, 0, facts)
+    );
+  },
+
+  // `shown`: the gem directory PTT shows at `depth` of the address's path.
+  _digestLevel: function(run, depth, shown) {
+    const { path, item, hints } = run.address;
+    if (depth >= path.length && item == null) return this._arrive(run);
+    const dir = depth < path.length;
+    const want = dir
+      ? { title: path[depth], dir: true, hint: hints.path[depth] }
+      : { title: item, dir: false, hint: hints.item };
+    this._digestPick(run, want, shown, picked => {
+      if (dir) this._digestDir(run, depth, want, picked);
+      else this._digestOpen(run, picked);
+    });
+  },
+
+  // PTT's cursor to the row `want` names, checked by its title.
+  _digestPick: function(run, want, shown, onPicked) {
+    const boardLower = run.boardLower;
+    const jump = (num, onLanded) =>
+      this._send(
+        run,
+        'digest-pick',
+        {
+          keys: num + '\r',
+          kind: 'digest-pick',
+          next: true,
+          expect: facts => (gemListShown(facts, boardLower) && facts.cursorRowNum === num ? facts : false)
+        },
+        onLanded,
+        (reason, facts) => {
+          // A number PTT does not have leaves its cursor elsewhere in the
+          // same directory: the title is looked for there.
+          if (reason === 'miss' && gemListShown(facts, boardLower) && num === want.hint) byTitle(facts);
+          else this._fail(run, reason);
+        }
+      );
+    const byTitle = facts => {
+      const rows = gemRowsTitled(facts, want);
+      if (rows.length !== 1) return this._fail(run, rows.length ? 'ambiguous' : 'gone');
+      jump(rows[0], landed => (cursorGemRowIs(landed, want) ? onPicked(landed) : this._fail(run, 'miss')));
+    };
+    if (!want.hint) return byTitle(shown);
+    jump(want.hint, landed => (cursorGemRowIs(landed, want) ? onPicked(landed) : byTitle(landed)));
+  },
+
+  _digestDir: function(run, depth, want, picked) {
+    const boardLower = run.boardLower;
+    this._send(
+      run,
+      'digest-dir',
       {
-        keys: '\r',
-        kind: 'aid-open',
-        expect: facts =>
-          facts.kind === 'article' || !!parseStatusRow((facts.rowTexts || [])[facts.rows - 1] || '')
+        keys: KEY_RIGHT,
+        kind: 'digest-dir',
+        next: true,
+        expect: facts => (gemListShown(facts, boardLower) && gemDirectoryOpened(facts, want.title, picked) ? facts : false)
       },
-      () => this._arrive(run)
+      facts => this._digestLevel(run, depth + 1, facts)
+    );
+  },
+
+  // The list session is told before ⏎: it reads the item as the directory's
+  // in the settle that shows it, before the step's answer is judged. A route
+  // that ends before the item opened takes that back (_end).
+  _digestOpen: function(run, picked) {
+    if (this._port.openingDigestItem) {
+      run.openingItem = true;
+      this._port.openingDigestItem(picked.boardName);
+    }
+    this._send(run, 'digest-open', { keys: '\r', kind: 'digest-open', next: true, expect: articleOpened }, () =>
+      this._arrive(run)
     );
   }
 };
+
+// ---- Digest judgements (#325, #350) ----
+
+// A gem directory of the board PTT shows (list_session's facts name it by
+// its gem list key, screen_titles.gemListKeyOfRow).
+function gemListShown(facts, boardLower) {
+  if (!facts || facts.kind !== 'clean-list' || !isGemListKey(facts.boardName)) return false;
+  return String(gemBoardOfKey(facts.boardName) || '').toLowerCase() === boardLower;
+}
+
+// The digest's row match: a gem row is the one wanted when its title is the
+// same and it is a directory or an item as wanted. Titles are compared as
+// PTT's title column shows them (gem.c's announce_coldefs cuts a long one at
+// the same width each time). The list's taps check PTT's cursor row with it
+// too (list_session).
+export function gemRowMatches(rowText, title, dir) {
+  const row = parseGemListRowText(rowText);
+  return !!row && row.title === title && (dir == null || row.dir === dir);
+}
+
+function cursorGemRowIs(facts, want) {
+  return gemRowMatches((facts.rowTexts || [])[facts.curY], want.title, want.dir);
+}
+
+// The numbers of the rows of `want`'s title on the page PTT shows.
+function gemRowsTitled(facts, want) {
+  const rowTexts = facts.rowTexts || [];
+  const nums = [];
+  for (let r = 1; r < rowTexts.length - 1; r++) {
+    if (!gemRowMatches(rowTexts[r], want.title, want.dir)) continue;
+    const row = parseGemListRowText(rowTexts[r]);
+    if (!nums.includes(row.num)) nums.push(row.num);
+  }
+  return nums;
+}
+
+// → opened the directory titled `title` from the screen `picked`: the title
+// row names it (a long title may be cut there or on its row), and the rows
+// below changed. While 你有新信件 hides the title, the changed rows alone,
+// as → opens the row PTT's cursor was checked on.
+function gemDirectoryOpened(facts, title, picked) {
+  const rowsBelow = f => (f.rowTexts || []).slice(1, -1).join('\n');
+  if (rowsBelow(facts) === rowsBelow(picked)) return false;
+  const shown = gemTitleText(gemTitleOfKey(facts.boardName));
+  if (!shown) return true;
+  const want = gemTitleText(title);
+  return shown === want || shown.startsWith(want) || want.startsWith(shown);
+}
 
 // ---- Row locating (#357) ----
 //
 //   locate(target, onEnd) → boolean   false: nothing sent (no row identity,
 //                                     or a list it does not locate in)
-//   target = { board, list: 'full' | 'results' | 'digest',
+//   target = { board, list: 'full' | 'results',
 //              row,      the row identity (row_identity.js), its article
 //                        `code` when known
 //              lastNum,  PTT's number of the row when it was drawn: a hint
@@ -621,14 +792,14 @@ PageRoute.prototype = {
 //     the row's identity: one on the cursor is confirmed, one elsewhere is
 //     jumped to and confirmed, two or more are ambiguous (nothing is sent on
 //     either). A page without one is followed by the neighbouring pages,
-//     lastNum ± k·(rows − 4) for k = 1, 2: a full list (and the digest) looks
+//     lastNum ± k·(rows − 4) for k = 1, 2: a full list looks
 //     at lower numbers first (deletions lower them), search results at higher
 //     ones (articles joining the results raise them). A confirm that lands on
 //     another article (one more renumber) searches its page once more.
-// Never sent: # in search results (MODE_SELECT refuses it) and in the digest
-// (a hit there switches PTT to the full list, §8.1), and ← (it leaves search
-// results). Mail lists are not located: RMAIL refuses # and mail rows have no
-// row identity (#351). A board list (#360) would be one more list kind here,
+// Never sent: # in search results (MODE_SELECT refuses it) and ← (it leaves
+// search results). Mail lists are not located: RMAIL refuses # and mail rows
+// have no row identity (#351). Nor is the digest: it is a directory of the gem
+// area now (see "The digest" below), whose rows have no row identity. A board list (#360) would be one more list kind here,
 // verified by the board name on the cursor row, with no scan.
 //
 // The first step runs only on a verified screen: the port's screen when the
@@ -642,7 +813,7 @@ PageRoute.prototype = {
 // its command kinds (locate-*) read no rows into a held list
 // (ListSession.readsListRows).
 
-const LOCATE_LISTS = ['full', 'results', 'digest'];
+const LOCATE_LISTS = ['full', 'results'];
 // The list budget (list_session's CMD_PROBE_AFTER_MS / CMD_PROBE_WINDOW_MS /
 // CMD_HARD_MS): a list step answers in ~90 ms plus the 50 ms settle.
 export const LOCATE_PROBE_AFTER_MS = 250;
@@ -667,23 +838,23 @@ export function rowsMatching(facts, row) {
 
 const SUB_TITLE_RE = /(系列|文摘)《[^》]*》\s*$/;
 
-// Which list of the board `boardLower` the title row shows: 'results' or
-// 'digest' by its tail (menu.c#showtitle), 'full' without one (the tail can
-// be omitted with a long board description), null for another board or no
-// article list title.
+// Which list of the board `boardLower` the title row shows: 'results' by its
+// tail (menu.c#showtitle), 'full' without one (the tail can be omitted with a
+// long board description), null for another board, no article list title or
+// the 文摘 tail (no article list any more).
 function titleList(row0, boardLower) {
   const key = parseBoardKey(row0 || '');
   if (key == null) return null;
   const name = boardNameFromKey(key);
   const tail = SUB_TITLE_RE.exec(row0 || '');
-  const list = tail ? (tail[1] === '文摘' ? 'digest' : 'results') : 'full';
+  if (tail && tail[1] === '文摘') return null;
+  const list = tail ? 'results' : 'full';
   // A sub list's title names its board; a full list's may omit it.
   if (name == null) return list === 'full' ? list : null;
   return name.toLowerCase() === boardLower ? list : null;
 }
 
-// The list of the board PTT shows with its footer up ('full', 'results',
-// 'digest'), or null: another board, a prompt or box over the list, another
+// The list of the board PTT shows with its footer up ('full', 'results'), or null: another board, a prompt or box over the list, another
 // screen. The caption decides where it can (the new captions), the title
 // tail where it cannot (the legacy 文章選讀).
 function listShown(facts, boardLower) {
@@ -694,8 +865,8 @@ function listShown(facts, boardLower) {
   const byTitle = titleList(rowTexts[0], boardLower);
   if (!byTitle) return null;
   const caption = footerCaption(footer);
-  if (caption === '文摘列表') return 'digest';
-  if (caption === '系列文章') return byTitle === 'digest' ? null : 'results';
+  if (caption === '文摘列表') return null;
+  if (caption === '系列文章') return 'results';
   if (caption === '文章列表') return byTitle === 'full' ? 'full' : null;
   return byTitle;
 }
@@ -708,8 +879,8 @@ function parkedOn(facts, boardLower, list) {
   if (!facts || facts.curY < 3 || facts.curY > facts.rows - 2 || (facts.curX != null && facts.curX > 1)) return false;
   const rowTexts = facts.rowTexts || [];
   if (!(rowTexts[facts.rows - 1] || '').trim()) {
-    // Without its tail the title of search results or the digest reads like
-    // the full list's; a number jump never leaves the list it was sent on.
+    // Without its tail the title of search results reads like the full
+    // list's; a number jump never leaves the list it was sent on.
     const byTitle = titleList(rowTexts[0], boardLower);
     return byTitle === list || byTitle === 'full';
   }
@@ -951,9 +1122,16 @@ Object.assign(PageRoute.prototype, {
 // The production port: the shared command queue (one command in flight, each
 // answer judged on a full repaint), the terminal buffer, and the core's
 // connection state. post(): the article PTT shows, by its URL line or the
-// last verified landing (AidNavigation.currentPostAid).
-export function commandQueuePort({ queue, buf, post, connected }) {
+// last verified landing (AidNavigation.currentPostAid). openingDigestItem:
+// the list session reads the item over its directory (list_session.noteGemRoute).
+export function commandQueuePort({ queue, buf, post, connected, openingDigestItem, gemItemShown }) {
   return {
+    openingDigestItem(key) {
+      if (openingDigestItem) openingDigestItem(key);
+    },
+    gemItemShown() {
+      return !!(gemItemShown && gemItemShown());
+    },
     screen() {
       const rowTexts = [];
       for (let r = 0; r < buf.rows; ++r) rowTexts.push(buf.getRowText(r, 0, buf.cols));

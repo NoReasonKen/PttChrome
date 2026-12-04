@@ -148,7 +148,8 @@ export class UserQuery {
     const core = this.core;
     const ls = core && core.listSession;
     if (this.phase !== 'idle' || !ls || !ls.selectedAuthorTarget) return false;
-    if (ls.isUserList() || ls.isMailList()) return false;
+    // A gem directory (#325): gem.c's tables bind no Ctrl-Q.
+    if (ls.isUserList() || ls.isMailList() || ls.isGemList?.()) return false;
     if (ls.state !== 'active' || !core.buf || core.buf.listRenderMode !== 'buffer') return false;
     if (typeof core.activeListSession === 'function' && core.activeListSession() !== ls) return false;
     return !serializedOpHint(core);
@@ -174,7 +175,7 @@ export class UserQuery {
     const p = this._parsed;
     return {
       kind: 'other', title: i18n('userQuery_title'), subtitle: p ? p.id : this._id || '',
-      time: '', byline: '', newMail: false
+      time: '', byline: ''
     };
   }
 

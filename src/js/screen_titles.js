@@ -134,6 +134,51 @@ export function userListKeyOfRow(row0Text) {
   return view === 'all' ? USER_LIST_KEY : view === 'friends' ? FRIEND_LIST_KEY : null;
 }
 
+// A board's gem area (gem.c#announce_header → redraw_title("精華文章", …)):
+// its digest has been a directory of it since pttbbs c0ce95bf
+// (bbs.c#enter_digest, #325). List easy reading holds a gem directory under
+// GEM_LIST_KEY_PREFIX + board, which starts with 【 and never reads as a
+// board name, so the board-only entrances stay off.
+export const GEM_LIST_KEY_PREFIX = '【' + ARCHIVE_LIST + '】';
+
+export function isGemListTitleRow(row0Text) {
+  return rowHasTitle(row0Text, ARCHIVE_LIST);
+}
+
+// The title in the middle of a gem title row (the directory's: 「◆ [文摘]」
+// for the digest), or '' when PTT shows 你有新信件 there instead.
+export function gemTitleOfRow(row0Text) {
+  const mid = String(row0Text || '').replace(/^\s*【[^】]*】/, '').replace(/(?:看板|系列)《[^《》]*》\s*$/, '').trim();
+  return /你有新信件/.test(mid) ? '' : mid;
+}
+
+// The list identity key of a gem title row, or null: the prefix, the
+// header's 《board》 (看板 or 系列) and the directory's title, so that every
+// directory is a list of its own. While new mail hides the title the key is
+// the board's alone, which costs one rebuild, as a board's title does.
+export function gemListKeyOfRow(row0Text) {
+  if (!isGemListTitleRow(row0Text)) return null;
+  const board = parseBoardName(row0Text);
+  if (!board) return null;
+  const title = gemTitleOfRow(row0Text);
+  return GEM_LIST_KEY_PREFIX + board + (title ? ' ' + title : '');
+}
+
+// The directory title a gem list key names, or '' (a key under 你有新信件).
+export function gemTitleOfKey(key) {
+  const board = gemBoardOfKey(key);
+  return board ? key.slice(GEM_LIST_KEY_PREFIX.length + board.length).trim() : '';
+}
+
+export function isGemListKey(key) {
+  return typeof key === 'string' && key.startsWith(GEM_LIST_KEY_PREFIX);
+}
+
+// The board a gem list key belongs to, or null.
+export function gemBoardOfKey(key) {
+  return isGemListKey(key) ? key.slice(GEM_LIST_KEY_PREFIX.length).split(' ')[0] || null : null;
+}
+
 // Row 2 of an i_read list is one coloured header bar (pttbbs-screen-protocol
 // §3): `buf` (a TermBuf) shows it when the row has one background up to
 // cols-10. The mailbox's bar ends in mail.c's capacity tag 「(容量:n/m篇) 」
@@ -151,7 +196,15 @@ export function boardNameFromKey(key) {
   return key != null && key.charAt(0) !== '【' ? key : null;
 }
 
-// PTT board names are case-insensitive; missing names never match.
+// PTT board names are case-insensitive; missing names never match. A gem
+// key under 你有新信件 names its board's gem area only (gemListKeyOfRow), so
+// it is the same list as any directory of that board (#325).
 export function sameBoard(a, b) {
-  return !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
+  if (!a || !b) return false;
+  const x = String(a).toLowerCase();
+  const y = String(b).toLowerCase();
+  if (x === y) return true;
+  if (!isGemListKey(x) || !isGemListKey(y)) return false;
+  const board = gemBoardOfKey(x);
+  return board === gemBoardOfKey(y) && (x === GEM_LIST_KEY_PREFIX + board || y === GEM_LIST_KEY_PREFIX + board);
 }

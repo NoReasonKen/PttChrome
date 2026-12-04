@@ -119,6 +119,7 @@ export {
 };
 
 const ARTICLE_JUMP_SOURCE = 'articleAidJump';
+
 // The `Q` of the post-info transaction (AidNavigation.queryPostAid), also sent
 // by the article information over the easy-reading list (post_info.js) as a
 // step of the list's own sequence. The three non-obvious constraints — no
@@ -252,6 +253,11 @@ function makeRun(target, dir) {
   };
 }
 
+// A digest address (#325) of an item, read in gem.c's pager.
+function digestItem(address) {
+  return address.kind === ADDRESS.DIGEST && address.item != null;
+}
+
 // A page route that stopped at the code search because PTT answered with
 // something other than the article: the post is gone (or PTT would not
 // search there). Back and reconnect recovery both stop on the board's list.
@@ -265,6 +271,11 @@ function missedAtCode(result) {
 function routeFailure(result, address) {
   if (result.reason === 'disconnected' || result.reason === 'superseded') return '畫面已變更';
   const why = result.reason === 'timeout' ? 'timeout' : 'miss';
+  if (address.kind === ADDRESS.DIGEST) {
+    if (result.reason === 'gone') return '精華區裡找不到這一頁（' + address.board + '）';
+    if (result.reason === 'ambiguous') return '精華區裡有同名的項目，認不出是哪一個（' + address.board + '）';
+    if (String(result.stoppedAt).startsWith('digest')) return '回不到精華區（' + address.board + '，' + why + '）';
+  }
   switch (result.stoppedAt) {
     case 'escape':
       return '退不回主功能表（' + why + '）';
@@ -344,13 +355,16 @@ AidNavigation.prototype = {
   },
 
   // extra: fields the run's end result carries besides { ok: false, error }
-  // (`missed`: PTT answered that no such article is there).
-  _fail: function(msg, extra) {
+  // (`missed`: PTT answered that no such article is there). `stays`: the
+  // reader's page stays shown (a digest page, #325), so the message speaks of
+  // no native screen; it is not part of the result.
+  _fail: function(msg, failExtra) {
+    const { stays = false, ...extra } = failExtra || {};
     this.active = false;
     this.opHint = null;
     // 停在哪裡都一樣：把列表 session 的外部 hold 交回靜置探針（否則列表好讀會
     // 卡在原生鏡像直到下一次開文）。身後的列表紀錄留著，回到同一份列表時還原。
-    recordFor(this._core).releaseExternal(extra && extra.landed ? { landed: true } : undefined);
+    recordFor(this._core).releaseExternal(extra.landed ? { landed: true } : undefined);
     // A run started over an easy-reading article leaves the reader on it, held
     // (#209): the frames it held still show that article. Elsewhere PTT's
     // screen is shown as it is.
@@ -361,7 +375,7 @@ AidNavigation.prototype = {
       if (overArticle) {
         this._core.articleHold.hold({ source: 'aidNavigation', reason: msg, text: what + msg + '，下拉重新整理以重試。' });
       } else {
-        this._hint(what + msg + '（已停在原生畫面）', 0, HINT_ERROR);
+        this._hint(what + msg + (stays ? '' : '（已停在原生畫面）'), 0, HINT_ERROR);
       }
     };
     if (this._refreshing) {
@@ -509,7 +523,13 @@ AidNavigation.prototype = {
     // 列表好讀自己開的這篇（currentAnchor 非 null）⇒ 是從看板文章列表進來的，
     // currstat 必為 READING。超長文 footer 被行號擠掉時（見 _begin）這是唯一的證據。
     const listOpened = !!(ls && ls.currentAnchor && ls.currentAnchor());
-    this._history.beginJump(this._withList(this._captureOriginAnchor(board, lineIndex), bm), {
+    // A gem item (#325) is reached again through its digest, by its page
+    // address (NavigationStack.gemOrigin); without one, nothing leads back.
+    const gemOrigin = opts && opts.gem ? this._core.navigationStack?.gemOrigin?.() || null : null;
+    const origin = opts && opts.gem
+      ? gemOrigin && Object.assign({}, gemOrigin, { lineIndex: lineIndex })
+      : this._withList(this._captureOriginAnchor(board, lineIndex), bm);
+    this._history.beginJump(origin, {
       board: board,
       aid: aid
     });
@@ -520,7 +540,8 @@ AidNavigation.prototype = {
     // there, so there is no previous anchor to inherit it from.
     run.originLineIndex = lineIndex;
     run.originList = bm.list;
-    run.listOpened = listOpened;
+    run.listOpened = listOpened && !(opts && opts.gem);
+    run.gem = !!(opts && opts.gem);
     run.bookmark = bm;
     if (opts && opts.returnOnMiss) {
       run.returnOnMiss = true;
@@ -559,10 +580,33 @@ AidNavigation.prototype = {
     if (!board) return null;
     const status = parseStatusRow(buf.getRowText(buf.rows - 1, 0, buf.cols));
     const ls = this._core.listSession;
+    // A gem item (#325) is read by gem.c's more_ex, where s and # are dead.
+    if (ls && ls.gemArticleShown && ls.gemArticleShown()) return null;
     const listOpened = !!(ls && ls.currentAnchor && ls.currentAnchor());
     let context = this._pagerContext();
     if (context === 'unknown' && listOpened && status) context = 'reading';
     return context === 'reading' ? board : null;
+  },
+
+  // 到原文 over a gem item (#325): the post a digest item copies, by the AID
+  // of its URL line (findLocalPostAid: the board guarded by the header's,
+  // never a crosspost's), or null: no gem item is read, or it has no URL
+  // line.
+  gemOriginTarget: function() {
+    const ls = this._core.listSession;
+    if (!ls || !ls.gemArticleShown || !ls.gemArticleShown()) return null;
+    return this.findLocalPostAid();
+  },
+
+  // Jump from the gem item read to the post it copies (#325): the AID
+  // link's run (start) by the slow path, since gem.c's pager takes neither
+  // s nor #: ← out to the main menu, `s<board>⏎`, `#<aid>⏎`, `⏎`. Returns
+  // whether the run started.
+  jumpToGemOrigin: function(onEnd) {
+    const target = this.gemOriginTarget();
+    if (this.active || !target) return false;
+    this.start(target.aid, target.board, { gem: true, feature: 'gem-origin', onEnd: onEnd });
+    return this.active;
   },
 
   // 指定看板的 AID 跳文，分兩段（無看板 #AID →「跳到其他看板…」，aid_board_choice.js）。
@@ -873,22 +917,15 @@ AidNavigation.prototype = {
   // i_read，搜尋條件不動），`<編號>⏎` 在子列表裡跳（read_cmd_num 的 search_num 只看目前
   // 列表的 last_line），verify(cursorRowText) 認得游標那一列才 ⏎ 開文；認不出就停在列表，
   // 不猜。只從已證明是 READING 的 pager 出發（← 在別的畫面意思不同）。
-  // opts.from: where the caller has proven the reader is instead of the pager,
-  // for the article shortcut search's source in the digest: 'results' (a
-  // search made in the sub-list, whose Left leaves only that search, read.c
-  // read_cmd_quit) or 'subList' (the sub-list itself: no Left). opts.quiet:
-  // the caller gives its own notices.
-  startSubNum: function(board, num, verify, onEnd, opts) {
-    const from = opts && opts.from;
+  startSubNum: function(board, num, verify, onEnd) {
     if (this.active || !board || !(num > 0) || typeof verify !== 'function') return false;
-    if (from ? this._termBuf.pageState !== 2 : this._pagerContext() !== 'reading') return false;
+    if (this._pagerContext() !== 'reading') return false;
     this._onRunEnd = onEnd || null;
     const run = makeRun({
-      board: board, kind: 'num', aid: null, num: num, subList: true, verify: verify, atSubList: from === 'subList'
+      board: board, kind: 'num', aid: null, num: num, subList: true, verify: verify
     }, 'goto');
     run.external = true;
-    run.quiet = !!(opts && opts.quiet);
-    if (!run.quiet) this._hint('開啟搜尋結果第 ' + num + ' 篇…', PROGRESS_HINT_MS);
+    this._hint('開啟搜尋結果第 ' + num + ' 篇…', PROGRESS_HINT_MS);
     this._begin(run);
     return true;
   },
@@ -905,19 +942,24 @@ AidNavigation.prototype = {
   // these hints, which speak of a disconnect, show.
   startResume: function(plan, onEnd) {
     if (this.active || !plan || !plan.board || !this._core.pageRoute) return false;
-    const address = plan.aid ? articleAddress(plan.board, plan.aid) : articleListAddress(plan.board, plan.anchor || null);
+    // A gem page (#325) resumes by its digest address.
+    const address = plan.kind === 'digest'
+      ? plan.address?.kind === ADDRESS.DIGEST ? plan.address : null
+      : plan.aid ? articleAddress(plan.board, plan.aid) : articleListAddress(plan.board, plan.anchor || null);
     if (!address) return false;
     this._onRunEnd = onEnd || null;
     const resume = {
       board: plan.board,
       bookmark: plan.bookmark || { feature: 'reconnect-resume' },
-      quiet: !!plan.quiet
+      quiet: !!plan.quiet,
+      digest: address.kind === ADDRESS.DIGEST
     };
     // failLabel: the failure message's lead, for a resume that is not a reconnect's.
     this._resuming = { quiet: resume.quiet, failLabel: plan.failLabel || null };
     const label = plan.fromOpen ? '回到上次的地方' : '回到斷線前的位置';
     this.opHint = resume.quiet ? null : label + '，請稍候…';
-    if (!resume.quiet) this._hint(label + '：' + plan.board + (plan.aid ? ' #' + plan.aid : ' 看板') + '…', PROGRESS_HINT_MS);
+    const where = plan.kind === 'digest' ? ' 看板的精華區' : plan.aid ? ' #' + plan.aid : ' 看板';
+    if (!resume.quiet) this._hint(label + '：' + plan.board + where + '…', PROGRESS_HINT_MS);
     // 回到原處從主功能表出發，列表 session 通常是 idle：也要停泊（fromIdle）。
     this._takeOver({ fromIdle: true });
     this._core.pageRoute.bring(address, result => this._resumeEnded(resume, address, result));
@@ -930,7 +972,7 @@ AidNavigation.prototype = {
   // run over an article, and nothing of the stack changes here.
   // Returns whether the run started.
   startBring: function(address, onEnd) {
-    const kinds = [ADDRESS.HOME, ADDRESS.ARTICLE_LIST, ADDRESS.ARTICLE];
+    const kinds = [ADDRESS.HOME, ADDRESS.ARTICLE_LIST, ADDRESS.ARTICLE, ADDRESS.DIGEST];
     if (this.active || !this._core.pageRoute || !address || !kinds.includes(address.kind)) return false;
     this._onRunEnd = onEnd || null;
     this._resuming = { quiet: true, failLabel: '回到這一頁失敗：' };
@@ -953,20 +995,22 @@ AidNavigation.prototype = {
     if (address.kind === ADDRESS.ARTICLE) {
       this._landOnArticle(address, result.landing);
       this._history.noteLanded(address.board, address.aid);
-    } else this.active = false;
+    } else if (digestItem(address)) this._landOnArticle(address, null);
+    else this.active = false;
     recordFor(this._core).releaseExternal();
     this._updateBackButton();
     this._endRun({ ok: true });
   },
 
   _resumeEnded: function(resume, address, result) {
-    if (result.arrived && address.kind === PAGE.ARTICLE) {
+    if (result.arrived && (address.kind === PAGE.ARTICLE || digestItem(address))) {
       this._landOnArticle(address, result.landing);
       this.opHint = null;
       this._resuming = false;
       // Verified by #AID: a later disconnect resumes this article, and a jump
-      // from it gets an exact back anchor, without asking Q.
-      this._history.noteLanded(address.board, address.aid);
+      // from it gets an exact back anchor, without asking Q. A digest item
+      // (#325) was verified by its titles, and has no code of its own.
+      if (address.kind === PAGE.ARTICLE) this._history.noteLanded(address.board, address.aid);
       // 決策表 'reconnect-resume' done：文章 'auto'（斷線前在文末就黏回文末，否則
       // 原列）。好讀的還原是請求，累積到位才套用。
       recordFor(this._core).end(resume.bookmark, 'done', { only: 'article' });
@@ -990,14 +1034,16 @@ AidNavigation.prototype = {
       );
       return;
     }
-    this._fail(routeFailure(result, address));
+    // A digest page (#325) that could not be reached: nothing claims a
+    // native screen, as on a Back to one (_backToDigestEnded).
+    this._fail(routeFailure(result, address), { stays: address.kind === ADDRESS.DIGEST });
   },
 
   // The article the route opened: hand it the list row it was opened from
   // (the identity of an article without a header, #77, with the post time
   // its code carries), unlock, then hand over to easy reading.
   _landOnArticle: function(address, landing) {
-    const row = landing && articleContextFromListRow(landing.cursorRow, parseBoardName(landing.titleRow) || address.board);
+    const row = landing && address.aid && articleContextFromListRow(landing.cursorRow, parseBoardName(landing.titleRow) || address.board);
     this._view.adoptListRowContext(row && { ...row, time: aidPostTime(address.aid) });
     // ORDER INVARIANT: unlock `active` before ensureEnabledOnArticle (see
     // _enqueueOpen).
@@ -1034,7 +1080,7 @@ AidNavigation.prototype = {
       });
     rr.releaseExternal();
     this._updateBackButton();
-    if (!resume.quiet) this._hint(msg || '已回到斷線前的位置：' + resume.board + ' 看板', msg ? 6000 : 2000, level);
+    if (!resume.quiet) this._hint(msg || '已回到斷線前的位置：' + resume.board + (resume.digest ? ' 看板的精華區' : ' 看板'), msg ? 6000 : 2000, level);
     this._endRun({ ok: outcome === 'done' });
   },
 
@@ -1052,10 +1098,12 @@ AidNavigation.prototype = {
     const { left, covered } = presentation;
     const core = this._core;
     if (left) {
-      // Keep a layer only when this jump committed its own verified origin.
+      // Keep a layer only when this jump committed its own verified origin. A
+      // gem item's is its route (#325), which knows no code of its own.
       const kind = left.kind === PAGE.ARTICLE ? 'aid' : 'board';
-      const matches = result.ok && origin?.kind === kind && sameBoard(left.board, origin.board) &&
-        (!left.post || left.post.aid === origin.aid);
+      const gem = left.kind === PAGE.ARTICLE && origin?.kind === 'gem';
+      const matches = result.ok && (origin?.kind === kind || gem) && sameBoard(left.board, origin.board) &&
+        (gem || !left.post || left.post.aid === origin.aid);
       if (matches && kind === 'aid') core.navigationStack.notePost(left, origin);
       core.articleGestures.landJump(left, matches ? origin : null);
     }
@@ -1087,7 +1135,10 @@ AidNavigation.prototype = {
       this._hint('沒有可返回的文章', 0, HINT_ERROR);
       return false;
     }
-    const address = anchor.kind === 'aid' ? articleAddress(anchor.board, anchor.aid) : articleListAddress(anchor.board);
+    // A gem page (#325) is brought back by its digest address.
+    const address = anchor.kind === 'gem'
+      ? anchor.address?.kind === ADDRESS.DIGEST ? anchor.address : null
+      : anchor.kind === 'aid' ? articleAddress(anchor.board, anchor.aid) : articleListAddress(anchor.board);
     if (!address || !this._core.pageRoute) {
       this._history.abort();
       this._updateBackButton();
@@ -1104,6 +1155,7 @@ AidNavigation.prototype = {
 
   _backEnded: function(anchor, address, revealed, result) {
     const rr = recordFor(this._core);
+    if (address.kind === ADDRESS.DIGEST) return this._backToDigestEnded(address, revealed, result);
     if (result.arrived && address.kind === PAGE.ARTICLE) {
       this._landOnArticle(address, result.landing);
       // Only here — with the article really open — does the stack move.
@@ -1154,12 +1206,55 @@ AidNavigation.prototype = {
     this._fail(routeFailure(result, address), result.stoppedAt === 'article-code' ? { missed: false } : undefined);
   },
 
+  // Back to a gem page (#325): a directory or an item, by its digest address.
+  // PTT arrived: the item is read over its directory again, a directory is
+  // the list session's again. It did not: the layer the Back revealed stays,
+  // as one PTT did not follow (NavigationStack.routeMissed), with its
+  // message and pull to retry; nothing else is said or dropped here.
+  // A route a disconnect cut is no page PTT did not follow: the stack keeps
+  // the revealed layer for the reconnect (NavigationStack.awaitConnection),
+  // which brings PTT there again, and nothing is said (as in _bringEnded).
+  _backToDigestEnded: function(address, revealed, result) {
+    if (!result.arrived) {
+      const msg = routeFailure(result, address);
+      if (result.reason === 'disconnected' || this._core.conn?.isConnected === false) {
+        this._quietEnd = true;
+        return this._fail(msg);
+      }
+      const stack = this._core.navigationStack;
+      stack?.routeMissed?.();
+      // Without a stalled layer (no live layer was revealed) the reader is
+      // told here, without the native view's wording: nothing drops to it.
+      const told = !!stack?.handingOff || this._overArticle;
+      this._quietEnd = !told || !!stack?.handingOff;
+      this._fail(msg, { stays: true });
+      if (!told) this._hint('回不到精華區：' + msg, 0, HINT_ERROR);
+      return;
+    }
+    const entry = this._history.commitBack();
+    if (address.item != null) {
+      this._landOnArticle(address, null);
+      if (entry) {
+        if (!revealed) recordFor(this._core).end({ feature: 'aid-back' }, 'done', { only: 'article', article: entry });
+        recordFor(this._core).noteBehindList(entry.list || null);
+      }
+      recordFor(this._core).releaseExternal();
+    } else {
+      this.active = false;
+      this._restoreListOf(entry && Object.assign({}, entry, { list: null }), revealed);
+    }
+    this._updateBackButton();
+    this._hint('已返回 ' + address.board + ' 看板的精華區', 1200);
+    this._endRun({ ok: true });
+  },
+
   // An animated Back already revealed the source; synchronize PTT to the
   // exact anchor carried by that Back, including when several are queued.
   backToLayer: function(origin, revealed) {
     const core = this._core;
     return this.back(result => {
-      if (result.ok && origin.kind === 'aid') core.articleGestures.pagePresented(PAGE.ARTICLE);
+      const article = origin.kind === 'aid' || (origin.kind === 'gem' && origin.address?.item != null);
+      if (result.ok && article) core.articleGestures.pagePresented(PAGE.ARTICLE);
       else if (result.missed) core.navigationStack.sourceGone();
     }, { origin, revealed });
   },
@@ -1383,9 +1478,11 @@ AidNavigation.prototype = {
     // Park an engaged list session in its functionMode (native mirror,
     // nativeHold, queue flushed) so the shared queue is empty and its reducer
     // absorbs our intermediate clean-list settles. Must run BEFORE we enqueue.
+    // A run ends on a board's article or list, never on a mail: one started
+    // over the mailbox (Back from the mailbox jump, #325) leaves it.
     if (this._core.listSession)
       this._core.listSession.beginExternalNavigation({
-        fromIdle: !!opts.fromIdle, keepsListing: !!opts.keepsListing
+        fromIdle: !!opts.fromIdle, keepsListing: !!opts.keepsListing, toBoard: true
       });
     // 看板列表平滑捲動同理（AID 跳文的逃生前導會經過主功能表／看板列表）。
     if (this._core.boardListSession)
@@ -1415,12 +1512,17 @@ AidNavigation.prototype = {
     }
     // 子列表的編號（startSubNum 已驗過人在 pager）：← 回到同一份搜尋結果。
     if (run.target.subList) {
-      if (run.target.atSubList) this._enqueueNumJump(run);
-      else this._enqueueBackToSubList(run);
+      this._enqueueBackToSubList(run);
       return;
     }
     if (this._atMainMenu()) {
       this._enqueueBoardJump(run, true, false);
+      return;
+    }
+    // A gem item's pager (#325) takes neither s nor #, and has no Q: the
+    // escape preamble goes first.
+    if (run.gem) {
+      this._enqueueEscape(run, 0, this._screenSignature());
       return;
     }
     let context = this._pagerContext();

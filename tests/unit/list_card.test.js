@@ -503,3 +503,20 @@ describe("listViewportGeometry（term_view／clientToPos／_pageRows 同源）",
     document.body.innerHTML = "";
   });
 });
+
+// A gem card (#325) has no article row identity: it is its title, a
+// directory or an item, as the digest's route matches a gem row
+// (page_route.gemRowMatches). A live layer finds its cards by it
+// (stack_list_layer.cardIdentity), so two different items never share one.
+describe("buildListCard: gem rows", () => {
+  const gemRow = (num, title, dir) =>
+    row(seg(" " + String(num).padStart(6) + ".  " + (dir ? "◆ " : "◇ ") + title));
+  const idOf = (chars) => buildListCard({ chars, row: 3, kind: "gem", forceWidth: 16 }).node.dataset.listId;
+
+  test("its identity is its title and whether it is a directory, not its number", () => {
+    expect(idOf(gemRow(1, "first", false))).toBeTruthy();
+    expect(idOf(gemRow(1, "first", false))).toBe(idOf(gemRow(7, "first", false)));
+    expect(idOf(gemRow(1, "first", false))).not.toBe(idOf(gemRow(2, "second", false)));
+    expect(idOf(gemRow(1, "first", false))).not.toBe(idOf(gemRow(1, "first", true)));
+  });
+});

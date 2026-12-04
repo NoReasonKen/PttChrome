@@ -687,9 +687,6 @@ export const en_US = {
   "mobileToolbar_digest": {
     "message": "Digest"
   },
-  "mobileToolbar_digestLeave": {
-    "message": "Leave digest"
-  },
   "searchModal_kindMark": {
     "message": "Marked (G)"
   },
@@ -725,6 +722,18 @@ export const en_US = {
   },
   "searchModal_busy": {
     "message": "A command is in progress, please try again"
+  },
+  "gemSearch_notFound": {
+    "message": "No item title matches"
+  },
+  "gemOrigin": {
+    "message": "Go to the post"
+  },
+  "gemOrigin_failed": {
+    "message": "The post was not found"
+  },
+  "searchModal_noDigest": {
+    "message": "This board has no digest"
   },
 
   // Boardless #AID (components/ContextMenu/AidBoardChoiceModal)
@@ -1283,22 +1292,19 @@ export const en_US = {
     "message": "Enable notifications when a message is received."
   },
   "options_enableMessageInbox": {
-    "message": "Message inbox"
+    "message": "Notifications"
   },
   "tooltip_enableMessageInbox": {
-    "message": "Messages, system broadcasts and new-mail notices received during this connection stay in the bell at the top right, so a missed one can still be read. Kept only in this tab and cleared on disconnect."
+    "message": "Messages, system broadcasts and new-mail notices received during this connection stay in the bell at the top right, so a missed one can still be read. The new-mail notice stays until the mail is read. Kept only in this tab and cleared on disconnect."
   },
   "inbox_title": {
-    "message": "Messages"
+    "message": "Notifications"
   },
   "inbox_open": {
-    "message": "Messages ({count} unread)"
+    "message": "Notifications ({count} unread)"
   },
   "inbox_clear": {
     "message": "Clear"
-  },
-  "inbox_close": {
-    "message": "Close"
   },
   "inbox_reply": {
     "message": "Reply"
@@ -1314,6 +1320,18 @@ export const en_US = {
   },
   "inbox_newMail": {
     "message": "You have new mail"
+  },
+  "inbox_newMailRecent": {
+    "message": "{count} of the latest {range} unread"
+  },
+  "inbox_openMail": {
+    "message": "Open mailbox"
+  },
+  "inbox_openMail_title": {
+    "message": "Open the mailbox list"
+  },
+  "list_emptyGem": {
+    "message": "This directory has no items yet"
   },
   "list_emptyFriends": {
     "message": "No friends online"
@@ -1539,9 +1557,6 @@ export const en_US = {
   },
   "home_updatedAt": {
     "message": "Updated {time}"
-  },
-  "home_newMail": {
-    "message": "You have new mail"
   },
   "home_openMail": {
     "message": "Open mailbox"
@@ -1833,6 +1848,8 @@ export const en_US = {
   "stack_actionNotRun": { "message": "PTT was not ready; the action was not run" },
   "stack_pttNotFollowing": { "message": "PTT did not follow to this page. Pull down to refresh to retry" },
   "stack_pttNotFollowingNoRetry": { "message": "PTT did not follow to this page; you can keep going back" },
+  "mailJump_emptyNoRoute": { "message": "The mailbox is empty; PTT did not follow to this page, you can keep going back" },
+  "mailJump_emptyNotReturned": { "message": "The mailbox is empty, and PTT did not return to this page. Pull down to refresh to show PTT's current page" },
   "articleShortcutDrawer_title": {
     "message": "Article shortcuts"
   },

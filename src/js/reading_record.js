@@ -216,6 +216,10 @@ export const RESTORE_TABLE = {
     cancel: cell(null, null, null, 'origin'),
     fail: cell(null, null, null, 'origin')
   },
+  // The inbox's new-mail item (mail_jump.js, #325): the mailbox list is the
+  // destination; the page it was opened from keeps its own position in the
+  // page stack, and Back brings PTT back to it by its route.
+  'mail-jump': { done: NONE, cancel: NONE, fail: NONE },
   // The online user list (#199), the same as the mailbox.
   'home-users': {
     done: cell(null, null, null, 'origin'),

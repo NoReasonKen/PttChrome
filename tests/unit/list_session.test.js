@@ -652,6 +652,16 @@ describe("transitionListSession (full table)", () => {
     const left = { keepsLayer: true, layerResultsLeft: true };
     T("functionMode", settle("clean-list", { ...left, layerSearch: "repeatable" }), "suspended", ["repeat-layer-search"]);
     T("functionMode", settle("clean-list", { ...left, layerSearch: null }), "active", ["drop-search-context", "resume-buffer", "rebuild"]);
+    // The Back's own route (the board of results left for the mailbox, #325)
+    // brought PTT to the full list: the quiet probe runs their search again
+    // behind the layer. A full list lands on its layer (#358).
+    const probe = (extra) => ({
+      type: "resume-probe", kind: "clean-list", holdReason: "passthrough", inFlightKind: null,
+      hasNumberedRow: true, engageEligible: true, boardNameMatch: true, landedNumInBuffer: false, ...extra,
+    });
+    T("functionMode", probe({ ...left, layerSearch: "repeatable" }), "suspended", ["repeat-layer-search"]);
+    T("functionMode", probe({ keepsLayer: true }), "active", ["resume-layer"]);
+    T("functionMode", probe({ ...left, layerSearch: "repeatable", boardNameMatch: false }), "active", ["resume-buffer", "rebuild"]);
   });
 });
 
@@ -1128,6 +1138,9 @@ function demandSession({ numStart = 100, count = 60 } = {}) {
     flush() {
       this.flushed = (this.flushed || 0) + 1;
     },
+    flushOwner() {
+      this.flushed = (this.flushed || 0) + 1;
+    },
     flushPending() {
       this.pendingFlushed = (this.pendingFlushed || 0) + 1;
     },
@@ -1152,6 +1165,30 @@ function demandSession({ numStart = 100, count = 60 } = {}) {
   s._boardName = "C_Chat";
   return { s, enqueued, queue, nums, loading, banners, termBuf, offsets };
 }
+
+// Leaving the list for a menu ends only the list session's own commands
+// (#325): the mailbox jump's space over PTT's notice, queued by the run that
+// passed the list, still goes out and is answered.
+describe("leaving the list for a menu", () => {
+  afterEach(() => vi.useRealTimers());
+
+  test("drops the list's own commands and keeps another owner's", () => {
+    vi.useFakeTimers();
+    const { s } = demandSession();
+    const sent = [];
+    const queue = new CommandQueue({ send: (keys) => sent.push(keys), serverWrites: () => 0 });
+    s._queue = queue;
+    const flushed = vi.fn();
+    queue.enqueue({ keys: " ", kind: "mail-jump-empty", timeoutMs: 1000, expect: () => true, onFlushed: flushed });
+    s._enqueuePrefetch(true, "fill");
+    expect(queue.hasKind("prefetch")).toBe(true);
+    s._dispatch({ type: "settle", kind: "menu", boardNameMatch: false, inFlightKind: queue.inFlightKind, hasNumberedRow: false }, null);
+    expect(s.state).toBe("idle");
+    expect(flushed).not.toHaveBeenCalled();
+    expect(queue.inFlightKind).toBe("mail-jump-empty");
+    expect(queue.hasKind("prefetch")).toBe(false);
+  });
+});
 
 describe("prefetch anchor response ownership", () => {
   afterEach(() => vi.useRealTimers());
@@ -2373,6 +2410,7 @@ describe("無編號列的 clean-list 幀（只剩置底文的短頁）不得 see
       idle: true,
       inFlightKind: null,
       flush() {},
+      flushOwner() {},
       flushPending() {},
       flushPendingKind() {},
       hasKind: () => false,

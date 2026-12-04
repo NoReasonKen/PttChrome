@@ -33,6 +33,7 @@ import {
 } from "../js/comment_parse";
 import { rowIdentity } from "../js/row_identity";
 import { parseBoardListName, parseBoardListNum } from "../js/board_list_parse";
+import { parseGemListRow } from "../js/gem_list";
 import { parseUserListRow } from "../js/user_list";
 import { i18n } from "../js/i18n";
 
@@ -154,6 +155,27 @@ export const CARD_LAYOUT = {
       endClass: "listCardInfo",
     },
   },
+  // A gem directory (#325), a board's digest or a directory in it
+  // (js/gem_list.js): number [1,7), title [12,56) past PTT's ◇/◆ mark, the
+  // 編選 column [56,69) (a digest item's author) and the date [69,79). Laid
+  // out like an article card; a directory carries data-gem-dir and a folder
+  // mark instead of ◆.
+  gem: {
+    title: {
+      lead: null,
+      main: [[12, 56, "listCardTitleText"]],
+      end: [],
+    },
+    meta: {
+      lead: null,
+      main: [
+        [0, 7, "listCardNum"],
+        [56, 69, "listCardAuthor"],
+      ],
+      end: [[69, 79, "listCardDate"]],
+      endClass: "listCardInfo",
+    },
+  },
   // The class root (#229), its rows shifted to the standard number column
   // (term_view.accumulateBoardListLines): `%7d%c%s` [0,10), then the 40-cell
   // description and BM (board.c#choose_board IN_CLASSROOT). First line: unread
@@ -210,6 +232,15 @@ export function mailCardMark(chars) {
   return ch === "+" || ch === "M" || ch === "R" ? "unread" : undefined;
 }
 
+// A gem card's key (#325): its title and whether it is a directory, as the
+// digest's route matches a gem row (page_route.gemRowMatches). Gem rows have
+// no article row identity, and their numbers move when the gem area changes.
+function gemCardIdentity(gem) {
+  return gem && gem.title
+    ? "gem|" + (gem.dir ? "dir" : "item") + "|" + gem.title
+    : undefined;
+}
+
 // An article or mail card's row identity key (row_identity.js), which
 // stack_list_layer.cardIdentity reads back as data-list-id; undefined for a
 // row without one (a deleted article) and for the other kinds of cards.
@@ -240,6 +271,7 @@ export function buildListCard({
   // A user card's identity is its user ID (#199); a user who logged off has
   // none and is greyed (data-user-gone), a friend is marked (data-user-friend).
   const user = layout === CARD_LAYOUT.user ? parseUserListRow(chars) : null;
+  const gem = layout === CARD_LAYOUT.gem ? parseGemListRow(chars) : null;
   // 游標記號（labelListCursor 的半形 `>`，舊 server 的全形 ● 佔兩格）蓋在 cell 0：
   // 它不是空白，cardSegment 剪不掉 ⇒ 連同後面 %7d 的補白一起留下，游標那張卡片整行
   // 右移。抽出來放進每張卡片都有的固定寬游標欄，欄位一律從記號之後切。
@@ -278,7 +310,9 @@ export function buildListCard({
         "data-list-author": listAuthor,
         "data-list-title": listTitle,
         "data-list-board": boardCardIdentity(chars, layout),
-        "data-list-id": articleCardIdentity(chars, layout),
+        "data-list-id": gem
+          ? gemCardIdentity(gem)
+          : articleCardIdentity(chars, layout),
         "data-list-read": listRead ? "" : undefined,
         "data-list-mark":
           layout === CARD_LAYOUT.article
@@ -289,6 +323,7 @@ export function buildListCard({
         "data-user-id": user && user.id ? user.id : undefined,
         "data-user-friend": user && user.friend ? "" : undefined,
         "data-user-gone": user && user.gone ? "" : undefined,
+        "data-gem-dir": gem && gem.dir ? "" : undefined,
       },
       el(
         "span",
@@ -308,12 +343,17 @@ export function buildListCard({
 }
 
 // The row that stands for an empty user list (#199, term_view._emptyListRow):
-// `view` 'friends' or 'all' picks the message. With cards it takes one card's
+// `view` 'friends', 'all' or 'gem' (an empty gem directory, #325) picks the
+// message. With cards it takes one card's
 // height (the scroll maths counts it as a card); on the grid it is one row.
 // It keeps the row contract (bbsrow / srow, bbsline / data-row).
 export function buildListEmptyRow({ row, view, cards }) {
   const text = i18n(
-    view === "friends" ? "list_emptyFriends" : "list_emptyUsers",
+    view === "gem"
+      ? "list_emptyGem"
+      : view === "friends"
+        ? "list_emptyFriends"
+        : "list_emptyUsers",
   );
   return el(
     "span",

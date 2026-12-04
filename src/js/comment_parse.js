@@ -627,7 +627,9 @@ export function appendBlacklistEntry(existing, entry) {
 // neighbour-recovery path still handles it (parseListArticleNumLoose).
 export function parseListArticleNum(text) {
   if (!text) return null;
-  const m = realignListColumns(text).match(/^[>\s]*(\d+)\s/);
+  // A gem row's number is `%6d%c%c` (gem.c#announce_renderer): '.', ')' for
+  // a hidden item or 'X' for a moderator-only one, then 'c' when tagged.
+  const m = realignListColumns(text).match(/^[>\s]*(\d+)(?:[.)X]c?)?\s/);
   if (!m) return null;
   return parseInt(m[1], 10);
 }
@@ -691,6 +693,11 @@ export function isMailListRow(chars) {
 }
 export function isMailRowRead(chars) {
   return isMailListRow(chars) && MAIL_READ_TYPES.has(chars[MAIL_TYPE_COL].ch);
+}
+// A mailbox row's number and type character, or null for any other row.
+export function mailListRowEntry(chars) {
+  if (!isMailListRow(chars)) return null;
+  return { num: parseInt(rowToText(chars.slice(1, MAIL_TYPE_COL - 1)), 10), type: chars[MAIL_TYPE_COL].ch };
 }
 
 // Native-mode blacklisted list row → a deleted-article-style notice line, structured

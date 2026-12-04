@@ -8,8 +8,7 @@ import { Handoff } from '../../src/js/stack_handoff';
 const mock = vi.hoisted(() => ({ results: false, layers: [] }));
 vi.mock('../../src/js/search_results_screen', () => ({
   isSearchResultsFrame: () => mock.results,
-  isFullBoardListFrame: () => !mock.results,
-  showsDigestFooter: () => false
+  isFullBoardListFrame: () => !mock.results
 }));
 
 vi.mock('../../src/js/stack_list_layer', () => ({
@@ -163,13 +162,19 @@ test('results that could not be shown again give way to the full list below them
   }
 });
 
-test('entering or leaving the digest drops every search page above the board list', () => {
+// PTT's digest is a directory of the gem area (#325): Tab from results opens
+// it over them, and Back from it shows them again.
+test('the digest opened from results stacks over them, which stay as its live layer', () => {
   const stack = onList();
   search(stack);
-  search(stack);
-  stack.leaveSearchPages('Test');
-  expect(kinds(stack)).toEqual(['articleList']);
-  expect(mock.layers.every(layer => layer.destroyed)).toBe(true);
+  const captured = stack.captureDigest();
+  expect(captured).toMatchObject({ kind: PAGE.ARTICLE_LIST, board: 'Test', results: true });
+  stack.gemEntered(captured);
+  mock.results = false;
+  stack.core.listSession._boardName = '【精華文章】Test ◆ [文摘]';
+  stack.pagePresented(PAGE.ARTICLE_LIST);
+  expect(kinds(stack)).toEqual(['articleList+layer', 'articleList:results+layer', 'articleList']);
+  expect(stack.revealable()).toBe(mock.layers[1]);
 });
 
 test('a search that kept no list ends without a page', () => {
@@ -217,4 +222,22 @@ describe('Backs from conditions made while PTT answers the first', () => {
     expect(handoff.legs).toHaveLength(1);
     handoff.cleanup();
   });
+});
+
+// A gem directory (#325) is a list of its own key over its parent: the
+// directory presenting itself again while Back leaves it is not PTT's answer.
+test('Back from a gem directory waits through the directory presenting itself again', () => {
+  const DIGEST = '【精華文章】Test ◆ [文摘]';
+  const DIR = '【精華文章】Test ◆ 收藏';
+  const core = fakeCore();
+  core.listSession = { _boardName: DIR, state: 'active', listPage: () => ({}) };
+  const end = vi.fn();
+  const handoff = new Handoff(core, { page: { kind: PAGE.ARTICLE_LIST, board: DIGEST }, layer: { el: new EventTarget(), show: vi.fn() } },
+    { level: PAGE.ARTICLE_LIST, board: DIGEST, left: DIR, end });
+  handoff.pagePresented(PAGE.ARTICLE_LIST);
+  expect(end).not.toHaveBeenCalled();
+  core.listSession._boardName = '【精華文章】Other ◆ 收藏';
+  handoff.pagePresented(PAGE.ARTICLE_LIST);
+  expect(end).toHaveBeenCalledWith('unexpected');
+  handoff.cleanup();
 });

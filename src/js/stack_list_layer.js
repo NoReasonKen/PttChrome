@@ -29,8 +29,9 @@ const readyLists = new WeakMap();
 
 // Identity of a list card. An article is its row identity's key
 // (row_identity.js, the card's data-list-id): its number can move when
-// earlier articles are deleted. A board is its name, a user their ID. A card
-// with none (a deleted article) has the empty key.
+// earlier articles are deleted. A board is its name, a user their ID, a gem
+// row its title (list_card.gemCardIdentity, #325). A card with none (a
+// deleted article) has the empty key.
 export function cardIdentity(card) {
   if (card.dataset.listBoard != null) return { board: card.dataset.listBoard };
   if (card.dataset.userId != null) return { user: card.dataset.userId };

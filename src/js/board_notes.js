@@ -50,9 +50,9 @@ export const BOARD_NOTES = Object.freeze({
     busy: 'boardNotes_busy', wait: 'boardNotes_wait', screen: '進板畫面'
   }),
   under: LIST_UNDER,
-  // List easy reading presents an article list (its search results and digest
-  // included, where PTT binds `b` too; never the mailbox or the user list) and
-  // is idle.
+  // List easy reading presents an article list (its search results included,
+  // where PTT binds `b` too; never the mailbox, the user list or the digest,
+  // whose gem.c tables bind no `b`) and is idle.
   available(core) {
     const ls = core.listSession;
     if (!ls || !ls.boardNotesBoard || ls.boardNotesBoard() == null) return false;

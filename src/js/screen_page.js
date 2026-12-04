@@ -198,7 +198,7 @@ export class ScreenPage {
     if (!this.pageShown) return this._underAppBar;
     return {
       kind: 'other', title: i18n(this.kind.words.title), subtitle: this._subtitle || '',
-      time: '', byline: '', newMail: false
+      time: '', byline: ''
     };
   }
 

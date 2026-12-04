@@ -8,6 +8,8 @@
 // the page itself (aid_navigation.findLocalPostAid) gives the time with no
 // round trip. Only after a screen on a board or with the row's board, so a
 // notice after login never takes a list row; each article is tried once.
+// A gem item (#325) is never tried: gem.c's pager has no post info box, and
+// the item is a copy read over its directory, with no row of a board's list.
 import { HiddenArticleRoute } from './hidden_article_route';
 import { articleContextFromListRow } from './comment_parse';
 import { aidPostTime } from './aid_codec';
@@ -25,11 +27,13 @@ const DISMISS = ' ';
 //                      header (term_view._headerlessTop), or null;
 //   complete:          the article on screen has an identity and a time;
 //   articleBoard:      its board; listBoard: the article list's board;
-//   ready:             nothing else runs and easy reading shows the article.
+//   ready:             nothing else runs and easy reading shows the article;
+//   gemItem:           it is a gem item read over its directory
+//                      (list_session.gemArticleShown).
 // Returns the next state and whether to start.
-export function reopenStep(state, { pageState, top, complete, articleBoard, listBoard, ready }) {
+export function reopenStep(state, { pageState, top, complete, articleBoard, listBoard, ready, gemItem = false }) {
   if (pageState === 3 && top != null && !complete) {
-    const start = ready && !!(state.board || articleBoard) && top !== state.tried;
+    const start = ready && !gemItem && !!(state.board || articleBoard) && top !== state.tried;
     return { board: state.board, tried: start ? top : state.tried, start };
   }
   const board = pageState === 3 ? articleBoard : pageState === 2 ? listBoard : null;
@@ -60,6 +64,7 @@ export class HeaderlessReopen extends HiddenArticleRoute {
       complete: view._articleTitle != null && view._articleTime != null,
       articleBoard: view._articleBoard,
       listBoard: parseBoardName(buf.getRowText(0)),
+      gemItem: !!core.listSession?.gemArticleShown?.(),
       ready: !!buf.startedEasyReading && !buf.easyReadingFunctionMode && !!core.conn?.isConnected &&
         !!core.commandQueue?.idle && !serializedOpHint(core)
     });

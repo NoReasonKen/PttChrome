@@ -9,7 +9,7 @@ const {
   bootNestedShortcutSearch, nestedSessionAfterLogin, waitArticle, waitList, waitIdle, tapCard
 } = require('../helpers/article_shortcut_search');
 const { bootOffline, waitScreenSettled, waitConnected } = require('../helpers/replay');
-const { dashboardVisible, MAIN } = require('../helpers/stack_routes');
+const { dashboardVisible, MAIN, recordHints, recordedHints } = require('../helpers/stack_routes');
 const { reviewShot } = require('../helpers/shots');
 
 const BOARD = { has: ['Alpha topic', 'Delta topic'] };
@@ -241,6 +241,80 @@ test('a deleted article tapped on a list revealed after the reconnect says the l
   expect(await opened(page)).toBe('Alpha');
   expect(await sent(page, from)).toMatch(/sTest\r[^]*#1gIeu-3A\r/);
   expect(await sent(page, from)).not.toContain('#1gIeu-3A\r\r');
+});
+
+// Dashboard → board → its digest → the item Delta, each page alive under the
+// next.
+async function openDeltaInDigest(page) {
+  await openAlphaFromDashboard(page);
+  await pressBack(page);
+  await layersGone(page);
+  await waitList(page, BOARD);
+  await page.locator('[data-key="__more"]').tap();
+  await page.locator('[data-key="__digest"]').tap();
+  await expect.poll(() => surface(page)).toBe('gem');
+  // List easy reading holds the digest before a card is tapped.
+  await expect.poll(() => page.evaluate(() => {
+    const app = window.__app;
+    const ls = app.listSession;
+    return ls.state === 'active' && ls._renderMode === 'buffer' && ls.isGemList() && app.commandQueue.idle;
+  })).toBe(true);
+  await waitIdle(page);
+  await tapCard(page, 'Delta topic');
+  await expect.poll(() => surface(page)).toBe('gemArticle');
+  await waitArticle(page, 'Delta');
+}
+
+// A digest item (#325) copies its post, URL line included: the item is
+// brought back by its digest address, through the board's digest, never as
+// the post by that URL line.
+test('a disconnect on a digest item brings PTT back to the item through the digest, not to the post it copies', async ({ page }) => {
+  await openDeltaInDigest(page);
+  await keptAcrossDisconnect(page, 'article');
+  await reconnect(page);
+  await layersGone(page);
+  await waitArticle(page, 'Delta');
+  expect(await surface(page)).toBe('gemArticle');
+  expect(await sent(page)).toMatch(/sTest\r[^]*\t[^]*2\r[^]*\r/);
+  expect(await sent(page)).not.toContain('#1gIeu-3D');
+  // Still a digest item: read-only.
+  await expect(page.locator('[data-key="__reply"]')).toBeDisabled();
+
+  // Back reveals the digest at once; PTT is brought to it by the board and Tab.
+  const from = await sentCount(page);
+  await pressBack(page);
+  await expect(page.locator(SHOWN('articleList'))).toBeVisible({ timeout: 1000 });
+  await layersGone(page);
+  await expect.poll(() => surface(page)).toBe('gem');
+  expect(await page.evaluate(() => window.__app.listSession.isGemList())).toBe(true);
+  expect(await sent(page, from)).not.toContain('#1gIeu-3D');
+});
+
+// The post 到原文 opened over a digest item (#325): Back reveals the item while
+// PTT is brought to it through the digest, and the connection drops on the
+// way. Nothing is said, the item is kept, and the reconnect brings PTT to it.
+test('a disconnect during the Back from the post 到原文 opened keeps the digest item, quietly, and the reconnect brings PTT to it', async ({ page }) => {
+  await openDeltaInDigest(page);
+  await page.locator('[data-key="__more"]').tap();
+  await page.locator('[data-key="__gemOrigin"]').tap();
+  await expect.poll(() => surface(page)).toBe('article');
+  await waitArticle(page, 'Delta');
+  await waitIdle(page);
+  await recordHints(page);
+  await page.evaluate(() => { window.__shortcutServer.state.holdResponses = true; });
+  const from = await sentCount(page);
+  await page.goBack();
+  await expect.poll(() => sent(page, from)).toContain('sTest');
+  await keptAcrossDisconnect(page, 'article');
+  await expect(KEPT('article')(page)).toContainText('Delta');
+  const failed = hints => hints.filter(hint => /回不到|原生畫面|PTT 沒有跟著|PTT did not follow|操作逾時/.test(hint));
+  expect(failed(await recordedHints(page))).toEqual([]);
+  await reconnect(page);
+  await layersGone(page);
+  await waitArticle(page, 'Delta');
+  expect(await surface(page)).toBe('gemArticle');
+  await expect(page.locator('[data-key="__reply"]')).toBeDisabled();
+  expect(failed(await recordedHints(page))).toEqual([]);
 });
 
 test('a board PTT no longer opens leaves the kept page shown with the message', async ({ page }) => {

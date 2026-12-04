@@ -170,4 +170,13 @@ describe("planFromSnapshot", () => {
     expect(planFromSnapshot(null, 2000)).toBeNull();
     expect(planFromSnapshot({ plan }, 2000)).toBeNull();
   });
+  // A gem page (#325) is stored with its digest address.
+  test("a digest plan is rebuilt from its address, and refused when malformed", () => {
+    const address = { kind: "digest", board: "Test", path: ["Beta"], item: "second", hints: { path: [2], item: 2 } };
+    const digest = { kind: "digest", board: "Test", address, bookmark: {} };
+    expect(planFromSnapshot({ at: 1000, plan: digest }, 2000)).toEqual(digest);
+    expect(planFromSnapshot({ at: 1000, plan: { ...digest, address: { ...address, path: [""] } } }, 2000)).toBeNull();
+    expect(planFromSnapshot({ at: 1000, plan: { ...digest, address: null } }, 2000)).toBeNull();
+    expect(planFromSnapshot({ at: 1000, plan: { ...digest, board: "Other" } }, 2000)).toBeNull();
+  });
 });

@@ -9,7 +9,7 @@ export const DEFAULT_PREFS = {
   //dbcsDetect    : false,
   enablePicPreview: true,
   enableNotifications: true,
-  // 水球／系統訊息收件匣（js/message_inbox.js）：這次連線收到的水球與廣播留在鈴鐺裡。
+  // 通知（水球、系統訊息與新信的收件匣，js/message_inbox.js）：這次連線收到的水球與廣播留在鈴鐺裡。
   // 只看收到的資料、一個 byte 都不送 ⇒ 不是好讀行為，保留自己的開關。
   enableMessageInbox: true,
   // 好讀：整個 app 唯一的好讀開關（見 easyReadingOn）。文章整篇累積成一份可自由捲動的

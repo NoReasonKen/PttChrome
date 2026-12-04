@@ -48,4 +48,17 @@ describe("reopenStep", () => {
     expect(reopenStep(state, { ...headerless, complete: true }).start).toBe(false);
     expect(reopenStep(state, { ...headerless, top: null }).start).toBe(false);
   });
+
+  // A gem item (#325, listSession.gemArticleShown) is a copy of a post in
+  // gem.c's pager: it has no post info box, so Q gets no answer. A file
+  // whose first line is no header (PTT prints it as body text) is read as
+  // it is, whether tapped in the digest or reached by f/b from an item.
+  test("a headerless gem item never starts; a board's headerless article still does", () => {
+    const gemList = { ...list, listBoard: "Test" };
+    const gemItem = { ...headerless, gemItem: true };
+    expect(reopenStep(reopenStep(empty, gemList), gemItem).start).toBe(false);
+    const item = { ...article, complete: true, gemItem: true };
+    expect(reopenStep(reopenStep(reopenStep(empty, gemList), item), gemItem).start).toBe(false);
+    expect(reopenStep(reopenStep(empty, list), headerless).start).toBe(true);
+  });
 });

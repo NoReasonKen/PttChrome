@@ -13,13 +13,17 @@
 // stack and the layers; a handoff is its own object (stack_handoff.js), and a
 // deleted source kept shown is another (stack_kept_source.js).
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
-import { sameBoard } from './screen_titles';
+import { MAIL_LIST_KEY, USER_LIST_KEY, gemBoardOfKey, gemTitleOfKey, isGemListKey, sameBoard } from './screen_titles';
 import {
-  createPageStack, pushPage, popPage, popToList, revealTarget, withLayer, backPastRevealed, spendsLayer, pageShown, PAGE,
+  createPageStack, pushPage, popPage, revealTarget, withLayer, backPastRevealed, spendsLayer, pageShown, PAGE,
   withArticleCode,
-  withAddress
+  withAddress,
+  NO_ROUTE_BACK
 } from './page_stack';
+import { ADDRESS } from './page_address';
+import { gemTitleText } from './gem_list';
 import { StackListLayer } from './stack_list_layer';
+import { boardListRouteOf, userListRoute } from './list_route';
 import { StackHomeLayer } from './stack_home_layer';
 import { StackArticleLayer } from './stack_article_layer';
 import { EMPTY_TOOLBAR_CONTEXT } from './mobile_toolbar';
@@ -29,8 +33,8 @@ import { STACK_NOTICE_MS } from './stack_layer';
 import { searchGateFacts } from './article_search';
 import { Handoff, articleBoard, listBoard, openArticleKey } from './stack_handoff';
 import { KeptSource } from './stack_kept_source';
-import { isSearchResultsFrame, isFullBoardListFrame, showsDigestFooter } from './search_results_screen';
-import { readSearchResultsContext, isDigestSearch } from './search_results_context';
+import { isSearchResultsFrame, isFullBoardListFrame } from './search_results_screen';
+import { readSearchResultsContext } from './search_results_context';
 
 function countNodes(root) {
   let n = 0;
@@ -56,6 +60,18 @@ export function postedBefore(time, than) {
   const b = postedAt(than);
   return a == null || b == null || a === b ? null : a < b;
 }
+
+// The board of the article list `revealed` (NavigationStack._revealIn's)
+// shows, or null. A list over a list of another key, as a gem directory
+// over the board's list or its parent (#325), expects that list on Back.
+export function revealedListBoard(revealed) {
+  return revealed?.page.kind === PAGE.ARTICLE_LIST ? revealed.page.board || null : null;
+}
+
+// A page left with no route back (#325): PTT is never brought to it, not even
+// by the address its kind would have (an article list that cannot prove it
+// is the board's full list), so a Back to it stalls with the no-retry message.
+const unrouted = page => ({ ...page, jumpBack: NO_ROUTE_BACK, address: null });
 
 export class NavigationStack {
   constructor(core) {
@@ -127,26 +143,17 @@ export class NavigationStack {
   }
 
   // The legacy caption is also an ordinary list's; it means results only after
-  // a verified search on this board. The digest keeps its caption for a search
-  // made in it, so there only a context made in the digest says results.
   _showsSearchResults() {
     const core = this.core;
     const board = listBoard(core);
     const facts = searchGateFacts(core);
     const context = board && readSearchResultsContext(core, board);
-    return !!board && !!facts && isSearchResultsFrame(facts, board, !!context, isDigestSearch(context));
-  }
-
-  // Whether the article list shown is in its digest state (#298, #328): the
-  // digest itself or a search made in it.
-  _showsDigest() {
-    return showsDigestFooter(searchGateFacts(this.core));
+    return !!board && !!facts && isSearchResultsFrame(facts, board, !!context);
   }
 
   // The article list shown, as a page of the stack.
   _listShown(board) {
-    const page = { kind: PAGE.ARTICLE_LIST, board, results: this._showsSearchResults() };
-    return this._showsDigest() ? { ...page, digest: true } : page;
+    return { kind: PAGE.ARTICLE_LIST, board, results: this._showsSearchResults() };
   }
 
   // An article is about to be opened from the shown article list, search
@@ -164,16 +171,19 @@ export class NavigationStack {
     if (!session) return this.dropPending();
     this._capture(PAGE.ARTICLE_LIST, board, () => StackListLayer.capture(core.view, 'article', session));
     if (this.pending) this.pending.fullList = fullList;
+    // A gem directory (#325) keeps the row opened from it, its title and
+    // number: the page over it is addressed by that title (_gemOf).
+    if (this.pending && isGemListKey(board)) this.pending.gemPick = core.listSession?.selectedGemRow?.() || null;
     return this.pending;
   }
 
   // A list search is about to go out from the shown easy-reading article list
-  // (#303): `/`, `a`, `Z` and the filters (#298), from the full list, from the
-  // digest (#328) or as a condition added to results. The list stays alive
-  // under the results, at its reading position and selection. Returns the
-  // captured page, or null; the search ends it with searchEnded. A shortcut
-  // search starts from an article, and the digest and a board jump are no
-  // searches: none comes here (the digest has captureDigest).
+  // (#303): `/`, `a`, `Z` and the filters (#298), from the full list or as a
+  // condition added to results. The list stays alive under the results, at
+  // its reading position and selection. Returns the captured page, or null;
+  // the search ends it with searchEnded. A shortcut search starts from an
+  // article, and the digest and a board jump are no searches: none comes
+  // here (the digest has captureDigest).
   // Shortcut search results are results like any other: a condition added to
   // them stacks over them, and they keep their route back to their source
   // article below (#49, #83).
@@ -184,7 +194,7 @@ export class NavigationStack {
   }
 
   // The shown easy-reading article list, captured as the page about to be
-  // left for another state of it: its results or its digest.
+  // left for another state of it, its results, or for the digest over it.
   _captureShownList() {
     const core = this.core;
     const board = listBoard(core);
@@ -192,51 +202,50 @@ export class NavigationStack {
     const session = core.listSession?.listPage?.();
     if (!session) return null;
     const results = this._showsSearchResults();
-    const digest = this._showsDigest();
     this._capture(PAGE.ARTICLE_LIST, board, () => StackListLayer.capture(core.view, 'article', session));
     if (!this.pending) return null;
-    Object.assign(this.pending, { results, digest });
+    this.pending.results = results;
     return this.pending;
   }
 
-  // Tab is about to enter the digest from the shown easy-reading article list
-  // (#298). The digest is a state of the same list page, not a page opened
-  // from it, so nothing slides; but Back from it shows the full list again at
-  // once (#328): the full list shown now is kept under it, at its reading
-  // position and selection. From search results, the full list kept under
-  // them is (digestEntered). Returns the captured page, or null; the Tab ends
-  // it with digestEntered or, when it failed, searchEnded.
+  // Tab is about to open the board's digest from the shown easy-reading
+  // article list, its full list or search results (#325): the list stays
+  // alive under the digest, at its reading position and selection. Returns
+  // the captured page, or null; the Tab ends it with gemEntered or, when
+  // there is no digest or it failed, searchEnded.
   captureDigest() {
-    if (!this._showsFullList()) return null;
-    const pending = this._captureShownList();
-    if (pending) pending.toDigest = true;
-    return pending;
+    return this._captureShownList();
   }
 
-  _showsFullList() {
+  // PTT shows the board's digest in its gem area (#325) for the Tab
+  // `captured` (captureDigest's page, or null) was sent for: the digest is a
+  // page of its own, a gem directory, which stacks over the list kept for it
+  // once the list session presents it (gemLanding).
+  gemEntered(captured) {
+    if (!captured || this.pending !== captured || this.handoff) return;
+    Object.assign(captured, { toGem: true, landed: true });
+  }
+
+  // PTT opened the gem directory tapped in the shown one (#325), titled
+  // `title` on its row: the directory left, captured as the open began
+  // (captureList), stacks under it.
+  gemDirectoryEntered(title) {
+    const pending = this.pending;
+    if (pending?.kind === PAGE.ARTICLE_LIST && !pending.jump && isGemListKey(pending.board))
+      Object.assign(pending, { gemDir: true, openedTitle: title || '' });
+  }
+
+  // The captured list the gem directory presented now stacks over, or null:
+  // the digest over the board's list it was entered from, a directory over
+  // its parent.
+  gemLanding() {
+    const pending = this.pending;
     const board = listBoard(this.core);
-    return !!board && isFullBoardListFrame(searchGateFacts(this.core), board);
-  }
-
-  // PTT shows the digest the Tab `captured` (captureDigest's page, or null)
-  // was sent for. Every search goes with the stacked pages above the board's
-  // full list (popToList), and that list is kept under the digest: the page
-  // captured, or the live layer it already had under search results. The
-  // digest takes its place over it once the list presents it (_enterList).
-  digestEntered(captured, board) {
-    if (this.handoff) return;
-    if (captured && this.pending === captured) {
-      captured.landed = true;
-      return;
-    }
-    const popped = popToList(this.stack, board);
-    if (!popped) return this.clear();
-    this.dropPending();
-    const kept = this.stack.pages[popped.kept].layer ? this.captured[popped.kept] : null;
-    if (kept) this.captured[popped.kept] = undefined;
-    this._releaseFrom(popped.kept);
-    this.stack = popped.stack;
-    if (kept?.layer) this.pending = { ...kept, toDigest: true, landed: true, search: false };
+    if (this.handoff || !pending || !board || !isGemListKey(board)) return null;
+    if (pending.toGem && pending.landed) return sameBoard(gemBoardOfKey(board), pending.board) ? pending : null;
+    // Set once PTT showed the directory: the next gem list presented is it.
+    if (pending.gemDir) return pending;
+    return null;
   }
 
   // The search `captured` was made for ended (a null capture, a search that
@@ -277,11 +286,188 @@ export class NavigationStack {
   // route back to it. Without that route the capture is discarded.
   jumpLanded(captured, origin, beforeEnter) {
     if (!captured || this.pending !== captured) return;
-    if (!origin || this._articlePage().id === captured.id) return this.dropPending();
+    // A gem item (#325) shows the post it copies under that post's own key:
+    // the post its 到原文 opens is another page all the same.
+    if (!origin || (origin.kind !== 'gem' && this._articlePage().id === captured.id)) return this.dropPending();
     captured.jumpBack = origin;
     beforeEnter?.();
     this.update();
     return true;
+  }
+
+  // The inbox's new-mail item opens the mailbox from the shown page (#325):
+  // an easy-reading article, or a board's article list. The route back to a
+  // list is its board, which shows the full list; search results come back
+  // from there by their search run again behind their layer (list_session
+  // repeat-layer-search). A list whose search cannot run again is no lower
+  // page. The page stays alive under the mailbox list,
+  // once PTT shows it and the route back is known (mailboxEnded). Returns
+  // the captured page, or null.
+  captureMailbox() {
+    const core = this.core;
+    if (this.handoff || !this._stacksBoards()) return null;
+    const bl = core.boardListSession;
+    if (bl?.state === 'active' && bl._renderMode === 'buffer') return this._captureBoardListForMailbox(bl);
+    if (core.buf.pageState === 3) {
+      const captured = this.captureArticle();
+      if (captured) Object.assign(captured, { jump: true, toMailbox: true });
+      return captured;
+    }
+    if (core.buf.pageState !== 2 || listBoard(core) == null || sameBoard(listBoard(core), MAIL_LIST_KEY)) return null;
+    // A gem directory (#325) is reached again by its page address
+    // (gemOrigin): taken before the capture, while it is the top of the stack.
+    const gem = isGemListKey(listBoard(core)) ? this.gemOrigin() : null;
+    const captured = this.captureList();
+    if (!captured) return null;
+    Object.assign(captured, { jump: true, toMailbox: true });
+    // A page with no way back (a gem page without an address, results whose
+    // search cannot run again, a user list whose view is unknown) stays all
+    // the same: Back reveals it as a page PTT cannot follow (mailboxEnded).
+    if (isGemListKey(captured.board)) return gem ? Object.assign(captured, { listRoute: gem }) : captured;
+    // The online user list (#199) is reached again by Ctrl+Z u (list_route.js).
+    if (captured.board === USER_LIST_KEY) {
+      const route = userListRoute(core.listSession?.userListView?.(), captured.board);
+      return route ? Object.assign(captured, { listRoute: route }) : captured;
+    }
+    // A list whose caption cannot prove it is the board's full list (the
+    // legacy caption every list shares), and no search results to run again:
+    // its board would show the full list, maybe not the one left.
+    if (!captured.fullList && !captured.layer?.listPage?.search) captured.noRoute = true;
+    return captured;
+  }
+
+  // The title of the gem directory on top of the stack (#325) when it is the
+  // gem list shown, or '': the title PTT's title row hides under 你有新信件,
+  // from its key or the row it was opened from.
+  shownGemTitle() {
+    const top = this._top();
+    const board = listBoard(this.core);
+    if (top?.kind !== PAGE.ARTICLE_LIST || !isGemListKey(top.board) || !sameBoard(top.board, board)) return '';
+    return gemTitleText(gemTitleOfKey(top.board)) || top.gemTitle || '';
+  }
+
+  // The way back to the gem page on top of the stack (#325) for a jump from
+  // it, or null: its digest address (page_address.js), which PageRoute.bring
+  // brings PTT to. A gem page reached otherwise (an item read by f/b) has
+  // none.
+  gemOrigin() {
+    const address = this._top()?.address;
+    if (address?.kind !== ADDRESS.DIGEST) return null;
+    return { kind: 'gem', board: address.board, address, aid: null, lineIndex: null, label: address.board };
+  }
+
+  // The digest address parts (page_address.digestAddress) of a gem page
+  // entered from `pending`, the page captured under it, or null. The digest
+  // over the board's list it was entered from is the root; a directory or an
+  // item opened from a gem directory with an address adds the title of the
+  // row it was opened from, with that row's number as a hint.
+  _gemOf(page, pending, below) {
+    // A jump's page (to the post an item copies) is no page of the digest.
+    if (pending.jump) return null;
+    if (pending.toGem && page.kind === PAGE.ARTICLE_LIST && isGemListKey(page.board)) {
+      const board = gemBoardOfKey(page.board);
+      return board ? { board, path: [], item: null, hints: { path: [] } } : null;
+    }
+    const parent = below?.gem;
+    const pick = pending.gemPick;
+    if (!parent || parent.item != null || !pick?.title || !isGemListKey(pending.board)) return null;
+    if (page.kind === PAGE.ARTICLE_LIST && pending.gemDir && pick.dir)
+      return { ...parent, path: [...parent.path, pick.title], hints: { path: [...parent.hints.path, pick.num] } };
+    if (page.kind === PAGE.ARTICLE && !pick.dir)
+      return { ...parent, item: pick.title, hints: { path: parent.hints.path, item: pick.num } };
+    return null;
+  }
+
+  // A board group's list (#229) is reached again by its route from the class
+  // root (list_route.js), known from the board lists stacked over the
+  // dashboard; the page keeps it as `listRoute`. A list whose chain is not
+  // known (reached by PTT's own keys) is kept with no way back (#325).
+  _captureBoardListForMailbox(session) {
+    const top = this._top();
+    const route = top?.kind === PAGE.BOARD_LIST
+      ? boardListRouteOf(this.stack.pages, this.captured, session._variant, top.board) : null;
+    const board = top?.kind === PAGE.BOARD_LIST ? top.board : null;
+    this._capture(PAGE.BOARD_LIST, board, () => StackListLayer.capture(this.core.view, 'board', session.listPage?.()));
+    if (!this.pending) return null;
+    this.pending.boardListVariant = session._variant;
+    return Object.assign(this.pending, { jump: true, toMailbox: true }, route && { listRoute: route });
+  }
+
+  // A route back to the page a jump left could not reach it (#325): PTT's
+  // page is the real one, and nothing below is known to be the way back.
+  routeMissed() {
+    if (this.handoff?.jumpBack) this._end('unexpected');
+  }
+
+  // PTT shows the mailbox list the page `captured` (captureMailbox's) was
+  // left for: Back from it goes to that page by `origin`. Without a route
+  // back the page is kept all the same (#325): Back reveals it and stalls
+  // there, as on a page PTT does not follow (begin). Returns whether it is
+  // kept.
+  mailboxEnded(captured, origin) {
+    if (!captured || this.pending !== captured) return false;
+    captured.mailboxOrigin = origin || NO_ROUTE_BACK;
+    return true;
+  }
+
+  // An empty mailbox (#325) answered the jump from the page `captured`
+  // (captureMailbox's), which has no route back: PTT is on its main menu.
+  // The page stays shown as the layer a Back from the mailbox would reveal
+  // (mailboxEnded): one PTT did not follow, with the no-retry message, that
+  // sends nothing. A later Back reveals the layers below and brings PTT to
+  // each by its address, as after a reconnect (keepCurrent). The page is
+  // shown by `present(layer, title, appBar)`, as the mailbox list's Back
+  // shows it; `notice`, an i18n key, replaces the stack's not-followed
+  // message the page first shows; the other options are begin's.
+  // Returns whether the page is kept.
+  keepUnrouted(captured, { present, notice, follow, reveal, finish, hint, cover }) {
+    const core = this.core;
+    if (!captured?.layer || this.pending !== captured || this.handoff) return false;
+    let top = this._top();
+    // The page left heads the stack, or starts one of its own.
+    if (!top || top.kind !== captured.kind || !sameBoard(top.board, captured.board) || top.id !== captured.id) {
+      this._discard();
+      top = { kind: captured.kind, board: captured.board, id: captured.id };
+      this.stack = { pages: [top] };
+    }
+    const n = this.stack.pages.length;
+    this.pending = null;
+    captured.jumpBack = NO_ROUTE_BACK;
+    this.stack = withLayer(this.stack);
+    this.stack.pages[n - 1] = unrouted(this.stack.pages[n - 1]);
+    this.captured[n - 1]?.layer?.destroy();
+    this.captured[n - 1] = captured;
+    // The mailbox list the Back would have left: a stand-in that goes when
+    // the handoff ends.
+    const mailbox = { kind: PAGE.ARTICLE_LIST, board: MAIL_LIST_KEY, kept: true };
+    this.stack = { ...this.stack, pages: [...this.stack.pages, mailbox] };
+    this._markRouted();
+    const revealed = this._revealIn(this.stack);
+    if (!revealed) {
+      this.captured.length = n - 1;
+      captured.layer.destroy();
+      this.stack = popPage(this.stack).stack;
+      return false;
+    }
+    present(revealed.layer, revealed.title, revealed.appBar);
+    const h = this.handoff = new Handoff(core, revealed, {
+      level: mailbox.kind, board: top.board, left: mailbox.board, end: how => this.handoff === h && this._end(how),
+      follow, reveal, finish, hint, cover
+    });
+    h.notice = notice || null;
+    h.start(() => h.bringFirst());
+    core.commentBar?.refresh();
+    return true;
+  }
+
+  // The page captured for the mailbox, once list easy reading presents the
+  // mailbox list it was left for, or null.
+  mailboxLanding() {
+    const pending = this.pending;
+    if (!pending?.toMailbox || !pending.mailboxOrigin || this.handoff) return null;
+    const ls = this.core.listSession;
+    const presented = ls?.state === 'active' && ls._renderMode === 'buffer' && !!ls.isMailList?.();
+    return presented ? pending : null;
   }
 
   // The route back to the live page before the jump, or null.
@@ -387,25 +573,30 @@ export class NavigationStack {
       top = { ...top, board: pending.board };
       this.stack = { ...this.stack, pages: [...this.stack.pages.slice(0, -1), top] };
     }
-    // A list search names whether it was made from results (#303) and from
-    // the digest (#328); the digest is entered from the full list.
-    const results = !!(pending.search || pending.toDigest) && !!pending.results;
-    const digest = !!(pending.search || pending.toDigest) && !!pending.digest;
+    // A list search names whether it was made from results (#303).
+    const results = !!pending.search && !!pending.results;
     if (!top || top.kind !== pending.kind || !sameBoard(top.board, pending.board) || top.id !== pending.id ||
-        ((pending.search || pending.toDigest) && (!!top.results !== results || !!top.digest !== digest))) {
+        (pending.search && !!top.results !== results)) {
       this._discard();
       const base = { kind: pending.kind, board: pending.board, id: pending.id };
-      this.stack = pushPage(createPageStack(), { ...base, ...(results && { results }), ...(digest && { digest }) });
+      this.stack = pushPage(createPageStack(), { ...base, ...(results && { results }) });
     }
     const depth = this.stack.pages.length - 1;
     this.stack = withLayer(this.stack);
     // The captured article's code, proved after it was stacked: its address.
+    // A gem item (#325), read over its directory, only copies the post its
+    // URL line names: that post is another page, so the item has none yet.
     const left = this.stack.pages[depth];
-    if (left.kind === PAGE.ARTICLE && !left.address && pending.post && sameBoard(pending.post.board, left.board))
+    const gemItem = isGemListKey(this.stack.pages[depth - 1]?.board);
+    if (left.kind === PAGE.ARTICLE && !left.address && !gemItem && pending.post && sameBoard(pending.post.board, left.board))
       this.stack.pages[depth] = withAddress({ ...left, aid: pending.post.aid });
     if (pending.jumpBack) {
-      this.stack.pages[depth] = { ...this.stack.pages[depth], jumpBack: pending.jumpBack };
+      const left = this.stack.pages[depth];
+      this.stack.pages[depth] = pending.jumpBack.kind === NO_ROUTE_BACK.kind ? unrouted(left) : { ...left, jumpBack: pending.jumpBack };
     }
+    // A gem page (#325) records its digest address as it is stacked.
+    const gem = this._gemOf(page, pending, this.stack.pages[depth]);
+    if (gem) page = { ...page, gem };
     this.captured[depth]?.layer?.destroy();
     // PTT's selection in an article list starts on the article opened from it.
     pending.follows = page.id;
@@ -416,11 +607,13 @@ export class NavigationStack {
   }
 
   // The article opened from the article list was entered. Only the matching
-  // article keeps the list as its lower page.
+  // article keeps the list as its lower page. A gem item (#325) names the
+  // board of the post it copies, not its directory.
   enterArticle() {
     const page = this._articlePage();
-    this._enter(page,
-      pending => pending.kind === PAGE.ARTICLE_LIST && !!page.id && sameBoard(pending.board, page.board));
+    const gem = !!this.core.listSession?.gemArticleShown?.();
+    this._enter(page, pending => pending.kind === PAGE.ARTICLE_LIST && !!page.id &&
+      (gem ? isGemListKey(pending.board) : sameBoard(pending.board, page.board)));
   }
 
   // A board list opened from a board list's row, or from the dashboard (the
@@ -434,8 +627,10 @@ export class NavigationStack {
 
   _articlePage() {
     const board = articleBoard(this.core);
-    // The article's code when PTT proved it (its page address, #353).
-    const address = this.core.pageRoute?.addressOf();
+    // The article's code when PTT proved it (its page address, #353). A gem
+    // item (#325) only copies the post its URL line names: it has none yet.
+    const gemItem = !!this.core.listSession?.gemArticleShown?.();
+    const address = gemItem ? null : this.core.pageRoute?.addressOf();
     const aid = address?.kind === PAGE.ARTICLE && sameBoard(address.board, board) ? address.aid : null;
     return { kind: PAGE.ARTICLE, board, id: openArticleKey(this.core), ...(aid && { aid }) };
   }
@@ -444,21 +639,33 @@ export class NavigationStack {
   // dashboard or a board list keeps that page as its lower page, and the
   // results of an article shortcut search keep their source article.
   _enterList(board) {
+    // The mailbox list opened from the inbox (#325) stacks over the page it
+    // was opened from; the lists PTT passes on the way enter nothing.
+    if (this.pending?.toMailbox) {
+      const landing = this.mailboxLanding();
+      if (landing) {
+        landing.jumpBack = landing.mailboxOrigin;
+        this._enter(this._listShown(board), entered => entered === landing);
+      }
+      return;
+    }
+    // The digest slides in over the list it was entered from, and a gem
+    // directory over its parent (#325).
+    if (this.pending?.toGem || this.pending?.gemDir) {
+      const landing = this.gemLanding();
+      // A directory keeps the title of the row it was opened from: PTT's
+      // title row hides it while new mail waits.
+      const shown = { ...this._listShown(board), ...(landing?.openedTitle && { gemTitle: landing.openedTitle }) };
+      if (landing) this._enter(shown, entered => entered === landing);
+      else if (this.pending.toGem) this.dropPending();
+      return;
+    }
     // A list search's results slide in over the list searched (#303); any
     // other list presented meanwhile is that list's own redraw.
     if (this.pending?.search) {
       const landing = this.searchLanding();
       if (landing) this._enter(this._listShown(board), pending => pending === landing);
       else if (this.pending.landed) this.dropPending();
-      return;
-    }
-    // The digest takes its place over the full list kept for it (#328).
-    if (this.pending?.toDigest) {
-      const pending = this.pending;
-      if (!pending.landed) return;
-      if (sameBoard(pending.board, board) && this._showsDigest() && !this._showsSearchResults())
-        this._enter(this._listShown(board), entered => entered === pending);
-      else this.dropPending();
       return;
     }
     // An article being opened from this list stays captured.
@@ -504,7 +711,8 @@ export class NavigationStack {
     const jumped = this.pending?.jump ? this.pending : null;
     if (jumped) {
       if (!jumped.jumpBack) return;
-      if (page.id === jumped.id) return this.dropPending();
+      // A gem item's 到原文 (#325) opens the post it copies, under its key.
+      if (page.id === jumped.id && jumped.jumpBack.kind !== 'gem') return this.dropPending();
       this._enter(page, pending => pending === jumped);
     }
     this._shown(page);
@@ -676,19 +884,6 @@ export class NavigationStack {
     this.handoff?.reconnected();
   }
 
-  // Leaving the digest (Tab) drops it and every search (#298): the pages above
-  // this board's full article list go with their live layers, the pages below
-  // it stay. A stack with no such list holds only the searches' own way back.
-  // Entering the digest keeps that list under it instead (digestEntered).
-  leaveSearchPages(board) {
-    if (this.handoff) return;
-    const popped = popToList(this.stack, board);
-    if (!popped) return this.clear();
-    this.dropPending();
-    this._releaseFrom(popped.kept);
-    this.stack = popped.stack;
-  }
-
   clear() {
     if (this.handoff) return;
     this.leaveGone();
@@ -739,22 +934,8 @@ export class NavigationStack {
   // selection there is still this article. Null when that is not known.
   fullListBelow() {
     const list = this._listBelowArticle();
-    if (!list || list.below.digest || !list.lower?.fullList) return null;
+    if (!list || !list.lower?.fullList) return null;
     return { selected: this._selects(list.lower) };
-  }
-
-  // When PTT's Back from the shown article returns to its board's digest
-  // itself, not a search made in it, with PTT's selection there still on this
-  // article (#328): { num }, the article's number in the digest, which the
-  // article shortcut search then searches and reopens it by. Null otherwise.
-  // The digest's layer follows PTT's selection however the article was
-  // (re)opened, so this holds after a search from it returned to it by
-  // number, while the list session no longer shows the digest.
-  digestBelow() {
-    const list = this._listBelowArticle();
-    if (!list?.below.digest || !list.lower || !this._selects(list.lower)) return null;
-    const num = list.lower.layer.listPage.followedNum();
-    return num > 0 ? { num } : null;
   }
 
   // The page below the shown article and its live layer when that page is an
@@ -813,6 +994,12 @@ export class NavigationStack {
     const h = this.handoff;
     if (this.showsLogin()) return false;
     return !!this.gone || (!!h && h.shownTarget() === PAGE.ARTICLE && !!h.layer);
+  }
+
+  // The article shown from its layer is a digest item (#325): the page it was
+  // captured from said so. A kept deleted source never is one.
+  showsGemArticleLayer() {
+    return this.showsArticleLayer() && !!this.handoff?.toolbar?.gemArticle;
   }
 
   // A comment made on such an article: 'refused' when it could not be reopened,
@@ -1059,11 +1246,14 @@ export class NavigationStack {
     this._noteCurrentCode();
     const revealed = this._revealed();
     const h = this.handoff = new Handoff(this.core, revealed, {
-      level, board: revealed?.jumpBack?.board || this._top()?.board || articleBoard(this.core),
+      level, board: revealedListBoard(revealed) || revealed?.jumpBack?.board || this._top()?.board || articleBoard(this.core),
+      left: this._top()?.board || null,
       end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
     });
-    // A Back to a page stacked before a reconnect brings PTT there (#348).
-    const routed = !!revealed && !!this._top()?.routed;
+    // A Back to a page stacked before a reconnect brings PTT there (#348), as
+    // does one to a page left for the mailbox with no route back (#325):
+    // without an address it stalls at once, with no retry.
+    const routed = !!revealed && (!!this._top()?.routed || revealed.jumpBack?.kind === NO_ROUTE_BACK.kind);
     let sent = false;
     try {
       sent = h.start(() => (routed ? h.bringFirst() : send(h.jumpBack, !!h.layer)));
@@ -1114,13 +1304,11 @@ export class NavigationStack {
     // PTT's list is not the one revealed, and is the real page now: results
     // revealed by Back from a condition whose search could not run again (a
     // same-title `S` added as a condition, a re-run PTT turned down) left for
-    // the full list or the digest below them (#303); the full list revealed
-    // under the digest, when PTT stayed in the digest after leaving a search
-    // typed straight into it (#33, #328).
+    // the full list below them (#303).
     const board = listBoard(core);
     const shown = how === 'presented' && h.target === PAGE.ARTICLE_LIST && board && core.buf.pageState === 2
       ? this._listShown(board) : null;
-    if (shown && ((h.results && !shown.results) || !!shown.digest !== h.digest)) this._shown(shown);
+    if (shown && h.results && !shown.results) this._shown(shown);
     // PTT left the route the stack describes, or never confirmed it: nothing
     // below is known to be the way back. A pause on the way (#189) is such a
     // detour too.

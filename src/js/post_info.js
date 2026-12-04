@@ -63,7 +63,8 @@ export class PostInfo {
     const core = this.core;
     const ls = core && core.listSession;
     if (this.phase !== 'idle' || !ls || !ls.selectedPostInfoTarget) return false;
-    if (ls.isUserList() || ls.isMailList()) return false;
+    // A gem directory (#325): gem.c's tables bind no `Q`.
+    if (ls.isUserList() || ls.isMailList() || ls.isGemList?.()) return false;
     if (ls.state !== 'active' || !core.buf || core.buf.listRenderMode !== 'buffer') return false;
     if (typeof core.activeListSession === 'function' && core.activeListSession() !== ls) return false;
     return !serializedOpHint(core);
@@ -78,7 +79,9 @@ export class PostInfo {
     const ls = core && core.listSession;
     const nav = core && core.aidNavigation;
     if (this.phase !== 'idle' || !nav || nav.active || core.connectState !== 1) return false;
-    if (!ls || ls.state !== 'suspended' || ls.isMailList() || ls.isUserList()) return false;
+    // A digest item (#325) is read in gem.c's pager, not over the board's
+    // article list `Q` needs.
+    if (!ls || ls.state !== 'suspended' || ls.isMailList() || ls.isUserList() || ls.isGemList?.()) return false;
     if (!articlePresented(core) || !core.articleHold || core.articleHold.running) return false;
     return !serializedOpHint(core);
   }

@@ -21,10 +21,11 @@ import {
 import { MouseReportState } from './mouse_report';
 import { resolveDismiss } from './screen_dismiss';
 import { parseMenuItemRow, isMenuScreen } from './menu_items';
-import { EDITOR_CAPTION, footerCaption } from './screen_captions';
+import { EDITOR_CAPTION, footerCaption, isGemListFooter } from './screen_captions';
 import {
   BOARD_LIST,
   MENU_TITLES,
+  isGemListTitleRow,
   listHeaderReversed,
   rowHasAnyTitle,
   rowHasTitle
@@ -1497,7 +1498,11 @@ TermBuf.prototype = {
     var firstRowText = this.getRowText(0, 0, cols);
 
     if ( this.isUnicolor(0, 0, 29) && this.isUnicolor(0, cols-20, cols-10) ) {
-      if (rowHasAnyTitle(firstRowText, MENU_TITLES) ||
+      // A gem directory (a board's digest since pttbbs c0ce95bf, #325) is a
+      // list of numbered items under the 精華文章 title, told by its caption.
+      if (isGemListTitleRow(firstRowText) && isGemListFooter(lastRowText) && listHeaderReversed(this)) {
+        this.pageState = 2; // LIST
+      } else if (rowHasAnyTitle(firstRowText, MENU_TITLES) ||
         parseListRow(lastRowText)) {
         //console.log('pageState = 1 (MENU)');
         this.pageState = 1; // MENU

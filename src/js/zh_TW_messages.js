@@ -703,9 +703,6 @@
   "mobileToolbar_digest": {
     "message": "文摘"
   },
-  "mobileToolbar_digestLeave": {
-    "message": "離開文摘"
-  },
   "searchModal_kindMark": {
     "message": "標記 (G)"
   },
@@ -741,6 +738,18 @@
   },
   "searchModal_busy": {
     "message": "指令處理中，請稍候再試"
+  },
+  "gemSearch_notFound": {
+    "message": "沒有標題符合的項目"
+  },
+  "gemOrigin": {
+    "message": "到原文"
+  },
+  "gemOrigin_failed": {
+    "message": "找不到原文"
+  },
+  "searchModal_noDigest": {
+    "message": "這個看板沒有文摘"
   },
 
   // 沒寫看板的 #AID（components/ContextMenu/AidBoardChoiceModal）
@@ -1298,22 +1307,19 @@
     "message": "啟用水球通知"
   },
   "options_enableMessageInbox": {
-    "message": "水球收件匣"
+    "message": "通知"
   },
   "tooltip_enableMessageInbox": {
-    "message": "這次連線收到的水球、系統廣播和新信提示會留在右上角的鈴鐺裡，漏看了也找得回來。只存在這個分頁，斷線就清空。"
+    "message": "這次連線收到的水球、系統廣播和新信提示會留在右上角的鈴鐺裡，漏看了也找得回來。新信那則留到信讀完才消失。只存在這個分頁，斷線就清空。"
   },
   "inbox_title": {
-    "message": "水球收件匣"
+    "message": "通知"
   },
   "inbox_open": {
-    "message": "水球收件匣（{count} 則未讀）"
+    "message": "通知（{count} 則未讀）"
   },
   "inbox_clear": {
     "message": "清空"
-  },
-  "inbox_close": {
-    "message": "關閉"
   },
   "inbox_reply": {
     "message": "回覆"
@@ -1329,6 +1335,18 @@
   },
   "inbox_newMail": {
     "message": "你有新信件"
+  },
+  "inbox_newMailRecent": {
+    "message": "最近 {range} 封有 {count} 封未讀"
+  },
+  "inbox_openMail": {
+    "message": "開信箱"
+  },
+  "inbox_openMail_title": {
+    "message": "開啟郵件選單"
+  },
+  "list_emptyGem": {
+    "message": "這個目錄還沒有項目"
   },
   "list_emptyFriends": {
     "message": "目前沒有上線的好友"
@@ -1554,9 +1572,6 @@
   },
   "home_updatedAt": {
     "message": "更新於 {time}"
-  },
-  "home_newMail": {
-    "message": "你有新信件"
   },
   "home_openMail": {
     "message": "開信箱"
@@ -1848,6 +1863,8 @@
   "stack_actionNotRun": { "message": "PTT 尚未就緒，操作未執行" },
   "stack_pttNotFollowing": { "message": "PTT 沒有跟著回到這一頁，下拉更新可重試" },
   "stack_pttNotFollowingNoRetry": { "message": "PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
+  "mailJump_emptyNoRoute": { "message": "信箱裡沒有信；PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
+  "mailJump_emptyNotReturned": { "message": "信箱裡沒有信，PTT 沒有回到這一頁；下拉重新整理會顯示 PTT 目前的頁面" },
   "articleShortcutDrawer_title": {
     "message": "文章捷徑"
   },

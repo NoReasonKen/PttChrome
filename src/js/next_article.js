@@ -308,6 +308,13 @@ NextArticle.prototype = {
     const buf = core.buf;
     const view = core.view || {};
     const board = view._articleBoard;
+    // A gem item (#325) only copies a post: it is no row of the board's list,
+    // so nothing follows it there, even when the board's list shows the post
+    // it copies (after 到原文).
+    if (core.listSession?.gemArticleShown?.()) {
+      this._hide();
+      return;
+    }
     const article = { board: board, author: view._articleAuthor, title: view._articleTitle };
     // 每次文章 settle 都要記（不只讀到文末那幾次）：中途在文章裡換篇再讀到底，也要認得出
     // 游標已經不可信。換文途中不記（落地後 done 會重來）。

@@ -7,7 +7,9 @@
 //   Ctrl+Z m    menu.c ZA_Enter 'm' → mail.c#m_read: no mail → vmsg("您沒有來信")
 //               over the main menu, any key clears it; else i_read(RMAIL).
 //   mail list   mail.c#mailtitle → redraw_title("郵件選單") (the board last
-//               visited stays on the right), the i_read sub-header with the
+//               visited stays on the right; 你有新信件 in the middle while
+//               the new-mail alert is set, which only leaving the mailbox
+//               recomputes: m_read → setmailalert), the i_read sub-header with the
 //               keys (row 1), the column header from mail_coldefs with
 //               "[外信:開] (容量:n/200篇)" on the right (row 2), painted as
 //               real PTT paints it: the 30;47 bar with its capacity tag on 42
@@ -58,11 +60,17 @@ async function bootMailbox(page, { mails = MAILS, count = 0, delay = 40, legacy 
     const ROWS = app.buf.rows;
     const PAGE = ROWS - 4;
     const UNREAD = { '+': ' ', M: 'm', R: 'r' };
-    const state = { surface: 'menu', cursor: box.length, line: 1, open: null };
-    const newMail = () => box.some(m => m.mark in UNREAD);
+    // load_mailalert: some of the newest NEWMAIL_CHECK_RANGE (5) mails is unread.
+    const newMail = () => box.slice(-5).some(m => m.mark in UNREAD);
+    // ALERT_NEW_MAIL, set at login and recomputed only when the mailbox is left
+    // (mail.c#m_read → setmailalert): reading a mail leaves it set meanwhile.
+    // `keep`: mail.c's mailkeep, the capacity tag's count. PTT counts it at
+    // login (mbbsd.c → chkmailbox → setupmailusage) and again only on a
+    // deletion, so a mail that arrives later is listed past it.
+    const state = { surface: 'menu', cursor: box.length, line: 1, open: null, alert: newMail(), keep: box.length };
     // Each surface as { row: [text, inverse] } and the cursor position.
     const menuRows = () => {
-      const title = newMail() ? '【主功能表】     你有新信件     【批踢踢實業坊】' : '【主功能表】';
+      const title = state.alert ? '【主功能表】     你有新信件     【批踢踢實業坊】' : '【主功能表】';
       const rows = { 0: [pad(title, 80), true] };
       ART.forEach((t, i) => { rows[i + 1] = [t]; });
       MAIN_MENU.items.forEach((t, i) => {
@@ -77,9 +85,10 @@ async function bootMailbox(page, { mails = MAILS, count = 0, delay = 40, legacy 
     };
     const listRows = () => {
       const top = Math.floor((state.cursor - 1) / PAGE) * PAGE + 1;
-      const right = '(容量:' + box.length + '/200篇) ';
+      const right = '(容量:' + state.keep + '/200篇) ';
       const rows = {
-        0: [pad('【郵件選單】' + ' '.repeat(14) + '批踢踢實業坊' + ' '.repeat(16) + '看板《Test》', 80), '\x1b[1;37;44m'],
+        0: [pad('【郵件選單】' + (state.alert ? ' '.repeat(10) + '    你有新信件    ' + ' '.repeat(12)
+          : ' '.repeat(14) + '批踢踢實業坊' + ' '.repeat(16)) + '看板《Test》', 80), '\x1b[1;37;44m'],
         1: ['[←]離開 [→]閱讀 [R]回信 [x]轉寄 [d]刪除 [^P]寄信 [h]說明'],
         2: [[
           ['\x1b[30;47m', pad('  編號   日 期 作 者          信  件  標  題', 80 - width(right) - 10) + '[外信:開] '],
@@ -142,7 +151,10 @@ async function bootMailbox(page, { mails = MAILS, count = 0, delay = 40, legacy 
         if (['\x1b[D', 'q'].includes(token)) state.surface = 'list';
         return;
       }
-      if (['\x1b[D', 'q', 'e'].includes(token)) state.surface = 'menu';
+      if (['\x1b[D', 'q', 'e'].includes(token)) {
+        state.surface = 'menu';
+        state.alert = newMail();
+      }
       else if (/^\d+\r$/.test(token)) state.cursor = Math.min(Math.max(1, parseInt(token, 10)), box.length);
       else if (['\r', '\x1b[C', 'r', 'l', 'L'].includes(token)) read();
       else if (['\x1b[A', 'k', 'p'].includes(token)) state.cursor = Math.max(1, state.cursor - 1);
@@ -158,7 +170,14 @@ async function bootMailbox(page, { mails = MAILS, count = 0, delay = 40, legacy 
       for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
       setTimeout(() => app.onData(frame()), delay);
     };
-    window.__mailServer = { state, box, frame };
+    // A mail arrives (mail.c#sendalert sets the alert) and PTT repaints; the
+    // capacity tag keeps its count (state.keep).
+    const deliver = mail => {
+      box.push({ mark: '+', ...mail });
+      state.alert = true;
+      app.onData(frame());
+    };
+    window.__mailServer = { state, box, frame, deliver };
     app.onData(frame());
   }, { mails, count, delay, legacy, ART, MAIN_MENU, FIRST_ITEM_ROW });
   await page.waitForFunction(() => window.__app.homeDashboard.state.visible);
@@ -173,4 +192,7 @@ const mailListActive = page => page.waitForFunction(() => {
 
 const mailSurface = page => page.evaluate(() => window.__mailServer.state.surface);
 
-module.exports = { MAILS, bootMailbox, mailListActive, mailSurface };
+// A new mail arrives for the account, as `{ from, date, title }`.
+const deliverMail = (page, mail) => page.evaluate(m => window.__mailServer.deliver(m), mail);
+
+module.exports = { MAILS, bootMailbox, deliverMail, mailListActive, mailSurface };

@@ -1,14 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { i18n } from "../../js/i18n";
 import { MESSAGE_INBOX_ID, isMessageInboxTarget } from "../../js/message_inbox";
 import "./MessageInbox.css";
 
-// 水球收件匣的鈴鐺＋清單（邏輯在 js/message_inbox.js，設計見 docs/message-inbox.md）。
+// 通知（水球、系統廣播、新信）的鈴鐺＋清單（邏輯在 js/message_inbox.js，設計見 docs/message-inbox.md）。
 // 狀態只從 pttchrome.messageInbox.onChange 來，這裡照畫。還沒收到任何一則就不畫
 // （平常畫面上什麼都不多）。
 //
 // 位置：桌機貼視窗右上角（文章工具側欄展開時讓到它左邊）；手機放進 App Bar 右端
-// （MobileAppBar 以 inline 渲染，浮動版在手機上不畫）。
+// （MobileAppBar 以 inline 渲染，浮動版在手機上不畫）。The writing page covers
+// both, so it shows its own (placement "compose", in its action row, #325):
+// the new-mail item is tappable from there too.
+//
+// The new-mail item opens the mailbox list (inbox.openMail → js/mail_jump.js).
+// It is one item, with the newest mails' unread count once known, and Clear
+// leaves it (#325): 清空 shows only with other items to clear.
 //
 // 不是 modal：焦點留在 #t，鍵盤照常送 PTT。事件規則同其他浮層：mousedown
 // preventDefault（不搶 #t 焦點）、mousedown／mouseup／click stopPropagation（App 的
@@ -50,7 +56,8 @@ function Button({ className, onClick, children, ...rest }) {
   );
 }
 
-export const MessageInbox = ({ pttchrome, inline = false }) => {
+export const MessageInbox = ({ pttchrome, inline = false, placement }) => {
+  const compose = placement === "compose";
   const inbox = pttchrome && pttchrome.messageInbox;
   const [state, setState] = useState(() => (inbox ? inbox.state : null));
   const [mobile, setMobile] = useState(() => !!(pttchrome && pttchrome.mobile));
@@ -71,15 +78,42 @@ export const MessageInbox = ({ pttchrome, inline = false }) => {
   // 文章工具側欄佔住右邊時，鈴鐺讓到它左邊（不蓋住側欄的收合鈕）。
   useEffect(() => {
     const tools = pttchrome && pttchrome.articleTools;
-    if (inline || !tools || typeof tools.onChange !== "function")
+    if (inline || compose || !tools || typeof tools.onChange !== "function")
       return undefined;
     return tools.onChange((s) =>
       setToolsWidth(s && s.visible && !s.collapsed ? s.width || 0 : 0),
     );
-  }, [pttchrome, inline]);
+  }, [pttchrome, inline, compose]);
 
   // 點清單外面就收起（不吞那一下：該點到什麼照常點到）。
   const open = !!(state && state.open);
+  // The writing page's panel hangs under its bell, whose place moves with the
+  // action row: fixed to the screen's right edge (width capped to the viewport
+  // in CSS), so it is always fully on screen (#325).
+  const rootRef = useRef(null);
+  const panelRef = useRef(null);
+  const [panelStyle, setPanelStyle] = useState(undefined);
+  useLayoutEffect(() => {
+    if (!compose || !open) {
+      setPanelStyle(undefined);
+      return undefined;
+    }
+    const place = () => {
+      const root = rootRef.current;
+      if (!root) return;
+      const top = Math.round(root.getBoundingClientRect().bottom) + 6;
+      setPanelStyle({
+        position: "fixed",
+        top,
+        right: 8,
+        left: "auto",
+        maxHeight: Math.max(120, window.innerHeight - top - 8),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [compose, open]);
   useEffect(() => {
     if (!open || !inbox) return undefined;
     const onDown = (e) => {
@@ -93,19 +127,36 @@ export const MessageInbox = ({ pttchrome, inline = false }) => {
     };
   }, [open, inbox]);
 
-  if (!state || !state.items.length) return null;
-  if (inline !== mobile) return null;
+  if (!state) return null;
+  const newMail = !!state.mail;
+  // New mail shows the bell even with no list item (the inbox off): a tap then
+  // opens the mailbox directly.
+  if (!state.items.length && !newMail) return null;
+  if (!compose && inline !== mobile) return null;
+  // The writing page's bell only appears with something new (or while open).
+  if (compose && !open && !state.unread && !newMail) return null;
 
   const unread = state.unread;
-  const label = unread
+  const baseLabel = unread
     ? fmt("inbox_open", { count: unread })
     : i18n("inbox_title");
-  const style = inline ? undefined : { right: 8 + toolsWidth };
+  // The bell carries new mail by flashing only; the name says it for readers.
+  const label = newMail
+    ? i18n("mobileAppBar_newMail") + " · " + baseLabel
+    : baseLabel;
+  const style = inline || compose ? undefined : { right: 8 + toolsWidth };
+  const placementClass = compose
+    ? " messageInboxCompose"
+    : inline
+      ? " messageInboxInline"
+      : "";
 
   return (
     <div
-      id={MESSAGE_INBOX_ID}
-      className={"messageInbox" + (inline ? " messageInboxInline" : "")}
+      id={compose ? undefined : MESSAGE_INBOX_ID}
+      data-message-inbox=""
+      ref={rootRef}
+      className={"messageInbox" + placementClass}
       style={style}
       onMouseDown={keepFocus}
       onMouseUp={swallow}
@@ -114,10 +165,11 @@ export const MessageInbox = ({ pttchrome, inline = false }) => {
       <Button
         className="inboxBell"
         data-inbox-bell=""
+        data-new-mail={newMail ? "" : undefined}
         aria-label={label}
         aria-expanded={open}
         title={label}
-        onClick={() => inbox.toggle()}
+        onClick={() => (state.items.length ? inbox.toggle() : inbox.openMail())}
       >
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
           <path
@@ -125,7 +177,7 @@ export const MessageInbox = ({ pttchrome, inline = false }) => {
             d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2z"
           />
         </svg>
-        {unread ? (
+        {unread && !compose ? (
           <span className="inboxBadge" data-inbox-unread={unread}>
             {unread > 99 ? "99+" : unread}
           </span>
@@ -134,32 +186,50 @@ export const MessageInbox = ({ pttchrome, inline = false }) => {
       {open ? (
         <section
           className="inboxPanel"
+          ref={panelRef}
+          style={panelStyle}
           role="dialog"
           aria-label={i18n("inbox_title")}
         >
           <header className="inboxHeader">
             <span className="inboxTitle">{i18n("inbox_title")}</span>
-            <Button
-              className="inboxAction"
-              data-inbox-clear=""
-              onClick={() => inbox.clear()}
-            >
-              {i18n("inbox_clear")}
-            </Button>
-            <Button
-              className="inboxAction"
-              data-inbox-close=""
-              onClick={() => inbox.setOpen(false)}
-            >
-              {i18n("inbox_close")}
-            </Button>
+            {state.items.some((item) => item.kind !== "mail") ? (
+              <Button
+                className="inboxAction"
+                data-inbox-clear=""
+                onClick={() => inbox.clear()}
+              >
+                {i18n("inbox_clear")}
+              </Button>
+            ) : null}
           </header>
           <ol className="inboxList">
             {state.items.map((item) => (
               <li
                 key={item.id}
-                className="inboxItem"
+                className={
+                  "inboxItem" + (item.kind === "mail" ? " inboxItemMail" : "")
+                }
                 data-inbox-kind={item.kind}
+                // The new-mail item is a tap target as a whole: it opens the
+                // mailbox list (#325).
+                {...(item.kind === "mail"
+                  ? {
+                      role: "button",
+                      tabIndex: 0,
+                      title: i18n("inbox_openMail_title"),
+                      "data-inbox-open-mail": "",
+                      onClick: (e) => {
+                        e.stopPropagation();
+                        inbox.openMail();
+                      },
+                      onKeyDown: (e) => {
+                        if (e.key !== "Enter" && e.key !== " ") return;
+                        e.preventDefault();
+                        inbox.openMail();
+                      },
+                    }
+                  : null)}
               >
                 <div className="inboxMeta">
                   <span className="inboxFrom">
@@ -170,6 +240,11 @@ export const MessageInbox = ({ pttchrome, inline = false }) => {
                         : item.from}
                   </span>
                   <time className="inboxTime">{clock(item.at)}</time>
+                  {item.kind === "mail" ? (
+                    <span className="inboxAction" aria-hidden="true">
+                      {i18n("inbox_openMail")}
+                    </span>
+                  ) : null}
                   {inbox.canReply(item) ? (
                     <Button
                       className="inboxAction"
@@ -182,6 +257,14 @@ export const MessageInbox = ({ pttchrome, inline = false }) => {
                   ) : null}
                 </div>
                 <div className="inboxText">{item.text}</div>
+                {item.kind === "mail" && item.recent ? (
+                  <div className="inboxDetail" data-inbox-recent="">
+                    {fmt("inbox_newMailRecent", {
+                      count: item.recent.unread,
+                      range: item.recent.range,
+                    })}
+                  </div>
+                ) : null}
               </li>
             ))}
           </ol>

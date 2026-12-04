@@ -1,5 +1,6 @@
 // 手機頂部 App Bar 的標題決策（src/js/mobile_app_bar.js）。docs/mobile.md「App Bar」。
-import { appBarFromFacts, sameAppBar, EMPTY_APP_BAR, NEW_MAIL_MARK } from "../../src/js/mobile_app_bar";
+import { appBarFromFacts, sameAppBar, EMPTY_APP_BAR } from "../../src/js/mobile_app_bar";
+import { NEW_MAIL_MARK } from "../../src/js/message_inbox";
 import { parseHeaderTitle } from "../../src/js/screen_titles";
 import { OWNER_ARTICLE_LIST } from "../../src/js/list_render_owner";
 import { boardListContextKind } from "../../src/js/board_list_parse";
@@ -44,14 +45,13 @@ describe("appBarFromFacts", () => {
       title: "[問卦] 有沒有",
       subtitle: "Gossiping",
       time: "Thu Oct 29 23:10:05 2026",
-      byline: "someone (暱稱)",
-      newMail: false
+      byline: "someone (暱稱)"
     });
   });
 
   test("文章列表：標題＝看板名（【板主:x】必須先被當成列表，不是選單）", () => {
     expect(appBarFromFacts(frame({ 0: LIST_ROW0, 23: LIST_FOOT }), { pageState: 2 })).toEqual({
-      kind: "list", title: "Test", subtitle: "", time: "", byline: "", newMail: false,
+      kind: "list", title: "Test", subtitle: "", time: "", byline: "",
     });
   });
 
@@ -93,21 +93,25 @@ describe("appBarFromFacts", () => {
   });
 
   test("認不出的畫面（prompt／編輯器／過渡幀）沿用上一個，不閃爍", () => {
-    const prev = { kind: "list", title: "Test", subtitle: "", newMail: false };
+    const prev = { kind: "list", title: "Test", subtitle: "" };
     expect(appBarFromFacts(frame({ 0: "請輸入看板名稱：" }), { pageState: 2, prev })).toBe(prev);
     expect(appBarFromFacts(frame({}), {})).toBe(EMPTY_APP_BAR);
     expect(appBarFromFacts(null, { prev })).toBe(prev);
   });
 
-  test("新信件提示（menu.c#redraw_title 的中段）", () => {
+  // #325 F: the hint is read live from the inbox's mail state, so no page's
+  // copy of the App Bar (a live layer's, a held article's) can keep it.
+  test("the App Bar carries no new-mail hint of its own", () => {
     const row0 = "【主功能表】       " + NEW_MAIL_MARK + "        看板《SYSOP》";
-    expect(appBarFromFacts(frame({ 0: row0 }), { pageState: 1 }).newMail).toBe(true);
+    const bar = appBarFromFacts(frame({ 0: row0 }), { pageState: 1 });
+    expect(bar).toEqual({ kind: "menu", title: "主功能表", subtitle: "", time: "", byline: "" });
+    expect(EMPTY_APP_BAR).not.toHaveProperty("newMail");
   });
 });
 
 test("sameAppBar 比全部欄位", () => {
-  const a = { kind: "menu", title: "主功能表", subtitle: "", newMail: false };
+  const a = { kind: "menu", title: "主功能表", subtitle: "", time: "", byline: "" };
   expect(sameAppBar(a, { ...a })).toBe(true);
-  expect(sameAppBar(a, { ...a, newMail: true })).toBe(false);
+  expect(sameAppBar(a, { ...a, byline: "x" })).toBe(false);
   expect(sameAppBar(a, { ...a, title: "個人設定" })).toBe(false);
 });

@@ -181,7 +181,11 @@ CommentBar.prototype = {
     const er = core.easyReading;
     const buf = core.buf;
     // An article shown from its layer before PTT presents it, or deleted (#121).
-    if (core.navigationStack?.showsArticleLayer?.()) return true;
+    // A digest item (#325) is a read-only copy of a post in gem.c's pager,
+    // which takes no push: no bar over it, live or shown from its layer.
+    const stack = core.navigationStack;
+    if (stack?.showsArticleLayer?.()) return !stack.showsGemArticleLayer?.();
+    if (core.listSession?.gemArticleShown?.()) return false;
     return !!(buf && buf.pageState === 3 && er && er._enabled && !er._functionMode && (buf.pageLines || []).length);
   },
 
