@@ -558,6 +558,7 @@ On resuming, `flashListHint('操作完成，已回到好讀列表')` ("done, bac
   PTT's page replaces the rows of its numbers until the screen settles (`showPttListPage`), as every page did before. Before this, every painted page overwrote the
   rows by number, so on search results that PTT renumbers within seconds (push-count searches) a mismatched tap mixed two generations of results and Back shifted the list.
   - Identity is the row's author, date and title with its reply mark (`heldRowIdentity`; rows carry no article code); equal identities are told apart by the number nearest the expected one.
+    A page row whose identity is held only at another number than the list's numbering gives it is that article renumbered only when a neighbouring row moved with it, or kept its place across articles PTT removed between them (the article just before a removed one keeps its number while the rows after it move up); otherwise it is another post of the same title and joins at its own number (`held_list.js#shiftConfirmed`).
   - Renumbering: a page read in learns the offset (the list's number minus PTT's) from its articles already held, does not add them again, and numbers its other rows
     as the list (`relabelListCursorRow`). A page that overlaps no held row uses the offset the last one showed; a far jump that overlaps none starts over at PTT's numbers.
     A row PTT lists among the held rows, or before the list's first number, is new since loading and waits for a refresh. So scrolling past the loaded range on a renumbered list shows no article twice and none missing.

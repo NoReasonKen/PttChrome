@@ -39,7 +39,8 @@
 // articles of one author with one title on one day are told apart by number,
 // nearest first. A page row that finds its key only on a row held at another
 // number is that article renumbered only when the rows around it moved with
-// it; otherwise it is another post of the same title (shiftConfirmed).
+// it, or kept their place across articles PTT removed between them; otherwise
+// it is another post of the same title (shiftConfirmed).
 import { rowToText } from './comment_parse';
 import { rowIdentity } from './row_identity';
 
@@ -212,7 +213,9 @@ export class HeldList {
       const held = id && ids.has(id) ? nearest(ids.get(id), e.num + pending.offset, n => n) : null;
       placed.push({ e, id, held });
     }
-    for (const p of placed) if (p.held != null && !shiftConfirmed(p, placed, nums, pending.offset)) p.held = null;
+    // Each row's match as found, before any is dropped as a repost.
+    const page = new Map(placed.map(p => [p.e.num, { id: p.id, held: p.held }]));
+    for (const p of placed) if (p.held != null && !shiftConfirmed(p, page, nums, pending.offset)) p.held = null;
     const matched = placed.filter(p => p.held != null);
     const first = matched[0];
     const last = matched[matched.length - 1];
@@ -252,22 +255,26 @@ export class HeldList {
 // numbering gives it is its article, renumbered by PTT, and not another
 // article of one author, date and title (a repost). A renumber moves the rows
 // around it too: walking from it in either direction over the rows of the
-// page `placed` that land on rows held at the same shift, the first pair
-// whose rows both show an article (deleted rows tell nothing) shows the same
-// article on a renumber. A pair showing another article in each direction it
-// can be checked, and no pair agreeing, is a repost. With no pair to check
-// the match stands.
-function shiftConfirmed(p, placed, nums, offset) {
+// page (`page`: number → { id, held }, each row's match as found) that land
+// on rows held at the same shift, the first pair whose rows both show an
+// article (deleted rows tell nothing) shows the same article on a renumber.
+// A pair showing another article still agrees when PTT removed articles
+// between the two rows: the page's row there is held where the list's
+// numbering puts it, on the same side of `p`'s held row as on the page, with
+// more rows held between them than PTT lists. A pair disagreeing in each
+// direction it can be checked, and no pair agreeing, is a repost. With no
+// pair to check the match stands.
+function shiftConfirmed(p, page, nums, offset) {
   const shift = p.held - p.e.num;
   if (shift === offset) return true;
-  const page = new Map(placed.map(q => [q.e.num, q]));
   let contradicted = false;
   for (const step of [-1, 1]) {
     for (let n = p.e.num + step; page.has(n) && nums.has(n + shift); n += step) {
-      const id = page.get(n).id;
+      const { id, held } = page.get(n);
       const heldId = heldRowIdentity(nums.get(n + shift));
       if (!id || !heldId) continue;
       if (id === heldId) return true;
+      if (held === n + offset && (held - p.held) * step > (n - p.e.num) * step) return true;
       contradicted = true;
       break;
     }

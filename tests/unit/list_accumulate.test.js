@@ -1114,6 +1114,19 @@ describe("held list rows (holdListRows)", () => {
       expect(v.takeNewListRows()).toBe(false);
     });
 
+    // PTT removed article 2 since the list was loaded: it lists 1, 3 and 4 as
+    // 1-3. Article 1 keeps its number while the page's numbering moved by one.
+    test("a page read in whose first article comes just before one PTT removed tells of none", () => {
+      const v = loaded(1, 4);
+      const page = listOf(1, 1).concat(listOf(3, 4, -1));
+      reading(v, 1);
+      show(v, frame(page));
+      reading(v, -1);
+      show(v, frame(page));
+      expect(texts(v)).toEqual(listOf(1, 4));
+      expect(v.takeNewListRows()).toBe(false);
+    });
+
     test("a page read in with no new article tells of none", () => {
       const v = loaded(21, 40);
       reading(v, 1);
