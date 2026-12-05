@@ -190,7 +190,14 @@ const stackSearch = ["mobile_stack_list_search", "mobile_article_nested_search",
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
-test.each(["list_session", "navigation_stack", "stack_handoff", "article_search", "article_shortcut_search"])(
+const geometrySpecs = () => ["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"].map(name => ({
+  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+}));
+const heldList = ["mobile_stack_reconnect", "mobile_list_repost_rows", "mobile_compose_post_return", "mobile_row_locate"].map(name => ({
+  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+}));
+
+test.each(["article_search", "article_shortcut_search"])(
   "src/js/%s.js selects exactly the list page stack and search specs", name => {
     for (const { spec } of stackSearch) addFixture(spec);
     addFixture(`src/js/${name}.js`);
@@ -200,13 +207,36 @@ test.each(["list_session", "navigation_stack", "stack_handoff", "article_search"
   },
 );
 
+test.each(["list_session", "navigation_stack", "stack_handoff"])(
+  "src/js/%s.js selects the list page stack and search specs and the held list specs", name => {
+    for (const { spec } of [...stackSearch, ...heldList]) addFixture(spec);
+    addFixture(`src/js/${name}.js`);
+    const expected = [...stackSearch, ...heldList];
+    expect(requiredOfflineSpecs(root)).toEqual(expected);
+    validate(root, [], () => {});
+    expect(verifyReceipt(root).offlineSpecs).toEqual(expected);
+  },
+);
+
+test.each(["held_list", "row_identity", "stack_list_layer"])(
+  "src/js/%s.js selects the held list and row action specs", name => {
+    for (const { spec } of heldList) addFixture(spec);
+    for (const { spec } of geometrySpecs()) addFixture(spec);
+    addFixture(`src/js/${name}.js`);
+    const required = requiredOfflineSpecs(root);
+    expect(required).toEqual(expect.arrayContaining(heldList));
+    expect(required.map(({ spec }) => spec)).toContain("tests/e2e/offline/mobile_stack_reconnect.offline.spec.js");
+    validate(root, [], () => {});
+    expect(verifyReceipt(root).offlineSpecs).toEqual(required);
+  },
+);
+
 test("a change touching two source groups requires both without duplicates", () => {
-  for (const { spec } of stackSearch) addFixture(spec);
-  for (const { spec } of mobileKeyboard) addFixture(spec);
+  for (const { spec } of [...stackSearch, ...heldList, ...mobileKeyboard]) addFixture(spec);
   addFixture("src/js/navigation_stack.js");
   addFixture("src/js/mobile_layout.js");
   const required = requiredOfflineSpecs(root);
-  expect(required).toEqual([...mobileKeyboard, ...stackSearch]);
+  expect(required).toEqual([...mobileKeyboard, ...stackSearch, ...heldList]);
   expect(selectOfflineSpecs(root, [stackSearch[0]])).toEqual(required);
 });
 
