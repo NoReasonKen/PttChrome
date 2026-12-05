@@ -91,6 +91,7 @@ import {
   STEP_PROBE_WINDOW_MS,
   aidSearchLanded,
   boardEntryScreen,
+  codeSearchRefused,
   isMainMenuRow,
   isSubListTitle,
   landedOnBoard,
@@ -2257,6 +2258,13 @@ AidNavigation.prototype = {
         else self._enqueueOpen(run);
       },
       onFail: function(reason, facts) {
+        // PTT refused # there (search results whose title row omits their
+        // tail, #372): its box is closed so PTT shows the list again, and the
+        // run fails without guessing where it is.
+        if (reason === 'miss' && codeSearchRefused(facts) &&
+            self._dismissMissBox(run, facts, function() {
+              self._fail('此處無法用文章代碼找文章 #' + aid, { landed: true });
+            })) return;
         if (reason === 'miss' && run.forList && self._dismissMissBox(run, facts)) return;
         if (reason === 'miss' && run.returnOnMiss && run.dir !== 'return' && run.originAid &&
             self._dismissMissBox(run, facts, function() { self._returnToOrigin(run); })) return;
