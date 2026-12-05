@@ -1098,6 +1098,22 @@ describe("held list rows (holdListRows)", () => {
       expect(v.takeNewListRows()).toBe(false);
     });
 
+    // A test board: one author posts one title twice on one day, eleven
+    // articles apart. PTT has not renumbered anything.
+    test("a page read in above whose row reposts a row held adds every article at its number and tells of none", () => {
+      const repost = (num) => row(num, "+", "", "repost", "poster");
+      const deleted = (num) => `${String(num).padStart(7)}     6/14 -            □ (本文已被刪除) [gone]`;
+      const held = listOf(21, 40).map((t, i) => (i === 31 - 21 ? repost(31) : i === 30 - 21 ? deleted(30) : t));
+      const v = heldView([]);
+      show(v, frame(held));
+      reading(v, -1);
+      // PTT's 1-20: 20 is the first post, a deleted row just above it.
+      const page = listOf(1, 20).map((t, i) => (i === 19 ? repost(20) : i === 18 ? deleted(19) : t));
+      show(v, frame(page));
+      expect(texts(v)).toEqual(page.concat(held));
+      expect(v.takeNewListRows()).toBe(false);
+    });
+
     test("a page read in with no new article tells of none", () => {
       const v = loaded(21, 40);
       reading(v, 1);
