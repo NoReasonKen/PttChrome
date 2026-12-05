@@ -585,8 +585,12 @@ the client then holds the article with a message (`articleMovie_lost`) instead o
 - 輸入前處理（`read.c:394-399`）：strip 前置空白與**一個** `#` ⇒ 送 `#1gIeu-3A` 與 `1gIeu-3A` 等價。`aidc2aidu()` 遇非法字元回 0。
 - **成功（`read.c:477-481`）：`*pnew_ln = n+1; move(b_lines,0); clrtoeol(); return DONOTHING;`** ⇒ **只把游標移到目標序號、不重繪清單、不自動開文**。畫面指紋與「數字跳號」完全相同（底列留空）⇒ **client 直接沿用 §4 ✚ 的 park 判定**，不可等 clean-list。
 - 失敗（`read.c:464-475`）：`move(21,0); clrtobot(); move(22,0)` ＋ `不合法的文章代碼(AID)，請確定輸入是正確的` / `找不到這個文章代碼(AID)，可能是文章已消失，或是你找錯看板了` ＋ `pressanykey()` ＋ `FULLUPDATE`。
-- 拒絕分支：MODE_SELECT（搜尋清單中）或 RMAIL → `此狀態下無法使用搜尋文章代碼(AID)功能` ＋ `pressanykey()`。
-- **`s<board>` 不會離開 MODE_SELECT**（CONFIRMED 讀碼，舊文「currmode 重來」錯）：`enter_board()`（`board.c`）只換 currboard／currdirect、不碰 currmode；新版搜尋條件住在 `read_ctx`（`sr_preds`），NEWDIRECT 後 `read_loader` 以同條件 `search_predicates_window` 篩**新板** ⇒ 落地是「系列《新板》」，可能一篇都沒有（`read_empty_renderer`「    沒有文章...」，不是 clean-list），游標停子列表尾（`sr_locmem.crs_ln = last_line`）。只有主功能表的 `s`（`ReadSelect`→新的 `i_read`，開頭 `currmode &= ~MODE_SELECT`）是乾淨的。
+- 拒絕分支：MODE_SELECT（搜尋清單中）或 RMAIL → `此狀態下無法使用搜尋文章代碼(AID)功能` ＋ `pressanykey()`（`main@e569a2ac` 的 `read.c:488-496`：`(currmode & MODE_SELECT) || !(cx->src->caps & READ_CAP_AID)`）。
+- **`s<board>` 從搜尋結果出發會離開 MODE_SELECT，落在完整列表（2026-12 手機實錄 CONFIRMED，#372）**：作者搜尋結果（標題「系列《板》」、底列「系列文章」）送 `s<board>⏎`，落地是「看板《板》」、底列「文章列表」，接著的 `#<code>⏎` 沒有拒絕框，游標移到目標。
+  - 舊說（2026-10，`ad8491fd`）：不會離開，落地是「系列《新板》」（可能「    沒有文章...」，不是 clean-list），`#` 被拒；拒絕框見於當時一份手機實錄（不在 repo，看不到那次送的是哪些鍵）。2026-12 的線上 PTT 已不是這樣。
+  - 2026-12 讀碼（`main@e569a2ac`，及 `68b88d87`（2026-10-18）、`3febb9c1`（2026-11-08 前）三個版本都一樣）：`enter_board()`（`board.c`）呼叫 `set_board()`（`bbs.c`），後者 `currmode = (currmode & (MODE_DIRTY | …)) | MODE_STARTED;` 把 MODE_SELECT 清掉；`read_loader` 只在 `currmode & MODE_SELECT` 時以 `sr_preds` 篩選，否則走完整列表並清掉 `sr_pred_count` ⇒ 落地應是完整列表。`adc87d06`（2026-11-08）之後列表與 pager 的 `s` 改成 `select_board_to_read()`：只選板、關掉列表（DOQUIT），由 `Read()` 另開一份新列表，更不可能留在搜尋結果。
+  - 線上 PTT 跑哪一版看不到（§0），舊說可能再現（換版、或當時送鍵不同），所以 client 的落地判定（`page_route.js#landedOnBoardList`）仍兩種都認：底列 caption 能分就看 caption，舊版共用的「文章選讀」就看標題列右段「系列《》」，認得是搜尋結果就先 ← 離開再 `#`；標題右段被省略（看板描述太長）而 `#` 仍被拒時，關掉拒絕框、以失敗收尾，不停在框上。
+  - 主功能表的 `s`（`ReadSelect`→新的 `i_read`，開頭 `currmode &= ~MODE_SELECT`）一向是乾淨的。
 - **離開 MODE_SELECT＝在列表上按 ←**：`read_cmd_quit` 的 MODE_SELECT 分支 `board_select()`＋游標停同一篇的真實序號（`read_view_real_recno`）＋NEWDIRECT，不離板；MODE_DIGEST 的 ← 是 `board_digest()` 切回；完整列表的 ← 才是離板（DOQUIT）⇒ client 只在認得子列表 caption／標題時送。
 - pager ← 與 `s` 取消（Ctrl-C）都回 FULLUPDATE（非 NEWDIRECT）⇒ 停回原列表、游標仍在剛讀的那篇、搜尋結果保留 ⇒ 直接 ⏎ 即重開同一篇。client：`aid_navigation.landedOnBoardList`／`_enqueueLeaveSubList`／`reopenPicked`／`_enqueueRefreshViaList`。
 - **跨模式跳轉會產生二段式畫面更新**：命中處與目前模式不符（一般↔文摘）時設 `*pdefault_ch = KEY_TAB; return DONOTHING;`——server **自己補按一個 TAB**，下一圈 `i_read_key` 用它跑 `board_digest()` 切模式 ⇒ client 會看到「prompt 消失」與「全幅切換清單」兩段。

@@ -210,6 +210,44 @@ describe('select an article identity for a whole-board shortcut search', () => {
   });
 });
 
+// #372: under the legacy caption every list shares, the title's tail tells
+// search results, and a refusal box is closed rather than left on screen.
+describe('select an article identity from search results', () => {
+  test('leaves results told by their title under the legacy caption before #', () => {
+    const rows = screen({ row0: '【板主：test】系列《Test》', last: ' 文章選讀 [←]離開' });
+    const h = makeHarness({ pageState: 2, screenRows: rows });
+    h.nav.selectArticle('Test', '1gIeu-3A');
+    expect(h.sent).toEqual(['\f']);
+    settle(h.queue, facts('clean-list', { boardName: 'Test', rowTexts: rows }));
+    expect(h.sent).toEqual(['\f', '\x1b[D\f']);
+    settle(h.queue, facts('clean-list', { boardName: 'Test' }));
+    expect(h.sent).toEqual(['\f', '\x1b[D\f', '#1gIeu-3A\r\f']);
+  });
+
+  test('closes PTT\'s refusal box and fails, sending nothing more', () => {
+    const h = makeHarness({ screenRows: MAIN_MENU_SCREEN });
+    const finished = [];
+    h.nav.selectArticle('Test', '1gIeu-3A', result => finished.push(result));
+    settle(h.queue, facts('clean-list', { boardName: 'Test' }));
+    expect(h.sent).toEqual(['sTest\r\f', '#1gIeu-3A\r\f']);
+    // Results whose title row omits its tail: PTT refuses # with a box.
+    const box = screen({ row0: '【板主：test】', last: PRESS_ANY_KEY_ROW });
+    box[22] = '此狀態下無法使用搜尋文章代碼(AID)功能';
+    h.termBuf.rowTexts = box;
+    settle(h.queue, facts('transient', { boardName: 'Test', curY: 23, rowTexts: box }));
+    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
+    expect(h.sent[2]).toBe('\f');
+    // The probed frame still shows the box: its key closes it.
+    settle(h.queue, facts('transient', { boardName: 'Test', curY: 23, rowTexts: box }));
+    expect(h.sent[3]).toBe(' \f');
+    settle(h.queue, facts('clean-list', { boardName: 'Test' }));
+    expect(h.nav.active).toBe(false);
+    expect(finished).toEqual([expect.objectContaining({ ok: false })]);
+    expect(h.sent.length).toBe(4);
+    expect(h.hints.at(-1)).toContain('此處無法用文章代碼找文章');
+  });
+});
+
 // 正向跳轉的第 0 步：在文章裡按 Q 叫出文章資訊框，讀出「本篇自己的 AID」當返回
 // 錨點（mbbsd/more.c:70 → bbs.c#view_postinfo:3691-3705）。收尾是 pressanykey()，
 // 所以框在畫面上時末列一定是「請按任意鍵繼續」。
@@ -2782,6 +2820,7 @@ describe("AidNavigation.startSubNum：搜尋結果裡的第 N 篇", () => {
     const ends = [];
     h.nav.startSubNum("C_Chat", 318, verifier("五期"), (r) => ends.push(r));
     const plain = subList(ROWS, 0);
+    plain[0] = "【板主:someone】[希洽] 這裡是希洽版                      看板《C_Chat》";
     plain[23] = " 文章選讀  (y)回應(X)推文(^X)轉錄 (=[]<>)相關主題(/?a)找標題/作者 (b)進板畫面 ";
     settle(h.queue, at(plain, 3, 317));
     vi.advanceTimersByTime(60000);

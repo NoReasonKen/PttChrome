@@ -137,16 +137,23 @@ export function isSubListTitle(row0Text) {
   return /(系列|文摘)《[^》]*》\s*$/.test(row0Text || '');
 }
 
-// 文章內 `s<板>⏎` 的落地，含搜尋結果／文摘（底列 系列文章／文摘列表）：新版 read.c 的
-// 搜尋條件住在 read_ctx，從搜尋結果裡換板**仍在搜尋模式**（同條件篩新板）⇒ 可能一篇
-// 都沒有（read_empty_renderer「沒有文章...」，不是 clean-list），所以子列表只比標題列
-// 的板名（要明確寫出才認，不吃省略的身分鍵）。回 false | { sub }：sub ＝在子列表上
-// （# 被拒，要先 ← 離開，見 _enqueueLeaveSubList）。
+// The landing of `s<board>⏎` sent from an article or a list, search results
+// and the digest included. `s<board>` from search results leaves them on
+// live PTT, as upstream's set_board() does, but an older recording showed PTT
+// keeping them and refusing # (protocol §8.1), so the landing is judged
+// either way. Results of the board may hold no article at all
+// (read_empty_renderer 「沒有文章...」, no clean-list), so a sub list is
+// matched by the board its title row names outright. Returns false | { sub }:
+// sub = on a sub list, where # is refused, so it is left with ← first
+// (_enqueueLeaveSubList, PageRoute._leaveResults). The caption decides where
+// it can; under the legacy caption 文章選讀 every list shares, the title's
+// tail (系列《》) is what tells the results (#372).
 export function landedOnBoardList(facts, boardLower) {
   if (!facts) return false;
   const rowTexts = facts.rowTexts || [];
   const rows = facts.rows || rowTexts.length;
-  const sub = isSubListFooter(rowTexts[rows - 1] || '');
+  const footer = rowTexts[rows - 1] || '';
+  const sub = isSubListFooter(footer) || (footerCaption(footer) !== '文章列表' && isSubListTitle(rowTexts[0] || ''));
   if (landedOnBoard(facts, boardLower)) return { sub: sub };
   if (!sub) return false;
   const name = boardNameFromKey(parseBoardKey(rowTexts[0] || ''));
@@ -314,6 +321,12 @@ function bottomRows(facts) {
 // second-to-last row, pressanykey on the last (read.c#select_by_aid).
 function notFoundBox(facts) {
   return AID_NOT_FOUND_RE.test(bottomRows(facts));
+}
+
+// PTT's refusal box over a list: a code search it does not allow there
+// (REFUSED_RE). Exported for the routes still in aid_navigation.js (#372).
+export function codeSearchRefused(facts) {
+  return REFUSED_RE.test(bottomRows(facts));
 }
 
 function pressAnyKeyUp(facts) {
@@ -582,7 +595,7 @@ PageRoute.prototype = {
       (reason, facts) => {
         if (reason !== 'miss') this._fail(run, reason);
         else if (notFoundBox(facts)) this._closeNotFound(run);
-        else if (REFUSED_RE.test(bottomRows(facts))) this._closeRefused(run);
+        else if (codeSearchRefused(facts)) this._closeRefused(run);
         else this._fail(run, 'miss');
       }
     );
@@ -1033,7 +1046,7 @@ Object.assign(PageRoute.prototype, {
       (reason, facts) => {
         if (reason !== 'miss') this._fail(run, reason);
         else if (notFoundBox(facts)) this._locateCloseBox(run, NOT_ARRIVED.GONE);
-        else if (REFUSED_RE.test(bottomRows(facts))) this._locateCloseBox(run, NOT_ARRIVED.REFUSED);
+        else if (codeSearchRefused(facts)) this._locateCloseBox(run, NOT_ARRIVED.REFUSED);
         else this._locateEnd(run, NOT_ARRIVED.UNEXPECTED);
       }
     );

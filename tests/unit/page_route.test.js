@@ -134,6 +134,20 @@ describe("PageRoute.bring: an article", () => {
     expect(ended[0].arrived).toBe(true);
   });
 
+  // Under the legacy caption every list shares, the title's tail tells the
+  // results (#372): # is never sent inside them.
+  it("leaves search results under the legacy caption, told by their title, before the article code", () => {
+    const legacyResults = facts("clean-list", { boardName: "Test", curY: 4 },
+      { 0: "【板主:someone】     系列《Test》", 23: " 文章選讀  (y)回應 " });
+    const port = recordedPttPort({
+      screen: reading(),
+      answers: { "sTest\r": legacyResults, [LEFT]: boardList(), "#1gIeu-3A\r": codeLanded(), "\r": opened() }
+    });
+    const { results: ended } = bring(port, ARTICLE);
+    expect(port.sent).toEqual(["sTest\r", LEFT, "#1gIeu-3A\r", "\r"]);
+    expect(ended[0].arrived).toBe(true);
+  });
+
   it("is gone when PTT answers that the code finds no article, after closing that box over the list", () => {
     const port = recordedPttPort({
       screen: mainMenu(),

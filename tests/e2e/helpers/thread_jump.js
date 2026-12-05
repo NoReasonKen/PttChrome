@@ -242,8 +242,11 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
         state.filter = state.byAuthor = null;
         return;
       }
-      // `s<board>⏎` (the next-article card's route): this board's full list,
-      // the cursor where it was.
+      // `s<board>⏎` (the next-article card's route): this board's list, the
+      // cursor where it was. An author search stays, as an older recording
+      // showed; live PTT now leaves it, as upstream's set_board() does
+      // (protocol §8.1). Kept so the routes still tell the results by their
+      // title and leave them before # (#372).
       if (/^s\w+\r$/.test(token)) {
         state.surface = 'list';
         state.filter = null;
@@ -279,12 +282,15 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       } else if (token === 's') {
         state.surface = 'boardPrompt';
       } else if (/^#[\w-]{8}\r$/.test(token)) {
-        // read.c#select_by_aid: a box when the board has no such article.
-        // (Real PTT refuses # in the results with a box too; this PTT still
-        // searches them, as the routes from author results here rely on.)
+        // read.c#select_by_aid: search results (MODE_SELECT) refuse # with a
+        // box; the full list has one when the board has no such article.
         const at = list.findIndex(a => aidOf(a) === token.slice(1, 9));
-        if (at >= 0) state.cursor = at + 1;
-        else if (!filtered()) {
+        if (filtered()) {
+          state.surface = 'box';
+          state.box = '此狀態下無法使用搜尋文章代碼(AID)功能';
+          window.__threadRefused = (window.__threadRefused || 0) + 1;
+        } else if (at >= 0) state.cursor = at + 1;
+        else {
           state.surface = 'box';
           state.box = '找不到這個文章代碼(AID)，可能是文章已消失，或是你找錯看板了';
         }
