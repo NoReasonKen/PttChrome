@@ -84,6 +84,9 @@ npx wrangler d1 execute ptt-headlines --remote --file schema.sql
 npx wrangler deploy
 ```
 
+改 schema 的版本：先 `d1 execute --remote --file schema.sql`（只會新增表）再 deploy，並在一輪做完、
+下一輪開始前部署：新程式接手做到一半的一輪時，舊程式寫的搜尋結果讀不到，那些板的頭條會掉。
+
 ## UNVERIFIED
 
 - 扇出後的 CPU 時間只看過一輪（下面 CONFIRMED）：尖峰時段、長期下 child 是否都 < 10ms、偶爾超過會不會
