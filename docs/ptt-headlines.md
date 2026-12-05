@@ -48,15 +48,15 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
     （雜訊 ±50%）：fetch 約 0.5ms、讀 body 約 2ms/MB、`countTags` 2–4ms/MB、`parseSearch` 每頁約 0.5ms、
     D1 小查詢約 0.35ms、讀 600 列約 1.7ms、100 列 upsert 的 batch 約 1.3ms。
   - 所以改成扇出（`core.js` `fanOut`）：每分鐘的 cron（parent）透過綁自己的 service binding
-    `TICKER` 呼叫 named entrypoint `Ticker.run`（RPC），最多 10 次或 45 秒。透過 service binding
+    `TICKER` 呼叫 named entrypoint `Ticker.run`（RPC），最多 15 次或 45 秒。透過 service binding
     呼叫自己是另一個 invocation，有自己的 CPU 時間和 50 個 subrequest；parent 每次只花約 0.3ms、
     算 1 個 subrequest。named entrypoint 從 workers.dev 連不到，公開路由仍只有下面的 GET。
-  - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 1.5＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.4＋
-    每列 0.003）到 `cpuBudgetMs` 5 就不再開始新的 task（至少做一個），每次 4–5 個 task。實際 CPU
+  - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 1.5＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.6＋
+    每列 0.013）到 `cpuBudgetMs` 就不再開始新的 task（至少做一個）：每個 cron 的第一個 child 預算 2、之後 3.5（`fanOut` 的 `firstBudgetMs`／`budgetMs`），每次約 2–4 個 task。實際 CPU
     約是估計的 1.2–1.5 倍，每分鐘第一個 child 另外多幾 ms（暖機），所以預算比 7ms 的目標低。child
     自己拿 lease，兩個 cron 重疊時後來的 child 回報 skipped，那個 parent 就停。parent 每次呼叫前睡
     1 秒，job 也記著最後一個請求的時間，所以 child 之間的請求也至少隔 1 秒。
-  - 一個 child 約 5 秒（請求間隔），一分鐘 8–10 個 child、35–45 個 task。尖峰一輪約 350 個 ptt.cc
+  - 一個 child 約 5 秒（請求間隔），一分鐘最多 15 個 child、35–45 個 task。尖峰一輪約 350 個 ptt.cc
     請求＋90 個 pick／finish ⇒ 約 12 分鐘做完，在 30 分鐘內。
 
 ## API（公開、唯讀）

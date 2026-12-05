@@ -20,7 +20,7 @@
 // 用 text()＋字串 indexOf 數標籤 ⇒ 35–54ms。所以內文頁不轉字串、直接在 bytes 上找
 // （Buffer.indexOf 是原生的），超過 6 小時的文章內文 1 小時內不重抓。
 // 即使這樣一次 tick 做 45 個 subrequest 仍要 25–41ms，所以 cron 改成扇出（fanOut）：
-// 每分鐘的 cron 透過 self service binding 呼叫 tick 最多 10 次，每次是獨立的 invocation、
+// 每分鐘的 cron 透過 self service binding 呼叫 tick 最多 15 次，每次是獨立的 invocation、
 // 各自算 CPU，tick 依估計的 CPU（CPU_COST）只做幾個 task 就停。
 //
 // 這個檔只用 Web 標準 API ＋ node:buffer（Worker 開 nodejs_compat），不 import 其他模組：
@@ -43,7 +43,11 @@ const MAX_SEARCH_PAGES = 30;
 // 一次 tick 的 CPU 估計（ms），2026-11-30 在 workerd 實測的單位成本（雜訊 ±50%）：
 // 固定開銷、每個 ptt.cc fetch、每 MB 讀取（讀 body 約 2ms/MB ＋ countTags 2–4ms/MB）、
 // 每次 store 呼叫（D1 小查詢約 0.35ms、100 列的 batch 約 1.3ms）、每列 candidates（600 列約 1.7ms）。
-export const CPU_COST = { fixed: 1.5, fetch: 0.5, perMB: 4, store: 0.4, row: 0.003 };
+// 2026-12-01 對照 child 實際 CPU 與估計：pick／finish 階段一個 child 8–10 次 D1，實際 10–11ms、
+// 估計只有 6.2–6.5ms，所以 store 從 0.4 調到 0.6。
+// 2026-12-02 Workers Logs：candidates 每列實際約 0.011ms（離峰）、0.015ms（台灣尖峰），原本的 0.003
+// 把大板（190–230 列）的 pick／finish 估成 0.6ms、實際約 3ms，超過 10ms 的 child 多半是這種 ⇒ row 調到 0.013。
+export const CPU_COST = { fixed: 1.5, fetch: 0.5, perMB: 4, store: 0.6, row: 0.013 };
 const FETCH_TIMEOUT_MS = 15000;
 
 // ---- 純函式 ----
@@ -318,6 +322,8 @@ export async function tick({
   wallMs = 20000,
   flushEvery = 5,
 }) {
+  // RPC 可能傳來 null／NaN：不是有限數字就用預設 5。
+  const budget = Number.isFinite(cpuBudgetMs) ? cpuBudgetMs : 5;
   const t0 = clock();
   // store 的每次呼叫都是一個 D1 subrequest，跟 fetch 一起算預算。
   let storeCalls = 0;
@@ -377,7 +383,7 @@ export async function tick({
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
-      if (tasks > 0 && cpuEst() >= cpuBudgetMs) break;
+      if (tasks > 0 && cpuEst() >= budget) break;
       if (fetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs) break;
       if (!FETCHING.has(task.t)) await flush(); // pick／finish 要讀到前面寫進 store 的資料
       job.queue.shift();
@@ -434,14 +440,17 @@ export function tickSummary(r) {
 // cron 的 parent：連續呼叫 child（run 回傳 tickSummary）最多 maxCalls 次或 wallMs 內，
 // child 回報 idle／finished／skipped（另一個 parent 的 child 拿著 lease）／retry（ptt.cc 暫時錯誤，
 // 下一分鐘再試）或呼叫失敗就停。
+// 每次呼叫傳 CPU 預算給 child：每個 cron 的第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs；之後用 budgetMs。budgetMs 原本 4：2026-12-01 台灣尖峰 P999 幾乎都超過 10ms、P99 偶爾超過，調成 3.5 留餘裕。
 // parent 自己不碰 D1 和 ptt.cc。每次呼叫前先睡 GAP_MS：child 的第一個請求和上一個 child
 // 的最後一個請求至少隔 1 秒（child 內的請求由 tick 自己隔開）。
 export async function fanOut({
   run,
   clock = Date.now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  maxCalls = 10,
+  maxCalls = 15,
   wallMs = 45000,
+  firstBudgetMs = 2,
+  budgetMs = 3.5,
 }) {
   const t0 = clock();
   const results = [];
@@ -449,7 +458,7 @@ export async function fanOut({
     await sleep(GAP_MS);
     let r;
     try {
-      r = await run();
+      r = await run(results.length === 0 ? firstBudgetMs : budgetMs);
     } catch (e) {
       r = { error: e.message };
     }

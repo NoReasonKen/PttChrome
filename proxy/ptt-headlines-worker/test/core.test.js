@@ -321,6 +321,14 @@ describe("tick", () => {
     expect((await store.headlines()).map((h) => h.board)).toEqual(["Stock", "Small"]);
   });
 
+  test("CPU 預算不是有限數字（null／NaN）時用預設，不會每次只做一個 task", async () => {
+    const tasksOf = async (opts) => (await runRound(new MemoryStore(), fakePtt(siteFor()), clockSleep(T0), opts)).map((r) => r.tasks);
+    const base = await tasksOf({});
+    expect(Math.max(...base)).toBeGreaterThan(1);
+    expect(await tasksOf({ cpuBudgetMs: null })).toEqual(base);
+    expect(await tasksOf({ cpuBudgetMs: NaN })).toEqual(base);
+  });
+
   test("CPU 估計算進 candidates 讀到的列數", async () => {
     const store = new MemoryStore();
     const slot = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
@@ -330,7 +338,7 @@ describe("tick", () => {
     }
     store.job = { slot, now: NOW, startedAt: T0, queue: [{ t: "pick", b: "Stock" }], boards: { Stock: { nuser: 4437, size: 25 } }, fetches: 0, done: 0, errors: [] };
     const cs = clockSleep(T0);
-    // 不算列數：固定 1.5 ＋ 3 次 store × 0.4 ＝ 2.7 < 4，會接著做 detail；算進 1000 列（＋3）就停
+    // 不算列數：固定 1.5 ＋ 3 次 store × 0.6 ＝ 3.3 < 4，會接著做 detail；算進 1000 列（＋13）就停
     const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs: 4 });
     expect(r.rows).toBe(1000);
     expect(r.tasks).toBe(1);
@@ -402,10 +410,21 @@ describe("fanOut", () => {
 
   test("最多 maxCalls 次、超過 wallMs 不再呼叫", async () => {
     const cs = clockSleep(T0);
-    expect(await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep, maxCalls: 10 })).toHaveLength(10);
+    expect(await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep, maxCalls: 15 })).toHaveLength(15);
+    expect(await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep, maxCalls: 3 })).toHaveLength(3);
     const slow = clockSleep(T0);
     const rs = await fanOut({ run: async () => (slow.advance(9000), { left: 1 }), clock: slow.clock, sleep: slow.sleep, wallMs: 45000 });
     expect(rs).toHaveLength(5); // 每次 1 + 9 秒，第 5 次後已 50 秒
+  });
+
+  test("第一次呼叫傳 firstBudgetMs，之後傳 budgetMs（預設 2／3.5）", async () => {
+    const seen = [];
+    const run = async (b) => (seen.push(b), seen.length < 4 ? { left: 1 } : { finished: true });
+    await fanOut({ run, ...clockSleep(T0) });
+    expect(seen).toEqual([2, 3.5, 3.5, 3.5]);
+    const seen2 = [];
+    await fanOut({ run: async (b) => (seen2.push(b), seen2.length < 3 ? { left: 1 } : { idle: true }), ...clockSleep(T0), firstBudgetMs: 1, budgetMs: 7 });
+    expect(seen2).toEqual([1, 7, 7]);
   });
 
   test("用 tick 當 child 跑完整一輪，child 之間的請求也隔 1 秒", async () => {
@@ -414,7 +433,7 @@ describe("fanOut", () => {
     const at = [];
     const ptt = fakePtt(siteFor());
     const fetch = (u, init) => (at.push(cs.clock()), ptt.fetch(u, init));
-    const run = async () => tickSummary(await tick({ fetch, store, clock: cs.clock, sleep: cs.sleep }));
+    const run = async (cpuBudgetMs) => tickSummary(await tick({ fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs }));
     const rs = await fanOut({ run, clock: cs.clock, sleep: cs.sleep });
     expect(rs.at(-1).finished).toBe(true);
     expect(rs.length).toBeGreaterThan(1);

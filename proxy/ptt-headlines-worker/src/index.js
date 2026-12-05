@@ -1,6 +1,6 @@
 // PTT 看板頭條的 Cloudflare Worker 殼。邏輯在 core.js，D1 存取在 store.js。
 //
-// - scheduled：每分鐘一次，用 fanOut 呼叫 Ticker.run 最多 10 次推進目前這一輪
+// - scheduled：每分鐘一次，用 fanOut 呼叫 Ticker.run 最多 15 次推進目前這一輪
 //   （一輪約 10–12 分鐘、每 30 分鐘開新一輪）。每次呼叫是獨立的 invocation，各自算 CPU 10ms。
 // - Ticker：named entrypoint，只能從 service binding（wrangler.jsonc 的 TICKER，綁自己）呼叫，
 //   workers.dev 上連不到。
@@ -13,8 +13,11 @@ import { tick, tickSummary, fanOut, articleUrl, ROUND_SEC } from "./core.js";
 import { D1Store } from "./store.js";
 
 export class Ticker extends WorkerEntrypoint {
-  async run() {
-    const s = tickSummary(await tick({ fetch, store: new D1Store(this.env.DB), log: (m) => console.log(m) }));
+  // cpuBudgetMs：fanOut 每次呼叫傳的 CPU 預算（cron 的第一個 child 較小）。
+  async run(cpuBudgetMs) {
+    const s = tickSummary(
+      await tick({ fetch, cpuBudgetMs, store: new D1Store(this.env.DB), log: (m) => console.log(m) }),
+    );
     // 跟 tail 裡這次 invocation 的 cpuTime 對照，用來校正 CPU_COST。
     if (s.tasks) console.log(`child：${s.tasks} 個 task、${s.fetches} 個請求、${s.kb} KB、${s.storeCalls} 次 D1、${s.rows} 列，估計 ${s.cpuEst} ms`);
     return s;
@@ -24,7 +27,7 @@ export class Ticker extends WorkerEntrypoint {
 export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(
-      fanOut({ run: () => env.TICKER.run() }).then((rs) => {
+      fanOut({ run: (budget) => env.TICKER.run(budget) }).then((rs) => {
         const last = rs.at(-1) ?? {};
         const why = last.error ? `錯誤 ${last.error}` : last.skipped ? "skipped" : last.idle ? "idle" : last.finished ? "finished" : last.retry ? "retry" : "上限";
         const sum = (k) => rs.reduce((n, r) => n + (r[k] ?? 0), 0);
