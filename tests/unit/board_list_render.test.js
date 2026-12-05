@@ -8,7 +8,7 @@
 //   2. **pageState pin 成 1（MENU）且不帶 inListContext** ——
 //      computeAnnotations 的 PAGE_LIST 分支會對每一列跑 parseListAuthor ＋黑名單
 //      比對，而看板列的「作者欄」（cols 17-28）落在看板名／類別上：誤命中就
-//      整個看板被換成「（本文已被黑名單）」通知列。pin 成 1 只跑 applyFunctionKeys，功能鍵按鈕零損失
+//      整個看板被換成「(本文已被黑名單)」通知列。pin 成 1 只跑 applyFunctionKeys，功能鍵按鈕零損失
 //      （functionKeyRows(1, n) 與 (2, n) 回傳相同，見 footer_keys.js）。
 import { mountScreen, unmountAll } from "./helpers/mount_screen";
 import { row, seg } from "./helpers/screen_fixtures";
@@ -113,7 +113,7 @@ describe("REGRESSION：pageState 必須 pin 成 1，不得沿用列表(2)的標�
 
   test("對照組：同一列改用 pageState 2 就會被換成黑名單通知列", () => {
     const m = mountWith({ pageState: 2 });
-    expect(m.container.querySelector(".listBodyView").textContent).toContain("（本文已被黑名單）");
+    expect(m.container.querySelector(".listBodyView").textContent).toContain("(本文已被黑名單)");
   });
 });
 

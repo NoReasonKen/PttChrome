@@ -96,7 +96,7 @@ describe("畫面 blacklist dropHidden", () => {
 // Board list (pageState 2). Author at col 17-28, title from col 29 (same calibration
 // as parseListAuthor). The native grid and the easy-reading list render list rows
 // the same way (#366): deleted rows as-is; blacklisted rows as a
-// 「（本文已被黑名單）」notice line. No list row is hidden.
+// 「(本文已被黑名單)」notice line. No list row is hidden.
 const IDX_PREFIX = " 350024 + 2 6/14 "; // length 17 → author starts at col 17
 const listRow = (author, title) =>
   line(IDX_PREFIX + (author + " ".repeat(12)).slice(0, 12) + title);
@@ -117,7 +117,7 @@ function renderList(enhanceExtra) {
 const hiddenRows = container =>
   bbsrows(container).filter(n => n.style && n.style.visibility === "hidden");
 const noticeRows = container =>
-  bbsrows(container).filter(n => (n.textContent || "").includes("（本文已被黑名單）"));
+  bbsrows(container).filter(n => (n.textContent || "").includes("(本文已被黑名單)"));
 
 describe("畫面 board-list (黑名單通知列/刪除文原生，好讀與原生相同)", () => {
   test("author blacklist → 通知列「(本文已被黑名單) <作者>」，非隱藏", () => {
@@ -125,7 +125,7 @@ describe("畫面 board-list (黑名單通知列/刪除文原生，好讀與原�
     expect(hiddenRows(container).length).toBe(0);
     const notices = noticeRows(container);
     expect(notices.length).toBe(1);
-    expect(notices[0].textContent).toContain("（本文已被黑名單） anyuser");
+    expect(notices[0].textContent).toContain("(本文已被黑名單) anyuser");
   });
 
   test("titleBlacklist → 通知列，非隱藏，且尾端顯示命中的關鍵字而非作者", () => {
@@ -133,7 +133,7 @@ describe("畫面 board-list (黑名單通知列/刪除文原生，好讀與原�
     expect(hiddenRows(container).length).toBe(0);
     const notices = noticeRows(container);
     expect(notices.length).toBe(1);
-    expect(notices[0].textContent).toContain("（本文已被黑名單） 廣告");
+    expect(notices[0].textContent).toContain("(本文已被黑名單) 廣告");
     expect(notices[0].textContent).not.toContain("anyuser");
   });
 
@@ -156,7 +156,7 @@ describe("畫面 board-list (黑名單通知列/刪除文原生，好讀與原�
 });
 
 // REGRESSION：
-// 在文章列表按 Ctrl-P 發文，分類畫面上冒出「（本文已被黑名單） vtub」通知列。
+// 在文章列表按 Ctrl-P 發文，分類畫面上冒出「(本文已被黑名單) vtub」通知列。
 // setPageState 沒有 reset 分支 ⇒ 發文畫面**沿用**列表的 pageState 2，
 // term_view 的 inListContext 又是黏的 ⇒ 標註層兩個輸入都指向「這是列表」。
 // 守門改成逐列形狀指紋（comment_parse#isListShapedRow）。

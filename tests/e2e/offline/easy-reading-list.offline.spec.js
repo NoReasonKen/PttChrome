@@ -1242,7 +1242,7 @@ test.describe('文章列表好读模式（离线）', () => {
       const noticeRows = () =>
         page.evaluate(() =>
           Array.from(document.querySelectorAll('#mainContainer [data-type="bbsline"]')).filter((el) =>
-            el.textContent.includes('（本文已被黑名單）')
+            el.textContent.includes('(本文已被黑名單)')
           ).length
         );
       await expect.poll(noticeRows).toBeGreaterThan(0);

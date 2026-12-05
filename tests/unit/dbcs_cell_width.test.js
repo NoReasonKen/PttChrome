@@ -11,6 +11,7 @@ import { mountRow, unmountAll } from "./helpers/mount_screen";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import { isDBCSLead, u2b } from "../../src/js/string_util";
 import { symbolTable } from "../../src/js/symbol_table";
+import { blacklistNoticeText } from "../../src/js/comment_parse";
 import symMingLiuUrl from "../../src/fonts/symmingliu.woff?url";
 
 loadBig5Tables();
@@ -161,4 +162,62 @@ test("整張 b2u 表：CJK 區塊以外的 DBCS 字都正好 2 格寬", () => {
     unmountAll();
   }
   expect({ count: bad.length, sample: bad.slice(0, 40) }).toEqual({ count: 0, sample: [] });
+});
+
+// A blacklisted article's notice row (comment_parse#blacklistNoticeText, #366)
+// reads as PTT paints a deleted one, half-width parentheses included, and lines
+// up with the grid as that row does: every glyph starts at its own cell, the
+// parentheses one cell each, the full-width characters two.
+describe("黑名單通知列與刪除文同樣對齊格線", () => {
+  // Each visible glyph's left edge minus the cell it should start at, in px.
+  function glyphOffsets(root) {
+    const line = root.querySelector('[data-type="bbsline"]');
+    const left = line.getBoundingClientRect().left;
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    const out = [];
+    let col = 0;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      for (let j = 0; j < n.data.length; j++) {
+        const ch = n.data[j];
+        if (ch !== " ") {
+          const r = document.createRange();
+          r.setStart(n, j);
+          r.setEnd(n, j + 1);
+          const box = n.parentElement.closest(".wpadding") || r;
+          out.push({ ch, col, off: Math.round(box.getBoundingClientRect().left - left - col * CHW) });
+        }
+        col += ch.charCodeAt(0) < 0x80 ? 1 : 2;
+      }
+    }
+    return out;
+  }
+
+  const DELETED = " 350024 + 2 6/14 -            □ (本文已被刪除) [adman]";
+  const LISTED = " 350024 + 2 6/14 adman        □ [閒聊] 這是廣告貼文";
+
+  test("刪除文（PTT 自己畫的半形括號）每個字都落在自己的格子上", () => {
+    const { root } = mountTerminalRow(padRow(bytesToCells(u2b(DELETED))));
+    const offsets = glyphOffsets(root);
+    expect(offsets.filter((g) => g.off !== 0)).toEqual([]);
+  });
+
+  test("黑名單通知列：括號與刪除文同為半形，每個字都落在自己的格子上", () => {
+    const notice = blacklistNoticeText(LISTED);
+    expect(notice).toBe(" 350024 + 2 6/14 -            □ (本文已被黑名單) adman");
+    const { root } = mountRow({ chars: padRow(bytesToCells(u2b(LISTED))), forceWidth: FONT_PX, blacklistNotice: notice });
+    Object.assign(root.style, {
+      fontFamily: "MingLiu, SymMingLiu, monospace",
+      fontSize: `${FONT_PX}px`,
+      lineHeight: `${FONT_PX}px`,
+      whiteSpace: "pre",
+      width: "max-content",
+    });
+    const offsets = glyphOffsets(root);
+    expect(offsets.filter((g) => g.off !== 0)).toEqual([]);
+    // The parenthesis and its first character stand where a deleted row has them.
+    const deleted = glyphOffsets(mountTerminalRow(padRow(bytesToCells(u2b(DELETED)))).root);
+    const colOf = (gs, ch) => gs.find((g) => g.ch === ch).col;
+    expect(colOf(offsets, "(")).toBe(colOf(deleted, "("));
+    expect(colOf(offsets, "本")).toBe(colOf(deleted, "本"));
+  });
 });

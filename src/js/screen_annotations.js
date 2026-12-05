@@ -1066,7 +1066,7 @@ export function computeAnnotations(
     //
     // The native grid and the easy-reading list annotate alike (#366): deleted rows
     // render as-is (native display, no hide / no invert); blacklisted rows render a
-    // deleted-style「（本文已被黑名單）」notice line (the phone's list cards too,
+    // deleted-style「(本文已被黑名單)」notice line (the phone's list cards too,
     // render/list_card.js). No list row is hidden: the easy-reading list shows
     // them as rows it does not open (list_session#_selectionUnopenable).
     // The mailbox (mailList, #196) has its own columns: no row is hidden or

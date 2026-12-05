@@ -123,7 +123,7 @@ describe("buildListCard：文章列表", () => {
 // format of a deleted article, with the native notice text.
 describe("buildListCard：黑名單文章（blacklistNotice）", () => {
   const chars = listRow("someone", "□ [心得] 手機卡片測試");
-  const notice = " 350024 + 2 6/14 -            □ （本文已被黑名單） someone";
+  const notice = " 350024 + 2 6/14 -            □ (本文已被黑名單) someone";
 
   test("標題行是通知文字、作者欄是 -，原標題不出現；序號與日期照原列", () => {
     const { node } = buildListCard({
@@ -134,7 +134,7 @@ describe("buildListCard：黑名單文章（blacklistNotice）", () => {
       blacklistNotice: notice,
     });
     const title = text(node.querySelector(".listCardTitle .listCardMain"));
-    expect(title).toBe("□ （本文已被黑名單） someone");
+    expect(title).toBe("□ (本文已被黑名單) someone");
     expect(text(node)).not.toContain("手機卡片測試");
     expect(text(node.querySelector(".listCardAuthor"))).toBe("-");
     expect(text(node.querySelector(".listCardNum"))).toBe("350024");
@@ -357,7 +357,7 @@ describe("ScreenController：只在 enhance.listCards 時畫卡片", () => {
     const cards = m.container.querySelectorAll(".listBodyView > .listCard");
     expect(cards.length).toBe(2);
     expect(cards[1].style.visibility).not.toBe("hidden");
-    expect(text(cards[1])).toContain("（本文已被黑名單） bob");
+    expect(text(cards[1])).toContain("(本文已被黑名單) bob");
     expect(text(cards[1])).not.toContain("第二篇");
     expect(text(cards[0])).toContain("第一篇");
   });

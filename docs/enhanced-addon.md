@@ -48,7 +48,7 @@ The opt-in Android numeric-ID enhancement is described in
   `term_view.redraw`/`_renderScreenLines` 傳 `enhance={blacklist,showFloorNumbers,highlightAuthor,
   articleAuthor,selectedPusher,pageState,dropHidden}`（`selectedPusher` 只給 renderer 當種子，**不進
   `annotationsKey`**）。`computeAnnotations`：`pageState==3`→`annotateComment`
-  (floor／黑名單 hidden／作者高亮)；`pageState==2`→`parseListAuthor`(黑名單→「（本文已被黑名單）」提示列，列表好讀與原生相同，#366)。
+  (floor／黑名單 hidden／作者高亮)；`pageState==2`→`parseListAuthor`(黑名單→「(本文已被黑名單)」提示列，列表好讀與原生相同，#366)。
   - 兩模式差別只在傳給 renderer 的 `lines`：原生/好讀列表選單=`buf.lines`(單頁)；好讀文章=`buf.pageLines`
     (累積長頁，`term_view.accumulatePageLines` 純 JS 去重：`resolvePageOverlap`＝狀態列行號為主、`findPageOverlap` 內文為輔，見 `docs/easy-reading.md`)。
   - **黑名單列移除 vs 隱藏由 `enhance.dropHidden` 決定**：好讀文章 `dropHidden=true`→該列不產生節點

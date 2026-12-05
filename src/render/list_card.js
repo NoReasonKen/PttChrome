@@ -21,7 +21,7 @@
 //
 // A blacklisted article (blacklistNotice, #366) keeps its number, marks and date
 // from its own cells; its author and title are those of a deleted article: `-`
-// and the native notice「□ （本文已被黑名單） <作者>」(comment_parse#
+// and the native notice「□ (本文已被黑名單) <作者>」(comment_parse#
 // blacklistNoticeText), so the card shows neither the author nor the title.
 //
 // 保留的外部契約（同 row.js 檔頭）：外層 span[type=bbsrow][srow]、data-list-author／
@@ -31,6 +31,7 @@ import cx from "classnames";
 import { el } from "./dom";
 import LinkSegmentBuilder from "./link_segment";
 import {
+  BLACKLIST_NOTICE_MARK,
   LIST_AUTHOR_COL_START,
   LIST_AUTHOR_COL_END,
   hasServerCursorMark,
@@ -356,7 +357,7 @@ export function buildListCard({
 
 // A blacklist notice line's author and title, by the card classes they replace.
 function noticeParts(text) {
-  const at = text.lastIndexOf("□ （本文已被黑名單）");
+  const at = text.lastIndexOf(BLACKLIST_NOTICE_MARK);
   return at < 0
     ? null
     : { listCardAuthor: "-", listCardTitleText: text.slice(at).trim() };

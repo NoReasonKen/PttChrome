@@ -114,7 +114,7 @@ test.describe('黑名單快速新增 · 看板列表（離線重放）', () => {
         () =>
           Array.from(
             document.querySelectorAll('#mainContainer > span[type="bbsrow"]')
-          ).filter((el) => (el.textContent || '').includes('（本文已被黑名單）')).length
+          ).filter((el) => (el.textContent || '').includes('(本文已被黑名單)')).length
       );
     const before = await noticeCnt();
     await item.click();
@@ -154,7 +154,7 @@ test.describe('黑名單快速新增 · 看板列表（離線重放）', () => {
         () =>
           Array.from(
             document.querySelectorAll('#mainContainer > span[type="bbsrow"]')
-          ).filter((el) => (el.textContent || '').includes('（本文已被黑名單）')).length
+          ).filter((el) => (el.textContent || '').includes('(本文已被黑名單)')).length
       );
     const before = await noticeCnt();
     await page.getByRole('button', { name: await label(page, 'titleBlacklistModal_confirm') }).click();

@@ -261,7 +261,7 @@ test.describe('增强 · 看板列表（离线重放）', () => {
         const rows = Array.from(document.querySelectorAll('#mainContainer > span[type="bbsrow"]'));
         return {
           hidden: rows.filter((el) => el.style && el.style.visibility === 'hidden').length,
-          notice: rows.filter((el) => (el.textContent || '').includes("（本文已被黑名單）")).length
+          notice: rows.filter((el) => (el.textContent || '').includes("(本文已被黑名單)")).length
         };
       });
 
@@ -299,7 +299,7 @@ test.describe('增强 · 看板列表（离线重放）', () => {
       page.evaluate(
         () =>
           Array.from(document.querySelectorAll('#mainContainer > span[type="bbsrow"]')).filter(
-            (el) => (el.textContent || '').includes("（本文已被黑名單）")
+            (el) => (el.textContent || '').includes("(本文已被黑名單)")
           ).length
       );
 
