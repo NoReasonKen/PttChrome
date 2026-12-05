@@ -21,7 +21,7 @@
 //
 // A blacklisted article (blacklistNotice, #366) keeps its number, marks and date
 // from its own cells; its author and title are those of a deleted article: `-`
-// and the native notice「□ (本文已被黑名單) <作者>」(comment_parse#
+// and the native notice「□ (本文已被黑名單) [<作者>]」(comment_parse#
 // blacklistNoticeText), so the card shows neither the author nor the title.
 //
 // 保留的外部契約（同 row.js 檔頭）：外層 span[type=bbsrow][srow]、data-list-author／

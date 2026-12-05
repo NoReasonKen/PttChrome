@@ -78,7 +78,7 @@ function noticeSegments(text, forceWidth) {
 //   含括號，每筆帶 onClick（見 js/footer_keys.js 與 js/screen_annotations
 //   #applyFunctionKeys）→ LinkSegmentBuilder 包成 <a class="fnKey">。
 // blacklistNotice: native-list blacklisted row → render this deleted-style notice
-//   「□ (本文已被黑名單) <作者>」instead of the original char cells. Bypasses
+//   「□ (本文已被黑名單) [<作者>]」instead of the original char cells. Bypasses
 //   LinkSegmentBuilder (no links / colours), but still forces full-width glyphs to
 //   two cells (noticeSegments) so it lines up with the rest of the grid, cursor row
 //   included. The easy-reading list's cards show the same text (list_card.js).

@@ -329,9 +329,9 @@ test.describe('the list after a post (offline)', () => {
     await quiet(page);
     expect(await guardHits(page)).toBe(0);
     // Both blacklists, drawn as a deleted article is, the author or keyword last.
-    await expect(card(page, 198)).toContainText('(本文已被黑名單) user198');
+    await expect(card(page, 198)).toContainText('(本文已被黑名單) [user198]');
     await expect(card(page, 198)).not.toContainText('article 198');
-    await expect(card(page, 195)).toContainText('(本文已被黑名單) article 195');
+    await expect(card(page, 195)).toContainText('(本文已被黑名單) [article 195]');
     await expect(card(page, 196)).toContainText('本文已被刪除');
     await expect(card(page, 197)).toContainText('article 197');
     await reviewShot(page, 'list-blacklisted-and-deleted');

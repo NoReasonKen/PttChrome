@@ -125,7 +125,7 @@ describe("畫面 board-list (黑名單通知列/刪除文原生，好讀與原�
     expect(hiddenRows(container).length).toBe(0);
     const notices = noticeRows(container);
     expect(notices.length).toBe(1);
-    expect(notices[0].textContent).toContain("(本文已被黑名單) anyuser");
+    expect(notices[0].textContent).toContain("(本文已被黑名單) [anyuser]");
   });
 
   test("titleBlacklist → 通知列，非隱藏，且尾端顯示命中的關鍵字而非作者", () => {
@@ -133,7 +133,7 @@ describe("畫面 board-list (黑名單通知列/刪除文原生，好讀與原�
     expect(hiddenRows(container).length).toBe(0);
     const notices = noticeRows(container);
     expect(notices.length).toBe(1);
-    expect(notices[0].textContent).toContain("(本文已被黑名單) 廣告");
+    expect(notices[0].textContent).toContain("(本文已被黑名單) [廣告]");
     expect(notices[0].textContent).not.toContain("anyuser");
   });
 
@@ -156,7 +156,7 @@ describe("畫面 board-list (黑名單通知列/刪除文原生，好讀與原�
 });
 
 // REGRESSION：
-// 在文章列表按 Ctrl-P 發文，分類畫面上冒出「(本文已被黑名單) vtub」通知列。
+// 在文章列表按 Ctrl-P 發文，分類畫面上冒出「(本文已被黑名單) [vtub]」通知列。
 // setPageState 沒有 reset 分支 ⇒ 發文畫面**沿用**列表的 pageState 2，
 // term_view 的 inListContext 又是黏的 ⇒ 標註層兩個輸入都指向「這是列表」。
 // 守門改成逐列形狀指紋（comment_parse#isListShapedRow）。

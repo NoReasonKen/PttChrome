@@ -377,7 +377,7 @@ describe("isPinnedListRow", () => {
 });
 
 // REGRESSION 2026-09-05：在文章列表按 Ctrl-P
-// 發文，分類畫面上出現「(本文已被黑名單) vtub」通知列。setPageState 沒有 reset
+// 發文，分類畫面上出現「(本文已被黑名單) [vtub]」通知列。setPageState 沒有 reset
 // 分支 ⇒ 發文畫面沿用列表的 pageState 2，逐列解析又不驗證列的形狀。
 describe("isListShapedRow（黑名單標註的逐列守門）", () => {
   test("真正的列表列 → true", () => {
@@ -549,7 +549,7 @@ describe("blacklistNoticeText（原生模式黑名單列 → 被刪除樣式通�
     expect(out.substring(17, 18)).toBe("-");
     // 與 PTT 畫的刪除文「□ (本文已被刪除) [id]」同為半形括號（#366）+ 原作者（原始大小寫），
     // 起點同在標題欄
-    expect(out).toContain("□ (本文已被黑名單) HarunoYukino");
+    expect(out).toContain("□ (本文已被黑名單) [HarunoYukino]");
     expect(out.indexOf("□")).toBe(30);
     expect(out).not.toContain("（本文已被黑名單）"); // 不再是全形括號
   });
@@ -559,14 +559,14 @@ describe("blacklistNoticeText（原生模式黑名單列 → 被刪除樣式通�
     );
     // raw 前綴保留 ●（不 realign 墊空白 → 游標列不位移）
     expect(out.startsWith("●52960 + 4 6/05 -")).toBe(true);
-    expect(out).toContain("(本文已被黑名單) HarunoYukino");
+    expect(out).toContain("(本文已被黑名單) [HarunoYukino]");
   });
   test("游標列（新版 > 蓋頭）：前綴保留 >、序號完整、不位移", () => {
     const out = blacklistNoticeText(
       ">352960 + 4 6/05 HarunoYukino R: [閒聊] 廣告貼文"
     );
     expect(out.startsWith(">352960 + 4 6/05 -")).toBe(true);
-    expect(out).toContain("(本文已被黑名單) HarunoYukino");
+    expect(out).toContain("(本文已被黑名單) [HarunoYukino]");
     // 半形游標不折疊 ⇒ 通知列與乾淨列等長（原生模式游標上下移動不得跳版）
     expect(out.length).toBe(
       blacklistNoticeText(" 352960 + 4 6/05 HarunoYukino R: [閒聊] 廣告貼文").length
@@ -578,7 +578,7 @@ describe("blacklistNoticeText（原生模式黑名單列 → 被刪除樣式通�
       "廣告"
     );
     expect(out.startsWith(" 352960 + 4 6/05 -")).toBe(true);
-    expect(out).toContain("(本文已被黑名單) 廣告");
+    expect(out).toContain("(本文已被黑名單) [廣告]");
     expect(out).not.toContain("HarunoYukino");
   });
   test("label 為 null/undefined → 維持顯示作者（作者黑名單路徑不變）", () => {
@@ -586,7 +586,7 @@ describe("blacklistNoticeText（原生模式黑名單列 → 被刪除樣式通�
       " 352960 + 4 6/05 HarunoYukino R: [閒聊] 廣告貼文",
       null
     );
-    expect(out).toContain("(本文已被黑名單) HarunoYukino");
+    expect(out).toContain("(本文已被黑名單) [HarunoYukino]");
   });
 });
 

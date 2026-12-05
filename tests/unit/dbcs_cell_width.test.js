@@ -203,7 +203,7 @@ describe("黑名單通知列與刪除文同樣對齊格線", () => {
 
   test("黑名單通知列：括號與刪除文同為半形，每個字都落在自己的格子上", () => {
     const notice = blacklistNoticeText(LISTED);
-    expect(notice).toBe(" 350024 + 2 6/14 -            □ (本文已被黑名單) adman");
+    expect(notice).toBe(" 350024 + 2 6/14 -            □ (本文已被黑名單) [adman]");
     const { root } = mountRow({ chars: padRow(bytesToCells(u2b(LISTED))), forceWidth: FONT_PX, blacklistNotice: notice });
     Object.assign(root.style, {
       fontFamily: "MingLiu, SymMingLiu, monospace",
@@ -219,5 +219,10 @@ describe("黑名單通知列與刪除文同樣對齊格線", () => {
     const colOf = (gs, ch) => gs.find((g) => g.ch === ch).col;
     expect(colOf(offsets, "(")).toBe(colOf(deleted, "("));
     expect(colOf(offsets, "本")).toBe(colOf(deleted, "本"));
+    // The author sits in square brackets right after ") " as a deleted row's id
+    // does (the notice text itself is one full-width character longer).
+    expect(colOf(offsets, "[") - colOf(offsets, ")")).toBe(2);
+    expect(colOf(deleted, "[") - colOf(deleted, ")")).toBe(2);
+    expect(offsets.find((g) => g.ch === "]").off).toBe(0);
   });
 });

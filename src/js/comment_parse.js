@@ -707,12 +707,13 @@ export function mailListRowEntry(chars) {
 // A blacklisted list row → a deleted-article-style notice line, structured to
 // match the way pttbbs paints a deleted row (`□ (本文已被刪除) [id]`) so it reads
 // like one and lines up in the grid as one does:
-//   "  62349 + 6 7/09 -            □ (本文已被黑名單) someone"
+//   "  62349 + 6 7/09 -            □ (本文已被黑名單) [someone]"
 // The author column is blanked to '-' (12-wide field), then a space + □ state glyph
 // at the title column, then the notice in the half-width parentheses of PTT's own
 // deleted rows (#366; every character keeps its own cells, a parenthesis one, a
-// full-width character two, as on a deleted row) and the original author (kept in
-// its original case). The native grid and the easy-reading cards show this text.
+// full-width character two, as on a deleted row) and the original author in half-width
+// square brackets as a deleted row's id (kept in its original case). The native grid and the
+// easy-reading cards show this text.
 //
 // The PREFIX is the RAW (un-realigned) text: under the OLD full-width ● cursor the
 // glyph covers cells [0,1] and rowToText collapses it to one char, so a realigned
@@ -739,7 +740,7 @@ export function blacklistNoticeText(text, label) {
   // '-' at the author column, then pad to the title column (the □ sits one cell past
   // the 12-wide author field, exactly like a deleted row).
   const gap = ' '.repeat(LIST_AUTHOR_COL_END - LIST_AUTHOR_COL_START);
-  return prefix + '-' + gap + BLACKLIST_NOTICE_MARK + ' ' + (label || author);
+  return prefix + '-' + gap + BLACKLIST_NOTICE_MARK + ' [' + (label || author) + ']';
 }
 
 // A board-list ★pinned (置底/公告) row: it carries normal article columns (a valid
