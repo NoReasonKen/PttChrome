@@ -2,7 +2,8 @@
 
 熱門看板的近期熱門文章（概念同 JPTT 的「頭條」），由 Cloudflare Worker 從 ptt.cc 網頁版算出。
 code：`proxy/ptt-headlines-worker/`（`src/core.js` 流程與公式、`src/store.js` D1、`src/index.js` cron＋API）。
-測試：`proxy/ptt-headlines-worker/test/`（假 ptt.cc＋記憶體 store 跑整輪），CI job `test-ptt-headlines-worker`。
+測試：`proxy/ptt-headlines-worker/test/`（假 ptt.cc＋記憶體 store 跑整輪；`store.test.js` 用 miniflare 的本機 D1
+跑 `D1Store` 的 SQL 並數寫入列數），CI job `test-ptt-headlines-worker`。
 
 ## 一輪的流程
 
@@ -34,8 +35,19 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
 - **對 ptt.cc 客氣**：請求之間至少隔 1 秒、一次只發一個（跨 tick 也是）。失敗的 task 在下一分鐘的
   cron 重試，最多 3 次。搜尋失敗 ⇒ 用已搜到的部分；內文失敗 ⇒ 該篇用列表分數。
 - **D1 不用 KV**：KV 免費每天只能寫 1,000 次，而且最終一致（最多 60 秒）。每分鐘 tick 會讀到舊進度，
-  重做 task。D1 強一致，所以 `lease` 表可以當鎖，防止兩個 tick 重疊。寫入量約每輪 550 列，
-  一天約 2.6 萬列，免費上限是 10 萬列。
+  重做 task。D1 強一致，所以 `lease` 表可以當鎖，防止兩個 tick 重疊。
+- **D1 寫入列數**：免費每天 10 萬列。2026-12-01 `wrangler d1 insights` 實測每輪約 1,650 列（一天約 8 萬）：
+  搜尋結果每篇一列、每輪都因 `seen_round` 改變重寫（約 980），lease 每個 child 2 列、連一輪做完後
+  閒置的每分鐘也寫（約 240），內文約 210、job 約 170、頭條＋prune 約 65。所以改成：
+  - `seen`：搜尋結果一頁一列（`rows` 是 JSON），`INSERT … ON CONFLICT DO UPDATE`，下一輪同一頁原地更新。
+    `candidates` 用一個 `db.batch` 讀本輪的頁和該板的 `detail`，在 JS 合併：翻頁時列表會移動，同一篇
+    出現在兩頁 ⇒ 依 file 去重，留較晚抓的那頁。
+  - `detail`：內文計數（`detail_round`）與內文頁 404 的輪次（`gone_round`，那一輪不算這篇），
+    `WITHOUT ROWID`。發布時刪掉超過 `REUSE_SEC` 的列（之後的輪次也用不到）。
+  - `headline` 也改用 upsert；`article` 表已不用，新版跑順後手動 `DROP TABLE article`。
+  - 寫入列數的規則（本機 miniflare 的 `meta.rows_written` 實測，正式環境計費是否相同未驗證）：主鍵不是
+    INTEGER 的一般表另有主鍵索引，插新列或 `INSERT OR REPLACE` 算 2 列；`ON CONFLICT DO UPDATE` 更新
+    既有列算 1 列；`WITHOUT ROWID` 表插入、更新都是 1 列；INTEGER 主鍵（`job`）的 REPLACE 是 1 列。
 - **CPU 10ms**：等待網路不算 CPU，但讀進來的回應要處理。偶爾超過會被容忍，持續超過會被中止（錯誤 1102）。
   - 第一版（2026-11-30）一次 tick 抓 25–30 頁，內文用 `text()` 解碼再數標籤，P90 35–54ms。
     Gossiping 的爆文頁有 50–350 KB，CPU 跟讀取量成正比。

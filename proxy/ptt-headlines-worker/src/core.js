@@ -258,7 +258,8 @@ const HANDLERS = {
     const fresh = rows.filter((r) => r.posted > cutoff);
     const more = hasOlder && rows.length > 0 && fresh.length === rows.length && p < MAX_SEARCH_PAGES;
     return {
-      ops: fresh.length ? [{ type: "seen", board: b, round: job.slot, rows: fresh }] : [],
+      // 一頁一個 op（store 存成一列）：同一頁重試會蓋掉，不會重複。
+      ops: fresh.length ? [{ type: "seen", board: b, page: p, round: job.slot, rows: fresh }] : [],
       next: [more ? { t: "search", b, p: p + 1 } : { t: "pick", b }],
     };
   },
@@ -273,7 +274,8 @@ const HANDLERS = {
   async detail({ b, f }, { get, job, read }) {
     const url = articleUrl(b, f);
     const res = await get(url);
-    if (res.status === 404) return { ops: [{ type: "gone", board: b, file: f }] };
+    // 被刪了 ⇒ 本輪的 candidates 不算這篇（finish 不放進頭條）。
+    if (res.status === 404) return { ops: [{ type: "gone", board: b, file: f, round: job.slot }] };
     if (!res.ok) throw new HttpError(url, res.status);
     const bytes = new Uint8Array(await res.arrayBuffer());
     read(bytes.byteLength);
@@ -295,8 +297,9 @@ const HANDLERS = {
     };
   },
 
+  // 收掉別輪的頭條和搜尋頁；內文計數超過 REUSE_SEC 就不會再用（detailFresh），下一輪也用不到。
   async publish(_task, { job }) {
-    return { ops: [{ type: "prune", round: job.slot, before: job.now - 2 * WINDOW_SEC }] };
+    return { ops: [{ type: "prune", round: job.slot, detailBefore: job.slot - REUSE_SEC }] };
   },
 };
 

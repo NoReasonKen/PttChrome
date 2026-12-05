@@ -1,9 +1,12 @@
-// 測試用的 store：介面同 src/store.js 的 D1Store，資料放記憶體。
+// 測試用的 store：介面同 src/store.js 的 D1Store，資料放記憶體（表的形狀照 schema.sql）。
+import { mergeCandidates } from "../src/store.js";
+
 export class MemoryStore {
   constructor() {
     this.leaseUntil = 0;
     this.job = null;
-    this.articles = new Map(); // `${board}/${file}` → row
+    this.seen = new Map(); // `${board}/${page}` → { board, page, round, rows }
+    this.details = new Map(); // `${board}/${file}` → { board, file, push, boo, arrow, detailRound, goneRound }
     this.heads = new Map();
     this.commits = 0;
   }
@@ -19,9 +22,12 @@ export class MemoryStore {
     return this.job && structuredClone(this.job);
   }
   async candidates(board, round) {
-    return [...this.articles.values()]
-      .filter((a) => a.board === board && a.seenRound === round)
-      .map(({ board: _b, seenRound: _s, ...a }) => ({ ...a }));
+    const pages = [...this.seen.values()]
+      .filter((s) => s.board === board && s.round === round)
+      .sort((a, b) => a.page - b.page)
+      .map((s) => structuredClone(s.rows));
+    const details = [...this.details.values()].filter((d) => d.board === board);
+    return mergeCandidates(pages, details, round);
   }
   async headline(board) {
     return this.heads.has(board) ? structuredClone(this.heads.get(board)) : null;
@@ -32,16 +38,17 @@ export class MemoryStore {
   async commit(ops) {
     this.commits++;
     for (const op of ops) {
-      const key = (f) => `${op.board}/${f}`;
+      const detail = (f) => {
+        const k = `${op.board}/${f}`;
+        if (!this.details.has(k)) this.details.set(k, { board: op.board, file: f, push: null, boo: null, arrow: null, detailRound: null, goneRound: null });
+        return this.details.get(k);
+      };
       if (op.type === "seen") {
-        for (const r of op.rows) {
-          const old = this.articles.get(key(r.file)) ?? { push: null, boo: null, arrow: null, detailRound: null };
-          this.articles.set(key(r.file), { ...old, ...r, board: op.board, seenRound: op.round });
-        }
+        this.seen.set(`${op.board}/${op.page}`, { board: op.board, page: op.page, round: op.round, rows: structuredClone(op.rows) });
       } else if (op.type === "detail") {
-        Object.assign(this.articles.get(key(op.file)), { ...op.counts, detailRound: op.round });
+        Object.assign(detail(op.file), { ...op.counts, detailRound: op.round });
       } else if (op.type === "gone") {
-        this.articles.get(key(op.file)).seenRound = null;
+        detail(op.file).goneRound = op.round;
       } else if (op.type === "headline") {
         const { type: _t, ...h } = op;
         this.heads.set(op.board, structuredClone(h));
@@ -49,7 +56,8 @@ export class MemoryStore {
         this.heads.delete(op.board);
       } else if (op.type === "prune") {
         for (const [b, h] of this.heads) if (h.round !== op.round) this.heads.delete(b);
-        for (const [k, a] of this.articles) if (a.posted < op.before) this.articles.delete(k);
+        for (const [k, s] of this.seen) if (s.round !== op.round) this.seen.delete(k);
+        for (const [k, d] of this.details) if (Math.max(d.detailRound ?? 0, d.goneRound ?? 0) < op.detailBefore) this.details.delete(k);
       } else if (op.type === "job") {
         this.job = structuredClone(op.job);
       } else throw new Error(`unknown op ${op.type}`);

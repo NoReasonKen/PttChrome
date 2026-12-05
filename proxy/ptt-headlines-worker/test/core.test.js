@@ -16,56 +16,11 @@ import {
   GAP_MS,
   WINDOW_SEC,
   ROUND_SEC,
+  REUSE_SEC,
 } from "../src/core.js";
+import { mergeCandidates } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
-
-// ---- 假 ptt.cc 頁面（結構照 2026-11-29 實抓的 HTML） ----
-
-const hotHtml = (boards) =>
-  boards
-    .map(
-      ([b, n]) => `<div class="b-ent">
-            <a class="board" href="/bbs/${b}/index.html">
-                <div class="board-name">${b}</div>
-                <div class="board-nuser"><span class="hl f4">${n}</span></div>
-                <div class="board-class">綜合</div>
-                <div class="board-title">&#9678;${b} 板</div>
-            </a>
-        </div>`,
-    )
-    .join("\n");
-
-const nrecSpan = (n) => (n === 0 ? "" : `<span class="hl f3">${n >= 100 ? "爆" : n}</span>`);
-
-const searchHtml = (board, rows, { older = false } = {}) => `
-<div class="btn-group btn-group-paging">
-  ${older ? `<a class="btn wide" href="/bbs/${board}/search?page=2&amp;q=recommend%3A11">&lsaquo; 上頁</a>` : `<a class="btn wide disabled">&lsaquo; 上頁</a>`}
-</div>
-${rows
-  .map((r) =>
-    r.deleted
-      ? `<div class="r-ent"><div class="nrec"></div><div class="title">(本文已被刪除) [x]</div></div>`
-      : `<div class="r-ent">
-			<div class="nrec">${nrecSpan(r.nrec)}</div>
-			<div class="title">
-				<a href="/bbs/${board}/${r.file}.html">${r.title}</a>
-			</div>
-			<div class="meta">
-				<div class="author">${r.author ?? "someone"}</div>
-				<div class="date">11/29</div>
-			</div>
-		</div>`,
-  )
-  .join("\n")}`;
-
-const articleHtml = ({ push = 0, boo = 0, arrow = 0 }) =>
-  [
-    ...Array(push).fill('<div class="push"><span class="hl push-tag">推 </span></div>'),
-    ...Array(boo).fill('<div class="push"><span class="f1 hl push-tag">噓 </span></div>'),
-    ...Array(arrow).fill('<div class="push"><span class="f1 hl push-tag">→ </span></div>'),
-  ].join("\n");
-
-const file = (ts, hex = "ABC") => `M.${ts}.A.${hex}`;
+import { hotHtml, searchHtml, articleHtml, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound } from "./fixtures.js";
 
 describe("純函式", () => {
   test("頭條大小：≥1000 ⇒ 25，否則 人氣/100 四捨五入", () => {
@@ -182,82 +137,6 @@ describe("純函式", () => {
   });
 });
 
-// ---- tick：用假 ptt.cc 跑完整一輪 ----
-
-function fakePtt(site, { failOnce = new Set() } = {}) {
-  const calls = [];
-  const fetch = async (url, init) => {
-    const u = String(url);
-    calls.push(u);
-    expect(init.headers.cookie).toBe("over18=1");
-    if (failOnce.has(u)) {
-      failOnce.delete(u);
-      return new Response("bad gateway", { status: 520 });
-    }
-    const body = site(u);
-    return body === undefined ? new Response("Not Found", { status: 404 }) : new Response(body);
-  };
-  return { fetch, calls };
-}
-
-function clockSleep(start) {
-  let t = start;
-  const sleeps = [];
-  return {
-    clock: () => t,
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      t += ms;
-    },
-    advance: (ms) => (t += ms),
-    sleeps,
-  };
-}
-
-const T0 = Date.UTC(2026, 10, 29, 14, 0, 30); // 22:00:30 台灣
-const NOW = Math.floor(T0 / 1000);
-
-function siteFor() {
-  // Stock：爆文 1 篇、普通 3 篇、一篇超過 24h（第二頁）；Small：1 篇。
-  const stock1 = [
-    { file: file(NOW - 1800, "001"), nrec: 100, title: "爆文" },
-    { file: file(NOW - 3600, "002"), nrec: 40, title: "四十" },
-    { file: file(NOW - 7200, "003"), nrec: 15, title: "十五" },
-  ];
-  const stock2 = [
-    { file: file(NOW - 20 * 3600, "004"), nrec: 60, title: "二十小時" },
-    { file: file(NOW - 30 * 3600, "005"), nrec: 90, title: "超過一天" },
-  ];
-  const counts = {
-    "001": { push: 300, boo: 10, arrow: 100 },
-    "002": { push: 45, boo: 5, arrow: 20 },
-    "003": { push: 16, boo: 1, arrow: 3 },
-    "004": { push: 70, boo: 10, arrow: 5 },
-    "006": { push: 20, boo: 0, arrow: 0 },
-  };
-  return (u) => {
-    if (u === "https://www.ptt.cc/bbs/hotboards.html") return hotHtml([["Stock", 4437], ["Small", 140], ["Tiny", 30]]);
-    if (u === "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A11") return searchHtml("Stock", stock1, { older: true });
-    if (u === "https://www.ptt.cc/bbs/Stock/search?page=2&q=recommend%3A11") return searchHtml("Stock", stock2, { older: true });
-    if (u === "https://www.ptt.cc/bbs/Small/search?page=1&q=recommend%3A11")
-      return searchHtml("Small", [{ file: file(NOW - 600, "006"), nrec: 20, title: "小板" }]);
-    const m = /\/bbs\/\w+\/M\.\d+\.A\.(\w+)\.html$/.exec(u);
-    if (m && counts[m[1]]) return articleHtml(counts[m[1]]);
-    return undefined;
-  };
-}
-
-async function runRound(store, ptt, cs, opts = {}) {
-  const results = [];
-  for (let i = 0; i < 50; i++) {
-    const r = await tick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, ...opts });
-    results.push(r);
-    if (r.idle || r.job?.finishedAt) return results;
-    cs.advance(60_000);
-  }
-  throw new Error("一輪跑不完");
-}
-
 describe("tick", () => {
   test("跑完整一輪：頭條大小、排序、略過人氣 < 50 的板、不抓第二頁以後", async () => {
     const store = new MemoryStore();
@@ -332,9 +211,12 @@ describe("tick", () => {
   test("CPU 估計算進 candidates 讀到的列數", async () => {
     const store = new MemoryStore();
     const slot = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
-    for (let i = 0; i < 1000; i++) {
-      const f = file(NOW - 60 - i, "ABC");
-      store.articles.set(`Stock/${f}`, { board: "Stock", seenRound: slot, file: f, title: "t", author: "u", posted: NOW - 60 - i, nrec: 5, push: null, boo: null, arrow: null, detailRound: null });
+    for (let page = 1; page <= 50; page++) {
+      const rows = Array.from({ length: 20 }, (_, i) => {
+        const posted = NOW - 60 - (page - 1) * 20 - i;
+        return { file: file(posted, "ABC"), title: "t", author: "u", posted, nrec: 5 };
+      });
+      store.seen.set(`Stock/${page}`, { board: "Stock", page, round: slot, rows });
     }
     store.job = { slot, now: NOW, startedAt: T0, queue: [{ t: "pick", b: "Stock" }], boards: { Stock: { nuser: 4437, size: 25 } }, fetches: 0, done: 0, errors: [] };
     const cs = clockSleep(T0);
@@ -392,6 +274,90 @@ describe("tick", () => {
     const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, clock: () => T0 });
     expect(r.skipped).toBe(true);
     expect(store.leaseUntil).toBe(T0 + 30_000);
+  });
+
+  test("搜尋結果一頁一個 seen op（帶頁碼）；翻頁時移到下一頁的文章只算一次", async () => {
+    // 抓第二頁前有新文章擠進來：「四十」從第一頁尾巴移到第二頁開頭，推文也多了。
+    const site = siteFor();
+    const moved = { file: file(NOW - 3600, "002"), nrec: 45, title: "四十" };
+    const shifted = (u) => {
+      if (u.includes("/Stock/search?page=2"))
+        return searchHtml("Stock", [moved, { file: file(NOW - 20 * 3600, "004"), nrec: 60, title: "二十小時" }, { file: file(NOW - 30 * 3600, "005"), nrec: 90, title: "超過一天" }], { older: true });
+      return site(u);
+    };
+    const store = new MemoryStore();
+    const ops = [];
+    const commit = store.commit.bind(store);
+    store.commit = (o) => (ops.push(...o), commit(o));
+    await runRound(store, fakePtt(shifted), clockSleep(T0));
+
+    const seen = ops.filter((o) => o.type === "seen");
+    expect(seen.map((o) => [o.board, o.page, o.rows.length])).toEqual([
+      ["Stock", 1, 3],
+      ["Stock", 2, 2], // 超過一天的不存
+      ["Small", 1, 1],
+    ]);
+    expect([...store.seen.keys()].sort()).toEqual(["Small/1", "Stock/1", "Stock/2"]);
+    const items = (await store.headlines())[0].items;
+    expect(items.filter((i) => i.title === "四十")).toHaveLength(1);
+    expect(items.find((i) => i.title === "四十").nrec).toBe(45); // 留較晚抓的那頁
+    // 同一篇只抓一次內文
+    expect(ops.filter((o) => o.type === "detail" && o.file === moved.file)).toHaveLength(1);
+  });
+
+  test("內文頁 404（被刪）⇒ 本輪頭條不算這篇；下一輪又搜到、內文正常就回來", async () => {
+    const site = siteFor();
+    const gone = file(NOW - 3600, "002");
+    let deleted = true;
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await runRound(store, fakePtt((u) => (deleted && u.includes(gone) ? undefined : site(u))), cs);
+    const slot = store.job.slot;
+    expect((await store.headlines())[0].items.map((i) => i.title)).toEqual(["爆文", "十五", "二十小時"]);
+    expect(store.details.get(`Stock/${gone}`)).toMatchObject({ goneRound: slot, detailRound: null });
+
+    deleted = false;
+    cs.advance(ROUND_SEC * 1000);
+    await runRound(store, fakePtt((u) => (deleted && u.includes(gone) ? undefined : site(u))), cs);
+    expect((await store.headlines())[0].items.map((i) => i.title)).toContain("四十");
+  });
+
+  test("prune：收掉別輪的搜尋頁和超過 REUSE_SEC 的內文計數", async () => {
+    const store = new MemoryStore();
+    const round = 1_800_000_000;
+    await store.commit([
+      { type: "seen", board: "S", page: 1, round, rows: [] },
+      { type: "seen", board: "S", page: 2, round: round - ROUND_SEC, rows: [] },
+      { type: "detail", board: "S", file: "keep", round: round - REUSE_SEC, counts: { push: 1, boo: 0, arrow: 0 } },
+      { type: "detail", board: "S", file: "old", round: round - REUSE_SEC - ROUND_SEC, counts: { push: 1, boo: 0, arrow: 0 } },
+      { type: "gone", board: "S", file: "gone-now", round },
+      { type: "gone", board: "S", file: "gone-old", round: round - 2 * REUSE_SEC },
+    ]);
+    await store.commit([{ type: "prune", round, detailBefore: round - REUSE_SEC }]);
+    expect([...store.seen.keys()]).toEqual(["S/1"]);
+    expect([...store.details.keys()].sort()).toEqual(["S/gone-now", "S/keep"]);
+  });
+});
+
+describe("mergeCandidates", () => {
+  const row = (f, nrec, title = f) => ({ file: f, title, author: "u", posted: 1, nrec });
+  test("依 file 去重（留後面那頁）、合併內文計數、略過本輪 404 的", () => {
+    const round = 1_800_000_000;
+    const pages = [
+      [row("a", 20), row("b", 30, "舊")],
+      [row("b", 31, "新"), row("c", 40), row("d", 50)],
+    ];
+    const details = [
+      { file: "b", push: 9, boo: 1, arrow: 2, detailRound: round, goneRound: null },
+      { file: "c", push: null, boo: null, arrow: null, detailRound: null, goneRound: round },
+      { file: "d", push: 5, boo: 0, arrow: 0, detailRound: round - ROUND_SEC, goneRound: round - ROUND_SEC },
+      { file: "z", push: 1, boo: 1, arrow: 1, detailRound: round, goneRound: null }, // 本輪沒搜到 ⇒ 不算
+    ];
+    expect(mergeCandidates(pages, details, round)).toEqual([
+      { file: "a", title: "a", author: "u", posted: 1, nrec: 20, push: null, boo: null, arrow: null, detailRound: null },
+      { file: "b", title: "新", author: "u", posted: 1, nrec: 31, push: 9, boo: 1, arrow: 2, detailRound: round },
+      { file: "d", title: "d", author: "u", posted: 1, nrec: 50, push: 5, boo: 0, arrow: 0, detailRound: round - ROUND_SEC },
+    ]);
   });
 });
 

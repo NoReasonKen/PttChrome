@@ -1,8 +1,39 @@
 // core.js 的 store 介面在 D1 上的實作。schema 在 ../schema.sql。
-// 每個方法都是一次 D1 呼叫（commit 用一個 db.batch），core.tick 依此計 subrequest 預算。
+// 每個方法都是一次 D1 呼叫（commit、candidates 都用一個 db.batch），core.tick 依此計 subrequest 預算。
+//
+// D1 免費方案一天最多寫 10 萬列，所以寫入照「列數」設計（2026-12-01 實測 wrangler d1 insights）：
+// - 搜尋結果一頁一列（seen，rows 是 JSON），不再每篇文章一列：原本每輪每篇都因 seen_round 改變重寫一次，
+//   約 980 列／輪，改成約等於搜尋頁數。
+// - 內文計數另存 detail，用 upsert，不必先有文章列。
+// - seen／detail／headline 用 ON CONFLICT DO UPDATE 而不是 INSERT OR REPLACE：主鍵不是 INTEGER 的表另有
+//   主鍵索引，REPLACE 和插新列都算 2 列，原地更新只算 1 列（本機 miniflare 實測）。
+//   detail 用 WITHOUT ROWID（沒有另外的主鍵索引），插新列也只算 1 列。
+//   job 的主鍵是 INTEGER（就是 rowid），REPLACE 只算 1 列，不用改。
 
-const ARTICLE_COLS =
-  "file, title, author, posted, nrec, push, boo, arrow, detail_round AS detailRound";
+// 搜尋頁（依頁碼）＋內文計數合成 candidates。列表翻頁時有新文章擠進來，同一篇可能出現在
+// 相鄰兩頁 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新）。本輪內文頁 404（gone_round ＝ round）的不算。
+export function mergeCandidates(pages, details, round) {
+  const byFile = new Map(details.map((d) => [d.file, d]));
+  const out = new Map();
+  for (const rows of pages) {
+    for (const r of rows) {
+      const d = byFile.get(r.file);
+      if (d?.goneRound === round) continue;
+      out.set(r.file, {
+        file: r.file,
+        title: r.title,
+        author: r.author,
+        posted: r.posted,
+        nrec: r.nrec,
+        push: d?.push ?? null,
+        boo: d?.boo ?? null,
+        arrow: d?.arrow ?? null,
+        detailRound: d?.detailRound ?? null,
+      });
+    }
+  }
+  return [...out.values()];
+}
 
 export class D1Store {
   constructor(db) {
@@ -27,12 +58,27 @@ export class D1Store {
     return r ? JSON.parse(r.v) : null;
   }
 
+  // 一個 batch 讀本輪這板的搜尋頁和這板的內文計數，在 JS 合併（mergeCandidates）。
   async candidates(board, round) {
-    const { results } = await this.db
-      .prepare(`SELECT ${ARTICLE_COLS} FROM article WHERE board = ?1 AND seen_round = ?2`)
-      .bind(board, round)
-      .all();
-    return results;
+    const [s, d] = await this.db.batch(this.#candidateStmts(board, round));
+    return this.#merge(s, d, round);
+  }
+
+  #candidateStmts(board, round) {
+    return [
+      this.db.prepare("SELECT rows FROM seen WHERE board = ?1 AND round = ?2 ORDER BY page").bind(board, round),
+      this.db
+        .prepare("SELECT file, push, boo, arrow, detail_round AS detailRound, gone_round AS goneRound FROM detail WHERE board = ?1")
+        .bind(board),
+    ];
+  }
+
+  #merge(s, d, round) {
+    return mergeCandidates(
+      s.results.map((r) => JSON.parse(r.rows)),
+      d.results,
+      round,
+    );
   }
 
   async headline(board) {
@@ -54,31 +100,42 @@ export class D1Store {
     const db = this.db;
     switch (op.type) {
       case "seen":
-        return op.rows.map((r) =>
+        return [
           db
             .prepare(
-              `INSERT INTO article (board, file, title, author, posted, nrec, seen_round)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-               ON CONFLICT (board, file) DO UPDATE SET
-                 title = excluded.title, author = excluded.author,
-                 nrec = excluded.nrec, seen_round = excluded.seen_round`,
+              `INSERT INTO seen (board, page, round, rows) VALUES (?1, ?2, ?3, ?4)
+               ON CONFLICT (board, page) DO UPDATE SET round = excluded.round, rows = excluded.rows`,
             )
-            .bind(op.board, r.file, r.title, r.author, r.posted, r.nrec, op.round),
-        );
+            .bind(op.board, op.page, op.round, JSON.stringify(op.rows)),
+        ];
       case "detail":
         return [
           db
-            .prepare("UPDATE article SET push = ?3, boo = ?4, arrow = ?5, detail_round = ?6 WHERE board = ?1 AND file = ?2")
+            .prepare(
+              `INSERT INTO detail (board, file, push, boo, arrow, detail_round) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+               ON CONFLICT (board, file) DO UPDATE SET
+                 push = excluded.push, boo = excluded.boo, arrow = excluded.arrow, detail_round = excluded.detail_round`,
+            )
             .bind(op.board, op.file, op.counts.push, op.counts.boo, op.counts.arrow, op.round),
         ];
       case "gone":
-        return [db.prepare("UPDATE article SET seen_round = NULL WHERE board = ?1 AND file = ?2").bind(op.board, op.file)];
+        return [
+          db
+            .prepare(
+              `INSERT INTO detail (board, file, gone_round) VALUES (?1, ?2, ?3)
+               ON CONFLICT (board, file) DO UPDATE SET gone_round = excluded.gone_round`,
+            )
+            .bind(op.board, op.file, op.round),
+        ];
       case "headline":
         return [
           db
             .prepare(
-              `INSERT OR REPLACE INTO headline (board, nuser, size, cls, title, round, updated, items)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+              `INSERT INTO headline (board, nuser, size, cls, title, round, updated, items)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+               ON CONFLICT (board) DO UPDATE SET
+                 nuser = excluded.nuser, size = excluded.size, cls = excluded.cls, title = excluded.title,
+                 round = excluded.round, updated = excluded.updated, items = excluded.items`,
             )
             .bind(op.board, op.nuser, op.size, op.cls ?? "", op.title ?? "", op.round, op.updated, JSON.stringify(op.items)),
         ];
@@ -87,7 +144,11 @@ export class D1Store {
       case "prune":
         return [
           db.prepare("DELETE FROM headline WHERE round <> ?1").bind(op.round),
-          db.prepare("DELETE FROM article WHERE posted < ?1").bind(op.before),
+          // 頁數比上一輪少時，多出來的舊頁。
+          db.prepare("DELETE FROM seen WHERE round <> ?1").bind(op.round),
+          db
+            .prepare("DELETE FROM detail WHERE max(coalesce(detail_round, 0), coalesce(gone_round, 0)) < ?1")
+            .bind(op.detailBefore),
         ];
       case "job":
         return [db.prepare("INSERT OR REPLACE INTO job (id, v) VALUES (1, ?1)").bind(JSON.stringify(op.job))];
