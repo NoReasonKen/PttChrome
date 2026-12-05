@@ -4,7 +4,7 @@
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { ROUND_SEC, REUSE_SEC } from "../src/core.js";
+import { tick, ROUND_SEC, REUSE_SEC } from "../src/core.js";
 import { D1Store } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
 import { T0, siteFor, fakePtt, clockSleep, runRound } from "./fixtures.js";
@@ -114,6 +114,27 @@ describe("D1Store（本機 D1）", () => {
     });
   }, 30_000);
 
+  test("做完一輪後的 idle tick 不寫 D1，只有 1 次 D1 呼叫", async () => {
+    const cs = clockSleep(T0);
+    await runRound(new D1Store(raw), fakePtt(siteFor()), cs);
+    cs.advance(60_000);
+    const db = metered(raw);
+    const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store: new D1Store(db), clock: cs.clock, sleep: cs.sleep });
+    expect(r.idle).toBe(true);
+    expect(db.written).toEqual({});
+    expect(db.calls).toBe(1);
+  }, 30_000);
+
+  test("工作中的 child 固定 2 次 D1 呼叫（acquire＋release），其餘是 flush／讀取", async () => {
+    const db = metered(raw);
+    // 預算 0 ⇒ 只做 hot：acquire、最後的 flush、release
+    const r = await tick({ fetch: fakePtt(siteFor()).fetch, store: new D1Store(db), ...clockSleep(T0), cpuBudgetMs: 0 });
+    expect(r.tasks).toBe(1);
+    expect(r.storeCalls).toBe(2); // release 在回傳之後（finally）
+    expect(db.calls).toBe(3);
+    expect(db.written).toEqual({ "UPDATE lease": 2, "INSERT OR REPLACE": 1 });
+  }, 30_000);
+
   test("下一輪重搜同一頁是原地更新（1 列）；跨頁重複只算一次、本輪 404 的不算", async () => {
     const store = new D1Store(raw);
     const round = 1_800_000_000;
@@ -161,5 +182,30 @@ describe("D1Store（本機 D1）", () => {
     expect(await all("SELECT board, page FROM seen")).toEqual([{ board: "S", page: 1 }]);
     expect(await all("SELECT file FROM detail ORDER BY file")).toEqual([{ file: "gone-now" }, { file: "keep" }]);
     expect(await all("SELECT board FROM headline")).toEqual([{ board: "S" }]);
+  });
+
+  test("acquire 的三種結果：got（拿 lease、帶 job）／busy（沒過期）／idle（本輪做完，不寫 lease）", async () => {
+    const db = metered(raw);
+    const store = new D1Store(db);
+    const slot = 1_800_000_000;
+    const lease = async () => (await raw.prepare("SELECT until FROM lease WHERE id = 1").first()).until;
+    expect(await store.acquire(T0, T0 + 1000, slot)).toEqual({ status: "got", job: null });
+    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "busy", job: null });
+    await store.commit([{ type: "job", job: { slot, queue: [] } }]);
+    await store.release(T0 + 1000);
+    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "got", job: { slot, queue: [] } });
+    expect(await store.loadJob()).toEqual({ slot, queue: [] });
+    await store.release(T0 + 2000);
+
+    // 本輪做完：lease 過期也不拿（0 列），回 idle 和 job
+    const done = { slot, finishedAt: T0, queue: [] };
+    await store.commit([{ type: "job", job: done }]);
+    for (const k of Object.keys(db.written)) delete db.written[k];
+    expect(await store.acquire(T0 + 3000, T0 + 4000, slot)).toEqual({ status: "idle", job: done });
+    expect(db.written).toEqual({});
+    expect(await lease()).toBe(0);
+    // 上一輪做完的 job ⇒ 拿得到（tick 開新一輪）
+    expect(await store.acquire(T0 + 3000, T0 + 4000, slot + ROUND_SEC)).toEqual({ status: "got", job: done });
+    expect(await lease()).toBe(T0 + 4000);
   });
 });

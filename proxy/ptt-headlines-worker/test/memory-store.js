@@ -1,5 +1,5 @@
 // 測試用的 store：介面同 src/store.js 的 D1Store，資料放記憶體（表的形狀照 schema.sql）。
-import { mergeCandidates } from "../src/store.js";
+import { mergeCandidates, jobIdle } from "../src/store.js";
 
 export class MemoryStore {
   constructor() {
@@ -9,19 +9,26 @@ export class MemoryStore {
     this.details = new Map(); // `${board}/${file}` → { board, file, push, boo, arrow, detailRound, goneRound }
     this.heads = new Map();
     this.commits = 0;
+    this.calls = []; // 方法名，依呼叫順序
   }
-  async acquire(now, until) {
-    if (this.leaseUntil >= now) return false;
+  async acquire(now, until, slot) {
+    this.calls.push("acquire");
+    const job = this.job && structuredClone(this.job);
+    if (jobIdle(job, slot)) return { status: "idle", job };
+    if (this.leaseUntil >= now) return { status: "busy", job };
     this.leaseUntil = until;
-    return true;
+    return { status: "got", job };
   }
   async release(until) {
+    this.calls.push("release");
     if (this.leaseUntil === until) this.leaseUntil = 0;
   }
   async loadJob() {
+    this.calls.push("loadJob");
     return this.job && structuredClone(this.job);
   }
   async candidates(board, round) {
+    this.calls.push("candidates");
     const pages = [...this.seen.values()]
       .filter((s) => s.board === board && s.round === round)
       .sort((a, b) => a.page - b.page)
@@ -30,12 +37,15 @@ export class MemoryStore {
     return mergeCandidates(pages, details, round);
   }
   async headline(board) {
+    this.calls.push("headline");
     return this.heads.has(board) ? structuredClone(this.heads.get(board)) : null;
   }
   async headlines() {
+    this.calls.push("headlines");
     return [...this.heads.values()].sort((a, b) => b.nuser - a.nuser).map((h) => structuredClone(h));
   }
   async commit(ops) {
+    this.calls.push("commit");
     this.commits++;
     for (const op of ops) {
       const detail = (f) => {

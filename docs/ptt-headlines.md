@@ -46,9 +46,14 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
     `WITHOUT ROWID`。發布時刪掉超過 `REUSE_SEC` 的列（之後的輪次也用不到）。
   - `headline` 也改用 upsert；原本每篇一列的 `article` 表已在正式環境的 D1 手動 `DROP TABLE article`，
     `schema.sql` 也拿掉了。
+  - tick 只呼叫一次 `acquire`：一個 batch 裡 `UPDATE lease … AND NOT EXISTS (本輪已做完的 job)` 加讀 job。
+    本輪已做完、還不到下一輪 ⇒ UPDATE 不寫列，回 idle，也不放 lease（1 次 D1、0 列）；lease 被別的 child
+    拿著 ⇒ busy（skipped）。工作中的 child 固定 2 次 D1（acquire＋release），其餘是 flush 和 pick／finish 的讀取。
   - 寫入列數的規則（本機 miniflare 的 `meta.rows_written` 實測，正式環境計費是否相同未驗證）：主鍵不是
     INTEGER 的一般表另有主鍵索引，插新列或 `INSERT OR REPLACE` 算 2 列；`ON CONFLICT DO UPDATE` 更新
     既有列算 1 列；`WITHOUT ROWID` 表插入、更新都是 1 列；INTEGER 主鍵（`job`）的 REPLACE 是 1 列。
+  - 估計每輪約 700 列（一天約 3.4 萬）：搜尋頁 50–76、lease 約 200（只剩工作中的 child）、內文約 210、
+    job 約 170、頭條＋prune 約 60–80。
 - **CPU 10ms**：等待網路不算 CPU，但讀進來的回應要處理。偶爾超過會被容忍，持續超過會被中止（錯誤 1102）。
   - 第一版（2026-11-30）一次 tick 抓 25–30 頁，內文用 `text()` 解碼再數標籤，P90 35–54ms。
     Gossiping 的爆文頁有 50–350 KB，CPU 跟讀取量成正比。
@@ -67,10 +72,21 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
   - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 1.5＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.6＋
     每列 0.013）到 `cpuBudgetMs` 就不再開始新的 task（至少做一個）：每個 cron 的第一個 child 預算 2、之後 3.5（`fanOut` 的 `firstBudgetMs`／`budgetMs`），每次約 2–4 個 task。實際 CPU
     約是估計的 1.2–1.5 倍，每分鐘第一個 child 另外多幾 ms（暖機），所以預算比 7ms 的目標低。child
-    自己拿 lease，兩個 cron 重疊時後來的 child 回報 skipped，那個 parent 就停。parent 每次呼叫前睡
+    自己拿 lease（本輪已做完時不拿，直接回 idle），兩個 cron 重疊時後來的 child 回報 skipped，那個 parent 就停。parent 每次呼叫前睡
     1 秒，job 也記著最後一個請求的時間，所以 child 之間的請求也至少隔 1 秒。
+  - pick／finish 開始前先預估（`predictCost`）：（開始前的 flush＋pick／finish 各 1 次 D1）× 0.6＋列數 × 0.013。
+    列數：pick 用 search 交給它的頁數 × 20（`{ t: "pick", b, pages }`，404 ⇒ 0 頁），finish 用 pick 讀到的
+    列數（`{ t: "finish", b, n }`）。已做過 task 且估計＋預估 > 預算 ⇒ 停，留給下一個 child。cron 的第一個
+    child（`fanOut` 經 `Ticker.run(budget, first)` 傳 `first`）遇到預估 > 預算的 task 就一個都不做，回 0 個 task；
+    之後的 child 不帶 `first`，一定至少做一個，所以不會一直推下去。search／detail 照舊（頁面大小影響不大）。
+  - 2026-12-02 台灣尖峰（Workers Logs）：8 小時 child P99 9ms、每小時 P99 最高 11ms。超過 10ms 的多半是
+    大板（190–230 列）的 pick／finish：每列實際約 0.011ms（離峰）／0.015ms（尖峰），原本的 0.003 把 200 列
+    估成 0.6ms、實際約 3ms；前面已做過 detail／search，或剛好是 cron 第一個 child 的就會超過。尖峰時平台本身
+    慢 15–20%，約 0.2% 的隨機尖峰估計擋不掉。改成上面的列成本和預估，並把 idle 檢查併進 `acquire` 省 1 次 D1。
   - 一個 child 約 5 秒（請求間隔），一分鐘最多 15 個 child、35–45 個 task。尖峰一輪約 350 個 ptt.cc
-    請求＋90 個 pick／finish ⇒ 約 12 分鐘做完，在 30 分鐘內。
+    請求＋90 個 pick／finish ⇒ 約 12 分鐘做完，在 30 分鐘內。用記憶體 store 模擬約 420 個 task 的尖峰輪
+    （3 個 200 列的大板）：改之前 253 個 child、17 分鐘；只加預估會到 283 個、19 分鐘；加上少 1 次 D1 是
+    205 個、14 分鐘。
 
 ## API（公開、唯讀）
 

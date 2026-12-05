@@ -48,6 +48,8 @@ const MAX_SEARCH_PAGES = 30;
 // 2026-12-02 Workers Logs：candidates 每列實際約 0.011ms（離峰）、0.015ms（台灣尖峰），原本的 0.003
 // 把大板（190–230 列）的 pick／finish 估成 0.6ms、實際約 3ms，超過 10ms 的 child 多半是這種 ⇒ row 調到 0.013。
 export const CPU_COST = { fixed: 1.5, fetch: 0.5, perMB: 4, store: 0.6, row: 0.013 };
+// 一頁搜尋結果最多幾列：pick 開始前用頁數估 candidates 的列數。
+const ROWS_PER_PAGE = 20;
 const FETCH_TIMEOUT_MS = 15000;
 
 // ---- 純函式 ----
@@ -249,7 +251,8 @@ const HANDLERS = {
   async search({ b, p }, { get, job, read }) {
     const url = searchUrl(b, p);
     const res = await get(url);
-    if (res.status === 404) return { next: [{ t: "pick", b }] };
+    // pick／finish 帶著頁數／列數，tick 開始前才估得到它們的 CPU（predictCost）。
+    if (res.status === 404) return { next: [{ t: "pick", b, pages: p - 1 }] };
     if (!res.ok) throw new HttpError(url, res.status);
     const html = await res.text();
     read(html.length * 2);
@@ -260,7 +263,7 @@ const HANDLERS = {
     return {
       // 一頁一個 op（store 存成一列）：同一頁重試會蓋掉，不會重複。
       ops: fresh.length ? [{ type: "seen", board: b, page: p, round: job.slot, rows: fresh }] : [],
-      next: [more ? { t: "search", b, p: p + 1 } : { t: "pick", b }],
+      next: [more ? { t: "search", b, p: p + 1 } : { t: "pick", b, pages: fresh.length ? p : p - 1 }],
     };
   },
 
@@ -268,7 +271,7 @@ const HANDLERS = {
     const rows = await store.candidates(b, job.slot);
     rowsRead(rows.length);
     const files = pickDetail(rows, job.now, job.slot);
-    return { next: [...files.map((f) => ({ t: "detail", b, f })), { t: "finish", b }] };
+    return { next: [...files.map((f) => ({ t: "detail", b, f })), { t: "finish", b, n: rows.length }] };
   },
 
   async detail({ b, f }, { get, job, read }) {
@@ -306,13 +309,25 @@ const HANDLERS = {
 // 某個 task 重試 MAX_TRIES 次仍失敗時：search 用已搜到的部分繼續；其他直接略過
 // （detail 略過 ⇒ 該篇用列表分數；hot 失敗 ⇒ 本輪結束，保留上一輪頭條）。
 function giveUp(task) {
-  return task.t === "search" ? [{ t: "pick", b: task.b }] : [];
+  return task.t === "search" ? [{ t: "pick", b: task.b, pages: task.p - 1 }] : [];
 }
 
 const FETCHING = new Set(["hot", "search", "detail"]);
 
+// 不抓 ptt.cc 的 task 開始前估它的 CPU（ms）：開始前的 flush（有東西要寫時）＋ handler 的 D1 呼叫
+// （pick、finish 各 1 次）＋ candidates 的列數（pick 用頁數 × 20，finish 用 pick 看到的列數；舊版 job 裡沒帶的當 0）。
+// 抓 ptt.cc 的 task 回 0：照舊做完再看 cpuEst（實測頁面大小對 CPU 影響不大）。
+export function predictCost(task, needFlush) {
+  if (FETCHING.has(task.t)) return 0;
+  const rows = task.t === "pick" ? (task.pages ?? 0) * ROWS_PER_PAGE : task.t === "finish" ? (task.n ?? 0) : 0;
+  const calls = (needFlush ? 1 : 0) + (task.t === "pick" || task.t === "finish" ? 1 : 0);
+  return CPU_COST.store * calls + CPU_COST.row * rows;
+}
+
 // 一次 tick（fanOut 的一個 child）。fetch／store／clock／sleep 都由呼叫端注入。
-// 估計的 CPU（CPU_COST）到 cpuBudgetMs 就不再開始新的 task，但至少做一個；
+// 估計的 CPU（CPU_COST）到 cpuBudgetMs、或加上下一個 task 的預估（predictCost）會超過，就不再開始新的
+// task，但至少做一個。例外：first（cron 的第一個 child，有暖機）遇到預估超過整個預算的 task 就一個都不做，
+// 留給下一個 child（fanOut 只有第一次傳 first，之後的 child 一定至少做一個，不會一直推下去）。
 // subrequestLimit 和 wallMs 是保險。
 export async function tick({
   fetch,
@@ -321,6 +336,7 @@ export async function tick({
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = () => {},
   cpuBudgetMs = 5,
+  first = false,
   subrequestLimit = 45,
   wallMs = 20000,
   flushEvery = 5,
@@ -337,21 +353,25 @@ export async function tick({
       return typeof v === "function" ? (...a) => (storeCalls++, v.apply(t, a)) : v;
     },
   });
+  const slot = Math.floor(t0 / 1000 / ROUND_SEC) * ROUND_SEC;
   const lease = t0 + wallMs + FETCH_TIMEOUT_MS + 5000;
-  if (!(await store.acquire(t0, lease))) {
+  // 一次 D1 呼叫拿 lease 並讀 job。本輪已做完、還不到下一輪 ⇒ idle：不拿也不放 lease。
+  // 一輪做完後每分鐘的 cron 都會走到這裡，lease 的兩次 UPDATE 是 D1 寫入（免費一天 10 萬列），不寫就省下來。
+  const got = await store.acquire(t0, lease, slot);
+  if (got.status === "idle") return { idle: true, job: got.job };
+  if (got.status !== "got") {
     log("上一個 tick 還沒結束，跳過");
     return { skipped: true };
   }
   try {
-    let job = await store.loadJob();
-    const slot = Math.floor(t0 / 1000 / ROUND_SEC) * ROUND_SEC;
+    let job = got.job;
     let dirty = false;
-    if (!job || (job.finishedAt && job.slot < slot)) {
+    // 拿得到 lease ⇒ job 不是本輪已做完的（acquire 的條件）：沒有 job 或上一輪做完了就開新一輪。
+    if (!job || job.finishedAt) {
       job = { slot, now: Math.floor(t0 / 1000), startedAt: t0, queue: [{ t: "hot" }], boards: {}, fetches: 0, done: 0, errors: [] };
       dirty = true;
       log(`開始新一輪 ${new Date(t0).toISOString()}`);
     }
-    if (job.finishedAt) return { idle: true, job };
 
     let pending = [];
     let fetches = 0;
@@ -382,11 +402,16 @@ export async function tick({
     };
     const ctx = { get, store, job, read: (n) => (bytes += n), rowsRead: (n) => (rows += n) };
 
-    // 保留：最後一次 flush ＋ release ＋ pick／finish 自己的讀取。
+    // 保留：最後一次 flush ＋ release ＋ pick／finish 自己的讀取（acquire 已算在 storeCalls）。
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
-      if (tasks > 0 && cpuEst() >= budget) break;
+      const cost = predictCost(task, pending.length > 0 || dirty);
+      if (tasks > 0 && (cpuEst() >= budget || cpuEst() + cost > budget)) break;
+      if (tasks === 0 && first && cost > budget) {
+        log(`第一個 child 不做 ${task.t} ${task.b ?? ""}（預估 ${cost.toFixed(1)}ms），留給下一個`);
+        break;
+      }
       if (fetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs) break;
       if (!FETCHING.has(task.t)) await flush(); // pick／finish 要讀到前面寫進 store 的資料
       job.queue.shift();
@@ -443,7 +468,8 @@ export function tickSummary(r) {
 // cron 的 parent：連續呼叫 child（run 回傳 tickSummary）最多 maxCalls 次或 wallMs 內，
 // child 回報 idle／finished／skipped（另一個 parent 的 child 拿著 lease）／retry（ptt.cc 暫時錯誤，
 // 下一分鐘再試）或呼叫失敗就停。
-// 每次呼叫傳 CPU 預算給 child：每個 cron 的第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs；之後用 budgetMs。budgetMs 原本 4：2026-12-01 台灣尖峰 P999 幾乎都超過 10ms、P99 偶爾超過，調成 3.5 留餘裕。
+// 每次呼叫傳 CPU 預算給 child：每個 cron 的第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs，
+// 並傳 first = true（預估比預算重的 task 它不做，回 0 個 task，由下一個 child 做）；之後用 budgetMs。budgetMs 原本 4：2026-12-01 台灣尖峰 P999 幾乎都超過 10ms、P99 偶爾超過，調成 3.5 留餘裕。
 // parent 自己不碰 D1 和 ptt.cc。每次呼叫前先睡 GAP_MS：child 的第一個請求和上一個 child
 // 的最後一個請求至少隔 1 秒（child 內的請求由 tick 自己隔開）。
 export async function fanOut({
@@ -461,7 +487,8 @@ export async function fanOut({
     await sleep(GAP_MS);
     let r;
     try {
-      r = await run(results.length === 0 ? firstBudgetMs : budgetMs);
+      const first = results.length === 0;
+      r = await run(first ? firstBudgetMs : budgetMs, first);
     } catch (e) {
       r = { error: e.message };
     }

@@ -1,5 +1,5 @@
 // core.js 的 store 介面在 D1 上的實作。schema 在 ../schema.sql。
-// 每個方法都是一次 D1 呼叫（commit、candidates 都用一個 db.batch），core.tick 依此計 subrequest 預算。
+// 每個方法都是一次 D1 呼叫（commit、candidates、acquire 都用一個 db.batch），core.tick 依此計 subrequest 預算。
 //
 // D1 免費方案一天最多寫 10 萬列，所以寫入照「列數」設計（2026-12-01 實測 wrangler d1 insights）：
 // - 搜尋結果一頁一列（seen，rows 是 JSON），不再每篇文章一列：原本每輪每篇都因 seen_round 改變重寫一次，
@@ -35,18 +35,31 @@ export function mergeCandidates(pages, details, round) {
   return [...out.values()];
 }
 
+// 本輪（slot）已做完：跟 acquire 的 SQL 條件一致（finishedAt 不是 null 且 slot ≥ 本輪）。
+export const jobIdle = (job, slot) => job?.finishedAt != null && job.slot >= slot;
+
 export class D1Store {
   constructor(db) {
     this.db = db;
   }
 
   // 只有 lease 過期（until < now）才拿得到；D1 是強一致的，可以當鎖。
-  async acquire(now, until) {
-    const r = await this.db
-      .prepare("UPDATE lease SET until = ?1 WHERE id = 1 AND until < ?2")
-      .bind(until, now)
-      .run();
-    return r.meta.changes === 1;
+  // 本輪（slot）的 job 已做完 ⇒ 不拿 lease（UPDATE 不寫列）：一輪做完後每分鐘的 cron 都會走到這裡。
+  // UPDATE 和讀 job 放在同一個 batch：一個 subrequest，讀到的是拿到 lease 之後的進度。
+  // 回傳 { status, job }：got（拿到 lease）／idle（本輪已做完，沒拿 lease）／busy（別的 child 拿著）。
+  async acquire(now, until, slot) {
+    const [u, j] = await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE lease SET until = ?1 WHERE id = 1 AND until < ?2 AND NOT EXISTS (
+             SELECT 1 FROM job WHERE id = 1 AND json_extract(v, '$.finishedAt') IS NOT NULL AND json_extract(v, '$.slot') >= ?3)`,
+        )
+        .bind(until, now, slot),
+      this.db.prepare("SELECT v FROM job WHERE id = 1"),
+    ]);
+    const r = j.results[0];
+    const job = r ? JSON.parse(r.v) : null;
+    return { status: u.meta.changes === 1 ? "got" : jobIdle(job, slot) ? "idle" : "busy", job };
   }
 
   async release(until) {
