@@ -121,6 +121,12 @@ function ageText(now, posted) {
   return h < 1 ? `${Math.round(h * 60)} 分` : `${h.toFixed(1)} 時`;
 }
 
+// 分數跨好幾個數量級（大板爆文上百、24 小時前的文章不到 1）：三位有效數字，大數不留小數。
+function fmtNum(x) {
+  if (!Number.isFinite(x)) return "—";
+  return Math.abs(x) >= 100 ? String(Math.round(x)) : String(Number(x.toPrecision(3)));
+}
+
 function renderPage(boards, job) {
   const now = Date.now() / 1000;
   const status = job
@@ -137,7 +143,7 @@ function renderPage(boards, job) {
         .map(
           (i) => `<li><span class="n">${i.detailed ? `${i.push}推 ${i.boo}噓 ${i.arrow}→` : `${i.nrec >= 100 ? "爆" : i.nrec} 分`}</span>
 <a href="${esc(articleUrl(h.board, i.file))}">${esc(i.title)}</a>
-<span class="m">${esc(i.author)}・${ageText(now, i.posted)}前${i.cached ? "・快取" : ""}</span></li>`,
+<span class="m">${esc(i.author)}・${ageText(now, i.posted)}前・<span class="s" title="分子 ${fmtNum(i.num)}，本輪開始時的分數">分數 ${fmtNum(i.score)}</span>${i.cached ? "・快取" : ""}</span></li>`,
         )
         .join("")}</ol></section>`,
     )
@@ -155,7 +161,7 @@ h2{font-size:18px;margin:28px 0 6px;border-bottom:1px solid var(--line);padding-
 h2 small{color:var(--muted);font-weight:normal;font-size:13px}
 ol{margin:0;padding-left:28px}li{margin:4px 0}
 .n{display:inline-block;min-width:8.5em;color:var(--muted);font-variant-numeric:tabular-nums;font-size:13px}
-.m{color:var(--muted);font-size:12px;margin-left:6px}
+.m{color:var(--muted);font-size:12px;margin-left:6px}.s{font-variant-numeric:tabular-nums}
 </style></head><body>
 <header><h1>PTT 看板頭條</h1><p>${esc(status)}</p><nav>${nav}</nav></header>
 ${sections || "<p>還沒有頭條。</p>"}
