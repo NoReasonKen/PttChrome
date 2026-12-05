@@ -1115,6 +1115,10 @@ function markReadRejected(rowTexts) {
 // → rebuild → 往上補頁」整段；過了還沒套用就放棄，免得很久以後的某次補頁突然
 // 把畫面拉走。
 const PENDING_VIEWPORT_MAX_MS = 10000;
+// How long a list rebuilt to return to the reader's place (#366) keeps the
+// picture the reader left while the rows of that place are read in
+// (holdsForViewport). A PTT slower than this shows its landing page first.
+const VIEWPORT_HOLD_MAX_MS = 1500;
 // How long PTT lists the user list from one snapshot of its users before it
 // takes another on the next page it reads (talk.c USERLIST_SNAPSHOT_EXPIRE_SECS).
 const USER_LIST_SNAPSHOT_MS = 10000;
@@ -1159,6 +1163,13 @@ export function ListSession(core, view, termBuf, queue) {
   // { topNum, topPinnedKey, scrollFrac, boardName, mode, cursorNum, matchBoardOnly, at } / null。
   // 見 _adoptPendingViewport / _tryApplyPendingViewport、docs/reading-record.md。
   this._pendingViewport = null;
+  // A post or a new mail started over the list shown (#366,
+  // beginExternalNavigation's park): the rebuild that ends it returns to the
+  // reader's place and holds the picture until it is there (_viewportHold).
+  this._returnToPlace = false;
+  // { until, timer } while the screen keeps the list as the reader left it
+  // (holdsForViewport); null otherwise.
+  this._viewportHold = null;
   // The list's board when help was asked for (_beginHelp): the native excursion
   // clears _boardName, and a closed help sheet gives it back (resumeAfterHelp).
   this._helpBoard = null;
@@ -1711,6 +1722,7 @@ ListSession.prototype = {
         // 驗證要在 _rebuild **之前**：它自己那次重繪的 applyScrollAfterRender 就會
         // 嘗試套用待還原的錨。
         this._adoptPendingViewport(facts);
+        this._startViewportHold();
         this._rebuild(facts);
         return this._presented();
       case 'handoff-article':
@@ -1731,6 +1743,7 @@ ListSession.prototype = {
         this._resumeBuffer(facts);
         return this._presented();
       case 'resume-in-place':
+        this._returnToPlace = false;
         this._markLandedRead(facts);
         this._resumeInPlace(facts);
         return this._presented();
@@ -1813,6 +1826,7 @@ ListSession.prototype = {
     // 舊的那份 —— 這時量到的是空的。
     const pos = park || this.readingPosition();
     if (pos && pos.board != null) recordFor(this._core).noteBehindList(pos);
+    this._returnToPlace = !!park;
     // PTT's cursor known on that row already (no command on the wire) ⇒ no jump.
     const parked = this._serverNum === (park && park.cursorNum) && this._queue.idle;
     const parkNum = park && park.cursorNum != null && !parked ? park.cursorNum : null;
@@ -4017,6 +4031,7 @@ ListSession.prototype = {
 
   _onScrollFrame: function() {
     if (this.state !== 'active' || this._renderMode !== 'buffer') return;
+    if (this._viewportHold) return;
     const screen = this._screen();
     if (!screen || !screen.getListScrollTop) return;
     const px = screen.getListScrollTop();
@@ -5593,6 +5608,8 @@ ListSession.prototype = {
     this._topPinnedKey = null;
     this._scrollFrac = 0;
     this._dropPendingViewport('cleanup');
+    this._returnToPlace = false;
+    this._endViewportHold();
     this._userListResync = null;
     this._userListReturn = null;
     // 真的離開看板了：身後的列表紀錄跟著作廢。
@@ -5755,24 +5772,82 @@ ListSession.prototype = {
   // 就繼續等補頁；已確認到底（_edgeDown）時才接受夾住（原生也只能停在那裡）。
   _tryApplyPendingViewport: function(seq, rowH, maxScrollTop) {
     const p = this._pendingViewport;
+    const verdict = this._pendingViewportVerdict(seq, rowH, maxScrollTop);
+    if (verdict === 'apply') {
+      this._topNum = p.topNum;
+      this._topPinnedKey = p.topPinnedKey;
+      this._scrollFrac = p.scrollFrac || 0;
+      this._diag('listSession.viewportRestore', { action: 'applied', topNum: p.topNum });
+      this._pendingViewport = null;
+    } else if (verdict === 'drop') this._dropPendingViewport('lost');
+  },
+
+  // Where the restore of the pending viewport stands (_tryApplyPendingViewport):
+  // 'apply' (its top row is read in and the list scrolls to it), 'wait' (rows
+  // still to read), 'drop' (it will not come) or null (none to apply here).
+  _pendingViewportVerdict: function(seq, rowH, maxScrollTop) {
+    const p = this._pendingViewport;
     // adopted：一定要等 rebuild 驗證過才套用。同一次 resume 的 'resume-buffer'
     // 先重繪一次，那時緩衝還是切原生之前的舊內容、錨找得到 ⇒ 在那裡消費掉的話，
     // 緊接著的 rebuild 清空緩衝＋_seedAnchors 又把錨蓋回 PTT 分頁頂端。
-    if (!p || !p.adopted) return;
-    if (this.state !== 'active' || this._renderMode !== 'buffer') return;
+    if (!p || !p.adopted) return null;
+    if (this.state !== 'active' || this._renderMode !== 'buffer') return null;
     const pos = this._pendingTopPos(seq);
     const frac = p.scrollFrac || 0;
-    if (pos !== -1 && (this._edgeDown || pos * rowH + frac <= maxScrollTop)) {
-      this._topNum = p.topNum;
-      this._topPinnedKey = p.topPinnedKey;
-      this._scrollFrac = frac;
-      this._diag('listSession.viewportRestore', { action: 'applied', topNum: p.topNum });
-      this._pendingViewport = null;
-      return;
-    }
+    if (pos !== -1 && (this._edgeDown || pos * rowH + frac <= maxScrollTop)) return 'apply';
     // 到頂了還不在緩衝（被黑名單藏掉之類）＝不會再出現；逾時＝不要在很久以後拉畫面。
-    if ((pos === -1 && this._edgeUp) || Date.now() - p.at > PENDING_VIEWPORT_MAX_MS)
-      this._dropPendingViewport('lost');
+    if ((pos === -1 && this._edgeUp) || Date.now() - p.at > PENDING_VIEWPORT_MAX_MS) return 'drop';
+    return 'wait';
+  },
+
+  // A post or a new mail returns the list rebuilt from PTT's page, which holds
+  // the reader's place only once the rows around it are read in (#366). Drawn
+  // at once, the list would show PTT's landing page and move to the reader's
+  // place a moment later. While the screen still shows the list as the reader
+  // left it, the rebuild keeps that picture instead (holdsForViewport).
+  _startViewportHold: function() {
+    const back = this._returnToPlace;
+    this._returnToPlace = false;
+    this._endViewportHold();
+    const p = this._pendingViewport;
+    const screen = this._screen();
+    if (!back || !p || !p.adopted || !screen?.hasListViewport?.()) return;
+    const self = this;
+    this._viewportHold = {
+      until: performance.now() + VIEWPORT_HOLD_MAX_MS,
+      // The hold ends on a frame: with PTT silent, this one draws the list.
+      timer: setTimeout(function() {
+        if (!self._viewportHold) return;
+        self._viewportHold.timer = null;
+        self._forceRedraw();
+      }, VIEWPORT_HOLD_MAX_MS)
+    };
+    this._diag('listSession.viewportHold', { action: 'start', topNum: p.topNum });
+  },
+
+  _endViewportHold: function() {
+    const hold = this._viewportHold;
+    if (!hold) return;
+    if (hold.timer) clearTimeout(hold.timer);
+    this._viewportHold = null;
+    this._diag('listSession.viewportHold', { action: 'end' });
+  },
+
+  // Whether the list's frame is held back (term_view's buffer branch): rows
+  // are read in, nothing is drawn, and the screen keeps the list as the
+  // reader left it, until the reader's place is in the rows and the frame
+  // drawn shows it at once. Ends when the place is reached or given up, or
+  // after VIEWPORT_HOLD_MAX_MS.
+  holdsForViewport: function() {
+    if (!this._viewportHold) return false;
+    const rowH = this._rowHeight();
+    const seq = this._sequence();
+    const verdict = this._screen() && rowH > 0 && seq.length
+      ? this._pendingViewportVerdict(seq, rowH, this._maxScrollTop())
+      : null;
+    if (verdict === 'wait' && performance.now() < this._viewportHold.until) return true;
+    this._endViewportHold();
+    return false;
   },
 
   // 待還原的錨（已驗證）現在在序列的第幾個位置；-1＝沒有／還沒進緩衝。
@@ -5914,6 +5989,8 @@ ListSession.prototype = {
   // （merge/evict/prune），位置留不住、錨留得住。
   captureScrollAnchor: function() {
     this._capturedAnchor = null;
+    // The screen still shows the list the reader left, not these rows.
+    if (this._viewportHold) return;
     if (this._anchorOverride) {
       // 這一幀的錨由 action 指定（開文落地／End/Home／re-seed），不從 DOM 擷取。
       this._anchorOverride = false;

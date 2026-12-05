@@ -1067,7 +1067,14 @@ TermView.prototype = {
         } else {
           windowLines = this._listWindowLines || null;
         }
-        if (windowLines) {
+        if (windowLines && !isBrdList && lsSession && lsSession.holdsForViewport &&
+            this.buf.listRenderMode === 'buffer' && lsSession.holdsForViewport()) {
+          // A list rebuilt to return to the reader's place (a post, #366) has
+          // read its rows in, and they do not reach that place yet: the screen
+          // keeps the list as the reader left it, so the first frame drawn is
+          // the one at the reader's place, not PTT's landing page.
+          this._heldFrame = true;
+        } else if (windowLines) {
           // Deleted and blacklisted articles are rows here as on the native grid
           // (deleted shown as-is, blacklist → 通知列, #366): the same annotation rules
           // as the functionMode / native mirror paths below.

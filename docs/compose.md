@@ -287,7 +287,11 @@ fills, pinned syncs), so before `Ctrl-P` the session parks it on the reader's se
 `reading_record.landingCursorNum`), in PTT's numbers (the held list's minus its offset, #359, since the list returns
 rebuilt at PTT's numbers), as the bookmark's list and calls `beginExternalNavigation({ park: true })`, which queues
 `<number>⏎` (`park-jump`) first. The rebuild then lands on that row and the reading record's restore
-(`listRecordMatches`) puts back the viewport. A reply parks nothing: PTT's cursor is on the article replied to. A park that
+(`listRecordMatches`) puts back the viewport. PTT's page often does not reach the reader's viewport yet (the rows above
+it are read in a page later), so the rebuild draws nothing until it does: the screen keeps the list as the reader left
+it, and the first frame drawn is the one at the reader's place (`ListSession.holdsForViewport`, at most 1.5 s, then
+PTT's page is shown and the restore follows as before). Drawn at once, the list showed PTT's page and moved to the
+reader's place a moment later, both when the post page opened and after the post. A reply parks nothing: PTT's cursor is on the article replied to. A park that
 fails lets the sequence run from where PTT's cursor is, and the list returns to PTT's page instead. Guarded by
 `compose_session.test.js` "the list a post or a new mail returns to", `list_session.test.js` "parking PTT's cursor" and the
 offline `mobile_compose_post_return`.

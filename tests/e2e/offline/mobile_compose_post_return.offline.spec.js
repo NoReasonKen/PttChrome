@@ -11,6 +11,8 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { reviewShot } = require('../helpers/shots');
+const { touchDrag, nextFrames } = require('../helpers/real_input');
+const { waitScrollStable, installPaintedFrameProbe } = require('../helpers/layout');
 const { scene, stepsOf, keysOf, label, byKey, arm, fake, allAnswered, quiet, listActive, boot, guardHits } =
   require('../helpers/compose_scene');
 
@@ -125,6 +127,44 @@ const keysSince = async (page, n) => (await sentSince(page, n)).filter((s) => !/
 const card = (page, num) =>
   page.locator('#mainContainer .listCard').filter({ has: page.locator('.listCardNum', { hasText: new RegExp('^' + num + '$') }) });
 
+// From now on, every frame the list is painted in: the card at the top of its
+// viewport (its number) and how far that card's top is from the viewport's
+// top, also under the post page's dimmed progress box. A frame without the
+// list (PTT's own screen) is recorded as null. Measured after the frame's
+// layout, as it is painted (helpers/layout.js#installPaintedFrameProbe).
+async function sampleListFrames(page) {
+  await installPaintedFrameProbe(page);
+  await page.evaluate(() => {
+    const frames = [];
+    window.__listFrames = frames;
+    const sample = () => {
+      if (window.__listFrames !== frames) return window.__paintedFrame.remove(sample);
+      const view = document.querySelector('#mainContainer .listBodyView');
+      let shown = null;
+      if (view && view.isConnected) {
+        const r = view.getBoundingClientRect();
+        const top = [...view.querySelectorAll('.listCard')].find((c) => c.getBoundingClientRect().bottom > r.top + 1);
+        if (r.height > 0 && top)
+          shown = {
+            num: top.querySelector('.listCardNum')?.textContent.trim(),
+            offset: Math.round(top.getBoundingClientRect().top - r.top)
+          };
+      }
+      frames.push(shown);
+    };
+    window.__paintedFrame.add(sample);
+  });
+}
+const listFrames = (page) =>
+  page.evaluate(() => {
+    const frames = window.__listFrames;
+    window.__listFrames = null;
+    return frames;
+  });
+// The frames the list was shown in, consecutive repeats folded.
+const shownFrames = (frames) =>
+  frames.filter(Boolean).filter((f, i, a) => i === 0 || f.num !== a[i - 1].num || f.offset !== a[i - 1].offset);
+
 // The reader opens the post page, writes, picks the category and sends.
 async function post(page) {
   const probe = stepsOf(abortFx, 'list', 'post-left').map((s, i, a) => ({ ...s, list: i === a.length - 1 }));
@@ -165,6 +205,60 @@ test.describe('the list after a post (offline)', () => {
     expect(await topNum(page)).toBe(top);
     await reviewShot(page, 'list-after-post');
   });
+
+  // The owner's phone (#366): on a busy board scrolled up, an article
+  // selected mid-screen, the list came back where it was after a post, but
+  // moved by about half a row and back on the way. The list is rebuilt from
+  // PTT's page twice: when the post page opens (PTT is asked first, and the
+  // reader may cancel there) and when the post is sent.
+  for (const outcome of ['sent', 'cancelled']) {
+    test(`a list scrolled mid-board comes back in its first frame where the reader left it (post ${outcome})`, async ({ page }) => {
+      await boot(page);
+      await installBoard(page, { total: 200, deleted: null, cursor: 200 });
+      await listActive(page);
+      await quiet(page);
+      // The reader scrolls up by a few rows and a part of one, then moves
+      // the selection up into view, where the list centres it.
+      const view = page.locator('#mainContainer .listBodyView');
+      const box = await view.boundingBox();
+      const x = box.x + 40;
+      await touchDrag(page, { x, y: box.y + 60 }, { x, y: box.y + 60 + 150 }, 12);
+      await waitScrollStable(page, '#mainContainer .listBodyView');
+      for (let i = 0; i < 4; ++i) await page.keyboard.press('ArrowUp');
+      await waitScrollStable(page, '#mainContainer .listBodyView');
+      await listActive(page);
+      await quiet(page);
+      const mid = await selectedNum(page);
+      expect(mid).toBeLessThan(200);
+      await sampleListFrames(page);
+      await nextFrames(page);
+      const before = (await page.evaluate(() => window.__listFrames.slice(-1)))[0];
+      expect(before).not.toBeNull();
+      expect(before.offset).not.toBe(0);
+
+      if (outcome === 'sent') await post(page);
+      else {
+        const probe = stepsOf(abortFx, 'list', 'post-left').map((s, i, a) => ({ ...s, list: i === a.length - 1 }));
+        await arm(page, probe);
+        await byKey(page, '__post').tap();
+        await allAnswered(page);
+        await page.locator('textarea[name="composeText"]').fill('not sent');
+        await page.getByRole('button', { name: await label(page, 'composePage_cancel') }).first().tap();
+        await page.getByRole('button', { name: await label(page, 'composePage_keepDraft') }).tap();
+      }
+      await listActive(page);
+      await quiet(page);
+      // The reader's place is restored, and a frame shows it.
+      await page.waitForFunction(() => !window.__app.listSession._pendingViewport);
+      await nextFrames(page);
+      const frames = await listFrames(page);
+      expect(await guardHits(page)).toBe(0);
+      expect(await selectedNum(page)).toBe(mid);
+      // Every frame the list is drawn in is the one the reader left: no
+      // frame at another row or offset first.
+      expect(shownFrames(frames)).toEqual([before]);
+    });
+  }
 
   test('a post sent while PTT\'s cursor stands in a run of deleted articles returns to a list that shows them', async ({ page }) => {
     await boot(page);
