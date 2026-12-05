@@ -361,9 +361,21 @@ PageRoute.prototype = {
       landing: null
     };
     this._run = run;
-    if (this._inFlight) this._waiting = run;
-    else this._start(run);
+    this._queueRun(run);
     return true;
+  },
+
+  // A run starts once the step on the wire has answered. A step another
+  // owner's flush dropped while it was queued (flushPending, a disconnect's
+  // flush) never answers: it holds no later run back.
+  _queueRun: function(run) {
+    if (this._inFlight && this._port.stepQueued && !this._port.stepQueued()) this._inFlight = false;
+    if (this._inFlight) {
+      this._waiting = run;
+      return;
+    }
+    this._waiting = null;
+    this._start(run);
   },
 
   _end: function(run, result) {
@@ -803,7 +815,9 @@ function gemDirectoryOpened(facts, title, picked) {
 // verified by the board name on the cursor row, with no scan.
 //
 // The first step runs only on a verified screen: the port's screen when the
-// queue is idle, else the answer to a \f queued behind the commands ahead.
+// queue is idle, else the answer to a \f queued behind the commands ahead
+// (also sent when the idle screen shows the list's title over a footer PTT
+// wrote a message on).
 // Every later step goes to the head of the queue (step.next), so no command
 // queued meanwhile comes between the confirmation and the caller's act.
 // Each step has the list's budget, the run 4 s in all; every failure stops on
@@ -841,8 +855,9 @@ const SUB_TITLE_RE = /(系列|文摘)《[^》]*》\s*$/;
 // Which list of the board `boardLower` the title row shows: 'results' by its
 // tail (menu.c#showtitle), 'full' without one (the tail can be omitted with a
 // long board description), null for another board, no article list title or
-// the 文摘 tail (no article list any more).
-function titleList(row0, boardLower) {
+// the 文摘 tail (no article list any more). Under the legacy caption 文章選讀
+// only the title tells search results from the full list.
+export function titleList(row0, boardLower) {
   const key = parseBoardKey(row0 || '');
   if (key == null) return null;
   const name = boardNameFromKey(key);
@@ -938,8 +953,7 @@ Object.assign(PageRoute.prototype, {
     if (!run) return false;
     if (this._run) this._end(this._run, { arrived: false, reason: NOT_ARRIVED.SUPERSEDED, stoppedAt: this._run.step });
     this._run = run;
-    if (this._inFlight) this._waiting = run;
-    else this._start(run);
+    this._queueRun(run);
     return true;
   },
 
@@ -953,8 +967,11 @@ Object.assign(PageRoute.prototype, {
     if (!this._port.connected()) return this._locateEnd(run, NOT_ARRIVED.DISCONNECTED);
     if (this._port.idle && this._port.idle()) {
       const screen = this._port.screen() || {};
-      if (!this._locateVerified(run, screen)) return this._locateEnd(run, NOT_ARRIVED.UNEXPECTED);
-      return this._locateFirst(run, screen);
+      if (this._locateVerified(run, screen)) return this._locateFirst(run, screen);
+      // Only the list's title, header and rows: PTT wrote a row over its
+      // footer since (a waterball, a broadcast). Its repaint is verified.
+      if (titleList((screen.rowTexts || [])[0], run.boardLower) !== run.list)
+        return this._locateEnd(run, NOT_ARRIVED.UNEXPECTED);
     }
     // Commands ahead of the run may still move PTT: verify what they leave.
     this._locateSend(
@@ -1125,6 +1142,7 @@ Object.assign(PageRoute.prototype, {
 // last verified landing (AidNavigation.currentPostAid). openingDigestItem:
 // the list session reads the item over its directory (list_session.noteGemRoute).
 export function commandQueuePort({ queue, buf, post, connected, openingDigestItem, gemItemShown }) {
+  let lastStep = null;
   return {
     openingDigestItem(key) {
       if (openingDigestItem) openingDigestItem(key);
@@ -1152,7 +1170,7 @@ export function commandQueuePort({ queue, buf, post, connected, openingDigestIte
     send(step, handlers) {
       const timing = step.timing || null;
       const enqueue = step.next && queue.enqueueNext ? queue.enqueueNext : queue.enqueue;
-      enqueue.call(queue, {
+      lastStep = {
         keys: step.keys,
         kind: step.kind,
         fullRepaint: step.fullRepaint !== false,
@@ -1163,7 +1181,13 @@ export function commandQueuePort({ queue, buf, post, connected, openingDigestIte
         onDone: value => handlers.done(value),
         onFail: (reason, facts) => handlers.fail(reason, facts),
         onFlushed: () => handlers.fail('flushed')
-      });
+      };
+      enqueue.call(queue, lastStep);
+    },
+    // Whether the last step sent is still in flight or queued: a flush can
+    // drop a queued one without calling it back.
+    stepQueued() {
+      return !!lastStep && (!queue.holds || queue.holds(lastStep));
     }
   };
 }

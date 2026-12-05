@@ -175,6 +175,26 @@ describe("PageRoute.locate: search results", () => {
     expect(port.steps[0].fullRepaint).toBe(false);
   });
 
+  // A waterball or a broadcast over the results' footer (outmsg) leaves the
+  // results' title, header and rows: the run asks PTT for its repaint.
+  const underMessage = facts => {
+    const rowTexts = facts.rowTexts.slice();
+    rowTexts[rowTexts.length - 1] = "★friend01 晚上吃飯嗎";
+    return listFacts(rowTexts, facts.curY);
+  };
+
+  it("verifies on a \\f answer when PTT wrote a message over the idle results' footer", () => {
+    const port = recordedPttPort({ screen: underMessage(resultsPage(was, 65624)), answers: { "\f": resultsPage(was, 65624), "65619\r": resultsPage(was, 65619) } });
+    expect(locate(port, target).ended[0]).toMatchObject({ arrived: true, num: 65619 });
+    expect(port.sent).toEqual(["\f", "65619\r"]);
+  });
+
+  it("sends nothing more when the message is still over the footer on the \\f answer", () => {
+    const port = recordedPttPort({ screen: underMessage(resultsPage(was, 65624)), answers: { "\f": underMessage(resultsPage(was, 65624)) } });
+    expect(locate(port, target).ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.UNEXPECTED, stoppedAt: "verify" }]);
+    expect(port.sent).toEqual(["\f"]);
+  });
+
   it("reads the results of an upstream pttbbs search as results", () => {
     const shown = src(searchRefineFx, "result");
     const num = shown.cursorRowNum;
@@ -364,5 +384,30 @@ describe("PageRoute.locate over the real command queue", () => {
     settle({ ...resultsPage(was, 65619), answer: "reply" });
     expect(ended).toEqual([{ arrived: true, num: 65619, pinned: false, acted: "replying" }]);
     expect(wire.slice(-1)).toEqual(["C"]);
+  });
+
+  it("a queued step another owner's flush dropped holds no later run back", () => {
+    const was = results(65605);
+    const wire = [];
+    const queue = new CommandQueue({ send: keys => wire.push(keys), setTimeout: () => 0, clearTimeout: () => {} });
+    const buf = { rows: ROWS, cols: 80, cur_y: 0, pageState: 2, getRowText: () => "" };
+    const route = new PageRoute(commandQueuePort({ queue, buf, post: () => null, connected: () => true }));
+    queue.enqueue({ keys: "A", kind: "prefetch-down", expect: (snap, facts) => facts.answer === "A" });
+    const target = { board: "C_Chat", list: "results", row: identityOf(was, 65619), lastNum: 65619 };
+    const ended = [];
+    route.locate(target, r => ended.push(r));
+    // The \f verify waits behind A; the list's next transaction drops it.
+    queue.flushPending();
+    queue.onSettle({}, { answer: "A" });
+    expect(wire).toEqual(["A"]);
+    queue.enqueue({ keys: "B", kind: "prefetch-down", expect: (snap, facts) => facts.answer === "B" });
+    route.locate(target, r => ended.push(r));
+    expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.SUPERSEDED, stoppedAt: "verify" }]);
+    queue.onSettle({}, { answer: "B" });
+    expect(wire).toEqual(["A", "B", "\f"]);
+    queue.onSettle({}, resultsPage(was, 65624));
+    expect(wire.at(-1)).toBe("65619\r\f");
+    queue.onSettle({}, resultsPage(was, 65619));
+    expect(ended.at(-1)).toEqual({ arrived: true, num: 65619, pinned: false, acted: null });
   });
 });

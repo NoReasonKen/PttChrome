@@ -14,9 +14,9 @@ const { reviewShot } = require('../helpers/shots');
 
 const BOARD = { has: ['Alpha topic', 'Delta topic'] };
 const MESSAGE = /PTT 沒有跟著回到這一頁|PTT did not follow/;
-// The list a row was tapped on is kept as shown; PTT's row there is another
-// article now (list_session.js#_openMismatched).
-const LIST_CHANGED = /這個位置已經不是剛剛點的文章/;
+// The list a row was tapped on is kept as shown; PTT no longer lists the
+// tapped article (list_session.js#_openNotLocated, #362).
+const ARTICLE_GONE = /這篇文章已經不在列表中|That article is no longer in the list/;
 const SHOWN = kind => `[data-stack-layer="${kind}"]:not([data-stack-parked])`;
 // The page kept over the disconnect. A route under way (or one that did not
 // arrive) also holds the article PTT showed under its own cover, below it.
@@ -218,7 +218,7 @@ test('across an article-code jump, Back after the reconnect brings PTT to the ar
   expect(await sent(page, from)).not.toContain('#1gIeu-3A\r\r');
 });
 
-test('a deleted article tapped on a list revealed after the reconnect says the list changed and is not opened', async ({ page }) => {
+test('a deleted article tapped on a list revealed after the reconnect says it is no longer listed and is not opened', async ({ page }) => {
   await openAlphaFromDashboard(page);
   await keptAcrossDisconnect(page, 'article');
   await reconnect(page, { deleted: ['1gIeu-3B'] });
@@ -234,7 +234,7 @@ test('a deleted article tapped on a list revealed after the reconnect says the l
   await list.locator('.listCard').filter({ hasText: '[Talk] Beta topic', hasNotText: 'Re:' })
     .locator('.listCardBody').tap();
   await page.evaluate(() => window.__shortcutServer.releaseResponses());
-  await expect(page.locator('.ListHint')).toContainText(LIST_CHANGED, { timeout: 10000 });
+  await expect(page.locator('.ListHint')).toContainText(ARTICLE_GONE, { timeout: 10000 });
   await layersGone(page);
   await waitList(page, { has: ['Alpha topic'] });
   // PTT stays on the list: Beta was never opened.
