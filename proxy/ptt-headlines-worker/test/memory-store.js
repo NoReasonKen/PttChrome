@@ -36,9 +36,11 @@ export class MemoryStore {
     const details = [...this.details.values()].filter((d) => d.board === board);
     return mergeCandidates(pages, details, round);
   }
-  async headline(board) {
-    this.calls.push("headline");
-    return this.heads.has(board) ? structuredClone(this.heads.get(board)) : null;
+  async finishData(board, round) {
+    const cands = await this.candidates(board, round);
+    this.calls.pop();
+    this.calls.push("finishData");
+    return { cands, prev: this.heads.has(board) ? structuredClone(this.heads.get(board).items) : [] };
   }
   async headlines() {
     this.calls.push("headlines");

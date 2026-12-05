@@ -17,6 +17,8 @@ import {
   WINDOW_SEC,
   ROUND_SEC,
   REUSE_SEC,
+  WARMUP_TASKS,
+  topByScore,
 } from "../src/core.js";
 import { mergeCandidates } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
@@ -112,6 +114,18 @@ describe("純函式", () => {
       { file: "young", nrec: 100, posted: now - 3600, detailRound: round - ROUND_SEC },
     ];
     expect(pickDetail(rows, now, round)).toEqual(["old-stale", "young"]);
+  });
+
+  test("topByScore 等於穩定排序（由大到小、同分照原順序）後取前 k 個", () => {
+    let seed = 1;
+    const rand = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+    for (let n = 0; n < 300; n++) {
+      const xs = Array.from({ length: Math.floor(rand() * 60) }, (_, i) => ({ i, score: Math.floor(rand() * 8) - 2 }));
+      for (const k of [0, 1, 5, 25, 100]) {
+        const want = [...xs].sort((a, b) => b.score - a.score).slice(0, k);
+        expect(topByScore(xs, k)).toEqual(want);
+      }
+    }
   });
 
   test("頭條合併：舊頭條 >24h 沿用分子，<24h 沒再搜到的移出", () => {
@@ -436,7 +450,8 @@ describe("預估 pick／finish 的 CPU", () => {
   test("已做過 task 時，預估會超過預算的 pick／finish 留給下一個 child", async () => {
     // detail 之後 cpuEst 約 2.6（固定 1.5＋acquire 0.6＋fetch 0.5）。
     // pick 1 頁：flush＋candidates 1.2＋20 列 0.26 ⇒ 4.1 < 5 做；10 頁：1.2＋200 列 2.6 ⇒ 6.4 > 5 不做。
-    // finish 10 列：flush＋candidates 1.2＋0.13 ⇒ 3.9 < 5 做；200 列 ⇒ 1.2＋2.6 ⇒ 6.4 > 5 不做。
+    // finish 10 列：flush＋finishData 1.2＋0.13 ⇒ 3.9 < 5 做；200 列 ⇒ 1.2＋2.6 ⇒ 6.4 > 5 不做。
+    // 這裡測的是一輪中間：關掉每輪開頭的暖機（warmupTasks）。
     for (const [next, done] of [
       [{ t: "pick", b: "Stock", pages: 1 }, true],
       [{ t: "pick", b: "Stock", pages: 10 }, false],
@@ -446,10 +461,19 @@ describe("預估 pick／finish 的 CPU", () => {
       const store = new MemoryStore();
       seed(store, "Stock", 10);
       withJob(store, [small, next]);
-      const r = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 5 });
+      const r = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 5, warmupTasks: 0 });
       expect([next, r.tasks]).toEqual([next, done ? 2 : 1]);
       if (!done) expect(store.job.queue[0]).toEqual(next);
     }
+  });
+
+  test("每輪開頭：前 WARMUP_TASKS 個 task 各自一個 child，之後照預算", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const results = await runRound(store, fakePtt(siteFor()), cs, { cpuBudgetMs: 100 });
+    const tasks = results.map((r) => r.tasks);
+    expect(tasks.slice(0, WARMUP_TASKS)).toEqual(Array(WARMUP_TASKS).fill(1));
+    expect(tasks[WARMUP_TASKS]).toBeGreaterThan(1);
   });
 
   test("cron 的第一個 child 遇到預估超過預算的 task：一個都不做、不寫 D1，下一個 child 做", async () => {

@@ -161,6 +161,22 @@ describe("D1Store（本機 D1）", () => {
     expect((await raw.prepare("SELECT count(*) AS n FROM seen").first()).n).toBe(3);
   });
 
+  test("finishData：一次 D1 呼叫讀 candidates 和上一輪頭條的 items", async () => {
+    const store = new D1Store(raw);
+    const round = 1_800_000_000;
+    const row = { file: "a", title: "t", author: "u", posted: round - 60, nrec: 20 };
+    const items = [{ file: "old", title: "舊", posted: round - 90_000, num: 50, rank: 1 }];
+    await store.commit([
+      { type: "seen", board: "S", page: 1, round, rows: [row] },
+      { type: "headline", board: "S", nuser: 100, size: 1, round: round - ROUND_SEC, updated: round - ROUND_SEC, items },
+    ]);
+    const db = metered(raw);
+    const s = new D1Store(db);
+    expect(await s.finishData("S", round)).toEqual({ cands: await store.candidates("S", round), prev: items });
+    expect(db.calls).toBe(1);
+    expect(await s.finishData("T", round)).toEqual({ cands: [], prev: [] });
+  });
+
   test("prune：刪別輪的搜尋頁、別輪的頭條、超過 REUSE_SEC 的內文計數", async () => {
     const store = new D1Store(raw);
     const round = 1_800_000_000;

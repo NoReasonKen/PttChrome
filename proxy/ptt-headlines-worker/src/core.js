@@ -50,6 +50,10 @@ const MAX_SEARCH_PAGES = 30;
 export const CPU_COST = { fixed: 1.5, fetch: 0.5, perMB: 4, store: 0.6, row: 0.013 };
 // 一頁搜尋結果最多幾列：pick 開始前用頁數估 candidates 的列數。
 const ROWS_PER_PAGE = 20;
+// 每輪的前 WARMUP_TASKS 個 task 各自一個 child（做完就停）：一輪做完後閒置 20 多分鐘，新一輪的前三個 child
+// （hot 和最先的幾個 search）CPU 中位數比之後高 1–2ms、偶爾到 13–15ms（2026-12-04 Workers Logs，
+// 新一輪頭 2 分鐘的 child 1% 超過 10ms、之後 0.24%），看起來是程式還沒熱。只多花幾個 child。
+export const WARMUP_TASKS = 6;
 const FETCH_TIMEOUT_MS = 15000;
 
 // ---- 純函式 ----
@@ -171,16 +175,29 @@ export function score(num, posted, now) {
   return num / Math.pow(h + 1, 1.5);
 }
 
+// xs 依 score 由大到小、同分保持原順序（穩定排序）的前 k 個。只要前 k 個時比整個 sort 省很多：
+// Worker 上比較函式多半還沒最佳化，200 多篇整個排序約 1ms、這樣約 0.15ms（2026-12-04 本機 --jitless）。
+export function topByScore(xs, k) {
+  const out = [];
+  if (k <= 0) return out;
+  for (const x of xs) {
+    if (out.length === k && x.score <= out[k - 1].score) continue;
+    let i = out.length;
+    while (i > 0 && out[i - 1].score < x.score) i--;
+    out.splice(i, 0, x);
+    if (out.length > k) out.pop();
+  }
+  return out;
+}
+
 // 要抓內文的文章：爆文全部，其餘依列表分數取前 DETAIL_TOP；
 // 發文超過 STABLE_AGE_SEC 且內文計數還有效的不重抓。
 export function pickDetail(rows, now, round, top = DETAIL_TOP) {
   const bao = rows.filter((r) => r.nrec >= 100);
-  const rest = rows
-    .filter((r) => r.nrec < 100)
-    .map((r) => ({ r, s: score(listNumerator(r.nrec), r.posted, now) }))
-    .sort((a, b) => b.s - a.s)
-    .slice(0, top)
-    .map((x) => x.r);
+  const rest = topByScore(
+    rows.filter((r) => r.nrec < 100).map((r) => ({ r, score: score(listNumerator(r.nrec), r.posted, now) })),
+    top,
+  ).map((x) => x.r);
   return [...bao, ...rest]
     .filter((r) => !(now - r.posted >= STABLE_AGE_SEC && detailFresh(r.detailRound, round)))
     .map((r) => r.file);
@@ -188,32 +205,37 @@ export function pickDetail(rows, now, round, top = DETAIL_TOP) {
 
 // cands：本輪搜尋到的文章（detailRound 在 REUSE_SEC 內 ⇒ 用內文計數）。
 // prev：上一輪的頭條 items。回傳排好、截到 size 的 items。
+// 先用小物件算分、只取前 size 篇（topByScore），再替這幾篇建完整的 item：大板 200 多篇，原本整個排序、
+// 每篇都算 fileToAid、展開物件兩次，Worker 上這些程式多半還沒最佳化，是 finish 的 CPU 大宗（2026-12-04 實測）。
 export function buildHeadline({ cands, prev = [], size, now, round }) {
-  const items = cands.map((c) => {
+  const ranked = cands.map((c) => {
     const detailed = detailFresh(c.detailRound, round);
-    return {
-      file: c.file,
-      aid: fileToAid(c.file),
-      title: c.title,
-      author: c.author,
-      posted: c.posted,
-      nrec: c.nrec,
-      push: detailed ? c.push : null,
-      boo: detailed ? c.boo : null,
-      arrow: detailed ? c.arrow : null,
-      num: detailed ? detailNumerator(c) : listNumerator(c.nrec),
-      detailed,
-    };
+    const num = detailed ? detailNumerator(c) : listNumerator(c.nrec);
+    return { c, detailed, num, score: score(num, c.posted, now) };
   });
-  const seen = new Set(items.map((i) => i.file));
+  const seen = new Set(cands.map((c) => c.file));
   for (const p of prev) {
-    if (!seen.has(p.file) && now - p.posted >= WINDOW_SEC) items.push({ ...p, cached: true });
+    if (!seen.has(p.file) && now - p.posted >= WINDOW_SEC) ranked.push({ p, score: score(p.num, p.posted, now) });
   }
-  return items
-    .map((i) => ({ ...i, score: score(i.num, i.posted, now) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, size)
-    .map((i, n) => ({ ...i, rank: n + 1 }));
+  return topByScore(ranked, size).map(({ c, p, detailed, num, score: s }, n) =>
+    p
+      ? { ...p, cached: true, score: s, rank: n + 1 }
+      : {
+          file: c.file,
+          aid: fileToAid(c.file),
+          title: c.title,
+          author: c.author,
+          posted: c.posted,
+          nrec: c.nrec,
+          push: detailed ? c.push : null,
+          boo: detailed ? c.boo : null,
+          arrow: detailed ? c.arrow : null,
+          num,
+          detailed,
+          score: s,
+          rank: n + 1,
+        },
+  );
 }
 
 export const searchUrl = (board, page) =>
@@ -287,9 +309,9 @@ const HANDLERS = {
 
   async finish({ b }, { store, job, rowsRead }) {
     const info = job.boards[b];
-    const cands = await store.candidates(b, job.slot);
+    // candidates 和上一輪頭條一次讀（一個 D1 呼叫）。
+    const { cands, prev } = await store.finishData(b, job.slot);
     rowsRead(cands.length);
-    const prev = (await store.headline(b))?.items ?? [];
     const items = buildHeadline({ cands, prev, size: info.size, now: job.now, round: job.slot });
     return {
       ops: [
@@ -328,6 +350,7 @@ export function predictCost(task, needFlush) {
 // 估計的 CPU（CPU_COST）到 cpuBudgetMs、或加上下一個 task 的預估（predictCost）會超過，就不再開始新的
 // task，但至少做一個。例外：first（cron 的第一個 child，有暖機）遇到預估超過整個預算的 task 就一個都不做，
 // 留給下一個 child（fanOut 只有第一次傳 first，之後的 child 一定至少做一個，不會一直推下去）。
+// 本輪的前 warmupTasks 個 task 各自一個 child（WARMUP_TASKS）。
 // subrequestLimit 和 wallMs 是保險。
 export async function tick({
   fetch,
@@ -340,6 +363,7 @@ export async function tick({
   subrequestLimit = 45,
   wallMs = 20000,
   flushEvery = 5,
+  warmupTasks = WARMUP_TASKS,
 }) {
   // RPC 可能傳來 null／NaN：不是有限數字就用預設 5。
   const budget = Number.isFinite(cpuBudgetMs) ? cpuBudgetMs : 5;
@@ -407,7 +431,7 @@ export async function tick({
     while (job.queue.length) {
       const task = job.queue[0];
       const cost = predictCost(task, pending.length > 0 || dirty);
-      if (tasks > 0 && (cpuEst() >= budget || cpuEst() + cost > budget)) break;
+      if (tasks > 0 && (cpuEst() >= budget || cpuEst() + cost > budget || job.done <= warmupTasks)) break;
       if (tasks === 0 && first && cost > budget) {
         log(`第一個 child 不做 ${task.t} ${task.b ?? ""}（預估 ${cost.toFixed(1)}ms），留給下一個`);
         break;

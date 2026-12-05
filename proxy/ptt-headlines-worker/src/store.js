@@ -1,5 +1,5 @@
 // core.js 的 store 介面在 D1 上的實作。schema 在 ../schema.sql。
-// 每個方法都是一次 D1 呼叫（commit、candidates、acquire 都用一個 db.batch），core.tick 依此計 subrequest 預算。
+// 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch），core.tick 依此計 subrequest 預算。
 //
 // D1 免費方案一天最多寫 10 萬列，所以寫入照「列數」設計（2026-12-01 實測 wrangler d1 insights）：
 // - 搜尋結果一頁一列（seen，rows 是 JSON），不再每篇文章一列：原本每輪每篇都因 seen_round 改變重寫一次，
@@ -77,6 +77,16 @@ export class D1Store {
     return this.#merge(s, d, round);
   }
 
+  // finish 用：candidates ＋ 這板上一輪頭條的 items，同一個 batch（一個 subrequest）。
+  async finishData(board, round) {
+    const [s, d, h] = await this.db.batch([
+      ...this.#candidateStmts(board, round),
+      this.db.prepare("SELECT items FROM headline WHERE board = ?1").bind(board),
+    ]);
+    const r = h.results[0];
+    return { cands: this.#merge(s, d, round), prev: r ? JSON.parse(r.items) : [] };
+  }
+
   #candidateStmts(board, round) {
     return [
       this.db.prepare("SELECT rows FROM seen WHERE board = ?1 AND round = ?2 ORDER BY page").bind(board, round),
@@ -92,11 +102,6 @@ export class D1Store {
       d.results,
       round,
     );
-  }
-
-  async headline(board) {
-    const r = await this.db.prepare("SELECT * FROM headline WHERE board = ?1").bind(board).first();
-    return r ? { ...r, items: JSON.parse(r.items) } : null;
   }
 
   async headlines() {
