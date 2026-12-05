@@ -9,7 +9,7 @@ import { D1Store } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
 import { T0, siteFor, fakePtt, clockSleep, runRound } from "./fixtures.js";
 
-const TABLES = ["lease", "job", "article", "seen", "detail", "headline"];
+const TABLES = ["lease", "job", "seen", "detail", "headline"];
 
 let mf;
 let raw;

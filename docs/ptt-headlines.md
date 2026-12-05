@@ -44,7 +44,8 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
     出現在兩頁 ⇒ 依 file 去重，留較晚抓的那頁。
   - `detail`：內文計數（`detail_round`）與內文頁 404 的輪次（`gone_round`，那一輪不算這篇），
     `WITHOUT ROWID`。發布時刪掉超過 `REUSE_SEC` 的列（之後的輪次也用不到）。
-  - `headline` 也改用 upsert；`article` 表已不用，新版跑順後手動 `DROP TABLE article`。
+  - `headline` 也改用 upsert；原本每篇一列的 `article` 表已在正式環境的 D1 手動 `DROP TABLE article`，
+    `schema.sql` 也拿掉了。
   - 寫入列數的規則（本機 miniflare 的 `meta.rows_written` 實測，正式環境計費是否相同未驗證）：主鍵不是
     INTEGER 的一般表另有主鍵索引，插新列或 `INSERT OR REPLACE` 算 2 列；`ON CONFLICT DO UPDATE` 更新
     既有列算 1 列；`WITHOUT ROWID` 表插入、更新都是 1 列；INTEGER 主鍵（`job`）的 REPLACE 是 1 列。

@@ -8,23 +8,6 @@ INSERT OR IGNORE INTO lease (id, until) VALUES (1, 0);
 -- 目前這一輪的進度（core.js 的 job 物件，JSON）。
 CREATE TABLE IF NOT EXISTS job (id INTEGER PRIMARY KEY CHECK (id = 1), v TEXT NOT NULL);
 
--- 搜尋到的文章。seen_round ＝最後一次在 recommend:11 搜尋結果裡出現的輪次；
--- detail_round ＝ push／boo／arrow 是哪一輪抓內文數的。
-CREATE TABLE IF NOT EXISTS article (
-  board TEXT NOT NULL,
-  file TEXT NOT NULL,
-  title TEXT,
-  author TEXT,
-  posted INTEGER NOT NULL,
-  nrec INTEGER NOT NULL,
-  seen_round INTEGER,
-  push INTEGER,
-  boo INTEGER,
-  arrow INTEGER,
-  detail_round INTEGER,
-  PRIMARY KEY (board, file)
-);
-
 -- 本輪的 recommend:11 搜尋結果，一頁一列。rows 是 JSON 陣列 [{file, title, author, posted, nrec}]
 -- （只留 24 小時內的）。round ＝哪一輪搜的；頁數比上一輪少時，多的舊頁留到本輪結束的 prune 才刪。
 CREATE TABLE IF NOT EXISTS seen (
