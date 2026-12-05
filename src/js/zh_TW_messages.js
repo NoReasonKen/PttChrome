@@ -1354,6 +1354,9 @@
   "list_unopenable": {
     "message": "這篇文章無法開啟（已刪除、已鎖定或在黑名單中）"
   },
+  "list_articleNotLocated": {
+    "message": "PTT 列表中暫時找不到這篇文章，下拉更新可重試"
+  },
   "list_emptyUsers": {
     "message": "目前沒有上線的使用者"
   },

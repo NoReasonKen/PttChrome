@@ -92,7 +92,8 @@ import { isArticleListFooter, isGemListFooter, isMailListFooter, isSubListFooter
 import { recordFor, listRecordMatches, landingCursorNum } from './reading_record';
 import { parseUserListRow } from './user_list';
 import { gemItemContext, parseGemListRow } from './gem_list';
-import { gemRowMatches } from './page_route';
+import { gemRowMatches, titleList, LOCATE_RUN_MS, NOT_ARRIVED } from './page_route';
+import { rowIdentity } from './row_identity';
 import { markReadPromptShown } from './mark_read_prompt';
 import {
   readSearchResultsContext, recordSearchResults, clearSearchResultsContext, validateSearchResultsContext
@@ -4907,9 +4908,13 @@ ListSession.prototype = {
     });
   },
 
-  // Two-stage serialized open: jump-to-number (expect: cursor landed on it),
-  // then Enter (expect: article). The jump prompt's odd settles are EXPECTED
-  // inside the opening state — this is why v3's "跳序號亂 settle" is safe here.
+  // Serialized open of the selected row. An article row of a board's list or
+  // its search results is found in PTT's list by its row identity and opened
+  // there (PageRoute.locate, #362): PTT renumbers its lists while the reader
+  // looks at them. Other rows (a gem directory's item, a mail) jump to their
+  // number (expect: cursor landed on it), are checked there, then Enter
+  // (expect: article). The jump prompt's odd settles are EXPECTED inside the
+  // opening state — this is why v3's "跳序號亂 settle" is safe here.
   _beginOpen: function() {
     const num = this._selectedNum;
     if (num == null) return;
@@ -4934,15 +4939,29 @@ ListSession.prototype = {
     const rowContext = gemRow ? gemItemContext(gemRow, gemBoardOfKey(this._boardName))
       : lrIdx >= 0 ? articleContextFromListRow(rowToText(this._termBuf.listLines[lrIdx]), boardNameFromKey(this._boardName)) : null;
     const gemDir = !!gemRow?.dir;
+    const target =
+      !gemRow && lrIdx >= 0 && this._core.pageRoute
+        ? openLocateTarget({
+            boardKey: this._boardName,
+            selectMode: this._selectMode,
+            titleRow: this._termBuf.getRowText(0, 0, this._termBuf.cols),
+            text: rowToText(this._termBuf.listLines[lrIdx]),
+            shownNum: num,
+            offset: this._view.listNumberOffset?.() || 0
+          })
+        : null;
     let dirLanded = null;
     let landed = null;
-    // The article WE are opening, by number — the only number that is known to
-    // match the post actually on screen. _selectedNum is not: while the list is
-    // rendered natively (functionMode / list easy reading off) the cursor moves
-    // without us and _selectedNum keeps its stale value. See currentAnchor.
+    // The article WE are opening, by the number the list shows — the only
+    // number that is known to match the post actually on screen. _selectedNum
+    // is not: while the list is rendered natively (functionMode / list easy
+    // reading off) the cursor moves without us and _selectedNum keeps its
+    // stale value. See currentAnchor.
     this._openedNum = num;
     this._renderMode = 'frozen';
     this._setLoading(true);
+    // The frozen backstop outlasts the whole locate run, which ends by itself.
+    this._frozenStepBudgetMs = target ? LOCATE_RUN_MS : 0;
     this._armFrozenWatchdog();
     this._breakChain();
     // flushPending: drop queued prefetch but keep an in-flight one paired
@@ -4950,6 +4969,8 @@ ListSession.prototype = {
     this._queue.flushPending();
     this._expediteBackground();
     const self = this;
+    this._locatedOpen = null;
+    if (target) return this._openLocated(target, rowContext, lrSubject);
     this._enqueue({
       keys: String(num) + '\r',
       kind: 'open-jump',
@@ -5189,6 +5210,58 @@ ListSession.prototype = {
       onDone: enqueueEnd,
       onFail: fail
     });
+  },
+
+  // Opens the article row `target` (openLocateTarget) where PTT lists it now:
+  // located by its row identity and confirmed on PTT's screen, then Enter
+  // (expect: article), sent at once after the confirmation.
+  _openLocated: function(target, rowContext, lrSubject) {
+    const self = this;
+    const enter = {
+      keys: '\r',
+      kind: 'open-enter',
+      // No fullRepaint: entering an article always repaints by itself.
+      fullRepaint: false,
+      expect: facts => facts.kind === 'article'
+    };
+    // A newer open supersedes this run, which then ends: it speaks for the
+    // open that started it only.
+    const open = (this._locatedOpen = {});
+    const started = this._core.pageRoute.locate({ ...target, act: enter }, function(result) {
+      if (self._locatedOpen !== open) return;
+      self._locatedOpen = null;
+      self._frozenStepBudgetMs = 0;
+      if (result.arrived) {
+        self._view.adoptListRowContext(rowContext);
+        self.noteLastRead(lrSubject);
+        return;
+      }
+      self._openNotLocated(result);
+    });
+    if (!started) this._openFailed();
+  },
+
+  // The tapped article was not opened (#362). Before Enter went out nothing
+  // else was sent: the list stays as the reader sees it, every row and the
+  // selection as they were, and says why. PTT that stopped answering, or an
+  // Enter PTT did not answer with the article, leaves PTT's screen unknown:
+  // the open failed, and the list waits for a refresh (#158).
+  _openNotLocated: function(result) {
+    if (this.state !== 'opening') return;
+    if (result.stoppedAt === 'act' || result.reason === NOT_ARRIVED.TIMEOUT) return this._openFailed();
+    const reason = result.reason;
+    this._core.articleGestures?.dropPendingLayer();
+    this.state = 'active';
+    this._resumeInPlace(null, { preserveSelection: true });
+    // A newer route took PTT, or the connection went: their own paths tell.
+    if (reason === NOT_ARRIVED.SUPERSEDED || reason === NOT_ARRIVED.DISCONNECTED) return;
+    if (!this._view.flashListHint) return;
+    if (reason === NOT_ARRIVED.GONE) {
+      this._view.flashListHint(i18n('stack_articleGone'), 4000);
+      return;
+    }
+    reportBug(this._core, 'articleList', 'openNotLocated', { locate: reason, stoppedAt: result.stoppedAt || null });
+    this._view.flashListHint(i18n('list_articleNotLocated'), 4000, HINT_ERROR);
   },
 
   // PTT's entry at the jumped-to number is not the tapped article (author or
@@ -6615,6 +6688,29 @@ export function articleIdentity(text) {
   const author = parseListAuthor(text);
   const title = parseListTitle(text);
   return author && title ? author + '|' + title : null;
+}
+
+// What PageRoute.locate looks for when the reader opens an article row
+// (#362): the row `text` the list shows at `shownNum`, in the board's full
+// list or its search results: `selectMode` (the caption says so), or PTT's
+// title row `titleRow` with the results' tail, which alone tells them apart
+// under the legacy caption 文章選讀. Its number now in PTT's list is a hint
+// only: the shown number less the offset the held list last saw (term_view
+// listNumberOffset, as parkPosition). Null when the list is no board's
+// article list (the mailbox, a gem directory, the user list: their keys name
+// no board) or the row shows no article (no author or title): the caller
+// opens those by number.
+export function openLocateTarget({ boardKey, selectMode, titleRow, text, shownNum, offset }) {
+  const board = boardNameFromKey(boardKey);
+  const row = rowIdentity(text);
+  if (!board || !row || !Number.isSafeInteger(shownNum)) return null;
+  const results = selectMode || titleList(titleRow, board.toLowerCase()) === 'results';
+  return {
+    board,
+    list: results ? 'results' : 'full',
+    row,
+    lastNum: Math.max(1, shownNum - (offset || 0))
+  };
 }
 
 export function pinnedRowKey(text) {

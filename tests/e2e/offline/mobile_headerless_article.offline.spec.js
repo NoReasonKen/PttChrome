@@ -102,7 +102,7 @@ for (const delay of [950, 1350]) {
       let delayed = false;
       buf.notify = function(...args) {
         if (delayed) return;
-        if (!delayed && app.commandQueue.inFlightKind === 'open-jump') {
+        if (!delayed && app.commandQueue.inFlightKind === 'locate-jump') {
           delayed = true;
           window.__delayedOpenFrame = true;
           window.__releaseOpenFrame = () => { buf.notify = original; original.apply(buf, args); };
@@ -116,7 +116,7 @@ for (const delay of [950, 1350]) {
     await expect.poll(() => page.evaluate(() => window.__delayedOpenFrame)).toBe(true);
     await page.waitForTimeout(delay); // sleep-ok: keep a received frame pending across the command deadline
     expect(await server(page)).toMatchObject({ surface: 'list', open: 600 });
-    expect(await page.evaluate(() => window.__app.commandQueue.inFlightKind)).toBe('open-jump');
+    expect(await page.evaluate(() => window.__app.commandQueue.inFlightKind)).toBe('locate-jump');
     expect((await sent(page)).slice(await page.evaluate(() => window.__openKeysBefore))).toEqual(['600\r\f']);
     await page.evaluate(() => window.__releaseOpenFrame());
     await expect.poll(() => bar(page)).toEqual(CAROL);

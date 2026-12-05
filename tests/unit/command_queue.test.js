@@ -144,6 +144,20 @@ const cmd = (keys, over = {}) => ({
 });
 
 describe("CommandQueue", () => {
+
+  test("holds a command while in flight or queued, and not once a flush dropped it", () => {
+    const q = new CommandQueue({ send: () => {}, setTimeout: () => 0, clearTimeout: () => {} });
+    const a = { keys: "A", expect: () => true };
+    const b = { keys: "B", expect: () => true };
+    q.enqueue(a);
+    q.enqueue(b);
+    expect(q.holds(a)).toBe(true);
+    expect(q.holds(b)).toBe(true);
+    q.flushPending();
+    expect(q.holds(b)).toBe(false);
+    q.onSettle({}, {});
+    expect(q.holds(a)).toBe(false);
+  });
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 

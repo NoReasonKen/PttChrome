@@ -1339,6 +1339,9 @@ export const en_US = {
   "list_unopenable": {
     "message": "This article can't be opened (deleted, locked or blacklisted)"
   },
+  "list_articleNotLocated": {
+    "message": "Couldn't find this article in PTT's list right now. Pull down to refresh to retry"
+  },
   "list_emptyUsers": {
     "message": "No users online"
   },

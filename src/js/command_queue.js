@@ -301,6 +301,13 @@ CommandQueue.prototype = {
     this._maybeIdle();
   },
 
+  // Whether `cmd` is still in flight or queued. flushPending, and flush for
+  // the queued ones, drop commands without a word: a caller that waits for a
+  // command's answer across other owners' flushes asks this.
+  holds: function(cmd) {
+    return this._inFlight === cmd || this._pending.includes(cmd);
+  },
+
   get inFlightKind() {
     return this._inFlight ? this._inFlight.kind : null;
   },

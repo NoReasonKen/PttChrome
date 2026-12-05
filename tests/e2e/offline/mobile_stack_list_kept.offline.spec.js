@@ -301,14 +301,16 @@ test('marking every article read on the list shown again shows PTT\'s list now',
   expect(now.filter(c => c.mark === '+')).toEqual([]);
 });
 
-// The rows stay as shown (#359): PTT's list now shows only on a refresh.
+// The rows stay as shown (#359): PTT's list now shows only on a refresh. The
+// row tapped is looked for in PTT's list by its author, date and title
+// (#362): PTT lists none with the title shown any more.
 test('opening a kept row whose article PTT lists differently now stays on the list, keeps its rows and says so', async ({ page }) => {
   await readReply(page);
   await back(page);
   const rows = async () => (await cards(page)).map(({ selected, ...card }) => card);
   const before = await rows();
   await page.locator(`${MAIN} .listCard`).filter({ has: page.locator('.listCardNum', { hasText: /^1184$/ }) }).tap();
-  await expect(page.locator('.ListHint')).toContainText('這個位置已經不是剛剛點的文章');
+  await expect(page.locator('.ListHint')).toContainText('That article is no longer in the list');
   await listActive(page);
   expect(await page.evaluate(() => window.__threadServer.state.surface)).toBe('list');
   expect(await rows()).toEqual(before);

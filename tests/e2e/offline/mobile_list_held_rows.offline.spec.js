@@ -15,7 +15,9 @@
 // PTT renumbers them when fillers become dave's (more results above).
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
-const { bootThreadBoard, listActive } = require('../helpers/thread_jump');
+const { bootThreadBoard, listActive, sent } = require('../helpers/thread_jump');
+const { installPaintedFrameProbe } = require('../helpers/layout');
+const { nextFrames } = require('../helpers/real_input');
 const { revealArticleDrawer } = require('../helpers/article_gestures');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 
@@ -23,6 +25,7 @@ const MAIN = '.main:not([data-stack-layer])';
 const UNDERLAY = '[data-article-exit-underlay]';
 const MISMATCH = '列表已更新：這個位置已經不是剛剛點的文章';
 const NEW_ARTICLES = 'New articles';
+const ARTICLE_GONE = 'That article is no longer in the list';
 
 // dave's 120 articles: 600, 605, …, 1195, each with a title of its own.
 const DAVE = Array.from({ length: 120 }, (_, i) => {
@@ -41,6 +44,32 @@ const topEntry = page => page.locator(`${MAIN} .listBodyView`).evaluate(el => {
   const top = el.getBoundingClientRect().top;
   const card = [...el.querySelectorAll('.listCard')].find(c => c.getBoundingClientRect().bottom > top + 1);
   return { num: card.querySelector('.listCardNum').textContent, offset: Math.round(card.getBoundingClientRect().top - top) };
+});
+
+// From now on, every painted frame (helpers/layout.js#installPaintedFrameProbe):
+// for each list view shown (the live layer Back reveals and the real list),
+// the card at its top and that card's offset from the view's top.
+async function sampleListFrames(page) {
+  await installPaintedFrameProbe(page);
+  await page.evaluate(() => {
+    const frames = [];
+    window.__listFrames = frames;
+    const sample = () => {
+      if (window.__listFrames !== frames) return window.__paintedFrame.remove(sample);
+      for (const view of document.querySelectorAll('.listBodyView')) {
+        const r = view.getBoundingClientRect();
+        const top = [...view.querySelectorAll('.listCard')].find(c => c.getBoundingClientRect().bottom > r.top + 1);
+        if (r.height > 0 && top)
+          frames.push({ num: top.querySelector('.listCardNum').textContent, offset: Math.round(top.getBoundingClientRect().top - r.top) });
+      }
+    };
+    window.__paintedFrame.add(sample);
+  });
+}
+const listFrames = page => page.evaluate(() => {
+  const frames = window.__listFrames;
+  window.__listFrames = null;
+  return frames;
 });
 
 const cardOf = (page, num) => page.locator(`${MAIN} .listCard`).filter({ has: page.locator('.listCardNum', { hasText: new RegExp(`^${num}$`) }) });
@@ -69,7 +98,7 @@ async function back(page) {
   await expect.poll(() => page.evaluate(() => window.__app.articleGestures.stack.handingOff)).toBe(false);
 }
 
-test('a tap on a renumbered result keeps every row, and Back from another article does not move the list', async ({ page }) => {
+test('a tap on a renumbered result opens the tapped article, and Back shows the list as it was left', async ({ page }) => {
   await bootResults(page);
   // Result 118 (article 1185) is on screen, near the bottom.
   await cardOf(page, 118).scrollIntoViewIfNeeded();
@@ -80,25 +109,63 @@ test('a tap on a renumbered result keeps every row, and Back from another articl
   // filler 1181, and every result from there on moved down by four.
   await renumber(page, [1181, 1182, 1183, 1184]);
   await recordHints(page);
+  const sentBefore = (await sent(page)).length;
   await cardOf(page, 118).tap();
-  await expect.poll(() => recordedHints(page)).toContain(MISMATCH);
+  // The tapped article opens, found by its row, not by its number.
+  await expect.poll(() => page.locator(MAIN).first().innerText()).toContain('Body of article 1185 by dave');
+  expect(await page.evaluate(() => window.__threadServer.state.open.title)).toBe('[Talk] Dave post 1185');
+  expect(await recordedHints(page)).not.toContain(MISMATCH);
+  await expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle)).toBe(true);
+  // From PTT's 118th result, number jumps look for the row (it is the 122nd
+  // now); the cursor goes there, then Enter, the only one sent.
+  const keys = (await sent(page)).slice(sentBefore);
+  expect(keys[0]).toBe('118\r\f');
+  expect(keys.slice(-2)).toEqual(['122\r\f', '\r']);
+  expect(keys.slice(0, -1).every(k => /^\d+\r\f$/.test(k))).toBe(true);
+  // Back reveals the list as the reader left it, on every frame, with the
+  // tapped card still selected: only its read mark changes.
+  await sampleListFrames(page);
+  await back(page);
+  await nextFrames(page);
+  const frames = await listFrames(page);
+  expect(frames.length).toBeGreaterThan(0);
+  for (const frame of frames) expect(frame).toEqual(before.top);
+  expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(118);
+  const unread = c => (c.num === '118' ? { ...c, mark: '' } : c);
+  expect((await cards(page)).map(unread)).toEqual(before.cards.map(unread));
+  expect(await topEntry(page)).toEqual(before.top);
+});
+
+test('a tap on a result that did not move sends a number jump and Enter, no more', async ({ page }) => {
+  await bootResults(page);
+  await cardOf(page, 118).scrollIntoViewIfNeeded();
+  await listActive(page);
+  const sentBefore = (await sent(page)).length;
+  await cardOf(page, 118).tap();
+  await expect.poll(() => page.locator(MAIN).first().innerText()).toContain('Body of article 1185 by dave');
+  await expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle)).toBe(true);
+  expect((await sent(page)).slice(sentBefore)).toEqual(['118\r\f', '\r']);
+});
+
+test('a tap on a result PTT no longer lists says so and opens nothing', async ({ page }) => {
+  await bootResults(page);
+  await cardOf(page, 118).scrollIntoViewIfNeeded();
+  await listActive(page);
+  const before = { cards: await cards(page), top: await topEntry(page) };
+  // Article 1185 leaves dave's results: every result after it moves up by one.
+  await page.evaluate(() => { window.__threadServer.articles[1184].author = 'erin'; });
+  await recordHints(page);
+  const sentBefore = (await sent(page)).length;
+  await cardOf(page, 118).tap();
+  await expect.poll(() => recordedHints(page)).toContain(ARTICLE_GONE);
   await listActive(page);
   expect(await page.evaluate(() => window.__threadServer.state.surface)).toBe('list');
+  // Only number jumps looked for the row: no Enter went out.
+  const keys = (await sent(page)).slice(sentBefore).join('').replace(/\f/g, '');
+  expect(keys).toMatch(/^(\d+\r)+$/);
   expect(await cards(page)).toEqual(before.cards);
-  // Result 117 (article 1180) did not move: it opens.
-  await cardOf(page, 117).tap();
-  await expect.poll(() => page.locator(MAIN).first().innerText()).toContain('Body of article 1180 by');
-  await expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle)).toBe(true);
-  await back(page);
-  // The list as it was left, and it stays there while PTT answers.
-  const sampled = [];
-  for (let i = 0; i < 6; i++) {
-    sampled.push(await topEntry(page));
-    await page.waitForTimeout(100); // sleep-ok: samples the list over the takeover
-  }
-  const after = (await cards(page)).map(c => (c.num === '117' ? { ...c, mark: '' } : c));
-  expect(after).toEqual(before.cards.map(c => (c.num === '117' ? { ...c, mark: '' } : c)));
-  for (const top of sampled) expect(top).toEqual(before.top);
+  expect(await topEntry(page)).toEqual(before.top);
+  expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(118);
 });
 
 test('scrolling up past the rows loaded on renumbered results shows every result once, in order', async ({ page }) => {
@@ -182,6 +249,32 @@ test('Back from an article with no live layer of the list shows it read and keep
   await expect.poll(async () => (await cards(page)).find(c => c.num === '1190')?.mark).toBe('');
   const after = await cards(page);
   expect(after.map(c => (c.num === '1190' ? { ...c, mark: '+' } : c))).toEqual(before);
+});
+
+// The full board list, with article `num` deleted: every article after it
+// moves up by one.
+const deleteArticle = (page, num) => page.evaluate(num => {
+  const articles = window.__threadServer.articles;
+  articles.splice(num - 1, 1);
+  articles.forEach((article, i) => { article.num = i + 1; });
+}, num);
+
+test('a tap on a row of the full list that PTT renumbered opens the tapped article', async ({ page }) => {
+  await bootThreadBoard(page, { open: 1195, size: 1200, fromList: true });
+  await back(page);
+  await expect(cardOf(page, 1190)).toHaveCount(1);
+  const before = await cards(page);
+  // PTT deletes article 1185: its 1190th article is now Filler 1191.
+  await deleteArticle(page, 1185);
+  await cardOf(page, 1190).tap();
+  await expect.poll(() => page.evaluate(() => window.__threadServer.state.surface)).toBe('article');
+  expect(await page.evaluate(() => window.__threadServer.state.open.title)).toBe('[Talk] Filler 1190');
+  await expect.poll(() => page.locator(MAIN).first().innerText()).toContain('Body of article 1189 by filler');
+  await expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle)).toBe(true);
+  await back(page);
+  expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(1190);
+  const unread = c => (c.num === '1190' ? { ...c, mark: '' } : c);
+  expect((await cards(page)).map(unread)).toEqual(before.map(unread));
 });
 
 test('scrolling up past an article PTT now lists among the rows shown tells of new articles once and shows none of them', async ({ page }) => {

@@ -199,7 +199,7 @@ test('after reading an article off the list\'s rows last, no row of the list sho
 
 // While the reader is in the thread, the article opened from the list is
 // deleted, so every later article is renumbered.
-test('when the article opened from the list was deleted meanwhile, the list stays and opening it says the list changed', async ({ page }) => {
+test('when the article opened from the list was deleted meanwhile, the list stays and opening it says it is no longer listed', async ({ page }) => {
   const before = await openFromList(page, { open: 1110, thread: PAGE_THREAD });
   await jump(page, '[', 1101);
   await page.evaluate(() => {
@@ -214,7 +214,7 @@ test('when the article opened from the list was deleted meanwhile, the list stay
   expect(await selected(page, MAIN)).toMatchObject({ author: 'bob', top: before.selected.top });
   await expect(page.locator('.ListHint')).toHaveCount(0);
   await page.locator(`${MAIN} .listCard[data-list-author="bob"]`).tap();
-  await expect(page.locator('.ListHint')).toContainText('這個位置已經不是剛剛點的文章');
+  await expect(page.locator('.ListHint')).toContainText('That article is no longer in the list');
   await listActive(page);
   expect(await page.evaluate(() => window.__threadServer.state.surface)).toBe('list');
 });
