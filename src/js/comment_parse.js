@@ -350,7 +350,11 @@ export function parseArticleAuthorId(text) {
 // Same header line also carries "看板 board"; the board name is what an AID
 // link without an explicit board falls back to. Returned as-is (PTT board
 // lookup is case-insensitive), or null when the line is not an author header.
-const ARTICLE_BOARD_RE = /看板[:：]?\s+([0-9A-Za-z_-]+)/;
+// A post saved on the site only labels the same field 站內 (include/common.h
+// STR_POST1 "看板:", STR_POST2 "站內:"); it is a post on that board all the same.
+// The field ends the line, so a nickname holding either word is not read as it.
+const BOARD_FIELD = '(?:看板|站內)[:：]?\\s+';
+const ARTICLE_BOARD_RE = new RegExp(BOARD_FIELD + '([0-9A-Za-z_-]+)\\s*$');
 
 export function parseArticleBoard(text) {
   if (!text) return null;
@@ -399,8 +403,8 @@ export function parseArticleTitle(text) {
 const NO_ARTICLE_CONTEXT = Object.freeze({ author: null, board: null, title: null, byline: null, time: null });
 
 // The App Bar's author line (#66): the 作者 field as shown, ID in its own case plus
-// the nickname, without the trailing 看板 field.
-const ARTICLE_BYLINE_RE = /^\s*作者[:：]?\s+(.*?)\s*(?:看板[:：]?\s+\S+\s*)?$/;
+// the nickname, without the trailing 看板 (or 站內) field.
+const ARTICLE_BYLINE_RE = new RegExp('^\\s*作者[:：]?\\s+(.*?)\\s*(?:' + BOARD_FIELD + '\\S+\\s*)?$');
 // The 時間 row, kept exactly as the header shows it.
 const ARTICLE_TIME_RE = /^\s*時間[:：]?\s+(\S.*?)\s*$/;
 

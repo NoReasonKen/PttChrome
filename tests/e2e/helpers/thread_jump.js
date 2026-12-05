@@ -37,6 +37,8 @@ const NEAR_REPLY_BOARD = [...FAR_BOARD, { num: 1120, author: 'erin', title: 'Re:
 // unread; opening it reads it) and recommendation `score`, and `comments`
 // (pushes after its AID line, which `url` adds). A tagged article (`t`) shows
 // the tag mark `D` in place of its read mark.
+// A `local` article is a post saved on the site only: its header labels the
+// board 站內.
 async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, fromList = false, stayOnList = false, nextArticle = false, legacy = false, thread = FAR_BOARD, beforeOpen = null } = {}) {
   await bootOffline(page, ptt, { nextArticle });
   await ptt.applyPrefs(page, { enableEasyReading: true });
@@ -98,6 +100,9 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       state.surface = 'article';
       state.line = 1;
     };
+    // A post saved on the site only (`local`) labels its board 站內, not 看板
+    // (include/common.h STR_POST2).
+    const boardLabel = a => (a.local ? '站內' : '看板');
     // `lines`: a long article, optionally with its normal header and wrapping rows.
     const BODY = app.buf.rows - 1;
     // Article `num` was posted at 1790000000 + num hours (its file name); its
@@ -111,7 +116,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     // `url`: the article ends with its AID line, as ptt.cc's do.
     const bodyLine = (a, n) => {
       if (a.withHeader) {
-        if (n === 1) return `作者  ${a.author} (${a.author}) 看板 Test`;
+        if (n === 1) return `作者  ${a.author} (${a.author}) ${boardLabel(a)} Test`;
         if (n === 2) return `標題  ${a.title}`;
         if (n === 3) return `時間  ${postTime(a)} #${a.num}`;
         if (n === 4) return '';
@@ -139,7 +144,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
           rows = { [BODY]: `  瀏覽 第 ${pageNo}/${pages} 頁 (${Math.floor(end * 100 / a.lines)}%)  目前顯示: 第 ${String(state.line).padStart(2, '0')}~${end} 行  (y)回應(X%)推文(h)說明(←)離開 ` };
           for (let n = state.line; n <= end; n++) rows[n - state.line] = bodyLine(a, n);
         } else rows = a.headerless ? { 0: `Body of article ${a.num} by ${a.author}.`, ...(a.url && { 2: urlLine(a) }), [BODY]: status } : {
-          0: `作者  ${a.author} (${a.author}) 看板 Test`,
+          0: `作者  ${a.author} (${a.author}) ${boardLabel(a)} Test`,
           1: `標題  ${a.title}`,
           2: `時間  ${postTime(a)} #${a.num}`,
           4: `Body of article ${a.num} by ${a.author}.`,
