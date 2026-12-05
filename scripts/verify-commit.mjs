@@ -51,6 +51,17 @@ const offlineSpecGroups = [
       "mobile_list_rotation",
     ]),
   },
+  {
+    name: "held list and row actions",
+    files: new Set([
+      "src/js/held_list.js", "src/js/row_identity.js", "src/js/stack_list_layer.js",
+      "src/js/list_session.js", "src/js/navigation_stack.js", "src/js/stack_handoff.js",
+    ]),
+    prefixes: [],
+    specs: mobileSpecs([
+      "mobile_stack_reconnect", "mobile_list_repost_rows", "mobile_compose_post_return", "mobile_row_locate",
+    ]),
+  },
 ];
 
 export function assertOfflineSpecs(root, selections) {
