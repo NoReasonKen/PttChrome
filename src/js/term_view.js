@@ -13,7 +13,7 @@ import { i18n } from './i18n';
 import { setTimer, TRACE } from './util';
 import { textCellWidth, parseStatusRow, statusSignature, normalizePasteText, parseStatusUserid } from './string_util';
 import { rowToText, cloneRow, articleContextFromScreen, findPageOverlap, resolvePageOverlap, decideAccumulateBranch, classifyPageTransition, decideReverseBranch, resolveJoinOverlap, locateScreenInPage, pageArticleNums, isPinnedListRow, parseListArticleNumLoose, hasServerCursorMark } from './comment_parse';
-import { mergeListPage, flattenListBuffer, evictListBuffer, listGrowthDir, listNumRange, isHiddenListRow, pinnedRowKey, MAX_LIST_ROWS, MAX_LIST_TOTAL_ROWS, isLastReadStyledListRow, normalizeLastReadListRow, paintLastReadListRow, subjectOfListRow, readListRow } from './list_session';
+import { mergeListPage, flattenListBuffer, evictListBuffer, listGrowthDir, listNumRange, pinnedRowKey, MAX_LIST_ROWS, isLastReadStyledListRow, normalizeLastReadListRow, paintLastReadListRow, subjectOfListRow, readListRow } from './list_session';
 import { labelListCursor, pruneListToSegment, LIST_HEADER_ROWS } from './list_window';
 import { HeldList } from './held_list';
 import { BRD_HEADER_ROWS, CLASS_ROOT_GEOMETRY, STANDARD_GEOMETRY, boardListRowNums, isClassRootScreen } from './board_list_parse';
@@ -1031,8 +1031,8 @@ TermView.prototype = {
         //           untouched so the jump-prompt/clear transients never pollute
         //           it (v3's "進出文章瞬間版面亂").
         // enhance pageState is pinned to 2 so list annotations apply even on
-        // transient frames. dropHidden=false: the window slice is already
-        // blacklist-filtered (visibleListIndices), nothing left to hide.
+        // transient frames. dropHidden=false: no list row is hidden (deleted and
+        // blacklisted articles are rows, #366).
         this.hideEasyReadingOverlaysKeepPage();
         if (this.mainDisplay) this.mainDisplay.scrollTop = 0;
         this._gridRender = true;
@@ -1049,7 +1049,6 @@ TermView.prototype = {
         // list (#199) annotate by their own columns.
         var listEnhance = {
           pageState: 2,
-          listEasyReading: true,
           mailList: isMailList || undefined,
           userList: isUserList || undefined,
           gemList: isGemList || undefined
@@ -1068,13 +1067,17 @@ TermView.prototype = {
         } else {
           windowLines = this._listWindowLines || null;
         }
-        if (windowLines) {
-          // listEasyReading: THIS render IS the easy-reading window → deleted/blacklist
-          // rows are hidden (好讀模式全部隱藏; the window is already blacklist-filtered
-          // by visibleListIndices, so mostly belt-and-braces). The functionMode / native
-          // mirror paths below do NOT pass it → they use the native rules (deleted shown,
-          // blacklist → 通知列), so a temporary switch back to native inside easy reading
-          // stays consistent with pure native mode.
+        if (windowLines && !isBrdList && lsSession && lsSession.holdsForViewport &&
+            this.buf.listRenderMode === 'buffer' && lsSession.holdsForViewport()) {
+          // A list rebuilt to return to the reader's place (a post, #366) has
+          // read its rows in, and they do not reach that place yet: the screen
+          // keeps the list as the reader left it, so the first frame drawn is
+          // the one at the reader's place, not PTT's landing page.
+          this._heldFrame = true;
+        } else if (windowLines) {
+          // Deleted and blacklisted articles are rows here as on the native grid
+          // (deleted shown as-is, blacklist → 通知列, #366): the same annotation rules
+          // as the functionMode / native mirror paths below.
           // rowIdentityStable：視窗的每一列都是 cloneRow 快照（存進 _listNumMap /
           // _listPinnedMap / header・footer cache 之後就不再就地改寫，見
           // buildListWindowLines 的註解）⇒ 列參考相同即內容相同，render 層可以
@@ -1085,8 +1088,7 @@ TermView.prototype = {
           // pref 關掉時走 overflow:hidden（畫面凍住／退回一次一頁），而
           // scrollTop 與 scrollTo() 在 hidden 下照樣有效。
           //
-          // 看板列表（isBrdList）**把 pageState pin 成 1（MENU）並關掉 inListContext**，
-          // 而且不帶 listEasyReading。理由：computeAnnotations 的 PAGE_LIST 分支會對
+          // 看板列表（isBrdList）**把 pageState pin 成 1（MENU）並關掉 inListContext**。理由：computeAnnotations 的 PAGE_LIST 分支會對
           // 每一列跑 parseListAuthor + 黑名單比對，看板列的「作者欄」落在看板名／類別
           // 上 ⇒ 誤命中就整個看板從清單消失（原生模式只是換成通知列，至少還看得到）。
           // pin 成 1 只跑 applyFunctionKeys，而 functionKeyRows(1, n) 與 (2, n) 回傳
@@ -3951,26 +3953,11 @@ TermView.prototype = {
     // 游標可以被捲出視野很遠，用它當樞紐會把使用者眼前那一段丟掉（見
     // evictListBuffer 的註解）。
     // The session must clear the matching edge flag — demand re-fetches later.
-    // 上限只算可見列（隱藏的刪除文／黑名單列不渲染），另有總列數硬上限
-    //（evictListBuffer 註解）。
-    var self = this;
-    var ev = evictListBuffer(
-      this._listNumMap,
-      ls ? ls.evictPivot() : null,
-      MAX_LIST_ROWS,
-      grewDir,
-      {
-        isHidden: function(row) {
-          // Mail and user rows are never hidden (ListSession#_visibleIndices).
-          return !mail && !user && isHiddenListRow(row, self.blacklist, self.titleBlacklist);
-        },
-        hardCap: MAX_LIST_TOTAL_ROWS
-      }
-    );
+    var ev = evictListBuffer(this._listNumMap, ls ? ls.evictPivot() : null, MAX_LIST_ROWS, grewDir);
     if (ls && ev.evictedUp) ls.noteEvicted(-1);
     if (ls && ev.evictedDown) ls.noteEvicted(1);
-    // 剛長出來的那一端被硬上限整段砍回去 ⇒ 這次補頁沒有任何進展；再補也一樣
-    //（隱藏列連續超過硬上限），由 session 停止往這個方向補，否則就是無限 PgUp。
+    // 剛長出來的那一端被上限整段砍回去 ⇒ 這次補頁沒有任何進展；再補也一樣
+    //（evictListBuffer 註解），由 session 停止往這個方向補，否則就是無限 PgUp。
     if (ls && grewDir && (grewDir < 0 ? ev.evictedUp : ev.evictedDown)) {
       var after = listNumRange(this._listNumMap);
       var stalled = grewDir < 0 ? !(after.lo < prevRange.lo) : !(after.hi > prevRange.hi);

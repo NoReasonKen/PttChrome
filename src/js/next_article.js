@@ -24,7 +24,7 @@ import { isArticleListFooter } from './screen_captions';
 import { listPageOf, listEntryOf, mergeSnapshot, findCurrentNum, cursorHintFresh } from './split_reader';
 import { sameBoard } from './screen_titles';
 import { subjectKey, subjectMatches } from './long_push_anchor';
-import { hiddenReason, listFilterOf } from './list_row_filter';
+import { unopenableReason, listFilterOf } from './list_row_filter';
 import { serializedOpHint } from './serialized_op_gate';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { recordFor } from './reading_record';
@@ -48,8 +48,8 @@ const VEIL_FADE_MS = 180;
 // ---------------------------------------------------------------------------
 
 // 快照裡接在 num 後面的那一篇：編號要連續（中間缺一號＝那一列沒看過，不知道是什麼），
-// 列表好讀會藏起來的列（被刪、鎖文、黑名單：list_row_filter#hiddenReason，判準同列表上
-// 看到的）跳過。filter＝listFilterOf(view)；skipped 有給就把跳過的 { num, why } 推進去
+// 列表上開不了的列（被刪、鎖文、黑名單：list_row_filter#unopenableReason，判準同列表上
+// 點了不開的那幾列）跳過。filter＝listFilterOf(view)；skipped 有給就把跳過的 { num, why } 推進去
 // （錄製檔 log 用）。找不到 ⇒ null。
 export function nextEntryAfter(entries, num, filter, skipped) {
   if (!entries || !entries.length || num == null) return null;
@@ -58,7 +58,7 @@ export function nextEntryAfter(entries, num, filter, skipped) {
   const f = filter || {};
   for (let n = num + 1; byNum.has(n); n++) {
     const e = byNum.get(n);
-    const why = e.deleted ? 'deleted' : e.text ? hiddenReason(e.text, f.blacklist, f.titleKeywords) : null;
+    const why = e.deleted ? 'deleted' : e.text ? unopenableReason(e.text, f.blacklist, f.titleKeywords) : null;
     if (!why) return e;
     if (skipped) skipped.push({ num: n, why: why });
   }
@@ -233,7 +233,7 @@ NextArticle.prototype = {
     return false;
   },
 
-  // 錄製檔：卡片挑了哪一篇、跳過了哪些（why＝list_row_filter#hiddenReason）。每次文章 settle
+  // 錄製檔：卡片挑了哪一篇、跳過了哪些（why＝list_row_filter#unopenableReason）。每次文章 settle
   // 都會走到 ⇒ 結果沒變就不重記。
   _logPick: function(current, entry, skipped) {
     const rec = this._core.debugRecorder;

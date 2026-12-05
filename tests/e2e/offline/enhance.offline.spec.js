@@ -243,7 +243,7 @@ test.describe('增强 · 看板列表（离线重放）', () => {
   test('列表黑名单：黑名单作者的列 → 原生显示「(本文已被黑名单)」通知列（不隐藏）', async ({ page }) => {
     test.setTimeout(90000);
     await bootOffline(page, ptt);
-    // 測原生列表：好讀開著的話列住在 .listBodyView 裡、走的是好讀規則（隱藏）。
+    // 測原生列表：好讀開著的話列住在 .listBodyView 裡，下面的直系子層選擇器找不到。
     // 2026-10 前漏了這行 ⇒ 下面一列都找不到 ⇒ 兩條都靜默 skip（覆蓋缺口）。
     await ptt.applyPrefs(page, { enableEasyReading: false });
     await replayCassette(page, list, { easyReading: false });
@@ -261,7 +261,7 @@ test.describe('增强 · 看板列表（离线重放）', () => {
         const rows = Array.from(document.querySelectorAll('#mainContainer > span[type="bbsrow"]'));
         return {
           hidden: rows.filter((el) => el.style && el.style.visibility === 'hidden').length,
-          notice: rows.filter((el) => (el.textContent || '').includes("（本文已被黑名單）")).length
+          notice: rows.filter((el) => (el.textContent || '').includes("(本文已被黑名單)")).length
         };
       });
 
@@ -299,7 +299,7 @@ test.describe('增强 · 看板列表（离线重放）', () => {
       page.evaluate(
         () =>
           Array.from(document.querySelectorAll('#mainContainer > span[type="bbsrow"]')).filter(
-            (el) => (el.textContent || '').includes("（本文已被黑名單）")
+            (el) => (el.textContent || '').includes("(本文已被黑名單)")
           ).length
       );
 

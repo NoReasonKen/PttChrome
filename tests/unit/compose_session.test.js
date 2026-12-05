@@ -592,3 +592,62 @@ test("a board the reader may not post on, where PTT offers only the mailbox, ope
   expect(ptt.sent).toEqual(["y", "q\r", "\r"]);
   expect(onAnswer).toHaveBeenCalledWith({ blocked: false, mail: true, mailOnly: "boardBlocked" });
 });
+
+// #366: a post or a new mail starts with PTT's cursor parked on the row the
+// reader had selected, and the list returns to that row and viewport when PTT
+// hands it back, whether the post went out or not.
+describe("the list a post or a new mail returns to", () => {
+  const listAt = { kind: "list", board: "Test", mode: "plain", topNum: 110, topPinnedKey: null, scrollFrac: 0, cursorNum: 115 };
+  const withList = (ptt) => {
+    const ls = {
+      state: "active",
+      parkPosition: vi.fn(() => ({ ...listAt })),
+      beginExternalNavigation: vi.fn(function () {
+        this.state = "functionMode";
+      }),
+      endExternalNavigation: vi.fn(),
+      requestViewportRestore: vi.fn(),
+    };
+    ptt.core.listSession = ls;
+    return ls;
+  };
+  const post = { kind: "post", title: "Hello", text: "line one\nline two", category: "1" };
+
+  test("a post that is out returns to the selection and viewport the reader left", () => {
+    const ptt = replay(postFx, "list");
+    const ls = withList(ptt);
+    const labels = classifyComposeScreen(screenAt(postFx, "category").rowTexts).labels;
+    const onResult = vi.fn();
+    sessionOn(ptt).start(post, { categories: labels }, onResult);
+    expect(onResult).toHaveBeenCalledWith({ kind: "done" });
+    expect(ls.beginExternalNavigation).toHaveBeenCalledWith({ park: true });
+    expect(ls.requestViewportRestore).toHaveBeenCalledTimes(1);
+    expect(ls.requestViewportRestore.mock.calls[0][0]).toMatchObject({ topNum: 110, cursorNum: 115 });
+  });
+
+  test("a probe left again returns to the same place", () => {
+    const ptt = replay(abortFx, "list");
+    const ls = withList(ptt);
+    sessionOn(ptt).probe("post", () => {});
+    expect(ls.beginExternalNavigation).toHaveBeenCalledWith({ park: true });
+    expect(ls.requestViewportRestore.mock.calls[0][0]).toMatchObject({ topNum: 110, cursorNum: 115 });
+  });
+
+  test("a new mail that is out returns to the mailbox row the reader left", () => {
+    const ptt = replay(mailNewFx, "list");
+    const ls = withList(ptt);
+    const onResult = vi.fn();
+    sessionOn(ptt).start({ kind: "mail", recipient: "alice", title: "Hello mail", text: "answer", keepCopy: false }, {}, onResult);
+    expect(onResult).toHaveBeenCalledWith({ kind: "done" });
+    expect(ls.beginExternalNavigation).toHaveBeenCalledWith({ park: true });
+    expect(ls.requestViewportRestore.mock.calls[0][0]).toMatchObject({ topNum: 110, cursorNum: 115 });
+  });
+
+  test("a reply parks nothing: PTT's cursor is already on the article replied to", () => {
+    const ptt = replay(replyFx, "article");
+    const ls = withList(ptt);
+    sessionOn(ptt).start({ kind: "reply", title: "Re: [問題] 第一篇測試文章", text: "answer", destination: "board" }, {}, () => {});
+    expect(ls.parkPosition).not.toHaveBeenCalled();
+    expect(ls.beginExternalNavigation.mock.calls[0][0]).toBeUndefined();
+  });
+});

@@ -1,14 +1,13 @@
-// 文章列表「使用者看不到哪幾列」的唯一判準（src/js/list_row_filter.js、docs/list-row-filter.md）。
+// 文章列表「哪幾列開不了、要跳過」的唯一判準（src/js/list_row_filter.js、docs/list-row-filter.md）。
 // 列表列照 pttbbs bbs.c#readdoent 的欄位手寫：%7d 序號、空白、type、推文數、日期、作者 %-13.12s、標題。
 import {
   blacklistHit,
-  isHiddenListText,
-  hiddenReason,
+  isUnopenableListText,
+  unopenableReason,
   listFilterOf,
   filterSummary,
 } from "../../src/js/list_row_filter";
 import { parseBlacklist, parseTitleBlacklist } from "../../src/js/comment_parse";
-import { visibleListIndices } from "../../src/js/list_session";
 
 const row = (num, author, title, o = {}) =>
   String(num).padStart(7) + " " + (o.type || "+") + (o.push || " 5") + " 9/01 " + author.padEnd(13).slice(0, 13) + (o.mark || "□") + " " + title;
@@ -36,26 +35,20 @@ describe("blacklistHit", () => {
   });
 });
 
-describe("isHiddenListText／hiddenReason：列表好讀藏起來的列", () => {
+describe("isUnopenableListText／unopenableReason：列表上開不了、各功能跳過的列", () => {
   const bl = parseBlacklist("bob");
   test("刪除文、鎖文、黑名單", () => {
-    expect(hiddenReason(DELETED, null, null)).toBe("deleted");
-    expect(hiddenReason(LOCKED, null, null)).toBe("locked");
-    expect(hiddenReason(BOB, bl, null)).toBe("author");
-    expect(hiddenReason(BOB, null, parseTitleBlacklist("抽獎"))).toBe("title");
-    expect(hiddenReason(ALICE, bl, null)).toBeNull();
-    for (const t of [DELETED, LOCKED, BOB]) expect(isHiddenListText(t, bl, null)).toBe(true);
-    expect(isHiddenListText(ALICE, bl, null)).toBe(false);
+    expect(unopenableReason(DELETED, null, null)).toBe("deleted");
+    expect(unopenableReason(LOCKED, null, null)).toBe("locked");
+    expect(unopenableReason(BOB, bl, null)).toBe("author");
+    expect(unopenableReason(BOB, null, parseTitleBlacklist("抽獎"))).toBe("title");
+    expect(unopenableReason(ALICE, bl, null)).toBeNull();
+    for (const t of [DELETED, LOCKED, BOB]) expect(isUnopenableListText(t, bl, null)).toBe(true);
+    expect(isUnopenableListText(ALICE, bl, null)).toBe(false);
   });
-  test("不是列表形的列一律可見（表頭含關鍵字也不藏）", () => {
-    expect(isHiddenListText(HEADER, null, parseTitleBlacklist("標  題"))).toBe(false);
-    expect(hiddenReason(HEADER, null, parseTitleBlacklist("標  題"))).toBeNull();
-  });
-  test("列表好讀的導覽（visibleListIndices）吃的就是這一份", () => {
-    const texts = [ALICE, BOB, DELETED, LOCKED];
-    const expected = texts.map((t, i) => (isHiddenListText(t, bl, null) ? null : i)).filter((i) => i != null);
-    expect(visibleListIndices(texts, bl, null)).toEqual(expected);
-    expect(expected).toEqual([0]);
+  test("不是列表形的列不算（表頭含關鍵字也不算）", () => {
+    expect(isUnopenableListText(HEADER, null, parseTitleBlacklist("標  題"))).toBe(false);
+    expect(unopenableReason(HEADER, null, parseTitleBlacklist("標  題"))).toBeNull();
   });
 });
 

@@ -19,6 +19,11 @@
 //     %-34.34s [30,64)、人氣 3 格 [64,67)、板主 [67,80)。目錄列／禁入列／分隔線的
 //     前 30 格同形（brdlist_folder／brdlist_hidden／brdlist_separator）。
 //
+// A blacklisted article (blacklistNotice, #366) keeps its number, marks and date
+// from its own cells; its author and title are those of a deleted article: `-`
+// and the native notice「□ (本文已被黑名單) [<作者>]」(comment_parse#
+// blacklistNoticeText), so the card shows neither the author nor the title.
+//
 // 保留的外部契約（同 row.js 檔頭）：外層 span[type=bbsrow][srow]、data-list-author／
 // data-list-title（右鍵加黑名單）、內層 [data-type=bbsline][data-row]（游標底色
 // screen.js#_toggleRowClass 靠它，class 下在卡片本體 ⇒ 整張卡片上色）。
@@ -26,6 +31,7 @@ import cx from "classnames";
 import { el } from "./dom";
 import LinkSegmentBuilder from "./link_segment";
 import {
+  BLACKLIST_NOTICE_MARK,
   LIST_AUTHOR_COL_START,
   LIST_AUTHOR_COL_END,
   hasServerCursorMark,
@@ -266,8 +272,13 @@ export function buildListCard({
   listTitle,
   listRead,
   listNewPush,
+  blacklistNotice,
 }) {
   const layout = CARD_LAYOUT[kind] || CARD_LAYOUT.article;
+  const notice =
+    blacklistNotice && layout === CARD_LAYOUT.article
+      ? noticeParts(blacklistNotice)
+      : null;
   // A user card's identity is its user ID (#199); a user who logged off has
   // none and is greyed (data-user-gone), a friend is marked (data-user-friend).
   const user = layout === CARD_LAYOUT.user ? parseUserListRow(chars) : null;
@@ -281,7 +292,9 @@ export function buildListCard({
       : 1
     : 0;
   const part = ([a, b, cls]) =>
-    cardSegment(chars, Math.max(a, cursorCells), b, forceWidth, row, cls);
+    notice && notice[cls] != null
+      ? el("span", { class: cls }, notice[cls])
+      : cardSegment(chars, Math.max(a, cursorCells), b, forceWidth, row, cls);
   // 游標欄兩行都有（第二行空白）⇒ 左欄上下對齊。
   // Keep score growth with the second line's read mark and date.
   const badge =
@@ -340,6 +353,14 @@ export function buildListCard({
     ),
     slots: [],
   };
+}
+
+// A blacklist notice line's author and title, by the card classes they replace.
+function noticeParts(text) {
+  const at = text.lastIndexOf(BLACKLIST_NOTICE_MARK);
+  return at < 0
+    ? null
+    : { listCardAuthor: "-", listCardTitleText: text.slice(at).trim() };
 }
 
 // The row that stands for an empty user list (#199, term_view._emptyListRow):

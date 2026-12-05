@@ -276,7 +276,9 @@ async function backRevealsDashboard(page, cassette) {
 
 test('after switching to the next article, its list still reveals the dashboard', async ({ page }) => {
   await enterBoardFromDashboard(page, homeNext);
-  for (let i = 0; i < 2; i++) await ptt.sendKey(page, 'ArrowUp');
+  // Up past the deleted article above PTT's cursor (the list shows it, #366)
+  // to the article the recording opens.
+  for (let i = 0; i < 3; i++) await ptt.sendKey(page, 'ArrowUp');
   await ptt.sendKey(page, 'Enter');
   await articleRead(page);
   await openNextArticle(page, homeNext);

@@ -121,7 +121,6 @@ export function annotationsKey(input) {
     stable(e.enablePixivLookup),
     stable(e.mergeSameAuthorComments),
     stable(e.inListContext),
-    stable(e.listEasyReading),
     // The mailbox's rows annotate by mail columns (#196).
     stable(e.mailList),
     // The user list's rows carry no list annotation (#199).

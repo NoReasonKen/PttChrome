@@ -68,8 +68,8 @@ test('a menu action waits with the progress bar and runs on the real list once P
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
   await listActive(page);
   await expect(page.locator(PROGRESS)).toBeHidden();
-  // The real list hides the blacklisted author's articles.
-  await expect(realCard(page, 598)).toHaveCount(0);
+  // The real list shows the blacklisted author's articles as notice rows (#366).
+  await expect(realCard(page, 598)).toContainText('(本文已被黑名單)');
   await expect(realCard(page, OPEN)).toHaveCount(1);
 });
 
@@ -81,7 +81,7 @@ test('the last action wins: a menu action after a tap replaces it', async ({ pag
   await release();
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
   await listActive(page);
-  await expect(realCard(page, 598)).toHaveCount(0);
+  await expect(realCard(page, 598)).toContainText('(本文已被黑名單)');
   await page.waitForTimeout(500); // sleep-ok: proves the replaced tap opens nothing
   expect(await page.evaluate(() => window.__app.buf.pageState)).toBe(2);
   await expect(realCard(page, OPEN)).toBeVisible();
@@ -152,4 +152,5 @@ test('a refresh replaces a remembered menu action', async ({ page }) => {
   });
   // The author was not blacklisted: the list still shows the article.
   await expect(realCard(page, 598)).toHaveCount(1);
+  await expect(realCard(page, 598)).not.toContainText('(本文已被黑名單)');
 });

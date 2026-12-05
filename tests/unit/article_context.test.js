@@ -52,6 +52,23 @@ describe("articleContextFromScreen（每幀：設定／清空／沿用）", () =
       .toMatchObject({ board: null, byline: "someone (暱稱)" });
   });
 
+  // A post saved on the site only labels its board 站內 instead of 看板
+  // (pttbbs include/common.h STR_POST2 "站內:"); it is still a post on that
+  // board. Without the board, Back from it reveals no list layer.
+  test("a site-only post's header names its board under 站內", () => {
+    expect(
+      articleContextFromScreen(
+        "作者  mod (MT)                                                  站內  Test   ",
+        "標題  [公告] Weekly cleanup",
+        top,
+        ["時間  Fri Apr 17 10:32:57 2009"]
+      )
+    ).toEqual({ author: "mod", board: "Test", title: "[公告] Weekly cleanup", byline: "mod (MT)", time: "Fri Apr 17 10:32:57 2009" });
+    expect(articleContextFromScreen("作者: mod (MT) 站內: Test", "標題: x", top)).toMatchObject({ board: "Test", byline: "mod (MT)" });
+    // The field ends the line: a nickname holding the word is not the board.
+    expect(articleContextFromScreen("作者  mod (站內 notes) 看板 Test", "標題: x", top)).toMatchObject({ board: "Test", byline: "mod (站內 notes)" });
+  });
+
   test("沒有檔頭的文章首頁（系統公告）→ 全部清空，不可沿用上一篇", () => {
     expect(
       articleContextFromScreen(

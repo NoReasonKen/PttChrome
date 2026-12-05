@@ -1,10 +1,12 @@
-// 文章列表「使用者看不到哪幾列」的唯一判準。所有會從文章列表挑文章、列文章給人或 agent
-// 看的功能一律經這支，不准各自重寫作者／標題黑名單比對（漏一個就是「列表上藏起來的文章，
-// 某個功能又把它端出來」）。消費端對照與規則見 docs/list-row-filter.md。
+// 文章列表「哪幾列是讀者讀不到的文章」的唯一判準。所有會從文章列表挑文章、列文章給人或
+// agent 看的功能一律經這支，不准各自重寫作者／標題黑名單比對（漏一個就是「列表上標成黑名單
+// 的文章，某個功能又把它端出來」）。消費端對照與規則見 docs/list-row-filter.md。
 //
 // 兩層：
-//   blacklistHit      使用者的黑名單（作者 id 精確比對、標題關鍵字子字串比對）命中與否＋原因
-//   isHiddenListText  列表好讀會藏起來的列：上面那層＋刪除文＋鎖文（開不了，read_post → READ_SKIP）
+//   blacklistHit          使用者的黑名單（作者 id 精確比對、標題關鍵字子字串比對）命中與否＋原因
+//   isUnopenableListText  列表好讀照樣列出、但點了不開、各功能跳過的列：上面那層＋刪除文＋
+//                         鎖文（開不了，read_post → READ_SKIP）。列表上刪除文原樣顯示，黑名單
+//                         列顯示成刪除文的樣子（comment_parse#blacklistNoticeText，#366）
 // 輸入一律是一列的純文字（rowToText／getRowText），黑名單一律是 view.blacklist（parseBlacklist）／
 // view.titleBlacklist（parseTitleBlacklist），兩者都已轉小寫。純函式、無 DOM。
 
@@ -41,16 +43,16 @@ export function blacklistHit(text, blacklistSet, titleKeywords) {
   return null;
 }
 
-// 列表好讀會藏起來的列（list_session#visibleListIndices、screen_annotations 的
-// listEasyReading 分支、next_article 的下一篇都吃這一份）。不是列表形的列一律可見。
-export function isHiddenListText(text, blacklistSet, titleKeywords) {
+// 列表上開不了、各功能跳過的列（list_session 的開文守門、next_article 的下一篇、
+// unread_jump 都吃這一份）。不是列表形的列一律不算。
+export function isUnopenableListText(text, blacklistSet, titleKeywords) {
   if (!isListShapedRow(text)) return false;
   if (isUnopenableListRow(text)) return true;
   return !!blacklistHit(text, blacklistSet, titleKeywords);
 }
 
-// 為什麼被藏（錄製檔 log 用）：'deleted' | 'locked' | 'author' | 'title' | null。
-export function hiddenReason(text, blacklistSet, titleKeywords) {
+// 為什麼開不了／被跳過（錄製檔 log 用）：'deleted' | 'locked' | 'author' | 'title' | null。
+export function unopenableReason(text, blacklistSet, titleKeywords) {
   if (!isListShapedRow(text)) return null;
   if (isDeletedListRow(text)) return 'deleted';
   if (isLockedListRow(text)) return 'locked';

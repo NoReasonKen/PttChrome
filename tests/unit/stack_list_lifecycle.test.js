@@ -1,6 +1,6 @@
 // @unit-env browser
 // real-input: tests/e2e/offline/mobile_gesture_latency.offline.spec.js
-import { StackListLayer, findCard } from '../../src/js/stack_list_layer';
+import { StackListLayer, cardIdentity, findCard } from '../../src/js/stack_list_layer';
 import { mountScreen, unmountAll } from './helpers/mount_screen';
 import { row, seg, listRow } from './helpers/screen_fixtures';
 import { listRowSpan } from '../../src/js/mobile_layout';
@@ -17,7 +17,7 @@ function captureList({ cards = false } = {}) {
     lines: [row(seg('Board Test')), row(seg('columns')), row(seg('')),
       ...Array.from({ length: 30 }, (_, i) => listRow('reader', `□ [Talk] Article ${i}`)), row(seg('footer'))],
     enhance: {
-      pageState: 2, listEasyReading: true, easyReading: true, listCards: cards ? 'article' : undefined,
+      pageState: 2, easyReading: true, listCards: cards ? 'article' : undefined,
       listScroll: { kind: 'article', bodyStart: 3, viewportPx: 300, scrollable: true }
     }
   });
@@ -159,4 +159,37 @@ test('a user card is found by its user, not as the first card', () => {
   }
   expect(findCard(root, { user: 'user003' })?.dataset.userId).toBe('user003');
   expect(findCard(root, { user: 'user004' })).toBe(null);
+});
+
+describe('finding a card by its identity', () => {
+  // A card as list_card.js renders it: its row identity's key and its number.
+  // A deleted article has the empty key.
+  function list(entries) {
+    const root = document.createElement('div');
+    for (const [num, key] of entries) {
+      const card = document.createElement('span');
+      card.className = 'listCard';
+      if (key) card.dataset.listId = key;
+      card.innerHTML = `<span class="listCardNum">${num}</span>`;
+      root.appendChild(card);
+    }
+    return root;
+  }
+  const numOf = card => card?.querySelector('.listCardNum').textContent;
+  const same = 'tester|12/03|same';
+
+  it('tells apart cards of one key by their numbers (#366)', () => {
+    const root = list([[' 598', same], [' 600', ''], [' 635', same], [' 640', ''], [' 665', same]]);
+    const cards = [...root.children];
+    expect(cardIdentity(cards[4])).toEqual({ key: same, num: '665' });
+    expect(numOf(findCard(root, cardIdentity(cards[4])))).toBe(' 665');
+    expect(numOf(findCard(root, cardIdentity(cards[3])))).toBe(' 640');
+  });
+
+  it('takes the card of its key numbered nearest when the number moved', () => {
+    const root = list([[' 598', same], [' 660', same], [' 700', 'other|12/03|else']]);
+    expect(numOf(findCard(root, { key: same, num: '665' }))).toBe(' 660');
+    expect(numOf(findCard(root, { key: 'other|12/03|else', num: '' }))).toBe(' 700');
+    expect(findCard(root, { key: 'nobody|12/03|same', num: '598' })).toBeNull();
+  });
 });

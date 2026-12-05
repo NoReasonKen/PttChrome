@@ -226,6 +226,7 @@ test('a deleted article tapped on a list revealed after the reconnect says the l
   await waitArticle(page, 'Alpha');
   // PTT answers nothing until the reader has tapped Beta on the revealed list.
   await page.evaluate(() => { window.__shortcutServer.state.holdResponses = true; });
+  await recordHints(page);
   const from = await sentCount(page);
   await pressBack(page);
   const list = page.locator(SHOWN('articleList'));
@@ -241,6 +242,8 @@ test('a deleted article tapped on a list revealed after the reconnect says the l
   expect(await opened(page)).toBe('Alpha');
   expect(await sent(page, from)).toMatch(/sTest\r[^]*#1gIeu-3A\r/);
   expect(await sent(page, from)).not.toContain('#1gIeu-3A\r\r');
+  // The list only lost Beta: nothing new is announced over the notice.
+  expect(await recordedHints(page)).not.toContain('New articles');
 });
 
 // Dashboard → board → its digest → the item Delta, each page alive under the

@@ -26,7 +26,7 @@
 // failure PTT's flow left, the session opens the article again, checks it is
 // the same one (long_push_anchor.articleAnchor) and the reading record puts
 // the reader back on their row ('compose-reply'). A post starts and ends on
-// the list ('compose-post').
+// the list ('compose-post'), back at the row the reader had selected (#366).
 //
 // Mail (#230) follows the same two shapes: mail.c#mail_reply leaves the
 // reader on the mailbox list (the mail is closed), so a mail reply is a reply
@@ -248,11 +248,21 @@ export class ComposeSession {
   // reading still presents the article, then put PTT's real screen under the
   // session (easy reading's native mirror, the list sessions parked). An
   // easy-reading article stays on screen meanwhile (#209).
+  //
+  // A post or a new mail parks PTT's cursor on the reader's selection first
+  // (#366, ListSession.beginExternalNavigation's park): PTT ends the sequence
+  // on its list at its own cursor, and the list returns to the reader's row
+  // and viewport only when it lands there. The bookmark keeps that place.
   _prologue() {
     const core = this._core;
-    const bm = recordFor(core).begin('compose-' + this._kind, { view: this._view, buf: this._termBuf });
+    const reply = isReplyKind(this._kind);
+    const ls = core.listSession;
+    const list = !reply && ls?.parkPosition ? ls.parkPosition() : null;
+    const own = { view: this._view, buf: this._termBuf };
+    if (list) Object.assign(own, { list, listOwner: ls });
+    const bm = recordFor(core).begin('compose-' + this._kind, own);
     this._bookmark = bm;
-    if (isReplyKind(this._kind)) {
+    if (reply) {
       // A run started from the previous run's report (the quote fetch right
       // after the probe) keeps that run's reading position and article: easy
       // reading may not have put the reader back on their row yet.
@@ -265,7 +275,7 @@ export class ComposeSession {
     core.articleHold?.run(HOLD_SOURCE);
     const er = core.easyReading;
     if (er && er._enterFunctionMode) er._enterFunctionMode();
-    core.listSession?.beginExternalNavigation?.();
+    ls?.beginExternalNavigation?.(reply ? undefined : { park: true });
     core.boardListSession?.beginExternalNavigation?.();
   }
 
@@ -507,9 +517,12 @@ export class ComposeSession {
     this._reset();
     recordFor(core).releaseExternal(onList ? { landed: true } : undefined);
     if (!reply) core.view?.navigationEnded?.();
-    // A post or a new mail: the list goes back to where it was unless it is out.
-    if (!reply && outcome.kind !== 'done')
-      recordFor(core).end(bookmark, outcome.kind === 'fail' ? 'fail' : 'cancel', { only: 'list' });
+    // A post or a new mail: the list goes back to where it was, also when it
+    // is out (#366: PTT lands where the prologue parked its cursor).
+    if (!reply)
+      recordFor(core).end(bookmark, outcome.kind === 'done' || outcome.kind === 'fail' ? outcome.kind : 'cancel', {
+        only: 'list'
+      });
     // PTT's own refusal, a cancel, a probe and a post that is out leave PTT on
     // a page easy reading presents. Any other failure is held (#209).
     const held = outcome.source === 'client' && outcome.reason !== COMPOSE_FAIL.cancelled &&

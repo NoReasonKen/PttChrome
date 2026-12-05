@@ -48,7 +48,7 @@ The opt-in Android numeric-ID enhancement is described in
   `term_view.redraw`/`_renderScreenLines` 傳 `enhance={blacklist,showFloorNumbers,highlightAuthor,
   articleAuthor,selectedPusher,pageState,dropHidden}`（`selectedPusher` 只給 renderer 當種子，**不進
   `annotationsKey`**）。`computeAnnotations`：`pageState==3`→`annotateComment`
-  (floor／黑名單 hidden／作者高亮)；`pageState==2`→`parseListAuthor`(黑名單 hidden)。
+  (floor／黑名單 hidden／作者高亮)；`pageState==2`→`parseListAuthor`(黑名單→「(本文已被黑名單)」提示列，列表好讀與原生相同，#366)。
   - 兩模式差別只在傳給 renderer 的 `lines`：原生/好讀列表選單=`buf.lines`(單頁)；好讀文章=`buf.pageLines`
     (累積長頁，`term_view.accumulatePageLines` 純 JS 去重：`resolvePageOverlap`＝狀態列行號為主、`findPageOverlap` 內文為輔，見 `docs/easy-reading.md`)。
   - **黑名單列移除 vs 隱藏由 `enhance.dropHidden` 決定**：好讀文章 `dropHidden=true`→該列不產生節點
@@ -794,7 +794,7 @@ axios/tippy/GM_config/國旗 IP 查詢(外部 osk2.me:9977 已失效)、滑鼠�
 - **Mantine 的 `Tabs.Panel` 走 React 19 `<Activity>`**（`TabsPanel.mjs:24`，`keepMountedMode` 預設 `"activity"`）：非作用分頁整塊 `display:none`。⇒ 任何「切分頁之後量版面／捲動」的動作**必須等一個 frame**（`requestAnimationFrame`），同一個 commit 裡 `scrollIntoView` 是 no-op。這與「自動登入分頁是條件渲染」是兩個各自獨立的理由，十個分頁都適用。
 - Mantine 會**無條件**呼叫 `Element.prototype.scrollIntoView`（`useCombobox#selectOption`）與 `document.fonts.addEventListener`（Textarea autosize）。DOM 測試跑在真 Chromium（unit-browser），兩者都是真的。
 - **列表黑名單標註不可只信 `pageState`／`inListContext` —— 每一列都要先過 `comment_parse#isListShapedRow`**。兩層守門**同時都是黏的**：`term_buf.setPageState` 沒有 reset 分支（刻意，協定 §5.1），從列表叫出來的整頁畫面（Ctrl-P 發文分類、板規、精華區…）會**沿用** `pageState = 2`；`term_view._inBoardListContext` 又只在 pageState 1/3 才清掉。而 `parseListTitleRaw` 對任何長度 > 29 的列都回傳 col≥29 的文字 ⇒ 板規／分類提示列會被標題黑名單「命中」換成通知列。
-  **判準要嚴：先要求合法 userid 作者欄，再要求編號或 ★**（單用編號會漏接「1. 不得…」）。`list_session#visibleListIndices` 必須同步同一道閘門（不變量 10）。守護：`comment_parse.test.js` 的 `isListShapedRow`、`screen_dropHidden.test.js`、golden `list_native_fnkeys` / `list_easy_reading_scrolled`。
+  **判準要嚴：先要求合法 userid 作者欄，再要求編號或 ★**（單用編號會漏接「1. 不得…」）。`list_row_filter#isUnopenableListText`（列表好讀不開的列）走同一道閘門（不變量 10）。守護：`comment_parse.test.js` 的 `isListShapedRow`、`screen_dropHidden.test.js`、golden `list_native_fnkeys` / `list_easy_reading_scrolled`。
   第二層（防禦性）：`term_view._renderScreenLines` 在畫面 row2 找不到「編號」表頭時清掉 `_inBoardListContext`。**刻意不用 footer 當判準**——`v 設定已讀未讀` 那類 overlay 只重畫最後一列，表頭仍在。
 - **要算「逐列欄位位置（col）」一律走 `TermChar[]`，勿掃 `rowToText` 後字串**。Big5 DBCS **trail byte 可能=0x40(`@`)**（其他 ASCII 標點同理）→ 掃字串會在中文內誤命中、且 string index ≠ TermChar col（DBCS 佔 2 cols）。逐列遇 `isLeadByte` 跳 2 格、只在單 byte ASCII 比對（同 `rowToText` 走訪）。實例：`mention_parse.detectMentions`（X @帳號），守護有「trail byte 0x40 不誤判」case。
 - **額外連結偵測器（`bare_domain`／`aid_parse`／`mention_parse`）一律要排除「已被 `uriRegEx` 標成 URL」的格子**，統一走 `src/js/term_url_flag.js` 的 `isTermUrlCell`／`rangeInTermUrl`。在 URL 內命中會讓 `LinkSegmentBuilder` 在那個 col 切開 segment ⇒ 一條網址被拆成好幾個 `<a>`（例：`https://…/#Browsers/1gU3wwNZ` 的 `#Browsers` 恰是 AIDc 形狀、`https://x.com/@jack` 的 `@jack`）。守護：`aid_parse.test.js`／`mention_parse.test.js` 的「已被 uriRegEx 標記的 URL 內不產生候選」＋ `tests/e2e/offline/url-fragment-aid.offline.spec.js`（真 uriRegEx 設旗標）。

@@ -442,7 +442,7 @@ describe("列 樓層徽章", () => {
 
 describe("列 blacklistNotice (原生列表黑名單通知列)", () => {
   test("blacklistNotice → 內容即通知字串（含 bbsline 結構）、不走原始 char cells", () => {
-    const notice = "  62349 + 6 7/09 -            □ （本文已被黑名單） someone";
+    const notice = "  62349 + 6 7/09 -            □ (本文已被黑名單) [someone]";
     const { container } = mountRow({ chars: chars("PU baduser: spam"), row: 7, forceWidth: 20, blacklistNotice: notice });
     const row = bbsrow(container);
     expect(row).not.toBeNull();

@@ -6,7 +6,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootThreadBoard, listActive } = require('../helpers/thread_jump');
-const { recordHints, recordedHints } = require('../helpers/stack_routes');
+const { recordHints, recordedHints, holdBackReply, heldBack } = require('../helpers/stack_routes');
 const { revealArticleDrawer } = require('../helpers/article_gestures');
 const { touchDrag } = require('../helpers/real_input');
 const { waitScrollStable } = require('../helpers/layout');
@@ -114,6 +114,43 @@ test('Back shows every row, the selection and the reading position as they were,
   expect(await topEntry(page)).toEqual(before.top);
   // PTT colours the read article's subject: gina's first article now has it.
   expect(await titleColor(page, 1182)).not.toBe(before.color);
+});
+
+// A post saved on the site only names its board 站內 in its header, not 看板
+// (pttbbs include/common.h STR_POST2); boards pin such notices. It is read
+// over the list like any post: Back reveals the list from its live layer at
+// once, before PTT answers, and the real list keeps that layer's rows and
+// reading position. PTT's list as it is now, with the scores changed
+// meanwhile, shows only on a refresh.
+test('Back from a site-only post reveals the list at once, as it was, with no rebuild', async ({ page }) => {
+  let before = null;
+  await bootThreadBoard(page, {
+    open: OPEN, size: 1190, fromList: true, thread: THREAD.map(a => a.num === OPEN ? { ...a, local: true } : a),
+    beforeOpen: async page => { before = { cards: await cards(page), top: await topEntry(page) }; }
+  });
+  await page.evaluate(() => { for (const article of window.__threadServer.articles) article.score = 20; });
+  await page.evaluate(() => {
+    const ls = window.__app.listSession;
+    const rebuild = ls._rebuild;
+    window.__rebuilds = 0;
+    ls._rebuild = function(...args) {
+      window.__rebuilds++;
+      return rebuild.apply(this, args);
+    };
+  });
+  const release = await holdBackReply(page);
+  await ptt.sendKey(page, 'ArrowLeft');
+  await heldBack(page);
+  const layer = '[data-stack-layer="articleList"]:not([data-stack-parked])';
+  await expect(page.locator(layer)).toBeVisible();
+  expect(await cards(page, layer)).toEqual(asLeft(before.cards));
+  await release();
+  await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
+  await listActive(page);
+  await expect.poll(() => page.evaluate(() => window.__app.articleGestures.stack.handingOff)).toBe(false);
+  expect(await cards(page)).toEqual(asLeft(before.cards));
+  expect(await topEntry(page)).toEqual(before.top);
+  expect(await page.evaluate(() => window.__rebuilds)).toBe(0);
 });
 
 // A refresh of the article read reopens it through the board's list on PTT
@@ -528,3 +565,27 @@ test('search results shown again after a search from an article opened from them
   expect((await cards(page)).filter(card => card.num).map(card => `${card.num} ${card.author}`)).toEqual(['1 dave', '2 dave', '3 dave']);
   expect(await page.evaluate(() => window.__threadServer.state)).toMatchObject({ byAuthor: 'dave', filter: null });
 });
+
+// Rows that look the same to the reader: several articles by one author under
+// one title, as on a board people test on, and deleted articles, which show
+// no author or title of their own (#366). Back puts the row that was at the top
+// back at the top, not the first row above it that looks the same.
+for (const { name, look } of [
+  { name: 'articles by one author under one title', look: { author: 'tester', title: '[Test] Same title' } },
+  { name: 'deleted articles', look: { author: '-', title: '(本文已被刪除) [tester]' } }
+]) {
+  test(`Back keeps the row at the top of the view among ${name}`, async ({ page }) => {
+    const same = Array.from({ length: OPEN - 1 }, (_, i) => ({ num: i + 1, ...look, date: '11/20' }));
+    let before = null;
+    await bootThreadBoard(page, {
+      open: OPEN, size: 1190, fromList: true, thread: same,
+      beforeOpen: async page => {
+        before = await topEntry(page);
+        // A row above it looks the same.
+        expect(Number((await cards(page))[0].num)).toBeLessThan(Number(before.num));
+      }
+    });
+    await back(page);
+    expect(await topEntry(page)).toEqual(before);
+  });
+}

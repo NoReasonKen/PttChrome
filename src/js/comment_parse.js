@@ -350,7 +350,11 @@ export function parseArticleAuthorId(text) {
 // Same header line also carries "看板 board"; the board name is what an AID
 // link without an explicit board falls back to. Returned as-is (PTT board
 // lookup is case-insensitive), or null when the line is not an author header.
-const ARTICLE_BOARD_RE = /看板[:：]?\s+([0-9A-Za-z_-]+)/;
+// A post saved on the site only labels the same field 站內 (include/common.h
+// STR_POST1 "看板:", STR_POST2 "站內:"); it is a post on that board all the same.
+// The field ends the line, so a nickname holding either word is not read as it.
+const BOARD_FIELD = '(?:看板|站內)[:：]?\\s+';
+const ARTICLE_BOARD_RE = new RegExp(BOARD_FIELD + '([0-9A-Za-z_-]+)\\s*$');
 
 export function parseArticleBoard(text) {
   if (!text) return null;
@@ -399,8 +403,8 @@ export function parseArticleTitle(text) {
 const NO_ARTICLE_CONTEXT = Object.freeze({ author: null, board: null, title: null, byline: null, time: null });
 
 // The App Bar's author line (#66): the 作者 field as shown, ID in its own case plus
-// the nickname, without the trailing 看板 field.
-const ARTICLE_BYLINE_RE = /^\s*作者[:：]?\s+(.*?)\s*(?:看板[:：]?\s+\S+\s*)?$/;
+// the nickname, without the trailing 看板 (or 站內) field.
+const ARTICLE_BYLINE_RE = new RegExp('^\\s*作者[:：]?\\s+(.*?)\\s*(?:' + BOARD_FIELD + '\\S+\\s*)?$');
 // The 時間 row, kept exactly as the header shows it.
 const ARTICLE_TIME_RE = /^\s*時間[:：]?\s+(\S.*?)\s*$/;
 
@@ -700,13 +704,16 @@ export function mailListRowEntry(chars) {
   return { num: parseInt(rowToText(chars.slice(1, MAIL_TYPE_COL - 1)), 10), type: chars[MAIL_TYPE_COL].ch };
 }
 
-// Native-mode blacklisted list row → a deleted-article-style notice line, structured
-// to match the way pttbbs paints a deleted row so it lines up in the grid:
-//   "  62349 + 6 7/09 -            □ （本文已被黑名單） someone"
+// A blacklisted list row → a deleted-article-style notice line, structured to
+// match the way pttbbs paints a deleted row (`□ (本文已被刪除) [id]`) so it reads
+// like one and lines up in the grid as one does:
+//   "  62349 + 6 7/09 -            □ (本文已被黑名單) [someone]"
 // The author column is blanked to '-' (12-wide field), then a space + □ state glyph
-// at the title column, then the FULL-WIDTH-parenthesised 「（本文已被黑名單）」 (half-
-// width ASCII parens break the 2-cell CJK rhythm and skew every following glyph — the
-// 「排版歪掉」 bug) and the original author (kept in its original case).
+// at the title column, then the notice in the half-width parentheses of PTT's own
+// deleted rows (#366; every character keeps its own cells, a parenthesis one, a
+// full-width character two, as on a deleted row) and the original author in half-width
+// square brackets as a deleted row's id (kept in its original case). The native grid and the
+// easy-reading cards show this text.
 //
 // The PREFIX is the RAW (un-realigned) text: under the OLD full-width ● cursor the
 // glyph covers cells [0,1] and rowToText collapses it to one char, so a realigned
@@ -720,6 +727,7 @@ export function mailListRowEntry(chars) {
 // Optional `label` overrides the trailing token: author-blacklist hits omit it
 // (show the author, the reason IS the author); title-keyword hits pass the
 // matched keyword so the notice tells the user WHICH keyword fired.
+export const BLACKLIST_NOTICE_MARK = '□ (本文已被黑名單)';
 export function blacklistNoticeText(text, label) {
   const raw = text || '';
   let wide = 0;
@@ -732,7 +740,7 @@ export function blacklistNoticeText(text, label) {
   // '-' at the author column, then pad to the title column (the □ sits one cell past
   // the 12-wide author field, exactly like a deleted row).
   const gap = ' '.repeat(LIST_AUTHOR_COL_END - LIST_AUTHOR_COL_START);
-  return prefix + '-' + gap + '□ （本文已被黑名單） ' + (label || author);
+  return prefix + '-' + gap + BLACKLIST_NOTICE_MARK + ' [' + (label || author) + ']';
 }
 
 // A board-list ★pinned (置底/公告) row: it carries normal article columns (a valid
@@ -784,7 +792,7 @@ export function parseListArticleNumLoose(text) {
 }
 
 // 這一列**真的長得像看板文章列表的一列**嗎？黑名單標註（screen_annotations 的
-// PAGE_LIST 分支）與 visibleListIndices 的逐列守門。
+// PAGE_LIST 分支）與 list_row_filter#isUnopenableListText 的逐列守門。
 //
 // 為什麼需要它：`term_buf.setPageState` 沒有 reset 分支（見 docs/pttbbs-screen-
 // protocol.md §5.1），從列表叫出來的整頁畫面（Ctrl-P 發文、板規、精華區…）會**沿用**
@@ -792,7 +800,7 @@ export function parseListArticleNumLoose(text) {
 // 「這是列表嗎」兩個輸入都不可信。逐列解析本身也不設防：parseListTitleRaw 對任何
 // 長度 > LIST_AUTHOR_COL_END 的列都回傳 col≥29 的整段文字 ⇒ 發文分類列
 // 「種類：1.閒聊 … 7.Vtub 8.自介 (1-8或不選)」的 col≥29 含 "Vtub"，只要使用者的標題
-// 黑名單有 vtub 就整列被換成「（本文已被黑名單）」通知列（2026-09-05 錄製檔）。
+// 黑名單有 vtub 就整列被換成「(本文已被黑名單)」通知列（2026-09-05 錄製檔）。
 // 文件早就寫了「任何『這個畫面是不是列表』的判斷都不可以只看 pageState」——這裡就是
 // 那個指紋。
 //

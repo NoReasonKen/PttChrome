@@ -106,7 +106,7 @@ describe("一列的游標底色 class", () => {
       chars: chars("x"),
       row: 5,
       forceWidth: 16,
-      blacklistNotice: "(本文已被黑名單) someone",
+      blacklistNotice: "(本文已被黑名單) [someone]",
       highlightClass: "b6",
     });
     const line = bbsline(container);

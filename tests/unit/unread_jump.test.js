@@ -98,8 +98,8 @@ describe("scanUnreadPage／nextUnreadAction：從新往舊找", () => {
     expect(READ_RUN).toBe(5);
   });
 
-  // 列表好讀把黑名單列藏起來 ⇒ 跳過去游標會停在看不到的列。判準同 list_row_filter#isHiddenListText。
-  test("黑名單（作者／標題）命中的未讀 ⇒ 中性，不會跳到看不到的那篇", () => {
+  // 黑名單列在列表上點了不開 ⇒ 跳過去游標會停在開不了的列。判準同 list_row_filter#isUnopenableListText。
+  test("黑名單（作者／標題）命中的未讀 ⇒ 中性，不會跳到開不了的那篇", () => {
     const marks = { 10: "+", 9: "+", 8: " ", 7: " ", 6: " ", 5: " ", 4: " " };
     const f = page(range(4, 10, (n) => marks[n]));
     const r9 = f.rowTexts.findIndex((t) => t.startsWith(pad7(9)));

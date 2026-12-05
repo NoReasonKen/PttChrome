@@ -225,8 +225,8 @@ describe("NextArticle：何時出現", () => {
     read("C_Chat", "bob", "[問題] 第二篇");
     expect(next.state.entry.num).toBe(104);
   });
-  // 錄製檔：C_Chat 351368 讀到文末，卡片顯示 351369（作者在黑名單裡）。列表好讀把黑名單列藏起來
-  // （list_session#visibleListIndices），卡片要跟使用者在列表上看到的一樣：跳過它，接著找下一列。
+  // 卡片顯示過黑名單作者的下一篇。列表好讀不開黑名單列（list_row_filter#isUnopenableListText），
+  // 卡片要跟使用者在列表上點得開的一樣：跳過它，接著找下一列。
   test("下一列的作者在黑名單 ⇒ 跳過它（不分大小寫）", () => {
     const { core, next, show, read } = makeCore();
     core.view.blacklist = parseBlacklist("Bob");

@@ -393,7 +393,6 @@ export function computeAnnotations(
     enablePixivLookup,
     onPixivClick,
     inListContext,
-    listEasyReading,
     mailList,
     userList,
     gemList,
@@ -1065,17 +1064,11 @@ export function computeAnnotations(
     // v 設定已讀未讀記錄 sub-screen) whose status row stops parsing as LIST(2).
     // READING is the preceding `if`, so this never runs while reading an article.
     //
-    // Two modes, keyed by listEasyReading (term_view passes it ONLY on the
-    // buffer/frozen easy-reading WINDOW render calls; the native / functionMode
-    // mirror paths omit it so a temporary switch back to native inside easy reading
-    // looks the same as pure native mode — user request 2026-07):
-    //   - easy-reading window (listEasyReading): deleted + blacklist rows are HIDDEN.
-    //     MUST stay in sync with list_session.js#visibleListIndices (invariant 10).
-    //     The window is already pre-filtered there, so this is belt-and-braces.
-    //   - native list (no flag): deleted rows render as-is (native display, no hide /
-    //     no invert); blacklisted rows render a deleted-style「（本文已被黑名單）」notice
-    //     line instead of being hidden. (User rule 2026-07: 原生模式刪除文不動、黑名單
-    //     改被刪除樣式；好讀暫時切回原生也走此路 → 不再變回反黑.)
+    // The native grid and the easy-reading list annotate alike (#366): deleted rows
+    // render as-is (native display, no hide / no invert); blacklisted rows render a
+    // deleted-style「(本文已被黑名單)」notice line (the phone's list cards too,
+    // render/list_card.js). No list row is hidden: the easy-reading list shows
+    // them as rows it does not open (list_session#_selectionUnopenable).
     // The mailbox (mailList, #196) has its own columns: no row is hidden or
     // carries an author/title for the blacklist menu, only the read mark.
     for (let row = 0; mailList && row < lines.length; ++row) {
@@ -1116,18 +1109,13 @@ export function computeAnnotations(
           : blacklistHit(text, blacklist, titleBlacklist);
       const blacklisted = !!hit;
       const hitKeyword = hit && hit.by === "title" ? hit.keyword : null;
-      if (listEasyReading) {
-        if (deleted || blacklisted) {
-          result[row] = { hidden: true };
-          continue;
-        }
-      } else if (blacklisted) {
+      if (blacklisted) {
         result[row] = {
           blacklistNotice: blacklistNoticeText(text, hitKeyword),
         };
         continue;
       }
-      // native + deleted → no annotation (render exactly as the server sent it).
+      // deleted → no annotation (render exactly as the server sent it).
       // listRead：已讀文章低亮（pref dimReadArticles）。**永遠標**，開關是容器 class
       // （render/screen.js#_setDimRead），切換 pref 不必重建任何一列。只看該列自己
       // 的 cell ⇒ 逐列獨立，annotationsAreRowIndependent 不必跟著改。刪除列在上面

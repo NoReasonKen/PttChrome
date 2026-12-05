@@ -168,12 +168,12 @@ so in the frame of entering a board, ListSession engages first and we tear down 
 | Page-fill shift | Shared top reserve (`screen.absorbListShift`, which does not write scrollTop during a fling; see `docs/easy-reading-list.md` "A pure shift does not write scrollTop"). The at-top criterion `_atTopEdge` = `_edgeUp` **or the buffer containing item 1**; when the top edge is confirmed on a path that does not redraw, `_syncReserveTarget` must run there and then, otherwise the reserve stays and the wheel can scroll into blank space. The reserve is capped at the buffer's first item number − 1 rows (`listReservePx`'s `rowsAbove`): anything beyond that can only be removed by writing scrollTop, which keeps being deferred while scrolling, and once item 1 arrives it is a blank area you can scroll into; with the cap, filling up to the top absorbs it exactly |
 | Render output | Shared `_listWindowLines` / `_listCursorRow` (read by `clientToPos`, the cursor highlight and copy selection) |
 
-**enhance's `pageState` is pinned to 1 (MENU), without `listEasyReading`/`inListContext`**:
+**enhance's `pageState` is pinned to 1 (MENU), without `inListContext`**:
 `computeAnnotations`' `PAGE_LIST` branch runs `parseListAuthor` plus the blacklist check on every row,
-and a board row's "author column" (cols 17-28) falls on the tail of the board name plus its category; a false hit makes **the whole board disappear**.
+and a board row's "author column" (cols 17-28) falls on the tail of the board name plus its category; a false hit turns **the whole board row into a blacklist notice**.
 Pinning 1 runs only `applyFunctionKeys`, and `functionKeyRows(1,n) === functionKeyRows(2,n)`,
 so no function-key buttons are lost. The mouse's column rules read `buf.pageState` (still 2 on the board list), so they are unaffected.
-Guarded by `tests/unit/board_list_render.test.js` (including a control case: "with pageState 2 by mistake, whole rows are hidden").
+Guarded by `tests/unit/board_list_render.test.js` (including a control case: "with pageState 2 by mistake, the row becomes a blacklist notice").
 
 ### 4.3 State machine (`transitionBoardListSession`, a pure reducer)
 

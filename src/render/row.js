@@ -78,10 +78,10 @@ function noticeSegments(text, forceWidth) {
 //   含括號，每筆帶 onClick（見 js/footer_keys.js 與 js/screen_annotations
 //   #applyFunctionKeys）→ LinkSegmentBuilder 包成 <a class="fnKey">。
 // blacklistNotice: native-list blacklisted row → render this deleted-style notice
-//   「(本文已被黑名單) <作者>」instead of the original char cells. Bypasses
+//   「□ (本文已被黑名單) [<作者>]」instead of the original char cells. Bypasses
 //   LinkSegmentBuilder (no links / colours), but still forces full-width glyphs to
 //   two cells (noticeSegments) so it lines up with the rest of the grid, cursor row
-//   included. Easy-reading list hides such rows instead, so this only fires natively.
+//   included. The easy-reading list's cards show the same text (list_card.js).
 //
 // 回傳 { node, slots }：slots ＝ 這一列建立的延遲載入佔位盒，renderer 換掉這一列
 // 時**必須**逐一 destroy()（React 卸載時自動做的事，純 JS 要自己做）。
