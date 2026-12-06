@@ -59,7 +59,9 @@ const MAX_SEARCH_PAGES = 30;
 // （YOUNG_INVOCATIONS）和最後的 flush＋release（tick 的停止條件）。fixed 1.5 → 0.6：連 release 一起算，
 // 這 453 個 child 的估計減實際平均 −0.01ms（detail ＋0.04、pick ＋0.19、finish −0.33、新 isolate −0.15；
 // 實際 cpuTimeMs 是整數 ms）。估計變低了，所以 fanOut 的預算跟著調（見 fanOut）。
-export const CPU_COST = { fixed: 0.6, fetch: 0.5, perMB: 4, store: 0.35, row: 0.007 };
+// 同一版本 11:13–16:35 UTC 的 2330 個工作中的 child 重算：fixed 0.6 平均偏低 0.17ms ⇒ 0.75（平均 −0.02；detail
+// ＋0.01、pick ＋0.24、search −0.16、新 isolate ＋0.06）。偏差隨時段變：11 時 ＋0.33、16 時（台灣 0 時）−0.24。
+export const CPU_COST = { fixed: 0.75, fetch: 0.5, perMB: 4, store: 0.35, row: 0.007 };
 // isolate 的第 2–5 次呼叫比之後的呼叫多約 1.2ms（2026-12-06，約 7 個標準差；之後持平；沒看到有 task 的第 1 次）。
 // tick 從 Ticker.run 拿到呼叫次數，≤ YOUNG_INVOCATIONS 時估計多算 YOUNG_CPU_MS。
 export const YOUNG_INVOCATIONS = 5;
@@ -597,12 +599,13 @@ export function childLog(s, invocation) {
 // 下一分鐘再試）或呼叫失敗就停。
 // 每次呼叫傳 CPU 預算給 child：每個 cron 的第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs，
 // 並傳 first = true（預估比預算重的 task 它不做，回 0 個 task，由下一個 child 做）；之後用 budgetMs。budgetMs 原本 4：2026-12-01 台灣尖峰 P999 幾乎都超過 10ms、P99 偶爾超過，調成 3.5 留餘裕。
-// 2026-12-06 估計改成平均等於實際（CPU_COST 的 fixed 0.6、store 0.35、row 0.007、YOUNG_CPU_MS、收尾）之後，同樣的
-// 3.5／2 會讓 child 做的 task 數變（估計整體變低、收尾另算）。預算的目的是讓每個 child 的實際負載維持原樣，所以照
-// 舊程式的 task 數重調：用 2026-12-06 的快照（34 板）在記憶體 store 模擬兩輪，budgetMs 2.9 時每個 child 的 task 數
-// 和一輪的分鐘數最接近舊版（第一輪 2.34 vs 2.38 個、24 vs 23 分鐘；第二輪 2.11 vs 1.90 個、12 vs 13 分鐘；
-// 內文頁大小差不多，預算是階梯狀的，2.8 時第一輪只剩 2.07 個）。firstBudgetMs 1.7：第一個 child 不做的 pick
-// 跟舊版一樣是 3 頁以上（舊：預估 0.6＋0.52 × 頁數 > 2；新：0.35＋0.28 × 頁數＋收尾 0.7 > 1.7）。
+// 2026-12-06 估計改成平均等於實際（CPU_COST、YOUNG_CPU_MS、收尾），detail 也先預估內文頁大小之後，同樣的
+// 3.5／2 會讓 child 做的 task 數變。預算的目的是讓每個 child 的實際負載維持原樣，所以照舊程式的 task 數重調：
+// 用 2026-12-06 16:35 UTC 的 D1 快照（41 板）在記憶體 store 跑真的 tick／fanOut，接著快照的兩輪，budgetMs 3.6
+// 時每個 child 的 task 數和一輪的分鐘數最接近舊版（第一輪 2.19 vs 2.16 個、16 vs 16 分鐘；第二輪 2.16 vs 2.04 個、
+// 14 vs 15 分鐘；從空的 store 開始的那輪 2.34 vs 2.34 個、22 vs 22 分鐘）。內文頁大小差不多，預算是階梯狀的：
+// 3.55 時第一輪只剩 2.05 個、3.65 時 2.27 個。firstBudgetMs 1.7：第一個 child 不做的 pick 跟舊版一樣是 3 頁以上
+// （舊：預估 0.6＋0.52 × 頁數 > 2；新：0.35＋0.28 × 頁數＋收尾 0.7 > 1.7；模擬裡 1.5–2.3 結果相同）。
 // parent 自己不碰 D1 和 ptt.cc。每次呼叫前先睡 GAP_MS：child 的第一個請求和上一個 child
 // 的最後一個請求至少隔 1 秒（child 內的請求由 tick 自己隔開）。
 export async function fanOut({
@@ -612,7 +615,7 @@ export async function fanOut({
   maxCalls = 15,
   wallMs = 45000,
   firstBudgetMs = 1.7,
-  budgetMs = 2.9,
+  budgetMs = 3.6,
 }) {
   const t0 = clock();
   const results = [];

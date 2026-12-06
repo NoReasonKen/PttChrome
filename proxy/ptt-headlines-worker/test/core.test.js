@@ -312,7 +312,7 @@ describe("tick", () => {
     }
     store.job = { slot, now: NOW, startedAt: T0, queue: [{ t: "pick", b: "Stock" }], boards: { Stock: { nuser: 4437, size: 25 } }, fetches: 0, done: 0, errors: [] };
     const cs = clockSleep(T0);
-    // 不算列數：固定 0.6 ＋ 3 次 store × 0.35 ＋ 收尾 0.7 ＝ 2.35 < 4，會接著做 detail；算進 1000 列（＋7）就停
+    // 不算列數：固定 0.75 ＋ 3 次 store × 0.35 ＋ 收尾 0.7 ＝ 2.5 < 4，會接著做 detail；算進 1000 列（＋7）就停
     const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs: 4 });
     expect(r.rows).toBe(1000);
     expect(r.tasks).toBe(1);
@@ -676,12 +676,12 @@ describe("預估 pick／finish 的 CPU", () => {
     const big = { t: "detail", b: "Stock", f: file(NOW - 1800, "001"), n: 2000 }; // 約 500 KB ⇒ 預估 2.5ms
     const store = new MemoryStore();
     withJob(store, [small, big]);
-    const a = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 2.9, warmupTasks: 0 });
+    const a = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 3.6, warmupTasks: 0 });
     expect(a.tasks).toBe(1);
     expect(store.job.queue[0]).toEqual(big);
     const first = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0 + 60_000), cpuBudgetMs: 1.7, first: true });
     expect(first.tasks).toBe(0);
-    const next = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0 + 120_000), cpuBudgetMs: 2.9 });
+    const next = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0 + 120_000), cpuBudgetMs: 3.6 });
     expect([next.tasks, next.kinds]).toEqual([1, { detail: 1 }]);
   });
 
@@ -698,9 +698,9 @@ describe("預估 pick／finish 的 CPU", () => {
   });
 
   test("已做過 task 時，預估會超過預算的 pick／finish 留給下一個 child", async () => {
-    // detail 之後 cpuEst 約 1.45（固定 0.6＋acquire 0.35＋fetch 0.5），加收尾（flush＋release）0.7 ⇒ 2.15。
-    // pick 1 頁（搜尋結果＋內文計數各 20 列）：flush＋candidates 0.7＋40 列 0.28 ⇒ 3.1 < 4 做；10 頁：0.7＋400 列 2.8 ⇒ 5.7 不做。
-    // finish 10 列：flush＋finishData 0.7＋0.07 ⇒ 2.9 < 4 做；200 列 ⇒ 0.7＋1.4 ⇒ 4.3 > 4 不做。
+    // detail 之後 cpuEst 約 1.6（固定 0.75＋acquire 0.35＋fetch 0.5），加收尾（flush＋release）0.7 ⇒ 2.3。
+    // pick 1 頁（搜尋結果＋內文計數各 20 列）：flush＋candidates 0.7＋40 列 0.28 ⇒ 3.3 < 4 做；10 頁：0.7＋400 列 2.8 ⇒ 5.8 不做。
+    // finish 10 列：flush＋finishData 0.7＋0.07 ⇒ 3.1 < 4 做；200 列 ⇒ 0.7＋1.4 ⇒ 4.4 > 4 不做。
     // 這裡測的是一輪中間：關掉每輪開頭的暖機（warmupTasks）。
     for (const [next, done] of [
       [{ t: "pick", b: "Stock", pages: 1 }, true],
@@ -718,7 +718,7 @@ describe("預估 pick／finish 的 CPU", () => {
   });
 
   test("停止條件算進收尾的 flush＋release：估計＋預估沒超過、加上收尾會超過 ⇒ 留給下一個 child", async () => {
-    // detail 之後約 1.45，finish 10 列預估 0.77 ⇒ 2.2；加收尾 0.7 ⇒ 2.9。
+    // detail 之後約 1.6，finish 10 列預估 0.77 ⇒ 2.4；加收尾 0.7 ⇒ 3.1。
     const run = async (cpuBudgetMs) => {
       const store = new MemoryStore();
       seed(store, "Stock", 1);
@@ -744,7 +744,7 @@ describe("預估 pick／finish 的 CPU", () => {
       return tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 4, warmupTasks: 0, invocation });
     };
     const [young, edge, older, none] = [await run(2), await run(YOUNG_INVOCATIONS), await run(YOUNG_INVOCATIONS + 1), await run(undefined)];
-    // 沒加：detail 之後 2.15＋finish 10 列 0.77 ⇒ 2.9 < 4 做；加 1.2 ⇒ 4.1 不做
+    // 沒加：detail 之後 2.3＋finish 10 列 0.77 ⇒ 3.1 < 4 做；加 1.2 ⇒ 4.3 不做
     expect([young.tasks, edge.tasks, older.tasks, none.tasks]).toEqual([1, 1, 2, 2]);
     const solo = async (invocation) => {
       const store = new MemoryStore();
@@ -877,11 +877,11 @@ describe("fanOut", () => {
     expect(rs).toHaveLength(5); // 每次 1 + 9 秒，第 5 次後已 50 秒
   });
 
-  test("第一次呼叫傳 firstBudgetMs 和 first = true，之後傳 budgetMs 和 false（預設 1.7／2.9）", async () => {
+  test("第一次呼叫傳 firstBudgetMs 和 first = true，之後傳 budgetMs 和 false（預設 1.7／3.6）", async () => {
     const seen = [];
     const run = async (b, first) => (seen.push([b, first]), seen.length < 4 ? { left: 1 } : { finished: true });
     await fanOut({ run, ...clockSleep(T0) });
-    expect(seen).toEqual([[1.7, true], [2.9, false], [2.9, false], [2.9, false]]);
+    expect(seen).toEqual([[1.7, true], [3.6, false], [3.6, false], [3.6, false]]);
     const seen2 = [];
     await fanOut({ run: async (b) => (seen2.push(b), seen2.length < 3 ? { left: 1 } : { idle: true }), ...clockSleep(T0), firstBudgetMs: 1, budgetMs: 7 });
     expect(seen2).toEqual([1, 7, 7]);
