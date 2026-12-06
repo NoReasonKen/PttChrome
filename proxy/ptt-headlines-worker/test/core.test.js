@@ -21,6 +21,10 @@ import {
   WARMUP_TASKS,
   YOUNG_INVOCATIONS,
   YOUNG_CPU_MS,
+  PAGE_BASE_BYTES,
+  PAGE_BYTES_PER_COMMENT,
+  pageBytes,
+  commentsOf,
   MAX_KILLS,
   articleUrl,
   topByScore,
@@ -550,7 +554,7 @@ describe("被平台中止的 child（沒 release）", () => {
     expect(ptt.calls.filter(detailOf("003"))).toHaveLength(1 + MAX_KILLS);
     expect(out.at(-1).logs.some((m) => m.includes("放棄"))).toBe(true);
     expect(store.job.errors).toEqual([
-      { task: { t: "detail", b: "Stock", f: file(NOW - 7200, "003"), kills: MAX_KILLS }, error: `child 在這個 task 上中斷 ${MAX_KILLS} 次`, at: expect.any(Number) },
+      { task: { t: "detail", b: "Stock", f: file(NOW - 7200, "003"), n: 15, kills: MAX_KILLS }, error: `child 在這個 task 上中斷 ${MAX_KILLS} 次`, at: expect.any(Number) },
     ]);
     // 003 用列表分數，其他跟沒中止一樣
     const want = (await clean()).map((b) => b.map(([t, d]) => [t, t === "十五" ? false : d]));
@@ -643,6 +647,8 @@ describe("預估 pick／finish 的 CPU", () => {
     expect(r.rows).toBe(20 + 5);
     // 20 篇都到期（< 6 小時、上一輪抓的）；沒抓過的 15 篇會各多一列
     expect(store.job.queue.filter((t) => t.t === "detail")).toHaveLength(20);
+    // detail 帶推文數：抓過的用上次的 推＋噓＋→（20），沒抓過的用列表推文分數（5）
+    expect(store.job.queue.filter((t) => t.t === "detail").map((t) => t.n)).toEqual([...Array(5).fill(20), ...Array(15).fill(5)]);
     const finish = store.job.queue.at(-1);
     expect(finish).toEqual({ t: "finish", b: "Stock", n: 25 + 15 });
     expect(predictCost(finish, true)).toBeCloseTo(2 * CPU_COST.store + CPU_COST.row * 40);
@@ -650,6 +656,33 @@ describe("預估 pick／finish 的 CPU", () => {
     withJob(store, [finish]);
     const f = await tick({ fetch: noFetch, store, ...clockSleep(T0 + 60_000), cpuBudgetMs: 0 });
     expect(f.rows).toBe(20 + 5);
+  });
+
+  test("detail 的預估：fetch＋內文頁大小（10,000 B＋245 B × 推文數）；沒抓過的用列表分數、爆 ＝ 100", async () => {
+    expect(pageBytes(0)).toBe(PAGE_BASE_BYTES);
+    expect(pageBytes(400)).toBe(PAGE_BASE_BYTES + 400 * PAGE_BYTES_PER_COMMENT);
+    expect(predictCost({ t: "detail", b: "S", f: "x", n: 400 }, false)).toBeCloseTo(CPU_COST.fetch + (CPU_COST.perMB * 108_000) / 1e6);
+    // 舊版 job 的 detail 沒有 n ⇒ 當 0；小心模式多一次 flush
+    expect(predictCost({ t: "detail", b: "S", f: "x" }, false)).toBeCloseTo(CPU_COST.fetch + (CPU_COST.perMB * 10_000) / 1e6);
+    expect(predictCost({ t: "detail", b: "S", f: "x" }, true) - predictCost({ t: "detail", b: "S", f: "x" }, false)).toBeCloseTo(CPU_COST.store);
+    expect([predictCost({ t: "hot" }, false), predictCost({ t: "search", b: "S", p: 1 }, false)]).toEqual([0, 0]);
+    expect(commentsOf({ nrec: 100, detailRound: null, push: null, boo: null, arrow: null })).toBe(100);
+    expect(commentsOf({ nrec: 100, detailRound: 1, push: 700, boo: 20, arrow: 80 })).toBe(800);
+    expect(commentsOf({ nrec: 30, detailRound: null, push: null, boo: null, arrow: null })).toBe(30);
+    expect(commentsOf(undefined)).toBe(0);
+  });
+
+  test("大的內文頁不在預算快用完時開始：留給下一個 child；cron 的第一個 child 一個都不做", async () => {
+    const big = { t: "detail", b: "Stock", f: file(NOW - 1800, "001"), n: 2000 }; // 約 500 KB ⇒ 預估 2.5ms
+    const store = new MemoryStore();
+    withJob(store, [small, big]);
+    const a = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 2.9, warmupTasks: 0 });
+    expect(a.tasks).toBe(1);
+    expect(store.job.queue[0]).toEqual(big);
+    const first = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0 + 60_000), cpuBudgetMs: 1.7, first: true });
+    expect(first.tasks).toBe(0);
+    const next = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0 + 120_000), cpuBudgetMs: 2.9 });
+    expect([next.tasks, next.kinds]).toEqual([1, { detail: 1 }]);
   });
 
   test("search 頁 404 ⇒ pick 0 頁；最後一頁沒有 24h 內的不算", async () => {

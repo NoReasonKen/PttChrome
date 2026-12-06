@@ -318,7 +318,9 @@ const HANDLERS = {
     // finish 讀的列數 ＝ pick 讀到的 ＋ 這輪新增的內文列（從沒抓過的文章；內文頁 404 也會多一列）。
     const picked = new Set(files);
     const added = cands.filter((c) => c.detailRound == null && picked.has(c.file)).length;
-    return { next: [...files.map((f) => ({ t: "detail", b, f })), { t: "finish", b, n: n + added }] };
+    // detail 帶著推文數 n，tick 開始前估得到內文頁多大（predictCost）。
+    const byFile = new Map(cands.map((c) => [c.file, c]));
+    return { next: [...files.map((f) => ({ t: "detail", b, f, n: commentsOf(byFile.get(f)) })), { t: "finish", b, n: n + added }] };
   },
 
   async detail({ b, f }, { get, job, read }) {
@@ -361,12 +363,28 @@ function giveUp(task) {
 
 const FETCHING = new Set(["hot", "search", "detail"]);
 
-// 不抓 ptt.cc 的 task 開始前估它的 CPU（ms）：開始前的 flush（有東西要寫時）＋ handler 的 D1 呼叫
-// （pick、finish 各 1 次）＋ 讀到的列數（搜尋結果＋內文計數）。pick 用頁數 × 20 × 2：每篇候選文章
-// 大多有一列內文計數（到期的都抓、留 24 小時）；finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
-// 抓 ptt.cc 的 task 回 0：照舊做完再看 cpuEst（實測頁面大小對 CPU 影響不大）。
+// 內文頁（解碼後）的大小：2026-12-06 實抓 68 頁，約 10,000 B ＋ 每則推文（推＋噓＋→）245 B（R² 0.99，
+// 推文數取 detail 表存的計數）；看過最大的約 360 KB。
+export const PAGE_BASE_BYTES = 10_000;
+export const PAGE_BYTES_PER_COMMENT = 245;
+export const pageBytes = (n) => PAGE_BASE_BYTES + PAGE_BYTES_PER_COMMENT * n;
+
+// pick 給 detail 的推文數：抓過內文 ⇒ 上次的 推＋噓＋→；沒抓過 ⇒ 列表推文分數當下限（爆 ＝ 100）。
+export function commentsOf(c) {
+  if (!c) return 0;
+  return Math.max(0, c.detailRound != null ? (c.push ?? 0) + (c.boo ?? 0) + (c.arrow ?? 0) : c.nrec);
+}
+
+// task 開始前估它的 CPU（ms）：開始前的 flush（needFlush：有東西要寫的 pick／finish，或小心模式）＋
+// - pick／finish：handler 的 1 次 D1 ＋ 讀到的列數（搜尋結果＋內文計數）。pick 用頁數 × 20 × 2：每篇候選文章
+//   大多有一列內文計數（到期的都抓、留 24 小時）；finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
+// - detail：fetch ＋ 讀內文頁（pageBytes(n)，n 是 pick 給的推文數；舊版 job 沒帶的當 0）。大的爆文頁不會在
+//   預算快用完時才開始，留給下一個 child（有完整的預算；不是第一個的 child 一定至少做一個 task）。
+// - hot／search：0，照舊做完再看 cpuEst（一輪只有 1 個 hot；搜尋頁大小差不多，約 30–100 KB）。
 export function predictCost(task, needFlush) {
-  if (FETCHING.has(task.t)) return 0;
+  const flush = needFlush ? CPU_COST.store : 0;
+  if (task.t === "detail") return flush + CPU_COST.fetch + (CPU_COST.perMB * pageBytes(task.n ?? 0)) / 1e6;
+  if (FETCHING.has(task.t)) return flush;
   const rows = task.t === "pick" ? (task.pages ?? 0) * ROWS_PER_PAGE * 2 : task.t === "finish" ? (task.n ?? 0) : 0;
   const calls = (needFlush ? 1 : 0) + (task.t === "pick" || task.t === "finish" ? 1 : 0);
   return CPU_COST.store * calls + CPU_COST.row * rows;
@@ -481,8 +499,8 @@ export async function tick({
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
-      // 小心模式每個 task 開始前一定 flush（記 kills）。
-      const cost = predictCost(task, careful || pending.length > 0 || dirty);
+      // 小心模式每個 task 開始前一定 flush（記 kills）；一般模式只有 pick／finish 開始前 flush。
+      const cost = predictCost(task, careful || (!FETCHING.has(task.t) && (pending.length > 0 || dirty)));
       const est = cpuEst() + closing;
       if (tasks > 0 && (est >= budget || est + cost > budget || job.done <= warmupTasks)) break;
       if (tasks === 0 && first && cost + closing > budget) {
