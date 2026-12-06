@@ -38,6 +38,10 @@ export const DETAIL_TOP = Infinity;
 export const ROUND_SEC = 30 * 60;
 export const GAP_MS = 1000;
 export const MAX_TRIES = 3;
+// child 被平台中止（例如超過 CPU 上限）時不會呼叫 release，也不會走到 catch，tries 不會加。下一個 child 拿到的是
+// 過期沒放的 lease（acquire 的 interrupted）⇒ 小心模式：每個 task 開始前先在它身上記 kills＋1 並寫進 D1。
+// 已經記到 MAX_KILLS（三個 child 在它上面中斷）的 task 不再做，記進 job.errors、照 giveUp 略過，這一輪才做得完。
+export const MAX_KILLS = 3;
 // 內文計數（detail 表）留多久：publish 時刪掉 detail_round 早於本輪 − DETAIL_KEEP_SEC 的列。
 // 24 小時內的文章一定在這段時間內抓過（最長間隔 120 分鐘），所以最後一次的計數一直用得到。
 export const DETAIL_KEEP_SEC = 24 * 3600;
@@ -359,6 +363,7 @@ export function predictCost(task, needFlush) {
 }
 
 // 一次 tick（fanOut 的一個 child）。fetch／store／clock／sleep 都由呼叫端注入。
+// 上一個 child 沒放 lease 就結束（acquire 回 interrupted）⇒ 這個 child 用小心模式（MAX_KILLS）：每個 task 前後各 flush 一次。
 // 估計的 CPU（CPU_COST）到 cpuBudgetMs、或加上下一個 task 的預估（predictCost）會超過，就不再開始新的
 // task，但至少做一個。例外：first（cron 的第一個 child，有暖機）遇到預估超過整個預算的 task 就一個都不做，
 // 留給下一個 child（fanOut 只有第一次傳 first，之後的 child 一定至少做一個，不會一直推下去）。
@@ -399,6 +404,8 @@ export async function tick({
     log("上一個 tick 還沒結束，跳過");
     return { skipped: true };
   }
+  const careful = got.interrupted === true;
+  if (careful) log("上一個 child 沒放 lease 就結束（可能被平台中止）：小心模式，每個 task 開始前記 kills 並寫 D1，做完再寫一次");
   try {
     let job = got.job;
     let dirty = false;
@@ -453,14 +460,30 @@ export async function tick({
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
-      const cost = predictCost(task, pending.length > 0 || dirty);
+      // 小心模式每個 task 開始前一定 flush（記 kills）。
+      const cost = predictCost(task, careful || pending.length > 0 || dirty);
       if (tasks > 0 && (cpuEst() >= budget || cpuEst() + cost > budget || job.done <= warmupTasks)) break;
       if (tasks === 0 && first && cost > budget) {
         log(`第一個 child 不做 ${task.t} ${task.b ?? ""}（預估 ${cost.toFixed(1)}ms），留給下一個`);
         break;
       }
       if (fetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs) break;
-      if (!FETCHING.has(task.t)) await flush(); // pick／finish 要讀到前面寫進 store 的資料
+      if (careful) {
+        const kills = task.kills ?? 0;
+        if (kills >= MAX_KILLS) {
+          log(`${task.t} ${task.b ?? ""} ${task.p ?? task.f ?? ""} 已經有 ${kills} 個 child 在它上面中斷，放棄`);
+          job.queue.shift();
+          job.errors.push({ task, error: `child 在這個 task 上中斷 ${kills} 次`, at: clock() });
+          job.queue.unshift(...giveUp(task));
+          dirty = true;
+          await flush();
+          continue;
+        }
+        // 換成新物件：handler 失敗走 catch 時重試的是原本的 task，kills 不因為這次（沒被中止）而增加。
+        job.queue[0] = { ...task, kills: kills + 1 };
+        dirty = true;
+        await flush(); // 也讓 pick／finish 讀到前面寫進 store 的資料
+      } else if (!FETCHING.has(task.t)) await flush(); // pick／finish 要讀到前面寫進 store 的資料
       job.queue.shift();
       dirty = true;
       tasks++;
@@ -483,7 +506,7 @@ export async function tick({
         job.errors.push({ task, error: e.message, at: clock() });
         job.queue.unshift(...giveUp(task));
       }
-      if (++sinceFlush >= flushEvery) await flush();
+      if (++sinceFlush >= flushEvery || careful) await flush();
     }
     if (!job.queue.length) {
       job.finishedAt = clock();
@@ -491,7 +514,7 @@ export async function tick({
       log(`本輪完成：${job.fetches} 個請求，${Object.keys(job.boards).length} 個看板`);
     }
     await flush();
-    return { job, tasks, retry, fetches, storeCalls, bytes, rows, cpuEst: cpuEst(), kinds, readBy, jobLen };
+    return { job, tasks, retry, careful, fetches, storeCalls, bytes, rows, cpuEst: cpuEst(), kinds, readBy, jobLen };
   } finally {
     await store.release(lease);
   }

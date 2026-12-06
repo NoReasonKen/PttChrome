@@ -52,9 +52,12 @@ export class D1Store {
   // 只有 lease 過期（until < now）才拿得到；D1 是強一致的，可以當鎖。
   // 本輪（slot）的 job 已做完 ⇒ 不拿 lease（UPDATE 不寫列）：一輪做完後每分鐘的 cron 都會走到這裡。
   // UPDATE 和讀 job 放在同一個 batch：一個 subrequest，讀到的是拿到 lease 之後的進度。
-  // 回傳 { status, job }：got（拿到 lease）／idle（本輪已做完，沒拿 lease）／busy（別的 child 拿著）。
+  // 回傳 { status, job, interrupted }：status 是 got（拿到 lease）／idle（本輪已做完，沒拿 lease）／busy（別的 child 拿著）。
+  // interrupted：拿到的 lease 原本不是 0 ⇒ 上一個 child 沒呼叫 release 就結束了（被平台中止，例如超過 CPU 上限），
+  // lease 是等它過期才拿到的。同一個 batch 先讀舊的 until（不多一個 subrequest），batch 裡的語句依序執行。
   async acquire(now, until, slot) {
-    const [u, j] = await this.db.batch([
+    const [l, u, j] = await this.db.batch([
+      this.db.prepare("SELECT until FROM lease WHERE id = 1"),
       this.db
         .prepare(
           `UPDATE lease SET until = ?1 WHERE id = 1 AND until < ?2 AND NOT EXISTS (
@@ -65,7 +68,8 @@ export class D1Store {
     ]);
     const r = j.results[0];
     const job = r ? JSON.parse(r.v) : null;
-    return { status: u.meta.changes === 1 ? "got" : jobIdle(job, slot) ? "idle" : "busy", job };
+    const got = u.meta.changes === 1;
+    return { status: got ? "got" : jobIdle(job, slot) ? "idle" : "busy", job, interrupted: got && l.results[0].until !== 0 };
   }
 
   async release(until) {

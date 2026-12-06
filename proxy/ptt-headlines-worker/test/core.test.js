@@ -19,6 +19,8 @@ import {
   DETAIL_KEEP_SEC,
   DETAIL_TOP,
   WARMUP_TASKS,
+  MAX_KILLS,
+  articleUrl,
   topByScore,
   detailInterval,
   detailDue,
@@ -387,16 +389,18 @@ describe("tick", () => {
   test("acquire 的三種結果：got（拿 lease、帶 job）／idle（本輪做完，不拿）／busy（別人拿著）", async () => {
     const store = new MemoryStore();
     const slot = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
-    expect(await store.acquire(T0, T0 + 1000, slot)).toEqual({ status: "got", job: null });
-    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "busy", job: null });
+    expect(await store.acquire(T0, T0 + 1000, slot)).toEqual({ status: "got", job: null, interrupted: false });
+    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "busy", job: null, interrupted: false });
     // 本輪做完：lease 還被拿著也回 idle（不必等），lease 不動
     store.job = { slot, finishedAt: T0, queue: [] };
     expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toMatchObject({ status: "idle", job: { slot } });
     expect(store.leaseUntil).toBe(T0 + 1000);
     // 上一輪做完的 job ⇒ 照常拿 lease（tick 會開新一輪）
     await store.release(T0 + 1000);
-    expect(await store.acquire(T0 + 500, T0 + 2000, slot + ROUND_SEC)).toMatchObject({ status: "got", job: { slot } });
+    expect(await store.acquire(T0 + 500, T0 + 2000, slot + ROUND_SEC)).toMatchObject({ status: "got", job: { slot }, interrupted: false });
     expect(store.leaseUntil).toBe(T0 + 2000);
+    // 沒 release、等 lease 過期才拿到 ⇒ interrupted
+    expect(await store.acquire(T0 + 2500, T0 + 3000, slot + ROUND_SEC)).toMatchObject({ status: "got", interrupted: true });
   });
 
   test("搜尋結果一頁一個 seen op（帶頁碼）；翻頁時移到下一頁的文章只算一次", async () => {
@@ -464,6 +468,115 @@ describe("tick", () => {
     await tick({ fetch: () => { throw new Error("不該抓"); }, store, ...clockSleep(round * 1000 + 30_000) });
     expect([...store.seen.keys()]).toEqual(["S/1"]);
     expect([...store.details.keys()].sort()).toEqual(["S/gone-now", "S/keep", "S/keep-5h"]);
+  });
+});
+
+describe("被平台中止的 child（沒 release）", () => {
+  const detailOf = (hex) => (u) => u.includes(`.A.${hex}.html`);
+  // 抓到 poison 的網址就永遠不回來：tick 停在那裡，之後的程式和 finally 的 release 都不會跑，跟被平台中止一樣。
+  // run 跑一個 child：卡住 ⇒ 回 { died: true }。
+  function poisoned(site, isPoison) {
+    const ptt = fakePtt(site);
+    let hit = () => {};
+    const fetch = (u, init) => {
+      if (!isPoison(u)) return ptt.fetch(u, init);
+      ptt.calls.push(u);
+      hit();
+      return new Promise(() => {});
+    };
+    const run = (args) =>
+      new Promise((resolve, reject) => {
+        hit = () => resolve({ died: true });
+        tick({ ...args, fetch }).then(resolve, reject);
+      });
+    return { run, calls: ptt.calls };
+  }
+  // 一分鐘一個 child（lease 已過期），直到這輪做完；回傳每個 child 的結果和 log。
+  async function children(store, ptt, cs, opts = {}) {
+    const out = [];
+    for (let i = 0; i < 50; i++) {
+      const logs = [];
+      const before = ptt.calls.length;
+      const r = await ptt.run({ store, clock: cs.clock, sleep: cs.sleep, log: (m) => logs.push(m), cpuBudgetMs: 100, warmupTasks: 0, ...opts });
+      out.push({ ...r, logs, urls: ptt.calls.slice(before) });
+      if (r.job?.finishedAt) return out;
+      cs.advance(60_000);
+    }
+    throw new Error("一輪跑不完");
+  }
+  // 被中止的 child 沒有回傳值：從它的 log 看有沒有進小心模式。
+  const careful = (r) => r.logs.some((m) => m.includes("小心模式"));
+  const titles = async (store) => (await store.headlines()).map((h) => h.items.map((i) => [i.title, i.detailed]));
+  const clean = async () => {
+    const store = new MemoryStore();
+    await runRound(store, fakePtt(siteFor()), clockSleep(T0));
+    return titles(store);
+  };
+
+  test("中止一次：下一個 child 小心模式接手，只重做最後一次寫進 D1 之後的 task，結果跟沒中止一樣", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    let left = 1;
+    const ptt = poisoned(siteFor(), (u) => detailOf("003")(u) && left-- > 0);
+    const jobs = [];
+    const commit = store.commit.bind(store);
+    store.commit = (ops) => (jobs.push(...ops.filter((o) => o.type === "job").map((o) => structuredClone(o.job))), commit(ops));
+    const out = await children(store, ptt, cs);
+
+    expect(out.map((r) => [!!r.died, careful(r)])).toEqual([[true, false], [false, true]]);
+    expect(out[1].careful).toBe(true);
+    // 第一個 child 在 pick 前寫過 D1（hot、兩頁搜尋）⇒ 不重做；pick 之後的 detail 001、002 重做
+    expect(out[1].urls.some((u) => u.includes("hotboards") || u.includes("/Stock/search"))).toBe(false);
+    const count = (hex) => ptt.calls.filter(detailOf(hex)).length;
+    expect([count("001"), count("002"), count("003"), count("004")]).toEqual([2, 2, 2, 1]);
+    // 小心模式：每個 task 開始前寫進 D1 的 job，queue 開頭就是這個 task、kills 1
+    const marked = jobs.filter((j) => j.queue[0]?.kills === 1).map((j) => j.queue[0].t);
+    expect(marked).toEqual(["pick", "detail", "detail", "detail", "detail", "finish", "search", "pick", "detail", "finish", "publish"]);
+    expect(out[1].tasks).toBe(marked.length);
+    expect(store.job.errors).toEqual([]);
+    expect(await titles(store)).toEqual(await clean());
+  });
+
+  test("每次都讓 child 中斷的 task：第 3 個小心模式的 child 之後放棄（記進 errors），這一輪照樣做完", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const ptt = poisoned(siteFor(), detailOf("003"));
+    const out = await children(store, ptt, cs);
+
+    // 第一個 child 一般模式、之後 3 個小心模式都在 003 中斷；第 5 個不做它
+    expect(out.map((r) => [!!r.died, careful(r)])).toEqual([[true, false], [true, true], [true, true], [true, true], [false, true]]);
+    expect(ptt.calls.filter(detailOf("003"))).toHaveLength(1 + MAX_KILLS);
+    expect(out.at(-1).logs.some((m) => m.includes("放棄"))).toBe(true);
+    expect(store.job.errors).toEqual([
+      { task: { t: "detail", b: "Stock", f: file(NOW - 7200, "003"), kills: MAX_KILLS }, error: `child 在這個 task 上中斷 ${MAX_KILLS} 次`, at: expect.any(Number) },
+    ]);
+    // 003 用列表分數，其他跟沒中止一樣
+    const want = (await clean()).map((b) => b.map(([t, d]) => [t, t === "十五" ? false : d]));
+    expect(await titles(store)).toEqual(want);
+  });
+
+  test("正常 release 的 lease、ptt.cc 暫時錯誤都不會進小心模式", async () => {
+    const store = new MemoryStore();
+    const logs = [];
+    const url = "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A11";
+    const results = await runRound(store, fakePtt(siteFor(), { failOnce: new Set([url]) }), clockSleep(T0), { log: (m) => logs.push(m) });
+    expect(results.some((r) => r.retry)).toBe(true);
+    expect(results.every((r) => r.careful === false)).toBe(true);
+    expect(logs.some((m) => m.includes("小心模式"))).toBe(false);
+    expect(store.leaseUntil).toBe(0);
+  });
+
+  test("小心模式裡 handler 失敗（沒被中止）：照舊重試，kills 不增加", async () => {
+    const store = new MemoryStore();
+    const slot = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+    const task = { t: "detail", b: "Small", f: file(NOW - 600, "006") };
+    store.job = { slot, now: NOW, startedAt: T0, queue: [task, { t: "publish" }], boards: {}, fetches: 0, done: 99, errors: [] };
+    store.leaseUntil = T0 - 1; // 上一個 child 沒放、已過期
+    const ptt = fakePtt(siteFor(), { failOnce: new Set([articleUrl("Small", task.f)]) });
+    const r = await tick({ fetch: ptt.fetch, store, ...clockSleep(T0) });
+    expect([r.careful, r.retry]).toEqual([true, true]);
+    expect(store.job.queue[0]).toEqual({ ...task, tries: 1 });
+    expect(store.leaseUntil).toBe(0);
   });
 });
 

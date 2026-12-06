@@ -38,6 +38,18 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
   470 個 ptt.cc 請求（前 50 板：搜尋約 76 頁＋內文約 395 篇）⇒ 拆成一串 task 存在 D1 的 job，每次
   tick 推進一段（`subrequestLimit` 45 是保險，留 5 個給最後的寫入與讀取）。每 5 個 task 寫一次 D1，
   被中斷最多重做幾個。
+- **child 被中止（例如超過 CPU 上限）**：平台直接結束它，不會走到 catch 和 `release`，lease 要等過期（約 40 秒）。
+  下一分鐘的 child 從最後一次寫進 D1 的 job 接著做，最多重做 5 個 task，不會掉資料。但 task 的重試次數只在
+  catch 裡加，一個每次都讓 child 中止的 task 會一直重做、這一輪永遠做不完，所以：
+  - `acquire` 在同一個 batch 先讀 lease 原本的 `until`（不多一個 subrequest、不改 schema）：拿到的 lease 原本
+    不是 0 ⇒ 上一個持有者沒 release 就結束了（`interrupted`）。
+  - 這種 child 用小心模式：每個 task 開始前先在 queue 開頭的它身上記 `kills`＋1 並寫進 D1，做完再寫一次。
+    `kills` 已經是 3（`MAX_KILLS`：三個小心模式的 child 都在它上面中斷）的 task 不做，記進 `job.errors`
+    （「child 在這個 task 上中斷 3 次」）並照 `giveUp` 略過（內文 ⇒ 該篇用列表分數），這一輪照常做完。
+    第一個被中止的 child 是一般模式，不知道停在哪個 task，不算。進小心模式和放棄 task 時各記一行 log。
+  - 每個 task 多 2 次 D1，所以小心模式的 child 做得比較少；正常 release 之後的 child 就回到一般模式。
+    handler 自己丟錯（ptt.cc 暫時錯誤等）照舊算 `tries`，`kills` 不增加。
+  - 2026-12-06 觀察的幾輪沒有 child 被中止過。job 裡多的 `kills` 欄位舊版程式不看，沒有的當 0。
 - **對 ptt.cc 客氣**：請求之間至少隔 1 秒、一次只發一個（跨 tick 也是）。失敗的 task 在下一分鐘的
   cron 重試，最多 3 次。搜尋失敗 ⇒ 用已搜到的部分；內文失敗 ⇒ 該篇用列表分數。
 - **D1 不用 KV**：KV 免費每天只能寫 1,000 次，而且最終一致（最多 60 秒）。每分鐘 tick 會讀到舊進度，
@@ -56,7 +68,8 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
     比較就是依發文時間，走主鍵範圍），不讓 Worker 解析用不到的列。
   - `headline` 也改用 upsert；原本每篇一列的 `article` 表已在正式環境的 D1 手動 `DROP TABLE article`，
     `schema.sql` 也拿掉了。
-  - tick 只呼叫一次 `acquire`：一個 batch 裡 `UPDATE lease … AND NOT EXISTS (本輪已做完的 job)` 加讀 job。
+  - tick 只呼叫一次 `acquire`：一個 batch 裡讀 lease 原本的 `until`（看上一個 child 有沒有 release）、
+    `UPDATE lease … AND NOT EXISTS (本輪已做完的 job)`，再讀 job。
     本輪已做完、還不到下一輪 ⇒ UPDATE 不寫列，回 idle，也不放 lease（1 次 D1、0 列）；lease 被別的 child
     拿著 ⇒ busy（skipped）。工作中的 child 固定 2 次 D1（acquire＋release），其餘是 flush 和 pick／finish 的讀取。
   - 寫入列數的規則（本機 miniflare 的 `meta.rows_written` 實測，正式環境計費是否相同未驗證）：主鍵不是
