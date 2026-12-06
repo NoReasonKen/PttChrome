@@ -1,0 +1,79 @@
+// 測試用的 store：介面同 src/store.js 的 D1Store，資料放記憶體（表的形狀照 schema.sql）。
+import { mergeCandidates, jobIdle, detailFloor } from "../src/store.js";
+
+export class MemoryStore {
+  constructor() {
+    this.leaseUntil = 0;
+    this.job = null;
+    this.seen = new Map(); // `${board}/${page}` → { board, page, round, rows }
+    this.details = new Map(); // `${board}/${file}` → { board, file, push, boo, arrow, detailRound, goneRound }
+    this.heads = new Map();
+    this.commits = 0;
+    this.calls = []; // 方法名，依呼叫順序
+  }
+  async acquire(now, until, slot) {
+    this.calls.push("acquire");
+    const job = this.job && structuredClone(this.job);
+    if (jobIdle(job, slot)) return { status: "idle", job };
+    if (this.leaseUntil >= now) return { status: "busy", job };
+    this.leaseUntil = until;
+    return { status: "got", job };
+  }
+  async release(until) {
+    this.calls.push("release");
+    if (this.leaseUntil === until) this.leaseUntil = 0;
+  }
+  async loadJob() {
+    this.calls.push("loadJob");
+    return this.job && structuredClone(this.job);
+  }
+  async candidates(board, round) {
+    this.calls.push("candidates");
+    const pages = [...this.seen.values()]
+      .filter((s) => s.board === board && s.round === round)
+      .sort((a, b) => a.page - b.page)
+      .map((s) => structuredClone(s.rows));
+    const floor = detailFloor(round);
+    const details = [...this.details.values()].filter((d) => d.board === board && d.file >= floor);
+    return { cands: mergeCandidates(pages, details, round), detailRows: details.length };
+  }
+  async finishData(board, round) {
+    const c = await this.candidates(board, round);
+    this.calls.pop();
+    this.calls.push("finishData");
+    return { ...c, prev: this.heads.has(board) ? structuredClone(this.heads.get(board).items) : [] };
+  }
+  async headlines() {
+    this.calls.push("headlines");
+    return [...this.heads.values()].sort((a, b) => b.nuser - a.nuser).map((h) => structuredClone(h));
+  }
+  async commit(ops) {
+    this.calls.push("commit");
+    this.commits++;
+    for (const op of ops) {
+      const detail = (f) => {
+        const k = `${op.board}/${f}`;
+        if (!this.details.has(k)) this.details.set(k, { board: op.board, file: f, push: null, boo: null, arrow: null, detailRound: null, goneRound: null });
+        return this.details.get(k);
+      };
+      if (op.type === "seen") {
+        this.seen.set(`${op.board}/${op.page}`, { board: op.board, page: op.page, round: op.round, rows: structuredClone(op.rows) });
+      } else if (op.type === "detail") {
+        Object.assign(detail(op.file), { ...op.counts, detailRound: op.round });
+      } else if (op.type === "gone") {
+        detail(op.file).goneRound = op.round;
+      } else if (op.type === "headline") {
+        const { type: _t, ...h } = op;
+        this.heads.set(op.board, structuredClone(h));
+      } else if (op.type === "dropHeadline") {
+        this.heads.delete(op.board);
+      } else if (op.type === "prune") {
+        for (const [b, h] of this.heads) if (h.round !== op.round) this.heads.delete(b);
+        for (const [k, s] of this.seen) if (s.round !== op.round) this.seen.delete(k);
+        for (const [k, d] of this.details) if (Math.max(d.detailRound ?? 0, d.goneRound ?? 0) < op.detailBefore) this.details.delete(k);
+      } else if (op.type === "job") {
+        this.job = structuredClone(op.job);
+      } else throw new Error(`unknown op ${op.type}`);
+    }
+  }
+}

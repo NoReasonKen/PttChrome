@@ -1,0 +1,45 @@
+-- ptt-headlines Worker 的 D1 schema。重跑安全（IF NOT EXISTS／OR IGNORE）。
+-- npx wrangler d1 execute ptt-headlines --file schema.sql [--local | --remote]
+
+-- 防止兩個 cron tick 同時推進同一輪：until 是 lease 到期的毫秒時間，0 ＝ 沒人持有。
+CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY CHECK (id = 1), until INTEGER NOT NULL);
+INSERT OR IGNORE INTO lease (id, until) VALUES (1, 0);
+
+-- 目前這一輪的進度（core.js 的 job 物件，JSON）。
+CREATE TABLE IF NOT EXISTS job (id INTEGER PRIMARY KEY CHECK (id = 1), v TEXT NOT NULL);
+
+-- 本輪的 recommend:11 搜尋結果，一頁一列。rows 是 JSON 陣列 [{file, title, author, posted, nrec}]
+-- （只留 24 小時內的）。round ＝哪一輪搜的；頁數比上一輪少時，多的舊頁留到本輪結束的 prune 才刪。
+CREATE TABLE IF NOT EXISTS seen (
+  board TEXT NOT NULL,
+  page INTEGER NOT NULL,
+  round INTEGER NOT NULL,
+  rows TEXT NOT NULL,
+  PRIMARY KEY (board, page)
+);
+
+-- 內文頁數到的 推／噓／→。detail_round ＝哪一輪抓的；gone_round ＝哪一輪內文頁 404
+-- （那一輪的 candidates 不算這篇）。不必先有 seen 的列。
+-- WITHOUT ROWID：列很小，主鍵就是表本身，不另外維護一份主鍵索引。
+CREATE TABLE IF NOT EXISTS detail (
+  board TEXT NOT NULL,
+  file TEXT NOT NULL,
+  push INTEGER,
+  boo INTEGER,
+  arrow INTEGER,
+  detail_round INTEGER,
+  gone_round INTEGER,
+  PRIMARY KEY (board, file)
+) WITHOUT ROWID;
+
+-- 每板目前的頭條。items 是排好的陣列（JSON），含分子快取 num。
+CREATE TABLE IF NOT EXISTS headline (
+  board TEXT PRIMARY KEY,
+  nuser INTEGER NOT NULL,
+  size INTEGER NOT NULL,
+  cls TEXT,
+  title TEXT,
+  round INTEGER NOT NULL,
+  updated INTEGER NOT NULL,
+  items TEXT NOT NULL
+);

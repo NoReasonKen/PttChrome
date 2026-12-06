@@ -432,3 +432,22 @@ jobs:
         run: |
           npm ci
           npm test
+
+  # 同上理由：proxy/ptt-headlines-worker（PTT 看板頭條）也是獨立 npm 子專案，
+  # 核心邏輯與 Worker 殼的測試都在它自己的 test/ 裡。
+  test-ptt-headlines-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: proxy/ptt-headlines-worker/package-lock.json
+
+      - name: Worker tests (npm)
+        working-directory: proxy/ptt-headlines-worker
+        run: |
+          npm ci
+          npm test
