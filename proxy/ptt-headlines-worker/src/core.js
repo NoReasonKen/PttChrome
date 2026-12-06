@@ -581,13 +581,14 @@ export function tickSummary(r) {
 }
 
 // child 的一行 log（src/index.js Ticker.run），全部取自 tickSummary。跟 tail 裡這次 invocation 的 cpuTime 對照，
-// 用來校正 CPU_COST。invocation ＝這個 isolate 第幾次被呼叫（1 ⇒ 冷啟動，程式還沒熱）。
+// 用來校正 CPU_COST。invocation ＝這個 isolate 第幾次被呼叫；≤ YOUNG_INVOCATIONS 標「新」（isolate 剛起來，
+// 估計多算 YOUNG_CPU_MS 的那些呼叫）。
 export function childLog(s, invocation) {
   const list = (o) => Object.entries(o ?? {}).map(([k, v]) => `${k} ${v}`).join(" ");
   return (
     `child：${s.tasks} 個 task（${list(s.kinds)}）、${s.fetches} 個請求、${s.kb} KB（${list(s.kbBy)}）、` +
     `${s.storeCalls} 次 D1、${s.rows} 列、job ${s.jobLen} 字元，估計 ${s.cpuEst} ms，` +
-    `isolate 第 ${invocation} 次呼叫${invocation === 1 ? "（冷）" : ""}`
+    `isolate 第 ${invocation} 次呼叫${invocation <= YOUNG_INVOCATIONS ? "（新）" : ""}`
   );
 }
 

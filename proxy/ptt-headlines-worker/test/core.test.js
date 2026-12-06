@@ -825,10 +825,11 @@ describe("child 的診斷 log", () => {
 
     const s = { ...tickSummary(withDetail), kinds: { search: 1, detail: 3 }, kbBy: { search: 12, detail: 340 }, jobLen: 5321 };
     const line = childLog(s, 1);
-    for (const part of [`${s.tasks} 個 task（search 1 detail 3）`, `${s.fetches} 個請求`, `${s.kb} KB（search 12 detail 340）`, `${s.storeCalls} 次 D1`, `${s.rows} 列`, "job 5321 字元", `估計 ${s.cpuEst} ms`, "第 1 次呼叫（冷）"])
+    for (const part of [`${s.tasks} 個 task（search 1 detail 3）`, `${s.fetches} 個請求`, `${s.kb} KB（search 12 detail 340）`, `${s.storeCalls} 次 D1`, `${s.rows} 列`, "job 5321 字元", `估計 ${s.cpuEst} ms`, "第 1 次呼叫（新）"])
       expect(line).toContain(part);
     expect(childLog(s, 7)).toContain("第 7 次呼叫");
-    expect(childLog(s, 7)).not.toContain("冷");
+    expect(childLog(s, YOUNG_INVOCATIONS)).toContain(`第 ${YOUNG_INVOCATIONS} 次呼叫（新）`);
+    expect(childLog(s, YOUNG_INVOCATIONS + 1)).not.toContain("新");
   });
 });
 
