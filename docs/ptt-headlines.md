@@ -93,16 +93,18 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
     `TICKER` 呼叫 named entrypoint `Ticker.run`（RPC），最多 15 次或 45 秒。透過 service binding
     呼叫自己是另一個 invocation，有自己的 CPU 時間和 50 個 subrequest；parent 每次只花約 0.3ms、
     算 1 個 subrequest。named entrypoint 從 workers.dev 連不到，公開路由仍只有下面的 GET。
-  - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 1.5＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.6＋
-    每列 0.013）到 `cpuBudgetMs` 就不再開始新的 task（至少做一個）：每個 cron 的第一個 child 預算 2、之後 3.5（`fanOut` 的 `firstBudgetMs`／`budgetMs`），每次約 2–4 個 task。實際 CPU
-    約是估計的 1.2–1.5 倍，每分鐘第一個 child 另外多幾 ms（暖機），所以預算比 7ms 的目標低。child
+  - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 0.6＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.35＋
+    每列 0.007，isolate 第 5 次以內的呼叫再加 1.2）決定要不要開始下一個 task：估計＋收尾（最後的 flush＋release，
+    2 次 D1）＋下一個 task 的預估超過 `cpuBudgetMs` 就停（至少做一個）。每個 cron 的第一個 child 預算 1.7、之後
+    2.9（`fanOut` 的 `firstBudgetMs`／`budgetMs`），每次約 1–3 個 task。估計平均等於實際（2026-12-06），但每分鐘
+    第一個 child 另外多幾 ms（暖機）、少數 child 會隨機慢好幾 ms，所以預算比 7ms 的目標低很多。child
     自己拿 lease（本輪已做完時不拿，直接回 idle），兩個 cron 重疊時後來的 child 回報 skipped，那個 parent 就停。parent 每次呼叫前睡
     1 秒，job 也記著最後一個請求的時間，所以 child 之間的請求也至少隔 1 秒。
-  - pick／finish 開始前先預估（`predictCost`）：（開始前的 flush＋pick／finish 各 1 次 D1）× 0.6＋列數 × 0.013。
+  - pick／finish 開始前先預估（`predictCost`）：（開始前的 flush＋pick／finish 各 1 次 D1）× 0.35＋列數 × 0.007。
     列數是搜尋結果加內文計數：pick 用 search 交給它的頁數 × 20 × 2（`{ t: "pick", b, pages }`，404 ⇒ 0 頁；
     到期的都抓之後，每篇候選文章大多有一列內文計數），finish 用 pick 讀到的列數加上本輪新抓的內文列
-    （`{ t: "finish", b, n }`）。到期的都抓、內文計數留 24 小時之後，估計 Gossiping 的 finish 約讀 150 列內文計數（原本約 56）。已做過 task 且估計＋預估 > 預算 ⇒ 停，留給下一個 child。cron 的第一個
-    child（`fanOut` 經 `Ticker.run(budget, first)` 傳 `first`）遇到預估 > 預算的 task 就一個都不做，回 0 個 task；
+    （`{ t: "finish", b, n }`）。到期的都抓、內文計數留 24 小時之後，估計 Gossiping 的 finish 約讀 150 列內文計數（原本約 56）。已做過 task 且估計＋收尾＋預估 > 預算 ⇒ 停，留給下一個 child。cron 的第一個
+    child（`fanOut` 經 `Ticker.run(budget, first)` 傳 `first`）遇到預估＋收尾 > 預算的 task 就一個都不做，回 0 個 task；
     之後的 child 不帶 `first`，一定至少做一個，所以不會一直推下去。search／detail 照舊（頁面大小影響不大）。
   - 2026-12-02 台灣尖峰（Workers Logs）：8 小時 child P99 9ms、每小時 P99 最高 11ms。超過 10ms 的多半是
     大板（190–230 列）的 pick／finish：每列實際約 0.011ms（離峰）／0.015ms（尖峰），原本的 0.003 把 200 列
@@ -122,6 +124,29 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
       頭 2 分鐘的 child 1% 超過 10ms、之後 0.24%。改成前 `WARMUP_TASKS`（6）個 task 各自一個 child。
     - cron 的 parent 15 次呼叫時 P99 8ms、最高 10ms（約每次呼叫 0.35ms），還沒超過；網頁 `/` 一次最高 10ms
       （每次讀全部頭條、解析、產生 HTML），瀏覽量很少。
+  - 2026-12-06 Workers Logs（版本 96774c58，453 個工作中的 child＋25 個閒置的；沒有 child 被中止）回歸：
+    閒置 child（只有 acquire）約 1ms；每次 D1 0.05–0.5ms（原本算 0.6）、每列 0.005–0.007ms（原本 0.013）、
+    每 MB 4–7ms（留 4）、每個 fetch 0.23–0.48ms（留 0.5）。原本的估計平均比實際高約 1.1ms、pick 最多（＋1.7），
+    isolate 第 2–5 次呼叫卻比之後的呼叫多約 1.2ms（約 7 個標準差，之後持平；沒看到有 task 的第 1 次），
+    估計反而偏低。≥ 7ms 的 1.3% 跟工作量無關。所以：
+    - D1 0.35、每列 0.007；isolate 第 `YOUNG_INVOCATIONS`（5）次以內的呼叫加 `YOUNG_CPU_MS`（1.2；`Ticker.run`
+      把呼叫次數傳給 `tick`）；停止條件算進收尾的 2 次 D1；固定開銷 1.5 → 0.6，讓這 453 個 child 的估計（連 release）
+      減實際平均 −0.01ms（detail ＋0.04、pick ＋0.19、finish −0.33、search −0.08、新 isolate −0.15；實際值是整數 ms）。
+    - 估計整體變低，同樣的預算會讓每個 child 多做約 30% 的 task。目標是每個 child 的實際負載維持原樣，所以
+      預算照舊版的 task 數重調：用 2026-12-06 的快照（34 板、內文頁 10,000 B＋245 B ×（推＋噓＋→））以記憶體
+      store 跑真的 `tick`／`fanOut` 兩輪（第一輪從空的 store 開始，全部到期；第二輪是 30 分鐘後）：
+
+      | | 第一輪 task／child | 分鐘 | 第二輪 task／child | 分鐘 |
+      |---|---|---|---|---|
+      | 舊版（2／3.5） | 2.38 | 23 | 1.90 | 13 |
+      | 新估計、舊預算 | 3.02 | 20 | 2.52 | 11 |
+      | 新估計、2／2.8 | 2.07 | 26 | 1.93 | 12 |
+      | 新估計、1.7／2.9 | 2.34 | 24 | 2.11 | 12 |
+
+      內文頁大小差不多，task 數隨預算階梯狀變化，沒有一組兩輪都在 5% 內；取第一輪（較重的那輪）最接近的 2.9。
+      第二輪 pick／finish 比例高，新的列成本比較低，每個 child 多做約 11%。用回歸的單位成本估實際 CPU，每個
+      child 平均第一輪 2.72 → 2.70ms、第二輪 2.48 → 2.63ms。`firstBudgetMs` 1.7：第一個 child 不做的 pick
+      跟舊版一樣是 3 頁以上（模擬結果 1.6 和 2 相同）。
   - child 的 log（`childLog`，欄位全取自 `tickSummary`）除了 task、請求、KB、D1、列數、估計 CPU，還有各種
     task 的個數、hot／search／detail 各讀了多少 KB、最後寫進 D1 的 job JSON 長度，以及這個 isolate 第幾次
     被呼叫（`index.js` 的模組變數，cron、網頁、`Ticker.run` 都算；第 1 次標「冷」）。用來對照 tail 的 cpuTime，
@@ -156,6 +181,8 @@ npx wrangler deploy
 下一輪開始前部署：新程式接手做到一半的一輪時，舊程式寫的搜尋結果讀不到，那些板的頭條會掉。
 
 ## 延後的改進
+
+- **降低每次呼叫的固定開銷（不做）**：閒置的 child（只有 acquire）實際約 1ms（2026-12-06），能省的有限。
 
 - **修正 2（不需要了）**：每輪另外替 10–15 篇從沒抓過內文的候選文章抓內文，由新到舊。主要靠 → 討論的文章
   列表推文分數低（例如 HatePolitics 排第 187、245），進不了前 40，內文計數一直沒算到。到期的候選文章

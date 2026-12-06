@@ -20,7 +20,14 @@ export class Ticker extends WorkerEntrypoint {
   async run(cpuBudgetMs, first) {
     const invocation = ++invocations;
     const s = tickSummary(
-      await tick({ fetch, cpuBudgetMs, first: first === true, store: new D1Store(this.env.DB), log: (m) => console.log(m) }),
+      await tick({
+        fetch,
+        cpuBudgetMs,
+        first: first === true,
+        invocation,
+        store: new D1Store(this.env.DB),
+        log: (m) => console.log(m),
+      }),
     );
     if (s.tasks) console.log(childLog(s, invocation));
     return s;

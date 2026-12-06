@@ -19,6 +19,8 @@ import {
   DETAIL_KEEP_SEC,
   DETAIL_TOP,
   WARMUP_TASKS,
+  YOUNG_INVOCATIONS,
+  YOUNG_CPU_MS,
   MAX_KILLS,
   articleUrl,
   topByScore,
@@ -306,7 +308,7 @@ describe("tick", () => {
     }
     store.job = { slot, now: NOW, startedAt: T0, queue: [{ t: "pick", b: "Stock" }], boards: { Stock: { nuser: 4437, size: 25 } }, fetches: 0, done: 0, errors: [] };
     const cs = clockSleep(T0);
-    // 不算列數：固定 1.5 ＋ 2 次 store × 0.6 ＝ 2.7 < 4，會接著做 detail；算進 1000 列（＋13）就停
+    // 不算列數：固定 0.6 ＋ 3 次 store × 0.35 ＋ 收尾 0.7 ＝ 2.35 < 4，會接著做 detail；算進 1000 列（＋7）就停
     const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs: 4 });
     expect(r.rows).toBe(1000);
     expect(r.tasks).toBe(1);
@@ -663,9 +665,9 @@ describe("預估 pick／finish 的 CPU", () => {
   });
 
   test("已做過 task 時，預估會超過預算的 pick／finish 留給下一個 child", async () => {
-    // detail 之後 cpuEst 約 2.6（固定 1.5＋acquire 0.6＋fetch 0.5）。
-    // pick 1 頁（搜尋結果＋內文計數各 20 列）：flush＋candidates 1.2＋40 列 0.52 ⇒ 4.3 < 5 做；10 頁：1.2＋400 列 5.2 ⇒ 不做。
-    // finish 10 列：flush＋finishData 1.2＋0.13 ⇒ 3.9 < 5 做；200 列 ⇒ 1.2＋2.6 ⇒ 6.4 > 5 不做。
+    // detail 之後 cpuEst 約 1.45（固定 0.6＋acquire 0.35＋fetch 0.5），加收尾（flush＋release）0.7 ⇒ 2.15。
+    // pick 1 頁（搜尋結果＋內文計數各 20 列）：flush＋candidates 0.7＋40 列 0.28 ⇒ 3.1 < 4 做；10 頁：0.7＋400 列 2.8 ⇒ 5.7 不做。
+    // finish 10 列：flush＋finishData 0.7＋0.07 ⇒ 2.9 < 4 做；200 列 ⇒ 0.7＋1.4 ⇒ 4.3 > 4 不做。
     // 這裡測的是一輪中間：關掉每輪開頭的暖機（warmupTasks）。
     for (const [next, done] of [
       [{ t: "pick", b: "Stock", pages: 1 }, true],
@@ -676,10 +678,48 @@ describe("預估 pick／finish 的 CPU", () => {
       const store = new MemoryStore();
       seed(store, "Stock", 10);
       withJob(store, [small, next]);
-      const r = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 5, warmupTasks: 0 });
+      const r = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 4, warmupTasks: 0 });
       expect([next, r.tasks]).toEqual([next, done ? 2 : 1]);
       if (!done) expect(store.job.queue[0]).toEqual(next);
     }
+  });
+
+  test("停止條件算進收尾的 flush＋release：估計＋預估沒超過、加上收尾會超過 ⇒ 留給下一個 child", async () => {
+    // detail 之後約 1.45，finish 10 列預估 0.77 ⇒ 2.2；加收尾 0.7 ⇒ 2.9。
+    const run = async (cpuBudgetMs) => {
+      const store = new MemoryStore();
+      seed(store, "Stock", 1);
+      withJob(store, [small, { t: "finish", b: "Stock", n: 10 }]);
+      return (await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs, warmupTasks: 0 })).tasks;
+    };
+    expect([await run(2.6), await run(3.2)]).toEqual([1, 2]);
+    // cron 的第一個 child：pick 1 頁預估 0.63，加收尾 1.33
+    const firstChild = async (cpuBudgetMs) => {
+      const store = new MemoryStore();
+      seed(store, "Stock", 1);
+      withJob(store, [{ t: "pick", b: "Stock", pages: 1 }]);
+      return (await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs, first: true })).tasks;
+    };
+    expect([await firstChild(1), await firstChild(1.5)]).toEqual([0, 1]);
+  });
+
+  test("isolate 剛起來（第 YOUNG_INVOCATIONS 次以內的呼叫）估計多算 YOUNG_CPU_MS", async () => {
+    const run = async (invocation) => {
+      const store = new MemoryStore();
+      seed(store, "Stock", 1);
+      withJob(store, [small, { t: "finish", b: "Stock", n: 10 }]);
+      return tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 4, warmupTasks: 0, invocation });
+    };
+    const [young, edge, older, none] = [await run(2), await run(YOUNG_INVOCATIONS), await run(YOUNG_INVOCATIONS + 1), await run(undefined)];
+    // 沒加：detail 之後 2.15＋finish 10 列 0.77 ⇒ 2.9 < 4 做；加 1.2 ⇒ 4.1 不做
+    expect([young.tasks, edge.tasks, older.tasks, none.tasks]).toEqual([1, 1, 2, 2]);
+    const solo = async (invocation) => {
+      const store = new MemoryStore();
+      withJob(store, [small]);
+      return (await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), invocation })).cpuEst;
+    };
+    expect((await solo(1)) - (await solo(6))).toBeCloseTo(YOUNG_CPU_MS);
+    expect(await solo(null)).toBeCloseTo(await solo(6));
   });
 
   test("每輪開頭：前 WARMUP_TASKS 個 task 各自一個 child，之後照預算", async () => {
@@ -700,7 +740,7 @@ describe("預估 pick／finish 的 CPU", () => {
     expect(store.calls).toEqual(["acquire", "release"]);
     expect(store.leaseUntil).toBe(0);
 
-    // 輕的 pick（1 頁 ⇒ 預估 0.6＋40 列 0.52 ＝ 1.12 < 2）第一個 child 照做
+    // 輕的 pick（1 頁 ⇒ 預估 0.35＋40 列 0.28，加收尾 0.7 ＝ 1.33 < 2）第一個 child 照做
     withJob(store, [{ t: "pick", b: "Stock", pages: 1 }]);
     const light = await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs: 2, first: true });
     expect(light.tasks).toBe(1);
@@ -803,11 +843,11 @@ describe("fanOut", () => {
     expect(rs).toHaveLength(5); // 每次 1 + 9 秒，第 5 次後已 50 秒
   });
 
-  test("第一次呼叫傳 firstBudgetMs 和 first = true，之後傳 budgetMs 和 false（預設 2／3.5）", async () => {
+  test("第一次呼叫傳 firstBudgetMs 和 first = true，之後傳 budgetMs 和 false（預設 1.7／2.9）", async () => {
     const seen = [];
     const run = async (b, first) => (seen.push([b, first]), seen.length < 4 ? { left: 1 } : { finished: true });
     await fanOut({ run, ...clockSleep(T0) });
-    expect(seen).toEqual([[2, true], [3.5, false], [3.5, false], [3.5, false]]);
+    expect(seen).toEqual([[1.7, true], [2.9, false], [2.9, false], [2.9, false]]);
     const seen2 = [];
     await fanOut({ run: async (b) => (seen2.push(b), seen2.length < 3 ? { left: 1 } : { idle: true }), ...clockSleep(T0), firstBudgetMs: 1, budgetMs: 7 });
     expect(seen2).toEqual([1, 7, 7]);
