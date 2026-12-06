@@ -23,6 +23,7 @@ import {
   detailInterval,
   detailDue,
   predictCost,
+  childLog,
 } from "../src/core.js";
 import { mergeCandidates } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
@@ -617,6 +618,31 @@ describe("預估 pick／finish 的 CPU", () => {
     const rs = await fanOut({ run, clock: cs.clock, sleep: cs.sleep });
     expect(rs.map((x) => x.tasks)).toEqual([0, 1, 1, 1]);
     expect(rs.at(-1).finished).toBe(true);
+  });
+});
+
+describe("child 的診斷 log", () => {
+  test("tickSummary 帶各種 task 的個數、各種 task 讀的 KB、寫進 D1 的 job JSON 長度；childLog 全部取自它", async () => {
+    const store = new MemoryStore();
+    const results = await runRound(store, fakePtt(siteFor()), clockSleep(T0));
+    const first = tickSummary(results[0]);
+    expect(first.kinds).toEqual({ hot: 1 });
+    expect(Object.keys(first.kbBy)).toEqual(["hot"]);
+    expect(results[0].readBy.hot).toBeGreaterThan(0);
+    expect(first.jobLen).toBeGreaterThan(0);
+    // 最後一個 child 寫的 job ＝ store 裡的 job
+    expect(results.at(-1).jobLen).toBe(JSON.stringify(store.job).length);
+    const sum = (k) => results.reduce((n, r) => n + (r.kinds?.[k] ?? 0), 0);
+    expect(["hot", "search", "pick", "detail", "finish", "publish"].map(sum)).toEqual([1, 3, 2, 5, 2, 1]);
+    const withDetail = results.find((r) => r.kinds?.detail);
+    expect(withDetail.readBy.detail).toBeGreaterThan(0);
+
+    const s = { ...tickSummary(withDetail), kinds: { search: 1, detail: 3 }, kbBy: { search: 12, detail: 340 }, jobLen: 5321 };
+    const line = childLog(s, 1);
+    for (const part of [`${s.tasks} 個 task（search 1 detail 3）`, `${s.fetches} 個請求`, `${s.kb} KB（search 12 detail 340）`, `${s.storeCalls} 次 D1`, `${s.rows} 列`, "job 5321 字元", `估計 ${s.cpuEst} ms`, "第 1 次呼叫（冷）"])
+      expect(line).toContain(part);
+    expect(childLog(s, 7)).toContain("第 7 次呼叫");
+    expect(childLog(s, 7)).not.toContain("冷");
   });
 });
 

@@ -415,6 +415,11 @@ export async function tick({
     let rows = 0;
     let tasks = 0;
     let retry = false;
+    // 診斷用（child 的 log）：各種 task 做了幾個、各種 task 讀了多少 bytes、最後寫進 D1 的 job JSON 長度。
+    const kinds = {};
+    const readBy = {};
+    let kind = "";
+    let jobLen = 0;
     // 上一個 tick 的最後一個請求也算進間隔：fanOut 每次呼叫前已經睡 GAP_MS，
     // 這裡再擋 cron 重疊時兩個 child 前後接得太近。
     let lastFetch = job.lastFetchAt ?? 0;
@@ -423,7 +428,9 @@ export async function tick({
     let sinceFlush = 0;
     const flush = async () => {
       if (!pending.length && !dirty) return;
-      await store.commit([...pending, { type: "job", job }]);
+      const json = JSON.stringify(job);
+      jobLen = json.length;
+      await store.commit([...pending, { type: "job", job, json }]);
       pending = [];
       sinceFlush = 0;
       dirty = false;
@@ -436,7 +443,11 @@ export async function tick({
       lastFetch = job.lastFetchAt = clock();
       return fetch(url, { headers: { cookie: "over18=1" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     };
-    const ctx = { get, store, job, read: (n) => (bytes += n), rowsRead: (n) => (rows += n) };
+    const read = (n) => {
+      bytes += n;
+      readBy[kind] = (readBy[kind] ?? 0) + n;
+    };
+    const ctx = { get, store, job, read, rowsRead: (n) => (rows += n) };
 
     // 保留：最後一次 flush ＋ release ＋ pick／finish 自己的讀取（acquire 已算在 storeCalls）。
     const RESERVE = 5;
@@ -453,6 +464,8 @@ export async function tick({
       job.queue.shift();
       dirty = true;
       tasks++;
+      kind = task.t;
+      kinds[kind] = (kinds[kind] ?? 0) + 1;
       try {
         const r = await HANDLERS[task.t](task, ctx);
         job.queue.unshift(...(r.next ?? []));
@@ -478,7 +491,7 @@ export async function tick({
       log(`本輪完成：${job.fetches} 個請求，${Object.keys(job.boards).length} 個看板`);
     }
     await flush();
-    return { job, tasks, retry, fetches, storeCalls, bytes, rows, cpuEst: cpuEst() };
+    return { job, tasks, retry, fetches, storeCalls, bytes, rows, cpuEst: cpuEst(), kinds, readBy, jobLen };
   } finally {
     await store.release(lease);
   }
@@ -498,7 +511,21 @@ export function tickSummary(r) {
     kb: Math.round(r.bytes / 1000),
     rows: r.rows,
     cpuEst: Math.round(r.cpuEst * 10) / 10,
+    kinds: r.kinds,
+    kbBy: Object.fromEntries(Object.entries(r.readBy).map(([k, n]) => [k, Math.round(n / 1000)])),
+    jobLen: r.jobLen,
   };
+}
+
+// child 的一行 log（src/index.js Ticker.run），全部取自 tickSummary。跟 tail 裡這次 invocation 的 cpuTime 對照，
+// 用來校正 CPU_COST。invocation ＝這個 isolate 第幾次被呼叫（1 ⇒ 冷啟動，程式還沒熱）。
+export function childLog(s, invocation) {
+  const list = (o) => Object.entries(o ?? {}).map(([k, v]) => `${k} ${v}`).join(" ");
+  return (
+    `child：${s.tasks} 個 task（${list(s.kinds)}）、${s.fetches} 個請求、${s.kb} KB（${list(s.kbBy)}）、` +
+    `${s.storeCalls} 次 D1、${s.rows} 列、job ${s.jobLen} 字元，估計 ${s.cpuEst} ms，` +
+    `isolate 第 ${invocation} 次呼叫${invocation === 1 ? "（冷）" : ""}`
+  );
 }
 
 // cron 的 parent：連續呼叫 child（run 回傳 tickSummary）最多 maxCalls 次或 wallMs 內，

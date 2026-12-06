@@ -109,6 +109,10 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
       頭 2 分鐘的 child 1% 超過 10ms、之後 0.24%。改成前 `WARMUP_TASKS`（6）個 task 各自一個 child。
     - cron 的 parent 15 次呼叫時 P99 8ms、最高 10ms（約每次呼叫 0.35ms），還沒超過；網頁 `/` 一次最高 10ms
       （每次讀全部頭條、解析、產生 HTML），瀏覽量很少。
+  - child 的 log（`childLog`，欄位全取自 `tickSummary`）除了 task、請求、KB、D1、列數、估計 CPU，還有各種
+    task 的個數、hot／search／detail 各讀了多少 KB、最後寫進 D1 的 job JSON 長度，以及這個 isolate 第幾次
+    被呼叫（`index.js` 的模組變數，cron、網頁、`Ticker.run` 都算；第 1 次標「冷」）。用來對照 tail 的 cpuTime，
+    分辨冷啟動、內文頁大小、job 變大各自的影響。
 
 ## API（公開、唯讀）
 

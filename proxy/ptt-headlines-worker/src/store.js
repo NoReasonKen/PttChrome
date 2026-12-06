@@ -181,7 +181,8 @@ export class D1Store {
             .bind(op.detailBefore),
         ];
       case "job":
-        return [db.prepare("INSERT OR REPLACE INTO job (id, v) VALUES (1, ?1)").bind(JSON.stringify(op.job))];
+        // json：tick 已經序列化過（順便記長度），不再做一次。
+        return [db.prepare("INSERT OR REPLACE INTO job (id, v) VALUES (1, ?1)").bind(op.json ?? JSON.stringify(op.job))];
       default:
         throw new Error(`unknown op ${op.type}`);
     }
