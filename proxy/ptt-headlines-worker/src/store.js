@@ -9,6 +9,7 @@
 //   主鍵索引，REPLACE 和插新列都算 2 列，原地更新只算 1 列（本機 miniflare 實測）。
 //   detail 用 WITHOUT ROWID（沒有另外的主鍵索引），插新列也只算 1 列。
 //   job 的主鍵是 INTEGER（就是 rowid），REPLACE 只算 1 列，不用改。
+import { WINDOW_SEC } from "./core.js";
 
 // 搜尋頁（依頁碼）＋內文計數合成 candidates。列表翻頁時有新文章擠進來，同一篇可能出現在
 // 相鄰兩頁 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新）。本輪內文頁 404（gone_round ＝ round）的不算。
@@ -34,6 +35,11 @@ export function mergeCandidates(pages, details, round) {
   }
   return [...out.values()];
 }
+
+// candidates 只讀發文在本輪 24 小時內的內文計數：檔名 M.<10 位秒數>.A.XXX 依字串比較就是依發文時間，
+// 走主鍵 (board, file) 的範圍。內文計數最後一次抓之後還留 24 小時（DETAIL_KEEP_SEC），表裡約有兩天的文章，
+// 早於 24 小時的不會是候選文章，不讀省下 Worker 解析這些列的 CPU。
+export const detailFloor = (round) => `M.${round - WINDOW_SEC}`;
 
 // 本輪（slot）已做完：跟 acquire 的 SQL 條件一致（finishedAt 不是 null 且 slot ≥ 本輪）。
 export const jobIdle = (job, slot) => job?.finishedAt != null && job.slot >= slot;
@@ -72,6 +78,7 @@ export class D1Store {
   }
 
   // 一個 batch 讀本輪這板的搜尋頁和這板的內文計數，在 JS 合併（mergeCandidates）。
+  // 回傳 { cands, detailRows }：detailRows ＝讀到幾列內文計數（core 的 CPU 估計要算進去）。
   async candidates(board, round) {
     const [s, d] = await this.db.batch(this.#candidateStmts(board, round));
     return this.#merge(s, d, round);
@@ -84,24 +91,29 @@ export class D1Store {
       this.db.prepare("SELECT items FROM headline WHERE board = ?1").bind(board),
     ]);
     const r = h.results[0];
-    return { cands: this.#merge(s, d, round), prev: r ? JSON.parse(r.items) : [] };
+    return { ...this.#merge(s, d, round), prev: r ? JSON.parse(r.items) : [] };
   }
 
   #candidateStmts(board, round) {
     return [
       this.db.prepare("SELECT rows FROM seen WHERE board = ?1 AND round = ?2 ORDER BY page").bind(board, round),
       this.db
-        .prepare("SELECT file, push, boo, arrow, detail_round AS detailRound, gone_round AS goneRound FROM detail WHERE board = ?1")
-        .bind(board),
+        .prepare(
+          "SELECT file, push, boo, arrow, detail_round AS detailRound, gone_round AS goneRound FROM detail WHERE board = ?1 AND file >= ?2",
+        )
+        .bind(board, detailFloor(round)),
     ];
   }
 
   #merge(s, d, round) {
-    return mergeCandidates(
-      s.results.map((r) => JSON.parse(r.rows)),
-      d.results,
-      round,
-    );
+    return {
+      cands: mergeCandidates(
+        s.results.map((r) => JSON.parse(r.rows)),
+        d.results,
+        round,
+      ),
+      detailRows: d.results.length,
+    };
   }
 
   async headlines() {
@@ -169,7 +181,8 @@ export class D1Store {
             .bind(op.detailBefore),
         ];
       case "job":
-        return [db.prepare("INSERT OR REPLACE INTO job (id, v) VALUES (1, ?1)").bind(JSON.stringify(op.job))];
+        // json：tick 已經序列化過（順便記長度），不再做一次。
+        return [db.prepare("INSERT OR REPLACE INTO job (id, v) VALUES (1, ?1)").bind(op.json ?? JSON.stringify(op.job))];
       default:
         throw new Error(`unknown op ${op.type}`);
     }

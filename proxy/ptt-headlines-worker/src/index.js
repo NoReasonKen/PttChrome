@@ -9,23 +9,27 @@
 //     GET /api/headlines?boards=Stock,C_Chat   JSON（boards 不分大小寫，省略＝全部）
 //     GET /api/status            本輪進度
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { tick, tickSummary, fanOut, articleUrl, ROUND_SEC } from "./core.js";
+import { tick, tickSummary, childLog, fanOut, articleUrl, ROUND_SEC } from "./core.js";
 import { D1Store } from "./store.js";
+
+// 這個 isolate 被呼叫了幾次（cron、網頁、Ticker.run 都算）：child 的 log 帶著它，1 ＝冷啟動的第一次。
+let invocations = 0;
 
 export class Ticker extends WorkerEntrypoint {
   // first：fanOut 的第一次呼叫（cron 的第一個 child）。只看 true，舊的 parent 只傳 cpuBudgetMs 也照常運作。
   async run(cpuBudgetMs, first) {
+    const invocation = ++invocations;
     const s = tickSummary(
       await tick({ fetch, cpuBudgetMs, first: first === true, store: new D1Store(this.env.DB), log: (m) => console.log(m) }),
     );
-    // 跟 tail 裡這次 invocation 的 cpuTime 對照，用來校正 CPU_COST。
-    if (s.tasks) console.log(`child：${s.tasks} 個 task、${s.fetches} 個請求、${s.kb} KB、${s.storeCalls} 次 D1、${s.rows} 列，估計 ${s.cpuEst} ms`);
+    if (s.tasks) console.log(childLog(s, invocation));
     return s;
   }
 }
 
 export default {
   async scheduled(_event, env, ctx) {
+    invocations++;
     ctx.waitUntil(
       fanOut({ run: (budget, first) => env.TICKER.run(budget, first) }).then((rs) => {
         const last = rs.at(-1) ?? {};
@@ -40,6 +44,7 @@ export default {
   },
 
   async fetch(request, env) {
+    invocations++;
     const url = new URL(request.url);
     if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405 });
     const store = new D1Store(env.DB);

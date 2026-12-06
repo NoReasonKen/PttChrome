@@ -16,9 +16,14 @@ import {
   GAP_MS,
   WINDOW_SEC,
   ROUND_SEC,
-  REUSE_SEC,
+  DETAIL_KEEP_SEC,
+  DETAIL_TOP,
   WARMUP_TASKS,
   topByScore,
+  detailInterval,
+  detailDue,
+  predictCost,
+  childLog,
 } from "../src/core.js";
 import { mergeCandidates } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
@@ -94,7 +99,50 @@ describe("純函式", () => {
     expect(score(100, now + 60, now)).toBe(100); // 本輪開始後才發的文：年齡算 0
   });
 
-  test("要抓內文的：爆文全部＋其餘依列表分數取前 N", () => {
+  test("重抓間隔依發文時間：< 6h 每輪、6–12h 60 分、12–18h 90 分、18–24h 120 分", () => {
+    const H = 3600;
+    const ages = [0, 6 * H - 1, 6 * H, 12 * H - 1, 12 * H, 18 * H - 1, 18 * H, 24 * H - 1];
+    expect(ages.map(detailInterval)).toEqual([30, 30, 60, 60, 90, 90, 120, 120].map((m) => m * 60));
+  });
+
+  test("到期：從沒抓過，或離上次抓已滿間隔", () => {
+    const now = 1_800_000_000;
+    const round = now - 30;
+    const at = (h, ago) => ({ posted: now - h * 3600, detailRound: ago == null ? null : round - ago * ROUND_SEC });
+    // [發文幾小時, 幾輪前抓的（null ＝沒抓過）, 到期？]
+    const cases = [
+      [1, null, true],
+      [1, 0, false], // 本輪已抓（重做 pick）
+      [1, 1, true],
+      [7, 1, false],
+      [7, 2, true],
+      [13, 2, false],
+      [13, 3, true],
+      [19, 3, false],
+      [19, 4, true],
+      [23, 5, true],
+    ];
+    expect(cases.map(([h, ago]) => detailDue(at(h, ago), now, round))).toEqual(cases.map((c) => c[2]));
+  });
+
+  test("預設不設上限：到期的全抓，爆文和其他文章都照間隔", () => {
+    expect(DETAIL_TOP).toBe(Infinity);
+    const now = 1_800_000_000;
+    const round = now;
+    const rows = [
+      { file: "bao-7h-due", nrec: 100, posted: now - 7 * 3600, detailRound: round - 2 * ROUND_SEC },
+      { file: "bao-7h-not", nrec: 100, posted: now - 7 * 3600, detailRound: round - ROUND_SEC },
+      { file: "bao-1h", nrec: 100, posted: now - 3600, detailRound: round - ROUND_SEC },
+      { file: "x-19h-not", nrec: 12, posted: now - 19 * 3600, detailRound: round - 3 * ROUND_SEC },
+      { file: "x-19h-due", nrec: 12, posted: now - 19 * 3600, detailRound: round - 4 * ROUND_SEC },
+      ...Array.from({ length: 60 }, (_, i) => ({ file: `n${i}`, nrec: 11 + i, posted: now - 600 - i, detailRound: null })),
+    ];
+    const files = pickDetail(rows, now, round);
+    expect(files.slice(0, 2)).toEqual(["bao-7h-due", "bao-1h"]);
+    expect(files.slice(2)).toEqual(["x-19h-due", ...rows.slice(5).map((r) => r.file)]);
+  });
+
+  test("有上限時：爆文全部＋到期的其餘依列表分數取前 N，不到期的由後面的補上", () => {
     const now = 1_800_000_000;
     const rows = [
       { file: "bao-old", nrec: 100, posted: now - 20 * 3600 },
@@ -103,17 +151,17 @@ describe("純函式", () => {
       { file: "c", nrec: 12, posted: now - 600 },
     ];
     expect(pickDetail(rows, now, now, 2)).toEqual(["bao-old", "a", "c"]);
-  });
-
-  test("超過 6 小時、1 小時內抓過內文的不重抓；6 小時內的每輪都抓", () => {
-    const now = 1_800_000_000;
+    // a（分數最高）上一輪抓過、10 小時的 b 這輪不到期 ⇒ 名額給 c 和 d
     const round = now;
-    const rows = [
-      { file: "old-fresh", nrec: 100, posted: now - 7 * 3600, detailRound: round - 2 * ROUND_SEC },
-      { file: "old-stale", nrec: 100, posted: now - 7 * 3600, detailRound: round - 3 * ROUND_SEC },
-      { file: "young", nrec: 100, posted: now - 3600, detailRound: round - ROUND_SEC },
+    const refill = [
+      { file: "a", nrec: 50, posted: now - 7 * 3600, detailRound: round - ROUND_SEC },
+      { file: "b", nrec: 50, posted: now - 10 * 3600, detailRound: round - ROUND_SEC },
+      { file: "c", nrec: 40, posted: now - 3 * 3600, detailRound: round - ROUND_SEC },
+      { file: "d", nrec: 12, posted: now - 3600, detailRound: null },
+      { file: "e", nrec: 11, posted: now - 5 * 3600, detailRound: null },
     ];
-    expect(pickDetail(rows, now, round)).toEqual(["old-stale", "young"]);
+    expect(pickDetail(refill, now, round, 2)).toEqual(["c", "d"]);
+    expect(pickDetail(refill, now, round)).toEqual(["c", "d", "e"]);
   });
 
   test("topByScore 等於穩定排序（由大到小、同分照原順序）後取前 k 個", () => {
@@ -133,7 +181,7 @@ describe("純函式", () => {
     const round = now;
     const cands = [
       { file: file(now - 3600), title: "新", author: "u", posted: now - 3600, nrec: 30, push: 40, boo: 2, arrow: 10, detailRound: round },
-      { file: file(now - 7200), title: "列表", author: "u", posted: now - 7200, nrec: 20, push: 1, boo: 1, arrow: 1, detailRound: round - 3 * ROUND_SEC },
+      { file: file(now - 7200), title: "列表", author: "u", posted: now - 7200, nrec: 20, push: null, boo: null, arrow: null, detailRound: null },
       { file: file(now - 8 * 3600), title: "沿用", author: "u", posted: now - 8 * 3600, nrec: 100, push: 200, boo: 0, arrow: 0, detailRound: round - 2 * ROUND_SEC },
     ];
     const prev = [
@@ -143,11 +191,33 @@ describe("純函式", () => {
     const items = buildHeadline({ cands, prev, size: 25, now, round });
     expect(items.map((i) => i.title)).toEqual(["新", "沿用", "列表", "舊爆"]);
     expect(items[0]).toMatchObject({ rank: 1, detailed: true, num: 40 + 5 - 1 - 2, push: 40 });
-    // 內文計數 1 小時內 ⇒ 沿用；超過 1 小時 ⇒ 用列表分數
     expect(items[1]).toMatchObject({ detailed: true, num: 198, push: 200 });
+    // 沒抓過內文 ⇒ 用列表分數
     expect(items[2]).toMatchObject({ detailed: false, num: 18, push: null });
     expect(items[3]).toMatchObject({ cached: true, num: 300 });
     expect(buildHeadline({ cands, prev, size: 1, now, round })).toHaveLength(1);
+  });
+
+  test("24 小時內的文章一律用最後一次的內文計數，多久以前抓的都一樣，不跟列表分數取較大值", () => {
+    const now = 1_800_000_000;
+    const round = now;
+    const cand = (title, h, ago, push) => ({
+      file: file(now - h * 3600),
+      title,
+      author: "u",
+      posted: now - h * 3600,
+      nrec: 90, // 列表分數比內文計數高
+      push,
+      boo: 0,
+      arrow: 0,
+      detailRound: round - ago,
+    });
+    const cands = [cand("五小時前抓的", 20, 5 * 3600, 30), cand("上一輪抓的", 3, ROUND_SEC, 12)];
+    const items = buildHeadline({ cands, size: 25, now, round });
+    expect(items.map((i) => [i.title, i.detailed, i.num, i.push])).toEqual([
+      ["上一輪抓的", true, 10, 12],
+      ["五小時前抓的", true, 28, 30],
+    ]);
   });
 });
 
@@ -239,7 +309,8 @@ describe("tick", () => {
     expect(r.rows).toBe(1000);
     expect(r.tasks).toBe(1);
     expect(r.cpuEst).toBeCloseTo(CPU_COST.fixed + CPU_COST.store * r.storeCalls + CPU_COST.row * 1000);
-    expect(tickSummary(r)).toMatchObject({ finished: false, retry: false, left: 41, tasks: 1, rows: 1000 });
+    // 1000 篇都沒抓過內文 ⇒ 全部到期，不設上限：1000 個 detail ＋ finish
+    expect(tickSummary(r)).toMatchObject({ finished: false, retry: false, left: 1001, tasks: 1, rows: 1000 });
   });
 
   test("同一輪做完後是 idle；下一個 30 分鐘開新一輪並沿用 >24h 的舊頭條", async () => {
@@ -374,20 +445,25 @@ describe("tick", () => {
     expect((await store.headlines())[0].items.map((i) => i.title)).toContain("四十");
   });
 
-  test("prune：收掉別輪的搜尋頁和超過 REUSE_SEC 的內文計數", async () => {
+  test("prune：收掉別輪的搜尋頁和 24 小時沒再抓的內文計數", async () => {
+    expect(DETAIL_KEEP_SEC).toBe(24 * 3600);
     const store = new MemoryStore();
     const round = 1_800_000_000;
+    const counts = { push: 1, boo: 0, arrow: 0 };
     await store.commit([
       { type: "seen", board: "S", page: 1, round, rows: [] },
       { type: "seen", board: "S", page: 2, round: round - ROUND_SEC, rows: [] },
-      { type: "detail", board: "S", file: "keep", round: round - REUSE_SEC, counts: { push: 1, boo: 0, arrow: 0 } },
-      { type: "detail", board: "S", file: "old", round: round - REUSE_SEC - ROUND_SEC, counts: { push: 1, boo: 0, arrow: 0 } },
+      { type: "detail", board: "S", file: "keep", round: round - DETAIL_KEEP_SEC, counts },
+      { type: "detail", board: "S", file: "keep-5h", round: round - 5 * 3600, counts },
+      { type: "detail", board: "S", file: "old", round: round - DETAIL_KEEP_SEC - ROUND_SEC, counts },
       { type: "gone", board: "S", file: "gone-now", round },
-      { type: "gone", board: "S", file: "gone-old", round: round - 2 * REUSE_SEC },
+      { type: "gone", board: "S", file: "gone-old", round: round - DETAIL_KEEP_SEC - ROUND_SEC },
     ]);
-    await store.commit([{ type: "prune", round, detailBefore: round - REUSE_SEC }]);
+    // publish 交出的 prune
+    store.job = { slot: round, now: round + 30, startedAt: round * 1000, queue: [{ t: "publish" }], boards: {}, fetches: 0, done: 99, errors: [] };
+    await tick({ fetch: () => { throw new Error("不該抓"); }, store, ...clockSleep(round * 1000 + 30_000) });
     expect([...store.seen.keys()]).toEqual(["S/1"]);
-    expect([...store.details.keys()].sort()).toEqual(["S/gone-now", "S/keep"]);
+    expect([...store.details.keys()].sort()).toEqual(["S/gone-now", "S/keep", "S/keep-5h"]);
   });
 });
 
@@ -432,7 +508,33 @@ describe("預估 pick／finish 的 CPU", () => {
     const uniq = (t) => [...new Map(tasks.filter((x) => x.t === t).map((x) => [x.b, x])).values()];
     // Stock 第 2 頁還有 24h 內的 ⇒ 2 頁；candidates 4 篇。Small 1 頁 1 篇。
     expect(uniq("pick")).toEqual([{ t: "pick", b: "Stock", pages: 2 }, { t: "pick", b: "Small", pages: 1 }]);
-    expect(uniq("finish")).toEqual([{ t: "finish", b: "Stock", n: 4 }, { t: "finish", b: "Small", n: 1 }]);
+    // finish 的列數：候選文章＋內文計數（第一輪還沒有）＋本輪新抓的內文列
+    expect(uniq("finish")).toEqual([{ t: "finish", b: "Stock", n: 4 + 4 }, { t: "finish", b: "Small", n: 1 + 1 }]);
+  });
+
+  test("pick 和 finish 的列數算進讀到的內文計數；24 小時前發的文章的內文計數不讀", async () => {
+    const store = new MemoryStore();
+    seed(store, "Stock", 1);
+    const rows = store.seen.get("Stock/1").rows;
+    const counts = { push: 20, boo: 0, arrow: 0 };
+    const old = file(NOW - WINDOW_SEC - 3600, "ABC");
+    await store.commit([
+      ...rows.slice(0, 5).map((r) => ({ type: "detail", board: "Stock", file: r.file, round: SLOT - ROUND_SEC, counts })),
+      { type: "detail", board: "Stock", file: old, round: SLOT - ROUND_SEC, counts },
+    ]);
+    expect(predictCost({ t: "pick", b: "Stock", pages: 1 }, false)).toBeCloseTo(CPU_COST.store + CPU_COST.row * 40);
+    withJob(store, [{ t: "pick", b: "Stock", pages: 1 }]);
+    const r = await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
+    expect(r.rows).toBe(20 + 5);
+    // 20 篇都到期（< 6 小時、上一輪抓的）；沒抓過的 15 篇會各多一列
+    expect(store.job.queue.filter((t) => t.t === "detail")).toHaveLength(20);
+    const finish = store.job.queue.at(-1);
+    expect(finish).toEqual({ t: "finish", b: "Stock", n: 25 + 15 });
+    expect(predictCost(finish, true)).toBeCloseTo(2 * CPU_COST.store + CPU_COST.row * 40);
+
+    withJob(store, [finish]);
+    const f = await tick({ fetch: noFetch, store, ...clockSleep(T0 + 60_000), cpuBudgetMs: 0 });
+    expect(f.rows).toBe(20 + 5);
   });
 
   test("search 頁 404 ⇒ pick 0 頁；最後一頁沒有 24h 內的不算", async () => {
@@ -449,7 +551,7 @@ describe("預估 pick／finish 的 CPU", () => {
 
   test("已做過 task 時，預估會超過預算的 pick／finish 留給下一個 child", async () => {
     // detail 之後 cpuEst 約 2.6（固定 1.5＋acquire 0.6＋fetch 0.5）。
-    // pick 1 頁：flush＋candidates 1.2＋20 列 0.26 ⇒ 4.1 < 5 做；10 頁：1.2＋200 列 2.6 ⇒ 6.4 > 5 不做。
+    // pick 1 頁（搜尋結果＋內文計數各 20 列）：flush＋candidates 1.2＋40 列 0.52 ⇒ 4.3 < 5 做；10 頁：1.2＋400 列 5.2 ⇒ 不做。
     // finish 10 列：flush＋finishData 1.2＋0.13 ⇒ 3.9 < 5 做；200 列 ⇒ 1.2＋2.6 ⇒ 6.4 > 5 不做。
     // 這裡測的是一輪中間：關掉每輪開頭的暖機（warmupTasks）。
     for (const [next, done] of [
@@ -485,7 +587,7 @@ describe("預估 pick／finish 的 CPU", () => {
     expect(store.calls).toEqual(["acquire", "release"]);
     expect(store.leaseUntil).toBe(0);
 
-    // 輕的 pick（1 頁 ⇒ 預估 0.86 < 2）第一個 child 照做
+    // 輕的 pick（1 頁 ⇒ 預估 0.6＋40 列 0.52 ＝ 1.12 < 2）第一個 child 照做
     withJob(store, [{ t: "pick", b: "Stock", pages: 1 }]);
     const light = await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs: 2, first: true });
     expect(light.tasks).toBe(1);
@@ -516,6 +618,31 @@ describe("預估 pick／finish 的 CPU", () => {
     const rs = await fanOut({ run, clock: cs.clock, sleep: cs.sleep });
     expect(rs.map((x) => x.tasks)).toEqual([0, 1, 1, 1]);
     expect(rs.at(-1).finished).toBe(true);
+  });
+});
+
+describe("child 的診斷 log", () => {
+  test("tickSummary 帶各種 task 的個數、各種 task 讀的 KB、寫進 D1 的 job JSON 長度；childLog 全部取自它", async () => {
+    const store = new MemoryStore();
+    const results = await runRound(store, fakePtt(siteFor()), clockSleep(T0));
+    const first = tickSummary(results[0]);
+    expect(first.kinds).toEqual({ hot: 1 });
+    expect(Object.keys(first.kbBy)).toEqual(["hot"]);
+    expect(results[0].readBy.hot).toBeGreaterThan(0);
+    expect(first.jobLen).toBeGreaterThan(0);
+    // 最後一個 child 寫的 job ＝ store 裡的 job
+    expect(results.at(-1).jobLen).toBe(JSON.stringify(store.job).length);
+    const sum = (k) => results.reduce((n, r) => n + (r.kinds?.[k] ?? 0), 0);
+    expect(["hot", "search", "pick", "detail", "finish", "publish"].map(sum)).toEqual([1, 3, 2, 5, 2, 1]);
+    const withDetail = results.find((r) => r.kinds?.detail);
+    expect(withDetail.readBy.detail).toBeGreaterThan(0);
+
+    const s = { ...tickSummary(withDetail), kinds: { search: 1, detail: 3 }, kbBy: { search: 12, detail: 340 }, jobLen: 5321 };
+    const line = childLog(s, 1);
+    for (const part of [`${s.tasks} 個 task（search 1 detail 3）`, `${s.fetches} 個請求`, `${s.kb} KB（search 12 detail 340）`, `${s.storeCalls} 次 D1`, `${s.rows} 列`, "job 5321 字元", `估計 ${s.cpuEst} ms`, "第 1 次呼叫（冷）"])
+      expect(line).toContain(part);
+    expect(childLog(s, 7)).toContain("第 7 次呼叫");
+    expect(childLog(s, 7)).not.toContain("冷");
   });
 });
 
