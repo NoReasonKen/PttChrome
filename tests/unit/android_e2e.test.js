@@ -466,3 +466,47 @@ describe("test.yml: Android e2e groups", () => {
     expect(emu).toBeGreaterThan(build);
   });
 });
+
+describe("Android reopen guard (issue #371)", () => {
+  const PKG = "io.github.noreasonken.pttchrome.debug";
+  const resumed = (pkg) => `  topResumedActivity=ActivityRecord{3d2a1b u0 ${pkg}/.MainActivity t15}`;
+  test("classifyForeground tells the app, another package and an unreadable stack apart", () => {
+    expect(androidEnv.classifyForeground(resumed(PKG), PKG)).toEqual({ state: "foreground", resumed: PKG });
+    expect(androidEnv.classifyForeground(resumed("com.google.android.apps.nexuslauncher"), PKG))
+      .toEqual({ state: "other", resumed: "com.google.android.apps.nexuslauncher" });
+    expect(androidEnv.classifyForeground("", PKG)).toEqual({ state: "unknown", resumed: null });
+    expect(androidEnv.classifyForeground(undefined, PKG).state).toBe("unknown");
+  });
+  test("isPackageStable accepts only a reported package path", () => {
+    expect(androidEnv.isPackageStable("package:/data/app/~~x/io.github-y/base.apk\n")).toBe(true);
+    expect(androidEnv.isPackageStable("")).toBe(false);
+    expect(androidEnv.isPackageStable("Error: Could not access the Package Manager")).toBe(false);
+  });
+  test("appCrashExcerpt finds a crash of the app itself and ignores other processes", () => {
+    const own = [
+      "E AndroidRuntime: FATAL EXCEPTION: main",
+      `E AndroidRuntime: Process: ${PKG}, PID: 4242`,
+      "E AndroidRuntime: java.lang.IllegalStateException: bad migration",
+    ].join("\n");
+    expect(androidEnv.appCrashExcerpt(`I other\n${own}\nI after`, PKG)).toContain("bad migration");
+    const other = "E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: com.android.chrome, PID: 7";
+    expect(androidEnv.appCrashExcerpt(other, PKG)).toBe("");
+    // The debug id must not match a longer package name (the test APK).
+    const longer = `E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: ${PKG}.test, PID: 7`;
+    expect(androidEnv.appCrashExcerpt(longer, PKG)).toBe("");
+    expect(androidEnv.appCrashExcerpt(`F libc: Fatal signal 11 (SIGSEGV), code 1 in tid 9 (${PKG})`, PKG)).toContain("SIGSEGV");
+    expect(androidEnv.appCrashExcerpt("", PKG)).toBe("");
+    expect(androidEnv.appCrashExcerpt(undefined, PKG)).toBe("");
+  });
+  test("reopen attaches the WebView only through the bounded helper", () => {
+    const src = fs.readFileSync(path.join(ROOT, "tests/e2e/android/credentials_helpers.js"), "utf8");
+    const calls = [...src.matchAll(/\.webView\(/g)];
+    expect(calls).toHaveLength(1);
+    const body = src.slice(src.indexOf("async function reopen("));
+    const at = body.indexOf(".webView(");
+    expect(at).toBeGreaterThan(-1);
+    expect(body.slice(Math.max(0, at - 80), at).trimEnd()).toMatch(/bounded\(\s*apk\.device$/);
+    expect(body).toMatch(/startForeground\(/);
+    expect(body).toMatch(/\[android-env\]|envError|bounded\(/);
+  });
+});

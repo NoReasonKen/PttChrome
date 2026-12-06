@@ -74,6 +74,11 @@ possible secret representation.
   [Android E2E pitfalls](android-e2e.md). New system dialogs need fixture handling.
   Instrumentation belongs only to `apk`; its raw output is
   `android/app/build/outputs/androidTest-results/am-instrument/am-instrument.txt`.
+  A credentials-lifecycle case whose app does not reach the foreground or whose
+  WebView does not attach within the 60 s reopen budget now ends as exit 2 with
+  `[android-env]`, the `reopen-device-screen` and `reopen-logcat-tail` attachments
+  and per-step timings in the log, instead of a 180 s test timeout (#371); rerun
+  such a cell once, and investigate if it repeats.
   Zero passing tests is never success. Emulator boot timeout and an SDK download
   failing with `Error on ZipFile unknown archive` occur before tests and permit
   failed-job reruns. The system-image cache reduces repeated downloads; its
