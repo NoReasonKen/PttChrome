@@ -6,8 +6,9 @@
 //   1. 抓 hotboards.html，看板人氣 ≥ 1000（PTT 顯示「爆!」）→ 頭條 25 篇，
 //      否則 人氣/100 四捨五入（< 50 ⇒ 0 篇，不處理）。人氣高的板先處理。
 //   2. 每板搜尋 recommend:11（推文分數 > 10），往舊翻到超過 24 小時為止。
-//   3. 爆文全部 ＋ 其餘依列表分數取前 40 篇，抓內文頁數 推／噓／→。
-//   4. 分子：有內文 ⇒ 推 + 0.5→ − 0.5噓 − 2；沒有 ⇒ 列表推文分數 − 2。
+//   3. 到期的文章（從沒抓過內文，或離上次抓已滿重抓間隔：發文 < 6 小時每輪、6–12 小時每 60 分鐘、
+//      12–18 小時每 90 分鐘、18–24 小時每 120 分鐘）全部抓內文頁數 推／噓／→（DETAIL_TOP 可設上限）。
+//   4. 分子：抓過內文 ⇒ 最後一次的 推 + 0.5→ − 0.5噓 − 2；沒有 ⇒ 列表推文分數 − 2。
 //      分數 ＝ 分子 / (小時 + 1)^1.5。
 //   5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子、用新的 now 重算；24 小時內的
 //      一律以本輪搜尋結果為準（搜不到 ⇒ 推文分數已 ≤ 10 或被刪，移出頭條）。
@@ -18,7 +19,7 @@
 // 一小段，每 flushEvery 個 task 寫一次 D1，被中斷最多重做幾個 task。
 // CPU 幾乎全花在內文頁：2026-11-30 第一輪 Gossiping 的爆文頁 50–350 KB，一次 tick 抓 25 篇、
 // 用 text()＋字串 indexOf 數標籤 ⇒ 35–54ms。所以內文頁不轉字串、直接在 bytes 上找
-// （Buffer.indexOf 是原生的），超過 6 小時的文章內文 1 小時內不重抓。
+// （Buffer.indexOf 是原生的），發文越久重抓間隔越長（detailInterval）。
 // 即使這樣一次 tick 做 45 個 subrequest 仍要 25–41ms，所以 cron 改成扇出（fanOut）：
 // 每分鐘的 cron 透過 self service binding 呼叫 tick 最多 15 次，每次是獨立的 invocation、
 // 各自算 CPU，tick 依估計的 CPU（CPU_COST）只做幾個 task 就停。
@@ -31,14 +32,15 @@ export const PTT = "https://www.ptt.cc";
 export const HOT_URL = `${PTT}/bbs/hotboards.html`;
 export const MIN_RECOMMEND = 11;
 export const WINDOW_SEC = 24 * 3600;
-export const DETAIL_TOP = 40;
+// 每板每輪最多抓幾篇非爆文的內文（爆文不限）。Infinity ＝ 不設上限：到期的全抓（2026-12-06 決定）。
+// 改回有限的數字（例如 40）⇒ 到期的非爆文依列表分數取前 DETAIL_TOP 篇，不到期的不佔名額、由後面的補上。
+export const DETAIL_TOP = Infinity;
 export const ROUND_SEC = 30 * 60;
 export const GAP_MS = 1000;
 export const MAX_TRIES = 3;
-// 內文計數的有效期：這段時間內抓過的推／噓／→ 可以直接用。
-export const REUSE_SEC = 3600;
-// 發文超過這麼久的文章，有效期內的內文計數不重抓（推文增加得慢，排名幾乎不受影響）。
-export const STABLE_AGE_SEC = 6 * 3600;
+// 內文計數（detail 表）留多久：publish 時刪掉 detail_round 早於本輪 − DETAIL_KEEP_SEC 的列。
+// 24 小時內的文章一定在這段時間內抓過（最長間隔 120 分鐘），所以最後一次的計數一直用得到。
+export const DETAIL_KEEP_SEC = 24 * 3600;
 const MAX_SEARCH_PAGES = 30;
 // 一次 tick 的 CPU 估計（ms），2026-11-30 在 workerd 實測的單位成本（雜訊 ±50%）：
 // 固定開銷、每個 ptt.cc fetch、每 MB 讀取（讀 body 約 2ms/MB ＋ countTags 2–4ms/MB）、
@@ -158,8 +160,14 @@ export function countTags(bytes) {
   return counts;
 }
 
-// 這篇的內文計數在 round 時還能不能用。
-export const detailFresh = (detailRound, round) => detailRound != null && round - detailRound <= REUSE_SEC;
+// 內文的重抓間隔，依本輪的發文經過時間（秒）：< 6 小時每輪（30 分鐘）、6–12 小時 60 分鐘、
+// 12–18 小時 90 分鐘、18 小時以上 120 分鐘。推文增加得越來越慢，排名受影響越小。
+export function detailInterval(age) {
+  return age < 6 * 3600 ? ROUND_SEC : age < 12 * 3600 ? 2 * ROUND_SEC : age < 18 * 3600 ? 3 * ROUND_SEC : 4 * ROUND_SEC;
+}
+
+// 這篇本輪要不要抓內文：從沒抓過，或離上次抓（detailRound）已滿重抓間隔。爆文和其他文章一樣。
+export const detailDue = (r, now, round) => r.detailRound == null || round - r.detailRound >= detailInterval(now - r.posted);
 
 // 公式集中在這裡，調演算法只改這三個函式。
 export function detailNumerator({ push, boo, arrow }) {
@@ -190,26 +198,25 @@ export function topByScore(xs, k) {
   return out;
 }
 
-// 要抓內文的文章：爆文全部，其餘依列表分數取前 DETAIL_TOP；
-// 發文超過 STABLE_AGE_SEC 且內文計數還有效的不重抓。
+// 要抓內文的文章：到期的（detailDue）爆文全部，其餘到期的依列表分數取前 top 篇（Infinity ⇒ 全部，
+// 照搜尋結果的順序，不必排序）。不到期的先濾掉，所以有上限時名額由後面的補上。
 export function pickDetail(rows, now, round, top = DETAIL_TOP) {
-  const bao = rows.filter((r) => r.nrec >= 100);
-  const rest = topByScore(
-    rows.filter((r) => r.nrec < 100).map((r) => ({ r, score: score(listNumerator(r.nrec), r.posted, now) })),
-    top,
-  ).map((x) => x.r);
-  return [...bao, ...rest]
-    .filter((r) => !(now - r.posted >= STABLE_AGE_SEC && detailFresh(r.detailRound, round)))
-    .map((r) => r.file);
+  const due = rows.filter((r) => detailDue(r, now, round));
+  const bao = due.filter((r) => r.nrec >= 100);
+  const others = due.filter((r) => r.nrec < 100);
+  const rest = Number.isFinite(top)
+    ? topByScore(others.map((r) => ({ r, score: score(listNumerator(r.nrec), r.posted, now) })), top).map((x) => x.r)
+    : others;
+  return [...bao, ...rest].map((r) => r.file);
 }
 
-// cands：本輪搜尋到的文章（detailRound 在 REUSE_SEC 內 ⇒ 用內文計數）。
+// cands：本輪搜尋到的文章（抓過內文 ⇒ 用最後一次的內文計數，不管多久以前抓的；不跟列表分數取較大值）。
 // prev：上一輪的頭條 items。回傳排好、截到 size 的 items。
 // 先用小物件算分、只取前 size 篇（topByScore），再替這幾篇建完整的 item：大板 200 多篇，原本整個排序、
 // 每篇都算 fileToAid、展開物件兩次，Worker 上這些程式多半還沒最佳化，是 finish 的 CPU 大宗（2026-12-04 實測）。
-export function buildHeadline({ cands, prev = [], size, now, round }) {
+export function buildHeadline({ cands, prev = [], size, now }) {
   const ranked = cands.map((c) => {
-    const detailed = detailFresh(c.detailRound, round);
+    const detailed = c.detailRound != null && now - c.posted < WINDOW_SEC;
     const num = detailed ? detailNumerator(c) : listNumerator(c.nrec);
     return { c, detailed, num, score: score(num, c.posted, now) };
   });
@@ -290,10 +297,14 @@ const HANDLERS = {
   },
 
   async pick({ b }, { store, job, rowsRead }) {
-    const rows = await store.candidates(b, job.slot);
-    rowsRead(rows.length);
-    const files = pickDetail(rows, job.now, job.slot);
-    return { next: [...files.map((f) => ({ t: "detail", b, f })), { t: "finish", b, n: rows.length }] };
+    const { cands, detailRows } = await store.candidates(b, job.slot);
+    const n = cands.length + detailRows;
+    rowsRead(n);
+    const files = pickDetail(cands, job.now, job.slot);
+    // finish 讀的列數 ＝ pick 讀到的 ＋ 這輪新增的內文列（從沒抓過的文章；內文頁 404 也會多一列）。
+    const picked = new Set(files);
+    const added = cands.filter((c) => c.detailRound == null && picked.has(c.file)).length;
+    return { next: [...files.map((f) => ({ t: "detail", b, f })), { t: "finish", b, n: n + added }] };
   },
 
   async detail({ b, f }, { get, job, read }) {
@@ -310,9 +321,9 @@ const HANDLERS = {
   async finish({ b }, { store, job, rowsRead }) {
     const info = job.boards[b];
     // candidates 和上一輪頭條一次讀（一個 D1 呼叫）。
-    const { cands, prev } = await store.finishData(b, job.slot);
-    rowsRead(cands.length);
-    const items = buildHeadline({ cands, prev, size: info.size, now: job.now, round: job.slot });
+    const { cands, prev, detailRows } = await store.finishData(b, job.slot);
+    rowsRead(cands.length + detailRows);
+    const items = buildHeadline({ cands, prev, size: info.size, now: job.now });
     return {
       ops: [
         items.length
@@ -322,9 +333,9 @@ const HANDLERS = {
     };
   },
 
-  // 收掉別輪的頭條和搜尋頁；內文計數超過 REUSE_SEC 就不會再用（detailFresh），下一輪也用不到。
+  // 收掉別輪的頭條和搜尋頁，和超過 DETAIL_KEEP_SEC 沒再抓的內文計數（文章已超過 24 小時，不會再用）。
   async publish(_task, { job }) {
-    return { ops: [{ type: "prune", round: job.slot, detailBefore: job.slot - REUSE_SEC }] };
+    return { ops: [{ type: "prune", round: job.slot, detailBefore: job.slot - DETAIL_KEEP_SEC }] };
   },
 };
 
@@ -337,11 +348,12 @@ function giveUp(task) {
 const FETCHING = new Set(["hot", "search", "detail"]);
 
 // 不抓 ptt.cc 的 task 開始前估它的 CPU（ms）：開始前的 flush（有東西要寫時）＋ handler 的 D1 呼叫
-// （pick、finish 各 1 次）＋ candidates 的列數（pick 用頁數 × 20，finish 用 pick 看到的列數；舊版 job 裡沒帶的當 0）。
+// （pick、finish 各 1 次）＋ 讀到的列數（搜尋結果＋內文計數）。pick 用頁數 × 20 × 2：每篇候選文章
+// 大多有一列內文計數（到期的都抓、留 24 小時）；finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
 // 抓 ptt.cc 的 task 回 0：照舊做完再看 cpuEst（實測頁面大小對 CPU 影響不大）。
 export function predictCost(task, needFlush) {
   if (FETCHING.has(task.t)) return 0;
-  const rows = task.t === "pick" ? (task.pages ?? 0) * ROWS_PER_PAGE : task.t === "finish" ? (task.n ?? 0) : 0;
+  const rows = task.t === "pick" ? (task.pages ?? 0) * ROWS_PER_PAGE * 2 : task.t === "finish" ? (task.n ?? 0) : 0;
   const calls = (needFlush ? 1 : 0) + (task.t === "pick" || task.t === "finish" ? 1 : 0);
   return CPU_COST.store * calls + CPU_COST.row * rows;
 }

@@ -1,5 +1,5 @@
 // 測試用的 store：介面同 src/store.js 的 D1Store，資料放記憶體（表的形狀照 schema.sql）。
-import { mergeCandidates, jobIdle } from "../src/store.js";
+import { mergeCandidates, jobIdle, detailFloor } from "../src/store.js";
 
 export class MemoryStore {
   constructor() {
@@ -33,14 +33,15 @@ export class MemoryStore {
       .filter((s) => s.board === board && s.round === round)
       .sort((a, b) => a.page - b.page)
       .map((s) => structuredClone(s.rows));
-    const details = [...this.details.values()].filter((d) => d.board === board);
-    return mergeCandidates(pages, details, round);
+    const floor = detailFloor(round);
+    const details = [...this.details.values()].filter((d) => d.board === board && d.file >= floor);
+    return { cands: mergeCandidates(pages, details, round), detailRows: details.length };
   }
   async finishData(board, round) {
-    const cands = await this.candidates(board, round);
+    const c = await this.candidates(board, round);
     this.calls.pop();
     this.calls.push("finishData");
-    return { cands, prev: this.heads.has(board) ? structuredClone(this.heads.get(board).items) : [] };
+    return { ...c, prev: this.heads.has(board) ? structuredClone(this.heads.get(board).items) : [] };
   }
   async headlines() {
     this.calls.push("headlines");
