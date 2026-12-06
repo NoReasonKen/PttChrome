@@ -1,0 +1,523 @@
+// PTT 看板頭條：每 30 分鐘從 ptt.cc 網頁版算出熱門看板的近期熱門文章。
+// 由本目錄的 Cloudflare Worker 每分鐘 cron 推進（src/index.js），進度存在 D1（src/store.js）。
+// 設計、限制與部署見 docs/ptt-headlines.md。
+//
+// 一輪（round）的流程，全部分數用同一個「本輪時間」now：
+//   1. 抓 hotboards.html，看板人氣 ≥ 1000（PTT 顯示「爆!」）→ 頭條 25 篇，
+//      否則 人氣/100 四捨五入（< 50 ⇒ 0 篇，不處理）。人氣高的板先處理。
+//   2. 每板搜尋 recommend:11（推文分數 > 10），往舊翻到超過 24 小時為止。
+//   3. 爆文全部 ＋ 其餘依列表分數取前 40 篇，抓內文頁數 推／噓／→。
+//   4. 分子：有內文 ⇒ 推 + 0.5→ − 0.5噓 − 2；沒有 ⇒ 列表推文分數 − 2。
+//      分數 ＝ 分子 / (小時 + 1)^1.5。
+//   5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子、用新的 now 重算；24 小時內的
+//      一律以本輪搜尋結果為準（搜不到 ⇒ 推文分數已 ≤ 10 或被刪，移出頭條）。
+//   6. 本輪沒處理到的看板（人氣掉到 50 以下）移除頭條。
+//
+// Workers 免費方案限制：一次執行最多 50 個 subrequest（ptt.cc 的 fetch 和 D1 呼叫都算，
+// 一個 db.batch 算 1 個）、CPU 10ms。所以一輪拆成一串 task 存在 job 裡，每次 tick 只做
+// 一小段，每 flushEvery 個 task 寫一次 D1，被中斷最多重做幾個 task。
+// CPU 幾乎全花在內文頁：2026-11-30 第一輪 Gossiping 的爆文頁 50–350 KB，一次 tick 抓 25 篇、
+// 用 text()＋字串 indexOf 數標籤 ⇒ 35–54ms。所以內文頁不轉字串、直接在 bytes 上找
+// （Buffer.indexOf 是原生的），超過 6 小時的文章內文 1 小時內不重抓。
+// 即使這樣一次 tick 做 45 個 subrequest 仍要 25–41ms，所以 cron 改成扇出（fanOut）：
+// 每分鐘的 cron 透過 self service binding 呼叫 tick 最多 15 次，每次是獨立的 invocation、
+// 各自算 CPU，tick 依估計的 CPU（CPU_COST）只做幾個 task 就停。
+//
+// 這個檔只用 Web 標準 API ＋ node:buffer（Worker 開 nodejs_compat），不 import 其他模組：
+// wrangler 會把它打包進 Worker，unit test 用 test/memory-store.js 代替 D1。
+import { Buffer } from "node:buffer";
+
+export const PTT = "https://www.ptt.cc";
+export const HOT_URL = `${PTT}/bbs/hotboards.html`;
+export const MIN_RECOMMEND = 11;
+export const WINDOW_SEC = 24 * 3600;
+export const DETAIL_TOP = 40;
+export const ROUND_SEC = 30 * 60;
+export const GAP_MS = 1000;
+export const MAX_TRIES = 3;
+// 內文計數的有效期：這段時間內抓過的推／噓／→ 可以直接用。
+export const REUSE_SEC = 3600;
+// 發文超過這麼久的文章，有效期內的內文計數不重抓（推文增加得慢，排名幾乎不受影響）。
+export const STABLE_AGE_SEC = 6 * 3600;
+const MAX_SEARCH_PAGES = 30;
+// 一次 tick 的 CPU 估計（ms），2026-11-30 在 workerd 實測的單位成本（雜訊 ±50%）：
+// 固定開銷、每個 ptt.cc fetch、每 MB 讀取（讀 body 約 2ms/MB ＋ countTags 2–4ms/MB）、
+// 每次 store 呼叫（D1 小查詢約 0.35ms、100 列的 batch 約 1.3ms）、每列 candidates（600 列約 1.7ms）。
+// 2026-12-01 對照 child 實際 CPU 與估計：pick／finish 階段一個 child 8–10 次 D1，實際 10–11ms、
+// 估計只有 6.2–6.5ms，所以 store 從 0.4 調到 0.6。
+// 2026-12-02 Workers Logs：candidates 每列實際約 0.011ms（離峰）、0.015ms（台灣尖峰），原本的 0.003
+// 把大板（190–230 列）的 pick／finish 估成 0.6ms、實際約 3ms，超過 10ms 的 child 多半是這種 ⇒ row 調到 0.013。
+export const CPU_COST = { fixed: 1.5, fetch: 0.5, perMB: 4, store: 0.6, row: 0.013 };
+// 一頁搜尋結果最多幾列：pick 開始前用頁數估 candidates 的列數。
+const ROWS_PER_PAGE = 20;
+// 每輪的前 WARMUP_TASKS 個 task 各自一個 child（做完就停）：一輪做完後閒置 20 多分鐘，新一輪的前三個 child
+// （hot 和最先的幾個 search）CPU 中位數比之後高 1–2ms、偶爾到 13–15ms（2026-12-04 Workers Logs，
+// 新一輪頭 2 分鐘的 child 1% 超過 10ms、之後 0.24%），看起來是程式還沒熱。只多花幾個 child。
+export const WARMUP_TASKS = 6;
+const FETCH_TIMEOUT_MS = 15000;
+
+// ---- 純函式 ----
+
+export function headlineSize(nuser) {
+  return nuser >= 1000 ? 25 : Math.floor(nuser / 100 + 0.5);
+}
+
+export function decodeEntities(s) {
+  return s
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+const B64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
+
+// M.1795953937.A.CA1 → JPTT／PTT 的 8 碼 AID（(秒數 << 12) | hex，base64）。
+export function fileToAid(file) {
+  const m = /^M\.(\d+)\.A\.([0-9A-F]{3})$/.exec(file);
+  if (!m) return null;
+  let v = Number(m[1]) * 4096 + parseInt(m[2], 16);
+  let s = "";
+  for (let i = 0; i < 8; i++) {
+    s = B64[v % 64] + s;
+    v = Math.floor(v / 64);
+  }
+  return s;
+}
+
+// 列表的推文分數：空白 0、爆 100、X1–X9 負十位、XX −100。
+export function parseNrec(text) {
+  const t = text.trim();
+  if (!t) return 0;
+  if (t === "爆") return 100;
+  if (t === "XX") return -100;
+  if (/^X\d$/.test(t)) return -10 * Number(t[1]);
+  const n = Number(t);
+  return Number.isFinite(n) ? n : 0;
+}
+
+const HOT_ROW =
+  /<a class="board" href="\/bbs\/([^/"]+)\/index\.html">[\s\S]*?board-nuser"><span[^>]*>([^<]*)<\/span>[\s\S]*?board-class">([^<]*)<\/div>[\s\S]*?board-title">([^<]*)<\/div>/g;
+
+export function parseHotboards(html) {
+  const out = [];
+  for (const m of html.matchAll(HOT_ROW)) {
+    const nuser = Number(m[2].trim());
+    if (!Number.isFinite(nuser)) continue;
+    out.push({ board: m[1], nuser, cls: decodeEntities(m[3]).trim(), title: decodeEntities(m[4]).trim() });
+  }
+  return out;
+}
+
+const ROW_LINK = /<a href="\/bbs\/[^/"]+\/(M\.\d+\.A\.[0-9A-F]{3})\.html">([\s\S]*?)<\/a>/;
+const ROW_NREC = /<div class="nrec">(?:<span[^>]*>([^<]*)<\/span>)?/;
+const ROW_AUTHOR = /<div class="author">([^<]*)<\/div>/;
+const OLDER_LINK = /<a class="btn wide" href="[^"]*search\?page=\d+[^"]*">&lsaquo; 上頁<\/a>/;
+
+// 搜尋結果頁 → 文章（被刪的列沒有連結，略過）＋ 是否還有更舊的一頁。
+export function parseSearch(html) {
+  const rows = [];
+  for (const chunk of html.split('<div class="r-ent">').slice(1)) {
+    const link = ROW_LINK.exec(chunk);
+    if (!link) continue;
+    const nrec = ROW_NREC.exec(chunk);
+    const author = ROW_AUTHOR.exec(chunk);
+    rows.push({
+      file: link[1],
+      title: decodeEntities(link[2]).trim(),
+      author: author ? author[1].trim() : "",
+      nrec: parseNrec(nrec?.[1] ?? ""),
+      posted: Number(link[1].split(".")[1]),
+    });
+  }
+  return { rows, hasOlder: OLDER_LINK.test(html) };
+}
+
+// 數內文頁（UTF-8 bytes）的推文標籤。不解碼成字串：解碼是 CPU 的大宗。
+// ptt.cc（pttweb article/render.go matchPushLine）只看格式和顏色就把一行畫成推文，
+// 不管它在哪裡 ⇒ 內文裡照顏色抄的假推文也會有 push-tag。真的推文由系統接在發文時的
+// 「※ 發信站」簽名行之後，所以只數第一個簽名行之後的；找不到簽名行就整頁數。
+const TAG_KEY = Buffer.from('push-tag">');
+const SIGNATURE = Buffer.from('<span class="f2">※ 發信站');
+export function countTags(bytes) {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const counts = { push: 0, boo: 0, arrow: 0 };
+  const n = TAG_KEY.length;
+  const from = Math.max(0, b.indexOf(SIGNATURE));
+  for (let i = b.indexOf(TAG_KEY, from); i !== -1; i = b.indexOf(TAG_KEY, i + n)) {
+    const x = b[i + n];
+    const y = b[i + n + 1];
+    const z = b[i + n + 2];
+    if (x === 0xe6 && y === 0x8e && z === 0xa8) counts.push++; // 推
+    else if (x === 0xe5 && y === 0x99 && z === 0x93) counts.boo++; // 噓
+    else if (x === 0xe2 && y === 0x86 && z === 0x92) counts.arrow++; // →
+  }
+  return counts;
+}
+
+// 這篇的內文計數在 round 時還能不能用。
+export const detailFresh = (detailRound, round) => detailRound != null && round - detailRound <= REUSE_SEC;
+
+// 公式集中在這裡，調演算法只改這三個函式。
+export function detailNumerator({ push, boo, arrow }) {
+  return push + 0.5 * arrow - 0.5 * boo - 2;
+}
+
+export function listNumerator(nrec) {
+  return nrec - 2;
+}
+
+export function score(num, posted, now) {
+  const h = Math.max(0, now - posted) / 3600;
+  return num / Math.pow(h + 1, 1.5);
+}
+
+// xs 依 score 由大到小、同分保持原順序（穩定排序）的前 k 個。只要前 k 個時比整個 sort 省很多：
+// Worker 上比較函式多半還沒最佳化，200 多篇整個排序約 1ms、這樣約 0.15ms（2026-12-04 本機 --jitless）。
+export function topByScore(xs, k) {
+  const out = [];
+  if (k <= 0) return out;
+  for (const x of xs) {
+    if (out.length === k && x.score <= out[k - 1].score) continue;
+    let i = out.length;
+    while (i > 0 && out[i - 1].score < x.score) i--;
+    out.splice(i, 0, x);
+    if (out.length > k) out.pop();
+  }
+  return out;
+}
+
+// 要抓內文的文章：爆文全部，其餘依列表分數取前 DETAIL_TOP；
+// 發文超過 STABLE_AGE_SEC 且內文計數還有效的不重抓。
+export function pickDetail(rows, now, round, top = DETAIL_TOP) {
+  const bao = rows.filter((r) => r.nrec >= 100);
+  const rest = topByScore(
+    rows.filter((r) => r.nrec < 100).map((r) => ({ r, score: score(listNumerator(r.nrec), r.posted, now) })),
+    top,
+  ).map((x) => x.r);
+  return [...bao, ...rest]
+    .filter((r) => !(now - r.posted >= STABLE_AGE_SEC && detailFresh(r.detailRound, round)))
+    .map((r) => r.file);
+}
+
+// cands：本輪搜尋到的文章（detailRound 在 REUSE_SEC 內 ⇒ 用內文計數）。
+// prev：上一輪的頭條 items。回傳排好、截到 size 的 items。
+// 先用小物件算分、只取前 size 篇（topByScore），再替這幾篇建完整的 item：大板 200 多篇，原本整個排序、
+// 每篇都算 fileToAid、展開物件兩次，Worker 上這些程式多半還沒最佳化，是 finish 的 CPU 大宗（2026-12-04 實測）。
+export function buildHeadline({ cands, prev = [], size, now, round }) {
+  const ranked = cands.map((c) => {
+    const detailed = detailFresh(c.detailRound, round);
+    const num = detailed ? detailNumerator(c) : listNumerator(c.nrec);
+    return { c, detailed, num, score: score(num, c.posted, now) };
+  });
+  const seen = new Set(cands.map((c) => c.file));
+  for (const p of prev) {
+    if (!seen.has(p.file) && now - p.posted >= WINDOW_SEC) ranked.push({ p, score: score(p.num, p.posted, now) });
+  }
+  return topByScore(ranked, size).map(({ c, p, detailed, num, score: s }, n) =>
+    p
+      ? { ...p, cached: true, score: s, rank: n + 1 }
+      : {
+          file: c.file,
+          aid: fileToAid(c.file),
+          title: c.title,
+          author: c.author,
+          posted: c.posted,
+          nrec: c.nrec,
+          push: detailed ? c.push : null,
+          boo: detailed ? c.boo : null,
+          arrow: detailed ? c.arrow : null,
+          num,
+          detailed,
+          score: s,
+          rank: n + 1,
+        },
+  );
+}
+
+export const searchUrl = (board, page) =>
+  `${PTT}/bbs/${board}/search?page=${page}&q=recommend%3A${MIN_RECOMMEND}`;
+export const articleUrl = (board, file) => `${PTT}/bbs/${board}/${file}.html`;
+
+// ---- task ----
+// 每個 handler 回傳 { ops, next, append }：ops 交給 store.commit，next 放到 queue 最前面
+// （同一板的後續步驟先做完），append 放到最後。handler 不直接改 job.queue，失敗時才能原樣重試。
+
+export class HttpError extends Error {
+  constructor(url, status) {
+    super(`HTTP ${status} ${url}`);
+    this.status = status;
+  }
+}
+
+const HANDLERS = {
+  async hot(_task, { get, job, read }) {
+    const res = await get(HOT_URL);
+    if (!res.ok) throw new HttpError(HOT_URL, res.status);
+    const html = await res.text();
+    read(html.length * 2);
+    const boards = parseHotboards(html)
+      .map((b) => ({ ...b, size: headlineSize(b.nuser) }))
+      .filter((b) => b.size > 0)
+      .sort((a, b) => b.nuser - a.nuser);
+    if (!boards.length) throw new Error("hotboards.html 解析不到看板");
+    job.boards = Object.fromEntries(boards.map((b) => [b.board, { nuser: b.nuser, size: b.size, cls: b.cls, title: b.title }]));
+    return {
+      append: [...boards.map((b) => ({ t: "search", b: b.board, p: 1 })), { t: "publish" }],
+    };
+  },
+
+  async search({ b, p }, { get, job, read }) {
+    const url = searchUrl(b, p);
+    const res = await get(url);
+    // pick／finish 帶著頁數／列數，tick 開始前才估得到它們的 CPU（predictCost）。
+    if (res.status === 404) return { next: [{ t: "pick", b, pages: p - 1 }] };
+    if (!res.ok) throw new HttpError(url, res.status);
+    const html = await res.text();
+    read(html.length * 2);
+    const { rows, hasOlder } = parseSearch(html);
+    const cutoff = job.now - WINDOW_SEC;
+    const fresh = rows.filter((r) => r.posted > cutoff);
+    const more = hasOlder && rows.length > 0 && fresh.length === rows.length && p < MAX_SEARCH_PAGES;
+    return {
+      // 一頁一個 op（store 存成一列）：同一頁重試會蓋掉，不會重複。
+      ops: fresh.length ? [{ type: "seen", board: b, page: p, round: job.slot, rows: fresh }] : [],
+      next: [more ? { t: "search", b, p: p + 1 } : { t: "pick", b, pages: fresh.length ? p : p - 1 }],
+    };
+  },
+
+  async pick({ b }, { store, job, rowsRead }) {
+    const rows = await store.candidates(b, job.slot);
+    rowsRead(rows.length);
+    const files = pickDetail(rows, job.now, job.slot);
+    return { next: [...files.map((f) => ({ t: "detail", b, f })), { t: "finish", b, n: rows.length }] };
+  },
+
+  async detail({ b, f }, { get, job, read }) {
+    const url = articleUrl(b, f);
+    const res = await get(url);
+    // 被刪了 ⇒ 本輪的 candidates 不算這篇（finish 不放進頭條）。
+    if (res.status === 404) return { ops: [{ type: "gone", board: b, file: f, round: job.slot }] };
+    if (!res.ok) throw new HttpError(url, res.status);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    read(bytes.byteLength);
+    return { ops: [{ type: "detail", board: b, file: f, round: job.slot, counts: countTags(bytes) }] };
+  },
+
+  async finish({ b }, { store, job, rowsRead }) {
+    const info = job.boards[b];
+    // candidates 和上一輪頭條一次讀（一個 D1 呼叫）。
+    const { cands, prev } = await store.finishData(b, job.slot);
+    rowsRead(cands.length);
+    const items = buildHeadline({ cands, prev, size: info.size, now: job.now, round: job.slot });
+    return {
+      ops: [
+        items.length
+          ? { type: "headline", board: b, ...info, round: job.slot, updated: job.now, items }
+          : { type: "dropHeadline", board: b },
+      ],
+    };
+  },
+
+  // 收掉別輪的頭條和搜尋頁；內文計數超過 REUSE_SEC 就不會再用（detailFresh），下一輪也用不到。
+  async publish(_task, { job }) {
+    return { ops: [{ type: "prune", round: job.slot, detailBefore: job.slot - REUSE_SEC }] };
+  },
+};
+
+// 某個 task 重試 MAX_TRIES 次仍失敗時：search 用已搜到的部分繼續；其他直接略過
+// （detail 略過 ⇒ 該篇用列表分數；hot 失敗 ⇒ 本輪結束，保留上一輪頭條）。
+function giveUp(task) {
+  return task.t === "search" ? [{ t: "pick", b: task.b, pages: task.p - 1 }] : [];
+}
+
+const FETCHING = new Set(["hot", "search", "detail"]);
+
+// 不抓 ptt.cc 的 task 開始前估它的 CPU（ms）：開始前的 flush（有東西要寫時）＋ handler 的 D1 呼叫
+// （pick、finish 各 1 次）＋ candidates 的列數（pick 用頁數 × 20，finish 用 pick 看到的列數；舊版 job 裡沒帶的當 0）。
+// 抓 ptt.cc 的 task 回 0：照舊做完再看 cpuEst（實測頁面大小對 CPU 影響不大）。
+export function predictCost(task, needFlush) {
+  if (FETCHING.has(task.t)) return 0;
+  const rows = task.t === "pick" ? (task.pages ?? 0) * ROWS_PER_PAGE : task.t === "finish" ? (task.n ?? 0) : 0;
+  const calls = (needFlush ? 1 : 0) + (task.t === "pick" || task.t === "finish" ? 1 : 0);
+  return CPU_COST.store * calls + CPU_COST.row * rows;
+}
+
+// 一次 tick（fanOut 的一個 child）。fetch／store／clock／sleep 都由呼叫端注入。
+// 估計的 CPU（CPU_COST）到 cpuBudgetMs、或加上下一個 task 的預估（predictCost）會超過，就不再開始新的
+// task，但至少做一個。例外：first（cron 的第一個 child，有暖機）遇到預估超過整個預算的 task 就一個都不做，
+// 留給下一個 child（fanOut 只有第一次傳 first，之後的 child 一定至少做一個，不會一直推下去）。
+// 本輪的前 warmupTasks 個 task 各自一個 child（WARMUP_TASKS）。
+// subrequestLimit 和 wallMs 是保險。
+export async function tick({
+  fetch,
+  store,
+  clock = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  log = () => {},
+  cpuBudgetMs = 5,
+  first = false,
+  subrequestLimit = 45,
+  wallMs = 20000,
+  flushEvery = 5,
+  warmupTasks = WARMUP_TASKS,
+}) {
+  // RPC 可能傳來 null／NaN：不是有限數字就用預設 5。
+  const budget = Number.isFinite(cpuBudgetMs) ? cpuBudgetMs : 5;
+  const t0 = clock();
+  // store 的每次呼叫都是一個 D1 subrequest，跟 fetch 一起算預算。
+  let storeCalls = 0;
+  const raw = store;
+  store = new Proxy(raw, {
+    get(t, k) {
+      const v = t[k];
+      return typeof v === "function" ? (...a) => (storeCalls++, v.apply(t, a)) : v;
+    },
+  });
+  const slot = Math.floor(t0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  const lease = t0 + wallMs + FETCH_TIMEOUT_MS + 5000;
+  // 一次 D1 呼叫拿 lease 並讀 job。本輪已做完、還不到下一輪 ⇒ idle：不拿也不放 lease。
+  // 一輪做完後每分鐘的 cron 都會走到這裡，lease 的兩次 UPDATE 是 D1 寫入（免費一天 10 萬列），不寫就省下來。
+  const got = await store.acquire(t0, lease, slot);
+  if (got.status === "idle") return { idle: true, job: got.job };
+  if (got.status !== "got") {
+    log("上一個 tick 還沒結束，跳過");
+    return { skipped: true };
+  }
+  try {
+    let job = got.job;
+    let dirty = false;
+    // 拿得到 lease ⇒ job 不是本輪已做完的（acquire 的條件）：沒有 job 或上一輪做完了就開新一輪。
+    if (!job || job.finishedAt) {
+      job = { slot, now: Math.floor(t0 / 1000), startedAt: t0, queue: [{ t: "hot" }], boards: {}, fetches: 0, done: 0, errors: [] };
+      dirty = true;
+      log(`開始新一輪 ${new Date(t0).toISOString()}`);
+    }
+
+    let pending = [];
+    let fetches = 0;
+    let bytes = 0;
+    let rows = 0;
+    let tasks = 0;
+    let retry = false;
+    // 上一個 tick 的最後一個請求也算進間隔：fanOut 每次呼叫前已經睡 GAP_MS，
+    // 這裡再擋 cron 重疊時兩個 child 前後接得太近。
+    let lastFetch = job.lastFetchAt ?? 0;
+    const cpuEst = () =>
+      CPU_COST.fixed + CPU_COST.fetch * fetches + (CPU_COST.perMB * bytes) / 1e6 + CPU_COST.store * storeCalls + CPU_COST.row * rows;
+    let sinceFlush = 0;
+    const flush = async () => {
+      if (!pending.length && !dirty) return;
+      await store.commit([...pending, { type: "job", job }]);
+      pending = [];
+      sinceFlush = 0;
+      dirty = false;
+    };
+    const get = async (url) => {
+      const wait = lastFetch + GAP_MS - clock();
+      if (lastFetch && wait > 0) await sleep(wait);
+      fetches++;
+      job.fetches++;
+      lastFetch = job.lastFetchAt = clock();
+      return fetch(url, { headers: { cookie: "over18=1" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    };
+    const ctx = { get, store, job, read: (n) => (bytes += n), rowsRead: (n) => (rows += n) };
+
+    // 保留：最後一次 flush ＋ release ＋ pick／finish 自己的讀取（acquire 已算在 storeCalls）。
+    const RESERVE = 5;
+    while (job.queue.length) {
+      const task = job.queue[0];
+      const cost = predictCost(task, pending.length > 0 || dirty);
+      if (tasks > 0 && (cpuEst() >= budget || cpuEst() + cost > budget || job.done <= warmupTasks)) break;
+      if (tasks === 0 && first && cost > budget) {
+        log(`第一個 child 不做 ${task.t} ${task.b ?? ""}（預估 ${cost.toFixed(1)}ms），留給下一個`);
+        break;
+      }
+      if (fetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs) break;
+      if (!FETCHING.has(task.t)) await flush(); // pick／finish 要讀到前面寫進 store 的資料
+      job.queue.shift();
+      dirty = true;
+      tasks++;
+      try {
+        const r = await HANDLERS[task.t](task, ctx);
+        job.queue.unshift(...(r.next ?? []));
+        job.queue.push(...(r.append ?? []));
+        pending.push(...(r.ops ?? []));
+        job.done++;
+      } catch (e) {
+        const tries = (task.tries ?? 0) + 1;
+        log(`${task.t} ${task.b ?? ""} ${task.p ?? task.f ?? ""} 失敗（第 ${tries} 次）：${e.message}`);
+        if (tries < MAX_TRIES) {
+          job.queue.unshift({ ...task, tries });
+          retry = true;
+          break; // ptt.cc 不穩時不要連打，下一分鐘的 cron 再試
+        }
+        job.errors.push({ task, error: e.message, at: clock() });
+        job.queue.unshift(...giveUp(task));
+      }
+      if (++sinceFlush >= flushEvery) await flush();
+    }
+    if (!job.queue.length) {
+      job.finishedAt = clock();
+      dirty = true;
+      log(`本輪完成：${job.fetches} 個請求，${Object.keys(job.boards).length} 個看板`);
+    }
+    await flush();
+    return { job, tasks, retry, fetches, storeCalls, bytes, rows, cpuEst: cpuEst() };
+  } finally {
+    await store.release(lease);
+  }
+}
+
+// tick 的結果縮成給 fanOut 的小物件（RPC 回傳值，不帶整個 job）。
+export function tickSummary(r) {
+  if (r.skipped) return { skipped: true };
+  if (r.idle) return { idle: true };
+  return {
+    finished: !!r.job.finishedAt,
+    retry: r.retry,
+    left: r.job.queue.length,
+    tasks: r.tasks,
+    fetches: r.fetches,
+    storeCalls: r.storeCalls,
+    kb: Math.round(r.bytes / 1000),
+    rows: r.rows,
+    cpuEst: Math.round(r.cpuEst * 10) / 10,
+  };
+}
+
+// cron 的 parent：連續呼叫 child（run 回傳 tickSummary）最多 maxCalls 次或 wallMs 內，
+// child 回報 idle／finished／skipped（另一個 parent 的 child 拿著 lease）／retry（ptt.cc 暫時錯誤，
+// 下一分鐘再試）或呼叫失敗就停。
+// 每次呼叫傳 CPU 預算給 child：每個 cron 的第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs，
+// 並傳 first = true（預估比預算重的 task 它不做，回 0 個 task，由下一個 child 做）；之後用 budgetMs。budgetMs 原本 4：2026-12-01 台灣尖峰 P999 幾乎都超過 10ms、P99 偶爾超過，調成 3.5 留餘裕。
+// parent 自己不碰 D1 和 ptt.cc。每次呼叫前先睡 GAP_MS：child 的第一個請求和上一個 child
+// 的最後一個請求至少隔 1 秒（child 內的請求由 tick 自己隔開）。
+export async function fanOut({
+  run,
+  clock = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  maxCalls = 15,
+  wallMs = 45000,
+  firstBudgetMs = 2,
+  budgetMs = 3.5,
+}) {
+  const t0 = clock();
+  const results = [];
+  while (results.length < maxCalls && clock() - t0 < wallMs) {
+    await sleep(GAP_MS);
+    let r;
+    try {
+      const first = results.length === 0;
+      r = await run(first ? firstBudgetMs : budgetMs, first);
+    } catch (e) {
+      r = { error: e.message };
+    }
+    results.push(r);
+    if (r.error || r.skipped || r.idle || r.finished || r.retry) break;
+  }
+  return results;
+}

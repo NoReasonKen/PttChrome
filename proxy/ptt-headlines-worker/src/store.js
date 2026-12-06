@@ -1,0 +1,177 @@
+// core.js 的 store 介面在 D1 上的實作。schema 在 ../schema.sql。
+// 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch），core.tick 依此計 subrequest 預算。
+//
+// D1 免費方案一天最多寫 10 萬列，所以寫入照「列數」設計（2026-12-01 實測 wrangler d1 insights）：
+// - 搜尋結果一頁一列（seen，rows 是 JSON），不再每篇文章一列：原本每輪每篇都因 seen_round 改變重寫一次，
+//   約 980 列／輪，改成約等於搜尋頁數。
+// - 內文計數另存 detail，用 upsert，不必先有文章列。
+// - seen／detail／headline 用 ON CONFLICT DO UPDATE 而不是 INSERT OR REPLACE：主鍵不是 INTEGER 的表另有
+//   主鍵索引，REPLACE 和插新列都算 2 列，原地更新只算 1 列（本機 miniflare 實測）。
+//   detail 用 WITHOUT ROWID（沒有另外的主鍵索引），插新列也只算 1 列。
+//   job 的主鍵是 INTEGER（就是 rowid），REPLACE 只算 1 列，不用改。
+
+// 搜尋頁（依頁碼）＋內文計數合成 candidates。列表翻頁時有新文章擠進來，同一篇可能出現在
+// 相鄰兩頁 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新）。本輪內文頁 404（gone_round ＝ round）的不算。
+export function mergeCandidates(pages, details, round) {
+  const byFile = new Map(details.map((d) => [d.file, d]));
+  const out = new Map();
+  for (const rows of pages) {
+    for (const r of rows) {
+      const d = byFile.get(r.file);
+      if (d?.goneRound === round) continue;
+      out.set(r.file, {
+        file: r.file,
+        title: r.title,
+        author: r.author,
+        posted: r.posted,
+        nrec: r.nrec,
+        push: d?.push ?? null,
+        boo: d?.boo ?? null,
+        arrow: d?.arrow ?? null,
+        detailRound: d?.detailRound ?? null,
+      });
+    }
+  }
+  return [...out.values()];
+}
+
+// 本輪（slot）已做完：跟 acquire 的 SQL 條件一致（finishedAt 不是 null 且 slot ≥ 本輪）。
+export const jobIdle = (job, slot) => job?.finishedAt != null && job.slot >= slot;
+
+export class D1Store {
+  constructor(db) {
+    this.db = db;
+  }
+
+  // 只有 lease 過期（until < now）才拿得到；D1 是強一致的，可以當鎖。
+  // 本輪（slot）的 job 已做完 ⇒ 不拿 lease（UPDATE 不寫列）：一輪做完後每分鐘的 cron 都會走到這裡。
+  // UPDATE 和讀 job 放在同一個 batch：一個 subrequest，讀到的是拿到 lease 之後的進度。
+  // 回傳 { status, job }：got（拿到 lease）／idle（本輪已做完，沒拿 lease）／busy（別的 child 拿著）。
+  async acquire(now, until, slot) {
+    const [u, j] = await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE lease SET until = ?1 WHERE id = 1 AND until < ?2 AND NOT EXISTS (
+             SELECT 1 FROM job WHERE id = 1 AND json_extract(v, '$.finishedAt') IS NOT NULL AND json_extract(v, '$.slot') >= ?3)`,
+        )
+        .bind(until, now, slot),
+      this.db.prepare("SELECT v FROM job WHERE id = 1"),
+    ]);
+    const r = j.results[0];
+    const job = r ? JSON.parse(r.v) : null;
+    return { status: u.meta.changes === 1 ? "got" : jobIdle(job, slot) ? "idle" : "busy", job };
+  }
+
+  async release(until) {
+    await this.db.prepare("UPDATE lease SET until = 0 WHERE id = 1 AND until = ?1").bind(until).run();
+  }
+
+  async loadJob() {
+    const r = await this.db.prepare("SELECT v FROM job WHERE id = 1").first();
+    return r ? JSON.parse(r.v) : null;
+  }
+
+  // 一個 batch 讀本輪這板的搜尋頁和這板的內文計數，在 JS 合併（mergeCandidates）。
+  async candidates(board, round) {
+    const [s, d] = await this.db.batch(this.#candidateStmts(board, round));
+    return this.#merge(s, d, round);
+  }
+
+  // finish 用：candidates ＋ 這板上一輪頭條的 items，同一個 batch（一個 subrequest）。
+  async finishData(board, round) {
+    const [s, d, h] = await this.db.batch([
+      ...this.#candidateStmts(board, round),
+      this.db.prepare("SELECT items FROM headline WHERE board = ?1").bind(board),
+    ]);
+    const r = h.results[0];
+    return { cands: this.#merge(s, d, round), prev: r ? JSON.parse(r.items) : [] };
+  }
+
+  #candidateStmts(board, round) {
+    return [
+      this.db.prepare("SELECT rows FROM seen WHERE board = ?1 AND round = ?2 ORDER BY page").bind(board, round),
+      this.db
+        .prepare("SELECT file, push, boo, arrow, detail_round AS detailRound, gone_round AS goneRound FROM detail WHERE board = ?1")
+        .bind(board),
+    ];
+  }
+
+  #merge(s, d, round) {
+    return mergeCandidates(
+      s.results.map((r) => JSON.parse(r.rows)),
+      d.results,
+      round,
+    );
+  }
+
+  async headlines() {
+    const { results } = await this.db.prepare("SELECT * FROM headline ORDER BY nuser DESC").all();
+    return results.map((r) => ({ ...r, items: JSON.parse(r.items) }));
+  }
+
+  async commit(ops) {
+    const stmts = ops.flatMap((op) => this.#stmts(op));
+    if (stmts.length) await this.db.batch(stmts);
+  }
+
+  #stmts(op) {
+    const db = this.db;
+    switch (op.type) {
+      case "seen":
+        return [
+          db
+            .prepare(
+              `INSERT INTO seen (board, page, round, rows) VALUES (?1, ?2, ?3, ?4)
+               ON CONFLICT (board, page) DO UPDATE SET round = excluded.round, rows = excluded.rows`,
+            )
+            .bind(op.board, op.page, op.round, JSON.stringify(op.rows)),
+        ];
+      case "detail":
+        return [
+          db
+            .prepare(
+              `INSERT INTO detail (board, file, push, boo, arrow, detail_round) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+               ON CONFLICT (board, file) DO UPDATE SET
+                 push = excluded.push, boo = excluded.boo, arrow = excluded.arrow, detail_round = excluded.detail_round`,
+            )
+            .bind(op.board, op.file, op.counts.push, op.counts.boo, op.counts.arrow, op.round),
+        ];
+      case "gone":
+        return [
+          db
+            .prepare(
+              `INSERT INTO detail (board, file, gone_round) VALUES (?1, ?2, ?3)
+               ON CONFLICT (board, file) DO UPDATE SET gone_round = excluded.gone_round`,
+            )
+            .bind(op.board, op.file, op.round),
+        ];
+      case "headline":
+        return [
+          db
+            .prepare(
+              `INSERT INTO headline (board, nuser, size, cls, title, round, updated, items)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+               ON CONFLICT (board) DO UPDATE SET
+                 nuser = excluded.nuser, size = excluded.size, cls = excluded.cls, title = excluded.title,
+                 round = excluded.round, updated = excluded.updated, items = excluded.items`,
+            )
+            .bind(op.board, op.nuser, op.size, op.cls ?? "", op.title ?? "", op.round, op.updated, JSON.stringify(op.items)),
+        ];
+      case "dropHeadline":
+        return [db.prepare("DELETE FROM headline WHERE board = ?1").bind(op.board)];
+      case "prune":
+        return [
+          db.prepare("DELETE FROM headline WHERE round <> ?1").bind(op.round),
+          // 頁數比上一輪少時，多出來的舊頁。
+          db.prepare("DELETE FROM seen WHERE round <> ?1").bind(op.round),
+          db
+            .prepare("DELETE FROM detail WHERE max(coalesce(detail_round, 0), coalesce(gone_round, 0)) < ?1")
+            .bind(op.detailBefore),
+        ];
+      case "job":
+        return [db.prepare("INSERT OR REPLACE INTO job (id, v) VALUES (1, ?1)").bind(JSON.stringify(op.job))];
+      default:
+        throw new Error(`unknown op ${op.type}`);
+    }
+  }
+}

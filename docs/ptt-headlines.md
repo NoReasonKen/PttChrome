@@ -1,0 +1,159 @@
+# PTT 看板頭條服務
+
+熱門看板的近期熱門文章（概念同 JPTT 的「頭條」），由 Cloudflare Worker 從 ptt.cc 網頁版算出。
+code：`proxy/ptt-headlines-worker/`（`src/core.js` 流程與公式、`src/store.js` D1、`src/index.js` cron＋API）。
+測試：`proxy/ptt-headlines-worker/test/`（假 ptt.cc＋記憶體 store 跑整輪；`store.test.js` 用 miniflare 的本機 D1
+跑 `D1Store` 的 SQL 並數寫入列數），CI job `test-ptt-headlines-worker`。
+
+## 一輪的流程
+
+每 30 分鐘一輪，同一輪的分數都用本輪開始時間 now：
+
+1. `hotboards.html` 取各板人氣。人氣 ≥ 1000（PTT 顯示「爆!」）⇒ 頭條 25 篇；否則人氣/100 四捨五入
+   （999 ⇒ 10，人氣 < 50 ⇒ 0，不處理）。每輪動態決定：沒有符合條件文章的板就沒有頭條。
+2. 每板搜尋 `recommend:11`（推文分數 > 10），由新往舊翻頁，翻到超過 24 小時為止。
+3. 爆文全部＋其餘依列表分數取前 40 篇，抓內文頁數 推／噓／→（只用 indexOf，大串也 < 1ms）。
+   只數第一個 `※ 發信站` 簽名行之後的推文：ptt.cc 只看格式和顏色就把一行畫成推文（pttweb
+   `matchPushLine`），內文裡照顏色抄的假推文也會有 `push-tag`。作者編輯文章時另外偽造簽名行就擋不住。
+4. 分子：有內文 ⇒ `推 + 0.5→ − 0.5噓 − 2`；沒有 ⇒ `列表推文分數 − 2`。分數 ＝ 分子 / (小時 + 1)^1.5。
+5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子，用新的 now 重算；24 小時內的以本輪搜尋結果為準
+   （搜不到 ⇒ 推文分數已 ≤ 10 或被刪，移出）。
+6. 本輪沒處理到的板移除頭條。
+
+公式與參數集中在 `core.js` 的 `detailNumerator`／`listNumerator`／`score`／常數，調演算法只改那裡。
+選這組是因為在 2026-11 對 JPTT 頭條的比對裡，它是常數最簡單、結果最接近的三組之一。只抓爆文的內文，
+top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善。搜尋門檻 > 10、時間窗 24 小時都不會漏掉
+JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
+
+## 為什麼這樣拆（免費方案）
+
+- **Worker 抓得到 ptt.cc**：見 [ptt-announcement-bot.md](ptt-announcement-bot.md)。GitHub Actions 的 IP 會被擋 403。
+- **一次執行最多 50 個 subrequest**：ptt.cc fetch 和 D1 呼叫都算，一個 `db.batch` 算 1 個。尖峰一輪約
+  470 個 ptt.cc 請求（前 50 板：搜尋約 76 頁＋內文約 395 篇）⇒ 拆成一串 task 存在 D1 的 job，每次
+  tick 推進一段（`subrequestLimit` 45 是保險，留 5 個給最後的寫入與讀取）。每 5 個 task 寫一次 D1，
+  被中斷最多重做幾個。
+- **對 ptt.cc 客氣**：請求之間至少隔 1 秒、一次只發一個（跨 tick 也是）。失敗的 task 在下一分鐘的
+  cron 重試，最多 3 次。搜尋失敗 ⇒ 用已搜到的部分；內文失敗 ⇒ 該篇用列表分數。
+- **D1 不用 KV**：KV 免費每天只能寫 1,000 次，而且最終一致（最多 60 秒）。每分鐘 tick 會讀到舊進度，
+  重做 task。D1 強一致，所以 `lease` 表可以當鎖，防止兩個 tick 重疊。
+- **D1 寫入列數**：免費每天 10 萬列。2026-12-01 `wrangler d1 insights` 實測每輪約 1,650 列（一天約 8 萬）：
+  搜尋結果每篇一列、每輪都因 `seen_round` 改變重寫（約 980），lease 每個 child 2 列、連一輪做完後
+  閒置的每分鐘也寫（約 240），內文約 210、job 約 170、頭條＋prune 約 65。所以改成：
+  - `seen`：搜尋結果一頁一列（`rows` 是 JSON），`INSERT … ON CONFLICT DO UPDATE`，下一輪同一頁原地更新。
+    `candidates` 用一個 `db.batch` 讀本輪的頁和該板的 `detail`，在 JS 合併：翻頁時列表會移動，同一篇
+    出現在兩頁 ⇒ 依 file 去重，留較晚抓的那頁。
+  - `detail`：內文計數（`detail_round`）與內文頁 404 的輪次（`gone_round`，那一輪不算這篇），
+    `WITHOUT ROWID`。發布時刪掉超過 `REUSE_SEC` 的列（之後的輪次也用不到）。
+  - `headline` 也改用 upsert；原本每篇一列的 `article` 表已在正式環境的 D1 手動 `DROP TABLE article`，
+    `schema.sql` 也拿掉了。
+  - tick 只呼叫一次 `acquire`：一個 batch 裡 `UPDATE lease … AND NOT EXISTS (本輪已做完的 job)` 加讀 job。
+    本輪已做完、還不到下一輪 ⇒ UPDATE 不寫列，回 idle，也不放 lease（1 次 D1、0 列）；lease 被別的 child
+    拿著 ⇒ busy（skipped）。工作中的 child 固定 2 次 D1（acquire＋release），其餘是 flush 和 pick／finish 的讀取。
+  - 寫入列數的規則（本機 miniflare 的 `meta.rows_written` 實測，正式環境計費是否相同未驗證）：主鍵不是
+    INTEGER 的一般表另有主鍵索引，插新列或 `INSERT OR REPLACE` 算 2 列；`ON CONFLICT DO UPDATE` 更新
+    既有列算 1 列；`WITHOUT ROWID` 表插入、更新都是 1 列；INTEGER 主鍵（`job`）的 REPLACE 是 1 列。
+  - 估計每輪約 700 列（一天約 3.4 萬）：搜尋頁 50–76、lease 約 200（只剩工作中的 child）、內文約 210、
+    job 約 170、頭條＋prune 約 60–80。
+- **CPU 10ms**：等待網路不算 CPU，但讀進來的回應要處理。偶爾超過會被容忍，持續超過會被中止（錯誤 1102）。
+  - 第一版（2026-11-30）一次 tick 抓 25–30 頁，內文用 `text()` 解碼再數標籤，P90 35–54ms。
+    Gossiping 的爆文頁有 50–350 KB，CPU 跟讀取量成正比。
+  - 改成：
+    - 內文頁不解碼，用 `node:buffer` 的原生 `indexOf` 直接在 bytes 上找 `push-tag">`。本機 3.3 MB 約 7ms，
+      原本是解碼 10ms 加上數標籤 4ms。
+    - 每次 tick 的讀取量上限 1.5 MB（後來改成下面的 CPU 估計）。
+    - 發文超過 6 小時、1 小時內抓過內文的文章不重抓，計數 1 小時內都可以沿用（`REUSE_SEC`）。
+  - 這樣一次 tick 做滿 45 個 subrequest 仍是 25–41ms（閒置 tick 1–3ms）。workerd 裡實測的單位成本
+    （雜訊 ±50%）：fetch 約 0.5ms、讀 body 約 2ms/MB、`countTags` 2–4ms/MB、`parseSearch` 每頁約 0.5ms、
+    D1 小查詢約 0.35ms、讀 600 列約 1.7ms、100 列 upsert 的 batch 約 1.3ms。
+  - 所以改成扇出（`core.js` `fanOut`）：每分鐘的 cron（parent）透過綁自己的 service binding
+    `TICKER` 呼叫 named entrypoint `Ticker.run`（RPC），最多 15 次或 45 秒。透過 service binding
+    呼叫自己是另一個 invocation，有自己的 CPU 時間和 50 個 subrequest；parent 每次只花約 0.3ms、
+    算 1 個 subrequest。named entrypoint 從 workers.dev 連不到，公開路由仍只有下面的 GET。
+  - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 1.5＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.6＋
+    每列 0.013）到 `cpuBudgetMs` 就不再開始新的 task（至少做一個）：每個 cron 的第一個 child 預算 2、之後 3.5（`fanOut` 的 `firstBudgetMs`／`budgetMs`），每次約 2–4 個 task。實際 CPU
+    約是估計的 1.2–1.5 倍，每分鐘第一個 child 另外多幾 ms（暖機），所以預算比 7ms 的目標低。child
+    自己拿 lease（本輪已做完時不拿，直接回 idle），兩個 cron 重疊時後來的 child 回報 skipped，那個 parent 就停。parent 每次呼叫前睡
+    1 秒，job 也記著最後一個請求的時間，所以 child 之間的請求也至少隔 1 秒。
+  - pick／finish 開始前先預估（`predictCost`）：（開始前的 flush＋pick／finish 各 1 次 D1）× 0.6＋列數 × 0.013。
+    列數：pick 用 search 交給它的頁數 × 20（`{ t: "pick", b, pages }`，404 ⇒ 0 頁），finish 用 pick 讀到的
+    列數（`{ t: "finish", b, n }`）。已做過 task 且估計＋預估 > 預算 ⇒ 停，留給下一個 child。cron 的第一個
+    child（`fanOut` 經 `Ticker.run(budget, first)` 傳 `first`）遇到預估 > 預算的 task 就一個都不做，回 0 個 task；
+    之後的 child 不帶 `first`，一定至少做一個，所以不會一直推下去。search／detail 照舊（頁面大小影響不大）。
+  - 2026-12-02 台灣尖峰（Workers Logs）：8 小時 child P99 9ms、每小時 P99 最高 11ms。超過 10ms 的多半是
+    大板（190–230 列）的 pick／finish：每列實際約 0.011ms（離峰）／0.015ms（尖峰），原本的 0.003 把 200 列
+    估成 0.6ms、實際約 3ms；前面已做過 detail／search，或剛好是 cron 第一個 child 的就會超過。尖峰時平台本身
+    慢 15–20%，約 0.2% 的隨機尖峰估計擋不掉。改成上面的列成本和預估，並把 idle 檢查併進 `acquire` 省 1 次 D1。
+  - 一個 child 約 5 秒（請求間隔），一分鐘最多 15 個 child、35–45 個 task。尖峰一輪約 350 個 ptt.cc
+    請求＋90 個 pick／finish ⇒ 約 12 分鐘做完，在 30 分鐘內。用記憶體 store 模擬約 420 個 task 的尖峰輪
+    （3 個 200 列的大板）：改之前 253 個 child、17 分鐘；只加預估會到 283 個、19 分鐘；加上少 1 次 D1 是
+    205 個、14 分鐘。
+  - 2026-12-04 Workers Logs（新版上線後 41 小時、約 1.5 萬個 child）：超過 10ms 的 45 次，主要兩類：
+    - 大板（≥ 120 列）的 finish：中位數 6ms、P90 9–10ms、約 8% 超過 10ms（pick 同樣列數中位數 4ms、0.5%）。
+      本機用 Gossiping 的真實資料（214 篇）在 `--jitless` 量：整個排序（比較函式在直譯器裡跑）約 1ms、每篇都算
+      `fileToAid` 和展開物件兩次又約 0.5ms。改成只取前 k 篇（`topByScore`，等於穩定排序後取前 k，`pickDetail`
+      也用）、只替前 `size` 篇建 item，輸出不變；上一輪頭條也併進同一個 batch（`finishData`），finish 從 4 次
+      D1 變 3 次。
+    - 每輪開頭：閒置 20 多分鐘後，新一輪的前三個 child（hot、最先的 search）中位數高 1–2ms、偶爾 13–15ms，
+      頭 2 分鐘的 child 1% 超過 10ms、之後 0.24%。改成前 `WARMUP_TASKS`（6）個 task 各自一個 child。
+    - cron 的 parent 15 次呼叫時 P99 8ms、最高 10ms（約每次呼叫 0.35ms），還沒超過；網頁 `/` 一次最高 10ms
+      （每次讀全部頭條、解析、產生 HTML），瀏覽量很少。
+
+## API（公開、唯讀）
+
+- `GET /`：網頁版頭條。
+- `GET /api/headlines?boards=Stock,C_Chat`：JSON，boards 不分大小寫，省略 ⇒ 全部。
+  每篇有 `aid`（8 碼，可直接對 JPTT 的 aid）、`createdAt`、`nrec`、`push/boo/arrow`（沒抓內文 ⇒ null）、
+  `numerator`、`score`、`detailed`、`cached`。
+- `GET /api/status`：本輪進度（請求數、剩幾個 task、最近錯誤）。
+
+## 本機與部署
+
+```bash
+cd proxy/ptt-headlines-worker && npm ci
+npx wrangler d1 execute ptt-headlines --local --file schema.sql
+npx wrangler dev --test-scheduled      # 另開終端反覆 curl "http://localhost:8787/__scheduled?cron=*+*+*+*+*"
+```
+
+部署（第一次）：
+
+```bash
+npx wrangler login
+npx wrangler d1 create ptt-headlines   # 把印出的 database_id 填進 wrangler.jsonc
+npx wrangler d1 execute ptt-headlines --remote --file schema.sql
+npx wrangler deploy
+```
+
+改 schema 的版本：先 `d1 execute --remote --file schema.sql`（只會新增表）再 deploy，並在一輪做完、
+下一輪開始前部署：新程式接手做到一半的一輪時，舊程式寫的搜尋結果讀不到，那些板的頭條會掉。
+
+## 延後的改進
+
+- **修正 2（延後）**：每輪另外替 10–15 篇從沒抓過內文的候選文章抓內文，由新到舊。主要靠 → 討論的文章
+  列表推文分數低（例如 HatePolitics 排第 187、245），進不了前 40，內文計數一直沒算到；這樣遲早會算到。
+  成本：每個大板每輪多 10–15 個請求，未實測。
+- **G 變體（延後）**：每則推文用它自己的推文時間衰減，不用文章的發文時間；超過 6 小時、最近 6 小時推＋→
+  不到 10 則的文章移出。只有一次離峰樣本（2026-11-29 23:16 UTC）：前 25 篇裡 12–24 小時的文章變少
+  （Gossiping 10→7、HatePolitics 4→0、C_Chat 10→0），但小板湊不滿 25 篇。要解析推文時間（每頁約 0.1ms）。
+  等有尖峰時段的比對再決定。
+- **長期目標 (b)**：重抓內文的規則套用到所有候選文章，不只前 40 篇。一輪變長、每天的請求變多都可以接受；
+  碰到上限就改進實作。
+- **下一步（已決定）**：
+  - 前 40 篇裡因沿用規則略過的名額，依列表分數由後面的候選補上，每板每輪都抓滿 40 篇內文。
+  - 每篇最後一次抓到的 推／噓／→ 保留到發文滿 24 小時；重抓就更新，不取舊計數和列表分數的較大值。
+  - 重抓間隔依發文時間：< 6 小時每輪（30 分鐘）、6–12 小時每 60 分鐘、12–18 小時每 90 分鐘、
+    18–24 小時每 120 分鐘。
+
+## UNVERIFIED
+
+- 扇出後的 CPU 時間只看過一輪（下面 CONFIRMED）：尖峰時段、長期下 child 是否都 < 10ms、偶爾超過會不會
+  被中止（1102），要再看幾天。超過的話先調小 `cpuBudgetMs` 或調高 `CPU_COST`。
+
+## CONFIRMED
+
+- 2026-11-30 扇出版（`cpuBudgetMs` 5）13:30 UTC 一輪：45 板、331 個請求、421 個 task、11 分鐘、0 錯誤
+  （一次 HTTP 525 下一分鐘重試成功）。`wrangler tail` 裡每次 RPC 是獨立的事件（`entrypoint: "Ticker"`、
+  `event.rpcMethod: "run"`），有自己的 cpuTime：99 個 child P50 6ms、P90 8ms、最大 15ms；cron（parent）
+  1–3ms。`cpuBudgetMs` 6 時 child P50 8ms、P90 12ms、最大 21ms。
+
+- 2026-11-30 第一輪在 Cloudflare 上跑完：凌晨 26 板、381 個請求、14 分鐘、0 錯誤。Worker 抓得到
+  `search?q=recommend:11`，也抓得到帶 `over18` cookie 的內文頁。
