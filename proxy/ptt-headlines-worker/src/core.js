@@ -38,6 +38,10 @@ export const DETAIL_TOP = Infinity;
 export const ROUND_SEC = 30 * 60;
 export const GAP_MS = 1000;
 export const MAX_TRIES = 3;
+// child 被平台中止（例如超過 CPU 上限）時不會呼叫 release，也不會走到 catch，tries 不會加。下一個 child 拿到的是
+// 過期沒放的 lease（acquire 的 interrupted）⇒ 小心模式：每個 task 開始前先在它身上記 kills＋1 並寫進 D1。
+// 已經記到 MAX_KILLS（三個 child 在它上面中斷）的 task 不再做，記進 job.errors、照 giveUp 略過，這一輪才做得完。
+export const MAX_KILLS = 3;
 // 內文計數（detail 表）留多久：publish 時刪掉 detail_round 早於本輪 − DETAIL_KEEP_SEC 的列。
 // 24 小時內的文章一定在這段時間內抓過（最長間隔 120 分鐘），所以最後一次的計數一直用得到。
 export const DETAIL_KEEP_SEC = 24 * 3600;
@@ -49,7 +53,19 @@ const MAX_SEARCH_PAGES = 30;
 // 估計只有 6.2–6.5ms，所以 store 從 0.4 調到 0.6。
 // 2026-12-02 Workers Logs：candidates 每列實際約 0.011ms（離峰）、0.015ms（台灣尖峰），原本的 0.003
 // 把大板（190–230 列）的 pick／finish 估成 0.6ms、實際約 3ms，超過 10ms 的 child 多半是這種 ⇒ row 調到 0.013。
-export const CPU_COST = { fixed: 1.5, fetch: 0.5, perMB: 4, store: 0.6, row: 0.013 };
+// 2026-12-06 Workers Logs（453 個工作中的 child＋25 個閒置的）回歸：閒置 child（只有 acquire）約 1ms、每次 D1
+// 0.05–0.5ms、每列 0.005–0.007ms、每 MB 4–7ms、每個 fetch 0.23–0.48ms；估計平均比實際高約 1.1ms（pick 最多）
+// ⇒ store 0.6 → 0.35、row 0.013 → 0.007，fetch、perMB 不變；另外明確算進 isolate 剛起來的幾次呼叫
+// （YOUNG_INVOCATIONS）和最後的 flush＋release（tick 的停止條件）。fixed 1.5 → 0.6：連 release 一起算，
+// 這 453 個 child 的估計減實際平均 −0.01ms（detail ＋0.04、pick ＋0.19、finish −0.33、新 isolate −0.15；
+// 實際 cpuTimeMs 是整數 ms）。估計變低了，所以 fanOut 的預算跟著調（見 fanOut）。
+// 同一版本 11:13–16:35 UTC 的 2330 個工作中的 child 重算：fixed 0.6 平均偏低 0.17ms ⇒ 0.75（平均 −0.02；detail
+// ＋0.01、pick ＋0.24、search −0.16、新 isolate ＋0.06）。偏差隨時段變：11 時 ＋0.33、16 時（台灣 0 時）−0.24。
+export const CPU_COST = { fixed: 0.75, fetch: 0.5, perMB: 4, store: 0.35, row: 0.007 };
+// isolate 的第 2–5 次呼叫比之後的呼叫多約 1.2ms（2026-12-06，約 7 個標準差；之後持平；沒看到有 task 的第 1 次）。
+// tick 從 Ticker.run 拿到呼叫次數，≤ YOUNG_INVOCATIONS 時估計多算 YOUNG_CPU_MS。
+export const YOUNG_INVOCATIONS = 5;
+export const YOUNG_CPU_MS = 1.2;
 // 一頁搜尋結果最多幾列：pick 開始前用頁數估 candidates 的列數。
 const ROWS_PER_PAGE = 20;
 // 每輪的前 WARMUP_TASKS 個 task 各自一個 child（做完就停）：一輪做完後閒置 20 多分鐘，新一輪的前三個 child
@@ -304,7 +320,9 @@ const HANDLERS = {
     // finish 讀的列數 ＝ pick 讀到的 ＋ 這輪新增的內文列（從沒抓過的文章；內文頁 404 也會多一列）。
     const picked = new Set(files);
     const added = cands.filter((c) => c.detailRound == null && picked.has(c.file)).length;
-    return { next: [...files.map((f) => ({ t: "detail", b, f })), { t: "finish", b, n: n + added }] };
+    // detail 帶著推文數 n，tick 開始前估得到內文頁多大（predictCost）。
+    const byFile = new Map(cands.map((c) => [c.file, c]));
+    return { next: [...files.map((f) => ({ t: "detail", b, f, n: commentsOf(byFile.get(f)) })), { t: "finish", b, n: n + added }] };
   },
 
   async detail({ b, f }, { get, job, read }) {
@@ -347,22 +365,41 @@ function giveUp(task) {
 
 const FETCHING = new Set(["hot", "search", "detail"]);
 
-// 不抓 ptt.cc 的 task 開始前估它的 CPU（ms）：開始前的 flush（有東西要寫時）＋ handler 的 D1 呼叫
-// （pick、finish 各 1 次）＋ 讀到的列數（搜尋結果＋內文計數）。pick 用頁數 × 20 × 2：每篇候選文章
-// 大多有一列內文計數（到期的都抓、留 24 小時）；finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
-// 抓 ptt.cc 的 task 回 0：照舊做完再看 cpuEst（實測頁面大小對 CPU 影響不大）。
+// 內文頁（解碼後）的大小：2026-12-06 實抓 68 頁，約 10,000 B ＋ 每則推文（推＋噓＋→）245 B（R² 0.99，
+// 推文數取 detail 表存的計數）；看過最大的約 360 KB。
+export const PAGE_BASE_BYTES = 10_000;
+export const PAGE_BYTES_PER_COMMENT = 245;
+export const pageBytes = (n) => PAGE_BASE_BYTES + PAGE_BYTES_PER_COMMENT * n;
+
+// pick 給 detail 的推文數：抓過內文 ⇒ 上次的 推＋噓＋→；沒抓過 ⇒ 列表推文分數當下限（爆 ＝ 100）。
+export function commentsOf(c) {
+  if (!c) return 0;
+  return Math.max(0, c.detailRound != null ? (c.push ?? 0) + (c.boo ?? 0) + (c.arrow ?? 0) : c.nrec);
+}
+
+// task 開始前估它的 CPU（ms）：開始前的 flush（needFlush：有東西要寫的 pick／finish，或小心模式）＋
+// - pick／finish：handler 的 1 次 D1 ＋ 讀到的列數（搜尋結果＋內文計數）。pick 用頁數 × 20 × 2：每篇候選文章
+//   大多有一列內文計數（到期的都抓、留 24 小時）；finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
+// - detail：fetch ＋ 讀內文頁（pageBytes(n)，n 是 pick 給的推文數；舊版 job 沒帶的當 0）。大的爆文頁不會在
+//   預算快用完時才開始，留給下一個 child（有完整的預算；不是第一個的 child 一定至少做一個 task）。
+// - hot／search：0，照舊做完再看 cpuEst（一輪只有 1 個 hot；搜尋頁大小差不多，約 30–100 KB）。
 export function predictCost(task, needFlush) {
-  if (FETCHING.has(task.t)) return 0;
+  const flush = needFlush ? CPU_COST.store : 0;
+  if (task.t === "detail") return flush + CPU_COST.fetch + (CPU_COST.perMB * pageBytes(task.n ?? 0)) / 1e6;
+  if (FETCHING.has(task.t)) return flush;
   const rows = task.t === "pick" ? (task.pages ?? 0) * ROWS_PER_PAGE * 2 : task.t === "finish" ? (task.n ?? 0) : 0;
   const calls = (needFlush ? 1 : 0) + (task.t === "pick" || task.t === "finish" ? 1 : 0);
   return CPU_COST.store * calls + CPU_COST.row * rows;
 }
 
 // 一次 tick（fanOut 的一個 child）。fetch／store／clock／sleep 都由呼叫端注入。
+// 上一個 child 沒放 lease 就結束（acquire 回 interrupted）⇒ 這個 child 用小心模式（MAX_KILLS）：每個 task 前後各 flush 一次。
 // 估計的 CPU（CPU_COST）到 cpuBudgetMs、或加上下一個 task 的預估（predictCost）會超過，就不再開始新的
 // task，但至少做一個。例外：first（cron 的第一個 child，有暖機）遇到預估超過整個預算的 task 就一個都不做，
 // 留給下一個 child（fanOut 只有第一次傳 first，之後的 child 一定至少做一個，不會一直推下去）。
 // 本輪的前 warmupTasks 個 task 各自一個 child（WARMUP_TASKS）。
+// 決定要不要開始下一個 task 時，也算進收尾的最後一次 flush 和 release（2 次 store 呼叫）。
+// invocation：這個 isolate 第幾次被呼叫（Ticker.run 傳），≤ YOUNG_INVOCATIONS 時估計加 YOUNG_CPU_MS；沒傳 ⇒ 不加。
 // subrequestLimit 和 wallMs 是保險。
 export async function tick({
   fetch,
@@ -376,6 +413,7 @@ export async function tick({
   wallMs = 20000,
   flushEvery = 5,
   warmupTasks = WARMUP_TASKS,
+  invocation,
 }) {
   // RPC 可能傳來 null／NaN：不是有限數字就用預設 5。
   const budget = Number.isFinite(cpuBudgetMs) ? cpuBudgetMs : 5;
@@ -399,6 +437,8 @@ export async function tick({
     log("上一個 tick 還沒結束，跳過");
     return { skipped: true };
   }
+  const careful = got.interrupted === true;
+  if (careful) log("上一個 child 沒放 lease 就結束（可能被平台中止）：小心模式，每個 task 開始前記 kills 並寫 D1，做完再寫一次");
   try {
     let job = got.job;
     let dirty = false;
@@ -423,8 +463,16 @@ export async function tick({
     // 上一個 tick 的最後一個請求也算進間隔：fanOut 每次呼叫前已經睡 GAP_MS，
     // 這裡再擋 cron 重疊時兩個 child 前後接得太近。
     let lastFetch = job.lastFetchAt ?? 0;
+    const young = Number.isFinite(invocation) && invocation <= YOUNG_INVOCATIONS ? YOUNG_CPU_MS : 0;
     const cpuEst = () =>
-      CPU_COST.fixed + CPU_COST.fetch * fetches + (CPU_COST.perMB * bytes) / 1e6 + CPU_COST.store * storeCalls + CPU_COST.row * rows;
+      CPU_COST.fixed +
+      young +
+      CPU_COST.fetch * fetches +
+      (CPU_COST.perMB * bytes) / 1e6 +
+      CPU_COST.store * storeCalls +
+      CPU_COST.row * rows;
+    // 收尾：最後一次 flush ＋ release。
+    const closing = 2 * CPU_COST.store;
     let sinceFlush = 0;
     const flush = async () => {
       if (!pending.length && !dirty) return;
@@ -453,14 +501,31 @@ export async function tick({
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
-      const cost = predictCost(task, pending.length > 0 || dirty);
-      if (tasks > 0 && (cpuEst() >= budget || cpuEst() + cost > budget || job.done <= warmupTasks)) break;
-      if (tasks === 0 && first && cost > budget) {
+      // 小心模式每個 task 開始前一定 flush（記 kills）；一般模式只有 pick／finish 開始前 flush。
+      const cost = predictCost(task, careful || (!FETCHING.has(task.t) && (pending.length > 0 || dirty)));
+      const est = cpuEst() + closing;
+      if (tasks > 0 && (est >= budget || est + cost > budget || job.done <= warmupTasks)) break;
+      if (tasks === 0 && first && cost + closing > budget) {
         log(`第一個 child 不做 ${task.t} ${task.b ?? ""}（預估 ${cost.toFixed(1)}ms），留給下一個`);
         break;
       }
       if (fetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs) break;
-      if (!FETCHING.has(task.t)) await flush(); // pick／finish 要讀到前面寫進 store 的資料
+      if (careful) {
+        const kills = task.kills ?? 0;
+        if (kills >= MAX_KILLS) {
+          log(`${task.t} ${task.b ?? ""} ${task.p ?? task.f ?? ""} 已經有 ${kills} 個 child 在它上面中斷，放棄`);
+          job.queue.shift();
+          job.errors.push({ task, error: `child 在這個 task 上中斷 ${kills} 次`, at: clock() });
+          job.queue.unshift(...giveUp(task));
+          dirty = true;
+          await flush();
+          continue;
+        }
+        // 換成新物件：handler 失敗走 catch 時重試的是原本的 task，kills 不因為這次（沒被中止）而增加。
+        job.queue[0] = { ...task, kills: kills + 1 };
+        dirty = true;
+        await flush(); // 也讓 pick／finish 讀到前面寫進 store 的資料
+      } else if (!FETCHING.has(task.t)) await flush(); // pick／finish 要讀到前面寫進 store 的資料
       job.queue.shift();
       dirty = true;
       tasks++;
@@ -483,7 +548,7 @@ export async function tick({
         job.errors.push({ task, error: e.message, at: clock() });
         job.queue.unshift(...giveUp(task));
       }
-      if (++sinceFlush >= flushEvery) await flush();
+      if (++sinceFlush >= flushEvery || careful) await flush();
     }
     if (!job.queue.length) {
       job.finishedAt = clock();
@@ -491,7 +556,7 @@ export async function tick({
       log(`本輪完成：${job.fetches} 個請求，${Object.keys(job.boards).length} 個看板`);
     }
     await flush();
-    return { job, tasks, retry, fetches, storeCalls, bytes, rows, cpuEst: cpuEst(), kinds, readBy, jobLen };
+    return { job, tasks, retry, careful, fetches, storeCalls, bytes, rows, cpuEst: cpuEst(), kinds, readBy, jobLen };
   } finally {
     await store.release(lease);
   }
@@ -518,13 +583,14 @@ export function tickSummary(r) {
 }
 
 // child 的一行 log（src/index.js Ticker.run），全部取自 tickSummary。跟 tail 裡這次 invocation 的 cpuTime 對照，
-// 用來校正 CPU_COST。invocation ＝這個 isolate 第幾次被呼叫（1 ⇒ 冷啟動，程式還沒熱）。
+// 用來校正 CPU_COST。invocation ＝這個 isolate 第幾次被呼叫；≤ YOUNG_INVOCATIONS 標「新」（isolate 剛起來，
+// 估計多算 YOUNG_CPU_MS 的那些呼叫）。
 export function childLog(s, invocation) {
   const list = (o) => Object.entries(o ?? {}).map(([k, v]) => `${k} ${v}`).join(" ");
   return (
     `child：${s.tasks} 個 task（${list(s.kinds)}）、${s.fetches} 個請求、${s.kb} KB（${list(s.kbBy)}）、` +
     `${s.storeCalls} 次 D1、${s.rows} 列、job ${s.jobLen} 字元，估計 ${s.cpuEst} ms，` +
-    `isolate 第 ${invocation} 次呼叫${invocation === 1 ? "（冷）" : ""}`
+    `isolate 第 ${invocation} 次呼叫${invocation <= YOUNG_INVOCATIONS ? "（新）" : ""}`
   );
 }
 
@@ -533,6 +599,13 @@ export function childLog(s, invocation) {
 // 下一分鐘再試）或呼叫失敗就停。
 // 每次呼叫傳 CPU 預算給 child：每個 cron 的第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs，
 // 並傳 first = true（預估比預算重的 task 它不做，回 0 個 task，由下一個 child 做）；之後用 budgetMs。budgetMs 原本 4：2026-12-01 台灣尖峰 P999 幾乎都超過 10ms、P99 偶爾超過，調成 3.5 留餘裕。
+// 2026-12-06 估計改成平均等於實際（CPU_COST、YOUNG_CPU_MS、收尾），detail 也先預估內文頁大小之後，同樣的
+// 3.5／2 會讓 child 做的 task 數變。預算的目的是讓每個 child 的實際負載維持原樣，所以照舊程式的 task 數重調：
+// 用 2026-12-06 16:35 UTC 的 D1 快照（41 板）在記憶體 store 跑真的 tick／fanOut，接著快照的兩輪，budgetMs 3.6
+// 時每個 child 的 task 數和一輪的分鐘數最接近舊版（第一輪 2.19 vs 2.16 個、16 vs 16 分鐘；第二輪 2.16 vs 2.04 個、
+// 14 vs 15 分鐘；從空的 store 開始的那輪 2.34 vs 2.34 個、22 vs 22 分鐘）。內文頁大小差不多，預算是階梯狀的：
+// 3.55 時第一輪只剩 2.05 個、3.65 時 2.27 個。firstBudgetMs 1.7：第一個 child 不做的 pick 跟舊版一樣是 3 頁以上
+// （舊：預估 0.6＋0.52 × 頁數 > 2；新：0.35＋0.28 × 頁數＋收尾 0.7 > 1.7；模擬裡 1.5–2.3 結果相同）。
 // parent 自己不碰 D1 和 ptt.cc。每次呼叫前先睡 GAP_MS：child 的第一個請求和上一個 child
 // 的最後一個請求至少隔 1 秒（child 內的請求由 tick 自己隔開）。
 export async function fanOut({
@@ -541,8 +614,8 @@ export async function fanOut({
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   maxCalls = 15,
   wallMs = 45000,
-  firstBudgetMs = 2,
-  budgetMs = 3.5,
+  firstBudgetMs = 1.7,
+  budgetMs = 3.6,
 }) {
   const t0 = clock();
   const results = [];

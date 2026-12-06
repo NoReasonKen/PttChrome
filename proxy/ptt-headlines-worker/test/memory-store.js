@@ -14,10 +14,12 @@ export class MemoryStore {
   async acquire(now, until, slot) {
     this.calls.push("acquire");
     const job = this.job && structuredClone(this.job);
-    if (jobIdle(job, slot)) return { status: "idle", job };
-    if (this.leaseUntil >= now) return { status: "busy", job };
+    if (jobIdle(job, slot)) return { status: "idle", job, interrupted: false };
+    if (this.leaseUntil >= now) return { status: "busy", job, interrupted: false };
+    // lease 不是 0 ⇒ 上一個持有者沒有 release 就結束了（跟 D1Store 一樣）。
+    const interrupted = this.leaseUntil !== 0;
     this.leaseUntil = until;
-    return { status: "got", job };
+    return { status: "got", job, interrupted };
   }
   async release(until) {
     this.calls.push("release");

@@ -12,7 +12,8 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { tick, tickSummary, childLog, fanOut, articleUrl, ROUND_SEC } from "./core.js";
 import { D1Store } from "./store.js";
 
-// 這個 isolate 被呼叫了幾次（cron、網頁、Ticker.run 都算）：child 的 log 帶著它，1 ＝冷啟動的第一次。
+// 這個 isolate 被呼叫了幾次（cron、網頁、Ticker.run 都算）：child 的 log 帶著它，tick 用它判斷 isolate 是不是剛起來
+// （core.js 的 YOUNG_INVOCATIONS）。
 let invocations = 0;
 
 export class Ticker extends WorkerEntrypoint {
@@ -20,7 +21,14 @@ export class Ticker extends WorkerEntrypoint {
   async run(cpuBudgetMs, first) {
     const invocation = ++invocations;
     const s = tickSummary(
-      await tick({ fetch, cpuBudgetMs, first: first === true, store: new D1Store(this.env.DB), log: (m) => console.log(m) }),
+      await tick({
+        fetch,
+        cpuBudgetMs,
+        first: first === true,
+        invocation,
+        store: new D1Store(this.env.DB),
+        log: (m) => console.log(m),
+      }),
     );
     if (s.tasks) console.log(childLog(s, invocation));
     return s;

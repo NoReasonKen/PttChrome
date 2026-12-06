@@ -229,11 +229,11 @@ describe("D1Store（本機 D1）", () => {
     const store = new D1Store(db);
     const slot = 1_800_000_000;
     const lease = async () => (await raw.prepare("SELECT until FROM lease WHERE id = 1").first()).until;
-    expect(await store.acquire(T0, T0 + 1000, slot)).toEqual({ status: "got", job: null });
-    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "busy", job: null });
+    expect(await store.acquire(T0, T0 + 1000, slot)).toEqual({ status: "got", job: null, interrupted: false });
+    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "busy", job: null, interrupted: false });
     await store.commit([{ type: "job", job: { slot, queue: [] } }]);
     await store.release(T0 + 1000);
-    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "got", job: { slot, queue: [] } });
+    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "got", job: { slot, queue: [] }, interrupted: false });
     expect(await store.loadJob()).toEqual({ slot, queue: [] });
     await store.release(T0 + 2000);
 
@@ -241,11 +241,17 @@ describe("D1Store（本機 D1）", () => {
     const done = { slot, finishedAt: T0, queue: [] };
     await store.commit([{ type: "job", job: done }]);
     for (const k of Object.keys(db.written)) delete db.written[k];
-    expect(await store.acquire(T0 + 3000, T0 + 4000, slot)).toEqual({ status: "idle", job: done });
+    expect(await store.acquire(T0 + 3000, T0 + 4000, slot)).toEqual({ status: "idle", job: done, interrupted: false });
     expect(db.written).toEqual({});
     expect(await lease()).toBe(0);
     // 上一輪做完的 job ⇒ 拿得到（tick 開新一輪）
-    expect(await store.acquire(T0 + 3000, T0 + 4000, slot + ROUND_SEC)).toEqual({ status: "got", job: done });
+    expect(await store.acquire(T0 + 3000, T0 + 4000, slot + ROUND_SEC)).toEqual({ status: "got", job: done, interrupted: false });
     expect(await lease()).toBe(T0 + 4000);
+    // 拿著 lease 的 child 沒 release（被中止）：過期後拿到的 interrupted；release 之後再拿又是 false。讀舊的 until 不寫列。
+    for (const k of Object.keys(db.written)) delete db.written[k];
+    expect(await store.acquire(T0 + 4500, T0 + 5000, slot + ROUND_SEC)).toMatchObject({ status: "got", interrupted: true });
+    expect(db.written).toEqual({ "UPDATE lease": 1 });
+    await store.release(T0 + 5000);
+    expect(await store.acquire(T0 + 5500, T0 + 6000, slot + ROUND_SEC)).toMatchObject({ status: "got", interrupted: false });
   });
 });

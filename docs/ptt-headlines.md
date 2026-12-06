@@ -38,6 +38,18 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
   470 個 ptt.cc 請求（前 50 板：搜尋約 76 頁＋內文約 395 篇）⇒ 拆成一串 task 存在 D1 的 job，每次
   tick 推進一段（`subrequestLimit` 45 是保險，留 5 個給最後的寫入與讀取）。每 5 個 task 寫一次 D1，
   被中斷最多重做幾個。
+- **child 被中止（例如超過 CPU 上限）**：平台直接結束它，不會走到 catch 和 `release`，lease 要等過期（約 40 秒）。
+  下一分鐘的 child 從最後一次寫進 D1 的 job 接著做，最多重做 5 個 task，不會掉資料。但 task 的重試次數只在
+  catch 裡加，一個每次都讓 child 中止的 task 會一直重做、這一輪永遠做不完，所以：
+  - `acquire` 在同一個 batch 先讀 lease 原本的 `until`（不多一個 subrequest、不改 schema）：拿到的 lease 原本
+    不是 0 ⇒ 上一個持有者沒 release 就結束了（`interrupted`）。
+  - 這種 child 用小心模式：每個 task 開始前先在 queue 開頭的它身上記 `kills`＋1 並寫進 D1，做完再寫一次。
+    `kills` 已經是 3（`MAX_KILLS`：三個小心模式的 child 都在它上面中斷）的 task 不做，記進 `job.errors`
+    （「child 在這個 task 上中斷 3 次」）並照 `giveUp` 略過（內文 ⇒ 該篇用列表分數），這一輪照常做完。
+    第一個被中止的 child 是一般模式，不知道停在哪個 task，不算。進小心模式和放棄 task 時各記一行 log。
+  - 每個 task 多 2 次 D1，所以小心模式的 child 做得比較少；正常 release 之後的 child 就回到一般模式。
+    handler 自己丟錯（ptt.cc 暫時錯誤等）照舊算 `tries`，`kills` 不增加。
+  - 2026-12-06 觀察的幾輪沒有 child 被中止過。job 裡多的 `kills` 欄位舊版程式不看，沒有的當 0。
 - **對 ptt.cc 客氣**：請求之間至少隔 1 秒、一次只發一個（跨 tick 也是）。失敗的 task 在下一分鐘的
   cron 重試，最多 3 次。搜尋失敗 ⇒ 用已搜到的部分；內文失敗 ⇒ 該篇用列表分數。
 - **D1 不用 KV**：KV 免費每天只能寫 1,000 次，而且最終一致（最多 60 秒）。每分鐘 tick 會讀到舊進度，
@@ -56,7 +68,8 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
     比較就是依發文時間，走主鍵範圍），不讓 Worker 解析用不到的列。
   - `headline` 也改用 upsert；原本每篇一列的 `article` 表已在正式環境的 D1 手動 `DROP TABLE article`，
     `schema.sql` 也拿掉了。
-  - tick 只呼叫一次 `acquire`：一個 batch 裡 `UPDATE lease … AND NOT EXISTS (本輪已做完的 job)` 加讀 job。
+  - tick 只呼叫一次 `acquire`：一個 batch 裡讀 lease 原本的 `until`（看上一個 child 有沒有 release）、
+    `UPDATE lease … AND NOT EXISTS (本輪已做完的 job)`，再讀 job。
     本輪已做完、還不到下一輪 ⇒ UPDATE 不寫列，回 idle，也不放 lease（1 次 D1、0 列）；lease 被別的 child
     拿著 ⇒ busy（skipped）。工作中的 child 固定 2 次 D1（acquire＋release），其餘是 flush 和 pick／finish 的讀取。
   - 寫入列數的規則（本機 miniflare 的 `meta.rows_written` 實測，正式環境計費是否相同未驗證）：主鍵不是
@@ -80,17 +93,26 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
     `TICKER` 呼叫 named entrypoint `Ticker.run`（RPC），最多 15 次或 45 秒。透過 service binding
     呼叫自己是另一個 invocation，有自己的 CPU 時間和 50 個 subrequest；parent 每次只花約 0.3ms、
     算 1 個 subrequest。named entrypoint 從 workers.dev 連不到，公開路由仍只有下面的 GET。
-  - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 1.5＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.6＋
-    每列 0.013）到 `cpuBudgetMs` 就不再開始新的 task（至少做一個）：每個 cron 的第一個 child 預算 2、之後 3.5（`fanOut` 的 `firstBudgetMs`／`budgetMs`），每次約 2–4 個 task。實際 CPU
-    約是估計的 1.2–1.5 倍，每分鐘第一個 child 另外多幾 ms（暖機），所以預算比 7ms 的目標低。child
+  - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 0.75＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.35＋
+    每列 0.007，isolate 第 5 次以內的呼叫再加 1.2）決定要不要開始下一個 task：估計＋收尾（最後的 flush＋release，
+    2 次 D1）＋下一個 task 的預估超過 `cpuBudgetMs` 就停（至少做一個）。每個 cron 的第一個 child 預算 1.7、之後
+    3.6（`fanOut` 的 `firstBudgetMs`／`budgetMs`），每次約 1–3 個 task。估計平均等於實際（2026-12-06），但每分鐘
+    第一個 child 另外多幾 ms（暖機）、少數 child 會隨機慢好幾 ms，所以預算比 7ms 的目標低很多。child
     自己拿 lease（本輪已做完時不拿，直接回 idle），兩個 cron 重疊時後來的 child 回報 skipped，那個 parent 就停。parent 每次呼叫前睡
     1 秒，job 也記著最後一個請求的時間，所以 child 之間的請求也至少隔 1 秒。
-  - pick／finish 開始前先預估（`predictCost`）：（開始前的 flush＋pick／finish 各 1 次 D1）× 0.6＋列數 × 0.013。
+  - pick／finish 開始前先預估（`predictCost`）：（開始前的 flush＋pick／finish 各 1 次 D1）× 0.35＋列數 × 0.007。
     列數是搜尋結果加內文計數：pick 用 search 交給它的頁數 × 20 × 2（`{ t: "pick", b, pages }`，404 ⇒ 0 頁；
     到期的都抓之後，每篇候選文章大多有一列內文計數），finish 用 pick 讀到的列數加上本輪新抓的內文列
-    （`{ t: "finish", b, n }`）。到期的都抓、內文計數留 24 小時之後，估計 Gossiping 的 finish 約讀 150 列內文計數（原本約 56）。已做過 task 且估計＋預估 > 預算 ⇒ 停，留給下一個 child。cron 的第一個
-    child（`fanOut` 經 `Ticker.run(budget, first)` 傳 `first`）遇到預估 > 預算的 task 就一個都不做，回 0 個 task；
-    之後的 child 不帶 `first`，一定至少做一個，所以不會一直推下去。search／detail 照舊（頁面大小影響不大）。
+    （`{ t: "finish", b, n }`）。到期的都抓、內文計數留 24 小時之後，估計 Gossiping 的 finish 約讀 150 列內文計數（原本約 56）。已做過 task 且估計＋收尾＋預估 > 預算 ⇒ 停，留給下一個 child。cron 的第一個
+    child（`fanOut` 經 `Ticker.run(budget, first)` 傳 `first`）遇到預估＋收尾 > 預算的 task 就一個都不做，回 0 個 task；
+    之後的 child 不帶 `first`，一定至少做一個，所以不會一直推下去。
+  - detail 也先預估：fetch 0.5＋每 MB 4 × 內文頁大小。2026-12-06 實抓 68 頁，解碼後的大小約
+    10,000 B＋245 B ×（推＋噓＋→）（R² 0.99，推文數取 `detail` 表存的計數；看過最大的約 360 KB ≈ 2ms）。
+    pick 替每個 detail 帶推文數 `n`（`{ t: "detail", b, f, n }`）：抓過內文 ⇒ 上次的 推＋噓＋→；沒抓過 ⇒ 列表推文分數
+    當下限（爆 ＝ 100）。舊版 job 的 detail 沒有 `n` ⇒ 當 0；舊版程式不看 `n`。所以大的爆文頁不會在預算快用完時
+    才開始，留給下一個有完整預算的 child。hot／search 仍是 0（做完再看估計）：一輪只有 1 個 hot，搜尋頁大小差不多。
+    原本 detail 是「先做再看」，每個 child 常在預算快用完時多做一篇；改成先預估之後，同樣的預算每個 child 少做約
+    30% 的 task，實際負載也跟著變低，所以 `budgetMs` 再調到 3.6，讓每個 child 的負載跟舊版一樣（見下面 2026-12-06 的模擬）。
   - 2026-12-02 台灣尖峰（Workers Logs）：8 小時 child P99 9ms、每小時 P99 最高 11ms。超過 10ms 的多半是
     大板（190–230 列）的 pick／finish：每列實際約 0.011ms（離峰）／0.015ms（尖峰），原本的 0.003 把 200 列
     估成 0.6ms、實際約 3ms；前面已做過 detail／search，或剛好是 cron 第一個 child 的就會超過。尖峰時平台本身
@@ -109,10 +131,39 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
       頭 2 分鐘的 child 1% 超過 10ms、之後 0.24%。改成前 `WARMUP_TASKS`（6）個 task 各自一個 child。
     - cron 的 parent 15 次呼叫時 P99 8ms、最高 10ms（約每次呼叫 0.35ms），還沒超過；網頁 `/` 一次最高 10ms
       （每次讀全部頭條、解析、產生 HTML），瀏覽量很少。
+  - 2026-12-06 Workers Logs（版本 96774c58，先是上線後最早的 453 個工作中的 child＋25 個閒置的，再用 11:13–16:35 UTC
+    的 2330 個工作中的 child 重算；沒有 child 被中止）回歸：
+    閒置 child（只有 acquire）約 1ms；每次 D1 0.05–0.5ms（原本算 0.6）、每列 0.005–0.007ms（原本 0.013）、
+    每 MB 4–7ms（留 4）、每個 fetch 0.23–0.48ms（留 0.5）。原本的估計平均比實際高約 1.1ms、pick 最多（＋1.7），
+    isolate 第 2–5 次呼叫卻比之後的呼叫多約 1.2ms（約 7 個標準差，之後持平；沒看到有 task 的第 1 次），
+    估計反而偏低。≥ 7ms 的 1.3% 跟工作量無關。所以：
+    - D1 0.35、每列 0.007；isolate 第 `YOUNG_INVOCATIONS`（5）次以內的呼叫加 `YOUNG_CPU_MS`（1.2；`Ticker.run`
+      把呼叫次數傳給 `tick`）；停止條件算進收尾的 2 次 D1；固定開銷 1.5 → 0.75，讓 2330 個 child 的估計（連 release）
+      減實際平均 −0.02ms（detail ＋0.01、pick ＋0.24、search −0.16、finish −0.52、新 isolate ＋0.06；實際值是整數 ms）。
+      前 453 個 child 算出來是 0.6，多了下午的資料後 0.6 平均偏低 0.17ms。偏差隨時段變：11 時（UTC）＋0.33、
+      12–15 時 −0.11～＋0.02、16 時（台灣 0 時）−0.24。
+    - 估計變低（每個 child 會多做 task）、detail 先預估（會少做），預算的目的是讓每個 child 的實際負載維持原樣，
+      所以照舊版的 task 數重調。用 2026-12-06 16:35 UTC 的 D1 快照（41 板、831 篇內文計數；內文頁 10,000 B＋
+      245 B ×（推＋噓＋→），推文數取 `detail` 表）以記憶體 store 跑真的 `tick`／`fanOut`：接著快照的兩輪
+      （第一、二輪），以及從空的 store 開始、全部到期的一輪（冷啟動）。isolate 呼叫次數照 log 的順序。
+      舊版在這個模擬裡跟正式環境對得上：正式環境 10 輪每個 child 2.02–2.31 個 task（平均 2.19）、只做 detail 的
+      child 2.61 個、一輪 13–22 分鐘、約 226 個 child；模擬 2.16／2.04 個、2.57／2.54 個、16／15 分鐘、231／212 個。
+
+      | | 第一輪 task／child | 分鐘 | 第二輪 task／child | 分鐘 | 冷啟動 task／child | 分鐘 |
+      |---|---|---|---|---|---|---|
+      | 舊版（2／3.5） | 2.16 | 16 | 2.04 | 15 | 2.34 | 22 |
+      | 新版、1.7／2.9（固定 0.6） | 1.54 | 22 | 1.59 | 19 | 1.68 | 30 |
+      | 新版、1.7／3.6（固定 0.75） | 2.19 | 16 | 2.16 | 14 | 2.34 | 22 |
+
+      內文頁大小差不多，task 數隨預算階梯狀變化（3.55 ⇒ 第一輪 2.05、3.65 ⇒ 2.27），取第一輪最接近的 3.6；
+      第二輪多做約 6%。用回歸的估計（固定 0.75、連 release）當實際 CPU，
+      每個 child 平均第一輪 3.28 → 3.34ms、第二輪 3.17 → 3.31ms（正式環境平均 3.28ms）。`firstBudgetMs` 1.7：第一個
+      child 不做的 pick 跟舊版一樣是 3 頁以上（模擬結果 1.5–2.3 都相同）。
   - child 的 log（`childLog`，欄位全取自 `tickSummary`）除了 task、請求、KB、D1、列數、估計 CPU，還有各種
     task 的個數、hot／search／detail 各讀了多少 KB、最後寫進 D1 的 job JSON 長度，以及這個 isolate 第幾次
-    被呼叫（`index.js` 的模組變數，cron、網頁、`Ticker.run` 都算；第 1 次標「冷」）。用來對照 tail 的 cpuTime，
-    分辨冷啟動、內文頁大小、job 變大各自的影響。
+    被呼叫（`index.js` 的模組變數，cron、網頁、`Ticker.run` 都算；第 `YOUNG_INVOCATIONS`（5）次以內標「新」，
+    原本只有第 1 次標「冷」，但 2026-12-06 看到多出來的 CPU 在第 2–5 次）。用來對照 tail 的 cpuTime，分辨 isolate
+    剛起來、內文頁大小、job 變大各自的影響。
 
 ## API（公開、唯讀）
 
@@ -144,6 +195,10 @@ npx wrangler deploy
 
 ## 延後的改進
 
+- **長文章另外接力處理（延後，2026-12-06 owner 決定）**：一頁看過最大的約 360 KB，估計約 2ms；detail 的預估
+  已經讓大頁交給有完整預算的下一個 child。之後出現大很多的頁面再考慮。
+- **降低每次呼叫的固定開銷（不做）**：閒置的 child（只有 acquire）實際約 1ms（2026-12-06），能省的有限。
+
 - **修正 2（不需要了）**：每輪另外替 10–15 篇從沒抓過內文的候選文章抓內文，由新到舊。主要靠 → 討論的文章
   列表推文分數低（例如 HatePolitics 排第 187、245），進不了前 40，內文計數一直沒算到。到期的候選文章
   全部抓（下面的長期目標 (b)）之後，從沒抓過的文章每輪都會抓到，已包含這個修正。
@@ -151,12 +206,12 @@ npx wrangler deploy
   不到 10 則的文章移出。只有一次離峰樣本（2026-11-29 23:16 UTC）：前 25 篇裡 12–24 小時的文章變少
   （Gossiping 10→7、HatePolitics 4→0、C_Chat 10→0），但小板湊不滿 25 篇。要解析推文時間（每頁約 0.1ms）。
   等有尖峰時段的比對再決定。
-- **長期目標 (b)（已實作，待部署）**：重抓內文的規則套用到所有候選文章，不只前 40 篇。一輪變長、每天的
+- **長期目標 (b)（已實作，2026-12-06 部署）**：重抓內文的規則套用到所有候選文章，不只前 40 篇。一輪變長、每天的
   請求變多都可以接受；碰到上限就改進實作。`DETAIL_TOP` 改成 `Infinity`；改回 40 就是下面「下一步」的
   補位版本。估計（2026-12-06 用 582 篇候選文章的快照模擬）：每輪內文約 187 → 303 篇、ptt.cc 請求約
   237 → 353 個、一輪約 12 → 18 分鐘、D1 寫入一天約 3.8 萬 → 5.3 萬列。部署後的第一輪大部分候選文章
   都還沒有內文計數（舊版只留 1 小時、只抓爆文和前 40 篇），會比平常長。
-- **下一步（已實作，待部署）**：
+- **下一步（已實作，2026-12-06 部署）**：
   - 前 40 篇裡因沿用規則略過的名額，依列表分數由後面的候選補上，每板每輪都抓滿 40 篇內文
     （`DETAIL_TOP` 設成 40 時；目前不設上限）。
   - 每篇最後一次抓到的 推／噓／→ 保留到發文滿 24 小時；重抓就更新，不取舊計數和列表分數的較大值。
