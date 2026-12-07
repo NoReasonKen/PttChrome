@@ -1,6 +1,6 @@
 // 讀完接著讀下一篇（src/js/next_article.js、docs/next-article.md）：好讀文章讀到文末 ⇒ 最後一列
-// 下面出現列表上下一篇的標題卡；點它走 aid_navigation.startNum（第一步文章內 s<板>⏎）；
-// 從搜尋結果進的走 startSubNum（第一步文章內 ← 回同一份結果）；沒有下一篇 ⇒ 終點卡（不能點）；
+// 下面出現列表上下一篇的標題卡；點它走 aid_navigation.openRow（第一步文章內 s<板>⏎，
+// 再在列表裡按卡片那一列的身分找到它才 ⏎）；從搜尋結果進的第一步是文章內 ← 回同一份結果；沒有下一篇 ⇒ 終點卡（不能點）；
 // pref 關不出現。只有真瀏覽器驗得出來：卡片真的排在文末之後（不蓋字、跟著捲）、
 // 真的滑鼠點卡片不變成點終端機（滑鼠瀏覽開著也不送 ←／Enter）、不搶 #t 焦點、換文途中遮罩
 // 真的蓋在原生鏡像上面、真滾輪（page.mouse.wheel）停一下再捲過門檻才開。
@@ -179,7 +179,7 @@ test.describe('讀完接著讀下一篇', () => {
     ).toBe('nextArticleCard');
   });
 
-  test('點卡片 ⇒ 走 s<板>⏎（startNum 的第一步），不變成點終端機、不搶焦點', async ({ page }) => {
+  test('點卡片 ⇒ 走 s<板>⏎（openRow 的第一步），不變成點終端機、不搶焦點', async ({ page }) => {
     await boot(page, { useMouseBrowsing: true, mouseLeftClick: true });
     await openFromList(page, 4);
     await expect(card(page)).toBeVisible();
@@ -203,7 +203,7 @@ test.describe('讀完接著讀下一篇', () => {
     await card(page).click();
     await expect.poll(() => peekCapture(page)).toContain('\x1b[D');
     expect(await takeCapture(page)).toBe('\x1b[D\f');
-    // ← 回到結果（游標在原篇）⇒ 下一步是結果裡的編號（第 6 筆），不是完整列表的 106。
+    // ← 回到結果（游標在原篇）⇒ 從結果裡的編號（第 6 筆）找起，不是完整列表的 106。
     await startCapture(page);
     await drawList(page, 4, { sub: true });
     await expect.poll(() => peekCapture(page)).toContain('6\r');
@@ -262,7 +262,9 @@ test.describe('讀完接著讀下一篇', () => {
     await expect.poll(() => peekCapture(page)).toContain(ENTRIES[5].num + '\r');
     await expect.poll(() => page.evaluate(() => document.getElementById('mainContainer').innerText)).not.toContain('編號');
     expect(await veilOnTop()).toBe('nextArticleVeil');
-    expect(await takeCapture(page)).toBe(ENTRIES[5].num + '\r\f');
+    // The jump, then a repaint request: the route asks PTT to repaint again
+    // (its probe) while this test checks the veil instead of answering.
+    expect(await takeCapture(page)).toMatch(new RegExp('^' + ENTRIES[5].num + '\r\f+$'));
     // 跳號落地（游標在下一篇）⇒ ⏎ 開文。
     await startCapture(page);
     await drawList(page, 5);

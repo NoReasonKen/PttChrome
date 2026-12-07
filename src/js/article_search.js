@@ -11,6 +11,7 @@
 // React 工具列與 unit 都能直接呼叫。**只讀 e.key／修飾鍵**，理由同 long_push_gate
 // 檔頭（sendKeyAsUser 合成的事件沒有 code/target）。
 
+import { noteBoardEntry } from './board_identity';
 import { u2b, ansiHalfColorConv } from './string_util';
 import { boardListContextKind } from './board_list_parse';
 import { listRenderOwnerOf, OWNER_ARTICLE_LIST, OWNER_BOARD_LIST } from './list_render_owner';
@@ -703,6 +704,8 @@ export function submitSearch(core, kind, text, cb) {
     }
   }] : buildSearchSteps(kind, text, readAid ? { ...callbacks, onAid: readAid } : callbacks);
   if (!built || !core) return false;
+  // A board whose title row hides its name is known by the entry (#361).
+  if (kind === 'board') noteBoardEntry(text);
   // The native prompt distinguishes a new search from an added condition even
   // on legacy captions.
   // A typed board (not the batched known-board entry) shows PTT's prompt and

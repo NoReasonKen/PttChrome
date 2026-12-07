@@ -169,6 +169,17 @@ export class StackArticleLayer extends ScreenCopyLayer {
     this.spacer.style.height = Math.max(0, start + this.tail - this.el.scrollHeight) + 'px';
   }
 
+  // Show `el`, a node the real article ends with (the next-article card after
+  // a gone row, next_article.js#_afterGone), at the end of this copy, the
+  // copy's reading position kept.
+  appendEnd(el) {
+    const top = this.el.scrollTop;
+    const spacer = this.spacer?.parentNode === this.el ? this.spacer : null;
+    this.el.insertBefore(el, spacer);
+    if (spacer) this._fitEnd();
+    this.el.scrollTop = top;
+  }
+
   hide() {
     this.resizes?.disconnect();
     this.resizes = null;

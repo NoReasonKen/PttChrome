@@ -118,7 +118,7 @@ export function installPullNextArticle(core, doc) {
   const onEnd = function() {
     const armed = track && track.state === 'armed';
     reset();
-    if (armed && core.nextArticle) core.nextArticle.open();
+    if (armed && core.nextArticle) core.nextArticle.openFromPull();
   };
 
   const opts = { passive: true, capture: true };

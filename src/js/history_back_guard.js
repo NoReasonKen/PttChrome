@@ -268,6 +268,12 @@ export function installHistoryBackGuard(app, win, opts) {
       lastBlockedAt = 0;
       return true;
     }
+    // An article held over the list it was opened from (#361) is left for
+    // that list's layer at once, whatever PTT shows under it.
+    if (app.articleGestures?.leaveHeld?.()) {
+      lastBlockedAt = 0;
+      return true;
+    }
     const sent =!!(app.sendNavKeyAsUser && app.sendNavKeyAsUser('ArrowLeft'));
     logBack(sent);
     if (sent) {

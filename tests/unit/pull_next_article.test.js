@@ -5,6 +5,7 @@
 // real-input: tests/e2e/offline/mobile_next_article.offline.spec.js
 import { installPullNextArticle, atScrollBottom } from "../../src/js/pull_next_article";
 import { NextArticle, NEXT_ARTICLE_ID } from "../../src/js/next_article";
+import { keepShownList } from "./helpers/shown_list_fake";
 import { PULL_THRESHOLD_PX, PULL_RESISTANCE } from "../../src/js/pull_refresh";
 import { setupI18n, i18n } from "../../src/js/i18n";
 
@@ -59,12 +60,13 @@ function setup({ mcHeight = 100, mobile = true } = {}) {
     view: { mainDisplay: main, screenRoot, chh: 20, _articleBoard: null, currentLineIndex: () => 40 },
     commandQueue: { idle: true },
     aidNavigation: {
-      startNum(board, num, onEnd) {
-        starts.push({ board, num, onEnd });
+      openRow(board, row, onEnd) {
+        starts.push({ board, num: row.num, row, onEnd });
         return true;
       },
     },
   };
+  keepShownList(core, [list[3], list[4]]);
   core.nextArticle = new NextArticle(core);
   settled();
   frame = { t: article, pageState: 3 };

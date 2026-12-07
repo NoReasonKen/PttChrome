@@ -49,8 +49,8 @@ function fakeCore(overrides = {}) {
       startBoard(board, opts, cb) {
         return this._go('startBoard', [board, opts], cb);
       },
-      startNum(board, num, cb) {
-        return this._go('startNum', [board, num], cb);
+      openRow(board, row, cb) {
+        return this._go('openRow', [board, row], cb);
       },
       startPinned(board, index, cb) {
         return this._go('startPinned', [board, index], cb);
@@ -266,9 +266,33 @@ const ARTICLE = [
   '推 user1: 推                                                       10/14 21:01',
 ];
 
+// The list ptt_read_article's num refers to: it opens a number only as a row
+// ptt_list_articles returned (#361).
+const READ_LIST = [
+  '【板主:mod】[八卦] 標語    看板《Gossiping》',
+  '[←]離開 [→]閱讀',
+  '   編號    日 期 作  者       文  章  標  題',
+  ' 780295 + 110/14 -            □ (本文已被刪除) [someone0]',
+  ' 780296 + 110/14 someone1     □ [問卦] 較舊',
+  ' 780297 +1610/14 someone2     □ [新聞] 最新',
+  ' 文章選讀  (y)回應(X)推文',
+];
+async function listFirst(core, ts) {
+  core.aidNavigation.onStart = () => {
+    core.buf.lines = READ_LIST;
+    core.buf.rows = READ_LIST.length;
+  };
+  await ts.find((t) => t.name === 'ptt_list_articles').execute({ board: 'Gossiping' });
+  core.aidNavigation.calls = [];
+  core.aidNavigation.onStart = null;
+}
+const readTool = (ts) => ts.find((t) => t.name === 'ptt_read_article');
+
 describe('ptt_read_article', () => {
   test('原生 pmore：自己 PgDn 到 100%，以重疊去重，解析出檔頭／內文／推文', async () => {
     const core = fakeCore();
+    const ts = tools(core);
+    await listFirst(core, ts);
     // 一頁 4 列內容＋1 列狀態；第二頁與第一頁重疊 1 列（內文 A）。
     const pages = [
       [...ARTICLE.slice(0, 4), STATUS(1, 2, 60, 1, 4)],
@@ -286,8 +310,11 @@ describe('ptt_read_article', () => {
       page++;
       setTimeout(show, 10);
     };
-    const r = await tool(core, 'ptt_read_article').execute({ board: 'Gossiping', num: 780297 });
-    expect(core.aidNavigation.calls).toEqual([['startNum', 'Gossiping', 780297]]);
+    const r = await readTool(ts).execute({ board: 'gossiping', num: 780297 });
+    // The row ptt_list_articles returned, found by its identity where PTT lists it now.
+    expect(core.aidNavigation.calls).toEqual([
+      ['openRow', 'gossiping', { list: 'full', num: 780297, text: READ_LIST[5] }],
+    ]);
     expect(core.sent).toEqual([['bytes', '\x1b[6~']]);
     expect(r).toMatchObject({
       board: 'Gossiping',
@@ -322,6 +349,24 @@ describe('ptt_read_article', () => {
     expect(r.complete).toBe(true);
     expect(r.num).toBe(null);
     expect(r.comments.length).toBe(1);
+  });
+
+  test('num 不是 ptt_list_articles 在這個看板回傳過的 ⇒ 工具錯誤、不開導航', async () => {
+    const core = fakeCore();
+    const ts = tools(core);
+    await expect(readTool(ts).execute({ board: 'Gossiping', num: 780297 })).rejects.toThrow('ptt_list_articles');
+    await listFirst(core, ts);
+    await expect(readTool(ts).execute({ board: 'Gossiping', num: 780298 })).rejects.toThrow('ptt_list_articles');
+    await expect(readTool(ts).execute({ board: 'Test', num: 780297 })).rejects.toThrow('ptt_list_articles');
+    expect(core.aidNavigation.calls).toEqual([]);
+  });
+
+  test('列出時已被刪除的那一列 ⇒ 工具錯誤、不開導航', async () => {
+    const core = fakeCore();
+    const ts = tools(core);
+    await listFirst(core, ts);
+    await expect(readTool(ts).execute({ board: 'Gossiping', num: 780295 })).rejects.toThrow('已被刪除');
+    expect(core.aidNavigation.calls).toEqual([]);
   });
 
   test('num／aid／pinned 都沒給 ⇒ 拒絕', async () => {

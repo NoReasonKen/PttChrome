@@ -7,7 +7,7 @@
 // 規則：
 //   1. 拿東西比對 blacklist／titleBlacklist（`*.has(`、`matchTitleBlacklist(`）只准在
 //      list_row_filter.js（文章列表）與 comment_parse.js（定義處＋文章內推文的 id 黑名單）。
-//   2. 從畫面解析出文章列表條目（parseListEntry／listEntriesFromScreen／listPageOf）的模組必須
+//   2. 從畫面解析出文章列表條目（parseListEntry／listEntriesFromScreen／shownListEntries）的模組必須
 //      import list_row_filter——除非列在 EXEMPT（附理由：只拿來認畫面、不挑文章給人看）。
 import fs from "fs";
 import path from "path";
@@ -32,10 +32,11 @@ const code = (f) => stripComments(fs.readFileSync(path.join(SRC, f), "utf8"));
 const MATCHERS_ALLOWED = new Set(["js/list_row_filter.js", "js/comment_parse.js"]);
 const BLACKLIST_COMPARE = /\b(?:[bB]lacklist(?:Set)?|titleBlacklist)\.has\(|\bmatchTitleBlacklist\(/;
 
-const ENTRY_SOURCES = /\b(?:parseListEntry|listEntriesFromScreen|listPageOf)\b/;
+const ENTRY_SOURCES = /\b(?:parseListEntry|listEntriesFromScreen|shownListEntries)\b/;
 const EXEMPT = {
   // 定義處。
   "js/agent_parse.js": "parseListEntry／listEntriesFromScreen 的定義處",
+  "js/shown_list.js": "shownListEntries 的定義處：讀者看到的列表的條目，挑文章的呼叫端（next_article、split_reader）各自套黑名單",
   // 落地驗證：認「畫面上哪一列是置底文／游標停在哪篇」，送鍵前後比對用，不挑文章給人看。
   "js/aid_navigation.js": "只用來認畫面（置底文位置、落地那列），不挑文章給人看",
   // 首頁儀表板的「有新文章」＝PTT 的看板旗標（check_newpost 只看最新一篇讀了沒），與使用者的
@@ -69,5 +70,5 @@ test("守護自證：樣本會被抓到", () => {
   expect(BLACKLIST_COMPARE.test("if (view.blacklist.has(author)) skip();")).toBe(true);
   expect(BLACKLIST_COMPARE.test("matchTitleBlacklist(title, kw)")).toBe(true);
   expect(BLACKLIST_COMPARE.test("const s = new Set();")).toBe(false);
-  expect(ENTRY_SOURCES.test("const page = listPageOf(rowTexts, y);")).toBe(true);
+  expect(ENTRY_SOURCES.test("const { entries } = shownListEntries(page);")).toBe(true);
 });
