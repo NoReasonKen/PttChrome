@@ -314,21 +314,20 @@ async function scrollsAfterLanding(page) {
 
 test.describe("手機：用力往上甩開下一篇", () => {
   // The tool the cases below rest on: touch events with their own timestamps
-  // fling (scrolling goes on after the finger lifted).
+  // fling (scrolling goes on after the finger lifted). The finger alone
+  // scrolls `.main` by at most its own travel; only the fling carries it on
+  // to twice that. Measured as distance, not as scroll events after the
+  // touchend: the article has under 300px to scroll, which the fling crosses
+  // in four frames at 60fps and in fewer on a loaded runner (a dropped frame
+  // takes a bigger step), and the touchend can reach the page after the
+  // fling has already begun.
   test("CDP 觸控甩動真的有慣性", async ({ page }) => {
     const at = await setup(page);
+    const travel = 100;
     await page.evaluate(() => (document.querySelector(".main").scrollTop = 0));
-    await recordScrolls(page);
-    await fling(page, { x: at.x, y: at.bottom }, 100, 3000);
-    await expect
-      .poll(async () => {
-        const log = await flingLog(page);
-        const end = log.find((e) => e.type === "touchend");
-        return end
-          ? log.filter((e) => e.type === "scroll" && e.t > end.t).length
-          : 0;
-      })
-      .toBeGreaterThan(3);
+    await fling(page, { x: at.x, y: at.bottom }, travel, 3000);
+    // setup checked there is more than 2 * travel to scroll.
+    await expect.poll(() => mainTop(page)).toBeGreaterThanOrEqual(2 * travel);
   });
 
   for (const speed of [1500, 3000, 6000]) {
