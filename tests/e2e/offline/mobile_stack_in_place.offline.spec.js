@@ -277,6 +277,13 @@ const SEARCH_THREAD = [
 ];
 const DAVE = page => page.locator(`${MAIN} .listCard[data-list-author="dave"]`);
 
+// PTT refuses # inside search results with a box (read.c#select_by_aid): every
+// route from an article of results leaves them first, so PTT never shows that
+// box (#372).
+test.afterEach(async ({ page }) => {
+  expect(await page.evaluate(() => window.__threadRefused || 0)).toBe(0);
+});
+
 async function search(page, shortcut, field) {
   await revealArticleDrawer(page);
   await page.locator(`[data-article-shortcut="${shortcut}"]`).tap();
@@ -327,8 +334,7 @@ async function backWalk(page, count) {
 }
 
 // From the author results, Back to the article the author search started from
-// and on to the thread's results. (This fake PTT rebuilds the thread's results
-// under the author search too, so the walk stops there.)
+// and on to the thread's results.
 async function backToThreadResults(page) {
   await backWalk(page, 2);
   expect(await page.evaluate(() => window.__threadServer.state)).toMatchObject({ filter: '[Talk] Far topic', surface: 'list' });

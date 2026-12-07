@@ -110,6 +110,40 @@ function parseResumedPackage(text) {
   return r ? r.pkg : null;
 }
 
+// Whether `pkg` is the foreground app in `dumpsys activity activities` text.
+// 'foreground' = resumed; 'other' = another package is resumed (launcher, a system
+// dialog, Chrome); 'unknown' = no resumed record at all (mid-transition or unreadable).
+function classifyForeground(dumpsysText, pkg) {
+  const resumed = parseResumedPackage(dumpsysText);
+  if (resumed == null) return { state: 'unknown', resumed: null };
+  return { state: resumed === pkg ? 'foreground' : 'other', resumed };
+}
+
+// logcat text → the first crash of `pkg` itself (AndroidRuntime `FATAL EXCEPTION` block whose
+// `Process:` line names it, or a native `Fatal signal ... (pkg)` line); '' when there is none.
+// A crash of another process (Chrome's GPU process, the launcher) does not count: the
+// fixtures tolerate those. Used to keep a real app crash out of the environment verdict.
+function appCrashExcerpt(logcatText, pkg) {
+  const lines = String(logcatText || '').split(/\r?\n/);
+  const esc = pkg.replace(/\./g, '\\.');
+  const proc = new RegExp(`Process: ${esc}(?:[,:\\s]|$)`);
+  for (let i = 0; i < lines.length; i++) {
+    if (/FATAL EXCEPTION/.test(lines[i])) {
+      const block = lines.slice(i, i + 15);
+      if (block.some((l) => proc.test(l))) return block.join('\n');
+    } else if (new RegExp(`Fatal signal .*\\(${esc}\\)|>>> ${esc} <<<`).test(lines[i])) {
+      return lines.slice(i, i + 10).join('\n');
+    }
+  }
+  return '';
+}
+
+// `pm path <pkg>` prints `package:<apk path>` once the package manager has finished
+// installing or restoring it, and nothing (or an error) while it is being replaced.
+function isPackageStable(pmPathText) {
+  return /^package:\S+/m.test(String(pmPathText || ''));
+}
+
 // debug APK（`android/` 的 assembleDebug）：applicationId 多 `.debug`，Activity 類別名不變。
 const APK_PKG = 'io.github.noreasonken.pttchrome.debug';
 const APK_ACTIVITY = `${APK_PKG}/io.github.abccbaandy.pttchrome.MainActivity`;
@@ -163,6 +197,9 @@ module.exports = {
   parseVersionName,
   parseResumedPackage,
   parseResumedActivity,
+  classifyForeground,
+  isPackageStable,
+  appCrashExcerpt,
   cpuIdlePercent,
   parseHomePackage,
   anrExcerpt,

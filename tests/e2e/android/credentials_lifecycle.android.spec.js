@@ -1,4 +1,4 @@
-const { ACCOUNT, PASSWORD, SECRET, RECORD, text, field, status, preparePage, openSettings, saveLocal, requestDeletion, finishDeletion, selectRetainedSource, reopen, drawPrompt, sent, expectLocalLogin, installApk, test, expect } = require('./credentials_helpers');
+const { ACCOUNT, PASSWORD, SECRET, RECORD, text, field, status, preparePage, openSettings, saveLocal, requestDeletion, finishDeletion, selectRetainedSource, reopen, waitPackageStable, drawPrompt, sent, expectLocalLogin, installApk, test, expect } = require('./credentials_helpers');
 const { waitConnected } = require('../helpers/replay');
 
 test.describe('Android encrypted automatic-login credentials', () => {
@@ -89,6 +89,7 @@ test.describe('Android encrypted automatic-login credentials', () => {
     // Reinstalling the same signed artifact tests Android's package replacement
     // path. The separate opt-in test below requires a genuinely newer version.
     installApk(android, apkInstalled);
+    await waitPackageStable(apk.device, apk.pkg);
     const replaced = await reopen(apk);
     expect(await status(replaced)).toMatchObject({ ok: true, source: 'local', local: {
       presence: { user: true, password: true, otpSecret: false },
@@ -115,6 +116,7 @@ test.describe('Android encrypted automatic-login credentials', () => {
     try {
       await apk.device.shell(`am force-stop ${apk.pkg}`);
       installApk(android, process.env.ANDROID_CREDENTIAL_UPDATE_APK);
+      await waitPackageStable(apk.device, apk.pkg);
       const updated = String(await apk.device.shell(`dumpsys package ${apk.pkg}`));
       expect(versionCode(updated)).toBeGreaterThan(versionCode(original));
       const page = await reopen(apk);
@@ -123,6 +125,7 @@ test.describe('Android encrypted automatic-login credentials', () => {
       await apk.device.shell(`am force-stop ${apk.pkg}`);
       // Restore the baseline for other tests sharing the disposable debug app.
       installApk(android, apkInstalled, ['-d']);
+      await waitPackageStable(apk.device, apk.pkg);
     }
   });
 });

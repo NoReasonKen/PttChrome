@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ptt-headlines",
+  "main": "src/index.js",
+  "compatibility_date": "2026-09-01",
+  // core.js 用 node:buffer 的原生 indexOf 在 bytes 上數推文標籤（不解碼成字串，省 CPU）。
+  "compatibility_flags": ["nodejs_compat"],
+
+  // 每分鐘推進一點：免費方案一次 invocation 最多 50 個 subrequest、CPU 10ms，一輪（約 470 個
+  // ptt.cc 請求）要分很多次 tick 做完。每分鐘的 cron 透過 TICKER 呼叫自己（core.js
+  // fanOut），每次 tick 是獨立的 invocation。每 30 分鐘開新一輪（core.js ROUND_SEC）。
+  // 不需要每個版本的公開預覽網址（會用同一個 D1）。
+  "preview_urls": false,
+
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+
+  // database_id 來自 `npx wrangler d1 create ptt-headlines`（不是 secret）。
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ptt-headlines",
+      "database_id": "6dbaf569-71bc-456c-b8bb-f0ad63030eec"
+    }
+  ],
+
+  // 綁自己的 Ticker entrypoint（named entrypoint 不對外公開）。
+  "services": [{ "binding": "TICKER", "service": "ptt-headlines", "entrypoint": "Ticker" }],
+
+  "observability": {
+    "enabled": true
+  }
+}

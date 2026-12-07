@@ -63,8 +63,15 @@ so these tests never ran in CI before #101. See
 The context fixture tags the exact `androidDevice.launchBrowser: Device is closed`
 startup error as an environment failure and preserves its cause. Other browser
 closure errors and failures after the test starts retain their original
-classification. A WebView reconnection timeout after clearing app data is not
-evidence of an environment failure by itself.
+classification. The credentials `reopen` helper bounds every step before the page
+attaches (60 s in total): `am start -W` 20 s, the app must become the resumed
+activity within 15 s (the start is retried once), the WebView attach gets the rest
+of the budget, and `pm path` must report the package within 20 s after an APK
+replacement or `pm clear`. A step that runs over throws `[android-env]` (exit 2),
+after attaching the resumed-activity line, a device screenshot and a logcat tail,
+and logging per-step timings. If that logcat tail shows a crash of the app's own process (`FATAL EXCEPTION` with `Process: <pkg>`), the failure is rethrown as an ordinary one (exit 1), because a crash on start is a product bug. A WebView that stays unattached after the app is
+resumed is therefore an environment verdict, not a 180 s test timeout; a timeout
+later in the test, after the page attached, is still a test result.
 
 ## 本機環境（一次性）
 
@@ -112,6 +119,7 @@ API 35 google_apis（Chrome 124，GPU 不當）試過、**棄用**：
 | 觸控落點偏 55px | 斷網後 SystemUI 在狀態列下插「No internet connection」，幾秒後才出現 | 每次注入前重讀 WebView bounds（連兩次相同才用）；pointerdown 落點自檢，偏差>4px ⇒ `[android-env]` |
 | UIAutomator 什麼都找不到（NPE） | `pm clear` 後 Chrome 跳 Android 13+ 通知權限推廣對話框，蓋住全畫面 | `pm grant ... POST_NOTIFICATIONS` |
 | 分頁一路累積 | `launchBrowser` 每次開新分頁、`context.close()` 不關 | worker 開頭 `pm clear` |
+| credentials 測試 reopen 後桌面在前景、180 s 逾時（#371） | 換 APK／`pm clear` 後套件管理員還沒穩定就 `am start -W`；啟動沒帶到前景，WebView 等不到 | reopen 每步有上限、先確認 resumed、啟動重試一次、先等 `pm path`；逾時 ⇒ `[android-env]`＋截圖／logcat／各步耗時 |
 | `device.info` 拋 `NullPointerException` | driver 對「找不到節點」的回應方式 | 視同找不到 |
 | `device.wait` 逾時但截圖裡目標就在畫面上 | wait 等的是 UI 變化；目標在 wait 前就出現、之後不再變 ⇒ 永遠等不到 | 一律 `expect.poll(device.info)`（守護禁用 `device.wait`） |
 | 偶發「Chrome keeps stopping」蓋住畫面 | 映像的 Chrome 113 GPU 程序在模擬器軟體 GPU 上初始化即 SIGSEGV（`pc 0`），每次啟動 ~6 次後退回軟體繪圖；`--disable-features=EnableDrDc`／`--use-angle=swiftshader`／`-gpu swangle_indirect`、`guest` 皆無效 | `settings put global hide_error_dialogs 1`；當機只限 `privileged_process*`（GPU），頁面與觸控照常，失敗時附 `logcat-crash` |

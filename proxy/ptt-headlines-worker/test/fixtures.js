@@ -1,0 +1,127 @@
+// core.test.js 和 store.test.js 共用的假 ptt.cc 與時鐘。
+import { expect } from "vitest";
+import { tick } from "../src/core.js";
+
+// ---- 假 ptt.cc 頁面（結構照 2026-11-29 實抓的 HTML） ----
+
+export const hotHtml = (boards) =>
+  boards
+    .map(
+      ([b, n]) => `<div class="b-ent">
+            <a class="board" href="/bbs/${b}/index.html">
+                <div class="board-name">${b}</div>
+                <div class="board-nuser"><span class="hl f4">${n}</span></div>
+                <div class="board-class">綜合</div>
+                <div class="board-title">&#9678;${b} 板</div>
+            </a>
+        </div>`,
+    )
+    .join("\n");
+
+const nrecSpan = (n) => (n === 0 ? "" : `<span class="hl f3">${n >= 100 ? "爆" : n}</span>`);
+
+export const searchHtml = (board, rows, { older = false } = {}) => `
+<div class="btn-group btn-group-paging">
+  ${older ? `<a class="btn wide" href="/bbs/${board}/search?page=2&amp;q=recommend%3A11">&lsaquo; 上頁</a>` : `<a class="btn wide disabled">&lsaquo; 上頁</a>`}
+</div>
+${rows
+  .map((r) =>
+    r.deleted
+      ? `<div class="r-ent"><div class="nrec"></div><div class="title">(本文已被刪除) [x]</div></div>`
+      : `<div class="r-ent">
+			<div class="nrec">${nrecSpan(r.nrec)}</div>
+			<div class="title">
+				<a href="/bbs/${board}/${r.file}.html">${r.title}</a>
+			</div>
+			<div class="meta">
+				<div class="author">${r.author ?? "someone"}</div>
+				<div class="date">11/29</div>
+			</div>
+		</div>`,
+  )
+  .join("\n")}`;
+
+export const articleHtml = ({ push = 0, boo = 0, arrow = 0 }) =>
+  [
+    ...Array(push).fill('<div class="push"><span class="hl push-tag">推 </span></div>'),
+    ...Array(boo).fill('<div class="push"><span class="f1 hl push-tag">噓 </span></div>'),
+    ...Array(arrow).fill('<div class="push"><span class="f1 hl push-tag">→ </span></div>'),
+  ].join("\n");
+
+export const file = (ts, hex = "ABC") => `M.${ts}.A.${hex}`;
+
+// ---- tick：用假 ptt.cc 跑完整一輪 ----
+
+export function fakePtt(site, { failOnce = new Set() } = {}) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    const u = String(url);
+    calls.push(u);
+    expect(init.headers.cookie).toBe("over18=1");
+    if (failOnce.has(u)) {
+      failOnce.delete(u);
+      return new Response("bad gateway", { status: 520 });
+    }
+    const body = site(u);
+    return body === undefined ? new Response("Not Found", { status: 404 }) : new Response(body);
+  };
+  return { fetch, calls };
+}
+
+export function clockSleep(start) {
+  let t = start;
+  const sleeps = [];
+  return {
+    clock: () => t,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      t += ms;
+    },
+    advance: (ms) => (t += ms),
+    sleeps,
+  };
+}
+
+export const T0 = Date.UTC(2026, 10, 29, 14, 0, 30); // 22:00:30 台灣
+export const NOW = Math.floor(T0 / 1000);
+
+export function siteFor() {
+  // Stock：爆文 1 篇、普通 3 篇、一篇超過 24h（第二頁）；Small：1 篇。
+  const stock1 = [
+    { file: file(NOW - 1800, "001"), nrec: 100, title: "爆文" },
+    { file: file(NOW - 3600, "002"), nrec: 40, title: "四十" },
+    { file: file(NOW - 7200, "003"), nrec: 15, title: "十五" },
+  ];
+  const stock2 = [
+    { file: file(NOW - 20 * 3600, "004"), nrec: 60, title: "二十小時" },
+    { file: file(NOW - 30 * 3600, "005"), nrec: 90, title: "超過一天" },
+  ];
+  const counts = {
+    "001": { push: 300, boo: 10, arrow: 100 },
+    "002": { push: 45, boo: 5, arrow: 20 },
+    "003": { push: 16, boo: 1, arrow: 3 },
+    "004": { push: 70, boo: 10, arrow: 5 },
+    "006": { push: 20, boo: 0, arrow: 0 },
+  };
+  return (u) => {
+    if (u === "https://www.ptt.cc/bbs/hotboards.html") return hotHtml([["Stock", 4437], ["Small", 140], ["Tiny", 30]]);
+    if (u === "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A11") return searchHtml("Stock", stock1, { older: true });
+    if (u === "https://www.ptt.cc/bbs/Stock/search?page=2&q=recommend%3A11") return searchHtml("Stock", stock2, { older: true });
+    if (u === "https://www.ptt.cc/bbs/Small/search?page=1&q=recommend%3A11")
+      return searchHtml("Small", [{ file: file(NOW - 600, "006"), nrec: 20, title: "小板" }]);
+    const m = /\/bbs\/\w+\/M\.\d+\.A\.(\w+)\.html$/.exec(u);
+    if (m && counts[m[1]]) return articleHtml(counts[m[1]]);
+    return undefined;
+  };
+}
+
+export async function runRound(store, ptt, cs, opts = {}) {
+  const results = [];
+  for (let i = 0; i < 50; i++) {
+    const r = await tick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, ...opts });
+    results.push(r);
+    if (r.idle || r.job?.finishedAt) return results;
+    cs.advance(60_000);
+  }
+  throw new Error("一輪跑不完");
+}
