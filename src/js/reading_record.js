@@ -228,10 +228,10 @@ export const RESTORE_TABLE = {
     cancel: cell(null, null, null, 'origin'),
     fail: cell(null, null, null, 'origin')
   },
-  // 寬螢幕雙欄閱讀（split_reader.js）：點左欄一篇＝aid_navigation.startNum 換文，目的地就是
-  // 結果；失敗停在 PTT 給的畫面（原文已經離開，沒有入口回原列）；取消＝一個 byte 都沒送。
+  // 寬螢幕雙欄閱讀（split_reader.js）：點左欄一篇＝aid_navigation.openRow 換文，目的地就是
+  // 結果；失敗時這篇留在畫面上（articleHold），沒有入口回原列；取消＝一個 byte 都沒送。
   'split-open': { done: NONE, cancel: NONE, fail: NONE },
-  // 讀完接著讀下一篇（next_article.js）：點文末的標題卡＝同一條 startNum 換文，理由同上。
+  // 讀完接著讀下一篇（next_article.js）：點文末的標題卡＝同一條 openRow 換文，理由同上。
   'next-article': { done: NONE, cancel: NONE, fail: NONE },
   // Swipe exit delegates to the existing user-navigation route; it must not
   // restore the departing article or override the server's destination list.

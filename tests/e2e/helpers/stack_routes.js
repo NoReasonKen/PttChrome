@@ -15,14 +15,21 @@ const fedBefore = (cassette, on, n) => {
 };
 
 // The next-article card's own route to the next article (s<board>, its number,
-// open). Replay answers each send at once, so the list page an open passes
-// through never settles and the card cannot place the article; the route is
-// taken directly with the number the recording opened.
+// open). The route is taken directly with the number the recording opened and
+// that row as the held list shows it, so PTT's list is checked for that row
+// before Enter as the card's pull does (#361). (Replay answers each send at
+// once, so the list's last page never settles into the card's snapshot.)
 async function openNextArticle(page, cassette) {
   const first = await page.evaluate(() => window.__app.easyReading._articleKey);
   const route = cassette.steps.findIndex(step => step.on === 'raw' && /^s\w+\r/.test(atobText(step.send)));
   const num = cassette.steps.slice(route).find(step => step.on === 'jump').num;
-  expect(await page.evaluate(([board, n]) => window.__app.aidNavigation.startNum(board, n, () => {}), ['C_Chat', num])).toBeTruthy();
+  expect(await page.evaluate(async ([board, n]) => {
+    const { rowToText } = await import('/src/js/comment_parse.js');
+    const buf = window.__app.buf;
+    const at = (buf.listLineNums || []).indexOf(n);
+    const text = at < 0 ? '' : rowToText(buf.listLines[at]);
+    return at >= 0 && window.__app.aidNavigation.openRow(board, { list: 'full', text, num: n }, () => {});
+  }, ['C_Chat', num])).toBeTruthy();
   await page.waitForFunction(key => window.__app.aidNavigation.active === false && window.__app.easyReading._articleKey !== key, first);
 }
 

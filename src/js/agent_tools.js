@@ -9,6 +9,7 @@
 //
 // 高階工具（list／read）一律走產品既有的序列化導航（aid_navigation 的板跳／跳號／
 // 開文，每一步依畫面內容驗證），**不在這裡另寫一套按鍵序列**：PTT 邏輯只在那邊。
+// 讀文章的 num 只認 ptt_list_articles 列出過的那一列，依列的身分找（openRow）。
 // 讀全文：好讀模式開著就等它自動翻完（它本來就會把整篇累積進 buf.pageLines）；
 // 沒開才自己在原生 pmore 裡 PgDn，兩條路不會同時送鍵。
 //
@@ -23,6 +24,7 @@ import { findPageOverlap } from './comment_parse';
 import { parseArticleUrlLine, isCrossPostHeaderLine } from './aid_parse';
 import { listEntriesFromScreen, parseArticleLines } from './agent_parse';
 import { blacklistHit, listFilterOf } from './list_row_filter';
+import { rowIdentity } from './row_identity';
 
 const KEY_ALIASES = { Esc: 'Escape', PgUp: 'PageUp', PgDn: 'PageDown', Return: 'Enter' };
 const KEY_PAGE_DOWN = KeyMap.PageDown;
@@ -145,6 +147,19 @@ export function createAgentTools(core, opts = {}) {
     else if (isMainMenuRow(core.buf.getRowText(0, 0, core.buf.cols))) loggedIn = true;
   };
   if (core.buf && core.buf.addEventListener) core.buf.addEventListener('screenSettled', noteScreen);
+
+  // The rows ptt_list_articles returned, per board (lower-cased): num → the
+  // row as PTT drew it. ptt_read_article opens a number only as one of these
+  // rows, found by its identity where PTT lists it now (aid_navigation.openRow,
+  // #361): PTT renumbers its lists as articles are deleted, so a number alone
+  // may name another article by then.
+  const listed = new Map();
+  const noteListed = (board, entries) => {
+    const key = board.toLowerCase();
+    const rows = listed.get(key) || new Map();
+    for (const e of entries) rows.set(e.num, e.text);
+    listed.set(key, rows);
+  };
 
   const assertVisible = () => {
     if (doc && doc.hidden) throw new Error(HIDDEN_TAB_ERROR);
@@ -275,6 +290,7 @@ export function createAgentTools(core, opts = {}) {
           .filter((e) => !e.pinned && e.num != null && (!hasBefore || e.num < before))
           .sort((a, b) => b.num - a.num);
         const oldest = all.length ? all[all.length - 1].num : null;
+        noteListed(board, all.filter(shown));
         return {
           board,
           articles: all.filter(shown).map(strip),
@@ -292,7 +308,8 @@ export function createAgentTools(core, opts = {}) {
     {
       name: 'ptt_read_article',
       description:
-        '讀取一篇 PTT 文章的全文（自動翻完所有頁）。用 board＋num（ptt_list_articles 的編號）' +
+        '讀取一篇 PTT 文章的全文（自動翻完所有頁）。用 board＋num（ptt_list_articles 回傳的編號；' +
+        '開的是那次列出的那一篇，PTT 之後重新編號也一樣，已被刪除就回錯誤）' +
         '或 board＋aid（文章代碼，如 1gIeu-3A）或 board＋pinned（置底文，ptt_list_articles 的 pinned[].index）' +
         '指定。回傳 author、title、time、content（內文）、' +
         'comments（推文：type 推/噓/→、user、content、time）、aid、url、complete（是否讀到結尾）。',
@@ -300,7 +317,7 @@ export function createAgentTools(core, opts = {}) {
         type: 'object',
         properties: {
           board: { type: 'string', description: '看板英文名' },
-          num: { type: 'number', description: '文章編號（ptt_list_articles 的 num）' },
+          num: { type: 'number', description: '文章編號：ptt_list_articles 在這個看板回傳過的 num' },
           aid: { type: 'string', description: '文章代碼，可含開頭的 #' },
           pinned: { type: 'number', description: '置底文序號（ptt_list_articles 的 pinned[].index，從 0 起）' },
           timeoutMs: { type: 'number', description: '讀全文的上限，預設 60000' },
@@ -316,6 +333,12 @@ export function createAgentTools(core, opts = {}) {
         if (!/^[0-9A-Za-z_-]+$/.test(board)) throw new Error('board 必須是看板英文名');
         if (hasPinned && !(Number.isInteger(pinned) && pinned >= 0)) throw new Error('pinned 必須是 0 起的整數');
         if (!aid && !(num > 0) && !hasPinned) throw new Error('num、aid、pinned 必須擇一');
+        // A number names the row ptt_list_articles returned for it, never whatever PTT
+        // lists at that number now.
+        const text = aid || hasPinned ? null : listed.get(board.toLowerCase())?.get(num);
+        if (!aid && !hasPinned && !text)
+          throw new Error('第 ' + num + ' 篇不在 ptt_list_articles 列出過的 ' + board + ' 文章裡：請先用 ptt_list_articles 列出，再用它回傳的 num');
+        if (text && !rowIdentity(text)) throw new Error('第 ' + num + ' 篇已被刪除，沒有可以開的文章');
         assertReady();
         const nav = core.aidNavigation;
         await runNav(
@@ -324,7 +347,7 @@ export function createAgentTools(core, opts = {}) {
               ? nav.startExternal(aid, board, cb)
               : hasPinned
                 ? nav.startPinned(board, pinned, cb)
-                : nav.startNum(board, num, cb),
+                : nav.openRow(board, { list: 'full', text, num }, cb),
           30000
         );
         const { lines, complete } = await collectArticle((args && args.timeoutMs) || 60000);

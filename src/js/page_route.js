@@ -58,6 +58,7 @@
 // leave search results, #<code>⏎, ⏎ to open. Every step's landing judgement
 // lives here, below; the routes still in aid_navigation.js share them. The
 // digest's steps have a section of their own at the end of PageRoute.
+import { noteBoardEntry } from './board_identity';
 import { parsePagerFooterContext, parseStatusRow } from './string_util';
 import {
   MAIN_MENU,
@@ -488,6 +489,7 @@ PageRoute.prototype = {
   // results, which the next step leaves).
   _boardJump: function(run, viaMenu) {
     const boardLower = run.boardLower;
+    noteBoardEntry(run.address.board);
     this._send(
       run,
       'board',
@@ -783,9 +785,10 @@ function gemDirectoryOpened(facts, title, picked) {
 //              lastNum,  PTT's number of the row when it was drawn: a hint
 //                        where to look, never the identity (a caller with a
 //                        held list subtracts the HeldList offset first)
-//              act }     optional: the caller's step { keys, kind, expect },
-//                        or a chain of them, sent right after the row is
-//                        confirmed (see _locateAct)
+//              act }     optional: the caller's step { keys, kind, expect,
+//                        when }, or a chain of them, sent right after the row
+//                        is confirmed (see _locateAct); `when()`, when given,
+//                        must still hold as the step goes out
 //   onEnd({ arrived: true, num, pinned, acted })   PTT's cursor is on the row:
 //                        `num` its number in PTT now (null on a pinned row),
 //                        `acted` the last act step's expect value, or null
@@ -884,6 +887,17 @@ function listShown(facts, boardLower) {
   if (caption === '系列文章') return 'results';
   if (caption === '文章列表') return byTitle === 'full' ? 'full' : null;
   return byTitle;
+}
+
+// The list of `board` the terminal buffer `buf` shows now ('full',
+// 'results'), or null, judged as locate judges PTT's answers (listShown): a
+// list an article is held over (article_hold.js#listBelow,
+// aid_navigation#openRow) is the list locate looked through.
+export function boardListOnScreen(buf, board) {
+  if (!buf || !board || typeof buf.getRowText !== 'function') return null;
+  const rowTexts = [];
+  for (let r = 0; r < buf.rows; ++r) rowTexts.push(buf.getRowText(r, 0, buf.cols));
+  return listShown({ rowTexts, rows: buf.rows }, String(board).toLowerCase());
 }
 
 // PTT's cursor parked on an entry row of the board's list `list`, as a
@@ -1124,6 +1138,9 @@ Object.assign(PageRoute.prototype, {
       return;
     }
     const step = run.act[i];
+    // The caller no longer wants it (the reader left the page the open was
+    // for, next_article.js#abandon): nothing more is sent.
+    if (step.when && !step.when()) return this._locateEnd(run, NOT_ARRIVED.SUPERSEDED, 'act');
     this._locateSend(
       run,
       'act',

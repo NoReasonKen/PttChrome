@@ -32,17 +32,25 @@ const NEAR_REPLY_BOARD = [...FAR_BOARD, { num: 1120, author: 'erin', title: 'Re:
 // `legacy`: every list under the legacy caption 文章選讀, as PTT shows them
 // (cassette cchat-list-search); only the title row tells results apart.
 // `beforeOpen`: runs on the list before `open` is opened from it.
+// `longTitle`: the board's title row never shows its name (state.longTitle).
 // `stayOnList`: with `fromList`, stay on the list, `open` selected, unopened.
 // An article of `thread` may carry its list row's read `mark` (default `+`,
 // unread; opening it reads it) and recommendation `score`, and `comments`
 // (pushes after its AID line, which `url` adds). A tagged article (`t`) shows
 // the tag mark `D` in place of its read mark.
 // A `local` article is a post saved on the site only: its header labels the
-// board 站內.
-async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, fromList = false, stayOnList = false, nextArticle = false, legacy = false, thread = FAR_BOARD, beforeOpen = null } = {}) {
+// board 站內. An article's `price` is what the price search (`A`) compares.
+// `fillerTitle`: the title of every other article, `{num}` its number.
+// On the full list, PTT's searches narrow it to results (read.c
+// select_read): `/` title, `a` author, `Z` push count, `A` price, `G` mark
+// (`m` marked, `s` solved), `S` the cursor article's subject, Backspace
+// thread starters; a prompt-less one lands at once. Results are queried
+// again on every frame, so a changed article joins or leaves them. `Q` on the
+// list shows the cursor article's info box (bbs.c view_postinfo).
+async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, fromList = false, stayOnList = false, nextArticle = false, legacy = false, thread = FAR_BOARD, beforeOpen = null, fillerTitle = '[Talk] Filler {num}', longTitle = false } = {}) {
   await bootOffline(page, ptt, { nextArticle });
   await ptt.applyPrefs(page, { enableEasyReading: true });
-  await page.evaluate(({ thread, size, open, delay, fromList, legacy }) => {
+  await page.evaluate(({ thread, size, open, delay, fromList, legacy, fillerTitle, longTitle }) => {
     const app = window.__app;
     const encode = text => [...text].map(ch => {
       const c = ch.charCodeAt(0);
@@ -51,21 +59,37 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     const articles = [];
     for (let num = 1; num <= size; num++) {
       articles.push(thread.find(a => a.num === num) ||
-        { num, author: 'filler', title: '[Talk] Filler ' + num, date: '10/01' });
+        { num, author: 'filler', title: fillerTitle.replace('{num}', num), date: '10/01' });
     }
     const subject = title => title.replace(/^(?:Re: )+/, '');
     const PAGE = 20;
-    // surface: article | info | list | authorPrompt | markReadPrompt | boardPrompt
-    // | box (a pressanykey message over the list, `state.box`); `filter`: the subject the
-    // results show, `byAuthor`: the author they show (`a`).
+    // surface: article | info | list | listInfo | authorPrompt | searchPrompt |
+    // markReadPrompt | boardPrompt | box (a pressanykey message over the list,
+    // `state.box`); `filter`: the subject the results show, `byAuthor`: the
+    // author they show (`a`), `preds`: the other searches' conditions
+    // ({ kind, value }), `prompt`: the search prompt open ({ kind, label });
+    // `longTitle`: the board's description is too long for the list's title
+    // row to keep its right part (看板《Test》/系列《Test》, menu.c
+    // showtitle): from the start (the boot option), or set later, as when a
+    // moderator lengthens it.
     const state = {
-      surface: fromList ? 'list' : 'article', filter: null, byAuthor: null, typed: '', cursor: open,
+      surface: fromList ? 'list' : 'article', filter: null, byAuthor: null, preds: [], prompt: null, typed: '', cursor: open, longTitle,
       open: articles[open - 1], line: 1, currtitle: articles[open - 1].title
     };
-    const filtered = () => state.filter != null || state.byAuthor != null;
+    const filtered = () => state.filter != null || state.byAuthor != null || state.preds.length > 0;
+    const MATCH = {
+      title: (a, value) => a.title.toLowerCase().includes(value.toLowerCase()),
+      push: (a, value) => (a.score || 0) >= Number(value),
+      price: (a, value) => (a.price || 0) >= Number(value),
+      mark: (a, value) => (a.mark || '').toLowerCase() === value,
+      newPost: a => !a.title.startsWith('Re: ')
+    };
     // A search within results narrows them further (read.c keeps its filters).
     const view = () => articles.filter(a => (state.filter == null || subject(a.title) === state.filter) &&
-      (state.byAuthor == null || a.author === state.byAuthor));
+      (state.byAuthor == null || a.author === state.byAuthor) && state.preds.every(p => MATCH[p.kind](a, p.value)));
+    // The search prompts (read.c ask_filter_predicate), with the key that opens each.
+    const PROMPTS = { '/': ['title', '搜尋標題: '], Z: ['push', '搜尋推文數高於多少 (<0則搜噓文數): '], A: ['price', '搜尋價格高於多少的文章: '], G: ['mark', '搜尋標記(m/s)(未輸入則取消): '] };
+    const width = text => [...text].reduce((n, ch) => n + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
     // The results number their own entries.
     const ownNumbers = () => filtered();
     // The article's AID, from its file name (aids.c fn2aidu, aidu2aidc).
@@ -161,7 +185,10 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
         const list = view();
         const top = Math.floor((state.cursor - 1) / PAGE) * PAGE + 1;
         rows = {
-          0: '【板主：test】' + (filtered() ? '系列《Test》' : '看板《Test》'),
+          // PTT's own left part (板主: with an ASCII colon, bbs.c#readtitle)
+          // is what tells a title row without its right part.
+          0: '【板主:test】  ' + (state.longTitle ? '這個看板的描述非常非常長'.repeat(2)
+            : '[測試] 一般描述  ' + (filtered() ? '系列《Test》' : '看板《Test》')),
           1: '[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄',
           2: '  編號    日 期 作  者       文  章  標  題',
           [BODY]: (legacy ? ' 文章選讀 ' : filtered() ? ' 系列文章 ' : ' 文章列表 ') +
@@ -174,6 +201,15 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
         if (state.surface === 'authorPrompt') {
           rows[BODY] = '搜尋作者: ' + state.typed;
           cursor = [app.buf.rows, 11 + state.typed.length];
+        }
+        if (state.surface === 'searchPrompt') {
+          rows[BODY] = state.prompt.label + state.typed;
+          cursor = [app.buf.rows, width(state.prompt.label) + state.typed.length + 1];
+        }
+        // Q on the list: the cursor article's info box over it.
+        if (state.surface === 'listInfo') {
+          rows[10] = '│ ' + urlLine(list[state.cursor - 1]).slice(2);
+          rows[BODY] = '請按任意鍵繼續';
         }
         // `v` (bbs.c b_mark_read_unread) asks on the last rows.
         if (state.surface === 'markReadPrompt') {
@@ -194,7 +230,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       }
       let data = '\x1b[2J';
       for (const [index, text] of Object.entries(rows)) {
-        const inverse = ['list', 'authorPrompt', 'boardPrompt', 'box'].includes(state.surface) && [0, 2].includes(Number(index));
+        const inverse = ['list', 'listInfo', 'authorPrompt', 'searchPrompt', 'boardPrompt', 'box'].includes(state.surface) && [0, 2].includes(Number(index));
         const encoded = encode(text);
         data += `\x1b[${Number(index) + 1};1H${inverse ? '\x1b[7m' + encoded.padEnd(80) : encoded}\x1b[0m`;
       }
@@ -204,7 +240,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     const apply = token => {
       const list = view();
       // Leaving the box redraws the list (FULLUPDATE), the cursor on the article.
-      if (state.surface === 'info') {
+      if (state.surface === 'info' || state.surface === 'listInfo') {
         state.surface = 'list';
         return;
       }
@@ -215,10 +251,23 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       }
       // The author search lists the author's articles, the cursor on the last.
       if (state.surface === 'authorPrompt') {
-        if (token !== '\r') return void (state.typed += token);
+        if (!token.endsWith('\r')) return void (state.typed += token);
+        state.typed += token.slice(0, -1);
         state.byAuthor = state.typed;
         state.typed = '';
         state.surface = 'list';
+        state.cursor = view().length;
+        return;
+      }
+      // A search prompt: its answer lists the results, the cursor on the last;
+      // an empty one cancels.
+      if (state.surface === 'searchPrompt') {
+        if (!token.endsWith('\r')) return void (state.typed += token);
+        const value = (state.typed + token.slice(0, -1)).trim();
+        state.typed = '';
+        state.surface = 'list';
+        if (!value || (state.prompt.kind === 'mark' && !['m', 's'].includes(value.toLowerCase()))) return;
+        state.preds.push({ kind: state.prompt.kind, value: value.toLowerCase() });
         state.cursor = view().length;
         return;
       }
@@ -247,6 +296,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       if (/^s\w+\r$/.test(token)) {
         state.surface = 'list';
         state.filter = null;
+        state.preds = [];
         return;
       }
       if (state.surface === 'article') {
@@ -270,10 +320,19 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
         if (filtered()) {
           const article = list[state.cursor - 1];
           state.filter = state.byAuthor = null;
+          state.preds = [];
           state.cursor = view().indexOf(article) + 1;
         }
       } else if (token === 'a') {
         state.surface = 'authorPrompt';
+      } else if (PROMPTS[token]) {
+        state.surface = 'searchPrompt';
+        state.prompt = { kind: PROMPTS[token][0], label: PROMPTS[token][1] };
+      } else if (token === '\x08') {
+        state.preds.push({ kind: 'newPost', value: '' });
+        state.cursor = view().length;
+      } else if (token === 'Q') {
+        state.surface = 'listInfo';
       } else if (token === 'v') {
         state.surface = 'markReadPrompt';
       } else if (token === 's') {
@@ -315,7 +374,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     // `row(article, index)`: the list row PTT draws for it now, unselected.
     window.__threadServer = { state, frame, articles, aidOf, row: (article, index) => listRow(article, index, false) };
     app.onData(frame());
-  }, { thread, size, open, delay, fromList, legacy });
+  }, { thread, size, open, delay, fromList, legacy, fillerTitle, longTitle });
   if (fromList) {
     await listActive(page);
     if (stayOnList) return;

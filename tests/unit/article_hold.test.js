@@ -175,6 +175,126 @@ describe('ArticleHold', () => {
   // its footer never offers 回應. A hold over one recognises that pager as
   // the item still shown, presents it as PTT shows it, and keeps it read
   // over its directory (list_session.noteGemRoute), as before the hold.
+  // An open from the list layer right below the article stopped (#361): the
+  // article is held over that layer, whatever PTT shows meanwhile.
+  describe('a hold over the list layer the article was opened from', () => {
+    const FULL = { 0: ' 【板主:none】看板《Test》', 23: ' 文章列表  (y)回應(X)推文(^X)轉錄 ' };
+    const BOX = { ...FULL, 22: '系統忙碌中，請稍後再試', 23: '                    請按任意鍵繼續' };
+    const onLayer = (selectMode = false) => {
+      const t = makeCore();
+      const layer = { listPage: { session: { boardName: 'Test', selectMode } } };
+      t.core.navigationStack = { articleListLayer: () => layer };
+      t.core.articleHold.hold({ source: 'aidNavigation', reason: 'unexpected', text: 'held', cover: fakeCover() });
+      return { ...t, layer };
+    };
+
+    test('the layer is below it on any screen; the list only while PTT shows that list', () => {
+      const { core, show, layer } = onLayer();
+      show(FULL, 2);
+      expect(core.articleHold.layerBelow()).toEqual({ layer, board: 'Test', list: 'full' });
+      expect(core.articleHold.listBelow()).toEqual({ layer, board: 'Test', list: 'full' });
+      show(BOX, 2);
+      expect(core.articleHold.layerBelow()).toEqual({ layer, board: 'Test', list: 'full' });
+      expect(core.articleHold.listBelow()).toBeNull();
+    });
+
+    test('search results below are not the full list PTT shows', () => {
+      const { core, show, layer } = onLayer(true);
+      show(FULL, 2);
+      expect(core.articleHold.layerBelow()).toEqual({ layer, board: 'Test', list: 'results' });
+      expect(core.articleHold.listBelow()).toBeNull();
+    });
+
+    // A screen the open did not expect, which no refresh can read either.
+    const ODD = { 0: '  ???', 23: '' };
+
+    test('a pull runs the held open\'s own retry from any screen', () => {
+      const { core, show } = onLayer();
+      show(ODD, 0);
+      const reopen = vi.fn(() => true);
+      core.articleHold.retryWith(reopen);
+      expect(core.articleHold.retry()).toBe(true);
+      expect(reopen).toHaveBeenCalledTimes(1);
+      expect(core.commandQueue.enqueue).not.toHaveBeenCalled();
+      expect(core.articleHold.held).toBe(true);
+    });
+
+    test('a retry that cannot start falls back to reading the screen, which keeps the hold', () => {
+      const { core, show, hints } = onLayer(true);
+      show(ODD, 0);
+      const reopen = vi.fn(() => false);
+      core.articleHold.retryWith(reopen);
+      expect(core.articleHold.retry()).toBe(false);
+      expect(reopen).toHaveBeenCalledTimes(1);
+      expect(core.articleHold.held).toBe(true);
+      expect(hints.at(-1)).toEqual({ text: i18n('articleHold_unknownScreen'), level: HINT_ERROR });
+    });
+
+    test('PTT\'s box over the list is closed with its one key before the retry', () => {
+      const { core, show, layer } = onLayer();
+      show(BOX, 2);
+      expect(core.articleHold.boxBelow()).toEqual({ layer, board: 'Test', list: 'full' });
+      const reopen = vi.fn(() => true);
+      core.articleHold.retryWith(reopen);
+      expect(core.articleHold.retry()).toBe(true);
+      expect(reopen).not.toHaveBeenCalled();
+      const [cmd] = core.commandQueue.enqueue.mock.calls[0];
+      expect(cmd).toMatchObject({ keys: ' ', fullRepaint: true });
+      expect(cmd.expect()).toBe(false);
+      show(FULL, 2);
+      expect(cmd.expect()).toBe(true);
+      cmd.onDone();
+      expect(reopen).toHaveBeenCalledTimes(1);
+    });
+
+    test('a box that does not close keeps the hold with a notice', () => {
+      const { core, show, hints } = onLayer();
+      show(BOX, 2);
+      const reopen = vi.fn(() => true);
+      core.articleHold.retryWith(reopen);
+      core.articleHold.retry();
+      core.commandQueue.enqueue.mock.calls[0][0].onFail('timeout');
+      expect(reopen).not.toHaveBeenCalled();
+      expect(core.articleHold.held).toBe(true);
+      expect(hints.at(-1)).toEqual({ text: i18n('articleHold_retryTimeout'), level: HINT_ERROR });
+    });
+
+    // A Back during the next article's open whose Enter PTT answered all the
+    // same (next_article.js#abandon): ← returns to the list it was opened from.
+    test('an article opened after the reader left goes back to the list below with ←', () => {
+      const { core, show } = onLayer();
+      const ARTICLE = { 23: '  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 1~22 行  (y)回應(X%)推文(h)說明(←)離開 ' };
+      show(ARTICLE, 3);
+      const onList = vi.fn();
+      core.articleHold.backToList(core.articleHold.layerBelow(), onList, vi.fn());
+      const [cmd] = core.commandQueue.enqueue.mock.calls[0];
+      expect(cmd).toMatchObject({ keys: '\x1b[D', fullRepaint: true });
+      expect(cmd.expect()).toBe(false);
+      show(BOX, 2);
+      expect(cmd.expect()).toBe(false);
+      show(FULL, 2);
+      expect(cmd.expect()).toBe(true);
+      cmd.onDone();
+      expect(onList).toHaveBeenCalledTimes(1);
+    });
+
+    test('no box below on another board\'s list or the list itself', () => {
+      const { core, show } = onLayer();
+      show({ ...BOX, 0: ' 【板主:none】看板《Other》' }, 2);
+      expect(core.articleHold.boxBelow()).toBeNull();
+      show(FULL, 2);
+      expect(core.articleHold.boxBelow()).toBeNull();
+    });
+
+    test('Back leaves it for the layer, no key sent', () => {
+      const { core } = onLayer();
+      expect(core.articleHold.leaveToList()).toBe(true);
+      expect(core.articleHold.held).toBe(false);
+      expect(core.articleHold.layerBelow()).toBeNull();
+      expect(core.commandQueue.enqueue).not.toHaveBeenCalled();
+    });
+  });
+
   describe('a hold over a gem item', () => {
     const GEM_KEY = '【精華文章】Test ◆ [文摘]';
     const GEM_ROW = '  瀏覽 第 1/4 頁 ( 25%)  目前顯示: 第 01~23 行  (f)下篇文章 (←)離開(h)說明 ';

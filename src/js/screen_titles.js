@@ -1,4 +1,5 @@
-// Row 0（頂端標題列）的畫面判定 —— 純函式，零 DOM、零狀態。
+// Row 0（頂端標題列）的畫面判定 —— 純函式，零 DOM；唯一的狀態是 board_identity.js 學到的
+// 「沒有《板名》的標題列屬於哪個板」（parseBoardKey／boardNameFromKey／sameBoard 查它）。
 //
 // pttbbs 的標題列有三種形狀（`mbbsd/vtuikit.c`）。舊版 CONFIRMED @ 03cdf5eb；
 // 新版 CONFIRMED 讀碼 @ pttbbs origin/piaip.newui 7e35b24e（PTT2 09/20、PTT1 10/04）：
@@ -22,6 +23,8 @@
 //   tests/e2e/helpers/login_flow.js `MAIN_MENU_MARKERS = ['主功能表','【主功能表】']`
 //
 // 守護：tests/unit/screen_titles.test.js
+
+import { boardOfRow } from './board_identity';
 
 export const MAIN_MENU = '主功能表';
 export const CLASS_LIST = '分類看板';
@@ -76,14 +79,16 @@ export function parseBoardName(row0Text) {
 const ARTICLE_LIST_TITLE_RE = /^\s*【(?:板主:[^】]*|徵求中)】/;
 
 // 看板身分鍵（列表好讀的 _boardName／facts.boardName 存的就是它）：有《板名》用板名；
-// 被 server 省略時退用整條標題列文字（板主＋描述，跨板不同；以「【」起頭，永遠不會
-// 等於真的板名）。只拿來比「同一個板嗎」，要真板名（`s` 跳板、比對 deep link 目標）
-// 用 boardNameFromKey。新信件提示會換掉描述 ⇒ 身分鍵變了 ⇒ 多一次 rebuild，安全。
+// 被 server 省略時用 board_identity 認得的板名（#361：同一個板不論右段在不在都是同一
+// 個鍵，描述中途變長也一樣）；還認不得才退用整條標題列文字（板主＋描述，跨板不同；以
+// 「【」起頭，永遠不會等於真的板名）。要真板名（`s` 跳板、比對 deep link 目標）用
+// boardNameFromKey，比「同一個板嗎」用 sameBoard：兩者都會再查一次 board_identity，
+// 所以在認得之前存下的整列鍵，認得之後也算那個板。
 export function parseBoardKey(row0Text) {
   const name = parseBoardName(row0Text);
   if (name != null) return name;
   if (!row0Text || !ARTICLE_LIST_TITLE_RE.test(row0Text)) return null;
-  return row0Text.trim();
+  return boardOfRow(row0Text) ?? row0Text.trim();
 }
 
 // 文章列表的標題列（有《板名》，或被省略但左段是 currBM）。
@@ -193,7 +198,8 @@ export function listHeaderReversed(buf) {
 }
 
 export function boardNameFromKey(key) {
-  return key != null && key.charAt(0) !== '【' ? key : null;
+  if (key == null) return null;
+  return key.charAt(0) !== '【' ? key : boardOfRow(key);
 }
 
 // PTT board names are case-insensitive; missing names never match. A gem
@@ -201,8 +207,8 @@ export function boardNameFromKey(key) {
 // it is the same list as any directory of that board (#325).
 export function sameBoard(a, b) {
   if (!a || !b) return false;
-  const x = String(a).toLowerCase();
-  const y = String(b).toLowerCase();
+  const x = String(boardOfRow(a) ?? a).toLowerCase();
+  const y = String(boardOfRow(b) ?? b).toLowerCase();
   if (x === y) return true;
   if (!isGemListKey(x) || !isGemListKey(y)) return false;
   const board = gemBoardOfKey(x);

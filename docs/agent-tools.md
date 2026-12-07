@@ -14,7 +14,7 @@
 | 工具 | 參數 | 回傳 | 實作 |
 |---|---|---|---|
 | `ptt_list_articles` | `board`＋選填 `before` | `{board, articles[] 由新到舊, pinned[], nextBefore}`，每篇 `num/date/author/title/recommend/deleted/locked`，置底另帶 `index` | 最新頁：`startBoard(board, {end:true})`；`before`：`startBoard(board, {num: before-1})`（`<編號>⏎` 停在列表不開文，只回編號 < before、不含置底）→ `agent_parse.listEntriesFromScreen`；使用者黑名單命中的不回傳（`list_row_filter`），置底 `index`／`nextBefore` 照畫面算 |
-| `ptt_read_article` | `board`＋`num`／`aid`／`pinned` | `{author, board, title, time, content, comments[{type,user,content,ip,time}], aid, url, complete}` | `startNum`／`startExternal`／`startPinned`（End → ↑ 到板尾畫面第 index 篇置底 → ⏎；置底判準與列表回傳同一支 `parseListEntry`，畫面上沒有那篇就停手）→ `collectArticle` → `agent_parse.parseArticleLines` |
+| `ptt_read_article` | `board`＋`num`／`aid`／`pinned` | `{author, board, title, time, content, comments[{type,user,content,ip,time}], aid, url, complete}` | `num`：只認 `ptt_list_articles` 在同一板回傳過的那一列（工具記住列原文），走 `openRow(board, {list:'full', text, num})`：按列的身分在 PTT 現在的列表裡找到它才 ⏎，PTT 之後重新編號也開對篇；沒列過、列出時已刪除、或現在找不到 ⇒ 工具錯誤、不開文（#361）。`aid`：`startExternal`；`pinned`：`startPinned`（End → ↑ 到板尾畫面第 index 篇置底 → ⏎；置底判準與列表回傳同一支 `parseListEntry`，畫面上沒有那篇就停手）→ `collectArticle` → `agent_parse.parseArticleLines` |
 | `ptt_read_screen` | — | 原生畫面列文字＋`page` 種類 | 低階逃生口 |
 | `ptt_send_keys` | `keys`（`{Enter}` 等，`parseKeySpec`） | 送鍵後等一次 settle 的畫面 | 低階逃生口 |
 
@@ -22,7 +22,7 @@
 
 ## 不變量
 
-- **高階工具不自己拼 PTT 按鍵**：一律走 `aid_navigation` 的序列化導航（逃生前導／板跳／進板畫面／跳號／開文，每步依畫面內容驗證）。新增跳法 = 在那邊加 run 的中段：`startBoard`（`_enqueueEnd` 落地＝`endLanded`）、`startNum`（`_enqueueNumJump` 落地＝`numJumpLanded`，同 list_session open-jump 指紋）。dir `goto` 不碰返回堆疊（成功 `invalidate`）。`onEnd({ok, error})` 每輪恰好呼叫一次（`_endRun`，成功點：`_finishGoto`／`_enqueueOpen.onDone`；失敗點：`_fail`）。
+- **高階工具不自己拼 PTT 按鍵**：一律走 `aid_navigation` 的序列化導航（逃生前導／板跳／進板畫面／跳號／開文，每步依畫面內容驗證）。新增跳法 = 在那邊加 run 的中段：`startBoard`（`_enqueueEnd` 落地＝`endLanded`）、`startBoard` 的 `num`（`_enqueueNumJump` 落地＝`numJumpLanded`，只停在列表）、`openRow`（開一列：`PageRoute.locate` 按列身分找到、確認後才 ⏎）。dir `goto` 不碰返回堆疊（成功 `invalidate`）。`onEnd({ok, error})` 每輪恰好呼叫一次（`_endRun`，成功點：`_finishGoto`／`_opened`；失敗點：`_fail`）。
 - 讀全文兩條路互斥：好讀 pref 開著 ⇒ 等 `easyReadingReachedPageEnd` 且 `buf.pageLines` 連續 3 次不再長（好讀自己會翻完整篇）；沒開 ⇒ 原生 pmore 自己 PgDn 到 `pagePercent 100`，`findPageOverlap` 去重。不可兩邊同時送 PgDn。
 - 未登入（這條連線沒看過主功能表）一律拒絕：逃生前導的 ← 與板名會被打進登入畫面帳號欄。不提供登入工具（登入頻率限制／BOT 封鎖，見 `docs/pttbbs-screen-protocol.md` §11.2）。
 - `board` 只收 `[0-9A-Za-z_-]`：不把任意字串打進 PTT。

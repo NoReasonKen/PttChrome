@@ -4,6 +4,8 @@
 // （reading_record.trailingPx）。
 // real-input: tests/e2e/offline/next_article.offline.spec.js
 import { NextArticle, NEXT_ARTICLE_ID, NEXT_ARTICLE_VEIL_ID, isNextArticleTarget } from "../../src/js/next_article";
+import { keepShownList, heldPage } from "./helpers/shown_list_fake";
+import mainCss from "../../src/css/main.css?raw";
 import { ReadingRecord, trailingPx } from "../../src/js/reading_record";
 import { setupI18n, i18n } from "../../src/js/i18n";
 
@@ -71,12 +73,13 @@ function setup(read = READ_ALICE) {
     view: { mainDisplay: main, screenRoot, chh: 20, _articleBoard: null, currentLineIndex: () => 40 },
     commandQueue: { idle: true },
     aidNavigation: {
-      startNum(board, num, onEnd) {
-        starts.push({ board, num, onEnd });
+      openRow(board, row, onEnd) {
+        starts.push({ board, num: row.num, row, onEnd });
         return true;
       },
     },
   };
+  keepShownList(core, [frame.t[3], frame.t[4]]);
   const next = new NextArticle(core);
   settled();
   frame = articleScreen();
@@ -102,7 +105,7 @@ test("卡片放在 .main 裡 #screenRoot 後面，不進 #mainContainer；內容
   expect(isNextArticleTarget(el.lastChild)).toBe(true);
 });
 
-test("點卡片：送 startNum、滑鼠事件不外洩到 window、不搶焦點", () => {
+test("點卡片：送 openRow、滑鼠事件不外洩到 window、不搶焦點", () => {
   const { starts } = setup();
   const el = document.getElementById(NEXT_ARTICLE_ID);
   const seen = [];
@@ -172,7 +175,7 @@ test("終點卡之後讀到有下一篇的文章 ⇒ 卡片換回一般樣子", 
 test("點卡片 ⇒ 在 start 之前就蓋上遮罩：對齊 .main、不在 #mainContainer／.main 裡、寫著下一篇", () => {
   const { core, main, mc } = setup();
   let veilAtStart = null;
-  core.aidNavigation.startNum = () => {
+  core.aidNavigation.openRow = () => {
     const v = document.getElementById(NEXT_ARTICLE_VEIL_ID);
     veilAtStart = !!v && !v.hidden;
     return true;
@@ -192,7 +195,7 @@ test("點卡片 ⇒ 在 start 之前就蓋上遮罩：對齊 .main、不在 #mai
   expect(isNextArticleTarget(veil.firstChild)).toBe(true);
 });
 
-test("換文失敗 ⇒ 遮罩馬上拿掉（看得到 PTT 給的原生畫面）", () => {
+test("換文失敗 ⇒ 遮罩馬上拿掉（底下是留在原地的這篇與提示）", () => {
   const { starts } = setup();
   document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
   const veil = document.getElementById(NEXT_ARTICLE_VEIL_ID);
@@ -203,7 +206,7 @@ test("換文失敗 ⇒ 遮罩馬上拿掉（看得到 PTT 給的原生畫面）"
 
 test("start 沒接（線路忙等）⇒ 遮罩不留", () => {
   const { core } = setup();
-  core.aidNavigation.startNum = () => false;
+  core.aidNavigation.openRow = () => false;
   document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
   expect(document.getElementById(NEXT_ARTICLE_VEIL_ID).hidden).toBe(true);
 });
@@ -245,4 +248,232 @@ test("遮罩上的滑鼠事件不外洩到 window、不搶焦點", () => {
     for (const t of ["mousedown", "mouseup", "click"]) window.removeEventListener(t, spy);
   }
   expect(seen).toEqual([]);
+});
+
+// ── A strong pull's fling ──────────────────────────────────────────────────
+// Owner report: a strong pull opened the next article scrolled down a little.
+// open() runs from the touchend while `.main` still flings; writing scrollTop
+// does not stop a fling, a scroller that cannot scroll does. No fling is made
+// here, so this checks the sequence: `.main` stops scrolling as the open
+// starts and scrolls again once it ends. After a pull the lock holds on past
+// the open: next_article_fling_watch.test.js. A real fling (CDP
+// dispatchTouchEvent with the touches' timestamps; synthesizeScrollGesture
+// does not fling) and the Android fling that outlives the lock:
+// tests/e2e/offline/mobile_next_article_fling.offline.spec.js.
+describe("開下一篇的途中 .main 不捲（停住慣性捲動）", () => {
+  let style;
+  beforeEach(() => {
+    style = document.createElement("style");
+    style.textContent = mainCss;
+    document.head.appendChild(style);
+  });
+  afterEach(() => style.remove());
+
+  test("開始就停住；新文章畫好、遮罩拿掉時恢復，從頂端開始", async () => {
+    const { core, main, starts, settled } = setup();
+    main.scrollTop = 500;
+    document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(main.classList.contains("nextArticleStill")).toBe(true);
+    expect(getComputedStyle(main).overflowY).toBe("hidden");
+    core.easyReading._functionMode = true;
+    starts[0].onEnd({ ok: true });
+    expect(main.classList.contains("nextArticleStill")).toBe(true);
+    core.easyReading._functionMode = false;
+    core.easyReading.easyReadingReachedPageEnd = false;
+    settled();
+    await nextFrame();
+    await nextFrame();
+    expect(main.classList.contains("nextArticleStill")).toBe(false);
+    expect(getComputedStyle(main).overflowY).toBe("auto");
+    expect(main.scrollTop).toBe(0);
+  });
+
+  test("失敗、取消、看門狗 ⇒ 馬上恢復，留在原來的位置", () => {
+    for (const end of ["fail", "cancel"]) {
+      const { core, main, starts } = setup();
+      main.scrollTop = 500;
+      if (end === "cancel") core.aidNavigation.openRow = () => false;
+      document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      if (end === "fail") starts[0].onEnd({ ok: false });
+      expect(main.classList.contains("nextArticleStill")).toBe(false);
+      expect(main.scrollTop).toBe(500);
+      host.remove();
+      for (const el of document.querySelectorAll("#" + NEXT_ARTICLE_VEIL_ID)) el.remove();
+    }
+  });
+
+  test("看門狗 ⇒ 恢復", () => {
+    vi.useFakeTimers();
+    try {
+      const { main } = setup();
+      document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      vi.advanceTimersByTime(45000);
+      expect(main.classList.contains("nextArticleStill")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// ── Touches once the article is drawn (#361) ───────────────────────────────
+// A swipe whose finger landed on the veil fading over the new article was
+// lost: the veil, a fixed layer over `.main`, took the touch. From the moment
+// easy reading draws the article, the veil lets every touch through, and
+// `.main` scrolls again (a touch unlocks a pull's fling hold).
+// real-input: tests/e2e/offline/mobile_next_article_fling.offline.spec.js
+describe("新文章畫好之後，遮罩不再擋觸控", () => {
+  let style;
+  beforeEach(() => {
+    style = document.createElement("style");
+    style.textContent = mainCss;
+    document.head.appendChild(style);
+  });
+  afterEach(() => style.remove());
+
+  test("開文途中遮罩擋觸控；畫好的那一刻起（還沒淡出、淡出中）都讓觸控穿過", async () => {
+    const { core, next, main, starts, settled } = setup();
+    document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const veil = document.getElementById(NEXT_ARTICLE_VEIL_ID);
+    expect(getComputedStyle(veil).pointerEvents).toBe("auto");
+    core.easyReading._functionMode = true;
+    starts[0].onEnd({ ok: true });
+    expect(getComputedStyle(veil).pointerEvents).toBe("auto");
+    core.easyReading._functionMode = false;
+    core.easyReading.easyReadingReachedPageEnd = false;
+    settled();
+    // Drawn: the veil still covers the article for a frame, letting touches through.
+    expect(veil.hidden).toBe(false);
+    expect(veil.hasAttribute("data-leaving")).toBe(false);
+    expect(getComputedStyle(veil).pointerEvents).toBe("none");
+    expect(main.classList.contains("nextArticleStill")).toBe(false);
+    expect(main.scrollTop).toBe(0);
+    await nextFrame();
+    await nextFrame();
+    expect(veil.hasAttribute("data-leaving")).toBe(true);
+    expect(getComputedStyle(veil).pointerEvents).toBe("none");
+    await sleep(400);
+    expect(veil.hidden).toBe(true);
+    // The next open's veil takes touches again.
+    next._showVeil({ title: "[閒聊] 第三篇", author: "carol" }, false);
+    expect(veil.hidden).toBe(false);
+    expect(getComputedStyle(veil).pointerEvents).toBe("auto");
+  });
+});
+
+// ── Back after the open landed, before the article is drawn (#361) ─────────
+// The open has ended with the article, which easy reading has not drawn yet:
+// a Back holds the article the reader sees, keeps the veil until the exit
+// slides it away, and brings PTT back to the list with ←.
+// real-input: tests/e2e/offline/mobile_next_article_back.offline.spec.js
+test("開好了、還沒畫出來時按返回 ⇒ hold 住、送 ← 回列表，之後不再淡出、不再開", async () => {
+  const { core, next, starts, settled } = setup();
+  const below = { layer: {}, board: "C_Chat", list: "full" };
+  const backs = [];
+  core.articleHold = {
+    held: false,
+    hold: vi.fn((o) => Object.assign(core.articleHold, { held: true, opts: o })),
+    layerBelow: () => (core.articleHold.held ? below : null),
+    backToList: vi.fn((b, onList) => backs.push(onList)),
+  };
+  document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  core.easyReading._functionMode = true;
+  starts[0].onEnd({ ok: true });
+  expect(next.opening).toBe(true);
+  expect(next.abandon()).toBe(true);
+  expect(next.opening).toBe(false);
+  expect(core.articleHold.opts).toMatchObject({ source: "nextArticle", bug: false, quiet: true, parked: false });
+  expect(core.articleHold.backToList).toHaveBeenCalledWith(below, expect.any(Function), expect.any(Function));
+  const after = vi.fn();
+  expect(next.whenAbandonSettled(after)).toBe(true);
+  // The veil stays for the exit, which slides it away.
+  expect(next.veilShown()).not.toBeNull();
+  core.easyReading._functionMode = false;
+  settled();
+  await nextFrame();
+  await nextFrame();
+  expect(document.getElementById(NEXT_ARTICLE_VEIL_ID).hasAttribute("data-leaving")).toBe(false);
+  backs[0]();
+  expect(after).toHaveBeenCalledTimes(1);
+  expect(next.whenAbandonSettled(() => {})).toBe(false);
+  next.releaseVeil();
+  expect(next.veilShown()).toBeNull();
+});
+
+// ── A row PTT no longer lists ──────────────────────────────────────────────
+// aid_navigation holds the article (a copy of it, the cover, over `.main`)
+// quietly; the veil stays up and the row after the gone one opens at once.
+// When nothing follows, the card stays on the cover with the notice.
+describe("卡片那一列 PTT 已經沒有了：略過，開下一列", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function goneSetup() {
+    const t = setup();
+    const rows = [
+      [101, listRow(101, "alice", "[閒聊] 第一篇")],
+      [102, listRow(102, "bob", "[問題] 第二篇")],
+      [103, listRow(103, "carol", "[閒聊] 第三篇")],
+    ];
+    const page = heldPage(rows, { selectedNum: 101, edgeDown: true });
+    t.core.navigationStack.articleListLayer = () => ({ listPage: { session: page } });
+    t.next._onSettled();
+    const hold = { held: false, cover: null, recovered: vi.fn(() => Object.assign(hold, { held: false, cover: null })) };
+    t.core.articleHold = hold;
+    const card = document.getElementById(NEXT_ARTICLE_ID);
+    // aid_navigation._fail: the article is held under a new cover, then the run ends.
+    const gone = (i) => {
+      const coverEl = document.createElement("div");
+      coverEl.className = "main";
+      const spacer = document.createElement("div");
+      coverEl.appendChild(spacer);
+      host.appendChild(coverEl);
+      const cover = { el: coverEl, spacer, appendEnd: (el) => coverEl.insertBefore(el, spacer) };
+      Object.assign(hold, { held: true, cover });
+      t.starts[i].onEnd({ ok: false, missed: true });
+      return cover;
+    };
+    card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    return { ...t, card, hold, gone };
+  }
+  const veil = () => document.getElementById(NEXT_ARTICLE_VEIL_ID);
+
+  test("遮罩不拿掉、.main 照樣停住，下一列馬上開：遮罩上換成它的標題，卡片回到 .main", () => {
+    const { card, hold, main, starts, gone } = goneSetup();
+    gone(0);
+    expect(veil().hidden).toBe(false);
+    expect(main.classList.contains("nextArticleStill")).toBe(true);
+    vi.advanceTimersByTime(0);
+    expect(starts[1]).toMatchObject({ num: 103 });
+    expect(hold.recovered).toHaveBeenCalledTimes(1);
+    expect(card.parentNode).toBe(main);
+    expect(veil().hidden).toBe(false);
+    expect(veil().querySelector(".nextArticleTitle").textContent).toBe("[閒聊] 第三篇");
+  });
+
+  test("下一列也沒了、列表到底 ⇒ 遮罩拿掉，終點卡在留下來的文章（覆蓋層）尾端", () => {
+    const { card, main, starts, gone } = goneSetup();
+    gone(0);
+    vi.advanceTimersByTime(0);
+    const cover = gone(1);
+    vi.advanceTimersByTime(0);
+    expect(starts).toHaveLength(2);
+    expect(veil().hidden).toBe(true);
+    expect(main.classList.contains("nextArticleStill")).toBe(false);
+    expect(card.parentNode).toBe(cover.el);
+    expect(card.nextSibling).toBe(cover.spacer);
+    expect(card.getAttribute("data-end")).toBe("last");
+  });
+
+  test("hold 被重新整理放掉（覆蓋層連卡片一起拿掉）⇒ 下一次畫卡片時回到 .main", () => {
+    const { card, hold, main, core, next, gone } = goneSetup();
+    gone(0);
+    vi.advanceTimersByTime(0);
+    const cover = gone(1);
+    vi.advanceTimersByTime(0);
+    Object.assign(hold, { held: false, cover: null });
+    cover.el.remove();
+    next._onSettled();
+    expect(card.parentNode).toBe(main);
+    expect(core.view.nextArticleCard).toBe(card);
+  });
 });

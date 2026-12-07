@@ -185,9 +185,15 @@ test('an article on the list read after a jump off its rows shows read, on the r
 // The last-read colour is on the subject read last (bbs.c currtitle): an
 // article off the layer's rows leaves no row of the list coloured (story 6).
 test('after reading an article off the list\'s rows last, no row of the list shows the last-read colour', async ({ page }) => {
-  await openFromList(page, { open: 600, nextArticle: true, thread: OFF_AND_BACK_THREAD });
+  await openFromList(page, { open: 600, thread: OFF_AND_BACK_THREAD });
   await jump(page, '=', 1);
-  await page.locator('#nextArticleCard').tap();
+  // Article 2, of another subject, by the route the next-article card takes
+  // (aid_navigation.openRow). The card itself shows no row here: article 1 is
+  // not on the list the reader saw (#361).
+  expect(await page.evaluate(() => {
+    const { articles, row } = window.__threadServer;
+    return window.__app.aidNavigation.openRow('Test', { list: 'full', text: row(articles[1], 2), num: 2 }, () => {});
+  })).toBe(true);
   await expect.poll(() => page.locator(MAIN).innerText()).toContain('Body of article 2 by');
   await expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle && !window.__app.aidNavigation.active)).toBe(true);
   await backOverList(page, { author: 'dave' });

@@ -56,6 +56,7 @@
 // WRONG article is far worse than stopping on the list. So every forward jump
 // that has a board tries to learn the AID (free URL line, else Q) — see _begin.
 
+import { noteBoardEntry } from './board_identity';
 import { parseStatusRow, parsePagerFooterContext } from './string_util';
 import { NavHistory, chooseAnchor } from './nav_history';
 import {
@@ -76,6 +77,9 @@ import { articlePresented } from './article_hold';
 import { clearSearchResultsContext } from './search_results_context';
 import { PAGE } from './page_stack';
 import { ADDRESS, articleAddress, articleListAddress } from './page_address';
+import { rowIdentity } from './row_identity';
+import { reportBug } from './bug_event';
+import { i18n } from './i18n';
 // The landing judgements of the route's steps live in the route module
 // (page_route.js); the other routes here and their callers share them.
 import {
@@ -96,7 +100,9 @@ import {
   landedOnBoard,
   landedOnBoardList,
   menuBoardLanding,
-  screenSignature
+  screenSignature,
+  boardListOnScreen,
+  NOT_ARRIVED
 } from './page_route';
 export {
   AID_NOT_FOUND_RE,
@@ -234,6 +240,14 @@ const PROGRESS_HINT_MS = 8000;
 // ← must NOT be used: leaking one to the list would leave the board.
 const KEY_DISMISS = ' ';
 
+// Enter on an article row landed in the article. Some posts open straight
+// onto a short page whose bottom row is the reading status row even if the
+// classifier hesitates: that counts too.
+function articleLanded(facts) {
+  if (facts.kind === 'article') return true;
+  return !!parseStatusRow((facts.rowTexts || [])[facts.rows - 1] || '');
+}
+
 // One navigation run, threaded through every step instead of the old
 // (aid, board, boardLower, …) parameter chain:
 //   target: where we are going — a forward jump's { board, kind:'aid', aid },
@@ -347,6 +361,11 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   this._jumpPresentation = null;
   // The run in flight reports its end to its caller alone (selectArticle's quiet).
   this._quietEnd = false;
+  // The openRow run whose row PageRoute.locate looks for now, or null.
+  this._locating = null;
+  // The reader left the page the run in flight opens an article for
+  // (abandon): it opens nothing more.
+  this._abandoned = false;
 }
 
 AidNavigation.prototype = {
@@ -358,13 +377,19 @@ AidNavigation.prototype = {
   // (`missed`: PTT answered that no such article is there). `stays`: the
   // reader's page stays shown (a digest page, #325), so the message speaks of
   // no native screen; it is not part of the result.
+  // `notice`: the message the reader sees in place of the failure's own
+  // wording (openRow's row not found); `bug`: false when the caller reported
+  // the event itself, or it is no bug; `quiet`: the notice is not shown, the
+  // caller speaks (next_article.js skipping a row PTT no longer lists).
   _fail: function(msg, failExtra) {
-    const { stays = false, ...extra } = failExtra || {};
+    const { stays = false, notice = null, bug = true, quiet = false, ...extra } = failExtra || {};
     this.active = false;
     this.opHint = null;
     // 停在哪裡都一樣：把列表 session 的外部 hold 交回靜置探針（否則列表好讀會
     // 卡在原生鏡像直到下一次開文）。身後的列表紀錄留著，回到同一份列表時還原。
-    recordFor(this._core).releaseExternal(extra.landed ? { landed: true } : undefined);
+    // An abandoned run's sessions stay parked under the article held for the
+    // Back (abandon): leaving the hold releases them.
+    if (!this._abandoned) recordFor(this._core).releaseExternal(extra.landed ? { landed: true } : undefined);
     // A run started over an easy-reading article leaves the reader on it, held
     // (#209): the frames it held still show that article. Elsewhere PTT's
     // screen is shown as it is.
@@ -373,9 +398,9 @@ AidNavigation.prototype = {
     const failed = (what) => {
       if (this._quietEnd) return;
       if (overArticle) {
-        this._core.articleHold.hold({ source: 'aidNavigation', reason: msg, text: what + msg + '，下拉重新整理以重試。' });
-      } else {
-        this._hint(what + msg + (stays ? '' : '（已停在原生畫面）'), 0, HINT_ERROR);
+        this._core.articleHold.hold({ source: 'aidNavigation', reason: msg, text: notice || what + msg + '，下拉重新整理以重試。', bug, quiet });
+      } else if (!quiet) {
+        this._hint(notice || what + msg + (stays ? '' : '（已停在原生畫面）'), 0, HINT_ERROR);
       }
     };
     if (this._refreshing) {
@@ -800,7 +825,7 @@ AidNavigation.prototype = {
   // 處理，只換中段：
   //   startBoard：停在目標板的文章列表；opts.end ⇒ 再送 End 停在板尾（最新文章＋置底）；
   //               opts.num ⇒ 改送 `<編號>⏎` 停在那一篇所在的列表頁，不開文（列更舊的頁）。
-  //   startNum：  `<編號>⏎` 停到那一篇再 ⏎ 開文（同 list_session open-jump 的指紋）。
+  //   openRow（上面）：列出來的那一篇，依列的身分在 PTT 現在的列表裡找到才開。
   // dir 'goto'：不碰返回堆疊（沒有 Q 問原文 AID、成功就 invalidate，同使用者自己換板）。
   // onEnd({ ok, error? }) 在 run 結束時呼叫一次（成功或 _fail）。
   startBoard: function(board, opts, onEnd) {
@@ -902,32 +927,72 @@ AidNavigation.prototype = {
     return true;
   },
 
-  startNum: function(board, num, onEnd) {
-    if (this.active || !board || !(num > 0)) return false;
+  // Open the article row the reader picked (a split reader's row, the
+  // next-article card, a row an agent tool listed) where PTT lists it now
+  // (#361). row = { list: 'full' | 'results', text, num }: `text` the row as
+  // the reader's list shows it, `num` its number there. PTT renumbers its
+  // lists (a deletion moves every later article up, a search renumbers its
+  // results as articles join them), so the number is only where
+  // PageRoute.locate starts looking: the row is found by its identity
+  // (row_identity.js) and confirmed on PTT's screen before Enter opens it.
+  // The full list is reached by s<board>⏎ (the escape preamble first, off a
+  // pager not proven READING). Search results have their own numbers
+  // (read.c MODE_SELECT), and s or # would leave them: ← from the article
+  // goes back to the same results (pmore returns to i_read with the search
+  // kept), so only from a pager proven READING (← means other things
+  // elsewhere). A row PTT no longer lists, or one it cannot tell apart, is
+  // not opened: the run stops on PTT's list, nothing more is sent, and the
+  // reader keeps the page with a notice (_openRowEnded). A row without an
+  // identity is refused here, nothing sent. dir 'goto': the back stack is not
+  // touched. onEnd({ ok, error?, missed? }), missed: PTT no longer lists it.
+  // row.quietGone: a row PTT no longer lists ends without the notice; the
+  // caller speaks (next_article.js skips to the row after it).
+  // The reader left the page the run in flight opens an article for (a Back
+  // during the next-article open, next_article.js#abandon): the run sends
+  // no Enter from then on and ends quietly. Stopped before its Enter, it
+  // ends { ok: false } with PTT on the list or wherever its last key left
+  // it; past it, { ok: false, opened: true } with the article PTT opened
+  // left as PTT shows it, not presented (the caller brings PTT back).
+  // The caller holds the reader's page meanwhile and speaks. Returns whether
+  // a run was in flight.
+  abandon: function() {
+    if (!this.active) return false;
+    this._abandoned = true;
+    this._quietEnd = true;
+    return true;
+  },
+
+  openRow: function(board, row, onEnd) {
+    if (this.active || !board || !row || !this._core.pageRoute) return false;
+    const results = row.list === 'results';
+    if (!results && row.list !== 'full') return false;
+    const identity = rowIdentity(row.text);
+    if (!identity || !Number.isSafeInteger(row.num) || row.num < 1) return false;
+    // Under an article held over this list of the board (a row found gone
+    // there, next_article.js#_afterGone), PTT already shows the list: the row
+    // is located on it at once, nothing sent before.
+    const onList = this._heldOverList(board, results ? 'results' : 'full');
+    if (results && !onList && this._pagerContext() !== 'reading') return false;
     this._onRunEnd = onEnd || null;
-    const run = makeRun({ board: board, kind: 'num', aid: null, num: num }, 'goto');
+    const run = makeRun({
+      board: board, kind: 'num', aid: null, num: row.num, row: identity, rowText: row.text, subList: results
+    }, 'goto');
     run.external = true;
-    this._hint('開啟 ' + board + ' 第 ' + num + ' 篇…', PROGRESS_HINT_MS);
+    run.onList = onList;
+    run.quietGone = !!row.quietGone;
+    this._hint(results ? '開啟搜尋結果第 ' + row.num + ' 篇…' : '開啟 ' + board + ' 第 ' + row.num + ' 篇…', PROGRESS_HINT_MS);
     this._begin(run);
     return true;
   },
 
-  // 搜尋結果／文摘裡的第 num 篇（next_article）：編號是子列表自己的空間（read.c MODE_SELECT
-  // 重新編號），`s<板>`、`#` 都會離開它或被拒 ⇒ 文章內 ← 回到同一份子列表（pmore 結束回
-  // i_read，搜尋條件不動），`<編號>⏎` 在子列表裡跳（read_cmd_num 的 search_num 只看目前
-  // 列表的 last_line），verify(cursorRowText) 認得游標那一列才 ⏎ 開文；認不出就停在列表，
-  // 不猜。只從已證明是 READING 的 pager 出發（← 在別的畫面意思不同）。
-  startSubNum: function(board, num, verify, onEnd) {
-    if (this.active || !board || !(num > 0) || typeof verify !== 'function') return false;
-    if (this._pagerContext() !== 'reading') return false;
-    this._onRunEnd = onEnd || null;
-    const run = makeRun({
-      board: board, kind: 'num', aid: null, num: num, subList: true, verify: verify
-    }, 'goto');
-    run.external = true;
-    this._hint('開啟搜尋結果第 ' + num + ' 篇…', PROGRESS_HINT_MS);
-    this._begin(run);
-    return true;
+  // Whether an article is held (article_hold.js) while PTT shows the board's
+  // `list` ('full' or 'results'), as a failed openRow leaves it. The list is
+  // judged as locate judged it: search results whose title lost its tail to
+  // a long board description are told by their caption (page_route.js).
+  _heldOverList: function(board, list) {
+    const buf = this._termBuf;
+    if (!this._core.articleHold?.held || buf.pageState !== 2) return false;
+    return boardListOnScreen(buf, board) === list;
   },
 
   // 斷線重連後回到原處（reconnect_resume.js；docs/reading-record.md「斷線重連」）。
@@ -1116,6 +1181,7 @@ AidNavigation.prototype = {
     this._onRunEnd = null;
     this._jumpPresentation = null;
     this._quietEnd = false;
+    this._abandoned = false;
     this._finishJumpPresentation(presentation, result, origin);
     if (cb) cb(result);
   },
@@ -1462,6 +1528,7 @@ AidNavigation.prototype = {
     // A held article (a failed run's cover) counts: the recovery runs under it.
     this._overArticle = !!this._core.articleHold &&
       (articlePresented(this._core) || !!this._core.articleHold.held);
+    this._abandoned = false;
     this.active = true;
     this._updateBackButton(); // active → hidden: no second run mid-flight
     // Claim the leaveCurrentPost that our own landing will produce — see
@@ -1510,7 +1577,12 @@ AidNavigation.prototype = {
       this._enqueuePickedLanding(run);
       return;
     }
-    // 子列表的編號（startSubNum 已驗過人在 pager）：← 回到同一份搜尋結果。
+    // openRow's row on the list PTT shows already: located there.
+    if (run.onList) {
+      this._openLocated(run);
+      return;
+    }
+    // 搜尋結果裡的一列（openRow 已驗過人在 pager）：← 回到同一份搜尋結果。
     if (run.target.subList) {
       this._enqueueBackToSubList(run);
       return;
@@ -1942,6 +2014,10 @@ AidNavigation.prototype = {
       this._enqueueAidSearch(run);
       return;
     }
+    if (run.target.row) {
+      this._openLocated(run);
+      return;
+    }
     if (run.target.num != null) {
       this._enqueueNumJump(run);
       return;
@@ -1971,9 +2047,10 @@ AidNavigation.prototype = {
     this._endRun({ ok: true });
   },
 
-  // `<編號>⏎`：落地指紋同 list_session 的 open-jump（游標停在該編號、在條目區、
-  // 行首）。fullRepaint：跳到游標已在的那列時 server 零回應（見 list_session
-  // _enqueueCursorSyncJump）。刪除文／鎖文按 ⏎ 開不出來 ⇒ 由 _enqueueOpen 逾時失敗。
+  // `<編號>⏎` for the agent's older page (startBoard opts.num): PTT's list
+  // page with that number, nothing opened. 落地指紋同 list_session 的 open-jump
+  // （游標停在該編號、在條目區、行首）。fullRepaint：跳到游標已在的那列時 server
+  // 零回應（見 list_session _enqueueCursorSyncJump）。
   _enqueueNumJump: function(run) {
     const self = this;
     const num = run.target.num;
@@ -1988,19 +2065,10 @@ AidNavigation.prototype = {
       probeTimeoutMs: STEP_PROBE_WINDOW_MS,
       hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
-        if (!numJumpLanded(facts, num)) return false;
-        return { cursorRowText: (facts.rowTexts || [])[facts.curY] || '' };
+        return numJumpLanded(facts, num);
       },
-      onDone: function(result) {
-        // 子列表（startSubNum）：游標那一列要是呼叫端要的那篇才開（搜尋結果可能已經不是
-        // 快照裡那一份）。認不出 ⇒ 停在列表。
-        if (run.target.verify && !run.target.verify(result.cursorRowText)) {
-          self._fail('第 ' + num + ' 篇已不是原本那篇');
-          return;
-        }
-        // agent 列更舊的頁（startBoard opts.num）：停在列表，不開。
-        if (run.target.listOnly) self._finishGoto(run);
-        else self._enqueueOpen(run);
+      onDone: function() {
+        self._finishGoto(run);
       },
       onFail: function(reason) {
         self._fail(reason === 'miss' ? '找不到第 ' + num + ' 篇' : '跳至第 ' + num + ' 篇逾時');
@@ -2099,6 +2167,7 @@ AidNavigation.prototype = {
     const self = this;
     const board = run.target.board;
     const boardLower = run.boardLower;
+    noteBoardEntry(board);
     this._queue.enqueue({
       keys: (dismissFirst ? KEY_DISMISS : '') + 's' + board + '\r',
       kind: 'aid-board-jump',
@@ -2199,7 +2268,7 @@ AidNavigation.prototype = {
     });
   },
 
-  // startSubNum 的第一步：文章內 ← 回到同一板的子列表（搜尋結果／文摘）。落在完整列表
+  // openRow 搜尋結果的第一步：文章內 ← 回到同一板的子列表（搜尋結果／文摘）。落在完整列表
   // （認不出的版本差異）不算：那裡的編號是另一個空間，等到逾時、停在 PTT 給的畫面。
   _enqueueBackToSubList: function(run) {
     const self = this;
@@ -2221,7 +2290,7 @@ AidNavigation.prototype = {
         return landed && landed.sub ? landed : false;
       },
       onDone: function() {
-        self._enqueueNumJump(run);
+        self._openLocated(run);
       },
       onFail: function(reason) {
         self._fail('回到搜尋結果失敗（' + reason + '）');
@@ -2318,6 +2387,127 @@ AidNavigation.prototype = {
     this._enqueueAidSearch(run);
   },
 
+  // The article is open (Enter answered with it): hand it the list row it was
+  // opened from (the identity of an article without a header, #77), unlock,
+  // hand over to easy reading, and end the run as its direction ends it.
+  _opened: function(run, rowContext) {
+    // Opened after the reader left (abandon): PTT shows the article, which
+    // nothing presents; the caller brings PTT back to the list.
+    if (this._abandoned) {
+      this.active = false;
+      this.opHint = null;
+      this._history.invalidate();
+      this._updateBackButton();
+      this._endRun({ ok: false, error: 'abandoned', opened: true });
+      return;
+    }
+    this._view.adoptListRowContext(rowContext);
+    if (run.dir === 'refresh') {
+      // 同下面的 ORDER INVARIANT：_finishRefresh 先解鎖 active 再交給好讀。
+      this._finishRefresh(run);
+      return;
+    }
+    this.active = false;
+    // ORDER INVARIANT: unlock `active` FIRST, then hand over to easy reading.
+    // easy_reading._send's first gate is `if (aidNavigation.active) return`, so
+    // calling enterEasyReading() before the unlock would let the PageDown its
+    // replayed notify queues be swallowed whole — the article would sit on page
+    // one with the paging transaction already marked in-flight.
+    //
+    // And BEFORE requestScrollRestore below: the restore is driven by
+    // _onViewUpdated, which only runs while easy reading is accumulating.
+    //
+    // Why this call is needed at all: the target article arrives on a 0→3
+    // settle edge (the preceding AID-search screen has a blank footer row —
+    // see _enqueueAidSearch — so it settles as pageState 0), which
+    // nextEasyReadingState deliberately does not accept. See
+    // nextEasyReadingExternalLanding.
+    if (this._core.easyReading && this._core.easyReading.ensureEnabledOnArticle)
+      this._core.easyReading.ensureEnabledOnArticle(true);
+    // Only here — with the article really open — does the stack move.
+    let origin;
+    if (run.dir === 'return') {
+      this.opHint = null;
+      // Not a jump: the back stack stays as it was before it.
+      this._history.abort();
+      this._updateBackButton();
+      // 決策表 'article-aid-jump' fail：回原列（好讀的還原是請求，累積到位才套用）。
+      recordFor(this._core).end(run.bookmark, 'fail', { only: 'article' });
+      recordFor(this._core).releaseExternal();
+      this._endRun({ ok: false, missed: true, returned: true });
+      return;
+    } else if (run.dir === 'reopen') {
+      this.opHint = null;
+      // 決策表 'aid-board-pick' cancel：回原列（好讀的還原是請求，累積到位才套用）。
+      recordFor(this._core).end(run.bookmark, 'cancel', { only: 'article' });
+      this._updateBackButton();
+      this._hint('已回到原文', 1200);
+    } else if (run.dir === 'goto') {
+      this.opHint = null;
+      this._history.invalidate();
+      this._updateBackButton();
+      // A pinned article has no number: it is named by its place among them.
+      const t = run.target;
+      const what = t.pinnedIndex != null ? ' ' + t.board + ' 第 ' + (t.pinnedIndex + 1) + ' 篇置底文' : '第 ' + t.num + ' 篇';
+      if (!run.quiet) this._hint('已開啟' + what, 1200);
+    } else {
+      origin = this._history.commitJump();
+      this._updateBackButton();
+      // Replace the long-lived "跳至…" progress banner (15s) with a short
+      // confirmation so it fades right away instead of lingering into the
+      // opened article.
+      this._hint('已跳至 #' + run.target.aid, 1200);
+    }
+    recordFor(this._core).releaseExternal();
+    this._endRun({ ok: true }, origin);
+  },
+
+  // openRow's row where PTT lists it now: PageRoute.locate finds it by its
+  // identity on the list PTT shows (the full list, or the search results ←
+  // went back to), confirms it, then sends Enter (expect: the article) at once
+  // after the confirmation (#361). Nothing is sent for the row before that.
+  _openLocated: function(run) {
+    if (this._abandoned) return this._fail('已離開');
+    const t = run.target;
+    // The identity of an article without a header (#77): the row the reader
+    // picked, the same article the confirmed row of PTT's list shows.
+    const rowContext = articleContextFromListRow(t.rowText, t.board);
+    const enter = { keys: '\r', kind: 'aid-open', fullRepaint: false, expect: articleLanded, when: () => !this._abandoned };
+    const target = { board: t.board, list: t.subList ? 'results' : 'full', row: t.row, lastNum: t.num, act: enter };
+    this._locating = run;
+    if (!this._core.pageRoute.locate(target, result => this._openRowEnded(run, rowContext, result))) {
+      this._locating = null;
+      this._fail('開啟文章失敗（無法定位第 ' + t.num + ' 篇）');
+    }
+  },
+
+  // How openRow's locate ended. A row PTT no longer lists, or one locate cannot
+  // tell apart, opens nothing: PTT stays on its list (the last verified
+  // screen), nothing more is sent, and the reader keeps the page, an article
+  // held with the notice (_fail), as the list's own open does
+  // (list_session._openNotLocated). PTT that stopped answering, or an Enter
+  // PTT did not answer with the article, is the open failing. A disconnect
+  // ends the run quietly: the reconnect takes over.
+  _openRowEnded: function(run, rowContext, result) {
+    if (this._locating !== run) return;
+    this._locating = null;
+    if (result.arrived) return this._opened(run, rowContext);
+    if (this._abandoned) return this._fail('已離開');
+    const reason = result.reason;
+    const num = run.target.num;
+    if (reason === NOT_ARRIVED.DISCONNECTED) {
+      this._quietEnd = true;
+      return this._fail('畫面已變更');
+    }
+    if (reason === NOT_ARRIVED.SUPERSEDED) return this._fail('畫面已變更');
+    if (result.stoppedAt === 'act' || reason === NOT_ARRIVED.TIMEOUT)
+      return this._fail('開啟文章失敗（' + (reason === NOT_ARRIVED.TIMEOUT ? 'timeout' : 'miss') + '）');
+    if (reason === NOT_ARRIVED.GONE)
+      return this._fail('第 ' + num + ' 篇已不在列表中', { notice: i18n('stack_articleGone'), bug: false, missed: true, quiet: run.quietGone });
+    reportBug(this._core, 'aidNavigation', 'openRowNotLocated', { locate: reason, stoppedAt: result.stoppedAt || null });
+    this._fail('列表中找不到第 ' + num + ' 篇（' + reason + '）', { notice: i18n('list_articleNotLocated'), bug: false });
+  },
+
   // Step 3: ⏎ opens the article under the cursor. The article settle also
   // drives the normal handoffs (list session → suspended; easy reading
   // re-enters on its settled edge), so finishing here is just an unlock.
@@ -2345,69 +2535,10 @@ AidNavigation.prototype = {
       probeTimeoutMs: STEP_PROBE_WINDOW_MS,
       hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
-        if (facts.kind === 'article') return true;
-        // Some posts open straight onto a short page whose bottom row is the
-        // reading status row even if the classifier hesitates — accept that too.
-        const lastRow = facts.rowTexts[facts.rows - 1] || '';
-        return !!parseStatusRow(lastRow);
+        return articleLanded(facts);
       },
       onDone: function() {
-        self._view.adoptListRowContext(rowContext);
-        if (run.dir === 'refresh') {
-          // 同下面的 ORDER INVARIANT：_finishRefresh 先解鎖 active 再交給好讀。
-          self._finishRefresh(run);
-          return;
-        }
-        self.active = false;
-        // ORDER INVARIANT: unlock `active` FIRST, then hand over to easy reading.
-        // easy_reading._send's first gate is `if (aidNavigation.active) return`, so
-        // calling enterEasyReading() before the unlock would let the PageDown its
-        // replayed notify queues be swallowed whole — the article would sit on page
-        // one with the paging transaction already marked in-flight.
-        //
-        // And BEFORE requestScrollRestore below: the restore is driven by
-        // _onViewUpdated, which only runs while easy reading is accumulating.
-        //
-        // Why this call is needed at all: the target article arrives on a 0→3
-        // settle edge (the preceding AID-search screen has a blank footer row —
-        // see _enqueueAidSearch — so it settles as pageState 0), which
-        // nextEasyReadingState deliberately does not accept. See
-        // nextEasyReadingExternalLanding.
-        if (self._core.easyReading && self._core.easyReading.ensureEnabledOnArticle)
-          self._core.easyReading.ensureEnabledOnArticle(true);
-        // Only here — with the article really open — does the stack move.
-        let origin;
-        if (run.dir === 'return') {
-          self.opHint = null;
-          // Not a jump: the back stack stays as it was before it.
-          self._history.abort();
-          self._updateBackButton();
-          // 決策表 'article-aid-jump' fail：回原列（好讀的還原是請求，累積到位才套用）。
-          recordFor(self._core).end(run.bookmark, 'fail', { only: 'article' });
-          recordFor(self._core).releaseExternal();
-          self._endRun({ ok: false, missed: true, returned: true });
-          return;
-        } else if (run.dir === 'reopen') {
-          self.opHint = null;
-          // 決策表 'aid-board-pick' cancel：回原列（好讀的還原是請求，累積到位才套用）。
-          recordFor(self._core).end(run.bookmark, 'cancel', { only: 'article' });
-          self._updateBackButton();
-          self._hint('已回到原文', 1200);
-        } else if (run.dir === 'goto') {
-          self.opHint = null;
-          self._history.invalidate();
-          self._updateBackButton();
-          if (!run.quiet) self._hint('已開啟第 ' + run.target.num + ' 篇', 1200);
-        } else {
-          origin = self._history.commitJump();
-          self._updateBackButton();
-          // Replace the long-lived "跳至…" progress banner (15s) with a short
-          // confirmation so it fades right away instead of lingering into the
-          // opened article.
-          self._hint('已跳至 #' + run.target.aid, 1200);
-        }
-        recordFor(self._core).releaseExternal();
-        self._endRun({ ok: true }, origin);
+        self._opened(run, rowContext);
       },
       onFail: function(reason) {
         self._fail('開啟文章失敗（' + reason + '）');

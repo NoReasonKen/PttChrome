@@ -14,6 +14,8 @@ import { parsePagerFooterContext } from './string_util';
 import { EMPTY_TOOLBAR_CONTEXT } from './mobile_toolbar';
 import { recordFor } from './reading_record';
 import { reportBug } from './bug_event';
+import { KEY_LEFT, PRESS_ANY_KEY_RE, boardListOnScreen, titleList } from './page_route';
+import { boardNameFromKey } from './screen_titles';
 import { HINT_ERROR } from './status_hint';
 import { i18n } from './i18n';
 
@@ -68,6 +70,8 @@ export class ArticleHold {
     // is parked, which lets the directory go.
     this.gemKey = null;
     this._runGemKey = null;
+    // The held operation's own retry (retryWith), or null.
+    this._retry = null;
   }
 
   // An operation PttChrome runs itself over an easy-reading article (a long
@@ -190,8 +194,9 @@ export class ArticleHold {
   // cover, when one is up: an operation inside the run, such as the AID
   // navigation of a jump by code, may hold the article itself); `parked`:
   // the caller already parked the sessions and entered the native mirror;
-  // `bug`: false when the stop is by design, which is no bug event.
-  hold({ source, reason, message, text, cover, appBar, parked = false, bug = true }) {
+  // `bug`: false when the stop is by design, which is no bug event; `quiet`:
+  // no notice flashes, the caller speaks.
+  hold({ source, reason, message, text, cover, appBar, parked = false, bug = true, quiet = false }) {
     const core = this.core;
     if (this._runCover) {
       if (cover) this._dropRunCover();
@@ -216,7 +221,7 @@ export class ArticleHold {
       }
       core._refreshScreenContext?.();
     }
-    core.view.flashListHint?.(text || i18n(message), NOTICE_MS, HINT_ERROR);
+    if (!quiet) core.view.flashListHint?.(text || i18n(message), NOTICE_MS, HINT_ERROR);
   }
 
   // The App Bar stays the article's: locked while an operation runs; once
@@ -240,6 +245,20 @@ export class ArticleHold {
   retry() {
     if (!this.held) return false;
     const core = this.core;
+    // Over the list layer the article was opened from, the operation that
+    // held it opens the article again from that list (retryWith), from
+    // whatever screen PTT shows: it refuses what it cannot reach.
+    if (this._retry && this.layerBelow()) {
+      // A box PTT left over that list is closed first (closeBox).
+      const box = this.boxBelow();
+      if (box) {
+        const retry = this._retry;
+        const failed = () => core.view.flashListHint?.(i18n('articleHold_retryTimeout'), NOTICE_MS, HINT_ERROR);
+        this.closeBox(box, () => this.held && this._retry === retry && !retry() && failed(), failed);
+        return true;
+      }
+      if (this._retry()) return true;
+    }
     // A gem item is never refreshed as its board's article: PTT showing it
     // still is presented as it is (articleShown).
     const gemShown = this.gemKey ? articleShown(core, this.gemKey) : null;
@@ -267,6 +286,94 @@ export class ArticleHold {
       core.listSession.beginExternalNavigation({ fromIdle: true });
     }
     recordFor(core).releaseExternal({ landed: true });
+    return true;
+  }
+
+  // The held operation's own retry for a pull while PTT shows the list the
+  // article was opened from (listBelow): `fn()` opens the article again from
+  // that list, keeping the reader's layers, and returns whether it started.
+  // A failed open holds the article again; the retry stays until the hold
+  // is released.
+  retryWith(fn) {
+    if (this.held) this._retry = typeof fn === 'function' ? fn : null;
+  }
+
+  // The list the held article was opened from (#361: an open from that
+  // list, such as the next-article card's, stopped): { layer, board, list }
+  // of the live layer right below the article
+  // (NavigationStack.articleListLayer), whatever PTT shows, or null.
+  layerBelow() {
+    if (!this.held) return null;
+    const layer = this.core.navigationStack?.articleListLayer?.();
+    const page = layer?.listPage?.session;
+    const board = page ? boardNameFromKey(page.boardName) : null;
+    return board ? { layer, board, list: page.selectMode ? 'results' : 'full' } : null;
+  }
+
+  // The list below the held article (layerBelow) when PTT shows it, as an
+  // open from it that stopped leaves it, or null.
+  listBelow() {
+    const below = this.layerBelow();
+    if (!below || this.core.buf?.pageState !== 2) return null;
+    return boardListOnScreen(this.core.buf, below.board) === below.list ? below : null;
+  }
+
+  // A pressanykey box PTT left over the list below the held article (an open
+  // from it answered with a message: vtuikit.c#vmsg over the list): that
+  // list (layerBelow) when PTT shows its title row under the box, or null.
+  boxBelow() {
+    const below = this.layerBelow();
+    const buf = this.core.buf;
+    if (!below || typeof buf?.getRowText !== 'function') return null;
+    if (!PRESS_ANY_KEY_RE.test(buf.getRowText(buf.rows - 1, 0, buf.cols))) return null;
+    return titleList(buf.getRowText(0, 0, buf.cols), below.board.toLowerCase()) ? below : null;
+  }
+
+  // Closes that box (boxBelow) with one key, as the page route closes PTT's
+  // boxes (Space: were the box already gone, a page down on the list), then
+  // `onList()` once PTT shows `below`'s list again, or `onFail(reason)`.
+  closeBox(below, onList, onFail) {
+    const buf = this.core.buf;
+    this.core.commandQueue.enqueue({
+      keys: ' ',
+      kind: 'article-hold-box',
+      fullRepaint: true,
+      expect: () => boardListOnScreen(buf, below.board) === below.list && !PRESS_ANY_KEY_RE.test(buf.getRowText(buf.rows - 1, 0, buf.cols)),
+      onDone: () => onList?.(),
+      onFail: reason => onFail?.(reason)
+    });
+  }
+
+  // PTT shows the article an open from the list below (layerBelow) opened
+  // after the reader had left it (next_article.js#abandon): ←, which
+  // returns from an article to the list it was opened from (search results
+  // stay), then `onList()` once PTT shows `below`'s list, or
+  // `onFail(reason)`.
+  backToList(below, onList, onFail) {
+    const buf = this.core.buf;
+    this.core.commandQueue.enqueue({
+      keys: KEY_LEFT,
+      kind: 'article-hold-back',
+      fullRepaint: true,
+      expect: () => buf.pageState === 2 && boardListOnScreen(buf, below.board) === below.list,
+      onDone: () => onList?.(),
+      onFail: reason => onFail?.(reason)
+    });
+  }
+
+  // Back from the held article to the list below it (layerBelow), which a
+  // Back has revealed: no key is sent. The hold is released and the list
+  // session takes PTT's list over, showing the revealed layer's rows
+  // (list_session.endExternalNavigation, #358). When PTT shows another screen
+  // (listBelow fails), the caller closes PTT's box over the list (closeBox)
+  // or brings PTT to the list by its route.
+  // Returns whether it left.
+  leaveToList() {
+    if (!this.held) return false;
+    const core = this.core;
+    this._release();
+    core.easyReading?.settleFunctionMode();
+    recordFor(core).releaseExternal();
     return true;
   }
 
@@ -301,6 +408,7 @@ export class ArticleHold {
   _release() {
     this.held = false;
     this.gemKey = null;
+    this._retry = null;
     this.cover?.destroy();
     this.cover = null;
     this.appBar = null;

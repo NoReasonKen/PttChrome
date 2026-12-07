@@ -22,6 +22,8 @@ import { parseStatusRow } from "../../src/js/string_util";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { recordSearchResults, readSearchResultsContext } from "../../src/js/search_results_context";
 import { digestAddress } from "../../src/js/page_address";
+import { i18n, setupI18n } from "../../src/js/i18n";
+import { BUG_TAG } from "../../src/js/bug_event";
 
 vi.useFakeTimers();
 
@@ -2041,7 +2043,7 @@ describe("refresh（重新整理本篇）", () => {
   });
 });
 
-describe("agent 工具的跳法（startBoard／startNum）", () => {
+describe("agent 工具的跳法（startBoard）", () => {
   const atMainMenu = h => {
     h.termBuf.rowTexts = MAIN_MENU_SCREEN;
   };
@@ -2086,24 +2088,6 @@ describe("agent 工具的跳法（startBoard／startNum）", () => {
     expect(h.nav.active).toBe(true);
   });
 
-  test("startNum：板跳 → <編號>⏎ → ⏎ 開文，好讀接手，onEnd ok", () => {
-    const h = makeHarness();
-    atMainMenu(h);
-    const ends = [];
-    expect(h.nav.startNum("Gossiping", 780297, r => ends.push(r))).toBe(true);
-    settle(h.queue, facts("clean-list", { boardName: "gossiping" }));
-    expect(h.sent[1]).toBe("780297\r\f");
-    // 游標停在別篇 ⇒ 還沒落地
-    settle(h.queue, facts("transient", { boardName: "gossiping", cursorRowNum: 780296, curY: 9 }));
-    expect(h.sent.length).toBe(2);
-    settle(h.queue, facts("transient", { boardName: "gossiping", cursorRowNum: 780297, curY: 10 }));
-    expect(h.sent[2]).toBe("\r\f");
-    settle(h.queue, facts("article"));
-    expect(h.nav.active).toBe(false);
-    expect(h.core.easyReading.ensureCalls).toBe(1);
-    expect(ends).toEqual([{ ok: true }]);
-  });
-
   test("板名錯（落不了地）⇒ onEnd ok:false 帶原因，解鎖", () => {
     const h = makeHarness();
     atMainMenu(h);
@@ -2121,9 +2105,8 @@ describe("agent 工具的跳法（startBoard／startNum）", () => {
     const h = makeHarness();
     atMainMenu(h);
     h.nav.startBoard("Gossiping", {});
-    expect(h.nav.startNum("Gossiping", 1)).toBe(false);
+    expect(h.nav.openRow("Gossiping", { list: "full", text: "    101 +  11/20 dave         □ [Talk] Post", num: 101 })).toBe(false);
     expect(h.nav.startPinned("Gossiping", 0)).toBe(false);
-    expect(makeHarness().nav.startNum("Gossiping", 0)).toBe(false);
     expect(makeHarness().nav.startBoard("", {})).toBe(false);
     expect(makeHarness().nav.startBoard("Gossiping", { num: 0 })).toBe(false);
     expect(makeHarness().nav.startPinned("Gossiping", -1)).toBe(false);
@@ -2173,6 +2156,8 @@ describe("agent 工具的跳法（startBoard／startNum）", () => {
     settle(h.queue, facts("article"));
     expect(h.nav.active).toBe(false);
     expect(ends).toEqual([{ ok: true }]);
+    // Named by its place among the pinned articles: it has no number.
+    expect(h.hints[h.hints.length - 1]).toBe("已開啟 Gossiping 第 1 篇置底文");
   });
 
   test("startPinned：游標已在那一篇 ⇒ 不送 ↑，直接 ⏎", () => {
@@ -2719,85 +2704,234 @@ describe("AidNavigation 指定看板（preparePicked → continuePicked）", () 
 });
 
 // ---------------------------------------------------------------------------
-// startSubNum（next_article 的搜尋結果換文）：搜尋結果的編號是子列表自己的空間
-// （read.c MODE_SELECT 重新編號），s<板>／# 都會離開它 ⇒ 文章內 ← 回到同一份結果
-// → `<編號>⏎`（read_cmd_num 只看目前列表）→ 游標那列認得出才 ⏎。
-// C_Chat 搜「史萊姆」開第 317 篇，讀到文末沒有下一篇卡片。
+// openRow (#361): the split reader, the next-article card and the agent tool
+// open the row the reader picked where PTT lists it now. PTT renumbers its
+// lists (a deletion moves every later article up; a search renumbers its
+// results as articles join them), so PageRoute.locate finds the row by its
+// identity and confirms it on PTT's screen before Enter. A row PTT no longer
+// lists, or one it cannot tell apart, opens nothing.
+// real-input: tests/e2e/offline/mobile_article_open_locate.offline.spec.js
 // ---------------------------------------------------------------------------
-describe("AidNavigation.startSubNum：搜尋結果裡的第 N 篇", () => {
-  const subList = (rows, cursorRow) => {
-    const rowTexts = new Array(24).fill("");
-    rowTexts[0] = "【板主:someone】[希洽] 這裡是希洽版                      系列《C_Chat》";
-    rowTexts[2] = "   編號    日 期 作  者       文  章  標  題                    人氣:2";
-    rows.forEach((t, i) => (rowTexts[3 + i] = i === cursorRow ? ">" + t.slice(1) : t));
-    rowTexts[23] = " 系列文章  (^P)發表 (y)回應 (X)推文 (d)刪除 (→)閱讀 (b)進板  (←)離開 (h)說明 ";
-    return rowTexts;
+describe("AidNavigation.openRow: the picked row, found where PTT lists it now", () => {
+  beforeAll(() => setupI18n());
+  // bbs.c#readdoent's columns.
+  const row = (num, author, title, cursor = false) => {
+    const text = `${String(num).padStart(7)} +  11/20 ${author.padEnd(13)}□ ${title}`;
+    return cursor ? ">" + text.slice(1) : text;
   };
-  const ROWS = [
-    "    317   3 10/20 hanx5566     □ [閒聊] 持續狩獵史萊姆300年 10月最終卷",
-    "    318  12 10/20 someone      □ [26秋] 轉生史萊姆 五期 03"
-  ];
-  const at = (rowTexts, curY, cursorRowNum) =>
-    facts("clean-list", { boardName: "C_Chat", rowTexts, curY, cursorRowNum });
-  const verifier = (want) => {
-    const calls = [];
-    const fn = (text) => {
-      calls.push(text);
-      return text.includes(want);
-    };
-    fn.calls = calls;
-    return fn;
+  // A page of PTT's list: `nums` on rows 3.., the cursor on `cursorNum`.
+  const page = ({ results = false, board = "Test", nums, cursorNum, titleOf = n => "[Talk] Post " + n }) => {
+    const rowTexts = new Array(24).fill("");
+    rowTexts[0] = "【板主：test】" + (results ? "系列《" + board + "》" : "看板《" + board + "》");
+    rowTexts[1] = "[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄";
+    rowTexts[2] = "  編號    日 期 作  者       文  章  標  題";
+    nums.forEach((n, i) => (rowTexts[3 + i] = row(n, "dave", titleOf(n), n === cursorNum)));
+    rowTexts[23] = (results ? " 系列文章 " : " 文章列表 ") + " (y)回應 (X)推文 (←)離開 ";
+    const curY = 3 + nums.indexOf(cursorNum);
+    return { rowTexts, curY };
+  };
+  const listFacts = (p, cursorRowNum) =>
+    facts("clean-list", { boardName: "Test", rowTexts: p.rowTexts, curY: p.curY, cursorRowNum });
+  // PTT's list after the step that brought PTT there: the screen the first
+  // locate step reads while the queue is idle.
+  const showList = (h, p) => {
+    h.termBuf.rowTexts = p.rowTexts;
+    h.termBuf.cur_y = p.curY;
+  };
+  const range = (from, count) => Array.from({ length: count }, (_, i) => from + i);
+  const PICKED = row(118, "dave", "[Talk] Post 118");
+
+  // From the main menu (the agent tool's usual start): s<board>⏎ lands on the
+  // full list, PTT's cursor where it was.
+  const toFullList = (h, landing) => {
+    h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+    const ends = [];
+    expect(h.nav.openRow("Test", { list: "full", text: PICKED, num: 118 }, r => ends.push(r))).toBe(true);
+    expect(h.sent).toEqual(["sTest\r\f"]);
+    showList(h, landing);
+    settle(h.queue, listFacts(landing, null));
+    return ends;
   };
 
-  test("← 回搜尋結果 → 318⏎ → 游標那列認得出 → ⏎ 開文；不送 s／#", () => {
+  test("a row that did not move: its number, confirmed under the cursor, then Enter opens it", () => {
     const h = makeHarness();
-    const ends = [];
-    const verify = verifier("轉生史萊姆 五期 03");
-    expect(h.nav.startSubNum("C_Chat", 318, verify, (r) => ends.push(r))).toBe(true);
-    expect(h.sent).toEqual(["\x1b[D\f"]);
-    settle(h.queue, at(subList(ROWS, 0), 3, 317));
-    expect(h.sent[1]).toBe("318\r\f");
-    settle(h.queue, at(subList(ROWS, 1), 4, 318));
-    expect(verify.calls).toEqual([subList(ROWS, 1)[4]]);
-    expect(h.sent[2]).toBe("\r\f");
+    const ends = toFullList(h, page({ nums: range(101, 20), cursorNum: 101 }));
+    expect(h.sent.at(-1)).toBe("118\r\f");
+    settle(h.queue, listFacts(page({ nums: range(101, 20), cursorNum: 118 }), 118));
+    expect(h.sent.at(-1)).toBe("\r");
     settle(h.queue, facts("article"));
     expect(h.nav.active).toBe(false);
+    expect(h.core.easyReading.ensureCalls).toBe(1);
     expect(ends).toEqual([{ ok: true }]);
-    expect(h.sent.some((s) => s.startsWith("s") || s.startsWith("#"))).toBe(false);
+    expect(h.nav.canGoBack()).toBe(false);
   });
 
-  test("游標那列不是要的那篇（搜尋結果已經不是快照那一份）⇒ 不 ⏎，停在列表、onEnd ok:false", () => {
+  // A Back during the next-article open (next_article.js#abandon): the run
+  // sends no Enter from then on, ends quietly, and leaves the sessions
+  // parked for the hold the Back made.
+  test("abandoned before Enter: the row is located but not opened, and the run ends quietly with PTT on the list", () => {
     const h = makeHarness();
-    const ends = [];
-    h.nav.startSubNum("C_Chat", 318, verifier("別篇"), (r) => ends.push(r));
-    settle(h.queue, at(subList(ROWS, 0), 3, 317));
-    settle(h.queue, at(subList(ROWS, 1), 4, 318));
-    expect(h.sent).toEqual(["\x1b[D\f", "318\r\f"]);
+    h.core.listSession.endExternalNavigation = vi.fn();
+    const ends = toFullList(h, page({ nums: range(101, 20), cursorNum: 101 }));
+    expect(h.sent.at(-1)).toBe("118\r\f");
+    const hints = h.hints.length;
+    expect(h.nav.abandon()).toBe(true);
+    settle(h.queue, listFacts(page({ nums: range(101, 20), cursorNum: 118 }), 118));
+    expect(h.sent).not.toContain("\r");
     expect(h.nav.active).toBe(false);
+    expect(ends).toEqual([expect.objectContaining({ ok: false })]);
+    expect(ends[0].opened).toBeUndefined();
+    expect(h.hints.slice(hints)).toEqual([]);
+    expect(h.core.listSession.endExternalNavigation).not.toHaveBeenCalled();
+    expect(h.core.easyReading.ensureCalls).toBe(0);
+    expect(h.nav.abandon()).toBe(false);
+  });
+
+  test("abandoned while the board is entered: nothing of the list is located, nothing more is sent", () => {
+    const h = makeHarness();
+    h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+    const ends = [];
+    h.nav.openRow("Test", { list: "full", text: PICKED, num: 118 }, r => ends.push(r));
+    h.nav.abandon();
+    const landing = page({ nums: range(101, 20), cursorNum: 101 });
+    showList(h, landing);
+    settle(h.queue, listFacts(landing, null));
+    expect(h.sent).toEqual(["sTest\r\f"]);
     expect(ends).toEqual([expect.objectContaining({ ok: false })]);
   });
 
-  test("← 落在完整列表（不是搜尋結果）⇒ 不跳號（那裡的編號是另一個空間）", () => {
+  test("abandoned after Enter: the article PTT opened is not handed to easy reading, and the run says it opened", () => {
+    const h = makeHarness();
+    h.core.listSession.endExternalNavigation = vi.fn();
+    const ends = toFullList(h, page({ nums: range(101, 20), cursorNum: 101 }));
+    settle(h.queue, listFacts(page({ nums: range(101, 20), cursorNum: 118 }), 118));
+    expect(h.sent.at(-1)).toBe("\r");
+    h.nav.abandon();
+    settle(h.queue, facts("article"));
+    expect(h.nav.active).toBe(false);
+    expect(ends).toEqual([expect.objectContaining({ ok: false, opened: true })]);
+    expect(h.core.easyReading.ensureCalls).toBe(0);
+    expect(h.core.listSession.endExternalNavigation).not.toHaveBeenCalled();
+  });
+
+  test("renumbered: four articles above it were deleted, so it is found and opened under its new number", () => {
+    const h = makeHarness();
+    // PTT's 118 is now another article: the picked one is 114.
+    const now = page({ nums: range(101, 20), cursorNum: 118, titleOf: n => "[Talk] Post " + (n + 4) });
+    const ends = toFullList(h, page({ nums: range(101, 20), cursorNum: 101, titleOf: n => "[Talk] Post " + (n + 4) }));
+    settle(h.queue, listFacts(now, 118));
+    // Not Enter on PTT's 118: the cursor goes to the row first.
+    expect(h.sent.at(-1)).toBe("114\r\f");
+    settle(h.queue, listFacts(page({ nums: range(101, 20), cursorNum: 114, titleOf: n => "[Talk] Post " + (n + 4) }), 114));
+    expect(h.sent.at(-1)).toBe("\r");
+    settle(h.queue, facts("article"));
+    expect(ends).toEqual([{ ok: true }]);
+  });
+
+  test("gone: no page near its number shows it, so nothing is opened and the reader is told", () => {
+    const h = makeHarness();
+    const without = { nums: range(101, 20), titleOf: n => "[Talk] Other " + n };
+    const ends = toFullList(h, page({ ...without, cursorNum: 101 }));
+    const sentBefore = h.sent.length;
+    // Every page PTT answers with is the same last page: the list is short.
+    for (let i = 0; i < 3 && h.nav.active; ++i) settle(h.queue, listFacts(page({ ...without, cursorNum: 120 }), 120));
+    expect(h.nav.active).toBe(false);
+    expect(h.sent.slice(sentBefore).every(k => /^\d+\r\f$/.test(k))).toBe(true);
+    expect(h.sent).not.toContain("\r");
+    expect(ends).toEqual([expect.objectContaining({ ok: false, missed: true })]);
+    expect(h.hints.at(-1)).toBe(i18n("stack_articleGone"));
+  });
+
+  test("ambiguous: two rows of PTT's page show it, so nothing is opened, the reader is told, and a bug is logged", () => {
+    const h = makeHarness();
+    const bugs = [];
+    h.core.debugRecorder = { log: (tag, info) => tag === BUG_TAG && bugs.push(info) };
+    const twice = { nums: range(101, 20), titleOf: n => (n === 118 || n === 119 ? "[Talk] Post 118" : "[Talk] Post " + n) };
+    const ends = toFullList(h, page({ ...twice, cursorNum: 101 }));
+    settle(h.queue, listFacts(page({ ...twice, cursorNum: 118 }), 118));
+    expect(h.nav.active).toBe(false);
+    expect(h.sent).not.toContain("\r");
+    expect(ends).toEqual([expect.objectContaining({ ok: false })]);
+    expect(ends[0].missed).toBeUndefined();
+    expect(h.hints.at(-1)).toBe(i18n("list_articleNotLocated"));
+    expect(bugs).toEqual([expect.objectContaining({ source: "aidNavigation", reason: "openRowNotLocated" })]);
+  });
+
+  test("over an easy-reading article, a row not found holds the article with the notice, logged once", () => {
+    const h = makeHarness();
+    h.core.view = h.view;
+    h.core.buf = h.termBuf;
+    h.view.useEasyReadingMode = true;
+    h.termBuf.easyReadingFunctionMode = false;
+    h.termBuf.pageState = 3;
+    h.core.articleHold = { run: vi.fn(() => false), hold: vi.fn() };
+    // Off the article (READING pager): s<board>⏎ from inside it.
+    const landing = page({ nums: range(101, 20), titleOf: n => "[Talk] Other " + n, cursorNum: 101 });
+    expect(h.nav.openRow("Test", { list: "full", text: PICKED, num: 118 })).toBe(true);
+    expect(h.sent).toEqual(["sTest\r\f"]);
+    showList(h, landing);
+    settle(h.queue, listFacts(landing, null));
+    for (let i = 0; i < 3 && h.nav.active; ++i) settle(h.queue, listFacts(page({ nums: range(101, 20), titleOf: n => "[Talk] Other " + n, cursorNum: 120 }), 120));
+    expect(h.core.articleHold.hold).toHaveBeenCalledTimes(1);
+    expect(h.core.articleHold.hold).toHaveBeenCalledWith(expect.objectContaining({ text: i18n("stack_articleGone"), bug: false }));
+  });
+
+  test("Enter that does not bring the article is the open failing", () => {
+    const h = makeHarness();
+    const ends = toFullList(h, page({ nums: range(101, 20), cursorNum: 118 }));
+    expect(h.sent.at(-1)).toBe("118\r\f");
+    settle(h.queue, listFacts(page({ nums: range(101, 20), cursorNum: 118 }), 118));
+    expect(h.sent.at(-1)).toBe("\r");
+    vi.advanceTimersByTime(5000);
+    expect(h.nav.active).toBe(false);
+    expect(ends).toEqual([expect.objectContaining({ ok: false })]);
+    expect(h.hints.at(-1)).toMatch(/開啟文章失敗/);
+  });
+
+  test("search results: ← back to the same results, then the row is found among them; never s or #", () => {
     const h = makeHarness();
     const ends = [];
-    h.nav.startSubNum("C_Chat", 318, verifier("五期"), (r) => ends.push(r));
-    const plain = subList(ROWS, 0);
-    plain[23] = " 文章選讀  (y)回應(X)推文(^X)轉錄 (=[]<>)相關主題(/?a)找標題/作者 (b)進板畫面 ";
-    settle(h.queue, at(plain, 3, 317));
+    const text = row(318, "dave", "[Talk] Post 318");
+    expect(h.nav.openRow("Test", { list: "results", text, num: 318 }, r => ends.push(r))).toBe(true);
+    expect(h.sent).toEqual(["\x1b[D\f"]);
+    // The results moved: two articles joined them above it (it is 320 now).
+    const titleOf = n => "[Talk] Post " + (n - 2);
+    const landing = page({ results: true, nums: range(301, 20), cursorNum: 301, titleOf });
+    showList(h, landing);
+    settle(h.queue, listFacts(landing, 301));
+    expect(h.sent.at(-1)).toBe("318\r\f");
+    settle(h.queue, listFacts(page({ results: true, nums: range(301, 20), cursorNum: 318, titleOf }), 318));
+    expect(h.sent.at(-1)).toBe("320\r\f");
+    settle(h.queue, listFacts(page({ results: true, nums: range(301, 20), cursorNum: 320, titleOf }), 320));
+    expect(h.sent.at(-1)).toBe("\r");
+    settle(h.queue, facts("article"));
+    expect(ends).toEqual([{ ok: true }]);
+    expect(h.sent.some(k => k.startsWith("s") || k.startsWith("#"))).toBe(false);
+  });
+
+  test("← that lands on the full list (another numbering) locates nothing there", () => {
+    const h = makeHarness();
+    const ends = [];
+    h.nav.openRow("Test", { list: "results", text: PICKED, num: 118 }, r => ends.push(r));
+    const plain = page({ nums: range(101, 20), cursorNum: 101 });
+    settle(h.queue, listFacts(plain, 101));
     vi.advanceTimersByTime(60000);
     expect(h.sent).toEqual(["\x1b[D\f", "\f"]);
     expect(h.nav.active).toBe(false);
     expect(ends).toEqual([expect.objectContaining({ ok: false })]);
   });
 
-  test("不在文章 pager（站內信、footer 被擠掉）、進行中、參數不合法 ⇒ 拒絕、什麼都不送", () => {
-    expect(makeHarness({ footer: MAIL_STATUS_ROW }).nav.startSubNum("C_Chat", 1, () => true)).toBe(false);
-    expect(makeHarness({ footer: FOOTERLESS_STATUS_ROW }).nav.startSubNum("C_Chat", 1, () => true)).toBe(false);
-    expect(makeHarness().nav.startSubNum("C_Chat", 0, () => true)).toBe(false);
-    expect(makeHarness().nav.startSubNum("C_Chat", 1)).toBe(false);
+  test("refused without sending: no identity, a bad number, results off a READING pager, a run in flight", () => {
+    const deleted = "    118 -        -           □ (本文已被刪除) [dave]";
+    expect(makeHarness().nav.openRow("Test", { list: "full", text: deleted, num: 118 })).toBe(false);
+    expect(makeHarness().nav.openRow("Test", { list: "full", text: PICKED, num: 0 })).toBe(false);
+    expect(makeHarness().nav.openRow("Test", { list: "full", text: PICKED })).toBe(false);
+    expect(makeHarness().nav.openRow("Test", { list: "digest", text: PICKED, num: 118 })).toBe(false);
+    expect(makeHarness({ footer: MAIL_STATUS_ROW }).nav.openRow("Test", { list: "results", text: PICKED, num: 118 })).toBe(false);
+    expect(makeHarness({ footer: FOOTERLESS_STATUS_ROW }).nav.openRow("Test", { list: "results", text: PICKED, num: 118 })).toBe(false);
     const h = makeHarness();
-    h.nav.startSubNum("C_Chat", 318, () => true);
-    expect(h.nav.startSubNum("C_Chat", 318, () => true)).toBe(false);
+    h.nav.openRow("Test", { list: "results", text: PICKED, num: 118 });
+    expect(h.nav.openRow("Test", { list: "results", text: PICKED, num: 118 })).toBe(false);
     expect(h.sent).toEqual(["\x1b[D\f"]);
   });
 });

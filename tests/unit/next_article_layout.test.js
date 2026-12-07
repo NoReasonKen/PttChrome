@@ -14,6 +14,7 @@ vi.mock("../../src/js/pref_storage", async (importOriginal) => {
 });
 import mainCss from "../../src/css/main.css?raw";
 import { NextArticle, NEXT_ARTICLE_ID, trailingBlankPx } from "../../src/js/next_article";
+import { keepShownList } from "./helpers/shown_list_fake";
 import { trailingPx } from "../../src/js/reading_record";
 import { COMMENT_BAR_HEIGHT, commentBarGeometry } from "../../src/js/comment_bar";
 import { setupI18n } from "../../src/js/i18n";
@@ -162,8 +163,9 @@ function setup(lines, { bar = true, bgRows = [], mobile = false, floatTools = fa
     },
     commentBar,
     commandQueue: { idle: true },
-    aidNavigation: { startNum: () => true },
+    aidNavigation: { openRow: () => true },
   };
+  keepShownList(core, [frame.t[3], frame.t[4]]);
   const next = new NextArticle(core);
   settled();
   frame = articleScreen();

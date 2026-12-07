@@ -1,23 +1,25 @@
-// 讀完接著讀下一篇（src/js/next_article.js、docs/next-article.md）：下一篇＝列表快照裡編號接在
-// 這篇後面的那一列（read.c 的 crs_ln + 1），只在好讀讀到文末時出現，點了才走 startNum 換文。
-// 列表列照 bbs.c#readdoent 的欄位手寫（同 split_reader.test.js）。
+// Read on to the next article (src/js/next_article.js, docs/next-article.md): the
+// next article is the row after this one in the list the reader saw (read.c's
+// crs_ln + 1), never in a page PTT paints on the way (#361). It shows only at
+// the end of an easy-reading article; tapping it opens it through openRow,
+// which finds the row by its identity (author | date | title) in PTT's list
+// now and only then sends Enter. List rows follow bbs.c#readdoent's columns
+// (as split_reader.test.js).
 const prefOverride = vi.hoisted(() => ({}));
 vi.mock("../../src/js/pref_storage", async (importOriginal) => {
   const real = await importOriginal();
   return { ...real, readValuesWithDefault: () => ({ ...real.readValuesWithDefault(), ...prefOverride }) };
 });
-import {
-  NextArticle,
-  nextEntryAfter,
-  landedOn,
-  mergeSubSnapshot,
-  sameListEntry,
-  listEndsAfter,
-} from "../../src/js/next_article";
-import { listPageOf } from "../../src/js/split_reader";
+import { NextArticle, nextEntryAfter, listEndsAfter, SKIP_WIRE_WAIT_MS } from "../../src/js/next_article";
+import { ShownList, shownListEntries } from "../../src/js/shown_list";
+import { fakeListSession, heldPage } from "./helpers/shown_list_fake";
 import { parseBlacklist, parseTitleBlacklist } from "../../src/js/comment_parse";
 import { RESTORE_TABLE } from "../../src/js/reading_record";
 import { HINT_ERROR } from "../../src/js/status_hint";
+import { setupI18n, i18n } from "../../src/js/i18n";
+
+// Hints are real text (an empty one would read as "not busy").
+beforeAll(() => setupI18n());
 
 const ROWS = 24;
 
@@ -80,7 +82,7 @@ describe("nextEntryAfter：列表順序的下一列", () => {
     expect(nextEntryAfter(entries, 104)).toBeNull();
     expect(nextEntryAfter(entries, 110)).toBeNull();
   });
-  test("沒有快照或不知道這篇 ⇒ null", () => {
+  test("沒有列表或不知道這篇 ⇒ null", () => {
     expect(nextEntryAfter(null, 101)).toBeNull();
     expect(nextEntryAfter(entries, null)).toBeNull();
   });
@@ -102,15 +104,30 @@ describe("nextEntryAfter：列表順序的下一列", () => {
   });
 });
 
-describe("列表盡頭：listPageOf.endNum／listEndsAfter", () => {
-  test("最後一列有編號的文章下面是置底文或空列 ⇒ 它就是最後一篇；排到畫面最底 ⇒ 看不出來", () => {
-    expect(listPageOf(PAGE().rowTexts, null).endNum).toBe(104);
-    expect(listPageOf(listScreen([listRow(7, "a", "[閒聊] x")]).rowTexts, null).endNum).toBe(7);
-    const full = Array.from({ length: ROWS - 4 }, (_, i) => listRow(1 + i, "a", "[閒聊] " + i));
-    expect(listPageOf(listScreen(full).rowTexts, null).endNum).toBeNull();
-    // 整頁都是置底文（沒有編號文章）⇒ 不知道。
-    expect(listPageOf(listScreen([PINNED_ROW]).rowTexts, null).endNum).toBeNull();
+describe("shownListEntries：讀者看到的列表的條目", () => {
+  test("照列表自己的編號（不是列原文上的編號）排序；置底文不在裡面", () => {
+    // held_list.js "Numbers": a row read in later keeps the list's number.
+    const page = heldPage([
+      [12, listRow(11, "carol", "[閒聊] c")],
+      [10, listRow(10, "alice", "[閒聊] a")],
+      [11, listRow(11, "bob", "[問題] b")],
+    ]);
+    const { entries, endNum } = shownListEntries(page);
+    expect(entries.map((e) => [e.num, e.author])).toEqual([
+      [10, "alice"],
+      [11, "bob"],
+      [12, "carol"],
+    ]);
+    expect(endNum).toBeNull();
+    expect(shownListEntries(page)).toBe(shownListEntries(page));
   });
+  test("列表讀到底（edgeDown）⇒ endNum＝最後一篇", () => {
+    const page = heldPage([[7, listRow(7, "a", "[閒聊] x")], [8, listRow(8, "b", "[閒聊] y")]], { edgeDown: true });
+    expect(shownListEntries(page).endNum).toBe(8);
+  });
+});
+
+describe("listEndsAfter", () => {
   test("listEndsAfter：下一號到盡頭每一號都看過才算到底", () => {
     const e = [{ num: 1 }, { num: 2 }, { num: 3 }, { num: 5 }];
     expect(listEndsAfter(e, 3, 3)).toBe(true);
@@ -121,39 +138,21 @@ describe("列表盡頭：listPageOf.endNum／listEndsAfter", () => {
   });
 });
 
-test("landedOn：作者＋主題（不分大小寫、Re: 不影響主題）", () => {
-  const entry = { author: "Bob", subject: "[問題] 第二篇" };
-  expect(landedOn(entry, { author: "bob", title: "[問題] 第二篇" })).toBe(true);
-  expect(landedOn(entry, { author: "bob", title: "Re: [問題] 第二篇" })).toBe(true);
-  expect(landedOn({ author: "bob", subject: "[問題] 第二…" }, { author: "bob", title: "[問題] 第二篇" })).toBe(true);
-  expect(landedOn(entry, { author: "alice", title: "[問題] 第二篇" })).toBe(false);
-  expect(landedOn(entry, { author: "bob", title: "[問題] 第三篇" })).toBe(false);
-  expect(landedOn(entry, null)).toBe(false);
-});
-
-test("landedOn：檔頭主題對不上（T 只改 .DIR）⇒ 改比途中列表上游標那列（列表對列表）", () => {
-  const entry = { author: "bob", subject: "[問題] 第二篇(已解決)" };
-  const article = { author: "bob", title: "[問題] 第二篇" };
-  expect(landedOn(entry, article)).toBe(false);
-  expect(landedOn(entry, article, { author: "Bob", subject: "[問題] 第二篇(已解決)" })).toBe(true);
-  expect(landedOn(entry, article, { author: "bob", subject: "[問題] 別篇" })).toBe(false);
-  expect(landedOn(entry, article, { author: "eve", subject: "[問題] 第二篇(已解決)" })).toBe(false);
-  // 檔頭作者對不上 ⇒ 列表列再像也不算。
-  expect(landedOn(entry, { author: "eve", title: "[問題] 第二篇" }, { author: "bob", subject: entry.subject })).toBe(false);
-});
-
 test("閱讀紀錄：next-article 不還原（同雙欄閱讀的換文）", () => {
   expect(RESTORE_TABLE["next-article"]).toEqual(RESTORE_TABLE["split-open"]);
 });
 
 // ── 控制器：假 App ─────────────────────────────────────────────────────────
+// show(frame, { travel, fresh }): helpers/shown_list_fake.js says which pages
+// join the list the reader saw.
 function makeCore() {
   let frame = PAGE();
-  const listeners = {};
+  const settled = [];
   const hints = [];
   const starts = [];
   const subStarts = [];
   let queueIdle = true;
+  const fake = fakeListSession();
   const easyReading = { _enabled: true, _functionMode: false, _reverse: null, easyReadingReachedPageEnd: true };
   const core = {
     easyReading,
@@ -166,7 +165,7 @@ function makeCore() {
         return frame.pageState;
       },
       getRowText: (r) => frame.rowTexts[r],
-      addEventListener: (name, fn) => (listeners[name] = fn),
+      addEventListener: (name, fn) => name === "screenSettled" && settled.push(fn),
     },
     view: {
       _articleBoard: null,
@@ -179,27 +178,28 @@ function makeCore() {
         return queueIdle;
       },
     },
+    listSession: fake.listSession,
     aidNavigation: {
-      startNum(board, num, onEnd) {
-        starts.push({ board, num, onEnd });
-        return true;
-      },
-      startSubNum(board, num, verify, onEnd) {
-        subStarts.push({ board, num, verify, onEnd });
+      active: false,
+      // 完整列表的開文記在 starts，搜尋結果的記在 subStarts。
+      openRow(board, row, onEnd) {
+        (row.list === "results" ? subStarts : starts).push({ board, ...row, onEnd });
         return true;
       },
     },
   };
+  core.shownList = new ShownList(core);
   const next = new NextArticle(core);
-  const show = (f) => {
+  const show = (f, opts) => {
     frame = f;
+    fake.show(f, opts);
     if (f.pageState !== 3) {
       core.view._articleBoard = null;
       core.view._articleAuthor = null;
       core.view._articleTitle = null;
       core.buf.pageLines = [];
     }
-    listeners.screenSettled();
+    settled.forEach((fn) => fn());
   };
   const read = (board, author, title) => {
     core.view._articleBoard = board;
@@ -212,7 +212,7 @@ function makeCore() {
 }
 
 describe("NextArticle：何時出現", () => {
-  test("從完整列表進文章、讀到文末 ⇒ 出現下一篇（取自快照）", () => {
+  test("從完整列表進文章、讀到文末 ⇒ 出現下一篇（取自讀者看到的列表）", () => {
     const { next, show, read } = makeCore();
     show(PAGE());
     read("C_Chat", "alice", "[閒聊] 第一篇");
@@ -331,20 +331,26 @@ describe("NextArticle：何時出現", () => {
     expect(next.state).toMatchObject({ visible: true, end: null });
     expect(next.state.entry.num).toBe(121);
   });
-  test("看過列表盡頭之後有新文章進來（快照出現更大的編號）⇒ 舊的盡頭作廢", () => {
+  // CONCEPTS.md "A page changes only when the reader refreshes": a new
+  // article past the list's end joins it only by a refresh.
+  test("列表讀到底之後有新文章 ⇒ 重新整理之前還是「已無下一篇」，重新整理後才接到新文", () => {
     const { next, show, read } = makeCore();
     show(PAGE()); // 盡頭 104
-    // 新文 105 進來：這一頁 105 排到最底一列，看不出盡頭。
-    const rows = Array.from({ length: 15 }, (_, i) => listRow(86 + i, "u" + i, "[閒聊] 第 " + (86 + i) + " 篇"));
-    rows.push(
+    read("C_Chat", "carol", "Re: [閒聊] 第一篇");
+    expect(next.state).toMatchObject({ entry: null, end: "last" });
+    const rows = [
       listRow(101, "alice", "[閒聊] 第一篇"),
       listRow(102, "bob", "[問題] 第二篇"),
       DELETED_ROW(103),
-      listRow(104, "carol", "Re: [閒聊] 第一篇"),
-      listRow(105, "dave", "[閒聊] 新文")
-    );
-    expect(rows).toHaveLength(ROWS - 4);
-    show(listScreen(rows));
+      listRow(104, "carol", "Re: [閒聊] 第一篇", { cursor: true }),
+      listRow(105, "dave", "[閒聊] 新文"),
+      PINNED_ROW,
+    ];
+    // PTT paints the new article on the way to another one: not the list shown.
+    show(listScreen(rows), { travel: true });
+    read("C_Chat", "carol", "Re: [閒聊] 第一篇");
+    expect(next.state).toMatchObject({ entry: null, end: "last" });
+    show(listScreen(rows), { fresh: true }); // pull-to-refresh on the list
     read("C_Chat", "carol", "Re: [閒聊] 第一篇");
     expect(next.state.entry.num).toBe(105);
   });
@@ -427,15 +433,21 @@ describe("NextArticle：何時出現", () => {
 });
 
 describe("NextArticle：點卡片換文", () => {
-  test("走 startNum(板, 下一篇的編號)；落地是那一篇 ⇒ 沒有提示", () => {
+  test("走 openRow(板, 卡片那一列)：完整列表、那一列的原文與編號；開好了 ⇒ 沒有提示", () => {
     const { next, show, read, starts, hints } = makeCore();
     show(PAGE());
     read("C_Chat", "alice", "[閒聊] 第一篇");
     expect(next.open()).toBe(true);
-    expect(starts).toEqual([expect.objectContaining({ board: "C_Chat", num: 102 })]);
+    expect(starts).toEqual([
+      expect.objectContaining({
+        board: "C_Chat",
+        list: "full",
+        num: 102,
+        text: listRow(102, "bob", "[問題] 第二篇", { push: " 5", cursor: true }),
+      }),
+    ]);
     expect(next.state.pending).toBe(true);
-    // 途中經過列表（游標停在 102）。
-    show(PAGE());
+    show(PAGE(), { travel: true });
     expect(next.state.visible).toBe(false);
     read("C_Chat", "bob", "[問題] 第二篇");
     starts[0].onEnd({ ok: true });
@@ -445,49 +457,18 @@ describe("NextArticle：點卡片換文", () => {
     read("C_Chat", "bob", "[問題] 第二篇");
     expect(next.state.entry.num).toBe(104);
   });
-  test("落地不是卡片上那篇（列表變了）⇒ 錯誤級提示，不再送任何鍵", () => {
-    const { next, show, read, starts, hints } = makeCore();
-    show(PAGE());
-    read("C_Chat", "alice", "[閒聊] 第一篇");
-    next.open();
-    read("C_Chat", "eve", "[閒聊] 別篇");
-    starts[0].onEnd({ ok: true });
-    expect(hints).toEqual([expect.objectContaining({ level: HINT_ERROR })]);
-    expect(starts).toHaveLength(1);
-  });
   // 錄製檔：Browsers 板 24967 → 24968，列表「[-GC-] YOUTUBE影片會瞬間卡頓(更新GPU驅動)」、檔頭
-  // 「[-GC-] YOUTUBE影片會瞬間卡頓」：開對了卻跳「不是卡片上那篇」。
-  test("下一篇改過標題（列表≠檔頭）：途中列表游標停的那列就是卡片那篇 ⇒ 沒有提示，接著出現再下一篇", () => {
+  // 「[-GC-] YOUTUBE影片會瞬間卡頓」。開之前已經在 PTT 的列表上對過那一列，落地後不再拿檔頭比。
+  test("下一篇改過標題（列表≠檔頭）⇒ 沒有提示，接著出現再下一篇", () => {
     const { next, show, read, starts, hints } = makeCore();
     show(PAGE());
     read("C_Chat", "alice", "[閒聊] 第一篇");
     next.open();
-    // 途中經過列表：<編號>⏎ 之後游標停在 102。
-    show(PAGE());
     read("C_Chat", "bob", "[問題] 第二");
     starts[0].onEnd({ ok: true });
     expect(hints).toEqual([]);
     read("C_Chat", "bob", "[問題] 第二");
     expect(next.state).toMatchObject({ visible: true, entry: expect.objectContaining({ num: 104 }) });
-  });
-  test("途中列表上 102 已經換成別篇（列表變了）⇒ 錯誤級提示", () => {
-    const { next, show, read, starts, hints } = makeCore();
-    show(PAGE());
-    read("C_Chat", "alice", "[閒聊] 第一篇");
-    next.open();
-    show(listScreen([listRow(101, "alice", "[閒聊] 第一篇"), listRow(102, "bob", "[問題] 別的", { cursor: true })]));
-    read("C_Chat", "bob", "[問題] 別的");
-    starts[0].onEnd({ ok: true });
-    expect(hints).toEqual([expect.objectContaining({ level: HINT_ERROR })]);
-  });
-  test("落地主題對不上、途中也沒看到列表 ⇒ 錯誤級提示（不猜）", () => {
-    const { next, show, read, starts, hints } = makeCore();
-    show(PAGE());
-    read("C_Chat", "alice", "[閒聊] 第一篇");
-    next.open();
-    read("C_Chat", "bob", "[問題] 第二");
-    starts[0].onEnd({ ok: true });
-    expect(hints).toEqual([expect.objectContaining({ level: HINT_ERROR })]);
   });
   test("失敗 ⇒ 清掉開啟中", () => {
     const { next, show, read, starts } = makeCore();
@@ -509,9 +490,9 @@ describe("NextArticle：點卡片換文", () => {
     expect(t.next.open()).toBe(false);
     expect(t.starts).toHaveLength(1);
   });
-  test("startNum 拒絕 ⇒ 不留開啟中", () => {
+  test("openRow 拒絕 ⇒ 不留開啟中", () => {
     const t = makeCore();
-    t.core.aidNavigation.startNum = () => false;
+    t.core.aidNavigation.openRow = () => false;
     t.show(PAGE());
     t.read("C_Chat", "alice", "[閒聊] 第一篇");
     expect(t.next.open()).toBe(false);
@@ -557,19 +538,21 @@ describe("NextArticle：搜尋結果裡的下一篇", () => {
     expect(t.next.state.entry).toMatchObject({ num: 318, author: "defenser", title: "[26秋] 轉生史萊姆 五期 03" });
   });
 
-  test("點卡片走 startSubNum（不是 startNum）；verify 只認游標那列是卡片上那篇", () => {
+  test("點卡片走 openRow(板, 搜尋結果那一列)：結果自己的編號、那一列的原文", () => {
     const t = makeCore();
     t.show(SEARCH());
     READ_317(t);
     expect(t.next.open()).toBe(true);
     expect(t.starts).toEqual([]);
-    expect(t.subStarts).toEqual([expect.objectContaining({ board: "C_Chat", num: 318 })]);
-    const { verify, onEnd } = t.subStarts[0];
-    expect(verify(listRow(318, "defenser", "[26秋] 轉生史萊姆 五期 03", { cursor: true }))).toBe(true);
-    expect(verify(listRow(318, "someone", "[26秋] 轉生史萊姆 五期 03", { cursor: true }))).toBe(false);
-    expect(verify(listRow(318, "defenser", "[閒聊] 別篇", { cursor: true }))).toBe(false);
-    expect(verify(listRow(319, "defenser", "[26秋] 轉生史萊姆 五期 03", { cursor: true }))).toBe(false);
-    expect(verify(DELETED_ROW(318))).toBe(false);
+    expect(t.subStarts).toEqual([
+      expect.objectContaining({
+        board: "C_Chat",
+        list: "results",
+        num: 318,
+        text: listRow(318, "defenser", "[26秋] 轉生史萊姆 五期 03", { push: "12" }),
+      }),
+    ]);
+    const { onEnd } = t.subStarts[0];
     // 落地：卡片那篇 ⇒ 沒有提示，接著（結果還有下一筆的話）再出現。
     t.read("C_Chat", "defenser", "[26秋] 轉生史萊姆 五期 03");
     onEnd({ ok: true });
@@ -586,7 +569,7 @@ describe("NextArticle：搜尋結果裡的下一篇", () => {
     expect(t.subStarts).toEqual([]);
   });
 
-  test("回過完整列表之後再從那裡開文 ⇒ 用完整列表的快照（搜尋結果的那一份丟掉）", () => {
+  test("回過完整列表之後再從那裡開文 ⇒ 跟著完整列表（搜尋結果那一份不再用）", () => {
     const t = makeCore();
     t.show(SEARCH());
     t.show(PAGE());
@@ -600,12 +583,13 @@ describe("NextArticle：搜尋結果裡的下一篇", () => {
   test("換了搜尋條件（同一個編號變成別篇）⇒ 舊結果整份丟掉，不拿舊的下一筆", () => {
     const t = makeCore();
     t.show(SEARCH());
-    // 增加條件後的結果：317 還在（游標）、318 沒看過；316 換成別篇。
+    // 增加條件後的結果（新的搜尋：列表重新讀進來）：317 還在（游標）、318 沒看過；316 換成別篇。
     t.show(
       SEARCH([
         listRow(316, "other", "[問題] 別的條件"),
         listRow(317, "hanx5566", "[閒聊] 持續狩獵史萊姆300年 10月最終卷", { cursor: true }),
-      ])
+      ]),
+      { fresh: true }
     );
     READ_317(t);
     // 新結果到 317 就結束（下面是空列）：不拿舊結果的 318。
@@ -615,25 +599,387 @@ describe("NextArticle：搜尋結果裡的下一篇", () => {
   });
 });
 
-describe("mergeSubSnapshot／sameListEntry", () => {
-  const page = (rows) =>
-    listPageOf(listScreen(rows, { caption: SELECT_CAPTION }).rowTexts, null);
-  test("同一份結果的不同頁 ⇒ 併起來；推文數變了、被刪了都不算換條件", () => {
-    const a = page([listRow(1, "alice", "[閒聊] a"), listRow(2, "bob", "[問題] b")]);
-    const b = page([listRow(2, "bob", "[問題] b", { push: " 9" }), listRow(3, "carol", "[閒聊] c")]);
-    expect(mergeSubSnapshot(mergeSubSnapshot(null, a), b).entries.map((e) => e.num)).toEqual([1, 2, 3]);
-    const c = page([DELETED_ROW(1), listRow(4, "dave", "[閒聊] d")]);
-    expect(mergeSubSnapshot(mergeSubSnapshot(null, a), c).entries.map((e) => e.num)).toEqual([1, 2, 4]);
+
+// ── #361: the list the reader saw, not PTT's list now ──────────────────────
+// PTT re-queries search results and renumbers its list while the reader reads.
+// The next article is the row after this one in the rows the reader was shown.
+describe("NextArticle：跟著讀者看到的列表（#361）", () => {
+  const SHOWN = [
+    listRow(316, "lity3426", "[26秋] 史萊姆邊吃邊開會 02"),
+    listRow(317, "hanx5566", "[閒聊] 持續狩獵史萊姆300年 10月最終卷", { cursor: true }),
+    listRow(318, "defenser", "[26秋] 轉生史萊姆 五期 03", { push: "12" }),
+    listRow(319, "zzz", "[閒聊] 史萊姆第四篇"),
+  ];
+  // PTT's results now: an article joined them after the search, renumbering every later one.
+  const REQUERIED = [
+    listRow(316, "lity3426", "[26秋] 史萊姆邊吃邊開會 02"),
+    listRow(317, "hanx5566", "[閒聊] 持續狩獵史萊姆300年 10月最終卷"),
+    listRow(318, "newbie", "[閒聊] 剛發的史萊姆", { cursor: true }),
+    listRow(319, "defenser", "[26秋] 轉生史萊姆 五期 03", { push: "12" }),
+    listRow(320, "zzz", "[閒聊] 史萊姆第四篇"),
+  ];
+  const results = (rows) => listScreen(rows, { caption: SELECT_CAPTION });
+
+  test("搜尋結果在搜尋之後多了一篇：PTT 換文途中畫的結果不算，下一篇照讀者看到的那幾列走，連開幾篇都一樣", () => {
+    const t = makeCore();
+    t.show(results(SHOWN));
+    t.read("C_Chat", "hanx5566", "[閒聊] 持續狩獵史萊姆300年 10月最終卷");
+    expect(t.next.state.entry).toMatchObject({ num: 318, author: "defenser" });
+    t.next.open();
+    // openRow walks PTT's re-queried results (← then locate): pages nobody is shown.
+    t.show(results(REQUERIED), { travel: true });
+    t.read("C_Chat", "defenser", "[26秋] 轉生史萊姆 五期 03");
+    t.subStarts[0].onEnd({ ok: true });
+    t.read("C_Chat", "defenser", "[26秋] 轉生史萊姆 五期 03");
+    // Not "newbie" (PTT's 318 now), and the row after defenser in the shown list.
+    expect(t.next.state.entry).toMatchObject({ num: 319, author: "zzz" });
+    t.next.open();
+    expect(t.subStarts[1]).toMatchObject({ list: "results", num: 319, text: SHOWN[3] });
+    t.show(results(REQUERIED), { travel: true });
+    t.read("C_Chat", "zzz", "[閒聊] 史萊姆第四篇");
+    t.subStarts[1].onEnd({ ok: true });
+    t.read("C_Chat", "zzz", "[閒聊] 史萊姆第四篇");
+    // The shown results end after zzz (a blank row below it): PTT's list is not asked.
+    expect(t.next.state).toMatchObject({ visible: true, entry: null, end: "last" });
   });
-  test("同一號不同篇 ⇒ 只留新的一頁；別的板 ⇒ 換掉", () => {
-    const a = page([listRow(1, "alice", "[閒聊] a"), listRow(2, "bob", "[問題] b")]);
-    const b = page([listRow(2, "eve", "[問題] x"), listRow(3, "carol", "[閒聊] c")]);
-    expect(mergeSubSnapshot(mergeSubSnapshot(null, a), b).entries.map((e) => e.num)).toEqual([2, 3]);
+
+  test("完整列表：PTT 刪文重新編號，下一篇照讀者看到的那幾列（不是 PTT 現在的下一號）", () => {
+    const t = makeCore();
+    t.show(PAGE());
+    t.read("C_Chat", "alice", "[閒聊] 第一篇");
+    t.next.open();
+    // PTT's list on the way: an article above was deleted and bob moved up to
+    // 101, carol to 103; dave posted 104. Nobody is shown this page.
+    t.show(
+      listScreen([
+        listRow(101, "bob", "[問題] 第二篇", { cursor: true }),
+        DELETED_ROW(102),
+        listRow(103, "carol", "Re: [閒聊] 第一篇"),
+        listRow(104, "dave", "[閒聊] 新文"),
+      ]),
+      { travel: true }
+    );
+    t.read("C_Chat", "bob", "[問題] 第二篇");
+    t.starts[0].onEnd({ ok: true });
+    t.read("C_Chat", "bob", "[問題] 第二篇");
+    expect(t.next.state.entry).toMatchObject({ num: 104, author: "carol" });
+    t.next.open();
+    // The number is only where locate starts; the row is carol's as shown.
+    expect(t.starts[1]).toMatchObject({ num: 104, text: listRow(104, "carol", "Re: [閒聊] 第一篇", { push: "爆" }) });
   });
-  test("sameListEntry：作者不分大小寫＋主題（截斷的 … 也算）", () => {
-    expect(sameListEntry({ author: "Bob", subject: "[問題] 第二篇" }, { author: "bob", subject: "[問題] 第二…" })).toBe(true);
-    expect(sameListEntry({ author: "bob", subject: "[問題] 第二篇" }, { author: "bob", subject: "[問題] 第三篇" })).toBe(false);
-    expect(sameListEntry({ author: "bob", subject: null }, { author: "bob", subject: null })).toBe(false);
-    expect(sameListEntry(null, { author: "bob", subject: "x" })).toBe(false);
+
+  test("文章底下那一層列表（手機，返回會露出來的那一層）優先於最後看過的列表", () => {
+    const t = makeCore();
+    t.show(PAGE());
+    const kept = heldPage(
+      [
+        [101, listRow(101, "alice", "[閒聊] 第一篇")],
+        [102, listRow(102, "erin", "[閒聊] 層裡的下一篇")],
+      ],
+      { selectedNum: 101 }
+    );
+    t.core.navigationStack = { articleListLayer: () => ({ listPage: { session: kept } }) };
+    t.read("C_Chat", "alice", "[閒聊] 第一篇");
+    expect(t.next.state.entry).toMatchObject({ num: 102, author: "erin" });
+    // Another board's layer is not this article's list.
+    t.core.navigationStack = { articleListLayer: () => ({ listPage: { session: { ...kept, boardName: "Gossiping" } } }) };
+    t.read("C_Chat", "alice", "[閒聊] 第一篇");
+    expect(t.next.state.entry).toMatchObject({ num: 102, author: "bob" });
+  });
+
+  test("openRow 的編號是 PTT 讀進那一列時的編號（列表編號扣掉位移）", () => {
+    const t = makeCore();
+    const page = heldPage(
+      [
+        [101, listRow(99, "alice", "[閒聊] 第一篇")],
+        [102, listRow(100, "bob", "[問題] 第二篇")],
+      ],
+      { selectedNum: 101, numberOffset: 2 }
+    );
+    t.core.navigationStack = { articleListLayer: () => ({ listPage: { session: page } }) };
+    t.read("C_Chat", "alice", "[閒聊] 第一篇");
+    t.next.open();
+    expect(t.starts[0]).toMatchObject({ num: 100, text: listRow(100, "bob", "[問題] 第二篇") });
+  });
+});
+
+// ── A row PTT no longer lists ──────────────────────────────────────────────
+// aid_navigation holds this article quietly (quietGone) and PTT stays on its
+// list; the card skips to the row after the gone one at once, at most
+// GONE_SKIP_MAX rows per pull, with a hint counting them once one opens.
+describe("NextArticle：卡片那一列 PTT 已經沒有了 ⇒ 略過，開下一列", () => {
+  const LONG = () =>
+    listScreen([
+      listRow(101, "alice", "[閒聊] 第一篇", { cursor: true }),
+      listRow(102, "bob", "[問題] 第二篇"),
+      listRow(103, "carol", "[閒聊] 第三篇"),
+      listRow(104, "dave", "[閒聊] 第四篇"),
+      listRow(105, "erin", "[閒聊] 第五篇"),
+      listRow(106, "frank", "[閒聊] 第六篇"),
+      PINNED_ROW,
+    ]);
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function heldCore(frame, author, title) {
+    const t = makeCore();
+    const hold = { held: false, cover: null, recovered: vi.fn(() => Object.assign(hold, { held: false, cover: null })), retryWith: vi.fn() };
+    t.core.articleHold = hold;
+    t.show(frame);
+    t.read("C_Chat", author, title);
+    // aid_navigation._fail: the article is held quietly (a cover up), then
+    // the run ends; the card's next open starts on the next timer turn.
+    const gone = (i) => {
+      Object.assign(hold, { held: true, cover: { el: null, appendEnd: () => {} } });
+      t.starts[i].onEnd({ ok: false, missed: true });
+      vi.advanceTimersByTime(0);
+    };
+    return { ...t, hold, gone };
+  }
+  const goneNotices = (t) => t.hints.filter((h) => h.m === i18n("stack_articleGone"));
+  const skippedHint = (n) => i18n("next_article_skipped_gone").replace("{0}", String(n));
+
+  test("被刪的那列略過，馬上開下一列；開成功後提示略過了幾篇（不是錯誤）", () => {
+    const t = heldCore(LONG(), "alice", "[閒聊] 第一篇");
+    expect(t.next.open()).toBe(true);
+    expect(t.starts[0]).toMatchObject({ num: 102, quietGone: true });
+    t.gone(0);
+    expect(t.starts[1]).toMatchObject({ list: "full", num: 103, text: listRow(103, "carol", "[閒聊] 第三篇") });
+    expect(t.hold.recovered).toHaveBeenCalledTimes(1);
+    expect(t.next.state.pending).toBe(true);
+    t.starts[1].onEnd({ ok: true });
+    expect(t.hints.at(-1)).toEqual({ m: skippedHint(1), level: undefined });
+    expect(goneNotices(t)).toHaveLength(0);
+  });
+
+  test("連續好幾列都沒了 ⇒ 一直略過，提示算總數", () => {
+    const t = heldCore(LONG(), "alice", "[閒聊] 第一篇");
+    t.next.open();
+    t.gone(0);
+    t.gone(1);
+    expect(t.starts.map((s) => s.num)).toEqual([102, 103, 104]);
+    t.starts[2].onEnd({ ok: true });
+    expect(t.hints.at(-1).m).toBe(skippedHint(2));
+  });
+
+  test("一次拉最多略過 3 列：第 4 列也沒了 ⇒ 停在這篇、錯誤提示，卡片給下一列；再拉一次重新算", () => {
+    const t = heldCore(LONG(), "alice", "[閒聊] 第一篇");
+    t.next.open();
+    t.gone(0);
+    t.gone(1);
+    t.gone(2);
+    t.gone(3);
+    expect(t.starts.map((s) => s.num)).toEqual([102, 103, 104, 105]);
+    expect(t.next.state).toMatchObject({ visible: true, pending: false, entry: expect.objectContaining({ num: 106 }) });
+    expect(goneNotices(t)).toEqual([{ m: i18n("stack_articleGone"), level: HINT_ERROR }]);
+    // PTT's list settles under the held article: the card stays.
+    t.show(listScreen([listRow(105, "erin", "[閒聊] 第五篇", { cursor: true })]), { travel: true });
+    expect(t.next.state.entry.num).toBe(106);
+    const before = t.hints.length;
+    expect(t.next.open()).toBe(true);
+    expect(t.starts[4]).toMatchObject({ num: 106 });
+    expect(t.hold.recovered).toHaveBeenCalledTimes(4);
+    t.starts[4].onEnd({ ok: true });
+    // A new pull: nothing skipped this time, no hint.
+    expect(t.hints.slice(before)).toEqual([]);
+  });
+
+  test("略過到列表讀到的最後一列 ⇒ 終點卡、錯誤提示", () => {
+    const t = heldCore(PAGE(), "bob", "[問題] 第二篇");
+    t.next.open();
+    t.gone(0);
+    expect(t.starts).toHaveLength(1);
+    expect(t.next.state).toMatchObject({ visible: true, entry: null, end: "last" });
+    expect(goneNotices(t)).toHaveLength(1);
+  });
+
+  test("別人的 hold（不是這張卡的）⇒ 照樣擋，不送", () => {
+    const t = heldCore(LONG(), "alice", "[閒聊] 第一篇");
+    t.next.open();
+    [0, 1, 2, 3].forEach(t.gone);
+    t.hold.cover = { el: null, appendEnd: () => {} }; // another operation's hold now
+    expect(t.next.open()).toBe(false);
+    expect(t.starts).toHaveLength(4);
+  });
+
+  test("hold 被重新整理放掉 ⇒ 卡片回到一般規則（列表上收起）", () => {
+    const t = heldCore(LONG(), "alice", "[閒聊] 第一篇");
+    t.next.open();
+    [0, 1, 2, 3].forEach(t.gone);
+    Object.assign(t.hold, { held: false, cover: null });
+    t.show(LONG());
+    expect(t.next.state.visible).toBe(false);
+  });
+
+  // The run that found the row gone may still be ending when the skip's
+  // open comes, or another operation may hold the wire: the skip waits under
+  // its veil, then opens; it never ends silently.
+  test("略過時線路還忙 ⇒ 遮罩不拿、不提示，線路空了就開下一列", () => {
+    const t = heldCore(LONG(), "alice", "[閒聊] 第一篇");
+    t.next.open();
+    t.busyQueue(true);
+    t.core.aidNavigation.active = true;
+    t.gone(0);
+    vi.advanceTimersByTime(SKIP_WIRE_WAIT_MS / 2);
+    expect(t.starts).toHaveLength(1);
+    expect(t.hints).toEqual([]);
+    expect(t.hold.retryWith).not.toHaveBeenCalled();
+    t.core.aidNavigation.active = false;
+    vi.advanceTimersByTime(200);
+    expect(t.starts).toHaveLength(1);
+    t.busyQueue(false);
+    vi.advanceTimersByTime(100);
+    expect(t.starts[1]).toMatchObject({ num: 103, quietGone: true });
+    t.starts[1].onEnd({ ok: true });
+    expect(t.hints.at(-1).m).toBe(skippedHint(1));
+    expect(goneNotices(t)).toHaveLength(0);
+  });
+
+  test("線路忙得比上限久 ⇒ 停在這篇、錯誤提示，下拉重新整理重開這篇", () => {
+    const t = heldCore(LONG(), "alice", "[閒聊] 第一篇");
+    t.next.open();
+    t.busyQueue(true);
+    t.gone(0);
+    vi.advanceTimersByTime(SKIP_WIRE_WAIT_MS + 100);
+    expect(t.starts).toHaveLength(1);
+    expect(goneNotices(t)).toEqual([{ m: i18n("stack_articleGone"), level: HINT_ERROR }]);
+    expect(t.hold.retryWith).toHaveBeenCalledWith(expect.any(Function));
+    expect(t.next.state).toMatchObject({ visible: true, pending: false, entry: expect.objectContaining({ num: 103 }) });
+    // The pull-to-refresh retry opens this article again by its row.
+    t.busyQueue(false);
+    t.hold.retryWith.mock.calls[0][0]();
+    expect(t.starts[1]).toMatchObject({ list: "full", num: 101, text: listRow(101, "alice", "[閒聊] 第一篇", { cursor: true }) });
+  });
+
+  test("等線路時讀者已經離開這篇（返回放掉了 hold）⇒ 不再開，不提示", () => {
+    const t = heldCore(LONG(), "alice", "[閒聊] 第一篇");
+    t.next.open();
+    t.busyQueue(true);
+    t.gone(0);
+    Object.assign(t.hold, { held: false, cover: null });
+    t.busyQueue(false);
+    vi.advanceTimersByTime(SKIP_WIRE_WAIT_MS + 100);
+    expect(t.starts).toHaveLength(1);
+    expect(goneNotices(t)).toHaveLength(0);
+  });
+
+  test("其他失敗（分不出是哪一篇、逾時）⇒ 不略過、不改卡片", () => {
+    const t = heldCore(PAGE(), "alice", "[閒聊] 第一篇");
+    t.next.open();
+    Object.assign(t.hold, { held: true, cover: { el: null, appendEnd: () => {} } });
+    t.starts[0].onEnd({ ok: false });
+    vi.advanceTimersByTime(0);
+    expect(t.starts).toHaveLength(1);
+    expect(t.next.state.entry.num).toBe(102);
+    expect(t.next.open()).toBe(false);
+  });
+});
+
+// ── Back during the open (#361, docs/next-article.md "Back during the open") ──
+// A Back made while the next article opens leaves for the list below at once
+// (article_gestures.js#leaveHeld): the article is held, the run in flight
+// opens nothing more (aid_navigation.js#abandon), and the exit waits for PTT
+// to be back on the list (whenAbandonSettled).
+// real-input: tests/e2e/offline/mobile_next_article_back.offline.spec.js
+describe("NextArticle：開下一篇途中按返回", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const BELOW = { layer: {}, board: "C_Chat", list: "full" };
+  function backCore() {
+    const t = makeCore();
+    const backs = [];
+    const hold = {
+      held: false,
+      cover: null,
+      hold: vi.fn((o) => Object.assign(hold, { held: true, cover: { el: null, appendEnd: () => {} }, opts: o })),
+      layerBelow: () => (hold.held ? BELOW : null),
+      backToList: vi.fn((below, onList, onFail) => backs.push({ onList, onFail })),
+      recovered: vi.fn(() => Object.assign(hold, { held: false, cover: null })),
+      retryWith: vi.fn(),
+    };
+    t.core.articleHold = hold;
+    t.core.aidNavigation.abandon = vi.fn(() => t.core.aidNavigation.active);
+    t.show(PAGE());
+    t.read("C_Chat", "alice", "[閒聊] 第一篇");
+    return { ...t, hold, backs };
+  }
+
+  test("沒在開 ⇒ 不接", () => {
+    const t = backCore();
+    expect(t.next.opening).toBe(false);
+    expect(t.next.abandon()).toBe(false);
+    expect(t.hold.hold).not.toHaveBeenCalled();
+  });
+
+  test("PTT 還在路上 ⇒ hold 住這篇（不當 bug、不提示）、叫停這一趟；停在列表上 ⇒ 不送鍵就結束", () => {
+    const t = backCore();
+    expect(t.next.open()).toBe(true);
+    t.core.aidNavigation.active = true;
+    expect(t.next.opening).toBe(true);
+    expect(t.next.abandon()).toBe(true);
+    expect(t.hold.opts).toMatchObject({ source: "nextArticle", bug: false, quiet: true, parked: true });
+    expect(t.core.aidNavigation.abandon).toHaveBeenCalledTimes(1);
+    expect(t.next.opening).toBe(false);
+    const after = vi.fn();
+    expect(t.next.whenAbandonSettled(after)).toBe(true);
+    const before = t.hints.length;
+    t.core.aidNavigation.active = false;
+    t.starts[0].onEnd({ ok: false, error: "abandoned" });
+    expect(after).toHaveBeenCalledTimes(1);
+    expect(t.hold.backToList).not.toHaveBeenCalled();
+    expect(t.hold.recovered).not.toHaveBeenCalled();
+    expect(t.hints.slice(before)).toEqual([]);
+    expect(t.next.state.pending).toBe(false);
+    expect(t.next.whenAbandonSettled(() => {})).toBe(false);
+  });
+
+  test("Enter 已經送出、文章開了 ⇒ ← 回列表，PTT 回到列表才放行", () => {
+    const t = backCore();
+    t.next.open();
+    t.core.aidNavigation.active = true;
+    t.next.abandon();
+    const after = vi.fn();
+    t.next.whenAbandonSettled(after);
+    t.core.aidNavigation.active = false;
+    t.starts[0].onEnd({ ok: false, error: "abandoned", opened: true });
+    expect(t.hold.backToList).toHaveBeenCalledWith(BELOW, expect.any(Function), expect.any(Function));
+    expect(after).not.toHaveBeenCalled();
+    t.backs[0].onList();
+    expect(after).toHaveBeenCalledTimes(1);
+  });
+
+  test("略過被刪的那列、下一列還沒開 ⇒ 不再開，馬上放行", () => {
+    const t = backCore();
+    t.next.open();
+    t.core.aidNavigation.active = true;
+    // aid_navigation._fail: the article is held quietly, then the run ends.
+    Object.assign(t.hold, { held: true, cover: { el: null, appendEnd: () => {} } });
+    t.core.aidNavigation.active = false;
+    t.starts[0].onEnd({ ok: false, missed: true });
+    expect(t.next.opening).toBe(true);
+    expect(t.next.abandon()).toBe(true);
+    expect(t.core.aidNavigation.abandon).not.toHaveBeenCalled();
+    expect(t.hold.hold).not.toHaveBeenCalled();
+    expect(t.next.whenAbandonSettled(() => {})).toBe(false);
+    vi.advanceTimersByTime(1000);
+    expect(t.starts).toHaveLength(1);
+  });
+
+  test("下拉重新整理重開這篇的途中 ⇒ 叫停，不放掉 hold", () => {
+    const t = backCore();
+    t.next.open();
+    Object.assign(t.hold, { held: true, cover: { el: null, appendEnd: () => {} } });
+    t.starts[0].onEnd({ ok: false });
+    t.hold.retryWith.mock.calls.at(-1)[0]();
+    t.core.aidNavigation.active = true;
+    expect(t.next.opening).toBe(true);
+    expect(t.next.abandon()).toBe(true);
+    expect(t.core.aidNavigation.abandon).toHaveBeenCalledTimes(1);
+    t.core.aidNavigation.active = false;
+    t.starts[1].onEnd({ ok: false, error: "abandoned" });
+    expect(t.hold.recovered).not.toHaveBeenCalled();
+    expect(t.hold.held).toBe(true);
   });
 });
