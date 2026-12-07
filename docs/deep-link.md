@@ -190,7 +190,7 @@ reset()       ← App.onClose：清 pending 與 _loggedIn
 |---|---|---|
 | WebView 未建（冷啟動，等 service 綁定） | 收進 `pendingDeepLink`，`createWebView` 載入 `<page.url>#<fragment>` | 開站讀網址（`claimDeepLink`→`installDeepLink`） |
 | 頁面已開 | `evaluateJavascript(DeepLink.hashNavigationJs)`＝`location.replace('#…')` | `hashchange`（不重載、不重新登入） |
-| 頁面是載入失敗頁（data:） | `loadUrl(<page.url>#<fragment>)` | 開站讀網址 |
+| 頁面是載入失敗頁（data:） | 收進 `pendingDeepLink`、`recreateWebView()`：新的 WebView 帶 fragment 載入，history 同冷啟動（在原 WebView `loadUrl` 會疊在失敗頁上，沒碰畫面前返回就退到空白的失敗頁，#392） | 開站讀網址 |
 
 - 檔案：`android/.../DeepLink.kt#classify`（純函式，JVM `DeepLinkTest`）、`MainActivity#handleViewIntent`／`onNewIntent`（singleTask）、manifest 兩組 VIEW filter。
 - `classify` 三值：`Article(fragment)`／`OpenApp`（本站無文章）／`NotOurs`。

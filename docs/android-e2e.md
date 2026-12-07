@@ -15,7 +15,9 @@
   （body `overflow:hidden`），否定斷言證明不了什麼。
 - `apk`：debug APK（WebView 殼）——沒有 sentinel 時返回鍵問網頁 `pttHostBack`（擋下先提示、800ms 內連兩下才丟背景，不斷線）、疊了 sentinel 交給網頁 guard；文章網址交給
   外部瀏覽器、BBS 畫面留著；the keyboard covers the unchanged WebView and toolbar; native `pttandroid:ime` reports overlap;
-  返回只收鍵盤。APK 以 dev server 模式載 host 的 dev server（fixture 用 `run-as` 寫 `shared_prefs`），
+  返回只收鍵盤；從載入失敗頁「重新載入」或收到外部文章連結後，沒碰畫面前按返回仍問網頁、不退到空白的失敗頁（#392：
+  fixture 選項 `apkServing: false` 開 App 前拿掉 dev 埠的 adb reverse，測試再用 `apk.serveDevServer()` 接回，收尾一律接回）。
+  APK 以 dev server 模式載 host 的 dev server（fixture 用 `run-as` 寫 `shared_prefs`），
   PTT 連線一樣離線重放（stub 也攔 APK 本機 proxy 的 `/bbs/<token>`）。執行器每輪開機前先
   `gradlew assembleDebug assembleDebugAndroidTest`（增量，沒改動幾秒；編不過＝exit 2）⇒ 不會拿 build 目錄裡的舊 APK 測新 code。
   `ANDROID_E2E_APK` 已設（CI）或 `--no-build` 時不建；沒有 APK 就略過，CI 缺 APK＝exit 2。

@@ -257,7 +257,7 @@ async function expectBackAsksThePage(apk, page) {
   await expect
     .poll(state, {
       timeout: 10000,
-      message: `Back before any touch must ask the page and keep it (history.length before Back: ${historyBefore}, URL now: ${page.url()})`,
+      message: `Back before any touch must ask the page and keep it (history.length before Back: ${historyBefore})`,
     })
     .toEqual({ sameDocument: true, hostBackCalls: 1, historyLength: 1 });
   expect(await resumedPackage(apk.device)).toBe(apk.pkg);
