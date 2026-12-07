@@ -195,9 +195,10 @@ release signing key stable so installed copies can receive APK updates.
   A different development machine's debug key needs another registration.
   Neither the upstream debug registration nor a release-package registration
   covers this package/key combination.
-- App 設定（原生 `SettingsActivity`）→「載入電腦上的 dev server」：WebView 改載入 `yarn start`，改網頁不必推版。入口：網頁設定「連線」分頁的「App 設定」鈕（bridge `openAppSettings`）、長按 App 圖示的動態捷徑（不用靜態 `shortcuts.xml`：要寫死 targetPackage，跟 `.debug` 衝突）、載入失敗頁連結（`pttchrome-app://settings`／`use-production`）。
+- App 設定（原生 `SettingsActivity`）→「載入電腦上的 dev server」：WebView 改載入 `yarn start`，改網頁不必推版。入口：網頁設定「連線」分頁的「App 設定」鈕（bridge `openAppSettings`）、長按 App 圖示的動態捷徑（不用靜態 `shortcuts.xml`：要寫死 targetPackage，跟 `.debug` 衝突）、載入失敗頁連結（`pttchrome-app://settings`／`use-production`／`reload`）。
 - 用法：電腦 `yarn start --host`（Windows vite 預設只綁 `[::1]`，adb reverse 連的是 127.0.0.1，同 `docs/android-e2e.md` 踩坑表）＋ `adb reverse tcp:8080 tcp:8080`，網址填 `http://localhost:8080/`。debug APK 也可直接填 `http://<電腦區網 IP>:8080/`。
 - 正式版也有此模式，但只收 localhost：區網 IP 需要整個 App 放行明文（network_security_config 無法只放行 IP 範圍），只在 debug（`src/debug/res/xml/network_security_config.xml` base-config 放行）。main 的 config 放行 `127.0.0.1`＋`localhost`。
+- 載入失敗頁（`MainActivity#errorPageHtml`，正式版斷網且沒有開站快取時也會出現）：連結全走原生 `pttchrome-app://`。「重新載入」（`reload`）與「改回正式版」一樣換新的 WebView：失敗頁底下的 history 是［失敗的網址, 失敗頁］，在同一個 WebView 載入網頁會疊在上面，沒碰畫面前（history sentinel 還沒疊）按返回就退到失敗頁那一格，畫面變空白（#392）。換新的之後 history 同冷啟動，返回鍵問網頁 `pttHostBack`。失敗頁上直接按返回維持 `goBack()`（回到失敗的網址重試，即頁面上「按返回鍵重試」）。失敗頁開著時收到外部文章連結也換新的 WebView（`docs/deep-link.md`「Android APK」）。守護：`tests/e2e/android/apk.android.spec.js`「leaving the load-failure page」。
 - 開著 dev 模式：通知標題顯示「開發模式：<origin>」、每次建 WebView 跳 Toast（正式版使用者不會忘了關）。dev 頁連 PTT 照樣走原生 proxy（`boot_site` 的 android 優先），密碼 bridge 同樣開放給 dev origin。
 
 ## Publication

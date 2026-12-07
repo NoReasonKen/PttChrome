@@ -432,8 +432,10 @@ class MainActivity : ComponentActivity() {
         if (current != null && isAppPage(current)) {
             wv.evaluateJavascript(DeepLink.hashNavigationJs(fragment), null)
         } else {
-            // 載入失敗頁（data:）之類：整頁重載。
-            wv.loadUrl("${pageSource.url}#$fragment")
+            // 載入失敗頁（data:）之類：換一個新的 WebView 帶 fragment 載入（同冷啟動）。不在原 WebView
+            // loadUrl：history 會留著失敗的網址與失敗頁，沒碰畫面前按返回就退到失敗頁那一格（空白，#392）。
+            pendingDeepLink = fragment
+            recreateWebView()
         }
     }
 
@@ -451,6 +453,9 @@ class MainActivity : ComponentActivity() {
     // ---- 載入失敗頁＋App 設定入口 ----
     // 失敗頁是 data: 頁，上面的連結用自訂 scheme 回到原生（shouldOverrideUrlLoading 攔下）。
     // dev server 模式最常見的失敗是電腦沒開 dev server，所以多給「改回正式版」。
+    // 「重新載入」也走原生、換新的 WebView：失敗頁底下的 history 是 [失敗的網址, 失敗頁]，在同一個
+    // WebView 載入網頁會疊在上面，沒碰畫面前（history sentinel 還沒疊）按返回就退到失敗頁那一格
+    //（空白，#392）。換新的 WebView 後 history 與冷啟動相同。失敗頁本身的返回鍵維持 goBack（重試）。
 
     private fun errorPageHtml(description: CharSequence): String {
         val esc = { s: String -> android.text.Html.escapeHtml(s) }
@@ -458,7 +463,7 @@ class MainActivity : ComponentActivity() {
         val sb = StringBuilder("<body style='background:#000;color:#ccc;font:16px sans-serif;padding:24px'>")
         sb.append(esc(getString(R.string.page_error, description)).replace("\n", "<br>"))
         if (pageSource.isDev) sb.append("<p>").append(esc(getString(R.string.page_error_dev, pageSource.origin))).append("</p>")
-        sb.append(link(pageSource.url, getString(R.string.page_error_reload)))
+        sb.append(link("$APP_LINK_SCHEME://reload", getString(R.string.page_error_reload)))
         if (pageSource.isDev) sb.append(link("$APP_LINK_SCHEME://use-production", getString(R.string.page_error_use_production)))
         sb.append(link("$APP_LINK_SCHEME://settings", getString(R.string.settings_title)))
         return sb.append("</body>").toString()
@@ -466,6 +471,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleAppLink(url: Uri) {
         when (url.host) {
+            "reload" -> recreateWebView()
             "settings" -> openSettings()
             "use-production" -> {
                 settings.devServerEnabled = false
