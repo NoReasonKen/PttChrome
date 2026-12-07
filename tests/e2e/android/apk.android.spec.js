@@ -275,8 +275,8 @@ test.describe('Android APK: leaving the load-failure page keeps a cold-start his
     apk.serveDevServer();
 
     // Real OS tap on the 重新載入 link (its center, through the page's zoom, plus the WebView's origin).
-    const target = await page.evaluate((href) => {
-      const a = document.querySelector(`a[href="${href}"]`);
+    const target = await page.evaluate((label) => {
+      const a = [...document.querySelectorAll('a')].find((el) => el.textContent.trim() === label);
       const r = a.getBoundingClientRect();
       const vv = window.visualViewport;
       const x = r.left + r.width / 2;
@@ -287,7 +287,7 @@ test.describe('Android APK: leaving the load-failure page keeps a cold-start his
         y: (y - vv.offsetTop) * vv.scale,
         dpr: devicePixelRatio,
       };
-    }, DEV_URL);
+    }, '重新載入');
     expect(target.hit, '重新載入 is not on screen').toBe(true);
     const origin = await webviewOrigin(device);
     const p = toDevicePoint(origin, target.dpr, target);

@@ -238,10 +238,19 @@ const test = base.extend({
           .poll(() => page.url(), { timeout: 15000, message: `${ENV_ERROR_TAG} APK 沒有載入 dev server（shared_prefs 沒寫進去？）` })
           .toMatch(new RegExp(`^http://localhost:${PORT}/`));
       } else {
-        // The load-failure page (MainActivity#errorPageHtml) links 重新載入 to the dev URL; without
-        // it the app did not fail on the dev URL (dev-server mode not applied?).
+        // The load-failure page (MainActivity#errorPageHtml) offers 重新載入 and, in dev-server mode,
+        // names the origin it failed on; without them the app did not fail on the dev URL.
+        const onFailurePage = () =>
+          page
+            .evaluate(
+              (origin) =>
+                [...document.querySelectorAll('a')].some((a) => a.textContent.trim() === '重新載入') &&
+                document.body.innerText.includes(origin),
+              new URL(DEV_URL).origin
+            )
+            .catch(() => false);
         await expect
-          .poll(() => page.evaluate((href) => !!document.querySelector(`a[href="${href}"]`), DEV_URL).catch(() => false), {
+          .poll(onFailurePage, {
             timeout: 30000,
             message: `${ENV_ERROR_TAG} APK 沒有停在載入失敗頁（dev server 模式沒套上？）`,
           })
