@@ -1636,11 +1636,11 @@
   "next_article_unknown_meta": {
     "message": "下一篇在還沒看過的列表頁，回列表往下翻過後，這裡就會出現"
   },
+  "next_article_skipped_gone": {
+    "message": "已略過 {0} 篇 PTT 列表中已找不到的文章"
+  },
   "next_article_opening": {
     "message": "開啟中…"
-  },
-  "next_article_mismatch": {
-    "message": "開到的不是預期的下一篇（列表可能變動了），停在 PTT 給的文章"
   },
   "options_enableArticleTools": {
     "message": "文章工具側欄"

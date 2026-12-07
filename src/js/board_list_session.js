@@ -24,6 +24,7 @@
 //
 // 詳細設計與 PTT 端事實見 docs/board-list-smooth-scroll.md。
 
+import { noteBoardEntry } from './board_identity';
 import { listRowSpan, listFillRows } from './mobile_layout';
 import {
   BRD_HEADER_ROWS,
@@ -2279,6 +2280,8 @@ BoardListSession.prototype = {
     // This board list stays alive under the board's article list (#31).
     // A class root row names no board: whichever board it opens stacks (#229).
     this._core.articleGestures?.captureBoardListLayer(rowName(text, this._variant), this._variant !== 'classroot');
+    // A board whose title row hides its name is known by the entry (#361).
+    if (this._variant !== 'classroot') noteBoardEntry(rowName(text, this._variant));
     this._freezeForTransaction();
     const self = this;
     const send = function() {

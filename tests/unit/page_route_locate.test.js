@@ -142,6 +142,13 @@ describe("PageRoute.locate: search results", () => {
     expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.AMBIGUOUS, stoppedAt: "jump" }]);
   });
 
+  it("sends no act its caller no longer wants (when), and ends superseded at the act", () => {
+    const port = recordedPttPort({ screen: resultsPage(was, 65624), answers: { "65619\r": resultsPage(was, 65619) } });
+    const { ended } = locate(port, { ...target, act: { keys: "\r", kind: "locate-act", expect: () => true, when: () => false } });
+    expect(port.sent).toEqual(["65619\r"]);
+    expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.SUPERSEDED, stoppedAt: "act" }]);
+  });
+
   it("searches the confirm's page once more when PTT renumbered again, and no more", () => {
     const now = results(65605, 4);
     const again = results(65605, 5);

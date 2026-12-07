@@ -1,5 +1,8 @@
-// 寬螢幕雙欄閱讀（src/js/split_reader.js、docs/split-reader.md）：文章列表一頁怎麼讀進快照、
-// 正在讀的是清單上哪一篇、左欄什麼時候出現（認不出 ⇒ 原生）、點一篇走 aid_navigation.startNum。
+// The split reader (src/js/split_reader.js, docs/split-reader.md): its pane is
+// the full list the reader saw (shown_list.js, #361), which row of it is the
+// article read, when the pane shows (unrecognised ⇒ native), and how a click
+// opens a row through aid_navigation.openRow (found by its identity in PTT's
+// list now, Enter only once confirmed, #361).
 // 列表列照 bbs.c#readdoent 的欄位手寫（同 long_push_anchor.test.js 的 listRow）。
 const prefOverride = vi.hoisted(() => ({}));
 vi.mock("../../src/js/pref_storage", async (importOriginal) => {
@@ -9,8 +12,7 @@ vi.mock("../../src/js/pref_storage", async (importOriginal) => {
 import { parseBlacklist, parseTitleBlacklist } from "../../src/js/comment_parse";
 import {
   listRowUnread,
-  listPageOf,
-  mergeSnapshot,
+  listEntryOf,
   findCurrentNum,
   cursorHintFresh,
   paneWidthFor,
@@ -18,8 +20,9 @@ import {
   SPLIT_MIN_PANE_PX,
   SPLIT_MAX_PANE_PX,
   SPLIT_GAP_PX,
-  SPLIT_SNAPSHOT_LIMIT,
 } from "../../src/js/split_reader";
+import { ShownList } from "../../src/js/shown_list";
+import { fakeListSession } from "./helpers/shown_list_fake";
 import { RESTORE_TABLE } from "../../src/js/reading_record";
 import { HINT_ERROR } from "../../src/js/status_hint";
 
@@ -84,68 +87,27 @@ describe("listRowUnread：bbs.c#readdoent 的型別欄（第 8 格）", () => {
   });
 });
 
-describe("listPageOf", () => {
-  test("完整列表：條目、游標、未讀；置底文（沒有編號）不收", () => {
-    const page = listPageOf(PAGE().rowTexts);
-    expect(page.board).toBe("C_Chat");
-    expect(page.mode).toBe("plain");
-    expect(page.cursorNum).toBe(103);
-    expect(page.entries.map((e) => e.num)).toEqual([101, 102, 103, 104]);
-    expect(page.entries[0]).toMatchObject({ author: "alice", unread: true, deleted: false, subject: "[閒聊] 第一篇" });
-    expect(page.entries[1]).toMatchObject({ recommend: "5", unread: false });
-    expect(page.entries[3]).toMatchObject({ deleted: true, unread: false });
+describe("listEntryOf", () => {
+  test("文章列：編號、作者、推文數、未讀、刪除；置底文（沒有編號）⇒ null", () => {
+    const rows = PAGE().rowTexts;
+    expect(listEntryOf(rows[3])).toMatchObject({ num: 101, author: "alice", unread: true, deleted: false, subject: "[閒聊] 第一篇" });
+    expect(listEntryOf(rows[4])).toMatchObject({ num: 102, recommend: "5", unread: false });
+    expect(listEntryOf(rows[6])).toMatchObject({ num: 104, deleted: true, unread: false });
+    expect(listEntryOf(PINNED_ROW)).toBeNull();
+    expect(listEntryOf("")).toBeNull();
   });
-  test("游標列：終端機游標的 curY 優先，沒有才看列首的 > 或 ●", () => {
-    expect(listPageOf(PAGE().rowTexts, 4).cursorNum).toBe(102);
-    // ● 是全形（兩格），蓋掉序號欄最前面兩格。
-    const dot = listScreen([listRow(7, "alice", "x"), "●" + listRow(8, "bob", "y").slice(2)]);
-    expect(listPageOf(dot.rowTexts).cursorNum).toBe(8);
-  });
-  test("搜尋結果／文摘（系列文章 caption）⇒ mode select", () => {
-    expect(listPageOf(listScreen([listRow(1, "a", "x")], { caption: SELECT_CAPTION }).rowTexts).mode).toBe("select");
-  });
-  test.each([
-    ["文章畫面", articleScreen().rowTexts],
-    ["標題列不是看板", (() => { const s = PAGE().rowTexts.slice(); s[0] = "【主功能表】"; return s; })()],
-    ["底列不是文章列表的 caption", (() => { const s = PAGE().rowTexts.slice(); s[ROWS - 1] = ""; return s; })()],
-  ])("%s ⇒ null", (_l, rowTexts) => {
-    expect(listPageOf(rowTexts)).toBeNull();
-  });
-});
-
-describe("mergeSnapshot", () => {
-  const page = (board, nums, cursorNum) => ({
-    board,
-    mode: "plain",
-    cursorNum,
-    entries: nums.map((num) => ({ num, title: "t" + num })),
-  });
-  test("同板併頁、照編號排序、同編號以新的為準", () => {
-    const a = mergeSnapshot(null, page("C_Chat", [21, 22], 22));
-    const b = mergeSnapshot(a, { ...page("c_chat", [1, 2, 22], 2), entries: [{ num: 1 }, { num: 2 }, { num: 22, title: "新" }] });
-    expect(b.entries.map((e) => e.num)).toEqual([1, 2, 21, 22]);
-    expect(b.entries.find((e) => e.num === 22).title).toBe("新");
-  });
-  test("換板就整份換掉", () => {
-    const a = mergeSnapshot(null, page("C_Chat", [1, 2], 1));
-    expect(mergeSnapshot(a, page("Stock", [9], 9)).entries.map((e) => e.num)).toEqual([9]);
-  });
-  test("超過上限丟離游標最遠的", () => {
-    const a = mergeSnapshot(null, page("C_Chat", [1, 2, 3, 4, 5], 5), 3);
-    expect(a.entries.map((e) => e.num)).toEqual([3, 4, 5]);
-    expect(SPLIT_SNAPSHOT_LIMIT).toBeGreaterThanOrEqual(100);
+  test("● 游標（全形，蓋掉序號欄最前面兩格）⇒ 照樣讀出編號", () => {
+    expect(listEntryOf("●" + listRow(8, "bob", "y").slice(2)).num).toBe(8);
   });
 });
 
 describe("findCurrentNum：作者＋主題，先信開文前的游標", () => {
-  const entries = listPageOf(
-    listScreen([
-      listRow(1, "alice", "[閒聊] 同一串"),
-      listRow(2, "bob", "[閒聊] 同一串", { mark: "R:" }),
-      listRow(3, "alice", "[閒聊] 同一串", { mark: "R:" }),
-      listRow(4, "dave", "[閒聊] 很長很長很長很長很長很長很長很長很長很長很…"),
-    ]).rowTexts
-  ).entries;
+  const entries = [
+    listRow(1, "alice", "[閒聊] 同一串"),
+    listRow(2, "bob", "[閒聊] 同一串", { mark: "R:" }),
+    listRow(3, "alice", "[閒聊] 同一串", { mark: "R:" }),
+    listRow(4, "dave", "[閒聊] 很長很長很長很長很長很長很長很長很長很長很…"),
+  ].map(listEntryOf);
   test("唯一符合", () => {
     expect(findCurrentNum(entries, { author: "Bob", title: "Re: [閒聊] 同一串" }, null)).toBe(2);
   });
@@ -205,12 +167,15 @@ test("閱讀紀錄：split-open 不還原（目的地就是結果；失敗停在
 });
 
 // ── 控制器：假 App ─────────────────────────────────────────────────────────
+// show(frame, { travel, fresh }): helpers/shown_list_fake.js says which pages
+// join the list the reader saw.
 function makeCore({ side = 600, mobile = false } = {}) {
   let frame = PAGE();
-  const listeners = {};
+  const settled = [];
   const hints = [];
   const starts = [];
   let queueIdle = true;
+  const fake = fakeListSession();
   const core = {
     mobile,
     buf: {
@@ -220,7 +185,7 @@ function makeCore({ side = 600, mobile = false } = {}) {
         return frame.pageState;
       },
       getRowText: (r) => frame.rowTexts[r],
-      addEventListener: (name, fn) => (listeners[name] = fn),
+      addEventListener: (name, fn) => name === "screenSettled" && settled.push(fn),
     },
     view: {
       mainDisplay: { getBoundingClientRect: () => ({ left: side }) },
@@ -234,23 +199,26 @@ function makeCore({ side = 600, mobile = false } = {}) {
         return queueIdle;
       },
     },
+    listSession: fake.listSession,
     aidNavigation: {
       active: false,
-      startNum(board, num, onEnd) {
-        starts.push({ board, num, onEnd });
+      openRow(board, row, onEnd) {
+        starts.push({ board, num: row.num, row, onEnd });
         return true;
       },
     },
   };
+  core.shownList = new ShownList(core);
   const split = new SplitReader(core);
-  const show = (f) => {
+  const show = (f, opts) => {
     frame = f;
+    fake.show(f, opts);
     if (f.pageState !== 3) {
       core.view._articleBoard = null;
       core.view._articleAuthor = null;
       core.view._articleTitle = null;
     }
-    listeners.screenSettled();
+    settled.forEach((fn) => fn());
   };
   const read = (board, author, title) => {
     core.view._articleBoard = board;
@@ -293,7 +261,7 @@ describe("SplitReader：何時出現", () => {
     expect(split.state.currentNum).toBe(102);
     expect(split.state.entries.map((e) => e.num)).toEqual([102, 103, 104]);
   });
-  test("快照、黑名單都沒變 ⇒ 左欄條目是同一個陣列（不重畫）", () => {
+  test("列表、黑名單都沒變 ⇒ 左欄條目是同一個陣列（不重畫）", () => {
     const { core, split, show, read } = makeCore();
     core.view.blacklist = parseBlacklist("bob");
     show(PAGE());
@@ -317,7 +285,7 @@ describe("SplitReader：何時出現", () => {
       t.show(listScreen([listRow(1, "carol", "[閒聊] 第三篇", { cursor: true })], { caption: SELECT_CAPTION }));
       t.read("C_Chat", "carol", "[閒聊] 第三篇");
     }],
-    ["文章的看板不是快照的看板（AID 跳去別板、沒經過列表）", (t) => {
+    ["文章的看板不是看過的列表的看板（AID 跳去別板、沒經過列表）", (t) => {
       t.show(PAGE());
       t.read("Stock", "carol", "[閒聊] 第三篇");
     }],
@@ -369,22 +337,23 @@ describe("SplitReader：何時出現", () => {
 });
 
 describe("SplitReader：點一篇換過去", () => {
-  test("走 startNum(板, 編號)；成功 ⇒ 標成目前這篇、拿掉未讀", () => {
+  test("走 openRow(板, 那一列)：完整列表、那一列的原文與編號；成功 ⇒ 標成目前這篇、拿掉未讀", () => {
     const { split, show, read, starts } = makeCore();
     show(PAGE());
     read("C_Chat", "carol", "[閒聊] 第三篇");
     expect(split.openNum(101)).toBe(true);
     expect(starts).toEqual([expect.objectContaining({ board: "C_Chat", num: 101 })]);
+    expect(starts[0].row).toEqual({ list: "full", num: 101, text: PAGE().rowTexts.find((t) => /^\s*101 /.test(t)) });
     expect(split.state.pendingNum).toBe(101);
     // 途中經過列表：左欄留著。
-    show(PAGE());
+    show(PAGE(), { travel: true });
     expect(split.state.visible).toBe(true);
     starts[0].onEnd({ ok: true });
     read("C_Chat", "alice", "[閒聊] 第一篇");
     expect(split.state).toMatchObject({ visible: true, currentNum: 101, pendingNum: null });
     expect(split.state.entries.find((e) => e.num === 101).unread).toBe(false);
   });
-  test("失敗 ⇒ 清掉開啟中，留在 PTT 給的畫面", () => {
+  test("失敗 ⇒ 清掉開啟中，目前這篇不變", () => {
     const { split, show, read, starts } = makeCore();
     show(PAGE());
     read("C_Chat", "carol", "[閒聊] 第三篇");
@@ -415,9 +384,9 @@ describe("SplitReader：點一篇換過去", () => {
     expect(t.starts).toHaveLength(0);
     expect(t.hints.some((h) => h.level === HINT_ERROR)).toBe(true);
   });
-  test("startNum 拒絕（忙）⇒ 不留開啟中", () => {
+  test("openRow 拒絕（忙）⇒ 不留開啟中", () => {
     const t = makeCore();
-    t.core.aidNavigation.startNum = () => false;
+    t.core.aidNavigation.openRow = () => false;
     t.show(PAGE());
     t.read("C_Chat", "carol", "[閒聊] 第三篇");
     expect(t.split.openNum(101)).toBe(false);
@@ -436,4 +405,30 @@ describe("SplitReader：點一篇換過去", () => {
       vi.useRealTimers();
     }
   });
+});
+
+// #361: the pane is the list the reader saw; PTT's pages on the way are not.
+test("SplitReader：換文途中 PTT 畫的列表（刪文重新編號）不改左欄", () => {
+  const { split, show, read, starts } = makeCore();
+  show(PAGE());
+  read("C_Chat", "carol", "[閒聊] 第三篇");
+  split.openNum(101);
+  show(
+    listScreen([
+      listRow(100, "alice", "[閒聊] 第一篇", { cursor: true }),
+      listRow(101, "bob", "[問題] 第二篇"),
+      listRow(102, "carol", "[閒聊] 第三篇"),
+      listRow(103, "dave", "[閒聊] 新文"),
+    ]),
+    { travel: true }
+  );
+  starts[0].onEnd({ ok: true });
+  read("C_Chat", "alice", "[閒聊] 第一篇");
+  expect(split.state.entries.map((e) => [e.num, e.author])).toEqual([
+    [101, "alice"],
+    [102, "bob"],
+    [103, "carol"],
+    [104, "-"],
+  ]);
+  expect(split.state.currentNum).toBe(101);
 });

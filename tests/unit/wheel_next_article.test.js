@@ -6,6 +6,7 @@
 // real-input: tests/e2e/offline/next_article.offline.spec.js
 import { installWheelNextArticle, WHEEL_GESTURE_GAP_MS, WHEEL_IDLE_RESET_MS, WHEEL_THRESHOLD_PX } from "../../src/js/pull_next_article";
 import { NextArticle, NEXT_ARTICLE_ID, NEXT_ARTICLE_VEIL_ID } from "../../src/js/next_article";
+import { keepShownList } from "./helpers/shown_list_fake";
 import { setupI18n, i18n } from "../../src/js/i18n";
 
 const ROWS = 24;
@@ -65,12 +66,13 @@ function setup({ mcHeight = 100, author = "alice", title = "[閒聊] 第一篇" 
     commandQueue: { idle: true },
     aidNavigation: {
       active: false,
-      startNum(board, num, onEnd) {
-        starts.push({ board, num, onEnd });
+      openRow(board, row, onEnd) {
+        starts.push({ board, num: row.num, row, onEnd });
         return true;
       },
     },
   };
+  keepShownList(core, [list[3], list[4]]);
   core.nextArticle = new NextArticle(core);
   settled();
   frame = { t: article, pageState: 3 };

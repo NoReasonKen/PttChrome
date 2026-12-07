@@ -31,6 +31,7 @@ import {
   articleContextFromListRow,
   LIST_AUTHOR_COL_START,
   LIST_AUTHOR_COL_END,
+  parseArticleHeader,
 } from './comment_parse';
 import { clickableColStart } from './mouse_regions';
 import {
@@ -86,8 +87,10 @@ import {
   parseBoardKey,
   rowHasAnyTitle,
   rowHasTitle,
+  sameBoard,
   userListKeyOfRow
 } from './screen_titles';
+import { bindArticleBoard, seeTitleRow } from './board_identity';
 import { isArticleListFooter, isGemListFooter, isMailListFooter, isSubListFooter, userListFooterRow } from './screen_captions';
 import { recordFor, listRecordMatches, landingCursorNum } from './reading_record';
 import { parseUserListRow } from './user_list';
@@ -1399,7 +1402,11 @@ ListSession.prototype = {
     // until PTT repaints the row, so the footer the list last showed stands in.
     const covered = !!facts.messageRows[buf.rows - 1];
     if (covered && this._footerText != null) rowTexts[buf.rows - 1] = this._footerText;
-    const cls = classifyListScreen(facts);
+    let cls = classifyListScreen(facts);
+    // The live title row teaches which board a row without 看板《X》 is
+    // (#361); a list learned this frame is keyed by its board at once.
+    if (seeTitleRow(rowTexts[0], cls.kind === 'clean-list') && boardNameFromKey(cls.boardName) == null)
+      cls = Object.assign({}, cls, { boardName: parseBoardKey(rowTexts[0]) });
     if (cls.kind === 'clean-list' && !covered) this._footerText = rowTexts[buf.rows - 1];
     facts.kind = cls.kind;
     facts.boardName = cls.boardName;
@@ -1471,7 +1478,7 @@ ListSession.prototype = {
     return {
       type: 'settle',
       kind: facts.kind,
-      boardNameMatch: facts.boardName != null && facts.boardName === board,
+      boardNameMatch: sameBoard(facts.boardName, board),
       inFlightKind: this._queue.inFlightKind,
       consumed: !!consumed,
       message: !!messageOnSettle(facts),
@@ -1729,6 +1736,10 @@ ListSession.prototype = {
       case 'handoff-article':
         return this._handoffArticle();
       case 'enable-article-reading': {
+        // The list opened one of its own rows: the article's header names
+        // the board of a title row that never showed it (#361).
+        const header = parseArticleHeader(this._termBuf.getRowText(0, 0, this._termBuf.cols));
+        if (header?.board) bindArticleBoard(this._boardName, header.board);
         // 既有 edge 路線若已開好讀，ensureEnabledOnArticle 的 enabled gate 讓這裡
         // no-op（同一次 settle 裡 _onPageStateSettled 先跑）。
         const er = this._core.easyReading;
@@ -1932,7 +1943,7 @@ ListSession.prototype = {
 
   restoreSelection: function(origin) {
     if (!origin || this.state !== 'active' || this._renderMode !== 'buffer') return;
-    if (origin.board !== this._boardName) return;
+    if (origin.board !== this._boardName && !sameBoard(origin.board, this._boardName)) return;
     if (origin.num === this._selectedNum && origin.pinnedKey === this._selectedPinnedKey) return;
     if (origin.num != null && (this._termBuf.listLineNums || []).indexOf(origin.num) === -1) return;
     this._selectedNum = origin.num;
@@ -2230,7 +2241,7 @@ ListSession.prototype = {
     if (
       this.state === 'active' &&
       this._renderMode === 'buffer' &&
-      this._boardName === record.board
+      (this._boardName === record.board || sameBoard(this._boardName, record.board))
     ) {
       this._pendingViewport.adopted = true;
       this._forceRedraw();
@@ -2610,8 +2621,7 @@ ListSession.prototype = {
   // reading presents it (user_query._listShown).
   showsHeldList: function() {
     const facts = this._collectFacts(null);
-    return facts.kind === 'clean-list' && facts.boardName != null &&
-      facts.boardName === (this._helpBoard ?? this._boardName);
+    return facts.kind === 'clean-list' && sameBoard(facts.boardName, this._helpBoard ?? this._boardName);
   },
 
   // The lists whose table has Ctrl-W / Ctrl-Y, PTT's 我在哪 (#293): a board's
@@ -2917,7 +2927,7 @@ ListSession.prototype = {
   // Whether `facts` shows the list the buffer holds: its board and numbering
   // space, with PTT's selection on a row the buffer has.
   _showsSameList: function(facts) {
-    return facts.boardName != null && facts.boardName === this._boardName &&
+    return sameBoard(facts.boardName, this._boardName) &&
       listModeOf(facts) === (this._selectMode ? 'select' : 'plain') && facts.cursorRowNum != null &&
       (this._termBuf.listLineNums || []).indexOf(facts.cursorRowNum) !== -1;
   },
@@ -3630,8 +3640,20 @@ ListSession.prototype = {
       scrollFrac: this._scrollFrac,
       selectedNum: this._selectedNum,
       selectedPinnedKey: this._selectedPinnedKey,
-      landingFit: this._landingFit
+      landingFit: this._landingFit,
+      // The list's number of an article less PTT's number of it, as the
+      // last page read in showed it (term_view.listNumberOffset).
+      numberOffset: this._view.listNumberOffset?.() || 0
     };
+  },
+
+  // The page the reader sees (listPage) while the list shows its held rows,
+  // or opens one of them, on a board's article list or its search results;
+  // else null. The list the next article follows (shown_list.js, #361).
+  shownListPage: function() {
+    const shown = (this.state === 'active' && this._renderMode === 'buffer') || this.state === 'opening';
+    if (!shown || !boardNameFromKey(this._boardName)) return null;
+    return this.listPage();
   },
 
   _restoreListPage: function(page) {

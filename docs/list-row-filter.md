@@ -10,7 +10,7 @@
 | `isUnopenableListText(text, set, keywords)` | 列表形的列，而且是刪除文／鎖文（開不了），或命中 `blacklistHit` | 列表好讀不開這一列（`list_session` 的開文守門）、下一篇卡片、跳到第一篇未讀 |
 | `unopenableReason(...)` | 同上，回傳原因 `deleted`／`locked`／`author`／`title` | 錄製檔 log |
 
-- 輸入是一整列的純文字（`rowToText`／`getRowText`）。快照類資料（`split_reader#listPageOf` 的條目、`agent_parse#listEntriesFromScreen`）都帶 `text` 欄位；黑名單本身不存，用到的時候才讀 `listFilterOf(view)`，因為使用者隨時可能改名單。
+- 輸入是一整列的純文字（`rowToText`／`getRowText`）。列表條目（`shown_list#shownListEntries` 的條目、`agent_parse#listEntriesFromScreen`）都帶 `text` 欄位；黑名單本身不存，用到的時候才讀 `listFilterOf(view)`，因為使用者隨時可能改名單。
 - 不是列表形的列（表頭、說明列、從列表叫出的整頁畫面）一律不算，見 `comment_parse#isListShapedRow`。
 
 ## 各功能被擋住的列怎麼處理
@@ -33,5 +33,5 @@
 
 - `tests/unit/list_row_filter.test.js`：各層判準。
 - `tests/unit/list_session.test.js`「deleted and blacklisted articles in the easy-reading list」：列表好讀列出這些列、點了不開；`tests/e2e/offline/mobile_compose_post_return.offline.spec.js`：卡片上的提示列與刪除文。
-- `tests/unit/list_row_filter_usage.test.js`（靜態掃描）：只有 `list_row_filter.js`／`comment_parse.js` 能拿東西比對黑名單；解析文章列表條目（`parseListEntry`／`listEntriesFromScreen`／`listPageOf`）的模組必須 import 本模組，否則要列進 `EXEMPT` 並寫理由（目前有 `aid_navigation`：它只用來辨認畫面；`home_dashboard`：只讀最新一篇的已讀標記來鏡像 PTT 的看板未讀旗標。兩者都不挑文章給人看）。
+- `tests/unit/list_row_filter_usage.test.js`（靜態掃描）：只有 `list_row_filter.js`／`comment_parse.js` 能拿東西比對黑名單；解析文章列表條目（`parseListEntry`／`listEntriesFromScreen`／`shownListEntries`）的模組必須 import 本模組，否則要列進 `EXEMPT` 並寫理由（目前有 `shown_list`：條目的定義處，挑文章的呼叫端各自套用；`aid_navigation`：它只用來辨認畫面；`home_dashboard`：只讀最新一篇的已讀標記來鏡像 PTT 的看板未讀旗標。三者都不挑文章給人看）。
 - 各功能的行為測試在 `next_article.test.js`、`split_reader.test.js`、`unread_jump.test.js`、`agent_tools.test.js`、`debug_recorder.test.js`。

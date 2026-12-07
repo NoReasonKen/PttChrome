@@ -2015,6 +2015,14 @@ body.mobile-layout {
   color: #9a9a9a;
 }
 
+/* .main does not scroll while the next article opens (next_article.js#_still),
+   nor after a pull's open until the reader's input or the fling's budget
+   (next_article.js#_holdStill): writing scrollTop does not stop a fling, and
+   still scrolls under this. !important beats term_view's inline overflow-y. */
+.main.nextArticleStill {
+  overflow-y: hidden !important;
+}
+
 /* 換文遮罩（next_article.js#_showVeil）：body 底下 fixed、對齊 .main，蓋住換文途中的原生
    鏡像。上面的標題從卡片的位置滑到頂端（像把下一篇捲上來），新文章畫好後淡出。z-index 在
    提示列（2000）、浮動工具（3000）、手機工具列底下。 */
@@ -2032,6 +2040,12 @@ body.mobile-layout {
 }
 #nextArticleVeil[data-leaving] {
   opacity: 0;
+}
+/* Once the article is drawn under it, the veil only hides it for a frame and
+   fades: every touch goes to the article (next_article.js#_maybeReleaseVeil). */
+#nextArticleVeil[data-drawn],
+#nextArticleVeil[data-leaving] {
+  pointer-events: none;
 }
 #nextArticleVeil .nextArticleVeilHead {
   position: relative;

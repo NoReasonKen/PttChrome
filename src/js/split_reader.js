@@ -3,20 +3,25 @@
 // —— 改這支之前先讀它。
 //
 // 三條規則：
-//   1. **PTT 同一時間只有一個畫面**：左欄是我們在列表上看過的那幾頁的快照（每次文章列表
-//      settle 就併進來），不是活的列表。換文＝真的走一趟原生鍵：aid_navigation.startNum
-//      （文章內 s<板>⏎ → <編號>⏎ → ⏎，每步依畫面驗證），失敗就停在 PTT 給的畫面。
-//   2. **認不出 ⇒ 原生**：只在「看板文章（pageState 3）＋看得出看板＋上一次看到的列表是
-//      同一板的完整列表」時出現。搜尋結果／文摘是另一個編號空間（read.c MODE_SELECT），
-//      拿那裡的編號去 startNum 會開錯篇 ⇒ 不出現。這篇是清單上哪一篇，用作者＋主題比對
-//      （long_push_anchor 同一套），對不上就不標。
+//   1. **The pane is the list the reader saw** (#361, shown_list.js): the rows
+//      of the board's full list the article was opened from, as that list showed
+//      them (the list session's held rows), never pages PTT paints on the way.
+//      Opening one drives PTT's own keys: aid_navigation.openRow (s<board>⏎ from
+//      the article, then PageRoute.locate finds the clicked row by its identity,
+//      author + date + title, the number only where to start looking, and Enter
+//      only once PTT's cursor is confirmed on it, #361). PTT renumbers its list
+//      as articles are deleted; a row it no longer lists, or one it cannot tell
+//      apart, is not opened: the reader stays on this article with a notice.
+//   2. **Unrecognised ⇒ native**: shown only on a board's article (pageState 3)
+//      whose board is known and whose list is that board's full list. Search
+//      results and the digest number their own rows (read.c MODE_SELECT), so
+//      they get no pane. Which row is the article shown is told by author +
+//      subject (the same as long_push_anchor); no match, no marker.
 //   3. **只用空白處**：終端機恆 80 欄、水平置中（docs/terminal-size.md LOCKED），左欄只放
 //      在終端機左邊的空白裡，放不下（視窗太窄、字太大、手機）就不出現，不推動終端機。
 
-import { isArticleListTitleRow, parseBoardName, sameBoard } from './screen_titles';
-import { isArticleListFooter, isSubListFooter } from './screen_captions';
 import { parseListEntry } from './agent_parse';
-import { parseListArticleNumLoose, isPinnedListRow } from './comment_parse';
+import { parseListArticleNumLoose } from './comment_parse';
 import { blacklistHit, listFilterOf } from './list_row_filter';
 import { listRowIdentity, subjectKey, subjectMatches } from './long_push_anchor';
 import { charCells } from './string_util';
@@ -24,6 +29,9 @@ import { serializedOpHint } from './serialized_op_gate';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { recordFor } from './reading_record';
 import { HINT_ERROR } from './status_hint';
+import { rowIdentity } from './row_identity';
+import { i18n } from './i18n';
+import { shownListEntries, shownListBoard, pttNumHint } from './shown_list';
 
 export const SPLIT_READER_ID = 'splitReader';
 export const SPLIT_COLLAPSED_KEY = 'pttchrome.splitReader.collapsed.v1';
@@ -37,9 +45,7 @@ export const SPLIT_MAX_PANE_PX = 420;
 export const SPLIT_GAP_PX = 8;
 // 收起時左緣那條「展開」把手的寬度。
 export const SPLIT_HANDLE_PX = 28;
-// 快照最多留幾篇（一頁 20 篇 × 15 頁），超過就丟離游標最遠的。
-export const SPLIT_SNAPSHOT_LIMIT = 300;
-// 換文整段的上限（startNum 每步最多 hardTimeout 10s，三四步）。
+// 換文整段的上限（openRow：板跳、locate 至多 4 秒、⏎）。
 const NAV_WATCHDOG_MS = 45000;
 
 // ---------------------------------------------------------------------------
@@ -58,43 +64,7 @@ export function listRowUnread(text) {
   return false;
 }
 
-// 一張文章列表畫面 → { board, mode, entries[], cursorNum, endNum }；不是文章列表 ⇒ null。
-// mode：'plain' 完整列表、'select' 搜尋結果／文摘（底列 caption，read.c#i_read_caption）。
-// 置底文（★，沒有編號）不收：startNum 跳不到它。
-// endNum：這一頁看得到列表的盡頭 ⇒ 最後一篇的編號，否則 null。read.c 的列表是捲動視窗
-// （read_move_cursor 的 base），置底文（bottom_count）恆排在所有編號文章後面，超過
-// last_line 的列畫成空白 ⇒ 最後一列有編號的文章下面緊接著置底文或空列，它就是最後一篇。
-// 編號文章排到畫面最底一列 ⇒ 看不出後面還有沒有，null。
-// 游標列：curY（終端機游標停在那一列，cursor_show 之後）優先；給不出來才看列首的
-// STR_CURSOR「>」或 STR_CURSOR2「●」（include/common.h，使用者可選）。
-export function listPageOf(rowTexts, curY) {
-  const t = rowTexts || [];
-  const n = t.length;
-  const row0 = t[0] || '';
-  const last = t[n - 1] || '';
-  if (!isArticleListTitleRow(row0) || !isArticleListFooter(last)) return null;
-  const board = parseBoardName(row0);
-  if (!board) return null;
-  const entries = [];
-  let cursorNum = null;
-  let lastRow = -1;
-  for (let r = 3; r < n - 1; r++) {
-    const text = t[r];
-    const entry = listEntryOf(text);
-    if (!entry) continue;
-    entries.push(entry);
-    lastRow = r;
-    if (r === curY || (curY == null && /^[>●]/.test(text))) cursorNum = entry.num;
-  }
-  let endNum = null;
-  if (lastRow >= 0 && lastRow + 1 < n - 1) {
-    const after = t[lastRow + 1] || '';
-    if (!after.trim() || isPinnedListRow(after)) endNum = entries[entries.length - 1].num;
-  }
-  return { board, mode: isSubListFooter(last) ? 'select' : 'plain', entries, cursorNum, endNum };
-}
-
-// 列表的一列 → 快照條目；不是有編號的文章列（置底文、空列）⇒ null。
+// 列表的一列 → 條目；不是有編號的文章列（置底文、空列）⇒ null。
 export function listEntryOf(text) {
   const e = parseListEntry(text || '');
   if (!e) return null;
@@ -114,30 +84,6 @@ export function listEntryOf(text) {
     // 列原文：黑名單判定（list_row_filter）吃整列文字，用的時候才比（使用者隨時可能改名單）。
     text: text
   };
-}
-
-// 把一頁併進快照（照編號排序）。換板就整份換掉；超過上限丟離 pivot 最遠的。
-// endNum（列表盡頭，見 listPageOf）：這一頁看得到盡頭就用它；沒看到就沿用舊的，但快照裡
-// 出現比它大的編號（有新文章進來）⇒ 作廢。
-export function mergeSnapshot(prev, page, limit) {
-  const cap = limit || SPLIT_SNAPSHOT_LIMIT;
-  const map = new Map();
-  if (prev && sameBoard(prev.board, page.board)) for (const e of prev.entries) map.set(e.num, e);
-  for (const e of page.entries) map.set(e.num, e);
-  let entries = Array.from(map.values()).sort((a, b) => a.num - b.num);
-  if (entries.length > cap) {
-    const pivot =
-      page.cursorNum != null ? page.cursorNum : page.entries.length ? page.entries[0].num : entries[0].num;
-    entries = entries
-      .slice()
-      .sort((a, b) => Math.abs(a.num - pivot) - Math.abs(b.num - pivot))
-      .slice(0, cap)
-      .sort((a, b) => a.num - b.num);
-  }
-  const same = prev && sameBoard(prev.board, page.board);
-  let endNum = page.endNum != null ? page.endNum : same && prev.endNum != null ? prev.endNum : null;
-  if (endNum != null && entries.length && entries[entries.length - 1].num > endNum) endNum = null;
-  return { board: page.board, entries, endNum };
 }
 
 // 左欄顯示的條目：黑名單命中的不列（list_row_filter，跟列表上看到的一樣）；正在讀的那篇
@@ -221,8 +167,10 @@ function writeCollapsed(v) {
 export function SplitReader(core) {
   this._core = core;
   this._listeners = new Set();
-  this._snapshot = null; // { board, entries }
-  this._lastList = null; // { board, mode, cursorNum, articleKey }：上一次看到的文章列表（articleKey 見 cursorHintFresh）
+  // The list the pane shows (ListSession.listPage, shown_list.js), and the
+  // rows of it read from the pane since: { page, nums, src, out } (_withRead).
+  this._page = null;
+  this._read = null;
   this._nav = null; // { num, timer }：自己發起的換文
   this._shownCache = null; // _shown 的上一次結果
   this._state = {
@@ -312,6 +260,18 @@ SplitReader.prototype = {
     return false;
   },
 
+  // Rows read from the pane are shown read at once; the list shows PTT's own
+  // marks again once the reader is back on it. Same array while nothing
+  // changed (_shown compares it).
+  _withRead: function(page, entries) {
+    const r = this._read;
+    if (!r || r.page !== page || !r.nums.size) return entries;
+    if (r.src === entries) return r.out;
+    r.src = entries;
+    r.out = entries.map((e) => (r.nums.has(e.num) && e.unread ? Object.assign({}, e, { unread: false }) : e));
+    return r.out;
+  },
+
   _onSettled: function() {
     const core = this._core;
     const buf = core.buf;
@@ -320,47 +280,37 @@ SplitReader.prototype = {
       this._hide();
       return;
     }
-    // 先只讀頭尾兩列：每次 settle 都會跑，文章裡不必讀滿整頁。
-    const rows = buf.rows;
-    const row0 = buf.getRowText(0, 0, buf.cols);
-    const last = buf.getRowText(rows - 1, 0, buf.cols);
-    if (isArticleListTitleRow(row0) && isArticleListFooter(last)) {
-      const rowTexts = [];
-      for (let r = 0; r < rows; ++r) rowTexts.push(r === 0 ? row0 : r === rows - 1 ? last : buf.getRowText(r, 0, buf.cols));
-      const page = listPageOf(rowTexts, buf.cur_y);
-      if (page) {
-        this._lastList = { board: page.board, mode: page.mode, cursorNum: page.cursorNum };
-        if (page.mode === 'plain') this._snapshot = mergeSnapshot(this._snapshot, page);
-      }
-      // 換文途中會經過列表：左欄留著顯示「開啟中」。
-      if (!this._nav) this._hide();
-      return;
-    }
     const view = core.view || {};
     const board = buf.pageState === 3 ? view._articleBoard : null;
     if (!board) {
+      // An open passes PTT's list: the pane stays, showing the row opening.
       if (!this._nav) this._hide();
       return;
     }
-    const snap = this._snapshot;
-    const list = this._lastList;
-    const article = { board: board, author: view._articleAuthor, title: view._articleTitle };
-    // 每次文章 settle 都記（左欄放不下的時候也是）：換篇之後才認得出游標已經不可信。
-    const hintFresh = !this._nav && cursorHintFresh(list, article);
-    if (!snap || !list || list.mode !== 'plain' || !sameBoard(list.board, board) || !sameBoard(snap.board, board)) {
+    // The board's full list the article was opened from, as the reader saw
+    // it (shown_list.js); search results have no pane.
+    const shown = core.shownList;
+    const page = shown ? shown.pageFor(board) : null;
+    if (!page || page.selectMode) {
       this._hide();
       return;
     }
+    const article = { board: board, author: view._articleAuthor, title: view._articleTitle };
+    // Noted on every article settle, even with no room for the pane: an
+    // article read on to must be known as no longer the row opened.
+    const hint = this._nav ? null : shown.hint(page, article);
     const width = paneWidthFor(this._sideSpace());
     if (!width) {
       this._hide();
       return;
     }
-    const current = this._nav ? this._state.currentNum : findCurrentNum(snap.entries, article, list.cursorNum, hintFresh);
+    const entries = this._withRead(page, shownListEntries(page).entries);
+    const current = this._nav ? this._state.currentNum : findCurrentNum(entries, article, hint.num, hint.fresh);
+    this._page = page;
     this._set({
       visible: true,
-      board: snap.board,
-      entries: this._shown(snap.entries, current),
+      board: shownListBoard(page),
+      entries: this._shown(entries, current),
       currentNum: current,
       width: width
     });
@@ -371,24 +321,31 @@ SplitReader.prototype = {
     this._set({ collapsed: !!v });
   },
 
-  // 點左欄的一篇：走 aid_navigation.startNum（同 agent 工具的開文序列）。
+  // 點左欄的一篇：走 aid_navigation.openRow（同下一篇、agent 工具的開文序列），找的是
+  // 左欄這一列（它的身分），不是 PTT 現在第 num 篇。
   openNum: function(num) {
     const core = this._core;
     const st = this._state;
-    if (!st.visible || !st.board || !(num > 0) || num === st.currentNum) return false;
+    if (!st.visible || !st.board || !this._page || !(num > 0) || num === st.currentNum) return false;
     if (this._nav) return false;
     const entry = st.entries.find((e) => e.num === num);
     if (!entry || entry.deleted) return false;
     const nav = core.aidNavigation;
     const busy = serializedOpHint(core);
-    if (busy || this._wireBusy() || !nav || typeof nav.startNum !== 'function') {
+    if (busy || this._wireBusy() || !nav || typeof nav.openRow !== 'function') {
       if (busy) this._hint(busy, 2500, HINT_ERROR);
+      return false;
+    }
+    // A row that shows no author or title has no identity to find it by: nothing is sent.
+    if (!rowIdentity(entry.text)) {
+      this._hint(i18n('list_articleNotLocated'), 4000, HINT_ERROR);
       return false;
     }
     const rr = recordFor(core);
     const bm = rr.begin('split-open');
     const self = this;
     const board = st.board;
+    const page = this._page;
     const done = function(result) {
       if (!self._nav || self._nav.num !== num) return;
       clearTimeout(self._nav.timer);
@@ -398,16 +355,13 @@ SplitReader.prototype = {
       const patch = { pendingNum: null };
       if (ok) {
         patch.currentNum = num;
-        // 讀過了：本地先把未讀標記拿掉（下次回列表 settle 會用 PTT 的標記蓋回來）。
-        if (self._snapshot) {
-          self._snapshot = {
-            board: self._snapshot.board,
-            entries: self._snapshot.entries.map((e) => (e.num === num && e.unread ? Object.assign({}, e, { unread: false }) : e))
-          };
-          patch.entries = self._shown(self._snapshot.entries, num);
-        }
-        // 落地的這篇就是「看過列表後的第一篇」（cursorHintFresh 重新記）。
-        if (self._lastList) self._lastList = Object.assign({}, self._lastList, { cursorNum: num, articleKey: null });
+        // Read: the pane shows it read at once (the list shows its own marks again).
+        if (!self._read || self._read.page !== page) self._read = { page: page, nums: new Set(), src: null, out: null };
+        self._read.nums.add(num);
+        self._read.src = null;
+        patch.entries = self._shown(self._withRead(page, shownListEntries(page).entries), num);
+        // The reader's place on the list is the row opened now.
+        if (core.shownList) core.shownList.opened(page, num);
       }
       self._set(patch);
     };
@@ -418,7 +372,7 @@ SplitReader.prototype = {
       }, NAV_WATCHDOG_MS)
     };
     this._set({ pendingNum: num });
-    if (!nav.startNum(board, num, done)) {
+    if (!nav.openRow(board, { list: 'full', text: entry.text, num: pttNumHint(page, entry) }, done)) {
       clearTimeout(this._nav.timer);
       this._nav = null;
       rr.end(bm, 'cancel');

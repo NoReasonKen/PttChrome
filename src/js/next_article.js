@@ -1,29 +1,44 @@
-// 讀完接著讀下一篇（好讀行為）：好讀文章讀到文末，最後一則推文
-// 下面留一段空白，再放一張「下一篇」的標題卡（標題、推文數、作者，取自列表快照）。點它才
-// 換文，**捲到底不會自己換**（怕看不到最底部的推文）。設計見 docs/next-article.md —— 改這支
-// 之前先讀它。
+// Read on to the next article (an easy-reading behaviour): at the end of an
+// easy-reading article, below the last comment and some space, a card shows
+// the next article (title, push count, author, from the list the reader saw).
+// Only tapping it (or pulling past it) opens it; scrolling to the end never
+// does, so the last comments stay readable. Design: docs/next-article.md, read
+// it before changing this file.
 //
-// 三條規則：
-//   1. **下一篇＝列表順序的下一列**：原生「看完按空白」是 read.c 的 crs_ln + 1，不是「下一篇
-//      新文」。所以卡片只認列表快照裡編號正好接在這篇後面的那一列（被刪的跳過）；沒看過那一
-//      列（還沒載入的頁）、或這篇是最後一篇（下一列是沒有編號的置底文）⇒ 不出現。搜尋結果／
-//      文摘是另一個編號空間（read.c MODE_SELECT 重新編號）⇒ 另留一份快照，下一篇是結果的
-//      下一筆（同原生）。
-//   2. **換文＝原生鍵**：完整列表走 aid_navigation.startNum（與雙欄閱讀同一條：s<板>⏎ →
-//      <編號>⏎ → ⏎），搜尋結果走 startSubNum（← 回同一份結果 → <編號>⏎ → 游標那列認得出
-//      才 ⏎），每步依畫面驗證；落地後再比一次作者＋主題，不符就提示，人留在 PTT 給的畫面。
-//   3. **不寫 #mainContainer**：卡片是 `.main`（好讀的捲動容器）裡、#screenRoot 後面的獨立
-//      節點，跟著文末一起捲；核心渲染鏈不知道它存在。換文途中蓋住原生鏡像的遮罩
-//      （#nextArticleVeil）也一樣：body 底下 fixed 對齊 `.main`，不碰終端機的任何節點。
+// Three rules:
+//   1. **The next article is the next row of the list the reader saw** (#361):
+//      the row after this article in the list it was opened from (the full
+//      list or search results), as that list showed it (shown_list.js: the
+//      list session's held rows; on a phone the layer Back reveals). PTT's
+//      lists change (deletions renumber them, search results gain articles),
+//      and the pages PTT paints on the way to an article or while a row is
+//      looked for are no list the reader saw: none is read. The native "space
+//      at the end" is read.c's crs_ln + 1, the next row in list order too, not
+//      "the next new article". Deleted rows are skipped; a next row not loaded
+//      yet (the reader did not scroll to it), or no row after the last
+//      article, shows an end card.
+//   2. **Opening is PTT's own keys, for the card's row**: aid_navigation.openRow
+//      (shared with the split reader and the agent tools): s<board>⏎ for the
+//      full list, ← back to the same results for search results, then
+//      PageRoute.locate finds the card's row by its identity (author + date +
+//      title; the number is only where to start) in PTT's list now and Enter
+//      only once PTT's cursor is confirmed on it. A row PTT no longer lists
+//      is skipped: the row after it in the shown list opens instead, a few at
+//      most per pull, with a hint counting them (_afterGone); a row it cannot
+//      tell apart is not opened, with a notice.
+//   3. **#mainContainer is never written**: the card is its own node in `.main`
+//      (the easy-reading scroller) after #screenRoot, scrolling with the
+//      article's end; the core render chain does not know it. So is the veil
+//      over the native mirror while the next article opens (#nextArticleVeil):
+//      fixed under body over `.main`, touching no node of the terminal.
 //
-// 認得出這篇、卻沒有下一篇時，卡片換成「已無下一篇」（列表到底了）或「已到文末」（下一篇
-// 在還沒看過的列表頁），不能點 —— 讓人知道功能還在，只是這裡沒得接。
+// When this article is known but nothing follows, the card says so: 「已無下一篇」
+// (the list ends) or 「已到文末」 (the next row is on a list page not loaded),
+// and cannot be tapped: the feature is there, there is just nothing to open.
 
-import { isArticleListTitleRow } from './screen_titles';
-import { isArticleListFooter } from './screen_captions';
-import { listPageOf, listEntryOf, mergeSnapshot, findCurrentNum, cursorHintFresh } from './split_reader';
-import { sameBoard } from './screen_titles';
-import { subjectKey, subjectMatches } from './long_push_anchor';
+import { findCurrentNum } from './split_reader';
+import { shownListEntries, shownListBoard, pttNumHint } from './shown_list';
+import { rowIdentity } from './row_identity';
 import { unopenableReason, listFilterOf } from './list_row_filter';
 import { serializedOpHint } from './serialized_op_gate';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
@@ -35,22 +50,34 @@ import { CHUNK_CLASS } from '../render/screen_chunk';
 
 export const NEXT_ARTICLE_ID = 'nextArticleCard';
 export const NEXT_ARTICLE_VEIL_ID = 'nextArticleVeil';
-// 換文整段的上限（同雙欄閱讀）。
+// `.main` stops scrolling while the next article opens (main.css; see _still).
+export const NEXT_ARTICLE_STILL_CLASS = 'nextArticleStill';
+// The longest an open may take (as the split reader's).
 const NAV_WATCHDOG_MS = 45000;
-// 換文成功後，遮罩最多等好讀把新文章畫出來這麼久（ensureEnabledOnArticle 可能延到下一次
-// settle 才接手）；逾時照樣拿掉，寧可閃一下原生也不要蓋著畫面。
+// After a successful open, how long the veil waits for easy reading to paint
+// the new article (ensureEnabledOnArticle may take over on a later settle);
+// past it the veil goes anyway: a flash of the native screen over a covered one.
 const VEIL_RELEASE_MAX_MS = 2500;
-// 遮罩淡出的時間（CSS transition 同值）。
+// The veil's fade (the CSS transition's).
 const VEIL_FADE_MS = 180;
+// At most this many rows PTT no longer lists are skipped in one pull
+// (_afterGone): each costs a look through PTT's list.
+export const GONE_SKIP_MAX = 3;
+// A skip's open (_afterGone) that finds the wire taken (the run that found the
+// row gone still ending, another operation) waits for it this long, checking
+// every SKIP_WIRE_POLL_MS, under the veil.
+export const SKIP_WIRE_WAIT_MS = 3000;
+const SKIP_WIRE_POLL_MS = 50;
 
 // ---------------------------------------------------------------------------
 // 純判讀（tests/unit/next_article.test.js）
 // ---------------------------------------------------------------------------
 
-// 快照裡接在 num 後面的那一篇：編號要連續（中間缺一號＝那一列沒看過，不知道是什麼），
-// 列表上開不了的列（被刪、鎖文、黑名單：list_row_filter#unopenableReason，判準同列表上
-// 點了不開的那幾列）跳過。filter＝listFilterOf(view)；skipped 有給就把跳過的 { num, why } 推進去
-// （錄製檔 log 用）。找不到 ⇒ null。
+// The entry after `num` in the list's entries: numbers must follow on (a
+// missing number is a row not seen, unknown), and rows the list does not open
+// (deleted, locked, blacklisted: list_row_filter#unopenableReason, as tapping
+// them on the list) are skipped. `filter`: listFilterOf(view); `skipped`, when
+// given, gets each skipped { num, why } (for debug recordings). Null when none.
 export function nextEntryAfter(entries, num, filter, skipped) {
   if (!entries || !entries.length || num == null) return null;
   const byNum = new Map();
@@ -65,60 +92,17 @@ export function nextEntryAfter(entries, num, filter, skipped) {
   return null;
 }
 
-// nextEntryAfter 找不到時，是不是因為這篇之後列表就結束了（endNum＝快照看到的列表盡頭，
-// split_reader#listPageOf）：從下一號到盡頭每一號都看過（而且都被跳過）⇒ 真的沒有下一篇。
-// 中間缺號、或沒看過盡頭 ⇒ false（不知道，是還沒載入的頁）。
+// When nextEntryAfter finds none, whether the list ends after `num` (`endNum`:
+// the last number once the list was read to its end,
+// shown_list#shownListEntries): every number from the next one to the end was
+// seen (and skipped). A missing number, or an end not reached: false (unknown,
+// a page not loaded).
 export function listEndsAfter(entries, num, endNum) {
   if (!entries || num == null || endNum == null || num > endNum) return false;
   const seen = new Set();
   for (const e of entries) seen.add(e.num);
   for (let n = num + 1; n <= endNum; n++) if (!seen.has(n)) return false;
   return true;
-}
-
-// 落地的文章是不是卡片上那一篇（作者＋主題，列表主題可能被截成 …）。檔頭主題對不上也
-// 可能是同一篇：PTT 的 T（bbs.c edit_title）只改 .DIR、不改文章檔頭 ⇒ 這時改比 seen（換文
-// 途中 `<編號>⏎` 之後列表上游標停的那一列）：列表對列表，改過的標題兩邊一樣。
-export function landedOn(entry, article, seen) {
-  if (!entry || !article || !article.author) return false;
-  const author = String(entry.author).toLowerCase();
-  if (author !== String(article.author).toLowerCase()) return false;
-  const subject = subjectKey(article.title);
-  if (subject && entry.subject && subjectMatches(entry.subject, subject)) return true;
-  return !!(
-    seen &&
-    String(seen.author).toLowerCase() === author &&
-    seen.subject &&
-    entry.subject &&
-    subjectMatches(seen.subject, entry.subject)
-  );
-}
-
-// 快照裡同一個編號的兩列是不是同一篇（列表對列表：作者＋主題）。
-export function sameListEntry(a, b) {
-  return !!(
-    a &&
-    b &&
-    String(a.author).toLowerCase() === String(b.author).toLowerCase() &&
-    a.subject &&
-    b.subject &&
-    subjectMatches(a.subject, b.subject)
-  );
-}
-
-// 搜尋結果的快照：編號是這一次搜尋自己的空間，換了條件（再搜一次、增加條件）同一個編號
-// 就是別篇 ⇒ 新的一頁與舊快照有任何一號對不上（兩邊都不是被刪的）就整份換掉，不混用。
-// 畫面上看不出搜尋條件，所以只能這樣認；漏認的由換文時的 verify（游標那列）擋下。
-export function mergeSubSnapshot(prev, page) {
-  if (prev && sameBoard(prev.board, page.board)) {
-    const byNum = new Map();
-    for (const e of prev.entries) byNum.set(e.num, e);
-    for (const e of page.entries) {
-      const old = byNum.get(e.num);
-      if (old && !old.deleted && !e.deleted && !sameListEntry(old, e)) return mergeSnapshot(null, page);
-    }
-  }
-  return mergeSnapshot(prev, page);
 }
 
 // ---------------------------------------------------------------------------
@@ -173,16 +157,30 @@ function enabled() {
 
 export function NextArticle(core) {
   this._core = core;
-  this._snapshot = null; // { board, entries }：完整列表
-  this._subSnapshot = null; // { board, entries }：搜尋結果／文摘（mergeSubSnapshot）
-  this._lastList = null; // { board, mode, cursorNum, articleKey }（articleKey 見 split_reader.cursorHintFresh）
-  this._nav = null; // { entry, timer, seen }：seen＝換文途中列表上游標停在 entry.num 的那一列
-  this._pickMode = null; // 卡片上那篇取自哪份快照：'plain' | 'select'
+  this._page = null; // the list page the card's row is from (ListSession.listPage, shown_list.js)
+  this._currentNum = null; // this article's number on _page
+  // The article the reader pulled on from, while a pull runs or holds it:
+  // { page, num, article (the reading record's), board }, for a pull-to-refresh
+  // over it held (_reopen).
+  this._from = null;
+  // A skip's wait for the wire (_waitWire), or null.
+  this._wireWait = null;
+  // The skip's open of the row after a gone one, a task away (_afterGone), or null.
+  this._skipTimer = null;
+  // A pull-to-refresh over the held article opens it again (_reopen).
+  this._reopening = false;
+  // A Back made during the open (abandon): { waiting } until PTT is where
+  // the reader went, else null.
+  this._abandoned = null;
+  this._nav = null; // { entry, timer }
+  // The article hold's cover the card sits on after a gone row (_afterGone), or null.
+  this._goneHold = null;
   this._el = null;
   this._lastPickRec = null; // _logPick 的去重：同一個錄製器、同一個結果只記一次
   this._lastPickKey = null;
   this._veil = null; // 遮罩 DOM（第一次換文時才建）
   this._veilWait = null; // 換文成功、等新文章畫出來再拿掉遮罩：{ timer }
+  this._veilFrame = null; // the frame the veil waits for before it fades, once the article is drawn
   this._veilFade = null; // 淡出中的 timer
   this._layoutRaf = 0; // _scheduleLayout
   // entry：下一篇；null 而 visible ⇒ 終點卡，end＝'last'（列表到底）｜'unknown'（下一篇沒看過）。
@@ -226,9 +224,11 @@ NextArticle.prototype = {
     this._set({ pull: p, progress: n });
   },
 
-  _wireBusy: function() {
+  // `ownHold`: the article is held by the card's own gone row (_afterGone),
+  // which only the card's next open lifts.
+  _wireBusy: function(ownHold) {
     const core = this._core;
-    if (serializedOpHint(core)) return true;
+    if (ownHold ? core.aidNavigation && core.aidNavigation.active : serializedOpHint(core)) return true;
     if (core.commandQueue && !core.commandQueue.idle) return true;
     return false;
   },
@@ -269,32 +269,9 @@ NextArticle.prototype = {
     if (core.articleComparison?.hidesFrames) return;
     this._maybeReleaseVeil();
     this._scheduleLayout();
+    // A gone row's card stays on the held article while PTT shows its list.
+    if (this._goneCover()) return;
     if (!enabled()) {
-      this._hide();
-      return;
-    }
-    const rows = buf.rows;
-    const row0 = buf.getRowText(0, 0, buf.cols);
-    const last = buf.getRowText(rows - 1, 0, buf.cols);
-    if (isArticleListTitleRow(row0) && isArticleListFooter(last)) {
-      const rowTexts = [];
-      for (let r = 0; r < rows; ++r) rowTexts.push(r === 0 ? row0 : r === rows - 1 ? last : buf.getRowText(r, 0, buf.cols));
-      const page = listPageOf(rowTexts, buf.cur_y);
-      if (page) {
-        this._lastList = { board: page.board, mode: page.mode, cursorNum: page.cursorNum };
-        if (page.mode === 'plain') {
-          this._snapshot = mergeSnapshot(this._snapshot, page);
-          // 離開過搜尋結果：下一次的結果可能是別的條件，不留舊的。
-          if (!this._nav) this._subSnapshot = null;
-        } else {
-          this._subSnapshot = mergeSubSnapshot(this._subSnapshot, page);
-        }
-        // 換文途中：<編號>⏎ 之後游標停的那一列，落地比對用（landedOn）。
-        const nav = this._nav;
-        const snap = page.mode === 'plain' ? this._snapshot : this._subSnapshot;
-        if (nav && page.mode === this._pickMode && page.cursorNum === nav.entry.num && snap && sameBoard(page.board, snap.board))
-          nav.seen = page.entries.find((e) => e.num === page.cursorNum) || null;
-      }
       this._hide();
       return;
     }
@@ -316,75 +293,107 @@ NextArticle.prototype = {
       return;
     }
     const article = { board: board, author: view._articleAuthor, title: view._articleTitle };
-    // 每次文章 settle 都要記（不只讀到文末那幾次）：中途在文章裡換篇再讀到底，也要認得出
-    // 游標已經不可信。換文途中不記（落地後 done 會重來）。
-    const hintFresh = !this._nav && buf.pageState === 3 && cursorHintFresh(this._lastList, article);
-    if (this._nav || !this._inEasyArticleEnd()) {
+    // The list the article was opened from, as the reader saw it (shown_list.js).
+    const shown = core.shownList;
+    const page = board && buf.pageState === 3 && shown ? shown.pageFor(board) : null;
+    // Noted on every article settle, not only at the end: an article read on
+    // to by PTT's own keys must be known as no longer the row opened. Not
+    // while the card opens one (done notes the row opened).
+    const hint = page && !this._nav ? shown.hint(page, article) : null;
+    if (!hint || !this._inEasyArticleEnd()) {
       this._hide();
       return;
     }
-    const list = this._lastList;
-    const snap = list && (list.mode === 'plain' ? this._snapshot : this._subSnapshot);
-    if (!board || !snap || !sameBoard(list.board, board) || !sameBoard(snap.board, board)) {
-      this._hide();
-      return;
-    }
-    const current = findCurrentNum(snap.entries, article, list.cursorNum, hintFresh);
+    const { entries, endNum } = shownListEntries(page);
+    const current = findCurrentNum(entries, article, hint.num, hint.fresh);
     if (current == null) {
       this._hide();
       return;
     }
     const skipped = [];
-    const entry = nextEntryAfter(snap.entries, current, listFilterOf(view), skipped);
+    const entry = nextEntryAfter(entries, current, listFilterOf(view), skipped);
     this._logPick(current, entry, skipped);
+    this._page = page;
+    this._currentNum = current;
     if (!entry) {
       // 認得出這篇、卻接不下去：終點卡（不能點），讓人知道是到底了，不是功能壞了。
-      const end = listEndsAfter(snap.entries, current, snap.endNum) ? 'last' : 'unknown';
+      const end = listEndsAfter(entries, current, endNum) ? 'last' : 'unknown';
       this._set({ visible: true, entry: null, end: end, pending: false, pull: null, progress: null });
       return;
     }
-    this._pickMode = list.mode;
     this._set({ visible: true, entry: entry, end: null, pending: false });
   },
 
   open: function() {
-    const core = this._core;
     const st = this._state;
-    const entry = st.entry;
-    const sub = this._pickMode === 'select';
-    const snap = sub ? this._subSnapshot : this._snapshot;
-    if (!st.visible || !entry || this._nav || !snap) return false;
-    if (core.articleComparison?.afterPage(() => this.open())) return true;
+    if (!st.visible || !st.entry || this._nav || !this._page) return false;
+    return this._open(this._page, st.entry, 0);
+  },
+
+  // Open `entry` of the shown list `page`; `skipped`: how many rows PTT no
+  // longer lists this pull skipped before it (_afterGone).
+  _open: function(page, entry, skipped) {
+    const core = this._core;
+    // Opened once the article comparison's page is answered, unless the
+    // reader has left this article meanwhile (a Back).
+    const shown = this._shownArticle();
+    const deferred = () => {
+      if (this._shownArticle() === shown && !core.navigationStack?.handingOff && !core.articleGestures?.exitUnderlay)
+        this._open(page, entry, skipped);
+    };
+    if (core.articleComparison?.afterPage(deferred)) return true;
     const nav = core.aidNavigation;
-    const busy = serializedOpHint(core);
-    if (busy || this._wireBusy() || !nav || typeof (sub ? nav.startSubNum : nav.startNum) !== 'function') {
+    const gone = !!this._goneCover();
+    const busy = gone ? null : serializedOpHint(core);
+    if (busy || this._wireBusy(gone) || !nav || typeof nav.openRow !== 'function') {
+      // A skip waits for the wire under its veil (_waitWire).
+      if (gone && skipped && nav && this._waitWire(page, entry, skipped)) return true;
       if (busy) this._hint(busy, 2500, HINT_ERROR);
+      this._dropVeil(true);
+      if (gone && skipped) this._stayHeld(i18n('stack_articleGone'));
+      return false;
+    }
+    // A row that shows no author or title has no identity to find it by: nothing is sent.
+    if (!rowIdentity(entry.text)) {
+      this._hint(i18n('list_articleNotLocated'), 4000, HINT_ERROR);
+      this._dropVeil(true);
+      if (gone) this._offerReopen();
       return false;
     }
     const rr = recordFor(core);
     const bm = rr.begin('next-article');
     const self = this;
-    const board = snap.board;
+    const board = shownListBoard(page);
+    // A pull's first open notes the article read: it is what a held pull
+    // opens again (_reopen). Skipped rows' opens run over it held.
+    if (!skipped) this._from = { page, num: this._currentNum, article: bm.article, board };
     const done = function(result) {
       if (!self._nav || self._nav.entry !== entry) return;
       clearTimeout(self._nav.timer);
-      const seen = self._nav.seen;
       self._nav = null;
+      // A Back during the open: the reader is on the list (_abandonEnded).
+      if (self._abandoned) {
+        rr.end(bm, 'cancel');
+        self._set({ pending: false });
+        self._abandonEnded(result);
+        return;
+      }
       const ok = !!(result && result.ok);
       rr.end(bm, ok ? 'done' : 'fail');
       self._set({ pending: false });
-      // 失敗：馬上拿掉遮罩，人看得到 PTT 給的原生畫面與錯誤提示（認不出 ⇒ 原生）。
-      // 成功：等好讀把新文章畫出來才拿（_maybeReleaseVeil）。
+      // A row PTT no longer lists: the row after it opens, under the same veil.
+      if (!ok && result && result.missed && self._afterGone(page, entry, skipped + 1)) return;
+      // 失敗：馬上拿掉遮罩，底下是留在原地的這篇文章與提示（aid_navigation 失敗時把它
+      // hold 住）。成功：等好讀把新文章畫出來才拿（_maybeReleaseVeil）。
       if (!ok) {
         self._dropVeil(true);
+        self._offerReopen();
         return;
       }
+      // The reader's place on the list is the row opened now.
+      if (core.shownList) core.shownList.opened(page, entry.num);
+      if (skipped) self._hint(i18n('next_article_skipped_gone').replace('{0}', String(skipped)), 3000);
       self._awaitVeilRelease();
-      // 落地的這篇就是「看過列表後的第一篇」（cursorHintFresh 重新記）。
-      if (self._lastList) self._lastList = Object.assign({}, self._lastList, { cursorNum: entry.num, articleKey: null });
-      const view = core.view || {};
-      if (!landedOn(entry, { author: view._articleAuthor, title: view._articleTitle }, seen))
-        self._hint(i18n('next_article_mismatch'), 4000, HINT_ERROR);
     };
     this._nav = {
       entry: entry,
@@ -393,26 +402,399 @@ NextArticle.prototype = {
       }, NAV_WATCHDOG_MS)
     };
     this._set({ pending: true, pull: null, progress: null });
+    this._still();
     // 遮罩一定要在 start 之前：start 同步就進 functionMode 鏡像原生畫面，先蓋上才不會閃。
-    this._showVeil(entry);
-    // 搜尋結果：<編號>⏎ 後游標那一列要是卡片上那篇才開（快照可能是上一次搜尋的）；
-    // 認得出就順便當落地比對的 seen。
-    const verify = function(rowText) {
-      const row = listEntryOf(rowText);
-      if (!row || row.num !== entry.num || row.deleted || !sameListEntry(row, entry)) return false;
-      if (self._nav && self._nav.entry === entry) self._nav.seen = row;
-      return true;
+    this._showVeil(entry, skipped > 0);
+    // The card's row: its number (PTT's when the list read it in) is only
+    // where locate starts; search results number their own rows, and the full
+    // list moves its numbers up as articles are deleted. A row PTT no longer
+    // lists ends the run quietly: _afterGone speaks.
+    const row = {
+      list: page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(page, entry), quietGone: true
     };
-    const started = sub ? nav.startSubNum(board, entry.num, verify, done) : nav.startNum(board, entry.num, done);
+    const started = nav.openRow(board, row, done);
     if (!started) {
       clearTimeout(this._nav.timer);
       this._nav = null;
       rr.end(bm, 'cancel');
       this._set({ pending: false });
       this._dropVeil(true);
+      if (gone) this._stayHeld(i18n('stack_articleGone'));
       return false;
     }
+    // Over the card's own gone hold, the run holds the article from here on
+    // (a failure holds it again): the card goes back to the article and the
+    // hold's cover lifts under the veil.
+    if (gone) {
+      this._goneHold = null;
+      this._dock();
+      core.articleHold.recovered();
+    }
     return true;
+  },
+
+  // ── A row PTT no longer lists ───────────────────────────────────────────
+  // openRow found the card's row gone from PTT's list: deleted, or (in search
+  // results) fallen out of them, which cannot be told apart from here.
+  // aid_navigation held this article quietly, PTT on its list. The row after
+  // the gone one in the same shown list opens instead, under the veil still
+  // up, located on the list PTT shows (aid_navigation#openRow, onList); the
+  // hint once it opens counts the rows skipped. `skipped`: the gone rows this
+  // pull, this one included. The reader stays on this article, held, with
+  // the notice (stack_articleGone) when:
+  //   - more than GONE_SKIP_MAX rows were gone: the card offers the row after
+  //     the last one, so pulling again reads on;
+  //   - the shown list's loaded rows run out: the end card.
+  // Returns whether the next row is being opened. This function is the whole
+  // branch: other failures (a row PTT shows twice, a timeout, an Enter PTT
+  // did not answer) stop as they always did.
+  _afterGone: function(page, gone, skipped) {
+    const core = this._core;
+    const hold = core.articleHold;
+    if (!hold || !hold.held || !hold.cover) {
+      this._hint(i18n('stack_articleGone'), 4000, HINT_ERROR);
+      return false;
+    }
+    const { entries, endNum } = shownListEntries(page);
+    const entry = nextEntryAfter(entries, gone.num, listFilterOf(core.view || {}));
+    this._goneHold = hold.cover;
+    this._page = page;
+    if (entry && skipped <= GONE_SKIP_MAX) {
+      // The card waits on the held article under the veil, in case the
+      // next open is refused (_open drops the veil then).
+      this._set({ visible: true, entry: entry, end: null, pending: false, pull: null, progress: null });
+      this._dock();
+      const self = this;
+      this._skipTimer = setTimeout(function() {
+        self._skipTimer = null;
+        if (self._state.entry === entry && !self._nav) self._open(page, entry, skipped);
+        else if (!self._nav) self._dropVeil(true);
+      }, 0);
+      return true;
+    }
+    const end = entry ? null : listEndsAfter(entries, gone.num, endNum) ? 'last' : 'unknown';
+    this._set({ visible: true, entry: entry, end: end, pending: false, pull: null, progress: null });
+    this._dock();
+    this._hint(i18n('stack_articleGone'), 4000, HINT_ERROR);
+    return false;
+  },
+
+  // A skip's open found the wire taken (the run that found the row gone
+  // still ending, or another operation): it waits, the veil up and the
+  // article held, then opens the row. Past SKIP_WIRE_WAIT_MS, or when the
+  // card or the hold changed meanwhile (a Back left the article, a refresh
+  // released it), it stops; still held, the reader stays with the notice.
+  // Returns whether it waits.
+  _waitWire: function(page, entry, skipped) {
+    if (this._wireWait) return true;
+    const self = this;
+    let left = Math.ceil(SKIP_WIRE_WAIT_MS / SKIP_WIRE_POLL_MS);
+    const tick = function() {
+      self._wireWait = null;
+      if (self._nav) return;
+      const still = self._state.entry === entry && !!self._goneCover();
+      if (still && !self._wireBusy(true)) {
+        self._open(page, entry, skipped);
+        return;
+      }
+      if (still && --left > 0) {
+        self._wireWait = setTimeout(tick, SKIP_WIRE_POLL_MS);
+        return;
+      }
+      self._dropVeil(true);
+      if (still) self._stayHeld(i18n('stack_articleGone'));
+    };
+    this._wireWait = setTimeout(tick, SKIP_WIRE_POLL_MS);
+    return true;
+  },
+
+  // The pull stops on this article, held over its list: the notice, and
+  // pull-to-refresh reads it again (_offerReopen).
+  _stayHeld: function(notice) {
+    this._hint(notice, 4000, HINT_ERROR);
+    this._offerReopen();
+  },
+
+  // A pull that ended with this article held over the list it was opened
+  // from: pull-to-refresh opens this article again from that list
+  // (article_hold.js#retryWith).
+  _offerReopen: function() {
+    const hold = this._core.articleHold;
+    if (hold && hold.held && this._from && typeof hold.retryWith === 'function') hold.retryWith(() => this._reopen());
+  },
+
+  // Pull-to-refresh over this article held over its list (_offerReopen): it
+  // opens again from that list by its row there (aid_navigation#openRow: the
+  // full list is reached by its route from any screen, search results only
+  // while PTT shows them), at the reading position it was left at (the
+  // reading record's 'article-refresh': still at the end if it was there),
+  // and the hold lifts. Every layer below stays, as after any refresh. A
+  // failure holds it again with its notice. Returns whether it started.
+  _reopen: function() {
+    const core = this._core;
+    const from = this._from;
+    const nav = core.aidNavigation;
+    if (!from || this._nav || !nav || typeof nav.openRow !== 'function') return false;
+    const entry = shownListEntries(from.page).entries.find(e => e.num === from.num);
+    if (!entry || !rowIdentity(entry.text)) return false;
+    const rr = recordFor(core);
+    const bm = rr.begin('article-refresh');
+    const row = { list: from.page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(from.page, entry) };
+    const self = this;
+    const started = nav.openRow(from.board, row, function(result) {
+      self._reopening = false;
+      if (self._abandoned) {
+        rr.end(bm, 'cancel');
+        self._abandonEnded(result);
+        return;
+      }
+      const ok = !!(result && result.ok);
+      rr.end(bm, ok ? 'done' : 'fail', { article: from.article });
+      if (ok) core.articleHold?.recovered();
+    });
+    if (!started) rr.end(bm, 'cancel');
+    this._reopening = started;
+    return started;
+  },
+
+  // ── Back during the open ──────────────────────────────────────────────
+  // From the pull's release until the new article is drawn, the reader sees
+  // the veil over the article they pulled on from, which the open replaces.
+  // A Back meanwhile (Android's Back, the host's, a Back key:
+  // article_gestures.js#leaveHeld) leaves that page for the list layer below
+  // it at once, as a Back from the article itself would (CONCEPTS.md, "Every
+  // page change stacks"): the article is held (article_hold.js), the veil
+  // slides away with it, and the open in flight opens nothing more
+  // (aid_navigation.js#abandon). PTT is then brought to that list: an open
+  // stopped before its Enter leaves PTT on it; an article PTT opened all the
+  // same is left with ← (article_hold.js#backToList); the exit's own
+  // follow-up does the rest (article_gestures.js#_sendHeldBack).
+
+  // Whether an open is under way, from the pull's release until the new
+  // article is drawn (_maybeReleaseVeil), a gone row's skip and a reopen
+  // over the held article included.
+  get opening() {
+    return !this._abandoned &&
+      !!(this._nav || this._veilWait || this._wireWait || this._skipTimer || this._reopening);
+  },
+
+  // The reader left the page during the open (see above). Returns whether
+  // an open was under way.
+  abandon: function() {
+    if (!this.opening) return false;
+    const core = this._core;
+    const nav = core.aidNavigation;
+    const hold = core.articleHold;
+    const running = !!(this._nav || this._reopening) && !!nav && nav.active;
+    const landed = !!this._veilWait;
+    this._abandoned = { waiting: [] };
+    clearTimeout(this._wireWait);
+    this._wireWait = null;
+    clearTimeout(this._skipTimer);
+    this._skipTimer = null;
+    this._clearVeilTimers();
+    this._flungAt = null;
+    this._unstill(false);
+    if (hold && !hold.held) hold.hold({ source: 'nextArticle', reason: 'back', bug: false, quiet: true, parked: running });
+    if (!(running && nav.abandon())) this._abandonEnded({ ok: landed });
+    return true;
+  },
+
+  // The open the reader left has ended with `result` (aid_navigation's,
+  // { ok: true } when it had landed): an article PTT opened all the same is
+  // left for the list below it; then whatever waits for PTT
+  // (whenAbandonSettled) goes on.
+  _abandonEnded: function(result) {
+    const self = this;
+    const hold = this._core.articleHold;
+    const settle = function() {
+      const abandoned = self._abandoned;
+      self._abandoned = null;
+      for (const fn of abandoned ? abandoned.waiting : []) fn();
+    };
+    const below = result && (result.ok || result.opened) && hold && hold.held ? hold.layerBelow() : null;
+    if (below) hold.backToList(below, settle, settle);
+    else settle();
+  },
+
+  // `fn()` runs once the open the reader left has ended and PTT is brought
+  // back (_abandonEnded). Returns false, keeping nothing, when none is.
+  whenAbandonSettled: function(fn) {
+    if (!this._abandoned) return false;
+    this._abandoned.waiting.push(fn);
+    return true;
+  },
+
+  // The veil while it shows, for the exit that slides it away with the
+  // page the reader leaves; else null.
+  veilShown: function() {
+    return this._veil && !this._veil.hidden ? this._veil : null;
+  },
+
+  // The veil goes at once (the page under it has slid away).
+  releaseVeil: function() {
+    this._dropVeil(true);
+  },
+
+  // The hold's cover the card sits on, while the article is still held by
+  // the card's gone row; else null.
+  _goneCover: function() {
+    const hold = this._core.articleHold;
+    if (this._goneHold && hold && hold.held && hold.cover === this._goneHold) return hold.cover;
+    this._goneHold = null;
+    return null;
+  },
+
+  // Put the card where the article is shown: at the end of the gone row's
+  // cover (_afterGone), else in `.main` after #screenRoot. A cover that went
+  // took the card with it; the next render brings it back.
+  _dock: function() {
+    const el = this._el;
+    if (!el) return;
+    const cover = this._goneCover();
+    if (cover) {
+      if (el.parentNode !== cover.el) cover.appendEnd(el);
+      return;
+    }
+    const view = this._core.view;
+    const main = view && view.mainDisplay;
+    if (!main || el.parentNode === main) return;
+    const anchor = view.screenRoot && view.screenRoot.parentNode === main ? view.screenRoot.nextSibling : null;
+    main.insertBefore(el, anchor);
+  },
+
+  // ── Stopping the fling ────────────────────────────────────────────────
+  // A strong pull flings `.main` on after the finger lifts, and the pull
+  // opens the next article from that touchend (openFromPull): the article
+  // would be painted into a scroller still moving, landing scrolled down by
+  // the fling's tail. Writing scrollTop does not stop a fling. `.main` stops
+  // scrolling while the next article opens (_still: overflow hidden; writes
+  // to scrollTop, easy reading's paging and restores, still work) and is put
+  // at its top once the article is drawn (_maybeReleaseVeil); a failed or
+  // cancelled open lets it scroll where it was.
+  //
+  // Android keeps a fling alive over a scroller that cannot scroll (a phone
+  // recording: no scroll while `.main` was locked, then the new article crept
+  // down from its top frame by frame, decelerating, with no finger down), so
+  // after a pull the lock holds on past the open (_holdStill) until the
+  // reader's own input (a touch, which also ends a fling, a click, the wheel
+  // or a key) or until _flingBudgetMs after the release. Desktop Chromium
+  // ends the fling at the first delta the locked scroller does not take. A
+  // fling that outlives the budget still carries the article down; the watch
+  // that follows puts the lock back and the article at its top each time,
+  // for _flingWatchMs.
+  _flingBudgetMs: 2500,
+  _flingWatchMs: 3000,
+
+  // The pull's open (pull_next_article): the finger just lifted, and may
+  // have flung `.main` on.
+  openFromPull: function() {
+    this._flungAt = Date.now();
+    if (this.open()) return true;
+    this._flungAt = null;
+    return false;
+  },
+
+  _still: function() {
+    this._endFlingWatch();
+    const main = this._core.view && this._core.view.mainDisplay;
+    if (main && main.classList) main.classList.add(NEXT_ARTICLE_STILL_CLASS);
+  },
+
+  _unstill: function(toTop) {
+    this._endFlingWatch();
+    const flungAt = this._flungAt;
+    this._flungAt = null;
+    const main = this._core.view && this._core.view.mainDisplay;
+    if (!main || !main.classList || !main.classList.contains(NEXT_ARTICLE_STILL_CLASS)) return;
+    if (toTop) main.scrollTop = 0;
+    if (toTop && flungAt != null) this._holdStill(main, flungAt + this._flingBudgetMs - Date.now());
+    else main.classList.remove(NEXT_ARTICLE_STILL_CLASS);
+  },
+
+  // The article this hold or watch is for: once another shows (a Back),
+  // `.main`'s scrolls are not the fling's.
+  _shownArticle: function() {
+    const core = this._core;
+    const view = core.view || {};
+    const buf = core.buf;
+    return (buf && buf.pageState) + '\n' + view._articleBoard + '\n' + view._articleAuthor + '\n' + view._articleTitle;
+  },
+
+  // Keep `main`, locked at its top, still for `ms` more (see above), then
+  // watch it. Phases: 'hold' (locked), 'watch' (unlocked, a lock put back
+  // while `retry` waits).
+  _holdStill: function(main, ms) {
+    this._endFlingWatch();
+    if (typeof document === 'undefined' || !main.addEventListener) {
+      main.classList.remove(NEXT_ARTICLE_STILL_CLASS);
+      return;
+    }
+    const self = this;
+    const w = { main: main, phase: 'hold', retry: null, timer: null, off: null, article: this._shownArticle() };
+    // The reader's input unlocks at once. touchstart is not passive: the
+    // touch waits for this listener, so the unlock lands before the swipe's
+    // scroll starts.
+    const onInput = function() {
+      self._endFlingWatch();
+    };
+    const inputs = [
+      ['touchstart', { capture: true, passive: false }],
+      ['pointerdown', { capture: true, passive: true }],
+      ['wheel', { capture: true, passive: true }],
+      ['keydown', { capture: true }]
+    ];
+    for (const [t, o] of inputs) document.addEventListener(t, onInput, o);
+    const onScroll = function() {
+      if (w.phase !== 'watch' || w.retry || main.scrollTop <= 0) return;
+      if (self._shownArticle() !== w.article) {
+        self._endFlingWatch();
+        return;
+      }
+      self._relock(w);
+    };
+    main.addEventListener('scroll', onScroll, { passive: true });
+    w.off = function() {
+      main.removeEventListener('scroll', onScroll, { passive: true });
+      for (const [t, o] of inputs) document.removeEventListener(t, onInput, o);
+    };
+    this._flingWatch = w;
+    const watch = function() {
+      w.phase = 'watch';
+      main.classList.remove(NEXT_ARTICLE_STILL_CLASS);
+      if (self._shownArticle() !== w.article) {
+        self._endFlingWatch();
+        return;
+      }
+      w.timer = setTimeout(onInput, self._flingWatchMs);
+    };
+    if (ms > 0) w.timer = setTimeout(watch, ms);
+    else watch();
+  },
+
+  // A fling outlived the hold: back to the top, locked, and unlocked again a
+  // little later; each later wait doubles.
+  _relock: function(w) {
+    const main = w.main;
+    main.classList.add(NEXT_ARTICLE_STILL_CLASS);
+    main.scrollTop = 0;
+    w.wait = (w.wait || 40) * 2;
+    w.retry = setTimeout(function() {
+      w.retry = null;
+      main.classList.remove(NEXT_ARTICLE_STILL_CLASS);
+    }, w.wait);
+  },
+
+  // Stop holding and watching; a lock the hold or the watch keeps lifts
+  // where `.main` is.
+  _endFlingWatch: function() {
+    const w = this._flingWatch;
+    if (!w) return;
+    this._flingWatch = null;
+    w.off();
+    clearTimeout(w.timer);
+    clearTimeout(w.retry);
+    if (w.phase === 'hold' || w.retry) w.main.classList.remove(NEXT_ARTICLE_STILL_CLASS);
   },
 
   // ── 換文遮罩 ────────────────────────────────────────────────────────────
@@ -421,7 +803,8 @@ NextArticle.prototype = {
   // fixed、對齊 `.main` 的不透明層，上面放下一篇的標題（從卡片目前的位置滑到頂端，像把
   // 下一篇捲上來），新文章由好讀畫好後淡出。不碰 #mainContainer、不攔任何渲染。
 
-  _showVeil: function(entry) {
+  // `again`: the veil is up already (a gone row skipped): only its text changes.
+  _showVeil: function(entry, again) {
     const view = this._core.view;
     const main = view && view.mainDisplay;
     if (!main || typeof document === 'undefined' || !main.getBoundingClientRect) return;
@@ -442,11 +825,13 @@ NextArticle.prototype = {
     meta.textContent = entry.author + (date ? ' · ' + date : '');
     // 標題列從卡片現在的位置出發，滑到頂端（CSS transition；prefers-reduced-motion 不滑）。
     const head = veil.firstChild;
+    if (again && !veil.hidden) return;
     const card = this._el && !this._el.hidden ? this._el.getBoundingClientRect() : null;
     const from = card ? Math.max(0, Math.min(card.top - r.top, r.height - card.height)) : 0;
     head.style.transition = 'none';
     head.style.transform = from ? 'translateY(' + Math.round(from) + 'px)' : '';
     veil.removeAttribute('data-leaving');
+    veil.removeAttribute('data-drawn');
     veil.hidden = false;
     void head.offsetHeight; // 先落地起點，下一行的 transform 才會有 transition
     head.style.transition = '';
@@ -482,13 +867,17 @@ NextArticle.prototype = {
   _clearVeilTimers: function() {
     if (this._veilWait) clearTimeout(this._veilWait.timer);
     this._veilWait = null;
+    this._veilFrame = null;
     if (this._veilFade) clearTimeout(this._veilFade);
     this._veilFade = null;
   },
 
   // 換文成功：等好讀把新文章畫出來（_maybeReleaseVeil，每次 settle 也會問），逾時照樣拿掉。
   _awaitVeilRelease: function() {
-    if (!this._veil || this._veil.hidden) return;
+    if (!this._veil || this._veil.hidden) {
+      this._unstill(true);
+      return;
+    }
     const self = this;
     this._clearVeilTimers();
     this._veilWait = {
@@ -507,32 +896,49 @@ NextArticle.prototype = {
     if (!(buf && buf.pageState === 3 && er && er._enabled && !er._functionMode)) return;
     clearTimeout(this._veilWait.timer);
     this._veilWait = null;
+    // The article is drawn under the veil: from now on every touch is the
+    // reader's on the article (#361). `.main` goes to its top and scrolls
+    // again (_unstill: a touch unlocks a pull's fling hold before its scroll
+    // starts), and the veil lets touches through (CSS [data-drawn]) for the
+    // frame it still covers the article and while it fades.
+    this._unstill(true);
+    if (this._veil && !this._veil.hidden) this._veil.setAttribute('data-drawn', '');
     const self = this;
+    const frame = (this._veilFrame = {});
     // 等這一幀畫完再淡出（好讀的 redraw 與這裡在同一個 task 裡）。
     const later = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
     later(function() {
-      self._dropVeil(false);
+      if (self._veilFrame === frame) self._hideVeil(false);
     });
   },
 
-  // immediate：馬上拿掉（失敗、取消）；否則淡出。
+  // immediate：馬上拿掉（失敗、取消）；否則淡出。Either way `.main` scrolls again
+  // (_unstill), from its top once the new article is painted.
   _dropVeil: function(immediate) {
+    this._unstill(!immediate);
+    this._hideVeil(immediate);
+  },
+
+  // The veil alone: immediate hides it, else it fades (touches go through
+  // it from the start of the fade, CSS [data-leaving]).
+  _hideVeil: function(immediate) {
     const veil = this._veil;
     this._clearVeilTimers();
     if (!veil || veil.hidden) return;
-    if (immediate) {
+    const gone = function() {
       veil.hidden = true;
       veil.removeAttribute('data-leaving');
+      veil.removeAttribute('data-drawn');
+    };
+    if (immediate) {
+      gone();
       return;
     }
     veil.setAttribute('data-leaving', '');
-    this._veilFade = setTimeout(function() {
-      veil.hidden = true;
-      veil.removeAttribute('data-leaving');
-    }, VEIL_FADE_MS);
+    this._veilFade = setTimeout(gone, VEIL_FADE_MS);
   },
 
-  // 卡片 DOM：第一次要顯示時才建，放在 .main 裡 #screenRoot 的後面。
+  // 卡片 DOM：第一次要顯示時才建，放在 .main 裡 #screenRoot 的後面（_dock）。
   _ensureEl: function() {
     if (this._el) return this._el;
     const view = this._core.view;
@@ -562,11 +968,10 @@ NextArticle.prototype = {
       e.stopPropagation();
       self.open();
     });
-    const anchor = view.screenRoot && view.screenRoot.parentNode === main ? view.screenRoot.nextSibling : null;
-    main.insertBefore(el, anchor);
+    this._el = el;
+    this._dock();
     // reading_record 量「捲到文末了沒」要扣掉這張卡（trailingPx）。
     view.nextArticleCard = el;
-    this._el = el;
     // 版面跟著變：累積頁長高變矮（補頁、預覽載入、字級）、推文列出現收起（它的 ::after 由
     // React effect 晚一步加上，靠 ResizeObserver 接）。
     const mc = this._mainContainer();
@@ -625,11 +1030,15 @@ NextArticle.prototype = {
   _render: function() {
     const st = this._state;
     if (!st.visible) {
-      if (this._el) this._el.hidden = true;
+      if (this._el) {
+        this._el.hidden = true;
+        this._dock();
+      }
       return;
     }
     const el = this._ensureEl();
     if (!el) return;
+    this._dock();
     const e = st.entry;
     const [label, title, meta] = el.children;
     if (!e) {

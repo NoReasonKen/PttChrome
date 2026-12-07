@@ -950,6 +950,18 @@ export class NavigationStack {
     return { below, lower: this.captured[n - 2] };
   }
 
+  // The live layer of the list the shown article was opened from (#361): the
+  // article list of the article's board right below it, its full list or
+  // search results, whose rows Back reveals; or null.
+  articleListLayer() {
+    const n = this.stack.pages.length;
+    const top = this._top();
+    const below = this.stack.pages[n - 2];
+    if (this.handoff || top?.kind !== PAGE.ARTICLE) return null;
+    if (below?.kind !== PAGE.ARTICLE_LIST || !sameBoard(below.board, top.board)) return null;
+    return this.captured[n - 2]?.layer || null;
+  }
+
   // The live page that Back from the current page may reveal, or null.
   revealable() {
     return this._revealed()?.layer || null;

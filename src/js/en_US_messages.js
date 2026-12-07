@@ -1618,11 +1618,11 @@ export const en_US = {
   "next_article_unknown_meta": {
     "message": "The next post is on a list page you have not viewed yet; page down in the list and it will show up here"
   },
+  "next_article_skipped_gone": {
+    "message": "Skipped {0} post(s) no longer in PTT's list"
+  },
   "next_article_opening": {
     "message": "Opening…"
-  },
-  "next_article_mismatch": {
-    "message": "The post that opened is not the expected next one (the list may have changed); staying where PTT put you"
   },
   "split_unread": {
     "message": "Unread"
