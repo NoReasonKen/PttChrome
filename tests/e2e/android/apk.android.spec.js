@@ -6,11 +6,14 @@
 //   2. 文章裡的網址（target=_blank）走 onCreateWindow 交給外部瀏覽器，BBS 畫面不被換掉；
 //   3. 軟鍵盤疊在 WebView 上、不縮 WebView（縮了＝改列數、重送 NAWS），高度由原生
 //      'pttandroid:ime' reports overlap for forms and dismissal; terminal chrome stays put.
+//   4. A load reached from the load-failure page (重新載入, or an external article link while
+//      it shows) leaves no history under the reading page, so Back before any touch still asks
+//      the page instead of leaving it for the blank error-page entry (#392).
 // 網頁是 host 的 dev server（APK 的 dev server 模式，fixtures.js#apk），PTT 連線是離線重放
 // （stub 攔 APK 本機 proxy 那條 ws://127.0.0.1:<port>/bbs/<token>）。
 // 密碼管理員／Google 登入 bridge 沒有測：模擬器上沒有 Google 帳號與已存密碼。
-const { test, expect } = require('./fixtures');
-const { parseResumedPackage, parseResumedActivity } = require('./android_env');
+const { test, expect, webviewOrigin, DEV_URL } = require('./fixtures');
+const { parseResumedPackage, parseResumedActivity, toDevicePoint } = require('./android_env');
 const {
   article,
   byKey,
@@ -200,5 +203,113 @@ test.describe('Android APK：返回鍵、外部連結、軟鍵盤（真觸控／
     await tap(page, device, byKey('Escape'));
     await expect.poll(() => sentText(page)).toContain('\x1b');
     expect(await sentText(page)).toBe('\x1b');
+  });
+});
+
+// ---- Load-failure page (MainActivity#errorPageHtml) -> a successful load (#392) ----
+
+// The reading page once it has booted: the same Playwright page when the WebView navigated in
+// place, or the page of a new WebView when the app rebuilt it. `pttHostBack` exists once the
+// page's history guard is installed, which is what a Back before any touch relies on.
+async function bootedReadingPage(context, diag) {
+  let found = null;
+  await expect
+    .poll(
+      async () => {
+        for (const p of context.pages()) {
+          if (p.isClosed() || !p.url().startsWith(DEV_URL)) continue;
+          const ok = await p.evaluate(() => !!window.__app && typeof window.pttHostBack === 'function').catch(() => false);
+          if (ok) {
+            found = p;
+            return true;
+          }
+        }
+        return false;
+      },
+      { timeout: 60000, message: `the reading page did not boot after leaving the load-failure page (${diag})` }
+    )
+    .toBe(true);
+  return found;
+}
+
+// Back before any touch, as after a cold start: the WebView has no history under the reading
+// page, so the host asks the page (pttHostBack) and the same document stays up in the app.
+async function expectBackAsksThePage(apk, page) {
+  await page.evaluate(() => {
+    window.__sameDocument = true;
+    window.__hostBackCalls = 0;
+    const hostBack = window.pttHostBack;
+    window.pttHostBack = () => {
+      window.__hostBackCalls++;
+      return hostBack();
+    };
+  });
+  const historyBefore = await page.evaluate(() => history.length);
+  await keyevent(apk.device, 'KEYCODE_BACK');
+  const state = () =>
+    page
+      .evaluate(() => ({
+        sameDocument: !!window.__sameDocument,
+        hostBackCalls: window.__hostBackCalls,
+        historyLength: history.length,
+      }))
+      .catch((e) => ({ error: String(e).split('\n')[0] }));
+  await expect
+    .poll(state, {
+      timeout: 10000,
+      message: `Back before any touch must ask the page and keep it (history.length before Back: ${historyBefore}, URL now: ${page.url()})`,
+    })
+    .toEqual({ sameDocument: true, hostBackCalls: 1, historyLength: 1 });
+  expect(await resumedPackage(apk.device)).toBe(apk.pkg);
+}
+
+test.describe('Android APK: leaving the load-failure page keeps a cold-start history', () => {
+  // The app starts with nothing behind the dev URL, so it opens on its load-failure page.
+  // The PTT connection the reading page then attempts goes through the native proxy and cannot
+  // leave the emulator (the worker turned its network off); no cassette is needed.
+  test.use({ apkServing: false });
+
+  test('重新載入 loads the reading page; Back before any touch asks the page', async ({ apk }) => {
+    test.setTimeout(150000);
+    const { device, page } = apk;
+    apk.serveDevServer();
+
+    // Real OS tap on the 重新載入 link (its center, through the page's zoom, plus the WebView's origin).
+    const target = await page.evaluate((href) => {
+      const a = document.querySelector(`a[href="${href}"]`);
+      const r = a.getBoundingClientRect();
+      const vv = window.visualViewport;
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      return {
+        hit: document.elementFromPoint(x, y) === a,
+        x: (x - vv.offsetLeft) * vv.scale,
+        y: (y - vv.offsetTop) * vv.scale,
+        dpr: devicePixelRatio,
+      };
+    }, DEV_URL);
+    expect(target.hit, '重新載入 is not on screen').toBe(true);
+    const origin = await webviewOrigin(device);
+    const p = toDevicePoint(origin, target.dpr, target);
+    await device.shell(`input tap ${p.x} ${p.y}`);
+
+    const reading = await bootedReadingPage(page.context(), `tapped ${JSON.stringify(p)}, WebView ${JSON.stringify(origin)}`);
+    await expectBackAsksThePage(apk, reading);
+  });
+
+  test('an external article link opens the article; Back before any touch asks the page', async ({ apk }) => {
+    test.setTimeout(150000);
+    const { device, page } = apk;
+    apk.serveDevServer();
+
+    const fragment = 'Test/M.1234567890.A.ABC.html';
+    await device.shell(
+      `am start -W -n ${apk.activity} -a android.intent.action.VIEW -d https://www.ptt.cc/bbs/${fragment}`
+    );
+    const reading = await bootedReadingPage(page.context(), 'after the external article link');
+    // The article reaches the page through its open-site deep link (the fragment it loaded with);
+    // opening it needs PTT, which this offline run does not have.
+    expect(await reading.evaluate(() => performance.getEntriesByType('navigation')[0].name)).toBe(`${DEV_URL}#${fragment}`);
+    await expectBackAsksThePage(apk, reading);
   });
 });

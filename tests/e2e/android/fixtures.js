@@ -25,6 +25,7 @@ const {
 } = require('./android_env');
 
 const PORT = 8080;
+const DEV_URL = `http://localhost:${PORT}/`;
 const CHROME = 'com.android.chrome';
 // Chrome on Android 在 debuggable 裝置上啟動時讀的 command-line 檔（launchBrowser 也寫這個）。
 const CHROME_CMDLINE = '/data/local/tmp/chrome-command-line';
@@ -146,9 +147,10 @@ const test = base.extend({
       await waitSystemSettled(device);
 
       const bridge = await startBridge();
-      adb(serial, ['reverse', `tcp:${PORT}`, `tcp:${bridge.address().port}`]);
+      const serveDevServer = () => adb(serial, ['reverse', `tcp:${PORT}`, `tcp:${bridge.address().port}`]);
+      serveDevServer();
       try {
-        await use({ device, serial });
+        await use({ device, serial, serveDevServer });
       } finally {
         try { adb(serial, ['reverse', '--remove', `tcp:${PORT}`]); } catch (e) {}
         bridge.close();
@@ -194,49 +196,70 @@ const test = base.extend({
     { scope: 'worker', timeout: 120000 },
   ],
 
+  // Whether the dev URL answers when the APK starts. `test.use({ apkServing: false })` launches
+  // with nothing behind it, so the app opens on its load-failure page; the test brings the
+  // server back with `apk.serveDevServer()`, and teardown always does for the worker's later tests.
+  apkServing: [true, { option: true }],
+
   // test 層：每條測試從乾淨的 App 開始（pm clear），開 dev server 模式 ⇒ WebView 載入
   // http://localhost:8080/（adb reverse → host 的 dev server，跟 Chrome 那組同一條）。
   // 回傳 WebView 的 page；測試自己裝 stub／init script 後 reload（不 goto：goto 會多一筆
   // history，返回鍵「退到底」就測不到了）。
-  apk: async ({ android, apkInstalled }, use, testInfo) => {
+  apk: async ({ android, apkInstalled, apkServing }, use, testInfo) => {
     testInfo.skip(!apkInstalled, '沒有 debug APK：先 `cd android && ./gradlew assembleDebug`（或設 ANDROID_E2E_APK）');
     const { device } = android;
-    await device.shell(`am force-stop ${APK_PKG}; pm clear ${APK_PKG}`);
-    await device.shell(
-      `run-as ${APK_PKG} sh -c "mkdir -p shared_prefs && echo \\"${APK_DEV_PREFS_XML}\\" > shared_prefs/app_settings.xml"`
-    );
-    // pm clear 會收回執行期權限 ⇒ 重新授權，否則 MainActivity 開頭跳通知權限對話框蓋住畫面。
-    await device.shell(`pm grant ${APK_PKG} android.permission.POST_NOTIFICATIONS`);
-    // 外部連結那條由 App 用 intent 叫起 Chrome（不經 launchBrowser）。Chrome 是 pm clear 過的
-    // ⇒ IntentDispatcher 之後**非同步**再開一個 FirstRunActivity，晚於「叫回 App」就把 App 蓋掉
-    // （wm 事件實測；真手機的 Chrome 早就走完首次啟動，不會有這一步）。比照 launchBrowser 的做法
-    // 寫 command-line 檔略過（userdebug 映像的 Chrome 啟動時讀它）；Chrome 要重啟才讀 ⇒ 先 force-stop。
-    await device.shell(
-      `am force-stop ${CHROME}; echo "_ --disable-fre --no-default-browser-check" > ${CHROME_CMDLINE}`
-    );
-    await device.shell(`am start -W -n ${APK_ACTIVITY}`);
-    let timer;
-    const webView = await Promise.race([
-      device.webView({ pkg: APK_PKG }),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(envError(`APK 的 WebView ${LAUNCH_TIMEOUT_MS / 1000}s 內沒出現`)), LAUNCH_TIMEOUT_MS);
-      }),
-    ]).finally(() => clearTimeout(timer));
-    const page = await webView.page();
-    // dev server 模式沒套上 ⇒ 載的是正式站（斷網＝錯誤頁），不是被測行為。
-    await expect
-      .poll(() => page.url(), { timeout: 15000, message: `${ENV_ERROR_TAG} APK 沒有載入 dev server（shared_prefs 沒寫進去？）` })
-      .toMatch(new RegExp(`^http://localhost:${PORT}/`));
-    await use({ device, page, pkg: APK_PKG, activity: APK_ACTIVITY });
-    await device.shell(`am force-stop ${APK_PKG}`).catch(() => {});
-    // 外部連結那條會用 intent 叫起 Chrome（不經 launchBrowser，首次啟動狀態留在 Chrome 裡）
-    // ⇒ 還原成 worker 開頭的乾淨狀態，後面 Chrome 那組才不受影響。
-    await device
-      .shell(
-        `am force-stop ${CHROME}; rm -f ${CHROME_CMDLINE}; pm clear ${CHROME}; ` +
-          `pm grant ${CHROME} android.permission.POST_NOTIFICATIONS`
-      )
-      .catch(() => {});
+    if (!apkServing) adb(android.serial, ['reverse', '--remove', `tcp:${PORT}`]);
+    try {
+      await device.shell(`am force-stop ${APK_PKG}; pm clear ${APK_PKG}`);
+      await device.shell(
+        `run-as ${APK_PKG} sh -c "mkdir -p shared_prefs && echo \\"${APK_DEV_PREFS_XML}\\" > shared_prefs/app_settings.xml"`
+      );
+      // pm clear 會收回執行期權限 ⇒ 重新授權，否則 MainActivity 開頭跳通知權限對話框蓋住畫面。
+      await device.shell(`pm grant ${APK_PKG} android.permission.POST_NOTIFICATIONS`);
+      // 外部連結那條由 App 用 intent 叫起 Chrome（不經 launchBrowser）。Chrome 是 pm clear 過的
+      // ⇒ IntentDispatcher 之後**非同步**再開一個 FirstRunActivity，晚於「叫回 App」就把 App 蓋掉
+      // （wm 事件實測；真手機的 Chrome 早就走完首次啟動，不會有這一步）。比照 launchBrowser 的做法
+      // 寫 command-line 檔略過（userdebug 映像的 Chrome 啟動時讀它）；Chrome 要重啟才讀 ⇒ 先 force-stop。
+      await device.shell(
+        `am force-stop ${CHROME}; echo "_ --disable-fre --no-default-browser-check" > ${CHROME_CMDLINE}`
+      );
+      await device.shell(`am start -W -n ${APK_ACTIVITY}`);
+      let timer;
+      const webView = await Promise.race([
+        device.webView({ pkg: APK_PKG }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(envError(`APK 的 WebView ${LAUNCH_TIMEOUT_MS / 1000}s 內沒出現`)), LAUNCH_TIMEOUT_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      const page = await webView.page();
+      if (apkServing) {
+        // dev server 模式沒套上 ⇒ 載的是正式站（斷網＝錯誤頁），不是被測行為。
+        await expect
+          .poll(() => page.url(), { timeout: 15000, message: `${ENV_ERROR_TAG} APK 沒有載入 dev server（shared_prefs 沒寫進去？）` })
+          .toMatch(new RegExp(`^http://localhost:${PORT}/`));
+      } else {
+        // The load-failure page (MainActivity#errorPageHtml) links 重新載入 to the dev URL; without
+        // it the app did not fail on the dev URL (dev-server mode not applied?).
+        await expect
+          .poll(() => page.evaluate((href) => !!document.querySelector(`a[href="${href}"]`), DEV_URL).catch(() => false), {
+            timeout: 30000,
+            message: `${ENV_ERROR_TAG} APK 沒有停在載入失敗頁（dev server 模式沒套上？）`,
+          })
+          .toBe(true);
+      }
+      await use({ device, page, pkg: APK_PKG, activity: APK_ACTIVITY, serveDevServer: android.serveDevServer });
+      await device.shell(`am force-stop ${APK_PKG}`).catch(() => {});
+      // 外部連結那條會用 intent 叫起 Chrome（不經 launchBrowser，首次啟動狀態留在 Chrome 裡）
+      // ⇒ 還原成 worker 開頭的乾淨狀態，後面 Chrome 那組才不受影響。
+      await device
+        .shell(
+          `am force-stop ${CHROME}; rm -f ${CHROME_CMDLINE}; pm clear ${CHROME}; ` +
+            `pm grant ${CHROME} android.permission.POST_NOTIFICATIONS`
+        )
+        .catch(() => {});
+    } finally {
+      if (!apkServing) android.serveDevServer();
+    }
   },
 
   // 失敗時另存**整個螢幕**：預設的 screenshot 只拍得到網頁，蓋住畫面的系統／Chrome
@@ -281,4 +304,4 @@ async function webviewOrigin(device) {
   return out;
 }
 
-module.exports = { test, expect, webviewOrigin, envError };
+module.exports = { test, expect, webviewOrigin, envError, DEV_URL };
