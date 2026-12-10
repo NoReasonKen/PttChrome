@@ -4,7 +4,7 @@ PttCurrent 的 `[開發資訊]` 公告 → GitHub issue → Claude routine 實�
 code：`proxy/ptt-announcements-worker/src/core.js`（流程與規則寫在檔頭）＋ `src/index.js`（Worker 殼）、
 本機入口 `scripts/ptt-announcements.mjs`（同一份 core）。守護：核心 `tests/unit/ptt_announcements.test.js`
 （含假 ptt.cc／GitHub／routine 的整輪 `sync`），Worker 殼 `proxy/ptt-announcements-worker/test/`
-（CI job `test-ptt-announcements-worker`）。
+（CI：`test-integration-and-workers` job 的一個 step，結果由收斂 job `test-ptt-announcements-worker` 回報）。
 
 ## 架構
 
