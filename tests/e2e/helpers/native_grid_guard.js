@@ -92,6 +92,10 @@ function pageGuard({ tag, log, diagnostics }) {
     view.__nativeGridHooked = true;
     // The last rendered frame: its overrides, and whether it drew the native grid.
     let latest;
+    // The screen facts of that frame, read when it was drawn: PTT's next data
+    // can land before the guard's tick, and the tick must judge the frame that
+    // was painted, not the terminal buffer a later frame has begun to fill.
+    let facts = null;
     let onGrid = false;
     let armed = false;
     // A closed connection logs in again: its login screens come before the main
@@ -122,6 +126,7 @@ function pageGuard({ tag, log, diagnostics }) {
         else if (state.loggedIn && loginPrompt(buf)) state.loggedIn = false;
         latest = overrides;
         onGrid = this._gridRender && !(overrides && overrides.listScroll);
+        facts = onGrid ? frameFacts(overrides) : null;
         if (diagnostics) record('render', snapshot(app, view, overrides));
         if (onGrid) schedule();
       } catch (e) {
@@ -150,14 +155,9 @@ function pageGuard({ tag, log, diagnostics }) {
       tick();
     }
 
-    function check(overrides) {
+    function frameFacts(overrides) {
       const buf = app.buf;
-      if (diagnostics) record('paint', snapshot(app, view, overrides));
-      const prefs = window.__readPrefs ? window.__readPrefs() : null;
-      // Done (true) unless the frame is covered: a pref change or login redraws.
-      if (!state.loggedIn || !prefs || !prefs.enableEasyReading) return true;
-      if (!shown()) return false;
-      report({
+      return {
         surface: view._frameSurface(overrides),
         pageState: buf.pageState,
         functionMode: !!buf.easyReadingFunctionMode,
@@ -171,6 +171,17 @@ function pageGuard({ tag, log, diagnostics }) {
         // Whether a main menu offers My Favorites: only such a menu is the
         // home screen the dashboard covers (home_dashboard.isHomeScreen).
         favorites: hasFavoritesItem(buf),
+      };
+    }
+
+    function check(overrides) {
+      if (diagnostics) record('paint', snapshot(app, view, overrides));
+      const prefs = window.__readPrefs ? window.__readPrefs() : null;
+      // Done (true) unless the frame is covered: a pref change or login redraws.
+      if (!state.loggedIn || !prefs || !prefs.enableEasyReading) return true;
+      if (!shown()) return false;
+      report({
+        ...facts,
         ...(diagnostics ? { diagnostics: { timeline: [...timeline] } } : {}),
       });
       return true;

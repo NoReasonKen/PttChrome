@@ -228,11 +228,34 @@ async function scrollToCard(page, title) {
 }
 
 const VIEW = `${MAIN} .listBodyView`;
+// Where the reader is: the top card, how far it is scrolled, the selection.
+// Not the raw scrollTop, which also counts the height of the rows above, and
+// those are still being filled in after a jump to the newest end.
 const position = page => page.evaluate((root) => {
   const session = window.__app.listSession;
   const view = document.querySelector(root);
-  return { topNum: session.readingPosition().topNum, selected: session._selectedNum, scrollTop: Math.round(view.scrollTop) };
+  const top = view.getBoundingClientRect().top;
+  const card = [...view.querySelectorAll('.listCard')].find(node => node.getBoundingClientRect().bottom > top + 1);
+  return {
+    topNum: session.readingPosition().topNum, selected: session._selectedNum,
+    topCard: card?.dataset.listTitle ?? null, offset: card ? Math.round(card.getBoundingClientRect().top - top) : null
+  };
 }, VIEW);
+// The rows the list holds, which a fill after the jump still changes.
+const rowsHeld = page => page.evaluate((root) => {
+  const cards = document.querySelector(root).querySelectorAll('.listCard');
+  return cards.length + ':' + cards[0]?.dataset.listTitle;
+}, VIEW);
+async function waitRowsSettled(page, { samples = 4, interval = 100 } = {}) {
+  let last = null;
+  let stable = 0;
+  await expect.poll(async () => {
+    const now = await rowsHeld(page);
+    stable = now === last ? stable + 1 : 0;
+    last = now;
+    return stable >= samples;
+  }, { intervals: [interval] }).toBe(true);
+}
 
 // PTT dismisses its 找不到符合條件的文章 notice onto the page it showed before:
 // the list stays where the reader left it, every frame (#206), wherever PTT's
@@ -257,6 +280,9 @@ for (const [where, place] of [
     await waitScrollStable(page, VIEW);
     await listActive(page);
     await place(page);
+    await waitRowsSettled(page);
+    await listActive(page);
+    await waitScrollStable(page, VIEW);
     const before = await position(page);
 
     await sampleTopCard(page);

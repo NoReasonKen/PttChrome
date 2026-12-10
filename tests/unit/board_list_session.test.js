@@ -969,6 +969,21 @@ describe("靜置探針（看板列表 session）", () => {
     expect(h.hints.some((m) => m.includes("平滑捲動"))).toBe(true);
   });
 
+  // A Back's handoff shows the stack's page over this list (a stalled one
+  // keeps the layer PTT did not follow on top, with its message): the list
+  // resumes out of sight, so no generic notice replaces the stack's.
+  test("回復時有 Back 的頁面疊在列表上 → 不給通用提示", () => {
+    const h = parked();
+    h.core.navigationStack = { handingOff: true };
+    h.termBuf._rowTexts = brdScreenRows();
+    h.termBuf.cur_x = 0;
+    h.termBuf.cur_y = 3;
+    h.hints.length = 0;
+    vi.advanceTimersByTime(400);
+    expect(h.s.state).toBe("active");
+    expect(h.hints).toEqual([]);
+  });
+
   test("使用者還在打字（又送了 byte）→ 重新計時，不搶畫面", () => {
     const h = parked();
     h.termBuf._rowTexts = brdScreenRows();

@@ -2667,6 +2667,27 @@ describe("原生捲動：scroll 事件的處置", () => {
     expect(enqueued.some((c) => c.kind.indexOf("prefetch") === 0)).toBe(true);
   });
 
+  test("sub-pixel readback jitter after a programmatic reveal is not a downward scroll", () => {
+    const { s, screen, enqueued } = setup();
+    s._edgeDown = false;
+    // A reveal left a fractional target; the DOM snapped to whole pixels and
+    // reads back +0.3px although the reader never scrolled.
+    s._lastScrollTop = 30 * 20;
+    screen.top = 30 * 20 + 0.3; // near the bottom headroom
+    s._onScrollFrame();
+    expect(enqueued.filter((c) => c.kind.indexOf("prefetch") === 0)).toEqual([]);
+    expect(s._lastScrollTop).toBe(30 * 20); // unchanged, so slow scrolling still accumulates
+  });
+
+  test("a genuine >=1px downward move near the bottom headroom still demands", () => {
+    const { s, screen, enqueued } = setup();
+    s._edgeDown = false;
+    s._lastScrollTop = 30 * 20 - 1;
+    screen.top = 30 * 20;
+    s._onScrollFrame();
+    expect(enqueued.some((c) => c.kind.indexOf("prefetch") === 0)).toBe(true);
+  });
+
   test("捲到 buffer 邊、該方向還有更多且已有 in-flight ⇒ 亮「讀取中…」", () => {
     const { s, screen, loading, queue } = setup();
     s._edgeDown = false;

@@ -608,9 +608,16 @@ test.describe('文章列表好读模式（离线）', () => {
         const app = window.__app;
         const main = document.getElementById('mainContainer');
         const v = main.querySelector('.listBodyView');
+        // Failure diagnostics only (not asserted): the list's top reserve,
+        // read defensively, to tell a reserve landing from a stray scroll.
+        const scr = app.view?.componentScreen;
         window.__listFrames.push({
           list: !!v,
           scrollTop: v ? Math.round(v.scrollTop) : null,
+          rawScrollTop: v ? v.scrollTop : null,
+          reservePx: scr?._listReservePx ?? null,
+          reserveTarget: scr?._listReserveTarget ?? null,
+          timerPending: scr ? scr._listReserveTimer != null : null,
           helpDrawn: main.textContent.includes('操作說明 (Help)'),
           native: !app.helpMenu.holding && app.buf.listRenderMode === 'native',
           sheet: !!document.querySelector('[data-help-item]'),
@@ -690,7 +697,24 @@ test.describe('文章列表好读模式（离线）', () => {
     const heights = frames.filter((f) => f.sheetH).map((f) => f.sheetH);
     expect([...new Set(heights)]).toEqual([heights[0]]);
     expect(frames.filter((f) => !f.list || f.helpDrawn || f.native)).toEqual([]);
-    expect(frames.filter((f) => f.scrollTop !== frames[0].scrollTop)).toEqual([]);
+    // On failure, say which frame moved first and what the top reserve was
+    // doing around it (the list's reserve timer moves scrollTop when it lands).
+    const moved = frames.findIndex((f) => f.scrollTop !== frames[0].scrollTop);
+    const table = frames
+      .map((f, i) => `${i}\t${f.phase}\t${f.rawScrollTop}\t${f.reservePx}\t${f.reserveTarget}\t${f.timerPending}`)
+      .slice(0, 40)
+      .join('\n');
+    const why =
+      moved < 0
+        ? ''
+        : `scrollTop differs from frame 0 (${frames[0].scrollTop}) first at frame ${moved} ` +
+          `(phase ${frames[moved].phase}, scrollTop ${frames[moved].scrollTop}); ` +
+          `${frames.length} frames, first 40 below\n` +
+          `idx\tphase\tscrollTop\treservePx\treserveTarget\ttimerPending\n${table}`;
+    expect(
+      frames.filter((f) => f.scrollTop !== frames[0].scrollTop),
+      why
+    ).toEqual([]);
   }
 
   test('help from the list detaches after the last page; closing it sends nothing', async ({ page }) => {

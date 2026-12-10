@@ -372,8 +372,13 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       else if (token === '\x1b[B') state.cursor = Math.min(list.length, state.cursor + 1);
     };
     window.__threadSent = [];
+    // The kind of the queued command each send belongs to (null outside the
+    // queue), so a test can tell the list's own background reading (kind
+    // prefetch*) from what the step under test sent.
+    window.__threadSentKinds = [];
     window.__stubWSSent = bytes => {
       window.__threadSent.push(bytes);
+      window.__threadSentKinds.push(app.commandQueue?.inFlightKind || null);
       for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
       setTimeout(() => app.onData(frame()), delay);
     };

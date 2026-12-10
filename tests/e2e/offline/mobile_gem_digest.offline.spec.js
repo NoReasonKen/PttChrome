@@ -688,8 +688,10 @@ test.describe('the digest in easy reading', () => {
     await itemThenMailbox(page);
     await page.evaluate(() => { window.__shortcutServer.state.deleted.add('1gIeu-3D'); });
     await clearSent(page);
+    await page.evaluate(() => { window.__hints.length = 0; });
     await nativeBack(page);
-    await expect(page.locator('.ListHint')).toContainText(NOT_FOLLOWED, { timeout: 10000 });
+    // Notices are brief and one replaces another: read what was shown, in order.
+    await expect.poll(() => recordedHints(page).then(hints => hints.some(hint => NOT_FOLLOWED.test(hint))), { timeout: 10000 }).toBe(true);
     await expect(page.locator(shownLayer(ARTICLE_LAYER))).toBeVisible();
     // PTT is left on the digest: no item was opened in Delta's place.
     expect(await surface(page)).toBe('gem');
@@ -697,7 +699,15 @@ test.describe('the digest in easy reading', () => {
     // No → and no ⏎ of its own after the Tab: only the number jump.
     expect(await sent(page)).not.toMatch(/\t[^]*(\x1b\[C|\D\r)/);
     expect(await hinted(page, '原生畫面')).toBe(false);
+    // The digest list under the stalled item takes PTT's digest back in easy
+    // reading, out of sight. The reader still sees the item, so nothing tells
+    // them they are back on the list: the stall's message stays the last word.
+    await expect.poll(() => page.evaluate(() => window.__app.listSession.state), { timeout: 10000 }).toBe('active');
+    await expect(page.locator(shownLayer(ARTICLE_LAYER))).toBeVisible();
     expect(await page.evaluate(() => window.__app.articleGestures.stack.handingOff)).toBe(true);
+    const hints = await recordedHints(page);
+    expect(hints.at(-1)).toMatch(NOT_FOLLOWED);
+    expect(hints.filter(hint => hint.includes('操作完成'))).toEqual([]);
   });
 
   // An item read by b has no digest address: the app cannot tell PTT how to
