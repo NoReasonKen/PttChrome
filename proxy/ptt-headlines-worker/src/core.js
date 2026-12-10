@@ -401,7 +401,9 @@ export function predictCost(task, needFlush) {
 // 回 { warmup: true }，fanOut 接著叫下一個 child（同一個 isolate，已經暖好）。2026-12-10 正式環境：這種 child
 // 實際平均 5.27ms、比估計多 2.0ms，超過 10ms 的 11 個 child 有 4 個是它（見 docs/ptt-headlines.md）。
 // 本輪的前 warmupTasks 個 task 各自一個 child（WARMUP_TASKS）。
-// 決定要不要開始下一個 task 時，也算進收尾的最後一次 flush 和 release（2 次 store 呼叫）。
+// 決定要不要開始下一個 task 時，也算進收尾：最後一次 flush 帶著 release（store.commit 的 release，同一個 D1 batch），
+// 沒東西要寫就只 release，都是 1 次 store 呼叫（2026-12-10 之前是 flush 和 release 各 1 次）。出錯時 finally 才 release，
+// 已經放過就不再放。
 // invocation：這個 isolate 第幾次被呼叫（Ticker.run 傳），≤ YOUNG_INVOCATIONS 時估計加 YOUNG_CPU_MS；沒傳 ⇒ 不加。
 // subrequestLimit 和 wallMs 是保險。
 export async function tick({
@@ -444,6 +446,7 @@ export async function tick({
   }
   const careful = got.interrupted === true;
   if (careful) log("上一個 child 沒放 lease 就結束（可能被平台中止）：小心模式，每個 task 開始前記 kills 並寫 D1，做完再寫一次");
+  let released = false;
   try {
     let job = got.job;
     let dirty = false;
@@ -475,14 +478,18 @@ export async function tick({
       (CPU_COST.perMB * bytes) / 1e6 +
       CPU_COST.store * storeCalls +
       CPU_COST.row * rows;
-    // 收尾：最後一次 flush ＋ release。
-    const closing = 2 * CPU_COST.store;
+    // 收尾：最後一次 flush 帶著 release，1 次 store 呼叫。
+    const closing = CPU_COST.store;
     let sinceFlush = 0;
-    const flush = async () => {
-      if (!pending.length && !dirty) return;
+    // release：收尾用，把 lease 一起放掉（沒東西要寫就只 release）。
+    const flush = async (release) => {
+      if (!pending.length && !dirty) {
+        if (release !== undefined) await store.release(release);
+        return;
+      }
       const json = JSON.stringify(job);
       jobLen = json.length;
-      await store.commit([...pending, { type: "job", job, json }]);
+      await store.commit([...pending, { type: "job", job, json }], release === undefined ? undefined : { release });
       pending = [];
       sinceFlush = 0;
       dirty = false;
@@ -501,7 +508,7 @@ export async function tick({
     };
     const ctx = { get, store, job, read, rowsRead: (n) => (rows += n) };
 
-    // 保留：最後一次 flush ＋ release ＋ pick／finish 自己的讀取（acquire 已算在 storeCalls）。
+    // 保留：收尾（最後一次 flush 帶 release）＋ pick／finish 自己的讀取（acquire 已算在 storeCalls）。
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
@@ -559,10 +566,12 @@ export async function tick({
       dirty = true;
       log(`本輪完成：${job.fetches} 個請求，${Object.keys(job.boards).length} 個看板`);
     }
-    await flush();
+    await flush(lease);
+    released = true;
     return { job, tasks, retry, careful, fetches, storeCalls, bytes, rows, cpuEst: cpuEst(), kinds, readBy, jobLen };
   } finally {
-    await store.release(lease);
+    // 出錯（例如 D1 呼叫失敗）才走到這裡還沒放；收尾的 batch 失敗時整個 batch 沒生效，這裡再放一次。
+    if (!released) await store.release(lease);
   }
 }
 
@@ -613,6 +622,7 @@ export function childLog(s, invocation) {
 // 14 vs 15 分鐘；從空的 store 開始的那輪 2.34 vs 2.34 個、22 vs 22 分鐘）。內文頁大小差不多，預算是階梯狀的：
 // 3.55 時第一輪只剩 2.05 個、3.65 時 2.27 個。firstBudgetMs 1.7：第一個 child 不做的 pick 跟舊版一樣是 3 頁以上
 // （舊：預估 0.6＋0.52 × 頁數 > 2；新：0.35＋0.28 × 頁數＋收尾 0.7 > 1.7；模擬裡 1.5–2.3 結果相同）。
+// 2026-12-10 收尾併成 1 次 D1（0.35）之後，預算不變，同樣的式子是 4 頁以上；每個 child 的估計少 0.35、實際也少一次 D1。
 // parent 自己不碰 D1 和 ptt.cc。每次呼叫前先睡 GAP_MS：child 的第一個請求和上一個 child
 // 的最後一個請求至少隔 1 秒（child 內的請求由 tick 自己隔開）。
 export async function fanOut({

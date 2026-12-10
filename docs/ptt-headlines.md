@@ -71,7 +71,11 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
   - tick 只呼叫一次 `acquire`：一個 batch 裡讀 lease 原本的 `until`（看上一個 child 有沒有 release）、
     `UPDATE lease … AND NOT EXISTS (本輪已做完的 job)`，再讀 job。
     本輪已做完、還不到下一輪 ⇒ UPDATE 不寫列，回 idle，也不放 lease（1 次 D1、0 列）；lease 被別的 child
-    拿著 ⇒ busy（skipped）。工作中的 child 固定 2 次 D1（acquire＋release），其餘是 flush 和 pick／finish 的讀取。
+    拿著 ⇒ busy（skipped）。工作中的 child 固定 2 次 D1：acquire 和收尾，其餘是 flush 和 pick／finish 的讀取。
+    收尾（2026-12-10 起）：最後一次 flush 的 `db.batch` 最後加上放 lease 的 UPDATE（`commit(ops, { release })`，
+    條件一樣是 `until` 還是自己的），沒東西要寫就只 release；原本是 flush 和 release 各 1 次。一個 batch 是一個
+    transaction，寫 job 和放 lease 一起成功或一起失敗；D1 呼叫失敗時 `finally` 才 release（已放過就不再放）。
+    被平台中止的 child 照舊不放 lease，下一個 child 看到 `interrupted`。寫入列數不變（lease 每個 child 仍是 2 列）。
   - 寫入列數的規則（本機 miniflare 的 `meta.rows_written` 實測，正式環境計費是否相同未驗證）：主鍵不是
     INTEGER 的一般表另有主鍵索引，插新列或 `INSERT OR REPLACE` 算 2 列；`ON CONFLICT DO UPDATE` 更新
     既有列算 1 列；`WITHOUT ROWID` 表插入、更新都是 1 列；INTEGER 主鍵（`job`）的 REPLACE 是 1 列。
@@ -94,8 +98,9 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
     呼叫自己是另一個 invocation，有自己的 CPU 時間和 50 個 subrequest；parent 每次只花約 0.3ms、
     算 1 個 subrequest。named entrypoint 從 workers.dev 連不到，公開路由仍只有下面的 GET。
   - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 0.75＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.35＋
-    每列 0.007，isolate 第 5 次以內的呼叫再加 1.2）決定要不要開始下一個 task：估計＋收尾（最後的 flush＋release，
-    2 次 D1）＋下一個 task 的預估超過 `cpuBudgetMs` 就停（至少做一個）。每個 cron 的第一個 child 預算 1.7、之後
+    每列 0.007，isolate 第 5 次以內的呼叫再加 1.2）決定要不要開始下一個 task：估計＋收尾（最後的 flush 帶 release，
+    1 次 D1；2026-12-10 之前是 2 次）＋下一個 task 的預估超過 `cpuBudgetMs` 就停（至少做一個）。預算沒跟著改：
+    收尾少算 0.35，實際也少一次 D1 呼叫。child log 的估計現在含收尾那次呼叫（原本不含 release）。每個 cron 的第一個 child 預算 1.7、之後
     3.6（`fanOut` 的 `firstBudgetMs`／`budgetMs`），每次約 1–3 個 task。估計平均等於實際（2026-12-06），但每分鐘
     第一個 child 另外多幾 ms（暖機）、少數 child 會隨機慢好幾 ms，所以預算比 7ms 的目標低很多。child
     自己拿 lease（本輪已做完時不拿，直接回 idle），兩個 cron 重疊時後來的 child 回報 skipped，那個 parent 就停。parent 每次呼叫前睡

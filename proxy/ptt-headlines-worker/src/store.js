@@ -1,5 +1,6 @@
 // core.js 的 store 介面在 D1 上的實作。schema 在 ../schema.sql。
 // 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch），core.tick 依此計 subrequest 預算。
+// tick 的收尾（最後一次 flush 和放 lease）用 commit 的 release 併成一次呼叫。
 //
 // D1 免費方案一天最多寫 10 萬列，所以寫入照「列數」設計（2026-12-01 實測 wrangler d1 insights）：
 // - 搜尋結果一頁一列（seen，rows 是 JSON），不再每篇文章一列：原本每輪每篇都因 seen_round 改變重寫一次，
@@ -72,8 +73,13 @@ export class D1Store {
     return { status: got ? "got" : jobIdle(job, slot) ? "idle" : "busy", job, interrupted: got && l.results[0].until !== 0 };
   }
 
+  // 只放自己的 lease（until 相同）：過期後被別的 child 拿走的不動。
   async release(until) {
-    await this.db.prepare("UPDATE lease SET until = 0 WHERE id = 1 AND until = ?1").bind(until).run();
+    await this.#releaseStmt(until).run();
+  }
+
+  #releaseStmt(until) {
+    return this.db.prepare("UPDATE lease SET until = 0 WHERE id = 1 AND until = ?1").bind(until);
   }
 
   async loadJob() {
@@ -125,8 +131,11 @@ export class D1Store {
     return results.map((r) => ({ ...r, items: JSON.parse(r.items) }));
   }
 
-  async commit(ops) {
+  // release：同一個 batch 最後也放 lease（跟 release 一樣的條件），收尾只要一次 D1 呼叫。D1 的 batch 是一個
+  // transaction：寫入和放 lease 一起成功或一起失敗（失敗時 tick 的 finally 再 release 一次）。
+  async commit(ops, { release } = {}) {
     const stmts = ops.flatMap((op) => this.#stmts(op));
+    if (release !== undefined) stmts.push(this.#releaseStmt(release));
     if (stmts.length) await this.db.batch(stmts);
   }
 

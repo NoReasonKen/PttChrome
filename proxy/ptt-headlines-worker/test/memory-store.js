@@ -49,8 +49,9 @@ export class MemoryStore {
     this.calls.push("headlines");
     return [...this.heads.values()].sort((a, b) => b.nuser - a.nuser).map((h) => structuredClone(h));
   }
-  async commit(ops) {
-    this.calls.push("commit");
+  // release：跟 D1Store 一樣在同一次呼叫最後放 lease；calls 記成 "commit+release"。
+  async commit(ops, { release } = {}) {
+    this.calls.push(release !== undefined ? "commit+release" : "commit");
     this.commits++;
     for (const op of ops) {
       const detail = (f) => {
@@ -77,5 +78,6 @@ export class MemoryStore {
         this.job = structuredClone(op.job);
       } else throw new Error(`unknown op ${op.type}`);
     }
+    if (release !== undefined && this.leaseUntil === release) this.leaseUntil = 0;
   }
 }

@@ -66,7 +66,7 @@ async function meteredRound(cs) {
   const store = new D1Store(db);
   let commits = 0;
   const commit = store.commit.bind(store);
-  store.commit = (ops) => (commits++, commit(ops));
+  store.commit = (ops, opts) => (commits++, commit(ops, opts));
   const results = await runRound(store, fakePtt(siteFor()), cs);
   return { written: db.written, ticks: results.length, commits };
 }
@@ -125,14 +125,32 @@ describe("D1Store（本機 D1）", () => {
     expect(db.calls).toBe(1);
   }, 30_000);
 
-  test("工作中的 child 固定 2 次 D1 呼叫（acquire＋release），其餘是 flush／讀取", async () => {
+  test("工作中的 child 固定 2 次 D1 呼叫（acquire＋收尾：最後的 flush 和 release 同一個 batch），其餘是 flush／讀取", async () => {
     const db = metered(raw);
-    // 預算 0 ⇒ 只做 hot：acquire、最後的 flush、release
+    // 預算 0 ⇒ 只做 hot：acquire、最後的 flush 帶 release
     const r = await tick({ fetch: fakePtt(siteFor()).fetch, store: new D1Store(db), ...clockSleep(T0), cpuBudgetMs: 0 });
     expect(r.tasks).toBe(1);
-    expect(r.storeCalls).toBe(2); // release 在回傳之後（finally）
-    expect(db.calls).toBe(3);
+    expect(r.storeCalls).toBe(2);
+    expect(db.calls).toBe(2);
     expect(db.written).toEqual({ "UPDATE lease": 2, "INSERT OR REPLACE": 1 });
+    expect((await raw.prepare("SELECT until FROM lease WHERE id = 1").first()).until).toBe(0);
+  }, 30_000);
+
+  test("commit 帶 release：同一個 batch 寫入並放 lease；lease 已經不是自己的就不動，寫入照做", async () => {
+    const store = new D1Store(raw);
+    const lease = async () => (await raw.prepare("SELECT until FROM lease WHERE id = 1").first()).until;
+    await raw.prepare("UPDATE lease SET until = 5000 WHERE id = 1").run();
+    await store.commit([{ type: "job", job: { slot: 1, queue: [] } }], { release: 5000 });
+    expect(await lease()).toBe(0);
+    expect(await store.loadJob()).toEqual({ slot: 1, queue: [] });
+    // 別的 child 已經拿走（until 不同）
+    await raw.prepare("UPDATE lease SET until = 7000 WHERE id = 1").run();
+    await store.commit([{ type: "job", job: { slot: 2, queue: [] } }], { release: 5000 });
+    expect(await lease()).toBe(7000);
+    expect(await store.loadJob()).toEqual({ slot: 2, queue: [] });
+    // 沒東西要寫、只有 release 也可以
+    await store.commit([], { release: 7000 });
+    expect(await lease()).toBe(0);
   }, 30_000);
 
   test("下一輪重搜同一頁是原地更新（1 列）；跨頁重複只算一次、本輪 404 的不算", async () => {
