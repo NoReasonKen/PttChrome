@@ -1,12 +1,15 @@
 name: Test
 
-# Reusable workflow：五個測試 job（不含 live e2e）＋一個給 e2e job 讀 Playwright 版本的小 job。
+# Reusable workflow: unit, integration and Worker, offline E2E, adverse-image and Android
+# test jobs (no live E2E), a small job that reads the Playwright version for the containers,
+# and gate jobs that keep the required check names. Job layout and runner-slot budget:
+# docs/ci-test-splitting.md.
 # 由 deploy.yml（push dev，後接 build/deploy）與 pr.yml（pull_request，只跑 test）共用。
 on:
   workflow_call:
 
 jobs:
-  # 五個測試 job 平行跑。不含 live e2e：連真實 PTT、guest 名額常滿會 fast-fail，不適合當 gate。
+  # 不含 live e2e：連真實 PTT、guest 名額常滿會 fast-fail，不適合當 gate。
   # 跑在 Playwright image 裡：unit-browser project（Vitest Browser Mode）要真 Chromium，
   # 理由同下方 e2e job（不跑 playwright install）。
   test-unit:
@@ -45,8 +48,25 @@ jobs:
           yarn check:credentials
           yarn test:unit
 
-  test-integration:
+  # Short host suites share one runner: the Firebase emulator integration tests and
+  # every standalone npm Worker subproject. As five separate 15–60 s jobs they took
+  # runner slots in the first wave, so long E2E cells queued behind them: the account
+  # runs 20 jobs at once, CodeQL's three included (docs/ci-test-splitting.md).
+  # `needs: test-unit` is scheduling only. This job takes the slot test-unit frees
+  # about five minutes in and still ends before the slowest E2E cell. Each suite is
+  # its own step that runs even after an earlier suite failed; its outcome feeds the
+  # same-named gate job below, so every check still names its suite, and a failed-job
+  # rerun repeats this job.
+  test-integration-and-workers:
+    needs: test-unit
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      integration: ${{ steps.integration.outcome }}
+      imgur-worker: ${{ steps.imgur-worker.outcome }}
+      ptt-announcements-worker: ${{ steps.ptt-announcements-worker.outcome }}
+      ptt-headlines-worker: ${{ steps.ptt-headlines-worker.outcome }}
     steps:
       - uses: actions/checkout@v7
 
@@ -68,6 +88,7 @@ jobs:
       # and vitest runs on the host against the container's exposed ports. See
       # scripts/run-integration.mjs / docs/pref-sync-firestore.md.
       - name: Integration tests (Firebase Emulator in Docker)
+        id: integration
         env:
           # Cushion the in-test poll deadline against a slow runner. No retry: the
           # emulator's first-write warmup is paid before vitest starts
@@ -76,6 +97,83 @@ jobs:
         run: |
           yarn install --immutable
           yarn test:integration
+
+      # proxy/*-worker are standalone npm subprojects (Cloudflare Workers, not yarn
+      # workspaces), so no yarn script reaches them: test:unit, test:integration and
+      # test:e2e:offline* all include only the root tests/. Before these steps a
+      # Dependabot PR that changed only proxy/imgur-worker/package-lock.json showed
+      # green checks unrelated to the change (PR #29, vitest 4→5: every check green,
+      # not one worker test run). They use npm with their own package-lock.json, so
+      # they skip the corepack/yarn two-step setup. ptt-announcements' core logic
+      # (core.js) is also covered by tests/unit/ptt_announcements.test.js;
+      # ptt-headlines keeps its core and Worker tests in its own test/.
+      # Guard: tests/unit/ci_imgur_worker_job.test.js.
+      - uses: actions/setup-node@v7
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            proxy/imgur-worker/package-lock.json
+            proxy/ptt-announcements-worker/package-lock.json
+            proxy/ptt-headlines-worker/package-lock.json
+
+      - name: imgur Worker tests (npm)
+        id: imgur-worker
+        if: ${{ !cancelled() }}
+        working-directory: proxy/imgur-worker
+        run: |
+          npm ci
+          npm test
+
+      - name: ptt-announcements Worker tests (npm)
+        id: ptt-announcements-worker
+        if: ${{ !cancelled() }}
+        working-directory: proxy/ptt-announcements-worker
+        run: |
+          npm ci
+          npm test
+
+      - name: ptt-headlines Worker tests (npm)
+        id: ptt-headlines-worker
+        if: ${{ !cancelled() }}
+        working-directory: proxy/ptt-headlines-worker
+        run: |
+          npm ci
+          npm test
+
+  # Branch protection requires `test / test-integration`, `test / test-imgur-worker` and
+  # `test / test-ptt-announcements-worker` by job name; these gates keep those names
+  # (and the headlines check) now that the suites share one job. Each reads only its
+  # own suite's step outcome. `if: always()` for the reason given at test-e2e-offline;
+  # an empty outcome (the job never reached the step) fails the gate.
+  test-integration:
+    needs: test-integration-and-workers
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.test-integration-and-workers.outputs.integration }}" = success
+
+  test-imgur-worker:
+    needs: test-integration-and-workers
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.test-integration-and-workers.outputs.imgur-worker }}" = success
+
+  test-ptt-announcements-worker:
+    needs: test-integration-and-workers
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.test-integration-and-workers.outputs.ptt-announcements-worker }}" = success
+
+  test-ptt-headlines-worker:
+    needs: test-integration-and-workers
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.test-integration-and-workers.outputs.ptt-headlines-worker }}" = success
 
   # e2e job 用的 Playwright 官方 Docker image 版本（＝yarn.lock 裡 @playwright/test 的版本）。
   # 不寫死在下面的 container.image：image 內建瀏覽器必須與 npm 套件同版，Dependabot 升版
@@ -203,8 +301,16 @@ jobs:
   # 情境是決定性的（固定延遲、URL 雜湊分桶），純函式守護在
   # tests/unit/offline_image_profile.test.js。
   #
-  # 三桶各一個 job 平行跑（matrix）。本機 runner 串行是為了 Windows 的 STATUS_DLL_INIT_FAILED
-  #（scripts/run-adverse-e2e.mjs 檔頭），CI 是 Linux 沒有這個限制。
+  # 本機 runner 串行是為了 Windows 的 STATUS_DLL_INIT_FAILED（scripts/run-adverse-e2e.mjs
+  # 檔頭），CI 是 Linux 沒有這個限制。
+  #
+  # Two cells, each one offline-slow shard followed by one whole other bucket. As four
+  # cells (slow 1/2, slow 2/2, broken, mixed) each spent 3–4 minutes and two of them
+  # took first-wave runner slots the long E2E cells then waited for. Paired, a cell
+  # takes about 5.5–6.5 minutes, below the slowest offline shard
+  # (docs/ci-test-splitting.md). Both suites always run and report separately: the
+  # second step runs after a failed first one, and each step uploads its own failure
+  # artifacts at once, because the next Playwright run clears test-results/.
   test-e2e-offline-adverse-bucket:
     needs: playwright-version
     runs-on: ubuntu-latest
@@ -213,28 +319,18 @@ jobs:
       fail-fast: false
       matrix:
         # workers：slow 桶的時間大多花在等刻意延遲的圖片（Playwright 進程裡的計時器，
-        # 不吃 CPU），可以開得比 vCPU 多；broken／mixed 吃 CPU（2→8 workers 幾乎沒變快），
+        # 不吃 CPU），可以開得比 vCPU 多（8）；broken／mixed 吃 CPU（2→8 workers 幾乎沒變快），
         # 一台 4 vCPU 就給 4。
-        # shard／shards：slow 桶條數最多（Tier A＋B）且每條都在等慢圖，單一 job 要 ~4 分、
-        # 是 offline 拆 4 片後的關鍵路徑 ⇒ 再拆兩片。每桶的 shard 必須 1..shards 一個不漏，
-        # 漏一片＝那片的測試靜默不跑（守護 tests/unit/ci_playwright_container.test.js）。
+        # slow 桶條數最多（Tier A＋B）且每條都在等慢圖，單跑要 ~5.5 分 ⇒ 拆兩片，各配一個
+        # 其他桶。slow 的 shard 必須 1..slow_shards 一個不漏、其他桶各恰好一格，漏了＝那批
+        # 測試靜默不跑（守護 tests/unit/ci_playwright_container.test.js）。
         include:
-          - bucket: offline-slow
-            workers: 8
-            shard: 1
-            shards: 2
-          - bucket: offline-slow
-            workers: 8
-            shard: 2
-            shards: 2
-          - bucket: offline-broken
-            workers: 4
-            shard: 1
-            shards: 1
-          - bucket: offline-mixed
-            workers: 4
-            shard: 1
-            shards: 1
+          - slow_shard: 1
+            slow_shards: 2
+            bucket: offline-broken
+          - slow_shard: 2
+            slow_shards: 2
+            bucket: offline-mixed
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.playwright-version.outputs.version }}-noble
       options: --ipc=host
@@ -248,27 +344,48 @@ jobs:
 
       # E2E_WORKERS 見上面 matrix 註解；其餘 offline job 用預設值（tests/e2e/workers_policy.js）。
       # --shard 由 run-adverse-e2e.mjs 原封透傳給 playwright。
-      - name: Adverse-image offline E2E (${{ matrix.bucket }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
+      - name: Adverse-image offline E2E (offline-slow, shard ${{ matrix.slow_shard }}/${{ matrix.slow_shards }})
+        id: slow
         env:
-          E2E_WORKERS: ${{ matrix.workers }}
+          E2E_WORKERS: 8
         run: |
           yarn install --immutable
-          yarn test:e2e:offline:adverse --only=${{ matrix.bucket }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+          yarn test:e2e:offline:adverse --only=offline-slow --shard=${{ matrix.slow_shard }}/${{ matrix.slow_shards }}
 
-      - name: Runner resources report
-        if: always()
-        run: node scripts/ci-resource-monitor.mjs report
-
-      # 同 test-e2e-offline-shard 的失敗現場上傳。
-      - name: Upload failure artifacts
-        if: failure()
+      # 同 test-e2e-offline-shard 的失敗現場上傳；下一個 suite 開跑會清掉 test-results/，
+      # 所以每個 suite 失敗當下就上傳。
+      - name: Upload failure artifacts (offline-slow)
+        if: ${{ !cancelled() && steps.slow.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-offline-adverse-${{ matrix.bucket }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          name: e2e-offline-adverse-offline-slow-shard-${{ matrix.slow_shard }}-attempt-${{ github.run_attempt }}
           path: |
             test-results/
             ci-diagnostics/
           retention-days: 14
+
+      - name: Adverse-image offline E2E (${{ matrix.bucket }})
+        id: bucket
+        if: ${{ !cancelled() }}
+        env:
+          E2E_WORKERS: 4
+        run: |
+          yarn install --immutable
+          yarn test:e2e:offline:adverse --only=${{ matrix.bucket }}
+
+      - name: Upload failure artifacts (${{ matrix.bucket }})
+        if: ${{ !cancelled() && steps.bucket.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-offline-adverse-${{ matrix.bucket }}-attempt-${{ github.run_attempt }}
+          path: |
+            test-results/
+            ci-diagnostics/
+          retention-days: 14
+
+      - name: Runner resources report
+        if: always()
+        run: node scripts/ci-resource-monitor.mjs report
 
   # 同 test-e2e-offline 的收斂 job：維持 required check 名稱 `test / test-e2e-offline-adverse`。
   test-e2e-offline-adverse:
@@ -392,68 +509,3 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ needs.test-e2e-android-group.result }}" = success
-
-  # proxy/imgur-worker 是獨立的 npm 子專案（Cloudflare Worker 代理，非 yarn workspace），
-  # 上面四個 job 一條都掃不到它 —— 它們跑的是 yarn 的 test:unit / test:integration /
-  # test:e2e:offline*，include 全指向根目錄的 tests/。所以在這個 job 之前，Dependabot
-  # 改到 proxy/imgur-worker/package-lock.json 的 PR，那排綠勾與該改動**完全無關**
-  #（實例：PR #29 的 vitest 4→5 major bump，五個 check 全綠但一條 worker 測試都沒跑，
-  # 只能靠人在本機 npm ci && npm test 才驗得到）。
-  # 成本極低（純 node 測試，55 條約 0.2 秒），與其他 job 平行跑，牆鐘時間不變。
-  # 守護：tests/unit/ci_imgur_worker_job.test.js。
-  test-imgur-worker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      # 這個子專案用 npm（自帶 package-lock.json），不走 corepack/yarn ⇒ 不需要上面
-      # 那套「先 enable corepack 再 cache:yarn」的兩段式 setup-node。
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: proxy/imgur-worker/package-lock.json
-
-      - name: Worker tests (npm)
-        working-directory: proxy/imgur-worker
-        run: |
-          npm ci
-          npm test
-
-  # 同上理由：proxy/ptt-announcements-worker 也是獨立 npm 子專案。這裡只測 Worker 殼；
-  # 核心邏輯（core.js）由根目錄 test:unit 的 tests/unit/ptt_announcements.test.js 守護。
-  test-ptt-announcements-worker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: proxy/ptt-announcements-worker/package-lock.json
-
-      - name: Worker tests (npm)
-        working-directory: proxy/ptt-announcements-worker
-        run: |
-          npm ci
-          npm test
-
-  # 同上理由：proxy/ptt-headlines-worker（PTT 看板頭條）也是獨立 npm 子專案，
-  # 核心邏輯與 Worker 殼的測試都在它自己的 test/ 裡。
-  test-ptt-headlines-worker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: proxy/ptt-headlines-worker/package-lock.json
-
-      - name: Worker tests (npm)
-        working-directory: proxy/ptt-headlines-worker
-        run: |
-          npm ci
-          npm test
