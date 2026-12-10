@@ -807,6 +807,66 @@ describe("預估 pick／finish 的 CPU", () => {
   });
 });
 
+describe("cron 的第一個 child 落在剛起來的 isolate：只暖機", () => {
+  const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  const small = { t: "detail", b: "Small", f: file(NOW - 600, "006") };
+  const withJob = (store) => {
+    store.job = { slot: SLOT, now: NOW, startedAt: T0, queue: [small, { t: "publish" }], boards: {}, fetches: 0, done: 99, errors: [] };
+  };
+  const run = async (first, invocation) => {
+    const store = new MemoryStore();
+    withJob(store);
+    const ptt = fakePtt(siteFor());
+    const r = await tick({ fetch: ptt.fetch, store, ...clockSleep(T0), cpuBudgetMs: 3.6, first, invocation });
+    return { r, store, ptt };
+  };
+
+  test("first 而且 invocation ≤ YOUNG_INVOCATIONS：不做 task、不呼叫 store（不拿 lease）、不抓 ptt.cc", async () => {
+    for (const invocation of [1, 2, YOUNG_INVOCATIONS]) {
+      const { r, store, ptt } = await run(true, invocation);
+      expect(r).toEqual({ warmup: true });
+      expect(store.calls).toEqual([]);
+      expect(store.leaseUntil).toBe(0);
+      expect(ptt.calls).toEqual([]);
+      expect(tickSummary(r)).toEqual({ warmup: true });
+      expect(childLog(tickSummary(r), invocation)).toBe(
+        `child：暖機（cron 的第一個 child、isolate 剛起來），不做 task、不碰 D1，isolate 第 ${invocation} 次呼叫`,
+      );
+    }
+  });
+
+  test("first 但 isolate 不新、不是 first 的新 isolate、沒傳 invocation：照常做 task", async () => {
+    for (const [first, invocation] of [[true, YOUNG_INVOCATIONS + 1], [false, 2], [true, undefined]]) {
+      const { r, store } = await run(first, invocation);
+      expect([first, invocation, r.warmup, r.tasks > 0]).toEqual([first, invocation, undefined, true]);
+      expect(store.calls[0]).toBe("acquire");
+    }
+  });
+
+  test("經 fanOut：暖機不讓 cron 停，算一次呼叫；下一個 child 不是 first、用 budgetMs，在同一個 isolate 做 task", async () => {
+    const store = new MemoryStore();
+    withJob(store);
+    const cs = clockSleep(T0);
+    const ptt = fakePtt(siteFor());
+    let invocations = 1; // 第 1 次是 cron 的 parent 自己
+    const seen = [];
+    const child = async (cpuBudgetMs, first) => {
+      seen.push([cpuBudgetMs, first]);
+      return tickSummary(await tick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first, invocation: ++invocations }));
+    };
+    const rs = await fanOut({ run: child, clock: cs.clock, sleep: cs.sleep });
+    expect(rs[0]).toEqual({ warmup: true });
+    expect(seen.slice(0, 2)).toEqual([[1.7, true], [3.6, false]]);
+    expect(rs[1].tasks).toBeGreaterThan(0);
+    expect(rs.at(-1).finished).toBe(true);
+    expect(rs.slice(1).some((r) => r.warmup)).toBe(false);
+    // 上限也算暖機那次
+    withJob(store);
+    invocations = 1;
+    expect(await fanOut({ run: child, clock: cs.clock, sleep: cs.sleep, maxCalls: 1 })).toEqual([{ warmup: true }]);
+  });
+});
+
 describe("child 的診斷 log", () => {
   test("tickSummary 帶各種 task 的個數、各種 task 讀的 KB、寫進 D1 的 job JSON 長度；childLog 全部取自它", async () => {
     const store = new MemoryStore();
@@ -856,13 +916,13 @@ describe("mergeCandidates", () => {
 });
 
 describe("fanOut", () => {
-  test("每次呼叫 child 前睡 GAP_MS，child 回報 finished／idle／skipped／retry／錯誤就停", async () => {
+  test("每次呼叫 child 前睡 GAP_MS，child 回報 finished／idle／skipped／retry／錯誤就停（warmup 不停）", async () => {
     for (const stop of [{ finished: true }, { idle: true }, { skipped: true }, { retry: true }]) {
       const cs = clockSleep(T0);
-      const seq = [{ left: 9 }, { left: 5 }, stop, { left: 1 }];
+      const seq = [{ warmup: true }, { left: 9 }, { left: 5 }, stop, { left: 1 }];
       const rs = await fanOut({ run: async () => seq.shift(), clock: cs.clock, sleep: cs.sleep });
-      expect(rs).toEqual([{ left: 9 }, { left: 5 }, stop]);
-      expect(cs.sleeps).toEqual([GAP_MS, GAP_MS, GAP_MS]);
+      expect(rs).toEqual([{ warmup: true }, { left: 9 }, { left: 5 }, stop]);
+      expect(cs.sleeps).toEqual([GAP_MS, GAP_MS, GAP_MS, GAP_MS]);
     }
     const rs = await fanOut({ run: async () => { throw new Error("rpc 壞了"); }, ...clockSleep(T0) });
     expect(rs).toEqual([{ error: "rpc 壞了" }]);

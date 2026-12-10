@@ -397,6 +397,9 @@ export function predictCost(task, needFlush) {
 // 估計的 CPU（CPU_COST）到 cpuBudgetMs、或加上下一個 task 的預估（predictCost）會超過，就不再開始新的
 // task，但至少做一個。例外：first（cron 的第一個 child，有暖機）遇到預估超過整個預算的 task 就一個都不做，
 // 留給下一個 child（fanOut 只有第一次傳 first，之後的 child 一定至少做一個，不會一直推下去）。
+// first 而且 isolate 剛起來（invocation ≤ YOUNG_INVOCATIONS）⇒ 只暖機：不做 task、不碰 D1（不拿 lease），
+// 回 { warmup: true }，fanOut 接著叫下一個 child（同一個 isolate，已經暖好）。2026-12-10 正式環境：這種 child
+// 實際平均 5.27ms、比估計多 2.0ms，超過 10ms 的 11 個 child 有 4 個是它（見 docs/ptt-headlines.md）。
 // 本輪的前 warmupTasks 個 task 各自一個 child（WARMUP_TASKS）。
 // 決定要不要開始下一個 task 時，也算進收尾的最後一次 flush 和 release（2 次 store 呼叫）。
 // invocation：這個 isolate 第幾次被呼叫（Ticker.run 傳），≤ YOUNG_INVOCATIONS 時估計加 YOUNG_CPU_MS；沒傳 ⇒ 不加。
@@ -415,6 +418,8 @@ export async function tick({
   warmupTasks = WARMUP_TASKS,
   invocation,
 }) {
+  const young = Number.isFinite(invocation) && invocation <= YOUNG_INVOCATIONS ? YOUNG_CPU_MS : 0;
+  if (first && young) return { warmup: true };
   // RPC 可能傳來 null／NaN：不是有限數字就用預設 5。
   const budget = Number.isFinite(cpuBudgetMs) ? cpuBudgetMs : 5;
   const t0 = clock();
@@ -463,7 +468,6 @@ export async function tick({
     // 上一個 tick 的最後一個請求也算進間隔：fanOut 每次呼叫前已經睡 GAP_MS，
     // 這裡再擋 cron 重疊時兩個 child 前後接得太近。
     let lastFetch = job.lastFetchAt ?? 0;
-    const young = Number.isFinite(invocation) && invocation <= YOUNG_INVOCATIONS ? YOUNG_CPU_MS : 0;
     const cpuEst = () =>
       CPU_COST.fixed +
       young +
@@ -564,6 +568,7 @@ export async function tick({
 
 // tick 的結果縮成給 fanOut 的小物件（RPC 回傳值，不帶整個 job）。
 export function tickSummary(r) {
+  if (r.warmup) return { warmup: true };
   if (r.skipped) return { skipped: true };
   if (r.idle) return { idle: true };
   return {
@@ -585,7 +590,9 @@ export function tickSummary(r) {
 // child 的一行 log（src/index.js Ticker.run），全部取自 tickSummary。跟 tail 裡這次 invocation 的 cpuTime 對照，
 // 用來校正 CPU_COST。invocation ＝這個 isolate 第幾次被呼叫；≤ YOUNG_INVOCATIONS 標「新」（isolate 剛起來，
 // 估計多算 YOUNG_CPU_MS 的那些呼叫）。
+// 暖機的 child（tickSummary 的 warmup）另一種固定的一行，在 Workers Logs 數得到。
 export function childLog(s, invocation) {
+  if (s.warmup) return `child：暖機（cron 的第一個 child、isolate 剛起來），不做 task、不碰 D1，isolate 第 ${invocation} 次呼叫`;
   const list = (o) => Object.entries(o ?? {}).map(([k, v]) => `${k} ${v}`).join(" ");
   return (
     `child：${s.tasks} 個 task（${list(s.kinds)}）、${s.fetches} 個請求、${s.kb} KB（${list(s.kbBy)}）、` +
@@ -596,7 +603,7 @@ export function childLog(s, invocation) {
 
 // cron 的 parent：連續呼叫 child（run 回傳 tickSummary）最多 maxCalls 次或 wallMs 內，
 // child 回報 idle／finished／skipped（另一個 parent 的 child 拿著 lease）／retry（ptt.cc 暫時錯誤，
-// 下一分鐘再試）或呼叫失敗就停。
+// 下一分鐘再試）或呼叫失敗就停。child 回報 warmup（只暖機）不停：算一次呼叫，下一個 child 不是第一個，用 budgetMs。
 // 每次呼叫傳 CPU 預算給 child：每個 cron 的第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs，
 // 並傳 first = true（預估比預算重的 task 它不做，回 0 個 task，由下一個 child 做）；之後用 budgetMs。budgetMs 原本 4：2026-12-01 台灣尖峰 P999 幾乎都超過 10ms、P99 偶爾超過，調成 3.5 留餘裕。
 // 2026-12-06 估計改成平均等於實際（CPU_COST、YOUNG_CPU_MS、收尾），detail 也先預估內文頁大小之後，同樣的

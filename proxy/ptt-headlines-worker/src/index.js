@@ -30,7 +30,8 @@ export class Ticker extends WorkerEntrypoint {
         log: (m) => console.log(m),
       }),
     );
-    if (s.tasks) console.log(childLog(s, invocation));
+    // 暖機（cron 的第一個 child 落在剛起來的 isolate）也記一行，數得到有幾次。
+    if (s.tasks || s.warmup) console.log(childLog(s, invocation));
     return s;
   }
 }
@@ -44,7 +45,7 @@ export default {
         const why = last.error ? `錯誤 ${last.error}` : last.skipped ? "skipped" : last.idle ? "idle" : last.finished ? "finished" : last.retry ? "retry" : "上限";
         const sum = (k) => rs.reduce((n, r) => n + (r[k] ?? 0), 0);
         console.log(
-          `cron：${rs.length} 次 child（${why}），${sum("tasks")} 個 task、${sum("fetches")} 個 ptt.cc 請求、${sum("storeCalls")} 次 D1，` +
+          `cron：${rs.length} 次 child（${why}${rs[0]?.warmup ? "，第一個只暖機" : ""}），${sum("tasks")} 個 task、${sum("fetches")} 個 ptt.cc 請求、${sum("storeCalls")} 次 D1，` +
             `估計 CPU ${rs.map((r) => r.cpuEst ?? "-").join("/")} ms，剩 ${last.left ?? "-"} 個 task`,
         );
       }),

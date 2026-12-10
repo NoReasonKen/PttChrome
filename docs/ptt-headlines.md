@@ -106,6 +106,13 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
     （`{ t: "finish", b, n }`）。到期的都抓、內文計數留 24 小時之後，估計 Gossiping 的 finish 約讀 150 列內文計數（原本約 56）。已做過 task 且估計＋收尾＋預估 > 預算 ⇒ 停，留給下一個 child。cron 的第一個
     child（`fanOut` 經 `Ticker.run(budget, first)` 傳 `first`）遇到預估＋收尾 > 預算的 task 就一個都不做，回 0 個 task；
     之後的 child 不帶 `first`，一定至少做一個，所以不會一直推下去。
+  - cron 的第一個 child 落在剛起來的 isolate（`Ticker.run` 傳的呼叫次數 ≤ `YOUNG_INVOCATIONS`；第 1 次是 cron 的
+    parent 自己，所以第 2 次就是新的 isolate）⇒ 只暖機（2026-12-10）：不做 task、不碰 D1（不拿 lease），回
+    `warmup`，記一行「child：暖機…」。`fanOut` 不停、算進 15 次的上限，下一個 child（同一個 cron 連續的 child 落在
+    同一個 isolate，已經暖好）不是第一個，用 3.6 的預算照常做。原因：3.5 天約 800 個這種 child 實際平均 5.27 ms、
+    估計 3.28 ms（少估 2.0 ms，P99.9 的殘差 +9.8 ms），超過 10 ms 的 11 個 child 有 4 個正是它（「isolate 第 2 次呼叫
+    （新）」、1 個 task）；落在舊 isolate 的第一個 child 平均 2.3 ms，照舊做。之後幾次「新」的呼叫照舊多算
+    `YOUNG_CPU_MS`。代價：這種 cron（3.5 天約 800 次）少做第一個 child 原本的約 1 個 task。
   - detail 也先預估：fetch 0.5＋每 MB 4 × 內文頁大小。2026-12-06 實抓 68 頁，解碼後的大小約
     10,000 B＋245 B ×（推＋噓＋→）（R² 0.99，推文數取 `detail` 表存的計數；看過最大的約 360 KB ≈ 2ms）。
     pick 替每個 detail 帶推文數 `n`（`{ t: "detail", b, f, n }`）：抓過內文 ⇒ 上次的 推＋噓＋→；沒抓過 ⇒ 列表推文分數
@@ -241,7 +248,7 @@ npx wrangler deploy
   - 較輕微的 +3 ms 慢有同一次 cron 共享的偏移（組內相關 0.38；前一個慢時 P(慢) 約 12%，否則 0.9%），
     不會延續到下一分鐘；台灣深夜平均慢約 0.5 ms。
   - 唯一有結構的情況：新 isolate 上 cron 的第一個 child（log「isolate 第 2 次呼叫（新）」）平均 5.3 ms，
-    約比預估多 2 ms；超過 10 ms 的 11 個 child 有 4 個是這種。
+    約比預估多 2 ms；超過 10 ms 的 11 個 child 有 4 個是這種。2026-12-10 改成這種 child 只暖機（見「CPU 10ms」）。
 - 2026-12-10 正式環境長期統計（同上 3.5 天）：168 輪都在下一輪開始前跑完；每輪平均 13.7 分鐘（台灣晚上約
   16.5）；child CPU 平均 2.98 ms、P99 7、P99.9 9；11 個 child > 10 ms（0.03%，最大 16 ms），沒有任何呼叫被
   中止（結果全是 ok）。
