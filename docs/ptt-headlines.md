@@ -202,8 +202,11 @@ npx wrangler d1 execute ptt-headlines --remote --file schema.sql
 npx wrangler deploy
 ```
 
-改 schema 的版本：先 `d1 execute --remote --file schema.sql`（只會新增表）再 deploy，並在一輪做完、
-下一輪開始前部署：新程式接手做到一半的一輪時，舊程式寫的搜尋結果讀不到，那些板的頭條會掉。
+每一次部署都要在兩輪之間做：等這一輪的 `/api/status` 出現 `finishedAt`，而且離下一個整點或半點（UTC）
+至少還有 2 分鐘才部署，最多等約 15 分鐘。原因：做到一半的一輪，task 清單和租約是舊程式寫進 D1 的，新程式
+接手時只要讀法和舊程式有一點不同（例如 child 結束時釋放租約的方式），某些板這一輪的頭條就可能掉或延後，
+而且很難事先測。改 schema 的版本照舊：先 `d1 execute --remote --file schema.sql`（只會新增表）再 deploy，
+這一步同樣在兩輪之間做。
 
 ## 延後的改進
 
