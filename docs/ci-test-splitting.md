@@ -15,7 +15,7 @@ Flaky Hunt. Normal CI uses `yarn test:e2e:offline:group --group=<scope>
 | Scope | Files | Existing projects | Shards |
 | --- | --- | --- | --- |
 | `desktop` | Non-mobile specs, including nested specs | `offline`, `offline-firefox` | 4 |
-| `mobile-ui` | Top-level `mobile_` specs except `mobile_stack_` | `offline-mobile` | 3 |
+| `mobile-ui` | Top-level `mobile_` specs except `mobile_stack_` | `offline-mobile` | 5 |
 | `mobile-stack` | Top-level `mobile_stack_` specs | `offline-mobile` | 2 |
 
 The runner discovers files rather than maintaining an allowlist, including
@@ -26,6 +26,32 @@ unchanged. Firefox selection stays with desktop instead of paying setup for a
 nine-test standalone job. Failure artifact names include scope, shard and attempt.
 Unit contracts cover exact-once file selection, complete shard ranges, and the
 required aggregate checks.
+
+## Mobile UI at five shards
+
+By December 2026 the three `mobile-ui` shards were the slowest jobs in every
+sampled run. In PR Test
+[48517429602](https://github.com/NoReasonKen/PttChrome/actions/runs/48517429602)
+they took 651, 492 and 421 seconds, while the slowest other job took 423; Deploy
+[48519398784](https://github.com/NoReasonKen/PttChrome/actions/runs/48519398784)
+showed 700, 614 and 582 against 454. The 826 mobile UI cases summed to 5,400–7,000
+seconds of test time. The project is `fullyParallel`, so `--shard` splits the
+ordered case list into equal counts, not equal durations; the first shard is
+slowest because `mobile_article_open_locate` (74 cases, about 670 seconds) and
+other long `mobile_article_*` specs sort early.
+
+Replaying the logged per-case durations against that count split predicted the
+observed jobs within 15 seconds (659/497/435 against 651/492/421). For five
+shards the same replay gives a slowest job of about 360–470 seconds across three
+runs, in line with the other jobs; four shards would still leave 440–570 seconds.
+
+Standard GitHub-hosted runners allow 20 concurrent jobs on the Free plan
+([Actions limits](https://docs.github.com/en/actions/reference/limits)), and the
+account behaves that way. With the CodeQL jobs that start alongside PR Test, the
+run above peaked at exactly 20 running jobs, and each of the five jobs that waited
+started two to three seconds after another job ended. Two more shards therefore also wait for short jobs (worker
+tests, integration, CodeQL) to finish, about two minutes at most, which is less
+than the three to four minutes removed from the slowest job.
 
 ## Android emulator
 

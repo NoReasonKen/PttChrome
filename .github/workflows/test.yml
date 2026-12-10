@@ -125,13 +125,19 @@ jobs:
             shards: 4
           - group: mobile-ui
             shard: 1
-            shards: 3
+            shards: 5
           - group: mobile-ui
             shard: 2
-            shards: 3
+            shards: 5
           - group: mobile-ui
             shard: 3
-            shards: 3
+            shards: 5
+          - group: mobile-ui
+            shard: 4
+            shards: 5
+          - group: mobile-ui
+            shard: 5
+            shards: 5
           - group: mobile-stack
             shard: 1
             shards: 2
