@@ -200,15 +200,63 @@ async function serveOpen(page, delay) {
 // What Android does with the pull's fling, as a phone recording showed it:
 // the fling outlives a `.main` that cannot scroll (no scroll while it was
 // locked, at its bottom or overflow hidden), and once `.main` scrolls again
-// the rest of it carries the new article down from its top, frame by frame,
-// decelerating, until a touch ends it. Desktop Chromium ends the fling at the
-// first delta the locked scroller does not take, so the real CDP fling below
-// cannot show this; the model drives `.main` the way the phone's compositor
-// did. `pxPerFrame`: its speed when the finger lifts. The model drives
-// `.main` and measures nothing; `window.__modelFling.alive` tells when it has
-// run out (modelFlingSpent).
-async function androidFling(page, pxPerFrame) {
-  await page.evaluate((v0) => {
+// the rest of it carries the new article down from its top, decelerating,
+// until a touch ends it. Desktop Chromium ends the fling at the first delta
+// the locked scroller does not take, so the real CDP fling below cannot show
+// this; the model drives `.main` the way the phone's compositor did. Like
+// Android it decays by elapsed time, not by frame (Chromium's scroller.cc,
+// a port of OverScroller's spline): about 0.75s at 1500 px/s, 1.25s at 3000,
+// 2.1s at 6000. Frame counting would stretch the fling whenever the CPU
+// load drops frames, past the hold the app lifts 2.5s after the release.
+// `pxPerSecond`: its speed when the finger lifts. The model drives `.main`
+// and measures nothing; `window.__modelFling.alive` tells when it has run
+// out (modelFlingSpent). `durationMs` replaces Android's duration for the
+// velocity (same distance and spline shape): for a test that needs the
+// fling still alive whenever the open ends, under any load. Such a test ends
+// the fling itself (endModelFling).
+async function androidFling(page, pxPerSecond, { durationMs: forced } = {}) {
+  await page.evaluate(([v0, forced]) => {
+    // Android's fling constants, in CSS px.
+    const DECEL = Math.log(0.78) / Math.log(0.9);
+    const INFLEXION = 0.35;
+    const FRICTION_COEFF =
+      0.015 * (9.80665 * 39.37 * 160 * 0.84);
+    const l = Math.log((INFLEXION * v0) / FRICTION_COEFF);
+    const durationMs = forced ?? 1000 * Math.exp(l / (DECEL - 1));
+    const distance = FRICTION_COEFF * Math.exp((DECEL / (DECEL - 1)) * l);
+
+    // Android's SPLINE_POSITION table: the fraction of the distance covered
+    // at each 1/NB_SAMPLES of the duration.
+    const NB_SAMPLES = 100;
+    const START_TENSION = 0.5;
+    const END_TENSION = 1.0;
+    const P1 = START_TENSION * INFLEXION;
+    const P2 = 1.0 - END_TENSION * (1.0 - INFLEXION);
+    const SPLINE = [];
+    let xMin = 0;
+    for (let i = 0; i < NB_SAMPLES; i++) {
+      const alpha = i / NB_SAMPLES;
+      let xMax = 1;
+      let x;
+      let coef;
+      for (;;) {
+        x = xMin + (xMax - xMin) / 2;
+        coef = 3 * x * (1 - x);
+        const tx = coef * ((1 - x) * P1 + x * P2) + x * x * x;
+        if (Math.abs(tx - alpha) < 1e-5) break;
+        if (tx > alpha) xMax = x;
+        else xMin = x;
+      }
+      SPLINE[i] = coef * ((1 - x) * START_TENSION + x) + x * x * x;
+    }
+    SPLINE[NB_SAMPLES] = 1.0;
+    // As OverScroller.computeScrollOffset: linear between two samples.
+    const spline = (t) => {
+      const i = Math.floor(t * NB_SAMPLES);
+      const d = t * NB_SAMPLES - i;
+      return SPLINE[i] + d * (SPLINE[i + 1] - SPLINE[i]);
+    };
+
     const m = document.querySelector(".main");
     const fl = (window.__modelFling = { alive: false });
     document.addEventListener("touchstart", () => (fl.alive = false), {
@@ -217,19 +265,29 @@ async function androidFling(page, pxPerFrame) {
     });
     const onEnd = () => {
       document.removeEventListener("touchend", onEnd, true);
-      let v = v0;
+      const start = performance.now();
+      let prevPos = 0;
       fl.alive = true;
       const step = () => {
         if (!fl.alive) return;
-        if (getComputedStyle(m).overflowY !== "hidden") m.scrollBy(0, v);
-        v *= 0.95;
-        if (v < 0.5) fl.alive = false;
-        else requestAnimationFrame(step);
+        const elapsed = performance.now() - start;
+        // Over: no scroll for a frame delayed past the end (the spline's
+        // tail velocity is about 0, so nothing is lost), which must not
+        // land after the app's hold lifts.
+        if (elapsed >= durationMs) {
+          fl.alive = false;
+          return;
+        }
+        const pos = distance * spline(elapsed / durationMs);
+        // A locked `.main` loses the delta, as on the phone.
+        if (getComputedStyle(m).overflowY !== "hidden") m.scrollBy(0, pos - prevPos);
+        prevPos = pos;
+        requestAnimationFrame(step);
       };
       requestAnimationFrame(step);
     };
     document.addEventListener("touchend", onEnd, true);
-  }, pxPerFrame);
+  }, [pxPerSecond, forced]);
 }
 
 // Read to the end, fling up past the threshold from the article above the
@@ -296,6 +354,10 @@ async function modelFlingSpent(page) {
   });
 }
 
+// Ends the model's fling (a touch does the same).
+const endModelFling = (page) =>
+  page.evaluate(() => (window.__modelFling.alive = false));
+
 const mainLocked = (page) =>
   page.evaluate(() =>
     document.querySelector(".main").classList.contains("nextArticleStill"),
@@ -353,11 +415,11 @@ test.describe("手機：用力往上甩開下一篇", () => {
       page,
     }) => {
       const at = await setup(page);
-      await androidFling(page, speed / 60);
+      await androidFling(page, speed);
       await recordScrolls(page);
       await flingOpen(page, at, speed, 150);
-      // The model's fling runs out within about 1.7s of the release, the
-      // hold lifts 2.5s after it.
+      // The model's fling runs out by its duration after the release (at
+      // most about 2.1s, at 6000 px/s), the hold lifts 2.5s after it.
       await modelFlingSpent(page);
       await expect.poll(() => mainLocked(page)).toBe(false);
       expect(await mainTop(page)).toBe(0);
@@ -369,18 +431,32 @@ test.describe("手機：用力往上甩開下一篇", () => {
 
   // A fling longer than the hold's budget (forced to none here): the watch
   // puts the article back at its top each time the fling carries it down.
+  // The model fling is held open (and the watch long) until the watch has
+  // acted: its time-based length would otherwise end before a slow open
+  // under load, and nothing would carry the article down.
   test("Android：甩動比等待還長 ⇒ 放開後被帶下去也拉回頂端", async ({
     page,
   }) => {
     const at = await setup(page);
-    await page.evaluate(() => (window.__app.nextArticle._flingBudgetMs = 0));
-    await androidFling(page, 100);
+    await page.evaluate(() => {
+      const n = window.__app.nextArticle;
+      n._flingBudgetMs = 0;
+      n._flingWatchMs = 60000;
+    });
+    await androidFling(page, 6000, { durationMs: 30000 });
     await recordScrolls(page);
     await flingOpen(page, at, 6000, 150);
-    await modelFlingSpent(page);
+    // The watch did act: the fling showed past the lock and was put back.
+    await expect
+      .poll(async () => {
+        const after = await scrollsAfterLanding(page);
+        const shown = after.findIndex((e) => e.top > 0);
+        return shown >= 0 && after.slice(shown).some((e) => e.top === 0);
+      })
+      .toBe(true);
+    await endModelFling(page);
     await expect.poll(() => mainLocked(page)).toBe(false);
     expect(await mainTop(page)).toBe(0);
-    // The watch did act: the fling showed past the lock and was put back.
     const after = await scrollsAfterLanding(page);
     expect(after.some((e) => e.top > 0)).toBe(true);
     expect(after[after.length - 1].top).toBe(0);
@@ -391,7 +467,7 @@ test.describe("手機：用力往上甩開下一篇", () => {
   for (const wait of [50, 300, 1000]) {
     test(`換好 ${wait}ms 後自己往下滑 ⇒ 第一下就捲動`, async ({ page }) => {
       const at = await setup(page);
-      await androidFling(page, 50);
+      await androidFling(page, 3000);
       await flingOpen(page, at, 3000, 0);
       // sleep-ok: when the swipe starts after the open is the case tested.
       await page.waitForTimeout(wait);
@@ -447,7 +523,7 @@ test.describe("手機：用力往上甩開下一篇", () => {
   // keydown lifts the hold) and a scroll the app restores.
   test("鎖著的時候翻頁鍵、程式還原捲動 ⇒ 照樣捲", async ({ page }) => {
     const at = await setup(page);
-    await androidFling(page, 50);
+    await androidFling(page, 3000);
     await flingOpen(page, at, 3000, 0);
     expect(await mainLocked(page)).toBe(true);
     await page.evaluate(() => (document.querySelector(".main").scrollTop = 80));
