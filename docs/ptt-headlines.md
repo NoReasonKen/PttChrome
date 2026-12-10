@@ -195,6 +195,9 @@ npx wrangler deploy
 
 ## 延後的改進
 
+- **讓 child 即時量剩多少 CPU 再決定接幾個 task（不做，2026-12-10）**：正式環境量不到進行中的 CPU（見 CONFIRMED），
+  慢的 child 又是隨機的、無法由前面的 sibling 預測。owner 決定維持 `budgetMs` 3.6／`firstBudgetMs` 1.7：
+  P99.9 已接近 10 ms，剩下的餘裕就是用來吸收無法預測的尖峰，調高預算只會增加超過 10 ms 的機率。
 - **長文章另外接力處理（延後，2026-12-06 owner 決定）**：一頁看過最大的約 360 KB，估計約 2ms；detail 的預估
   已經讓大頁交給有完整預算的下一個 child。之後出現大很多的頁面再考慮。
 - **降低每次呼叫的固定開銷（不做）**：閒置的 child（只有 acquire）實際約 1ms（2026-12-06），能省的有限。
@@ -220,11 +223,28 @@ npx wrangler deploy
 
 ## UNVERIFIED
 
-- 扇出後的 CPU 時間只看過一輪（下面 CONFIRMED）：尖峰時段、長期下 child 是否都 < 10ms、偶爾超過會不會
-  被中止（1102），要再看幾天。超過的話先調小 `cpuBudgetMs` 或調高 `CPU_COST`。
+（目前沒有待驗證項目；原本「長期下 child 是否都 < 10ms、偶爾超過會不會被中止」已由 CONFIRMED 的 2026-12-10 長期統計回答。）
 
 ## CONFIRMED
 
+- 2026-12-10 正式環境無法在執行中量 CPU：`process.cpuUsage()` 在 nodejs_compat 下存在但丟
+  `ERR_METHOD_NOT_IMPLEMENTED`。`Date.now()` 和 `performance.now()` 相同、整數毫秒、同步程式執行中不動。
+  用另一個測試 Worker 在正式環境（1460 次呼叫，直接 fetch 與經自身 service binding 的 RPC 都試）嘗試
+  用 crypto.subtle.digest、caches.open、setTimeout(0)、new Response().text()、Blob 刷新時鐘：時鐘都不前進。
+  setTimeout(1) 固定前進 1 ms；caches.default.match 前進它自己的延遲（約 5–6 ms，且每次花約 0.4 ms CPU）；
+  fetch 前進網路延遲；scheduler.wait(0) 只有偶爾前進且少算約 7 倍。所有情況下前進量都不隨兩次刷新之間的
+  CPU 工作增加（試到約 5 ms CPU）：時鐘只反映 I/O 自己的等待時間。遠端時間服務等同 fetch（網路抖動遠大於
+  1 ms 的尺度，且牆鐘時間不等於 CPU）。實際 CPU 只能事後取得（Workers Logs 的 `$workers.cpuTimeMs`，整數 ms）。
+- 2026-12-10 慢的 child 是隨機的（3.5 天、34,183 個 child，2026-12-06 18:21 – 12-10 06:15 UTC）：
+  - 比預估多 5 ms 以上的尖峰佔 0.2%、各自獨立；39 個這樣的 child 之後的下一個 sibling 都沒有也 ≥ +5。
+    由前面的 sibling 預測沒用（抓到一半的尖峰要標記 13% 的 child，幾乎都是誤報）。
+  - 較輕微的 +3 ms 慢有同一次 cron 共享的偏移（組內相關 0.38；前一個慢時 P(慢) 約 12%，否則 0.9%），
+    不會延續到下一分鐘；台灣深夜平均慢約 0.5 ms。
+  - 唯一有結構的情況：新 isolate 上 cron 的第一個 child（log「isolate 第 2 次呼叫（新）」）平均 5.3 ms，
+    約比預估多 2 ms；超過 10 ms 的 11 個 child 有 4 個是這種。
+- 2026-12-10 正式環境長期統計（同上 3.5 天）：168 輪都在下一輪開始前跑完；每輪平均 13.7 分鐘（台灣晚上約
+  16.5）；child CPU 平均 2.98 ms、P99 7、P99.9 9；11 個 child > 10 ms（0.03%，最大 16 ms），沒有任何呼叫被
+  中止（結果全是 ok）。
 - 2026-11-30 扇出版（`cpuBudgetMs` 5）13:30 UTC 一輪：45 板、331 個請求、421 個 task、11 分鐘、0 錯誤
   （一次 HTTP 525 下一分鐘重試成功）。`wrangler tail` 裡每次 RPC 是獨立的事件（`entrypoint: "Ticker"`、
   `event.rpcMethod: "run"`），有自己的 cpuTime：99 個 child P50 6ms、P90 8ms、最大 15ms；cron（parent）
