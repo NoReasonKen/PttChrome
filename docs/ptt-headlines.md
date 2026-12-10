@@ -3,7 +3,7 @@
 熱門看板的近期熱門文章（概念同 JPTT 的「頭條」），由 Cloudflare Worker 從 ptt.cc 網頁版算出。
 code：`proxy/ptt-headlines-worker/`（`src/core.js` 流程與公式、`src/store.js` D1、`src/index.js` cron＋API）。
 測試：`proxy/ptt-headlines-worker/test/`（假 ptt.cc＋記憶體 store 跑整輪；`store.test.js` 用 miniflare 的本機 D1
-跑 `D1Store` 的 SQL 並數寫入列數），CI job `test-ptt-headlines-worker`。
+跑 `D1Store` 的 SQL 並數寫入列數），CI 在 `test-integration-and-workers` job 的一個 step 跑，結果由同名收斂 job `test-ptt-headlines-worker` 回報。
 
 ## 一輪的流程
 
