@@ -11,8 +11,10 @@
 //   menu:newmail 同上，但有新信（ALERT_NEW_MAIL）
 //   mail         the mailbox (m_read()): seed M rows are mails in tester's mailbox, U rows
 //                other existing users; Ctrl-P and y run upstream's m_send / mailbox_reply
-//   wmsg:<模式>  先收下 seed 的 W 列水球（write_request），再進主功能表；模式 default＝一般
-//                水球、ofo＝一對一（UF_WMSG_OFO）。之後送 ^R 就是 upstream 的回水球畫面。
+//   wmsg:<模式>  先收下 seed 的 W 列水球（chat_on_write_deliver），再進主功能表；之後送 ^R 就是
+//                upstream 的回水球畫面（chat.c#chat_ui_write）。模式 default＝一般水球、ofo＝
+//                一對一（UF_WMSG_OFO；upstream d5d1a743 起只剩統一的聊天視窗、沒有這個旗標，
+//                兩個模式畫面相同）。
 // seed 檔（Big5，tab 分隔）：
 //   B <brdname> <class> <desc> <板主 ID，多位用 />[ <flags>] 開一個看板（之後的 A／N 屬於它）；
 //                                                          flags: r=BRD_NOREPLY (replies closed)
@@ -27,6 +29,7 @@
 #include "bbs.h"
 #include <poll.h>
 #include <sys/select.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 int ptt_main(int argc, char *argv[], char *envp[]);
@@ -89,6 +92,35 @@ int __wrap_ipc_check_reconnect(void)
     return 0;
 }
 
+// PTT keeps read marks in readmark.svc, which mbbsd requires since ptt/pttbbs
+// e0f8b7c8 (no more .brc3 files in home). Unreachable, the list shows a pause
+// ("文章已讀資料服務無法連線…") and then counts every post as read. generate.sh links
+// with --wrap=svc_connect: a connection to readmark.svc gets the answer of a
+// service that keeps no marks for tester ("OK 0", nothing read), so every post
+// shows unread until opened, as with an empty .brc3 before. Other services
+// connect as before (and fail: there are none).
+int __real_svc_connect(const char *sock_path);
+
+int __wrap_svc_connect(const char *sock_path)
+{
+    static int peer = -1;
+    static const char ok[] = "OK 0\n";
+    int sv[2];
+
+    if (!sock_path || !strstr(sock_path, "/readmark.svc.sock"))
+        return __real_svc_connect(sock_path);
+    // The previous request's other end: its caller has read the answer and closed.
+    if (peer >= 0)
+        close(peer);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+        die("socketpair");
+    // The request stays unread in the socket buffer; the answer ends at EOF.
+    if (write(sv[1], ok, sizeof(ok) - 1) < 0 || shutdown(sv[1], SHUT_WR) < 0)
+        die("readmark answer");
+    peer = sv[1];
+    return sv[0];
+}
+
 // The passwd file lives at an absolute BBSHOME path the driver cannot write, and
 // upstream exits when it is missing. The mail entry keeps the few accounts it
 // needs in a table and answers passwd_query/passwd_load_user (generate.sh wraps
@@ -129,14 +161,15 @@ time_t time(time_t *t)
 static char fav_names[MAX_FAV][IDLEN + 1];
 static int fav_count = 0;
 
-// 水球只在 wmsg 入口才送進 currutmp：其他場景的畫面不能被它改到（fixture 要逐位元組不變）。
+// 水球只在 wmsg 入口才送進來：其他場景的畫面不能被它改到（fixture 要逐位元組不變）。
 #define MAX_WB MAX_MSGS
 static char wb_from[MAX_WB][IDLEN + 1];
 static char wb_text[MAX_WB][76];
 static int wb_count = 0;
 
-// 寄件人各佔一個 SHM->uinfo（在線），訊息照 common/bbs/message.c#write_message_full 填進
-// currutmp->msgs —— 不直接呼叫它：它會對收件人（＝自己）送 SIGUSR2。
+// 寄件人各佔一個 SHM->uinfo（在線）。PTT 的水球由 ipc.svc 送到收件人的連線，mbbsd 收到時
+// 呼叫 chat.c#chat_on_write_deliver（ptt/pttbbs dc1e813e 起 SHM 的 msgs[] 不再使用）；driver
+// 沒有 ipc.svc，照 IPC 封包（ipc_wmsg_t）的欄位直接交給它。
 static void inject_waterballs(void)
 {
     int users = 0;
@@ -152,13 +185,18 @@ static void inject_waterballs(void)
             u->pid = 10000 + slot;
             u->wmsg = WMSG_ON;
         }
-        msgque_t *m = &currutmp->msgs[i];
-        m->pid = SHM->uinfo[slot].pid;
-        STRLCPY(m->userid, wb_from[i]);
-        m->msgmode = MSGMODE_WRITE;
-        STRLCPY(m->last_call_in, wb_text[i]);
-        m->uslot = slot;
-        currutmp->msgcount = i + 1;
+        ipc_wmsg_t w;
+        memset(&w, 0, sizeof(w));
+        STRLCPY(w.from_userid, wb_from[i]);
+        STRLCPY(w.to_userid, currutmp->userid);
+        w.from_pid = SHM->uinfo[slot].pid;
+        w.from_uslot = slot;
+        w.msgmode = MSGMODE_WRITE;
+        w.timestamp = FIXED_NOW;
+        STRLCPY(w.text, wb_text[i]);
+        w.to_pid = 0; // every session of tester: the driver is the only one
+        if (!chat_on_write_deliver(&w))
+            die("deliver waterball");
     }
 }
 
@@ -231,7 +269,8 @@ static void seed(const char *path)
             STRLCPY(bh->desc, f[3]);
             seed_moderators(bh, f[4]);
             if (n >= 6 && strchr(f[5], 'r')) bh->brdattr |= BRD_NOREPLY;
-            bh->nuser = 42;
+            // Per-board runtime values live in SHM->brt (ptt/pttbbs 0805e2e7).
+            getbrt(bid + 1)->nuser = 42;
             bid++;
             SHM->Bnumber = bid;
             bottoms = 0;
@@ -307,8 +346,9 @@ static void seed(const char *path)
             if (!nf) die("notes open");
             fprintf(nf, "%s\n", f[1]);
             fclose(nf);
-            // Read() 只在 bupdate 非 0 時畫進板畫面（bbs.c#Read 的 board_note_time）。
-            SHM->bcache[bid - 1].bupdate = FIXED_NOW;
+            // Read() 只在 bnote 非 0 時畫進板畫面（bbs.c#Read 的 board_bnote；ptt/pttbbs
+            // daaa9285 以前是 bupdate 的時間）。
+            SHM->bcache[bid - 1].bnote = 1;
         } else if (f[0][0] == 'F' && n >= 2) {
             if (fav_count >= MAX_FAV) die("too many favs");
             STRLCPY(fav_names[fav_count], f[1]);
@@ -401,7 +441,7 @@ int main(int argc, char *argv[])
     SHM->version = SHM_VERSION;
     SHM->size = sizeof(SHM_t);
     SHM->loaded = 1;
-    SHM->Btouchtime = SHM->Ptouchtime = SHM->Ftouchtime = 1;
+    SHM->Ptouchtime = 1;
     bcache = SHM->bcache;
 
     currutmp = &SHM->uinfo[0];
@@ -460,13 +500,16 @@ int main(int argc, char *argv[])
         currutmp->alerts |= ALERT_NEW_MAIL;
         main_menu();
     } else if (strncmp(entry, "wmsg:", 5) == 0) {
-        if (strcmp(entry + 5, "ofo") == 0)
+        if (strcmp(entry + 5, "ofo") == 0) {
+#ifdef UF_WMSG_OFO
             pwcuser.uflag |= UF_WMSG_OFO;
-        else if (strcmp(entry + 5, "default") != 0)
+#endif
+        } else if (strcmp(entry + 5, "default") != 0)
             die("wmsg mode");
         currutmp->wmsg = WMSG_ON;
+        // chat.c's ^R key hook opens the reply window only once login is done.
+        is_login_ready = 1;
         inject_waterballs();
-        write_request(0);
         main_menu();
     } else {
         die("entry");
