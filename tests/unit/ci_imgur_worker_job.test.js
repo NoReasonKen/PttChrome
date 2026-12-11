@@ -84,7 +84,10 @@ describe("test.yml：獨立的 npm 子專案要有自己的 CI job", () => {
       // npm ci 才會照 lock 裝——Dependabot 改的就是 lock，用 npm install 等於驗了別的東西。
       expect(job.body).toMatch(/^\s*npm ci\s*$/m);
       expect(job.body).toMatch(/^\s*npm test\s*$/m);
-      expect(job.body).toContain(`cache-dependency-path: ${dir}/package-lock.json`);
+      // 單行 `cache-dependency-path: <lock>`，或多行 `cache-dependency-path: |` 清單裡的一項。
+      const cache = /^\s*cache-dependency-path: (\|\n(?:\s+\S+\n)+|\S+)/m.exec(job.body);
+      expect(cache, `${dir} 的 job 沒有 npm cache-dependency-path`).not.toBeNull();
+      expect(cache[1].split(/\s+/)).toContain(`${dir}/package-lock.json`);
     }
   });
 

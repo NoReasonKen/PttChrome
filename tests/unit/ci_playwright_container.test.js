@@ -11,7 +11,7 @@
 //     版本不一致 ⇒ `Executable doesn't exist` 整批秒掛，而 Dependabot 只改 yarn.lock；
 //   - Do not reinstall Playwright browsers; lsof is a separate CI dependency.
 //   - `--ipc=host`：Docker 預設 /dev/shm 64MB，多 worker 的 Chromium 會被撐爆；
-//   - e2e 是 matrix job（offline 拆 shard、adverse 每桶一個且可再拆 shard），required checks 綁的
+//   - e2e 是 matrix job（offline 拆 shard、adverse 每格一片 slow 加一個其他桶），required checks 綁的
 //     `test-e2e-offline`／`test-e2e-offline-adverse` 改由收斂 job 扛 —— 收斂 job 必須
 //     `if: always()` 並斷言上游 result，否則上游紅時它是 skipped，而 skipped 算通過。
 import fs from "node:fs";
@@ -101,8 +101,8 @@ describe("container process-inspection dependencies", () => {
 // 失敗現場要留得下來：offline 偶發紅常常本機重現不出來，CI 沒上傳 test-results 時
 // 只剩一行 Received 可猜（issue #53 後續那次 long_push_image_upload 的偶發紅）。
 describe("test.yml：e2e job 失敗時上傳 test-results；trace 不全錄", () => {
-  test.each(E2E_JOBS)("%s：if: failure() 上傳 test-results/", (name) => {
-    const job = jobs().find((j) => j.name === name);
+  test("test-e2e-offline-shard：if: failure() 上傳 test-results/", () => {
+    const job = jobs().find((j) => j.name === "test-e2e-offline-shard");
     const step = job.body.split(/^\s*- /m).find((s) => /actions\/upload-artifact@/.test(s));
     expect(step).toBeDefined();
     expect(step).toMatch(/^\s*if: failure\(\)\s*$/m);
@@ -110,6 +110,31 @@ describe("test.yml：e2e job 失敗時上傳 test-results；trace 不全錄", ()
     expect(step).toMatch(/path: (\|[\s\S]*?^\s*)?test-results\/?\s*$/m);
     // matrix 各格、重跑各次都要不同名，否則上傳撞名直接失敗。
     expect(step).toMatch(/name: .*\$\{\{ matrix\.\w+ \}\}.*\$\{\{ github\.run_attempt \}\}/);
+  });
+
+  // A cell runs two suites; the second Playwright run clears test-results/, so each
+  // suite uploads its own failure artifacts right after it, under a distinct name.
+  test("test-e2e-offline-adverse-bucket：每個 suite 失敗當下各自上傳 test-results/", () => {
+    const job = jobs().find((j) => j.name === "test-e2e-offline-adverse-bucket");
+    const steps = job.body.split(/^\s*- /m);
+    const suites = steps.filter((s) => /^\s*yarn test:e2e/m.test(s));
+    expect(suites).toHaveLength(2);
+    const names = new Set();
+    for (const suite of suites) {
+      const id = /^\s*id: ([\w-]+)\s*$/m.exec(suite)?.[1];
+      expect(id, "suite step 沒有 id").toBeTruthy();
+      const at = steps.indexOf(suite);
+      const upload = steps[at + 1];
+      expect(upload, `${id} 後面緊接的不是上傳`).toMatch(/actions\/upload-artifact@/);
+      expect(upload).toContain(`if: \${{ !cancelled() && steps.${id}.outcome == 'failure' }}`);
+      expect(upload).toMatch(/path: (\|[\s\S]*?^\s*)?test-results\/?\s*$/m);
+      const name = /^\s*name: (e2e-.*)$/m.exec(upload)[1];
+      expect(name).toMatch(/\$\{\{ matrix\.\w+ \}\}.*\$\{\{ github\.run_attempt \}\}/);
+      names.add(name);
+    }
+    expect(names.size).toBe(2);
+    // The second suite still runs after the first one failed.
+    expect(suites[1]).toMatch(/^\s*if: \$\{\{ !cancelled\(\) \}\}\s*$/m);
   });
 
   // 反方向的坑：trace 改成每條都錄（'on'／'retain-on-failure'），錄製開銷會改變時序，
@@ -164,38 +189,33 @@ describe("test.yml：e2e job 跑在 Playwright 官方 image", () => {
     expect(job.body).toContain("e2e-offline-${{ matrix.group }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}");
   });
 
-  // matrix.include 切成一格一格（每格以 `- bucket:` 開頭，後面縮排的 key 屬於它）。
+  // matrix.include 切成一格一格（每格以 `- slow_shard:` 開頭，後面縮排的 key 屬於它）。
   const adverseCells = () => {
     const job = jobs().find((j) => j.name === "test-e2e-offline-adverse-bucket");
     const include = /^\s*include:\s*$([\s\S]*?)^ {4}\w/m.exec(job.body);
     expect(include, "沒有 matrix.include").not.toBeNull();
     return include[1]
-      .split(/^\s*- (?=bucket:)/m)
+      .split(/^\s*- (?=slow_shard:)/m)
       .slice(1)
       .map((cell) => Object.fromEntries([...cell.matchAll(/^\s*(\w+): ([\w-]+)\s*$/gm)].map((m) => [m[1], m[2]])));
   };
 
-  test("adverse 每桶（或桶的每片）一個 job：matrix 涵蓋 runner 的全部桶，且以 --only 只跑該桶", () => {
+  // 漏一片／漏一桶＝那批測試靜默不跑、CI 照樣全綠；重複＝白跑。
+  test("adverse 每格跑一片 offline-slow 再跑一整個其他桶：合起來恰好涵蓋 runner 的全部桶", () => {
     const job = jobs().find((j) => j.name === "test-e2e-offline-adverse-bucket");
-    const buckets = [...new Set(adverseCells().map((c) => c.bucket))];
-    expect(buckets.sort()).toEqual([...ADVERSE_PROJECTS].sort());
+    const cells = adverseCells();
+    expect(cells.length).toBeGreaterThan(0);
+    const others = cells.map((c) => c.bucket);
+    expect(new Set(others).size, "其他桶重複").toBe(others.length);
+    expect(["offline-slow", ...others].sort()).toEqual([...ADVERSE_PROJECTS].sort());
+    const totals = [...new Set(cells.map((c) => c.slow_shards))];
+    expect(totals, "slow_shards 不一致").toHaveLength(1);
+    expect(cells.map((c) => Number(c.slow_shard)).sort((a, b) => a - b))
+      .toEqual(Array.from({ length: Number(totals[0]) }, (_, i) => i + 1));
     expect(job.body).toMatch(
-      /^\s*yarn test:e2e:offline:adverse --only=\$\{\{ matrix\.bucket \}\} --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}\s*$/m,
+      /^\s*yarn test:e2e:offline:adverse --only=offline-slow --shard=\$\{\{ matrix\.slow_shard \}\}\/\$\{\{ matrix\.slow_shards \}\}\s*$/m,
     );
-  });
-
-  // 漏一片＝那片的測試靜默不跑、CI 照樣全綠；重複一片＝白跑一個 job。
-  test("adverse 拆片：每桶的 shard 恰好是 1..shards 各一格，shards 一致", () => {
-    const byBucket = {};
-    for (const c of adverseCells()) (byBucket[c.bucket] ||= []).push(c);
-    for (const [bucket, cells] of Object.entries(byBucket)) {
-      const totals = [...new Set(cells.map((c) => c.shards))];
-      expect(totals, `${bucket} 的 shards 不一致`).toHaveLength(1);
-      const n = Number(totals[0]);
-      expect(n, `${bucket} 沒有 shards`).toBeGreaterThan(0);
-      const got = cells.map((c) => Number(c.shard)).sort((a, b) => a - b);
-      expect(got, bucket).toEqual(Array.from({ length: n }, (_, i) => i + 1));
-    }
+    expect(job.body).toMatch(/^\s*yarn test:e2e:offline:adverse --only=\$\{\{ matrix\.bucket \}\}\s*$/m);
   });
 
   test.each([
@@ -208,6 +228,28 @@ describe("test.yml：e2e job 跑在 Playwright 官方 image", () => {
     expect(job.body.split("\n").map((l) => l.trim())).toContain(`needs: ${upstream}`);
     expect(job.body).toMatch(/^\s*if: always\(\)\s*$/m);
     expect(job.body).toContain(`test "\${{ needs.${upstream}.result }}" = success`);
+  });
+
+  // Branch protection requires these names; the suites share one job, and each gate
+  // reads only its own suite's step outcome from that job's outputs.
+  test.each([
+    ["test-integration", "integration"],
+    ["test-imgur-worker", "imgur-worker"],
+    ["test-ptt-announcements-worker", "ptt-announcements-worker"],
+    ["test-ptt-headlines-worker", "ptt-headlines-worker"],
+  ])("收斂 job %s：always() 且斷言 suite step %s 的 outcome", (gate, step) => {
+    const upstream = "test-integration-and-workers";
+    const job = jobs().find((j) => j.name === gate);
+    expect(job, `${gate} 不見了 ⇒ 分支保護的 required check 永遠 pending`).toBeDefined();
+    expect(job.body.split("\n").map((l) => l.trim())).toContain(`needs: ${upstream}`);
+    expect(job.body).toMatch(/^\s*if: always\(\)\s*$/m);
+    expect(job.body).toContain(`test "\${{ needs.${upstream}.outputs.${step} }}" = success`);
+    const suites = jobs().find((j) => j.name === upstream).body;
+    expect(suites).toContain(`${step}: \${{ steps.${step}.outcome }}`);
+    const body = suites.split(/^\s*- /m).find((s) => new RegExp(`^\\s*id: ${step}\\s*$`, "m").test(s));
+    expect(body, `沒有 id: ${step} 的 step`).toBeDefined();
+    // The first suite runs unconditionally; later ones must still run after a failure.
+    if (step !== "integration") expect(body).toMatch(/^\s*if: \$\{\{ !cancelled\(\) \}\}\s*$/m);
   });
 
   // unit-browser project 要真 Chromium；不在 image 裡就只能 playwright install（＝apt）。

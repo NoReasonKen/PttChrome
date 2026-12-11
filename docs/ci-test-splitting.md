@@ -1,9 +1,14 @@
 # CI test scopes and timing
 
 The reusable `test.yml` workflow runs the same coverage for PR Test and Deploy to
-GitHub Pages. Its required aggregate checks remain `test / test-e2e-offline` and
-`test / test-e2e-android`: both use `always()` and require their entire matrix to
-succeed. A failed cell does not cancel siblings. GitHub's failed-job rerun can
+GitHub Pages. Branch protection requires eight checks by job name:
+`test / playwright-version`, `test / test-unit`, `test / test-integration`,
+`test / test-imgur-worker`, `test / test-ptt-announcements-worker`,
+`test / test-e2e-offline`, `test / test-e2e-offline-adverse` and
+`test / test-e2e-android`. Every one except the first two is a gate job that uses
+`always()` and checks the result of the job (or the suite step) that actually ran
+the tests, so the matrix and job layout can change without touching branch
+protection. A failed cell does not cancel siblings. GitHub's failed-job rerun can
 therefore rerun a smaller scope without repeating successful cells.
 
 ## Ordinary offline replay
@@ -52,6 +57,63 @@ run above peaked at exactly 20 running jobs, and each of the five jobs that wait
 started two to three seconds after another job ended. Two more shards therefore also wait for short jobs (worker
 tests, integration, CodeQL) to finish, about two minutes at most, which is less
 than the three to four minutes removed from the slowest job.
+
+## Runner slots and short jobs
+
+After the five-shard change a PR still asked for 28 jobs at once: 25 test jobs
+plus CodeQL's three, against the account's 20. In PR Test
+[48523565686](https://github.com/NoReasonKen/PttChrome/actions/runs/48523565686)
+seven offline cells waited 12–128 seconds for a slot; the last one started at
+136 seconds. Deploy
+[48524863837](https://github.com/NoReasonKen/PttChrome/actions/runs/48524863837),
+which also runs `build`, held both `mobile-stack` shards back 137 and 194 seconds.
+Job durations in those two runs, setup included:
+
+| Job | PR 48523565686 | Deploy 48524863837 |
+| --- | --- | --- |
+| `playwright-version` | 5 | 6 |
+| Three Worker jobs (imgur, ptt-announcements, ptt-headlines) | 15, 24, 19 | 16, 12, 20 |
+| `test-integration` | 54 | 48 |
+| `test-unit` | 264 | 285 |
+| Adverse `offline-slow` 1/2, 2/2 | 238, 238 | 219, 196 |
+| Adverse `offline-broken`, `offline-mixed` | 217, 194 | 175, 236 |
+| Android `apk`, `credentials-privacy`, `credentials-lifecycle`, `chrome` | 340, 332, 431, 306 | 267, 353, 379, 326 |
+| Offline `desktop` 1–4 | 334, 404, 274, 262 | 362, 340, 316, 276 |
+| Offline `mobile-ui` 1–5 | 337, 351, 384, 325, 317 | 378, 418, 307, 365, 333 |
+| Offline `mobile-stack` 1–2 | 221, 245 | 240, 269 |
+
+The slowest job was 404–431 seconds. A merged job must stay below that, or it
+becomes the new end of the run. Two merges remove seven jobs from the first wave:
+
+- **Integration and Worker tests** run as steps of one host job,
+  `test-integration-and-workers`: one checkout and Node setup, the Firebase
+  emulator suite, then `npm ci && npm test` in each `proxy/*-worker`. Together
+  about 80–100 seconds. The job `needs: test-unit` purely for scheduling: it takes
+  the slot `test-unit` frees about five minutes in and ends near 400 seconds, still
+  before the slowest offline cell. Integration results therefore arrive about five
+  minutes later than before.
+- **Adverse buckets** run as two cells, each an `offline-slow` shard (8 workers)
+  followed by one whole other bucket (4 workers). Playwright reported 2.2–3.1
+  minutes per bucket run plus about 40 seconds of container and dependency setup
+  per job, so a cell is expected to take about 330–410 seconds.
+
+Every suite remains its own step and the later steps run after an earlier failure,
+so one red run shows every failing suite by step name. In the adverse cells each
+suite uploads its own failure artifacts right after it, because the next
+Playwright run clears `test-results/`. Gate jobs `test-integration`,
+`test-imgur-worker`, `test-ptt-announcements-worker` and
+`test-ptt-headlines-worker` read their suite's step outcome from job outputs, so
+the required check names are unchanged. A failed-job rerun repeats the whole
+combined job (about 1.5 minutes for the integration job, about 6 minutes for an
+adverse cell).
+
+The first wave is now `test-unit`, two adverse cells, four Android cells and
+eleven offline cells: 18 test jobs, 21 with CodeQL (22 on dev while `build` runs
+for its first 25 seconds). The floor stays above 20 because the 18 long jobs each
+take 4–7 minutes and no further pair fits under the slowest job: one cell is
+expected to wait until CodeQL's 40-second `actions` analysis ends. Removing that
+wait would need fewer offline or Android cells, each one longer, which the shard
+measurements above argue against.
 
 ## Android emulator
 
