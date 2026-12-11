@@ -2,6 +2,7 @@
 // tools/ptt-src-screens) through the app's own AnsiParser and TermBuf.
 import { TermBuf } from "../../../src/js/term_buf";
 import { AnsiParser } from "../../../src/js/ansi_parser";
+import { titleRowReversed } from "../../../src/js/screen_titles";
 
 // 場景的第 0..i 幀依序餵進同一個 TermBuf（每幀只是上一幀之後 server 多吐的位元組），
 // 拍下「名為 name 的那一幀畫完」的畫面（name 也可以是幀的索引）。
@@ -31,7 +32,7 @@ export function screenAt(fx, name) {
       curX: buf.cur_x,
       curY: buf.cur_y,
       // 同 easy_reading.js／board_note_skip.js 的呼叫端
-      row0Reversed: buf.isUnicolor(0, 0, 29),
+      row0Reversed: titleRowReversed(buf),
       row2Reversed: buf.isUnicolor(2, 0, buf.cols - 10),
     },
   };

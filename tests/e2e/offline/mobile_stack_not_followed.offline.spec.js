@@ -4,12 +4,16 @@
 // Dashboard -> board's article list -> article; no disconnect.
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
-const { loadCassette, feedRaw } = require('../helpers/replay');
+const { waitRectStable } = require('../helpers/layout');
+const { beginArticleTouch } = require('../helpers/article_gestures');
+const { cassetteWithNewMail } = require('../helpers/new_mail_notice');
+const { loadCassette, feedRaw, waitFed } = require('../helpers/replay');
 const {
-  boardList, bootDashboard, boardOpened, boardListEngaged, articleRead, holdBackReply, heldBack
+  MAIN, boardList, bootDashboard, boardOpened, boardListEngaged, articleRead, holdBackReply, heldBack, recordHints
 } = require('../helpers/stack_routes');
 
 const MESSAGE = /PTT 沒有跟著回到這一頁|PTT did not follow/;
+const NOT_RUN = /PTT 尚未就緒|PTT was not ready/;
 const LIST_LAYER = '[data-stack-layer="articleList"]:not([data-stack-parked])';
 const HOME_LAYER = '[data-stack-layer="home"]:not([data-stack-parked])';
 const ANY_LAYER = '[data-stack-layer]:not([data-stack-parked])';
@@ -143,4 +147,85 @@ test('pull-to-refresh where the page is gone keeps the layer, the message and th
   await expect(page.locator('.ListHint')).toContainText(MESSAGE, { timeout: 4000 });
   expect(await page.evaluate(() => window.__bringing.length)).toBe(1);
   await keepsLayersThenRevealsBelow(page, { heldArticle: true });
+});
+
+// 你有新信件 on the title row: while mail is unread, PTT draws the notice in
+// the middle of every title row (helpers/new_mail_notice.js). On C_Chat it
+// sits past col 60, inside the part of the title bar the app reads to tell a
+// list from other pages. Mail arrives while the article is read; the reader
+// swipes back and taps the same article on the revealed list while PTT's list
+// is still on its way. PTT then answers with its list under the notice, and
+// the tap opens the article at once: the list is presented, not stalled
+// behind 「PTT 沒有跟著回到這一頁」 for the handoff's 5 s.
+// The title row's cells on a red background: the notice's.
+const redTitleCells = page => page.evaluate(() =>
+  window.__app.buf.lines[0].map((cell, col) => cell.getBg() === 1 ? col : -1).filter(col => col >= 0));
+
+// Mail already unread when the board opens: every title row carries the
+// notice from boot (the owner's phone). Mail arriving later: only from the
+// article's open on.
+for (const variant of [
+  { name: 'mail waiting before the board opens', from: 0 },
+  { name: 'mail arriving while the article is read', from: 'open' }
+]) test(`under 你有新信件 (${variant.name}), a card tapped on the list a swipe revealed opens the article without a stall`, async ({ page }) => {
+  const recorded = loadCassette('scn-stack-home-article-back');
+  const open = recorded.steps.findIndex(step => step.on === 'open');
+  const back = recorded.steps.findIndex((step, i) => i > open && step.on === 'back');
+  const mailed = cassetteWithNewMail(recorded, { from: variant.from === 'open' ? open : variant.from });
+  // After the Back, PTT answers the same article's open again as it did the
+  // first time (its jump is answered again by the replay).
+  const cassette = { ...mailed, steps: [...mailed.steps.slice(0, back + 1), ...mailed.steps.slice(open, back + 1)] };
+  const reopen = back + 1;
+
+  await bootDashboard(page, cassette);
+  await page.locator('#homeDashboard [data-home-board="C_Chat"]').tap();
+  await boardOpened(page);
+  // PTT's board list already carries the notice over the title bar's cols 60-61.
+  if (variant.from === 0) expect(await redTitleCells(page)).toEqual(expect.arrayContaining([45, 60, 62]));
+  const card = await page.evaluate(num => {
+    const ls = window.__app.listSession;
+    const idx = window.__app.buf.listLineNums.indexOf(num);
+    const row = document.querySelector(`.main:not([data-stack-layer]) [data-row="${ls.headerRows() + ls._sequence().indexOf(idx)}"]`)?.closest('.listCard');
+    return row && { author: row.dataset.listAuthor, title: row.dataset.listTitle };
+  }, recorded.steps[open - 1].num);
+  expect(card).toBeTruthy();
+  const cardBody = root => `${root} .listCard[data-list-author="${card.author}"][data-list-title="${card.title}"] .listCardBody`;
+  await page.locator(cardBody(MAIN)).first().scrollIntoViewIfNeeded();
+  await waitRectStable(page, cardBody(MAIN));
+  await page.locator(cardBody(MAIN)).first().tap();
+  await articleRead(page);
+  await waitFed(page, back);
+  if (variant.from !== 0) expect(await redTitleCells(page)).toEqual([]);
+
+  await recordHints(page);
+  const release = await holdBackReply(page);
+  const main = await waitRectStable(page, MAIN);
+  const y = main.top + 100;
+  const contact = await beginArticleTouch(page, { x: 20, y });
+  await contact.move({ x: 36, y });
+  await contact.move({ x: page.viewportSize().width - 20, y });
+  await contact.release();
+  await heldBack(page);
+  // The release's own click stays suppressed briefly; a reader taps later.
+  await page.waitForTimeout(450); // sleep-ok: past the release's click suppression
+  await page.locator(cardBody(LIST_LAYER)).first().tap();
+  await release();
+  const released = Date.now();
+  await waitFed(page, back + 1);
+  // PTT's list came back under the notice, over the title bar's cols 60-61.
+  expect(await redTitleCells(page)).toEqual(expect.arrayContaining([45, 60, 62]));
+
+  // The tap's open reached PTT, or the stall dropped it first (its notices).
+  const outcome = () => page.evaluate(([reopen, dropped]) => {
+    const notices = (window.__hints || []).filter(hint => new RegExp(dropped).test(hint));
+    if (notices.length) return 'dropped: ' + notices.join(' / ');
+    return window.__replay.fed > reopen ? 'opened' : 'waiting';
+  }, [reopen, `${MESSAGE.source}|${NOT_RUN.source}`]);
+  await expect.poll(outcome, { timeout: 8000 }).not.toBe('waiting');
+  expect(await outcome()).toBe('opened');
+  expect(Date.now() - released).toBeLessThan(3000);
+  await expect(page.locator(ANY_LAYER)).toHaveCount(0, { timeout: 5000 });
+  await articleRead(page);
+  await waitFed(page, cassette.steps.length - 1);
+  expect(await page.evaluate(() => window.__hints)).not.toContainEqual(expect.stringMatching(MESSAGE));
 });

@@ -150,11 +150,77 @@ export function isGemListTitleRow(row0Text) {
   return rowHasTitle(row0Text, ARCHIVE_LIST);
 }
 
+// PTT's new-mail notice (menu.c#showtitle): while the user has unread mail,
+// the title's middle is "    你有新信件    " (18 cells) in a colour of its own
+// (ESC[5;41m, red, blinking) between the title bar's cells. Its column moves
+// with the title's left and right parts (cols 30-47 on the main menu, 44-61
+// on a board with a long 板主 part).
+export const NEW_MAIL_MARK = '你有新信件';
+
+// The row-0 cells the new-mail notice covers in `buf` (a TermBuf), as
+// { start, end } (end exclusive), or null: a run of cells in one painted
+// background other than the title bar's (col 0's, which holds the left
+// part's 【) whose text holds NEW_MAIL_MARK. Only such a run is the notice:
+// the text in the title's colour, a run of another colour without it, or
+// the colours next to the run are not.
+export function newMailNoticeSpan(buf) {
+  const line = buf && buf.lines && buf.lines[0];
+  if (!line || !line.length || typeof line[0].getBg !== 'function' || typeof buf.getRowText !== 'function') return null;
+  const titleBg = line[0].getBg();
+  if (!titleBg) return null;
+  const cols = Math.min(buf.cols || line.length, line.length);
+  for (let col = 1; col < cols; ) {
+    const start = col;
+    const bg = line[col].getBg();
+    while (col < cols && line[col].getBg() === bg) col++;
+    if (bg !== 0 && bg !== titleBg && buf.getRowText(0, start, col).indexOf(NEW_MAIL_MARK) >= 0) return { start, end: col };
+  }
+  return null;
+}
+
+// Every cell of row 0 in `ranges` ([start, end) pairs) shows the title
+// bar's background (col 0's), the new-mail notice's cells aside; false
+// without a notice.
+function titleColourBesideNotice(buf, ranges) {
+  const notice = newMailNoticeSpan(buf);
+  if (!notice) return false;
+  const line = buf.lines[0];
+  const titleBg = line[0].getBg();
+  for (const [start, end] of ranges) {
+    for (let col = start; col < end; col++) {
+      if (col >= notice.start && col < notice.end) continue;
+      if (!line[col] || line[col].getBg() !== titleBg) return false;
+    }
+  }
+  return true;
+}
+
+// The left of row 0 (cols 0..29) is one painted background, the new-mail
+// notice's cells aside: the row0Reversed fact of classifyListScreen and its
+// kin. A fake buf without `lines` answers through isUnicolor alone; one
+// without isUnicolor shows no title.
+export function titleRowReversed(buf) {
+  if (!buf || typeof buf.isUnicolor !== 'function') return false;
+  return buf.isUnicolor(0, 0, 29) || titleColourBesideNotice(buf, [[0, 29]]);
+}
+
+// Row 0 is a title bar (setPageState's MENU / LIST gate): its left (cols
+// 0..29) and its right (cols-20..cols-10) each show one painted background,
+// or, with the new-mail notice on it, every other cell of both shows the
+// title's (col 0's) background, as a three-part title (vs_header, the only
+// one with the notice) does.
+export function titleBarShown(buf) {
+  if (!buf || typeof buf.isUnicolor !== 'function') return false;
+  const right = [buf.cols - 20, buf.cols - 10];
+  return (buf.isUnicolor(0, 0, 29) && buf.isUnicolor(0, right[0], right[1])) ||
+    titleColourBesideNotice(buf, [[0, 29], right]);
+}
+
 // The title in the middle of a gem title row (the directory's: 「◆ [文摘]」
 // for the digest), or '' when PTT shows 你有新信件 there instead.
 export function gemTitleOfRow(row0Text) {
   const mid = String(row0Text || '').replace(/^\s*【[^】]*】/, '').replace(/(?:看板|系列)《[^《》]*》\s*$/, '').trim();
-  return /你有新信件/.test(mid) ? '' : mid;
+  return mid.indexOf(NEW_MAIL_MARK) >= 0 ? '' : mid;
 }
 
 // The list identity key of a gem title row, or null: the prefix, the

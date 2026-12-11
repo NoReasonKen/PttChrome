@@ -13,7 +13,7 @@ import { findShortcutLabel } from './platform';
 import { offsetTopWithin } from './scroll_anchor';
 import { renderChunksAround } from '../render/screen_chunk';
 import { isJumpParkedListScreen } from './list_session';
-import { listHeaderReversed } from './screen_titles';
+import { listHeaderReversed, titleRowReversed } from './screen_titles';
 import { createBottomStick } from './bottom_stick';
 import { followScrollRestore } from './scroll_restore_follow';
 import { recordFor } from './reading_record';
@@ -558,7 +558,7 @@ EasyReading.prototype._isJumpParkedListNow = function() {
     curX: buf.cur_x,
     curY: buf.cur_y,
     rows: buf.rows,
-    row0Reversed: buf.isUnicolor(0, 0, 29),
+    row0Reversed: titleRowReversed(buf),
     row2Reversed: listHeaderReversed(buf)
   });
 };

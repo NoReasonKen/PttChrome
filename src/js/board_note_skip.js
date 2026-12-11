@@ -55,7 +55,8 @@ import {
   FAVOURITE,
   MAIN_MENU,
   listHeaderReversed,
-  rowHasAnyTitle
+  rowHasAnyTitle,
+  titleRowReversed
 } from './screen_titles';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { parseHelpMenuScreen } from './help_menu';
@@ -296,7 +297,7 @@ BoardNoteSkip.prototype = {
       rows: buf.rows,
       curX: snap ? snap.curX : buf.cur_x,
       curY: snap ? snap.curY : buf.cur_y,
-      row0Reversed: buf.isUnicolor ? buf.isUnicolor(0, 0, 29) : false,
+      row0Reversed: titleRowReversed(buf),
       row2Reversed: buf.isUnicolor ? listHeaderReversed(buf) : false
     });
     if (d.action === 'landed') this._disarm('landed');

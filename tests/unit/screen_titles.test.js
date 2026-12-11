@@ -24,6 +24,10 @@ import {
   rowHasAnyTitle,
   rowHasTitle,
   sameBoard,
+  NEW_MAIL_MARK,
+  newMailNoticeSpan,
+  titleRowReversed,
+  titleBarShown,
 } from "../../src/js/screen_titles";
 
 describe("rowHasTitle（row 0 標題指紋）", () => {
@@ -140,5 +144,115 @@ describe("mail list title row", () => {
 
   test("the mail list key never reads as a board name", () => {
     expect(boardNameFromKey(MAIL_LIST_KEY)).toBe(null);
+  });
+});
+
+// menu.c#showtitle: while the user has unread mail the title's middle is
+// "    你有新信件    " in its own colour (ESC[5;41m) between the title bar's
+// cells. The title-bar checks skip those cells only, and only when the run
+// holds the notice's text.
+describe("the new-mail notice on the title row", () => {
+  const TITLE = 6; // ESC[46m
+  const RED = 1; // ESC[41m
+  const NOTICE = "    " + NEW_MAIL_MARK + "    ";
+
+  const cellsOf = (text) => [...text].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x7f ? 2 : 1), 0);
+
+  // A fake TermBuf whose row 0 is `segments` ([text, bg] each; a non-ASCII
+  // character takes two cells), unpainted after them.
+  function fakeBuf(segments, cols = 80) {
+    const line = [];
+    for (const [text, bg] of segments) {
+      for (const ch of text) {
+        line.push({ ch, getBg: () => bg });
+        if (ch.charCodeAt(0) > 0x7f) line.push({ ch: "", getBg: () => bg });
+      }
+    }
+    while (line.length < cols) line.push({ ch: " ", getBg: () => 0 });
+    return {
+      cols,
+      lines: [line],
+      getRowText: (row, start, end) => line.slice(start, end).map((c) => c.ch).join(""),
+      isUnicolor(row, start, end) {
+        const bg = line[start].getBg();
+        for (let i = start; i < end; i++) if (line[i].getBg() !== bg || line[i].getBg() === 0) return false;
+        return true;
+      },
+    };
+  }
+  // 【板主:sysop】 padded to `col`, the middle at `col` in `bg`, then the title to col 78.
+  const titleRow = (col, middle = NOTICE, bg = RED) => {
+    const left = "【板主:sysop】";
+    return [
+      [left + " ".repeat(col - cellsOf(left)), TITLE],
+      [middle, bg],
+      [" ".repeat(79 - col - cellsOf(middle)), TITLE],
+    ];
+  };
+
+  test("the notice's cells are found wherever the title puts them", () => {
+    expect(newMailNoticeSpan(fakeBuf(titleRow(44)))).toEqual({ start: 44, end: 62 });
+    expect(newMailNoticeSpan(fakeBuf(titleRow(28)))).toEqual({ start: 28, end: 46 });
+    expect(newMailNoticeSpan(fakeBuf(titleRow(30, "", RED)))).toBe(null);
+  });
+
+  test("a title bar with the notice is one colour outside it", () => {
+    for (const col of [28, 44, 56]) {
+      const buf = fakeBuf(titleRow(col));
+      // Over cols 60..69 alone (56) the plain check passes on the notice's red.
+      if (col !== 56) expect(buf.isUnicolor(0, 0, 29) && buf.isUnicolor(0, 60, 70)).toBe(false);
+      expect(titleBarShown(buf)).toBe(true);
+      expect(titleRowReversed(buf)).toBe(true);
+    }
+  });
+
+  test("a red run without the notice's text excuses nothing", () => {
+    const buf = fakeBuf(titleRow(44, " ".repeat(18)));
+    expect(newMailNoticeSpan(buf)).toBe(null);
+    expect(titleBarShown(buf)).toBe(false);
+  });
+
+  test("the notice's text in the title's colour excuses no other run", () => {
+    const buf = fakeBuf([
+      ["【板主:sysop】" + " ".repeat(16) + NEW_MAIL_MARK + " ".repeat(20), TITLE],
+      ["    ", RED],
+      [" ".repeat(15), TITLE],
+    ]);
+    expect(newMailNoticeSpan(buf)).toBe(null);
+    expect(titleBarShown(buf)).toBe(false);
+  });
+
+  test("a row 0 without a title background excuses nothing", () => {
+    const buf = fakeBuf([
+      ["隨便一段內文" + " ".repeat(16), 0],
+      [NOTICE, RED],
+      [" ".repeat(33), 0],
+    ]);
+    expect(newMailNoticeSpan(buf)).toBe(null);
+    expect(titleRowReversed(buf)).toBe(false);
+    expect(titleBarShown(buf)).toBe(false);
+  });
+
+  test("a row of many colours is no title bar because one of them holds the notice", () => {
+    const buf = fakeBuf([
+      [" ".repeat(20), 4],
+      [NOTICE, RED],
+      [" ".repeat(41), 2],
+    ]);
+    expect(titleBarShown(buf)).toBe(false); // cols 60..69 are green, not the left's blue
+  });
+
+  test("without the notice each side keeps its own colour (a two-part title)", () => {
+    const buf = fakeBuf([
+      [" 郵件選單 " + " ".repeat(30), TITLE],
+      [" ".repeat(39), 7],
+    ]);
+    expect(titleBarShown(buf)).toBe(true);
+  });
+
+  test("a fake buf with only isUnicolor answers through it", () => {
+    expect(titleRowReversed({ isUnicolor: () => true })).toBe(true);
+    expect(titleRowReversed({ isUnicolor: () => false })).toBe(false);
+    expect(titleRowReversed({})).toBe(false);
   });
 });
