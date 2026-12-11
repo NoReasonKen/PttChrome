@@ -53,4 +53,24 @@ describe('App.setModalOpen 記 modalClosedAt', () => {
     app.setModalOpen('contextMenu', false);
     expect(app.modalClosedAt).toBe(-Infinity);
   });
+
+  // The page exit releases its gate only while it sends PTT's Back (#125): a
+  // Back made just before that release and delivered after it must still
+  // count, so the release is not a close.
+  // real-input: tests/e2e/offline/mobile_stack_back_queue.offline.spec.js
+  test('a transient release lowers the gate but records no close', () => {
+    const app = makeApp();
+    app.anyModalClosedAt = -Infinity;
+    app.setModalOpen('articleShortcutDrawer', true);
+    app.setModalOpen('articleShortcutDrawer', false, { transient: true });
+    expect(app.modalShown).toBe(false);
+    expect(app.modalClosedAt).toBe(-Infinity);
+    expect(app.anyModalClosedAt).toBe(-Infinity);
+    app.setModalOpen('articleShortcutDrawer', true);
+    expect(app.modalShown).toBe(true);
+    const before = performance.now();
+    app.setModalOpen('articleShortcutDrawer', false);
+    expect(app.modalClosedAt).toBeGreaterThanOrEqual(before);
+    expect(app.anyModalClosedAt).toBeGreaterThanOrEqual(before);
+  });
 });

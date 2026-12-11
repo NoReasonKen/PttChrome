@@ -110,7 +110,7 @@ test('a tap on a renumbered result opens the tapped article, and Back shows the 
   await renumber(page, [1181, 1182, 1183, 1184]);
   await recordHints(page);
   const sentBefore = (await sent(page)).length;
-  await cardOf(page, 118).tap();
+  await cardOf(page, 118).tap({ scroll: 'none' });
   // The tapped article opens, found by its row, not by its number.
   await expect.poll(() => page.locator(MAIN).first().innerText()).toContain('Body of article 1185 by dave');
   expect(await page.evaluate(() => window.__threadServer.state.open.title)).toBe('[Talk] Dave post 1185');
@@ -141,7 +141,7 @@ test('a tap on a result that did not move sends a number jump and Enter, no more
   await cardOf(page, 118).scrollIntoViewIfNeeded();
   await listActive(page);
   const sentBefore = (await sent(page)).length;
-  await cardOf(page, 118).tap();
+  await cardOf(page, 118).tap({ scroll: 'none' });
   await expect.poll(() => page.locator(MAIN).first().innerText()).toContain('Body of article 1185 by dave');
   await expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle)).toBe(true);
   expect((await sent(page)).slice(sentBefore)).toEqual(['118\r\f', '\r']);
@@ -156,7 +156,7 @@ test('a tap on a result PTT no longer lists says so and opens nothing', async ({
   await page.evaluate(() => { window.__threadServer.articles[1184].author = 'erin'; });
   await recordHints(page);
   const sentBefore = (await sent(page)).length;
-  await cardOf(page, 118).tap();
+  await cardOf(page, 118).tap({ scroll: 'none' });
   await expect.poll(() => recordedHints(page)).toContain(ARTICLE_GONE);
   await listActive(page);
   expect(await page.evaluate(() => window.__threadServer.state.surface)).toBe('list');

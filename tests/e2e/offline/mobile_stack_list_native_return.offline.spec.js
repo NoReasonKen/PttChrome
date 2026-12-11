@@ -30,7 +30,22 @@ const topEntry = page => page.locator(`${MAIN} .listBodyView`).evaluate(el => {
 async function watchSession(page) {
   await page.evaluate(() => {
     const ls = window.__app.listSession;
-    const log = window.__sessionLog = { rebuilds: 0, layers: 0, nativeMs: 0, rows: new Set() };
+    const log = window.__sessionLog = { rebuilds: 0, layers: 0, nativeMs: 0, quietProbes: 0, landedTakeovers: 0, settlesInNative: 0, rows: new Set() };
+    const native = () => ls.state === 'functionMode' && ls._holdReason === 'passthrough';
+    // Waiting for PTT is arming the idle probe (it measures once the screen
+    // has been quiet) or a PTT frame settling during the hold; a timer that
+    // is merely late on a busy machine is not.
+    const schedule = ls._scheduleResumeProbe;
+    ls._scheduleResumeProbe = function(...args) {
+      if (native() && args[0] == null) log.quietProbes++;
+      return schedule.apply(this, args);
+    };
+    const probe = ls._tryResumeProbe;
+    ls._tryResumeProbe = function(...args) {
+      if (native() && args[0] === true) log.landedTakeovers++;
+      return probe.apply(this, args);
+    };
+    window.__app.buf.addEventListener('screenSettled', () => { if (native()) log.settlesInNative++; });
     for (const [name, key] of [['_rebuild', 'rebuilds'], ['_resumeFromLayer', 'layers']]) {
       const original = ls[name];
       ls[name] = function(...args) {
@@ -75,7 +90,13 @@ test('a jump past the last article returns to the list layer as it was shown, wi
   expect(await topEntry(page)).toEqual(before.top);
   expect(log.rebuilds).toBe(0);
   expect(log.layers).toBe(1);
-  // No wait for PTT's screen to be quiet (the idle probe's 0.25 s).
-  expect(log.nativeMs).toBeLessThan(100);
+  // No wait for PTT's screen to be quiet (the idle probe's 0.25 s): the layer
+  // is taken over by the route's own landing, with no idle probe armed and no
+  // PTT frame awaited. How long a busy runner takes to run the takeover is not
+  // a wait for PTT, so the time only has a loose bound.
+  expect(log.quietProbes).toBe(0);
+  expect(log.settlesInNative).toBe(0);
+  expect(log.landedTakeovers).toBe(1);
+  expect(log.nativeMs).toBeLessThan(2000);
   expect(log.rows).toEqual([before.cards.length + ':' + before.cards[0].num]);
 });

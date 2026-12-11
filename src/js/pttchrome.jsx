@@ -1183,10 +1183,17 @@ App.prototype._readSafeInsets = function() {
 //   - React 側（components/ContextMenu/index.jsx）由 render state 推導後呼叫本函式，
 //     結構上不可能失同步。
 //   - 關掉最後一個 modal 時才把焦點還給終端機。
-App.prototype.setModalOpen = function(source, open) {
+//
+// `{ transient: true }` on a close: the source reopens before this task ends
+// (the page exit releases its gate only while it sends PTT's Back), so nothing
+// the user saw closed. Such a release leaves the close times alone: a key made
+// just before it but delivered just after belongs to the page, not to a closed
+// modal (modal_key_gate.js), or a quick Back would be lost (#125).
+App.prototype.setModalOpen = function(source, open, options) {
+  var transient = !open && !!(options && options.transient);
   // Any source closing, not only the last: a key that closed a sheet over the
   // user query page belongs to that sheet (UserQuery.takeKey).
-  if (!open && this._openModals.has(source) && typeof performance !== 'undefined')
+  if (!open && !transient && this._openModals.has(source) && typeof performance !== 'undefined')
     this.anyModalClosedAt = performance.now();
   if (open)
     this._openModals.add(source);
@@ -1196,7 +1203,7 @@ App.prototype.setModalOpen = function(source, open) {
   if (shown === this.modalShown)
     return;
   this.modalShown = shown;
-  if (!shown && typeof performance !== 'undefined')
+  if (!shown && !transient && typeof performance !== 'undefined')
     this.modalClosedAt = performance.now();
   // 對話框蓋上來時滑鼠已經離開終端機，提示帶留著會變成殘影（mousemove 被 modal
   // gate 擋掉，永遠等不到把它關掉的那一幀）。

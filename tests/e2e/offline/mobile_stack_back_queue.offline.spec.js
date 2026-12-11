@@ -5,6 +5,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { loadCassette, waitFed } = require('../helpers/replay');
+const { cdp } = require('../helpers/real_input');
 const {
   dashboardVisible, bootDashboard, boardOpened, holdLeaves, heldLeaves, releaseLeave, sentLeaves, articleRead, recordKeys
 } = require('../helpers/stack_routes');
@@ -27,12 +28,37 @@ async function openArticleFromDashboard(page) {
   await articleRead(page);
 }
 
+// Notes when the first leave goes out, in the page's clock.
+const stampLeave = page => page.evaluate(() => {
+  const send = window.__stubWSSent;
+  window.__stubWSSent = data => {
+    if (data.indexOf('\x1b[D') >= 0) window.__leaveSentAt ??= performance.now();
+    return send(data);
+  };
+});
+
+// A ← made during the slide, 50 ms before its leave is sent, but delivered
+// only after it, as a phone busy with the slide's last frame can deliver it:
+// the keydown carries the earlier time it was made (#125).
+async function backMadeBeforeLeave(page) {
+  const sentAt = await page.evaluate(() => window.__leaveSentAt);
+  const madeAt = await page.evaluate(t => performance.timeOrigin + t - 50, sentAt);
+  await page.evaluate(() => addEventListener('keydown', e => { window.__backAt = e.timeStamp; }, { capture: true, once: true }));
+  await page.locator('#t').focus();
+  const session = await cdp(page);
+  const key = { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37 };
+  await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, timestamp: madeAt / 1000 });
+  await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+  expect(await page.evaluate(() => window.__backAt)).toBeLessThan(sentAt);
+}
+
 // Two Backs, the second by `secondBack`, with PTT's answer to every leave
 // held. Once the second Back is made, the dashboard shows although PTT has
 // not answered the first leave yet.
 async function twoQuickBacks(page, secondBack, afterLeave) {
   await openArticleFromDashboard(page);
   await holdLeaves(page);
+  await stampLeave(page);
   await pressBack(page);
   if (afterLeave) {
     await expect.poll(() => heldLeaves(page)).toBe(1);
@@ -48,7 +74,8 @@ async function twoQuickBacks(page, secondBack, afterLeave) {
 for (const [name, secondBack, afterLeave] of [
   ['← while the list is revealed', pressBack, true],
   ['system Back while the list is revealed', page => page.goBack(), true],
-  ['← during the slide, before the leave is sent', pressBack, false]
+  ['← during the slide, before the leave is sent', pressBack, false],
+  ['← made during the slide but delivered after the leave is sent', backMadeBeforeLeave, true]
 ]) {
   test(`a second Back by ${name} shows the dashboard at once, and PTT follows both Backs in order`, async ({ page }) => {
     let beforeEnter;

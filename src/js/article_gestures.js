@@ -760,8 +760,11 @@ export class ArticleGestures {
     const record = recordFor(core);
     const bookmark = record.begin(level === PAGE.ARTICLE ? 'article-swipe-exit' : 'list-back-reveal');
     core.noteUserAction();
-    // The exit surfaces hold the modal gate; release it only for the send.
-    core.setModalOpen(MODAL_SOURCE, false);
+    // The exit surfaces hold the modal gate; release it only for the send:
+    // the nav-key gate and the terminal's key handler refuse PTT's Back while
+    // a modal is open. The release is transient, so a Back made just before it
+    // and delivered after still counts (#125).
+    core.setModalOpen(MODAL_SOURCE, false, { transient: true });
     this.sendingBack = true;
     let sent = false;
     try {

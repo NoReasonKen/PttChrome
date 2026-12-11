@@ -289,6 +289,30 @@ describe("靜置探針：什麼時候才准回好讀", () => {
     expect(h.s.state).toBe("active");
     expect(h.banners.some((m) => m.includes("好讀"))).toBe(true);
   });
+
+  // A Back's handoff shows a live layer over this list (a stalled one keeps
+  // the item PTT did not follow on top, with its message): the list resumes
+  // out of sight, so no generic notice replaces the stack's.
+  test("回復時有 Back 的頁面疊在列表上 → 不給通用提示", () => {
+    const h = parkedInNative(makeSession());
+    h.s._core.navigationStack = { handingOff: true };
+    h.banners.length = 0;
+    vi.advanceTimersByTime(300);
+    expect(h.s.state).toBe("active");
+    expect(h.banners).toEqual([]);
+  });
+
+  test("回復時有 Back 的頁面疊在列表上，外部序列自己的說明照樣顯示", () => {
+    const h = makeSession();
+    h.s.state = "active";
+    h.s.beginExternalNavigation();
+    h.s._core.navigationStack = { handingOff: true };
+    h.banners.length = 0;
+    h.s.endExternalNavigation({ message: "搜尋結果無法重建" });
+    vi.advanceTimersByTime(300);
+    expect(h.s.state).toBe("active");
+    expect(h.banners).toEqual(["搜尋結果無法重建"]);
+  });
 });
 
 // ---------------------------------------------------------------------------

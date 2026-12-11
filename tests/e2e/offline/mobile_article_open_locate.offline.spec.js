@@ -29,6 +29,13 @@ const server = page => page.evaluate(() => {
 });
 const sentSince = (page, from) => page.evaluate(from => window.__threadSent.slice(from), from);
 const sentCount = page => page.evaluate(() => window.__threadSent.length);
+// What was sent since `from`, without the list's own background reading (the
+// prefetch commands: an anchor jump `N\r\f`, then PgDn/PgUp). After the
+// agent's navigation ends, the list takes PTT's list back as easy reading once
+// its screen has been quiet (a timer, not part of the tool call) and reads the
+// rows below it; that can land inside a later step's window on a loaded machine.
+const sentSinceNoPrefetch = (page, from) => page.evaluate(from =>
+  window.__threadSent.filter((_, i) => i >= from && !/^prefetch/.test(window.__threadSentKinds[i] || '')), from);
 const idle = page => expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle && !window.__app.aidNavigation.active)).toBe(true);
 
 // PTT deletes the articles now numbered `nums`: every article below them moves up.
@@ -627,6 +634,6 @@ test.describe('agent tool', () => {
     expect(await sentSince(page, from)).not.toContain('\r');
     from = await sentCount(page);
     expect((await agentRead(page, 700)).error).toContain('ptt_list_articles');
-    expect(await sentSince(page, from)).toEqual([]);
+    expect(await sentSinceNoPrefetch(page, from)).toEqual([]);
   });
 });

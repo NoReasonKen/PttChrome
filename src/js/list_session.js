@@ -1691,6 +1691,8 @@ ListSession.prototype = {
     // 落地幀不合格 ⇒ 照一般收尾交給靜置探針。
     if (facts.kind !== 'clean-list') return landed ? this._scheduleResumeProbe() : undefined;
     const before = this.state;
+    // Read before the dispatch: presenting the list can end a Back's handoff.
+    const underHandoff = !!this._core?.navigationStack?.handingOff;
     this._dispatch(event, facts);
     if (landed) {
       if (this.state === 'active') this._externalResumeNotice = null;
@@ -1699,10 +1701,15 @@ ListSession.prototype = {
     }
     // 換畫面永不靜默（不變量 N7）：使用者沒按任何鍵，畫面卻從原生換回好讀，
     // 一定要說一聲。
+    // Not under a Back's handoff: the reader sees the stack's page, not this
+    // swap, and the stack speaks for it (a stalled layer's message must stay,
+    // live-layers rule 4), as the new-articles notice is not shown then either.
+    // A failed external owner's own notice still explains its failure.
     if (before !== this.state && this.state === 'active' && this._view.flashListHint) {
       const notice = this._externalResumeNotice;
       this._externalResumeNotice = null;
-      this._view.flashListHint(notice?.message || '操作完成，已回到好讀列表', notice?.duration || 2000, notice?.level);
+      if (notice || !underHandoff)
+        this._view.flashListHint(notice?.message || '操作完成，已回到好讀列表', notice?.duration || 2000, notice?.level);
     }
   },
 
@@ -4058,8 +4065,14 @@ ListSession.prototype = {
     const screen = this._screen();
     if (!screen || !screen.getListScrollTop) return;
     const px = screen.getListScrollTop();
-    const dir = px > this._lastScrollTop ? 1 : px < this._lastScrollTop ? -1 : 0;
-    this._lastScrollTop = px;
+    // Under 1px is readback jitter, not a scroll: programmatic targets are
+    // fractional while the DOM snaps scrollTop to whole pixels, so a reader who
+    // never moved reads back as "moved down" and would start a background read.
+    // Keep _lastScrollTop then, so slow real scrolling still accumulates.
+    const delta = px - this._lastScrollTop;
+    const moved = Math.abs(delta) >= 1;
+    const dir = !moved ? 0 : delta > 0 ? 1 : -1;
+    if (moved) this._lastScrollTop = px;
     this._scrollAnimSettled(px); // 到站／逾時就把動畫狀態收掉
     this.captureScrollAnchor();
     if (!dir) return;
