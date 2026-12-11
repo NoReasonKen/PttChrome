@@ -17,6 +17,7 @@ const { bootThreadBoard, listActive, THREAD } = require('../helpers/thread_jump'
 const { revealArticleDrawer, beginArticleTouch } = require('../helpers/article_gestures');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { waitScreenSettled } = require('../helpers/replay');
+const { markStep, sendsSince } = require('../helpers/step_sends');
 
 const MAIN = '.main:not([data-stack-layer])';
 const ARTICLE_GONE = 'That article is no longer in the list';
@@ -27,15 +28,6 @@ const server = page => page.evaluate(() => {
   const { state } = window.__threadServer;
   return { surface: state.surface, open: state.open.title, cursor: state.cursor };
 });
-const sentSince = (page, from) => page.evaluate(from => window.__threadSent.slice(from), from);
-const sentCount = page => page.evaluate(() => window.__threadSent.length);
-// What was sent since `from`, without the list's own background reading (the
-// prefetch commands: an anchor jump `N\r\f`, then PgDn/PgUp). After the
-// agent's navigation ends, the list takes PTT's list back as easy reading once
-// its screen has been quiet (a timer, not part of the tool call) and reads the
-// rows below it; that can land inside a later step's window on a loaded machine.
-const sentSinceNoPrefetch = (page, from) => page.evaluate(from =>
-  window.__threadSent.filter((_, i) => i >= from && !/^prefetch/.test(window.__threadSentKinds[i] || '')), from);
 const idle = page => expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle && !window.__app.aidNavigation.active)).toBe(true);
 
 // PTT deletes the articles now numbered `nums`: every article below them moves up.
@@ -132,13 +124,13 @@ test.describe('next-article pull', () => {
     await readToCard(page);
     await recordHints(page);
     await deleteArticles(page, [601, 602, 603, 604]);
-    const from = await sentCount(page);
+    const from = await markStep(page);
     await card(page).tap();
     await expect.poll(() => recordedHints(page)).toContain(ARTICLE_GONE);
     await idle(page);
     // PTT stays on its list; no Enter was sent there.
     expect(await server(page)).toMatchObject({ surface: 'list', open: 'Re: ' + THREAD });
-    expect(await sentSince(page, from)).not.toContain('\r');
+    expect(await sendsSince(page, from)).not.toContain('\r');
     // The reader keeps article 600, held over PTT's list, the card on it.
     expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(true);
     const held = page.locator('[data-stack-layer]').filter({ hasText: 'Body of article 600 by carol' });
@@ -205,12 +197,12 @@ test('in search results, the card opens the result it shows after PTT renumbered
   await readResultToCard(page);
   // Four fillers above become dave's: result 119 (article 1190) is result 123 now.
   await page.evaluate(() => { for (const num of [1181, 1182, 1183, 1184]) window.__threadServer.articles[num - 1].author = 'dave'; });
-  const from = await sentCount(page);
+  const from = await markStep(page);
   await card(page).tap();
   await expect.poll(() => server(page)).toMatchObject({ surface: 'article', open: '[Talk] Dave post 1190' });
   await idle(page);
   // Back to the results with ←, never # (refused there) nor s (leaves them).
-  const sent = (await sentSince(page, from)).join('');
+  const sent = (await sendsSince(page, from)).join('');
   expect(sent).toContain('\x1b[D');
   expect(sent).not.toContain('#');
   expect(sent).not.toMatch(/sTest/);
@@ -412,13 +404,13 @@ for (const list of LISTS) {
     test('four rows gone: the article stays with a notice, and Back reveals the list as seen', async ({ page }) => {
       await readListToCard(page, list);
       await changeArticles(page, goneEdits(list, [1, 2, 3, 4]));
-      const from = await sentCount(page);
+      const from = await markStep(page);
       await card(page).tap();
       await expect.poll(() => recordedHints(page)).toContain(ARTICLE_GONE);
       await idle(page);
       expect(await server(page)).toMatchObject({ surface: 'list' });
       expect(await pttList(page)).toBe(list.kind ? 'results' : 'full');
-      expect(await sentSince(page, from)).not.toContain('\r');
+      expect(await sendsSince(page, from)).not.toContain('\r');
       expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(true);
       await expect(page.locator('[data-stack-layer]').filter({ hasText: `by ${seen(list, 0).author}.` }).locator('#nextArticleCard')).toBeVisible();
       await backRevealsSeen(page, list);
@@ -627,13 +619,13 @@ test.describe('agent tool', () => {
   test('a listed article deleted meanwhile, or a number never listed: a tool error, nothing opened', async ({ page }) => {
     await agentOnList(page);
     await deleteArticles(page, [605]);
-    let from = await sentCount(page);
+    let from = await markStep(page);
     expect((await agentRead(page, 605)).error).toBeTruthy();
     await idle(page);
     expect(await server(page)).toMatchObject({ surface: 'list' });
-    expect(await sentSince(page, from)).not.toContain('\r');
-    from = await sentCount(page);
+    expect(await sendsSince(page, from)).not.toContain('\r');
+    from = await markStep(page);
     expect((await agentRead(page, 700)).error).toContain('ptt_list_articles');
-    expect(await sentSinceNoPrefetch(page, from)).toEqual([]);
+    expect(await sendsSince(page, from)).toEqual([]);
   });
 });
