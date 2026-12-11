@@ -25,12 +25,14 @@ describe("offline e2e：瀏覽器層硬斷網", () => {
       "offline-measure",
       "offline-mixed",
       "offline-mobile",
+      "offline-mobile-new-mail",
+      "offline-new-mail",
       "offline-slow",
       "offline-triage",
     ]);
   });
 
-  test.each(["offline", "offline-broken", "offline-firefox", "offline-mixed", "offline-mobile", "offline-slow", "offline-triage"])(
+  test.each(["offline", "offline-broken", "offline-firefox", "offline-mixed", "offline-mobile", "offline-mobile-new-mail", "offline-new-mail", "offline-slow", "offline-triage"])(
     "%s 必須把出口指向連不上的 proxy",
     (name) => {
       const proxy = offlineProjects.find((p) => p.name === name).use.proxy;

@@ -36,6 +36,26 @@ const ADVERSE_IMAGE_SPECS = [
   'offline/easy-reading.offline.spec.js',
   'offline/easy_reading_scroll_jump.offline.spec.js',
 ];
+// Specs run under PTT's 你有新信件 notice on every list and menu title row
+// (helpers/offline_new_mail.js): page changes between lists, menus and articles,
+// and Back through them, on boards whose notice reaches past col 60. Desktop
+// specs run in offline-new-mail, mobile_* specs in offline-mobile-new-mail.
+// mobile_stack_not_followed is left out: its own new-mail cases assert where the
+// notice is absent.
+const ADVERSE_NEW_MAIL_SPECS = [
+  'offline/stack_scenarios.offline.spec.js',
+  'offline/scenario_navigation.offline.spec.js',
+];
+const ADVERSE_NEW_MAIL_MOBILE_SPECS = [
+  'offline/mobile_stack_board_reveal.offline.spec.js',
+  'offline/mobile_stack_back_queue.offline.spec.js',
+  'offline/mobile_stack_invalidation.offline.spec.js',
+  'offline/mobile_stack_entry.offline.spec.js',
+  'offline/mobile_stack_tap.offline.spec.js',
+  'offline/mobile_easy_reading_entry.offline.spec.js',
+  'offline/mobile_list_swipe.offline.spec.js',
+  'offline/mobile_home_dashboard.offline.spec.js',
+];
 
 // offline project 的「瀏覽器層硬斷網」。第三層防線，上面兩層是
 //   1. helpers/replay.js#installOfflineNetwork 的述詞 route（正常路徑全部本地回應）
@@ -60,6 +80,13 @@ const OFFLINE_NO_NETWORK = {
 // screenshot/trace 不動：前者只在失敗時抓、後者沒 retry 就不錄，成本近乎零。
 const ADVERSE_USE = {
   ...devices['Desktop Chrome'],
+  proxy: OFFLINE_NO_NETWORK,
+  video: process.env.CI ? 'retain-on-failure' : 'off',
+};
+// The same for the mobile adverse project, with offline-mobile's device and viewport.
+const ADVERSE_MOBILE_USE = {
+  ...devices['Pixel 7'],
+  viewport: { width: 412, height: 390 },
   proxy: OFFLINE_NO_NETWORK,
   video: process.env.CI ? 'retain-on-failure' : 'off',
 };
@@ -202,6 +229,20 @@ module.exports = defineConfig({
       fullyParallel: true,
       timeout: 300000,
       testMatch: ADVERSE_LAYOUT_SPECS,
+    },
+    // ---- Adverse condition: PTT's 你有新信件 notice on every title row ----
+    // Images load as in plain offline; only the frames PTT sends change.
+    {
+      name: 'offline-new-mail',
+      use: ADVERSE_USE,
+      fullyParallel: true,
+      testMatch: ADVERSE_NEW_MAIL_SPECS,
+    },
+    {
+      name: 'offline-mobile-new-mail',
+      use: ADVERSE_MOBILE_USE,
+      fullyParallel: true,
+      testMatch: ADVERSE_NEW_MAIL_MOBILE_SPECS,
     },
     {
       // android：真 Android Chrome（模擬器）。`yarn test:e2e:android`（scripts/run-android-e2e.mjs）
