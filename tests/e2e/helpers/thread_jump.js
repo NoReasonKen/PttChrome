@@ -1,6 +1,7 @@
 const { expect } = require('@playwright/test');
 const ptt = require('./ptt');
 const { bootOffline, waitScreenSettled } = require('./replay');
+const { recordSends } = require('./step_sends');
 
 // Controlled PTT boundary for same-thread jumps (#65), derived from upstream
 // mbbsd/read.c: thread() scans at most THREAD_SEARCH_RANGE (500) records from
@@ -372,13 +373,8 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       else if (token === '\x1b[B') state.cursor = Math.min(list.length, state.cursor + 1);
     };
     window.__threadSent = [];
-    // The kind of the queued command each send belongs to (null outside the
-    // queue), so a test can tell the list's own background reading (kind
-    // prefetch*) from what the step under test sent.
-    window.__threadSentKinds = [];
     window.__stubWSSent = bytes => {
       window.__threadSent.push(bytes);
-      window.__threadSentKinds.push(app.commandQueue?.inFlightKind || null);
       for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
       setTimeout(() => app.onData(frame()), delay);
     };
@@ -386,6 +382,8 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     window.__threadServer = { state, frame, articles, aidOf, row: (article, index) => listRow(article, index, false) };
     app.onData(frame());
   }, { thread, size, open, delay, fromList, legacy, fillerTitle, longTitle });
+  // Steps assert what they sent through helpers/step_sends.js.
+  await recordSends(page);
   if (fromList) {
     await listActive(page);
     if (stayOnList) return;

@@ -11,6 +11,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { reviewShot } = require('../helpers/shots');
+const { recordSends, markStep, sendsSince, allSendsSince } = require('../helpers/step_sends');
 const { touchDrag, nextFrames } = require('../helpers/real_input');
 const { waitScrollStable, installPaintedFrameProbe } = require('../helpers/layout');
 const { scene, stepsOf, keysOf, label, byKey, arm, fake, allAnswered, quiet, listActive, boot, guardHits } =
@@ -37,7 +38,7 @@ async function installBoard(page, { total, deleted, cursor, pinned = 0 }) {
     // Pinned rows (置底) follow the last number and are cursor positions too.
     const last = total + pinned;
     const isDeleted = (n) => !!deleted && n >= deleted[0] && n <= deleted[1];
-    const state = { cursor, top: Math.max(1, Math.min(cursor, last - PAGE + 1)), steps: [], at: 0, armed: false, matched: [], other: [], otherKinds: [], surface: 'list' };
+    const state = { cursor, top: Math.max(1, Math.min(cursor, last - PAGE + 1)), steps: [], at: 0, armed: false, matched: [], surface: 'list' };
     const rowText = (n) => {
       const mark = n === state.cursor ? '>' : ' ';
       const num = String(n).padStart(6);
@@ -105,32 +106,19 @@ async function installBoard(page, { total, deleted, cursor, pinned = 0 }) {
         feed(next.list ? listFrame() : next.screen);
         return;
       }
-      state.other.push(s);
-      // The command that is sending: lets a test tell the list's own
-      // background reading (kind prefetch*) from what the reader caused.
-      state.otherKinds.push((app.commandQueue && app.commandQueue.inFlightKind) || null);
       if (state.surface === 'list') for (const t of s.match(TOKEN) || []) if (t !== '\f') apply(t);
       // On a compose screen any other send redraws that screen.
       feed(state.surface === 'list' ? listFrame() : state.screen);
     };
     app.onData(listFrame());
   }, { total, deleted, cursor, pinned });
+  await recordSends(page);
 }
 
 const selectedNum = (page) => page.evaluate(() => window.__app.listSession._selectedNum);
 const ptt$ = (page) => page.evaluate(() => ({ cursor: window.__board.state.cursor, top: window.__board.state.top }));
 const listRows = (page) => page.evaluate(() => window.__app.listSession._sequence().length);
 const topNum = (page) => page.evaluate(() => window.__app.listSession.readingPosition().topNum);
-const sentSoFar = (page) => page.evaluate(() => window.__fakePtt.other.length);
-const sentSince = (page, n) => page.evaluate((from) => window.__fakePtt.other.slice(from), n);
-// What was sent since `n`, without the list's own background reading: the
-// prefetch commands (anchor jump, PgUp/PgDn) that a view near the buffer's
-// edge starts. Told apart by the command's kind, not by the key's shape.
-const keysSince = (page, n) =>
-  page.evaluate((from) => {
-    const { other, otherKinds } = window.__fakePtt;
-    return other.filter((_, i) => i >= from && !/^prefetch/.test(otherKinds[i] || ''));
-  }, n);
 // The card the list draws for article `num` (its number column).
 const card = (page, num) =>
   page.locator('#mainContainer .listCard').filter({ has: page.locator('.listCardNum', { hasText: new RegExp('^' + num + '$') }) });
@@ -300,10 +288,10 @@ test.describe('the list after a post (offline)', () => {
     await reviewShot(page, 'list-deleted-run');
 
     // Enter on a deleted article sends nothing and the list stays.
-    let from = await sentSoFar(page);
+    let from = await markStep(page);
     await page.keyboard.press('Enter');
     await quiet(page);
-    expect(await keysSince(page, from)).toEqual([]);
+    expect(await sendsSince(page, from)).toEqual([]);
     expect(await page.evaluate(() => window.__app.listSession.state)).toBe('active');
 
     // The keys still move the selection through the deleted rows.
@@ -311,16 +299,16 @@ test.describe('the list after a post (offline)', () => {
     expect(await selectedNum(page)).toBe(120);
 
     // A tap selects it and opens nothing.
-    from = await sentSoFar(page);
+    from = await markStep(page);
     await card(page, 122).locator('.listCardBody').tap();
     await quiet(page);
     expect(await selectedNum(page)).toBe(122);
-    expect(await keysSince(page, from)).toEqual([]);
+    expect(await sendsSince(page, from)).toEqual([]);
 
     // Back leaves the board from the selection.
-    from = await sentSoFar(page);
+    from = await markStep(page);
     await page.keyboard.press('ArrowLeft');
-    await expect.poll(async () => (await sentSince(page, from)).includes('\x1b[D')).toBe(true);
+    await expect.poll(async () => (await allSendsSince(page, from)).includes('\x1b[D')).toBe(true);
   });
 
   test('a blacklisted article shows the blacklist notice in the list and does not open', async ({ page }) => {
@@ -344,14 +332,14 @@ test.describe('the list after a post (offline)', () => {
     await expect(card(page, 197)).toContainText('article 197');
     await reviewShot(page, 'list-blacklisted-and-deleted');
 
-    const from = await sentSoFar(page);
+    const from = await markStep(page);
     await card(page, 198).locator('.listCardBody').tap();
     await quiet(page);
     expect(await selectedNum(page)).toBe(198);
     await page.keyboard.press('Enter');
     await page.keyboard.press('ArrowRight');
     await quiet(page);
-    expect(await keysSince(page, from)).toEqual([]);
+    expect(await sendsSince(page, from)).toEqual([]);
     expect(await page.evaluate(() => window.__app.listSession.state)).toBe('active');
   });
 });
