@@ -6,6 +6,7 @@ const {
 } = require('../helpers/article_shortcut_search');
 const { MAIN } = require('../helpers/stack_routes');
 const { waitRectStable } = require('../helpers/layout');
+const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 
 const PORTRAIT = { width: 412, height: 896 };
 const LANDSCAPE = { width: 896, height: 412 };
@@ -19,6 +20,7 @@ async function openList(page, options = {}) {
   // before increasing the viewport and exercising real NAWS responses.
   await bootNestedShortcutSearch(page, { dynamicRows: true, ...options });
   await ptt.applyPrefs(page, { easyReadingListPrefetchCount: 200 });
+  await recordSends(page);
   await ptt.sendKey(page, 'ArrowLeft');
   await waitList(page, { has: ['Alpha topic'] });
   await stableList(page);
@@ -123,12 +125,12 @@ test('ordinary title and author filters survive rotation without resubmitting th
   await search(page, 'a', 'bob');
   await waitList(page, { has: ['Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic', 'alice'] });
   const before = await position(page);
-  const sent = await page.evaluate(() => window.__gestureSent.length);
+  const sent = await markStep(page);
   await rotate(page, LANDSCAPE);
   await preservePosition(page, before);
   expect((await position(page)).mode).toBe('select');
   await waitList(page, { has: ['Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic', 'alice'] });
-  const commands = await page.evaluate(n => window.__gestureSent.slice(n).filter(bytes => !bytes.includes('\xff\xfa\x1f')), sent);
+  const commands = await sendsSince(page, sent);
   expect(commands).toEqual(['s\f', '\x03\f']);
   // Back still unwinds the same filtered list, rather than another board
   // visit: one condition per Back (#303), then the full list.
@@ -162,11 +164,11 @@ test('short lists retain a pinned selection without needing a numeric jump', asy
   await stableList(page);
   await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedPinnedKey)).toBeTruthy();
   const selected = await page.evaluate(() => window.__app.listSession._selectedPinnedKey);
-  const sent = await page.evaluate(() => window.__gestureSent.length);
+  const sent = await markStep(page);
   await rotate(page, LANDSCAPE);
   expect(await page.evaluate(() => window.__app.listSession._selectedPinnedKey)).toBe(selected);
   await expect(page.locator(`${MAIN} .listCard`, { hasText: 'Pinned rules' })).toBeVisible();
-  const commands = await page.evaluate(n => window.__gestureSent.slice(n).filter(bytes => !bytes.includes('\xff\xfa\x1f')), sent);
+  const commands = await sendsSince(page, sent);
   expect(commands).toEqual(['s\f', '\x03\f']);
   await rotate(page, PORTRAIT);
   expect(await page.evaluate(() => window.__app.listSession._selectedPinnedKey)).toBe(selected);

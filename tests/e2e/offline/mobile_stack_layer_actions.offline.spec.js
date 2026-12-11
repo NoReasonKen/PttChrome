@@ -9,6 +9,7 @@ const ptt = require('../helpers/ptt');
 const { bootThreadBoard, listActive } = require('../helpers/thread_jump');
 const { holdBackReply, heldBack } = require('../helpers/stack_routes');
 const { touchDrag } = require('../helpers/real_input');
+const { markStep, sendsSince } = require('../helpers/step_sends');
 
 const MAIN = '.main:not([data-stack-layer])';
 const LAYER = '[data-stack-layer]:not([data-stack-parked])';
@@ -41,18 +42,16 @@ const longPress = (page, num) => layerCard(page, num).locator('.listCardBody').e
 });
 
 const menuItem = (page, key) => page.locator(`${SHEET} [data-cmenu="${key}"]`);
-const sentSince = (page, n) => page.evaluate(n => window.__threadSent.slice(n), n);
-const sentCount = page => page.evaluate(() => window.__threadSent.length);
 
 test('a long press on a row of the revealed list opens the context menu at once', async ({ page }) => {
   await backWithHeldAnswer(page);
-  const before = await sentCount(page);
+  const before = await markStep(page);
   await longPress(page, 598);
   await expect(menuItem(page, 'markReadUnread')).toBeVisible();
   await expect(menuItem(page, 'addAuthorBlacklist')).toContainText('filler');
   // A paste would go to the article PTT still shows.
   await expect(menuItem(page, 'paste')).toHaveCount(0);
-  expect(await sentSince(page, before)).toEqual([]);
+  expect(await sendsSince(page, before)).toEqual([]);
 });
 
 const realCard = (page, num) => page.locator(`${MAIN} .listCard`)
@@ -104,14 +103,14 @@ test('a remembered action is dropped with a notice when PTT is not ready in time
 async function refreshesOnceReady(page, refresh) {
   const release = await backWithHeldAnswer(page);
   await page.evaluate(() => { window.__threadServer.articles[597].score = 55; });
-  const before = await sentCount(page);
+  const before = await markStep(page);
   await refresh();
   await expect(page.locator(PROGRESS)).toBeVisible();
-  expect(await sentSince(page, before)).toEqual([]);
+  expect(await sendsSince(page, before)).toEqual([]);
   await release();
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
   // The list's own refresh: `s`, then the board's name at PTT's prompt.
-  await expect.poll(async () => (await sentSince(page, before)).join('')).toMatch(/s[^]*Test\r/);
+  await expect.poll(async () => (await sendsSince(page, before)).join('')).toMatch(/s[^]*Test\r/);
   await expect(realCard(page, 598)).toContainText('55');
   await expect(page.locator(PROGRESS)).toBeHidden();
   expect(await page.evaluate(() => window.__app.buf.pageState)).toBe(2);
