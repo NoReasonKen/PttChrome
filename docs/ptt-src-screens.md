@@ -22,7 +22,12 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 ```
 
 - 不架站、不登入、不需要 logind／Go 服務。`generate.sh` exit 2＝build／driver／場景問題（不是解析器壞）。
-- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs 99854388；之前的場景自 babcbce9 起逐位元組未變）；nightly 換成 upstream HEAD 產的。
+- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs a9cb22a6；之前的場景自 babcbce9 起逐位元組未變）；nightly 換成 upstream HEAD 產的。
+- **Screens upstream no longer draws** stay covered from `tests/unit/fixtures/ptt_src_screens_legacy/`: frozen
+  snapshots that `generate.sh` and the nightly never rewrite, read by the same `ptt_src_screens.test.js`. They hold
+  the waterball reply prompt, 訊息回顧 panel and one-to-one list from before d5d1a743, because PTT's production
+  server may still draw them. When upstream replaces a screen the app must still read on PTT, copy the old fixture
+  there before regenerating, and keep its assertions under a describe naming the upstream commit that replaced it.
 - **輸出可重現**：driver 定義自己的 `time()`（執行檔的符號蓋過 libc），時間釘在 `FIXED_NOW`；同一份
   upstream 跑兩次 fixture 逐位元組相同。所以 fixture 有 diff＝upstream 改了畫面。
 
@@ -75,8 +80,8 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 | `menu_search` | `menu`／24 | `s` | 主功能表的 s ⇒ 選看板 prompt（board） |
 | `mark_read_prompt` | `read:Test`／24 | `v` | 文章列表 v 的「設定所有文章 …」prompt（`markReadPromptShown`）；是輸入欄 ⇒ 逃生送 ^C |
 | `goodbye` | `menu`／24 | `G⏎` `y⏎` | 一鍵登出：主功能表不送逃生鍵、確認 prompt（`isGoodbyeConfirm`）、停留時間是 pressanykey（`isAnyKeyPause`） |
-| `waterball_default` | `wmsg:default`／24 | ^R ^G ^R ×3 | `classifyReplyScreen`：第一下 prompt、之後訊息回顧選中 carol → bob → alice；`nextReplyStep`。斷言照 repo 裡的舊介面 fixture；upstream d5d1a743 起 ^R 開聊天視窗、停在 carol 的分頁，^G 回 [全部] 後每下 ^R 往舊選一則（對象分頁上再按 ^R 不重畫，所以要先 ^G） |
-| `waterball_ofo` | `wmsg:ofo`／24 | ^R Tab ×2 | `classifyReplyScreen`：一對一名單選中 carol → bob → alice；主功能表幀認不出。upstream d5d1a743 起沒有一對一模式：^R 開聊天視窗，Tab 換下一位的分頁 |
+| `waterball_default` | `wmsg:default`／24 | ^R ^G ^R ×3 | `classifyReplyScreen` on the chat window (d5d1a743): the first ^R opens carol's tab (prompt `丟carol: ` on row 22), ^G moves to [全部], and each ^R there picks an older message, the prompt following carol → bob → alice; `nextReplyStep`. The old 訊息傳過去 prompt and 訊息回顧 panel are kept in `fixtures/ptt_src_screens_legacy/` (see above) |
+| `waterball_ofo` | `wmsg:ofo`／24 | ^R Tab ×2 | `classifyReplyScreen`: Tab moves to the next sender's tab, the prompt following carol → bob → alice; the main menu frame is not a reply screen. Upstream has had no one-to-one mode since d5d1a743 (the entry draws the same window); the old 「↑反擊對象↓」 list is kept in `fixtures/ptt_src_screens_legacy/` |
 | `compose_post` | `read:Test`／24 | ^P `1⏎` `Hello⏎` `text` ^X `s⏎` 空白 | #208 發文每一步的 `classifyComposeScreen`：category（板的類別）、title（帶類別前綴）、editor（旗標＋行列）、saveMenu post、posted、回到列表 |
 | `compose_post_reserved` | `read:Test`／24 | ^P `8⏎` | 非板主選「公告」⇒ reservedCategory |
 | `compose_reply` | `read:Test`／24 | `1` ⏎ ⏎ `y` ⏎ ⏎ ⏎ ^X `s⏎` 空白 | 文章內回文：replyDestination、keepTitle、quote、editor、saveMenu reply、posted、回到列表 |

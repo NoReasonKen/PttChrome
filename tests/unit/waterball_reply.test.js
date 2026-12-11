@@ -8,8 +8,23 @@ import {
   nextReplyStep,
   startWaterballReply,
   MAX_SWITCH_STEPS,
+  MAX_CHAT_SWITCH_STEPS,
   STEP_TIMEOUT_MS,
 } from "../../src/js/waterball_reply";
+
+// Since pttbbs d5d1a743 (chat.c#chat_ui_write): one full-screen window. Row 0 the
+// 訊息對話 header (vs_draw_hdr2), row 1 the tabs, the prompt `丟<id>: ` on the
+// second-to-last row (write_ui_prompt), the 訊息對話 footer on the last row.
+const chatWindow = (id, rows = 24) => {
+  const screen = Array.from({ length: rows }, () => "");
+  screen[0] = ` 訊息對話  ${id}`;
+  screen[1] = `  全部  [${id}]  zzz*`;
+  screen[2] = "[12/12 05:00] zzz: 你好";
+  screen[rows - 3] = "──────────── ^Z 說明 ^C 離開 ";
+  screen[rows - 2] = `丟${id}: `;
+  screen[rows - 1] = " 訊息對話  (Tab/S-Tab)切換對象 (PgUp/PgDn)回顧 (^Z)說明     (^C/空行)離開 ";
+  return screen;
+};
 
 const OFO_LIST = "                             ↑反擊對象↓ ";
 const ofo = (id) => [`丟${id}:`, OFO_LIST, "                            > aaa", "                              bbb"];
@@ -40,6 +55,19 @@ describe("classifyReplyScreen", () => {
     });
   });
 
+  test("chat window: the prompt above the footer names the reply target", () => {
+    expect(classifyReplyScreen(chatWindow("bbb"))).toEqual({ mode: "chat", selected: "bbb", panel: false });
+    expect(classifyReplyScreen(chatWindow("bbb", 40))).toEqual({ mode: "chat", selected: "bbb", panel: false });
+  });
+
+  test.each([
+    ["chat window without the 訊息對話 header", ["作者 someone", ...chatWindow("aaa").slice(1)]],
+    ["chat window without the 訊息對話 footer", [...chatWindow("aaa").slice(0, 23), "請按任意鍵繼續"]],
+    ["chat window whose prompt is not 丟<id>: (an angel's)", [...chatWindow("aaa").slice(0, 22), "問小天使: ", chatWindow("aaa")[23]]],
+  ])("not recognized: %s", (_name, rows) => {
+    expect(classifyReplyScreen(rows)).toBeNull();
+  });
+
   test.each([
     ["文章內文剛好有「丟xxx:」但沒有反擊對象名單", ["丟aaa: 這是內文", "作者 someone"]],
     ["一般畫面", ["【主功能表】", "", ""]],
@@ -67,6 +95,19 @@ describe("nextReplyStep", () => {
   test("換滿一輪還找不到 ⇒ 停手", () => {
     expect(nextReplyStep({ mode: "ofo", selected: "bbb" }, "aaa", "bbb", MAX_SWITCH_STEPS - 1)).toBe("next");
     expect(nextReplyStep({ mode: "ofo", selected: "bbb" }, "aaa", "bbb", MAX_SWITCH_STEPS)).toBe("stop");
+  });
+
+  test("chat window: done once the prompt names the target, whoever is newest", () => {
+    expect(nextReplyStep({ mode: "chat", selected: "aaa", panel: false }, "aaa", "bbb", 1)).toBe("done");
+    // The window may open on another tab (the one last written to): switch even for the newest sender.
+    expect(nextReplyStep({ mode: "chat", selected: "aaa", panel: false }, "bbb", "bbb", 0)).toBe("next");
+  });
+
+  test("chat window: gives up after every tab (16 senders and [全部]) went by", () => {
+    const s = { mode: "chat", selected: "bbb", panel: false };
+    expect(MAX_CHAT_SWITCH_STEPS).toBe(17);
+    expect(nextReplyStep(s, "aaa", "bbb", MAX_CHAT_SWITCH_STEPS - 1)).toBe("next");
+    expect(nextReplyStep(s, "aaa", "bbb", MAX_CHAT_SWITCH_STEPS)).toBe("stop");
   });
 
   test("認不出 ⇒ 等（不送鍵）", () => {
@@ -115,6 +156,24 @@ describe("startWaterballReply", () => {
     t.show(ofo("ccc"));
     expect(t.sent).toEqual(["r^", "r^", "r^"]);
     expect(t.ends).toEqual(["done"]);
+  });
+
+  test("chat window: Tab to the next sender's tab until the prompt names the target", () => {
+    const t = setup();
+    startWaterballReply({ buf: t.buf, view: t.view }, "aaa", "ccc", { onEnd: t.onEnd });
+    t.show(chatWindow("ccc"));
+    t.show(chatWindow("bbb"));
+    t.show(chatWindow("aaa"));
+    expect(t.sent).toEqual(["r^", "Tab", "Tab"]);
+    expect(t.ends).toEqual(["done"]);
+  });
+
+  test("chat window: the target is not among the tabs ⇒ stop after one round", () => {
+    const t = setup();
+    startWaterballReply({ buf: t.buf, view: t.view }, "zzz", "aaa", { onEnd: t.onEnd });
+    for (let i = 0; i < 40 && !t.ends.length; i++) t.show(chatWindow(i % 2 ? "bbb" : "aaa"));
+    expect(t.ends).toEqual(["stop"]);
+    expect(t.sent).toEqual(["r^", ...Array(MAX_CHAT_SWITCH_STEPS).fill("Tab")]);
   });
 
   test("按下第一下時先停一次舊畫面（好讀切原生鏡像）：不送鍵，等 PTT 的回應", () => {

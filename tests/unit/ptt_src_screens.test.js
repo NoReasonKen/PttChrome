@@ -6,8 +6,11 @@
 // 這裡的每一個位元組都是 upstream 程式碼吐的。
 //
 // fixture 由 tools/ptt-src-screens/generate.sh 重產（場景表 scenes.mjs、種子 seed.tsv）。
-// Checked-in snapshots come from pttbbs 99854388 (earlier scenes unchanged since babcbce9);
+// Checked-in snapshots come from pttbbs a9cb22a6 (earlier scenes unchanged since babcbce9);
 // the nightly workflow replaces them with screens generated from upstream HEAD.
+// fixtures/ptt_src_screens_legacy keeps screens upstream no longer draws (the
+// waterball reply prompt and one-to-one list before d5d1a743); generate.sh and the
+// nightly leave them alone.
 import { screenAt } from "./helpers/src_screens";
 import { classifyListScreen } from "../../src/js/list_session";
 import { boardEntryArms, boardNoteDecision } from "../../src/js/board_note_skip";
@@ -40,6 +43,8 @@ import boardListFx from "./fixtures/ptt_src_screens/board_list.json";
 import mainMenuFx from "./fixtures/ptt_src_screens/main_menu.json";
 import waterballDefaultFx from "./fixtures/ptt_src_screens/waterball_default.json";
 import waterballOfoFx from "./fixtures/ptt_src_screens/waterball_ofo.json";
+import legacyWaterballDefaultFx from "./fixtures/ptt_src_screens_legacy/waterball_default.json";
+import legacyWaterballOfoFx from "./fixtures/ptt_src_screens_legacy/waterball_ofo.json";
 import mainMenuNewMailFx from "./fixtures/ptt_src_screens/main_menu_newmail.json";
 import pushFx from "./fixtures/ptt_src_screens/push.json";
 import { classifyReplyScreen, nextReplyStep } from "../../src/js/waterball_reply";
@@ -464,8 +469,8 @@ describe("upstream pttbbs 產的搜尋 prompt（read.c#ask_filter_predicate、do
 // 寄件人提到 swater[0]）。收件匣的解析不在這裡測：pfterm 只在等鍵前送出最後的畫面，一次收三顆
 // 時前兩顆的底列早被蓋掉，跟真的連線上一顆一包不同。
 
-describe("upstream pttbbs 產的回水球畫面（一般模式）", () => {
-  const step = (name) => classifyReplyScreen(screenAt(waterballDefaultFx, name).rowTexts);
+describe("pttbbs before d5d1a743: the waterball reply prompt (default mode)", () => {
+  const step = (name) => classifyReplyScreen(screenAt(legacyWaterballDefaultFx, name).rowTexts);
 
   test("第一下 ^R：訊息傳過去 prompt，對象是最新一位 ⇒ 回 carol 直接交給使用者", () => {
     const s = step("prompt");
@@ -483,8 +488,8 @@ describe("upstream pttbbs 產的回水球畫面（一般模式）", () => {
   });
 });
 
-describe("upstream pttbbs 產的回水球畫面（一對一模式）", () => {
-  const step = (name) => classifyReplyScreen(screenAt(waterballOfoFx, name).rowTexts);
+describe("pttbbs before d5d1a743: the one-to-one waterball list", () => {
+  const step = (name) => classifyReplyScreen(screenAt(legacyWaterballOfoFx, name).rowTexts);
 
   test("^R 開名單，預設選最新一位，每按一下換下一位", () => {
     expect(step("ofo-1")).toEqual({ mode: "ofo", selected: "carol", panel: false });
@@ -496,6 +501,47 @@ describe("upstream pttbbs 產的回水球畫面（一對一模式）", () => {
 
   test("主功能表那一幀不是回覆畫面 ⇒ 認不出（不送鍵）", () => {
     expect(step("menu")).toBe(null);
+  });
+});
+
+// Since d5d1a743 ^R opens one full-screen chat window (chat.c#chat_ui_write):
+// row 0 the 訊息對話 header, row 1 the tabs ([全部] then one per sender, newest
+// first), the prompt `丟<id>: ` on the second-to-last row naming the reply
+// target, and the 訊息對話 footer. These screens are the committed fixtures
+// (upstream HEAD); the old prompt and list keep their snapshots above.
+describe("upstream pttbbs's waterball chat window (^R in the default scene)", () => {
+  const step = (name) => classifyReplyScreen(screenAt(waterballDefaultFx, name).rowTexts);
+
+  test("the first ^R opens the newest sender's tab: replying to carol needs no more keys", () => {
+    const s = step("prompt");
+    expect(s).toEqual({ mode: "chat", selected: "carol", panel: false });
+    expect(nextReplyStep(s, "carol", "carol", 1)).toBe("done");
+    expect(nextReplyStep(s, "alice", "carol", 1)).toBe("next");
+  });
+
+  test("on [全部] each ^R picks an older message and the prompt follows its sender", () => {
+    // ^G moved to [全部]: the prompt names the newest sender until ^R picks one.
+    expect(step(2)).toEqual({ mode: "chat", selected: "carol", panel: false });
+    expect(step("panel-1")).toEqual({ mode: "chat", selected: "carol", panel: false });
+    expect(step("panel-2")).toEqual({ mode: "chat", selected: "bob", panel: false });
+    expect(step("panel-3")).toEqual({ mode: "chat", selected: "alice", panel: false });
+    expect(nextReplyStep(step("panel-2"), "bob", "carol", 3)).toBe("done");
+  });
+
+  test("the main menu before ^R is not a reply screen", () => {
+    expect(step("menu")).toBe(null);
+  });
+});
+
+describe("upstream pttbbs's waterball chat window (Tab in the former one-to-one scene)", () => {
+  const step = (name) => classifyReplyScreen(screenAt(waterballOfoFx, name).rowTexts);
+
+  test("Tab moves to the next sender's tab and the prompt names them", () => {
+    expect(step("ofo-1")).toEqual({ mode: "chat", selected: "carol", panel: false });
+    expect(step("ofo-2")).toEqual({ mode: "chat", selected: "bob", panel: false });
+    expect(step("ofo-3")).toEqual({ mode: "chat", selected: "alice", panel: false });
+    expect(nextReplyStep(step("ofo-2"), "alice", "carol", 2)).toBe("next");
+    expect(nextReplyStep(step("ofo-3"), "alice", "carol", 3)).toBe("done");
   });
 });
 

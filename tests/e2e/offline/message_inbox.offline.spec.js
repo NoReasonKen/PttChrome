@@ -140,6 +140,48 @@ test.describe('通知', () => {
     expect(await page.evaluate(() => window.__sentLog.join(''))).toBe('\x12\x12x');
   });
 
+  // pttbbs d5d1a743's chat window (chat.c#chat_ui_write): ^R opens one full-screen
+  // window on the newest sender's tab, its prompt `丟<id>: ` on row 23, and Tab
+  // moves to the next sender's tab. Proves the Tab key leaves through the real
+  // keyboard path as one byte and the reply stops on the target's tab.
+  test('reply to an earlier sender in the chat window: Tab until the prompt names them', async ({ page }) => {
+    await feedBig5(page, waterball('friend01', '早'));
+    await feedBig5(page, waterball('friend02', '在嗎'));
+    await page.evaluate(() => {
+      const big5 = (t) =>
+        [...t]
+          .map((ch) => {
+            const c = ch.charCodeAt(0);
+            return c < 0x80
+              ? ch
+              : String.fromCharCode(window.lib.u2bArray[2 * c]) + String.fromCharCode(window.lib.u2bArray[2 * c + 1]);
+          })
+          .join('');
+      const order = ['friend02', 'friend01'];
+      let at = -1;
+      window.__sentLog = [];
+      window.__stubWSSent = (sent) => {
+        window.__sentLog.push(sent);
+        if (sent !== '\x12' && sent !== '\t') return;
+        at = (at + 1) % order.length;
+        const id = order[at];
+        const screen =
+          '\x1b[2J\x1b[1;1H\x1b[1;37;46m 訊息對話 \x1b[1;33;44m ' + id + '\x1b[m' +
+          '\x1b[23;1H丟' + id + ': ' +
+          '\x1b[24;1H\x1b[34;46m 訊息對話 \x1b[m (Tab/S-Tab)切換對象 (^C/空行)離開' +
+          '\x1b[23;' + (id.length + 5) + 'H';
+        setTimeout(() => window.__app.onData(big5(screen)), 30);
+      };
+    });
+    await page.locator('[data-inbox-bell]').click();
+    await replyOf(page, 'friend01').click();
+    await expect(page.locator('.inboxPanel')).toHaveCount(0);
+    await waitScreenSettled(page, { 22: '丟friend01:' });
+    await page.keyboard.press('x');
+    await expect.poll(() => page.evaluate(() => window.__sentLog.join(''))).toContain('x');
+    expect(await page.evaluate(() => window.__sentLog.join(''))).toBe('\x12\tx');
+  });
+
   // 新信提示走 screenSettled（App 的 TermBuf 接線），不是 onData 的位元組掃描。
   test('標題列出現「你有新信件」→ 收一則新信提示，不送鍵', async ({ page }) => {
     await startCapture(page);
