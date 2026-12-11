@@ -632,13 +632,18 @@ BoardListSession.prototype = {
     const event = this._settleEvent(facts, null);
     event.type = 'resume-probe';
     const before = this.state;
+    // Read before the dispatch: presenting the list can end a Back's handoff.
+    const underHandoff = !!this._core?.navigationStack?.handingOff;
     this._dispatch(event, facts);
     if (now) {
       if (this.state !== 'active') this._scheduleResumeProbe();
       return;
     }
     // 換畫面永不靜默（不變量 N7）：使用者沒按任何鍵，畫面卻換回來了。
-    if (before !== this.state && this.state === 'active' && this._view.flashListHint)
+    // Not under a Back's handoff: the reader sees the stack's page, not this
+    // swap, and the stack speaks for it (a stalled layer's message must stay,
+    // live-layers rule 4), as ListSession._tryResumeProbe does.
+    if (before !== this.state && this.state === 'active' && !underHandoff && this._view.flashListHint)
       this._view.flashListHint('操作完成，已回到平滑捲動', 2000);
   },
 

@@ -5,7 +5,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootOffline } = require('../helpers/replay');
-const { nativeGridJudged, installNativeGridGuard } = require('../helpers/native_grid_guard');
+const { nativeGridJudged, installNativeGridGuard, allowedIssue } = require('../helpers/native_grid_guard');
 const { drawMainMenu, drawPressAnyKey } = require('../helpers/main_menu');
 
 const hits = (page) => page.evaluate(() => window.__nativeGridGuard.hits);
@@ -50,6 +50,41 @@ test.describe('native grid guard', () => {
     expect(paint.targets).toHaveLength(3);
     expect(paint.queue).toHaveProperty('idle');
     expect(paint.stack).toHaveProperty('pages');
+  });
+
+  // The guard judges the frame that was painted, not the terminal buffer a
+  // later frame has begun to fill: PTT's next data can land before the guard's
+  // tick (mobile_article_open_locate's agent tool injects PTT's list right
+  // after the fixture main menu paints).
+  test('a frame is judged by the screen it painted, not by data that arrived after it', async ({ page }) => {
+    await bootOffline(page, ptt, { nativeGridGuard: 'off' });
+    await ptt.applyPrefs(page, { enableEasyReading: true });
+    await page.evaluate(() => new Promise((resolve) => {
+      const app = window.__app;
+      const big5 = (text) => [...text].map((ch) => {
+        const c = ch.charCodeAt(0);
+        return c < 128 ? ch : String.fromCharCode(window.lib.u2bArray[2 * c], window.lib.u2bArray[2 * c + 1]);
+      }).join('');
+      // PTT's next screen lands in the buffer, undecoded and not notified,
+      // in the same task that painted the main menu, before the guard's tick.
+      const render = app.view._renderScreenLines;
+      app.view._renderScreenLines = function () {
+        const result = render.apply(this, arguments);
+        app.view._renderScreenLines = render;
+        app.onData('\x1b[2J\x1b[1;1H' + big5('【文章列表】') + '\x1b[24;1H');
+        resolve();
+        return result;
+      };
+      // A main menu without My Favorites stays native by design (fixture).
+      app.onData('\x1b[2J\x1b[1;1H' + big5('【主功能表】                          批踢踢實業坊') + '\x1b[24;1H');
+      app.buf.notify();
+    }));
+    await expect.poll(async () => (await hits(page)).length).toBeGreaterThan(0);
+    // The list frame that follows paints later and is its own hit; the main
+    // menu frame, judged first, must report the screen it painted.
+    const [first] = await hits(page);
+    expect(first.title).toContain('主功能表');
+    expect(allowedIssue(first)).toBe('fixture');
   });
 
   test('the same screen with easy reading off is not a hit', async ({ page }) => {

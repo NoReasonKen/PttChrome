@@ -142,7 +142,20 @@ async function waitSearchResults(page) {
   await expect.poll(() => visibleText(page)).toContain('Source article');
 }
 
+// The browser's Back, as the phone's system Back reaches the page. The back
+// guard (history_back_guard.js) takes each Back on its history sentinel, then
+// returns to the sentinel with history.forward(), which lands asynchronously.
+// A Back sent before that forward lands goes back from the entry below the
+// sentinel, and its popstate is taken for the guard's own forward: the Back is
+// lost. These tests exercise what the app does with each Back, not that race,
+// so each Back first waits for the guard to stand on its sentinel again (the
+// forward takes milliseconds; quick Backs still land before PTT replies).
+// Every caller has tapped or typed first, which arms the guard; without the
+// sentinel goBack would leave the app, so a missing guard fails here by name.
 async function nativeBack(page) {
+  await expect.poll(() => page.evaluate(() => !!window.history.state?.pttchromeBackGuard), {
+    message: 'the back guard is not on its history sentinel (nothing armed it, or a Back left the app)'
+  }).toBe(true);
   await page.goBack();
 }
 

@@ -37,7 +37,7 @@ async function installBoard(page, { total, deleted, cursor, pinned = 0 }) {
     // Pinned rows (置底) follow the last number and are cursor positions too.
     const last = total + pinned;
     const isDeleted = (n) => !!deleted && n >= deleted[0] && n <= deleted[1];
-    const state = { cursor, top: Math.max(1, Math.min(cursor, last - PAGE + 1)), steps: [], at: 0, armed: false, matched: [], other: [], surface: 'list' };
+    const state = { cursor, top: Math.max(1, Math.min(cursor, last - PAGE + 1)), steps: [], at: 0, armed: false, matched: [], other: [], otherKinds: [], surface: 'list' };
     const rowText = (n) => {
       const mark = n === state.cursor ? '>' : ' ';
       const num = String(n).padStart(6);
@@ -106,6 +106,9 @@ async function installBoard(page, { total, deleted, cursor, pinned = 0 }) {
         return;
       }
       state.other.push(s);
+      // The command that is sending: lets a test tell the list's own
+      // background reading (kind prefetch*) from what the reader caused.
+      state.otherKinds.push((app.commandQueue && app.commandQueue.inFlightKind) || null);
       if (state.surface === 'list') for (const t of s.match(TOKEN) || []) if (t !== '\f') apply(t);
       // On a compose screen any other send redraws that screen.
       feed(state.surface === 'list' ? listFrame() : state.screen);
@@ -120,9 +123,14 @@ const listRows = (page) => page.evaluate(() => window.__app.listSession._sequenc
 const topNum = (page) => page.evaluate(() => window.__app.listSession.readingPosition().topNum);
 const sentSoFar = (page) => page.evaluate(() => window.__fakePtt.other.length);
 const sentSince = (page, n) => page.evaluate((from) => window.__fakePtt.other.slice(from), n);
-// What was sent since `n`, without the list's own background reading (PgUp/PgDn
-// to fetch more rows, which a selection near the buffer's edge starts).
-const keysSince = async (page, n) => (await sentSince(page, n)).filter((s) => !/^\x1b\[[56]~$/.test(s));
+// What was sent since `n`, without the list's own background reading: the
+// prefetch commands (anchor jump, PgUp/PgDn) that a view near the buffer's
+// edge starts. Told apart by the command's kind, not by the key's shape.
+const keysSince = (page, n) =>
+  page.evaluate((from) => {
+    const { other, otherKinds } = window.__fakePtt;
+    return other.filter((_, i) => i >= from && !/^prefetch/.test(otherKinds[i] || ''));
+  }, n);
 // The card the list draws for article `num` (its number column).
 const card = (page, num) =>
   page.locator('#mainContainer .listCard').filter({ has: page.locator('.listCardNum', { hasText: new RegExp('^' + num + '$') }) });
