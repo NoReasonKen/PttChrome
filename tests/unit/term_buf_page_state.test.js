@@ -20,6 +20,10 @@ import { navKeyAllowed } from "../../src/js/nav_key_gate";
 import { AnsiParser } from "../../src/js/ansi_parser";
 import { u2b } from "../../src/js/string_util";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
+import articleListFx from "./fixtures/ptt_src_screens/article_list.json";
+import mainMenuNewMailFx from "./fixtures/ptt_src_screens/main_menu_newmail.json";
+import { classifyListScreen } from "../../src/js/list_session";
+import { screenFacts } from "../../src/js/screen_page";
 
 const COLS = 80;
 const ROWS = 24;
@@ -328,5 +332,171 @@ describe("TermBuf.setPageState — menu.c 子選單", () => {
     expect(t.buf.isPassScreenNow()).toBe(false);
     const core = { modalShown: false, conn: { isConnected: true }, buf: t.buf };
     expect(navKeyAllowed(core)).toBe(true);
+  });
+});
+
+// ─── 你有新信件 on the title row ──────────────────────────────────────────
+// While the user has unread mail, menu.c#showtitle replaces the title's
+// middle with "    你有新信件    " (18 cells) in its own colour (ESC[5;41m,
+// red background) between the title bar's cells. Its column depends on the
+// title's left and right parts: cols 30-47 on the upstream main menu, cols
+// 44-61 on C_Chat (a phone capture: a long 板主 part). The title-bar test
+// (cols 0..29 and cols-20..cols-10 one background) must skip the notice's
+// cells, or a list or menu shown under new mail keeps the previous
+// pageState (3 after an article), and the reader's tap waiting for the list
+// is dropped.
+
+describe("TermBuf.setPageState — 你有新信件 on the title row", () => {
+  beforeAll(() => loadBig5Tables());
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const NOTICE = "    你有新信件    ";
+  const NOTICE_SGR = "\x1b[5;41m";
+  const TITLE_SGR = "\x1b[0;1;37;46m";
+  const TITLE_CELLS = 79; // the upstream fixture's title row ends at col 78
+
+  // An article-list title row (bbs.c#readtitle: 【板主:x】 + middle + 看板《Test》)
+  // whose middle at `col` holds `middle` in `middleSgr`; the right part is
+  // dropped when it no longer fits, as vtuikit.c#vs_draw_header does.
+  const listTitleRow = (col, { middle = NOTICE, middleSgr = NOTICE_SGR, left = "【板主:sysop】", lead = "\x1b[1;37;46m" } = {}) => {
+    const right = "看板《Test》";
+    const used = col + width(middle);
+    const tail = used + width(right) <= TITLE_CELLS ? padCols("", TITLE_CELLS - used - width(right)) + right : " ".repeat(TITLE_CELLS - used);
+    return lead + padCols(left, col) + middleSgr + middle + TITLE_SGR + tail;
+  };
+
+  // The upstream article list (tests/unit/fixtures/ptt_src_screens/article_list.json)
+  // with its title row replaced by `row0` (Unicode with SGR escapes).
+  const articleListWithRow0 = (row0) => {
+    const bytes = articleListFx.frames[0].bytes;
+    const start = bytes.indexOf("\x1b[1;37;46m");
+    const end = bytes.indexOf("\r\n");
+    return bytes.slice(0, start) + u2b(row0) + bytes.slice(end);
+  };
+
+  function makeBuf() {
+    const buf = new TermBuf(COLS, ROWS);
+    buf.setView({
+      update() {},
+      updateCursorPos() {},
+      refreshCursorVisibility() {},
+      charset: "big5",
+      blinkOn: false,
+    });
+    buf.useMouseBrowsing = false;
+    const parser = new AnsiParser(buf);
+    return {
+      buf,
+      paint(screen) {
+        parser.feed(u2b(screen));
+        vi.advanceTimersByTime(300);
+      },
+      paintBytes(bytes) {
+        parser.feed(bytes);
+        vi.advanceTimersByTime(300);
+      },
+    };
+  }
+
+  // Whatever came before: an article (3) or a menu (1).
+  const PRESETS = [
+    ["an article (3)", articleScreen, 3],
+    ["a menu (1)", mainMenuScreen, 1],
+  ];
+
+  test("the plain upstream list is a list (control)", () => {
+    const t = makeBuf();
+    t.paint(articleScreen());
+    t.paintBytes(articleListFx.frames[0].bytes);
+    expect(t.buf.pageState).toBe(2);
+  });
+
+  // 44: C_Chat's capture (covers cols 60-61); 28: over cols 0..29;
+  // 56: over cols 60-69, the right part dropped.
+  for (const col of [44, 28, 56]) {
+    for (const [what, before, state] of PRESETS) {
+      test(`a list with the notice at cols ${col}-${col + 17} after ${what} ⇒ 2`, () => {
+        const t = makeBuf();
+        t.paint(before());
+        expect(t.buf.pageState).toBe(state);
+        t.paintBytes(articleListWithRow0(listTitleRow(col)));
+        expect(t.buf.getRowText(0, col, col + 18)).toBe(NOTICE);
+        expect(t.buf.pageState).toBe(2);
+        expect(t.buf.isPassScreenNow()).toBe(false);
+      });
+    }
+  }
+
+  test("the list under the notice is a clean list for list easy reading", () => {
+    const t = makeBuf();
+    t.paintBytes(articleListWithRow0(listTitleRow(28)));
+    expect(classifyListScreen(screenFacts(t.buf)).kind).toBe("clean-list");
+    expect(screenFacts(t.buf).row0Reversed).toBe(true);
+  });
+
+  test("the upstream main menu under new mail is a menu, after an article too", () => {
+    const fresh = makeBuf();
+    fresh.paintBytes(mainMenuNewMailFx.frames[0].bytes);
+    expect(fresh.buf.pageState).toBe(1);
+
+    const t = makeBuf();
+    t.paint(articleScreen());
+    expect(t.buf.pageState).toBe(3);
+    t.paintBytes(mainMenuNewMailFx.frames[0].bytes);
+    expect(t.buf.pageState).toBe(1);
+  });
+
+  test("the main menu with the notice over cols 0..29 is a menu", () => {
+    const t = makeBuf();
+    t.paint(articleScreen());
+    t.paint(
+      CLEAR + at(0, 0) + "\x1b[1;37;46m" + padCols("【主功能表】", 26) + NOTICE_SGR + NOTICE + TITLE_SGR +
+        padCols("", TITLE_CELLS - 44 - width("批踢踢實業坊")) + "批踢踢實業坊" + "\x1b[m" +
+        at(18, 20) + "> (X)yz          【 系統資訊區 】" +
+        at(ROWS - 1, 0) + "\x1b[34;46m" + showStatusRow() + "\x1b[m" + at(18, 20)
+    );
+    expect(t.buf.pageState).toBe(1);
+  });
+
+  // ─── what the notice must not excuse ───
+  test("a red run without the notice's text excuses nothing", () => {
+    const t = makeBuf();
+    t.paint(articleScreen());
+    t.paintBytes(articleListWithRow0(listTitleRow(44, { middle: " ".repeat(18) })));
+    expect(t.buf.pageState).toBe(3);
+  });
+
+  test("the notice's text in the title's own colour excuses another run", () => {
+    const t = makeBuf();
+    t.paint(articleScreen());
+    // 你有新信件 in title colours at 30, a red run of spaces over cols 60-63.
+    t.paintBytes(
+      articleListWithRow0(
+        "\x1b[1;37;46m" + padCols("【板主:sysop】", 30) + "你有新信件" + padCols("", 20) +
+          NOTICE_SGR + "    " + TITLE_SGR + padCols("", TITLE_CELLS - 64)
+      )
+    );
+    expect(t.buf.pageState).toBe(3);
+  });
+
+  test("a row 0 without a title bar is no list, even with the red notice on it", () => {
+    const t = makeBuf();
+    t.paint(articleScreen());
+    t.paintBytes(articleListWithRow0(listTitleRow(28, { lead: "\x1b[m", left: "隨便一段內文" }).replace(TITLE_SGR, "\x1b[m")));
+    expect(t.buf.pageState).toBe(3);
+    expect(screenFacts(t.buf).row0Reversed).toBe(false);
+  });
+
+  test("an ANSI art pass screen with a red 你有新信件 block on row 0 stays a pass screen", () => {
+    const t = makeBuf();
+    t.paint(mainMenuScreen());
+    t.paint(
+      CLEAR + at(0, 0) + "\x1b[44m" + " ".repeat(20) + NOTICE_SGR + NOTICE + "\x1b[42m" + " ".repeat(COLS - 39) + "\x1b[m" +
+        at(10, 10) + "\x1b[33;45m一張圖\x1b[m" +
+        at(ROWS - 1, 0) + "\x1b[47m" + " ".repeat(COLS) + "\x1b[m" + at(ROWS - 1, COLS - 1)
+    );
+    expect(t.buf.pageState).toBe(5);
+    expect(t.buf.isPassScreenNow()).toBe(true);
   });
 });

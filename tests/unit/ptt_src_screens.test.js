@@ -402,6 +402,13 @@ describe("upstream pttbbs 產的新信提示（menu.c#redraw_title）", () => {
     expect(isHomeScreen(mail.facts)).toBe(true);
   });
 
+  // The notice's own red run (ESC[5;41m) breaks the title bar's one background:
+  // its cells are skipped, so the menu stays MENU (1) for pageState consumers.
+  test("有新信：TermBuf 仍判成選單（pageState 1）", () => {
+    expect(mail.buf.pageState).toBe(1);
+    expect(plain.buf.pageState).toBe(1);
+  });
+
   test("沒有新信：兩處都是 false", () => {
     expect(newMailOnScreen(plain.rowTexts[0], plain.buf.pageState)).toBe(false);
     expect(hasNewMail(plain.rowTexts[0])).toBe(false);

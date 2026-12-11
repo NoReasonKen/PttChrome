@@ -27,7 +27,8 @@ import {
   USER_LIST_KEY,
   parseBoardName,
   isArticleListTitleRow,
-  isMailListTitleRow
+  isMailListTitleRow,
+  NEW_MAIL_MARK
 } from './screen_titles';
 import { isArticleListFooter, isMailListFooter, isSubListFooter } from './screen_captions';
 import { parseListEntry } from './agent_parse';
@@ -154,7 +155,7 @@ export function isNoMailNotice(facts) {
 
 // menu.c#redraw_title：ISNEWMAIL 時標題列中段換成「你有新信件」。
 export function hasNewMail(row0Text) {
-  return (row0Text || '').indexOf('你有新信件') >= 0;
+  return (row0Text || '').indexOf(NEW_MAIL_MARK) >= 0;
 }
 
 // 我的最愛的一列 → { num, name, desc, unread } 或 null（分隔線／目錄／禁入／空白列）。
