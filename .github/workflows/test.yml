@@ -311,6 +311,8 @@ jobs:
   # (docs/ci-test-splitting.md). Both suites always run and report separately: the
   # second step runs after a failed first one, and each step uploads its own failure
   # artifacts at once, because the next Playwright run clears test-results/.
+  # A third step runs one shard of the new-mail buckets (你有新信件 on the title
+  # row) the same way, in the same cell rather than a runner slot of its own.
   test-e2e-offline-adverse-bucket:
     needs: playwright-version
     runs-on: ubuntu-latest
@@ -378,6 +380,29 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: e2e-offline-adverse-${{ matrix.bucket }}-attempt-${{ github.run_attempt }}
+          path: |
+            test-results/
+            ci-diagnostics/
+          retention-days: 14
+
+      # PTT's 你有新信件 notice drawn on every list and menu title row
+      # (tests/e2e/helpers/offline_new_mail.js): the desktop and mobile new-mail
+      # buckets, split across the two cells by the same shard index as offline-slow.
+      # Images load at once there, so workers stay at 4.
+      - name: Adverse new-mail offline E2E (shard ${{ matrix.slow_shard }}/${{ matrix.slow_shards }})
+        id: new_mail
+        if: ${{ !cancelled() }}
+        env:
+          E2E_WORKERS: 4
+        run: |
+          yarn install --immutable
+          yarn test:e2e:offline:adverse --only=offline-new-mail,offline-mobile-new-mail --shard=${{ matrix.slow_shard }}/${{ matrix.slow_shards }}
+
+      - name: Upload failure artifacts (new-mail)
+        if: ${{ !cancelled() && steps.new_mail.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-offline-adverse-new-mail-shard-${{ matrix.slow_shard }}-attempt-${{ github.run_attempt }}
           path: |
             test-results/
             ci-diagnostics/

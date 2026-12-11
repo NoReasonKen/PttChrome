@@ -112,13 +112,13 @@ describe("test.yml：e2e job 失敗時上傳 test-results；trace 不全錄", ()
     expect(step).toMatch(/name: .*\$\{\{ matrix\.\w+ \}\}.*\$\{\{ github\.run_attempt \}\}/);
   });
 
-  // A cell runs two suites; the second Playwright run clears test-results/, so each
+  // A cell runs three suites; each later Playwright run clears test-results/, so each
   // suite uploads its own failure artifacts right after it, under a distinct name.
   test("test-e2e-offline-adverse-bucket：每個 suite 失敗當下各自上傳 test-results/", () => {
     const job = jobs().find((j) => j.name === "test-e2e-offline-adverse-bucket");
     const steps = job.body.split(/^\s*- /m);
     const suites = steps.filter((s) => /^\s*yarn test:e2e/m.test(s));
-    expect(suites).toHaveLength(2);
+    expect(suites).toHaveLength(3);
     const names = new Set();
     for (const suite of suites) {
       const id = /^\s*id: ([\w-]+)\s*$/m.exec(suite)?.[1];
@@ -132,9 +132,9 @@ describe("test.yml：e2e job 失敗時上傳 test-results；trace 不全錄", ()
       expect(name).toMatch(/\$\{\{ matrix\.\w+ \}\}.*\$\{\{ github\.run_attempt \}\}/);
       names.add(name);
     }
-    expect(names.size).toBe(2);
-    // The second suite still runs after the first one failed.
-    expect(suites[1]).toMatch(/^\s*if: \$\{\{ !cancelled\(\) \}\}\s*$/m);
+    expect(names.size).toBe(3);
+    // The later suites still run after an earlier one failed.
+    for (const suite of suites.slice(1)) expect(suite).toMatch(/^\s*if: \$\{\{ !cancelled\(\) \}\}\s*$/m);
   });
 
   // 反方向的坑：trace 改成每條都錄（'on'／'retain-on-failure'），錄製開銷會改變時序，
@@ -207,7 +207,9 @@ describe("test.yml：e2e job 跑在 Playwright 官方 image", () => {
     expect(cells.length).toBeGreaterThan(0);
     const others = cells.map((c) => c.bucket);
     expect(new Set(others).size, "其他桶重複").toBe(others.length);
-    expect(["offline-slow", ...others].sort()).toEqual([...ADVERSE_PROJECTS].sort());
+    // Each cell's third step runs both new-mail buckets, sharded like offline-slow.
+    const newMail = ["offline-new-mail", "offline-mobile-new-mail"];
+    expect(["offline-slow", ...others, ...newMail].sort()).toEqual([...ADVERSE_PROJECTS].sort());
     const totals = [...new Set(cells.map((c) => c.slow_shards))];
     expect(totals, "slow_shards 不一致").toHaveLength(1);
     expect(cells.map((c) => Number(c.slow_shard)).sort((a, b) => a - b))
@@ -216,6 +218,9 @@ describe("test.yml：e2e job 跑在 Playwright 官方 image", () => {
       /^\s*yarn test:e2e:offline:adverse --only=offline-slow --shard=\$\{\{ matrix\.slow_shard \}\}\/\$\{\{ matrix\.slow_shards \}\}\s*$/m,
     );
     expect(job.body).toMatch(/^\s*yarn test:e2e:offline:adverse --only=\$\{\{ matrix\.bucket \}\}\s*$/m);
+    expect(job.body).toMatch(
+      /^\s*yarn test:e2e:offline:adverse --only=offline-new-mail,offline-mobile-new-mail --shard=\$\{\{ matrix\.slow_shard \}\}\/\$\{\{ matrix\.slow_shards \}\}\s*$/m,
+    );
   });
 
   test.each([

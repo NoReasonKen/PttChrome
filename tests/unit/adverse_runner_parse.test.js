@@ -71,11 +71,16 @@ describe("classifyRun", () => {
 });
 
 describe("parseAdverseSpecs", () => {
-  test("讀得到 playwright.config.js 的兩份逆境清單", () => {
-    const { layout, image } = parseAdverseSpecs(configSource);
+  test("讀得到 playwright.config.js 的逆境清單", () => {
+    const { layout, image, newMail, newMailMobile } = parseAdverseSpecs(configSource);
     expect(layout.length).toBeGreaterThan(0);
     expect(image.length).toBeGreaterThan(0);
-    for (const spec of [...layout, ...image]) {
+    expect(newMail.length).toBeGreaterThan(0);
+    expect(newMailMobile.length).toBeGreaterThan(0);
+    // The mobile project runs only mobile_* specs, the desktop one none of them.
+    expect(newMail.filter((spec) => /\/mobile_/.test(spec))).toEqual([]);
+    expect(newMailMobile.filter((spec) => !/\/mobile_/.test(spec))).toEqual([]);
+    for (const spec of [...layout, ...image, ...newMail, ...newMailMobile]) {
       expect(spec).toMatch(/^offline\/.+\.offline\.spec\.js$/);
       expect(fs.existsSync(path.join(ROOT, "tests", "e2e", spec))).toBe(true);
     }
@@ -84,16 +89,18 @@ describe("parseAdverseSpecs", () => {
   test("常數改名會被抓到（--batch=spec 會靜默退化成跑不到任何 spec）", () => {
     expect(configSource).toMatch(/const\s+ADVERSE_LAYOUT_SPECS\s*=\s*\[/);
     expect(configSource).toMatch(/const\s+ADVERSE_IMAGE_SPECS\s*=\s*\[/);
+    expect(configSource).toMatch(/const\s+ADVERSE_NEW_MAIL_SPECS\s*=\s*\[/);
+    expect(configSource).toMatch(/const\s+ADVERSE_NEW_MAIL_MOBILE_SPECS\s*=\s*\[/);
   });
 });
 
 test("腳本的桶名與 playwright.config.js 的逆境 project 一致", () => {
   const names = [...configSource.matchAll(/name:\s*'([^']+)'/g)].map((m) => m[1]);
   for (const p of ADVERSE_PROJECTS) expect(names).toContain(p);
-  // 反向：config 裡有 timeout: 300000 的 project（＝逆境桶的標記）不可漏在清單外。
+  // 反向：config 裡用 ADVERSE_USE／ADVERSE_MOBILE_USE 的 project（＝逆境桶的標記）不可漏在清單外。
   const adverseInConfig = configSource
     .split(/\{\s*\n/)
-    .filter((chunk) => /timeout:\s*300000/.test(chunk))
+    .filter((chunk) => /use:\s*ADVERSE_(?:MOBILE_)?USE\b/.test(chunk))
     .map((chunk) => /name:\s*'([^']+)'/.exec(chunk)?.[1])
     .filter(Boolean);
   expect(adverseInConfig.sort()).toEqual([...ADVERSE_PROJECTS].sort());
@@ -107,6 +114,11 @@ test("逆境 project 本機不錄影、CI 才錄（省掉每條一份 screencast
   const uses = [...configSource.matchAll(/name: '(offline-(?:slow|broken|mixed))',\s*\n\s*use: (\w+)/g)];
   expect(uses.length).toBe(3);
   for (const [, , useExpr] of uses) expect(useExpr).toBe("ADVERSE_USE");
+  expect(configSource).toMatch(
+    /const ADVERSE_MOBILE_USE = \{[\s\S]*?video: process\.env\.CI \? 'retain-on-failure' : 'off'/
+  );
+  expect(configSource).toMatch(/name: 'offline-new-mail',\s*\n\s*use: ADVERSE_USE,/);
+  expect(configSource).toMatch(/name: 'offline-mobile-new-mail',\s*\n\s*use: ADVERSE_MOBILE_USE,/);
 });
 
 describe("parseArgs", () => {
@@ -153,6 +165,19 @@ describe("buildBatches", () => {
     const byMixed = batches.filter((b) => b.project === "offline-mixed").map((b) => b.args[0]);
     expect(bySlow).toContain("easy-reading.offline.spec.js");
     expect(byMixed).not.toContain("easy-reading.offline.spec.js");
+  });
+
+  test("spec 模式：new-mail 桶各跑自己的清單", () => {
+    const withNewMail = {
+      ...specs,
+      newMail: ["offline/stack_scenarios.offline.spec.js"],
+      newMailMobile: ["offline/mobile_stack_tap.offline.spec.js"],
+    };
+    const batches = buildBatches({ batch: "spec", only: ["offline-new-mail", "offline-mobile-new-mail"] }, withNewMail, []);
+    expect(batches.map((b) => [b.project, b.args[0]])).toEqual([
+      ["offline-new-mail", "stack_scenarios.offline.spec.js"],
+      ["offline-mobile-new-mail", "mobile_stack_tap.offline.spec.js"],
+    ]);
   });
 
   test("spec 模式下的檔名 filter 用來篩批次，不往下傳", () => {

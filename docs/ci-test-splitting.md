@@ -96,6 +96,10 @@ becomes the new end of the run. Two merges remove seven jobs from the first wave
   followed by one whole other bucket (4 workers). Playwright reported 2.2–3.1
   minutes per bucket run plus about 40 seconds of container and dependency setup
   per job, so a cell is expected to take about 330–410 seconds.
+  Each cell then runs one shard of the two new-mail buckets (`offline-new-mail`,
+  `offline-mobile-new-mail`; 88 cases). Locally with 3 workers they took 0.3 and
+  1.9 minutes in all (December 2026), so a half adds roughly 1–1.5 minutes per
+  cell, Playwright start-up included, instead of taking a runner slot of its own.
 
 Every suite remains its own step and the later steps run after an earlier failure,
 so one red run shows every failing suite by step name. In the adverse cells each
