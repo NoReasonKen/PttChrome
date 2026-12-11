@@ -73,7 +73,7 @@ import { serializedOpHint } from './serialized_op_gate';
 import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
 import { OverListPage } from './over_list_page';
 import { MAX_ROUNDS } from './board_note_skip';
-import { listHeaderReversed } from './screen_titles';
+import { listHeaderReversed, titleRowReversed } from './screen_titles';
 import { renderScreen } from './term_ui';
 import { releaseScreenLater } from './stack_layer';
 import { cloneRow } from './comment_parse';
@@ -102,7 +102,7 @@ export function screenFacts(buf) {
     rows: buf.rows,
     curX: buf.cur_x,
     curY: buf.cur_y,
-    row0Reversed: buf.isUnicolor ? buf.isUnicolor(0, 0, 29) : false,
+    row0Reversed: titleRowReversed(buf),
     row2Reversed: buf.isUnicolor ? listHeaderReversed(buf) : false
   };
 }

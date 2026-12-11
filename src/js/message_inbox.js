@@ -17,7 +17,7 @@
 //   hint (#325): tracked whatever the inbox pref says, never a copy kept with a page.
 import { b2u, WATERBALL_SCAN_RE, BROADCAST_SCAN_RE } from './string_util';
 import { readValuesWithDefault } from './pref_storage';
-import { parseBoardName, parseHeaderTitle, isMailListTitleRow } from './screen_titles';
+import { NEW_MAIL_MARK, parseBoardName, parseHeaderTitle, isMailListTitleRow } from './screen_titles';
 import { mailListRowEntry } from './comment_parse';
 import { i18n } from './i18n';
 import { startWaterballReply } from './waterball_reply';
@@ -91,7 +91,7 @@ export function latestSender(items) {
   return null;
 }
 
-export const NEW_MAIL_MARK = '你有新信件';
+export { NEW_MAIL_MARK };
 
 // mail.c#load_mailalert: new mail means one of the NEWMAIL_CHECK_RANGE newest
 // mails is unread (maildoent's type: + M R unread, ' ' m r read).

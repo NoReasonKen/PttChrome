@@ -28,7 +28,8 @@ import {
   isGemListTitleRow,
   listHeaderReversed,
   rowHasAnyTitle,
-  rowHasTitle
+  rowHasTitle,
+  titleBarShown
 } from './screen_titles';
 
 // Quiet period (ms) after the last redraw window before pageState is promoted to
@@ -1467,7 +1468,7 @@ TermBuf.prototype = {
   // ansi drawing screen to pass：row0 不是反白標題列、末列中段同色、游標 park 在右下角。
   _isAnsiPassFrame: function() {
     var lastRowNum = this.rows - 1;
-    return !(this.isUnicolor(0, 0, 29) && this.isUnicolor(0, this.cols-20, this.cols-10)) &&
+    return !this.isTitleBarRow() &&
       this.isUnicolor(lastRowNum, 28, 53) && this.cur_y == lastRowNum && this.cur_x == this.cols-1;
   },
 
@@ -1497,7 +1498,8 @@ TermBuf.prototype = {
 
     var firstRowText = this.getRowText(0, 0, cols);
 
-    if ( this.isUnicolor(0, 0, 29) && this.isUnicolor(0, cols-20, cols-10) ) {
+    // Row 0 is a title bar, PTT's new-mail notice aside.
+    if (this.isTitleBarRow()) {
       // A gem directory (a board's digest since pttbbs c0ce95bf, #325) is a
       // list of numbered items under the 精華文章 title, told by its caption.
       if (isGemListTitleRow(firstRowText) && isGemListFooter(lastRowText) && listHeaderReversed(this)) {
@@ -1518,6 +1520,13 @@ TermBuf.prototype = {
       //console.log('pageState = 0 (NORMAL)');
       this.pageState = 0;
     }
+  },
+
+  // Row 0 is a title bar: cols 0..29 and cols-20..cols-10 one background,
+  // the cells of PTT's new-mail notice (你有新信件 in its own colour) aside
+  // (screen_titles.titleBarShown).
+  isTitleBarRow: function() {
+    return titleBarShown(this);
   },
 
   isUnicolor: function(lineindex, start, end){

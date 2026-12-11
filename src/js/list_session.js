@@ -88,6 +88,7 @@ import {
   rowHasAnyTitle,
   rowHasTitle,
   sameBoard,
+  titleRowReversed,
   userListKeyOfRow
 } from './screen_titles';
 import { bindArticleBoard, seeTitleRow } from './board_identity';
@@ -161,8 +162,9 @@ export { parseBoardName, parseBoardKey, boardNameFromKey } from './screen_titles
 //   rowTexts:  string[] (getRowText for every row),
 //   curX, curY: settle cursor park position (term_buf settleSnapshot),
 //   rows:      row count,
-//   row0Reversed, row2Reversed: bool (caller runs buf.isUnicolor — kept out of
-//              here so the classifier stays free of TermBuf),
+//   row0Reversed, row2Reversed: bool (caller runs screen_titles.titleRowReversed
+//              and listHeaderReversed on the buf — kept out of here so the
+//              classifier stays free of TermBuf),
 // } → { kind: 'clean-list'|'article'|'menu'|'prompt'|'transient', boardName }
 //   boardName ＝ screen_titles.parseBoardKey（身分鍵，不一定是真板名）
 //
@@ -1394,7 +1396,7 @@ ListSession.prototype = {
       curX: snap ? snap.curX : buf.cur_x,
       curY: snap ? snap.curY : buf.cur_y,
       rows: buf.rows,
-      row0Reversed: buf.isUnicolor(0, 0, 29),
+      row0Reversed: titleRowReversed(buf),
       row2Reversed: listHeaderReversed(buf)
     };
     facts.messageRows = this._messageRows();
