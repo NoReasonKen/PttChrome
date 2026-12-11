@@ -43,6 +43,8 @@ yarn start
 
 跑起來後瀏覽器應出現 PTT 登入畫面。`Ctrl+C` 關閉 server。
 
+**改了程式碼或 pull／切換分支之後，`Ctrl+C` 停掉 server 再重新 `yarn start`（手機用的 `yarn start --host` 也一樣），重啟只要幾秒。** dev server 關掉了自動重載（`vite.config.mjs` 的 `server.hmr: false`）：存檔時已開著的頁面（電腦瀏覽器、手機 App 的 dev server 模式）不會自己重載，也不會因此再自動登入一次 PTT，所以畫面上仍是舊程式。手動重新整理通常就會拿到新程式，但改了 `vite.config.mjs`、`.env.local` 或新增套件時只有重啟才生效，一律重啟最單純。server 重啟後，開著的頁面會在幾秒內自己重新載入一次，拿到新程式。
+
 ## 為何只要一個指令
 
 `vite`（dev server）**已內建** `/bbs` 的 WebSocket 反向代理，並把 `Origin` 改寫成 `https://term.ptt.cc` 以通過 PTT 白名單（見 `vite.config.mjs` 的 `server.proxy`）。dev 模式預設連線站台是 `wstelnet://{pageHost}/bbs`（`vite.config.mjs` 的 `define` → `process.env.DEFAULT_SITE`），runtime 由 `util.js#resolveDefaultSite` 把 `{pageHost}` 換成 `location.host`，所以永遠打到「開這個頁面的那台」dev server proxy。**不可寫死 `localhost`**：手機用區網位址（`yarn start --host`）開站時 `localhost` 是手機自己，連不到 proxy。
