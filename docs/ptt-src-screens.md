@@ -30,12 +30,12 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 
 | 入口 | 呼叫 | 用途 |
 |---|---|---|
-| `read:<板名>` | `enter_board`＋`Read()` | 文章列表；看板有 notes 就先畫進板畫面（`bbs.c#Read` 的 `board_note_time`＝`bupdate`）。場景 seed 有 U 列時先註冊那些使用者，回文改寄作者信箱（`mail_reply`）才找得到作者 |
+| `read:<板名>` | `enter_board`＋`Read()` | 文章列表；看板有 notes 就先畫進板畫面（`bbs.c#Read` 的 `board_bnote`＝`boardheader_t.bnote`）。場景 seed 有 U 列時先註冊那些使用者，回文改寄作者信箱（`mail_reply`）才找得到作者 |
 | `fav` | `fav_load`＋`fav_add_board`（seed 的 F 列）＋`Favorite()` | 看板列表（我的最愛） |
 | `menu` | `main_menu()` | 主功能表 |
 | `menu:newmail` | `currutmp->alerts \|= ALERT_NEW_MAIL`＋`main_menu()` | 有新信的主功能表 |
 | `mail` | 註冊 tester 與 seed 的 U 列使用者（`SHM->userid`＋雜湊、passwd 記錄）後 `m_read()` | #230 信箱：寫信（^P）、回信（y）都走 upstream 的 `m_send`／`mailbox_reply`。信箱裡的信是 seed 的 M 列；只有這個入口給 tester `PERM_READMAIL` |
-| `wmsg:default`／`wmsg:ofo` | 收下 seed 的 W 列水球（`write_request`）＋`main_menu()`；ofo 加 `UF_WMSG_OFO` | 回水球畫面（之後送 ^R）。寄件人各佔一個在線的 `SHM->uinfo`，訊息照 `write_message_full` 的欄位直接填進 `currutmp->msgs`（呼叫它會對自己送 SIGUSR2） |
+| `wmsg:default`／`wmsg:ofo` | 收下 seed 的 W 列水球（`chat_on_write_deliver`）＋`main_menu()`；ofo 加 `UF_WMSG_OFO`（upstream 有這個旗標時） | 回水球畫面（之後送 ^R）。寄件人各佔一個在線的 `SHM->uinfo`；水球照 ipc.svc 的封包（`ipc_wmsg_t`）交給 `chat.c#chat_on_write_deliver`，等於 mbbsd 從 ipc.svc 收到。upstream d5d1a743 起回水球是統一的聊天視窗、沒有一對一模式，兩個入口畫面相同 |
 
 第 4 個參數是列數（欄數恆 80，見下「寬終端」）。
 
@@ -75,8 +75,8 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 | `menu_search` | `menu`／24 | `s` | 主功能表的 s ⇒ 選看板 prompt（board） |
 | `mark_read_prompt` | `read:Test`／24 | `v` | 文章列表 v 的「設定所有文章 …」prompt（`markReadPromptShown`）；是輸入欄 ⇒ 逃生送 ^C |
 | `goodbye` | `menu`／24 | `G⏎` `y⏎` | 一鍵登出：主功能表不送逃生鍵、確認 prompt（`isGoodbyeConfirm`）、停留時間是 pressanykey（`isAnyKeyPause`） |
-| `waterball_default` | `wmsg:default`／24 | ^R ×4 | `classifyReplyScreen`：第一下 prompt、之後訊息回顧選中 carol → bob → alice；`nextReplyStep` |
-| `waterball_ofo` | `wmsg:ofo`／24 | ^R ×3 | `classifyReplyScreen`：一對一名單選中 carol → bob → alice；主功能表幀認不出 |
+| `waterball_default` | `wmsg:default`／24 | ^R ^G ^R ×3 | `classifyReplyScreen`：第一下 prompt、之後訊息回顧選中 carol → bob → alice；`nextReplyStep`。斷言照 repo 裡的舊介面 fixture；upstream d5d1a743 起 ^R 開聊天視窗、停在 carol 的分頁，^G 回 [全部] 後每下 ^R 往舊選一則（對象分頁上再按 ^R 不重畫，所以要先 ^G） |
+| `waterball_ofo` | `wmsg:ofo`／24 | ^R Tab ×2 | `classifyReplyScreen`：一對一名單選中 carol → bob → alice；主功能表幀認不出。upstream d5d1a743 起沒有一對一模式：^R 開聊天視窗，Tab 換下一位的分頁 |
 | `compose_post` | `read:Test`／24 | ^P `1⏎` `Hello⏎` `text` ^X `s⏎` 空白 | #208 發文每一步的 `classifyComposeScreen`：category（板的類別）、title（帶類別前綴）、editor（旗標＋行列）、saveMenu post、posted、回到列表 |
 | `compose_post_reserved` | `read:Test`／24 | ^P `8⏎` | 非板主選「公告」⇒ reservedCategory |
 | `compose_reply` | `read:Test`／24 | `1` ⏎ ⏎ `y` ⏎ ⏎ ⏎ ^X `s⏎` 空白 | 文章內回文：replyDestination、keepTitle、quote、editor、saveMenu reply、posted、回到列表 |
@@ -120,7 +120,7 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
 - The generator supplies `sys/time.h` with `-include` because upstream `common/bbs/content.c` calls
   `gettimeofday()` without declaring it. It loads upstream's `osdep.h` first so feature macros such
   as `_GNU_SOURCE` take effect before system headers. Declaration diagnostics remain enabled.
-- 連結的物件檔：排除 `mbbsd.o`（用改名過的那份）、`vers.o`（重編）、`screen.o`（非 pfterm 畫面層），
+- 物件檔：upstream 8c8157f1 起放在各目錄的 `.obj/`（舊 checkout 在原始碼旁），generate.sh 兩種都找。連結時排除 `mbbsd.o`（用改名過的那份）、`vers.o`（重編）、`screen.o`（非 pfterm 畫面層），
   以及**任何自帶 `main` 的物件**（`nm` 偵測；upstream 的 `test_*.o`／`testsz.o` 這類小程式，新增的也自動排除）。
 - 發文先寫進 `tmp/post.<pid>.<n>`（`post.c#post_draft_path`）再交給 bof 命名 ⇒ driver 要先建 BBSHOME 的 `tmp/`，否則「系統錯誤: 無法寫入檔案。」。
 - driver 要先 `init_io()`（否則 pfterm 沒輸出緩衝）、`currboard` 先清空再 `enter_board`（`brc_initial_board`
@@ -131,10 +131,23 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
 - Waterball setup uses `userinfo_t.wmsg = WMSG_ON` for senders and the recipient, and `UF_WMSG_OFO`
   for the one-to-one interface. Upstream renamed the former pager field and constants in `c4a7085f`;
   the generator follows upstream main, while committed screen fixtures retain parser coverage for older screens.
+  Since `dc1e813e` a waterball reaches mbbsd only from ipc.svc (`userinfo_t.msgs[]` is unused padding), so the
+  driver hands each one to `chat_on_write_deliver` as an `ipc_wmsg_t`; `d5d1a743` replaced the reply prompt and
+  the one-to-one list with one full-screen chat window and dropped `UF_WMSG_OFO`. The `^R` hook of that window
+  needs `is_login_ready`, which the waterball entries set.
+- Per-board runtime values moved out of `boardheader_t` into `SHM->brt` (`boardrt_t`, `getbrt(bid)`, `bid` from 1;
+  `0805e2e7`): the driver writes the board's user count (`人氣:42`) to `getbrt(bid)->nuser`. The notes switch is
+  `boardheader_t.bnote` (`daaa9285`), not the old `bupdate` time. The driver's SHM is calloc'd, so `brt` starts
+  cleared without `board_rt_init`.
 - The mail entry reads accounts through `passwd_query`, which opens the absolute `BBSHOME/.PASSWDS` and exits when it is
   missing. generate.sh links with `--wrap=passwd_query,--wrap=passwd_load_user` and driver.c answers from its own account
   table (`passwd_load_user` calls `passwd_query` inside `passwd.o`, which a wrap cannot reach, so it is wrapped too).
   The user hash is initialised to -1 first (a calloc'd SHM has every chain starting at slot 0).
+- mbbsd keeps read marks only in readmark.svc since `e0f8b7c8` (the `.brc3` files in home are gone). Unreachable,
+  the article list first shows the pause `文章已讀資料服務無法連線，本次登入期間將暫時視同全部文章已讀` and then
+  counts every post as read. generate.sh links with `--wrap=svc_connect`; driver.c answers a readmark.svc
+  connection with `OK 0` (a service that keeps no marks for tester), so posts show `+` until opened, as before.
+  Other service sockets connect as before.
 - generate.sh pins `TZ=UTC`: the status-bar clock renders in local time, so a local run in another timezone
   would rewrite every fixture with a shifted clock.
 - Local runs need a `python` executable (upstream generates `common/sys/big5.c` with it). On Ubuntu install

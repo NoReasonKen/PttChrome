@@ -280,14 +280,18 @@ export const SCENES = [
     steps: [{ name: 'menu' }, { keys: 's', name: 'board' }],
   },
   {
-    // 一般水球模式回水球（wmsg.c#wmsg_handle_ctrl_r_default）：收了 alice、bob、carol 三顆，
-    // 第一下 ^R 回最新一位（carol）的 prompt，再按 ^R 出訊息回顧、每按一下往舊的選一則。
+    // 一般水球模式回水球：收了 alice、bob、carol 三顆。舊介面（wmsg.c#wmsg_handle_ctrl_r_default，
+    // 至 ptt/pttbbs d5d1a743 前）第一下 ^R 回最新一位（carol）的 prompt，再按 ^R 出訊息回顧、每按
+    // 一下往舊的選一則。d5d1a743 起 ^R 開統一的聊天視窗（chat.c#chat_ui_write），停在最新未讀那位
+    // （carol）的分頁；在對象分頁再按 ^R 不重畫（空幀，capture 當失敗），所以先 ^G 回 [全部]，在那裡
+    // 每按一下 ^R 往舊的選一則訊息當回覆對象（write_ui_select_prev_incoming）。
     file: 'waterball_default',
     entry: 'wmsg:default',
     rows: 24,
     steps: [
       { name: 'menu' },
       { keys: '\x12', name: 'prompt' },
+      { keys: '\x07' },
       { keys: '\x12', name: 'panel-1' },
       { keys: '\x12', name: 'panel-2' },
       { keys: '\x12', name: 'panel-3' },
@@ -295,15 +299,16 @@ export const SCENES = [
   },
   {
     // 一對一模式（UF_PAGER_OFO，wmsg.c#ofo_my_write）：^R 開「↑反擊對象↓」名單，
-    // 預設選最新一位，每按一下 ^R 換下一位（ofo_switch_user(1)）。
+    // 預設選最新一位，每按一下 ^R 換下一位（ofo_switch_user(1)）。d5d1a743 起沒有這個模式：
+    // ^R 開統一的聊天視窗、停在最新一位的分頁，換對象改用 Tab（write_ui_switch_tab）。
     file: 'waterball_ofo',
     entry: 'wmsg:ofo',
     rows: 24,
     steps: [
       { name: 'menu' },
       { keys: '\x12', name: 'ofo-1' },
-      { keys: '\x12', name: 'ofo-2' },
-      { keys: '\x12', name: 'ofo-3' },
+      { keys: '\t', name: 'ofo-2' },
+      { keys: '\t', name: 'ofo-3' },
     ],
   },
   {
