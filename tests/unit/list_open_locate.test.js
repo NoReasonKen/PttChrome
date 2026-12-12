@@ -197,7 +197,27 @@ describe("ListSession: a tap on an article row opens it through PageRoute.locate
     expect(bugs).toEqual([]);
   });
 
-  test.each(["ambiguous", "unexpected", "refused"])(
+  test("twin articles PTT's page cannot tell apart: nothing opens, the list stays, the reader is told why, and no bug is logged", () => {
+    const { s, located, hints, bugs, enqueued } = makeSession();
+    tap(s, 118);
+    located[0].onEnd({ arrived: false, reason: "ambiguous", stoppedAt: "jump" });
+    expect(s.state).toBe("active");
+    expect(s._selectedNum).toBe(118);
+    expect(enqueued).toEqual([]);
+    expect(i18n("list_articleTwins")).toBeTruthy();
+    expect(hints.map((h) => h.m)).toEqual([i18n("list_articleTwins")]);
+    expect(bugs).toEqual([]);
+  });
+
+  test("the tapped row's context in the list the reader saw goes with the target, the rows around it in list order", () => {
+    const { s, located } = makeSession();
+    tap(s, 118);
+    const { around } = located[0].target;
+    const key = (num, i) => rowIdentity(rowText(num, "dave", `[Talk] Dave post ${1170 + 5 * i}`)).key;
+    expect(around).toEqual({ keys: [0, 1, 2, 3, 4, 5].map((i) => key(115 + i, i)), at: 3 });
+  });
+
+  test.each(["unexpected", "refused"])(
     "%s: nothing opens, the list stays, the reader is told the article could not be found, and a bug is logged",
     (reason) => {
       const { s, located, hints, bugs, enqueued } = makeSession();

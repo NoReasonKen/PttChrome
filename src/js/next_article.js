@@ -37,7 +37,7 @@
 // and cannot be tapped: the feature is there, there is just nothing to open.
 
 import { findCurrentNum } from './split_reader';
-import { shownListEntries, shownListBoard, pttNumHint } from './shown_list';
+import { shownListEntries, shownListBoard, pttNumHint, shownTwinContext } from './shown_list';
 import { rowIdentity } from './row_identity';
 import { unopenableReason, listFilterOf } from './list_row_filter';
 import { serializedOpHint } from './serialized_op_gate';
@@ -410,7 +410,8 @@ NextArticle.prototype = {
     // list moves its numbers up as articles are deleted. A row PTT no longer
     // lists ends the run quietly: _afterGone speaks.
     const row = {
-      list: page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(page, entry), quietGone: true
+      list: page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(page, entry), quietGone: true,
+      around: shownTwinContext(page, entry)
     };
     const started = nav.openRow(board, row, done);
     if (!started) {
@@ -539,7 +540,10 @@ NextArticle.prototype = {
     if (!entry || !rowIdentity(entry.text)) return false;
     const rr = recordFor(core);
     const bm = rr.begin('article-refresh');
-    const row = { list: from.page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(from.page, entry) };
+    const row = {
+      list: from.page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(from.page, entry),
+      around: shownTwinContext(from.page, entry)
+    };
     const self = this;
     const started = nav.openRow(from.board, row, function(result) {
       self._reopening = false;

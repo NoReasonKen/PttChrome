@@ -10,6 +10,7 @@ vi.mock("../../src/js/pref_storage", async (importOriginal) => {
   const real = await importOriginal();
   return { ...real, readValuesWithDefault: () => ({ ...real.readValuesWithDefault(), ...prefOverride }) };
 });
+import { rowIdentity } from "../../src/js/row_identity";
 import { NextArticle, nextEntryAfter, listEndsAfter, SKIP_WIRE_WAIT_MS } from "../../src/js/next_article";
 import { ShownList, shownListEntries } from "../../src/js/shown_list";
 import { fakeListSession, heldPage } from "./helpers/shown_list_fake";
@@ -744,6 +745,10 @@ describe("NextArticle：卡片那一列 PTT 已經沒有了 ⇒ 略過，開下�
     const t = heldCore(LONG(), "alice", "[閒聊] 第一篇");
     expect(t.next.open()).toBe(true);
     expect(t.starts[0]).toMatchObject({ num: 102, quietGone: true });
+    // The card's row with its context in the list the reader saw, which tells
+    // twin articles apart (twin_rows.js).
+    const { around } = t.starts[0];
+    expect(around.keys[around.at]).toBe(rowIdentity(t.starts[0].text).key);
     t.gone(0);
     expect(t.starts[1]).toMatchObject({ list: "full", num: 103, text: listRow(103, "carol", "[閒聊] 第三篇") });
     expect(t.hold.recovered).toHaveBeenCalledTimes(1);

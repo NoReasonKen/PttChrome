@@ -98,6 +98,7 @@ import { parseUserListRow } from './user_list';
 import { gemItemContext, parseGemListRow } from './gem_list';
 import { gemRowMatches, titleList, LOCATE_RUN_MS, NOT_ARRIVED } from './page_route';
 import { rowIdentity } from './row_identity';
+import { twinContext } from './twin_rows';
 import { markReadPromptShown } from './mark_read_prompt';
 import {
   readSearchResultsContext, recordSearchResults, clearSearchResultsContext, validateSearchResultsContext
@@ -4984,7 +4985,8 @@ ListSession.prototype = {
             titleRow: this._termBuf.getRowText(0, 0, this._termBuf.cols),
             text: rowToText(this._termBuf.listLines[lrIdx]),
             shownNum: num,
-            offset: this._view.listNumberOffset?.() || 0
+            offset: this._view.listNumberOffset?.() || 0,
+            around: heldTwinContext(this._termBuf.listLines, this._termBuf.listLineNums, lrIdx)
           })
         : null;
     let dirLanded = null;
@@ -5295,6 +5297,11 @@ ListSession.prototype = {
     if (!this._view.flashListHint) return;
     if (reason === NOT_ARRIVED.GONE) {
       this._view.flashListHint(i18n('stack_articleGone'), 4000);
+      return;
+    }
+    // Twin articles nothing told apart (twin_rows.js): expected, not a bug.
+    if (reason === NOT_ARRIVED.AMBIGUOUS) {
+      this._view.flashListHint(i18n('list_articleTwins'), 4000, HINT_ERROR);
       return;
     }
     reportBug(this._core, 'articleList', 'openNotLocated', { locate: reason, stoppedAt: result.stoppedAt || null });
@@ -6736,18 +6743,30 @@ export function articleIdentity(text) {
 // listNumberOffset, as parkPosition). Null when the list is no board's
 // article list (the mailbox, a gem directory, the user list: their keys name
 // no board) or the row shows no article (no author or title): the caller
-// opens those by number.
-export function openLocateTarget({ boardKey, selectMode, titleRow, text, shownNum, offset }) {
+// opens those by number. `around`, when given, is the row's context in the
+// held list (heldTwinContext): what tells twin articles apart.
+export function openLocateTarget({ boardKey, selectMode, titleRow, text, shownNum, offset, around }) {
   const board = boardNameFromKey(boardKey);
   const row = rowIdentity(text);
   if (!board || !row || !Number.isSafeInteger(shownNum)) return null;
   const results = selectMode || titleList(titleRow, board.toLowerCase()) === 'results';
-  return {
+  const target = {
     board,
     list: results ? 'results' : 'full',
     row,
     lastNum: Math.max(1, shownNum - (offset || 0))
   };
+  if (around) target.around = around;
+  return target;
+}
+
+// The context of held row `idx` (twin_rows.js#twinContext) among the held
+// list's numbered rows `lines` / `nums` (flattenListBuffer: numbered rows in
+// list order, then the pinned rows, whose number is null), or null.
+export function heldTwinContext(lines, nums, idx) {
+  if (!Array.isArray(lines) || !Array.isArray(nums) || nums[idx] == null) return null;
+  const pinned = nums.indexOf(null);
+  return twinContext(pinned < 0 ? lines : lines.slice(0, pinned), idx, rowToText);
 }
 
 export function pinnedRowKey(text) {

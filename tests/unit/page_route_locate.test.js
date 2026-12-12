@@ -8,6 +8,7 @@ import { CommandQueue } from "../../src/js/command_queue";
 import { classifyListScreen } from "../../src/js/list_session";
 import { pageArticleNums } from "../../src/js/comment_parse";
 import { rowIdentity } from "../../src/js/row_identity";
+import { twinContext } from "../../src/js/twin_rows";
 import { recordedPttPort } from "./helpers/recorded_ptt_port";
 import { screenAt } from "./helpers/src_screens";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
@@ -133,7 +134,7 @@ describe("PageRoute.locate: search results", () => {
     expect(locate(port, target).ended[0]).toMatchObject({ arrived: true, num: 65619 });
   });
 
-  it("is ambiguous when two rows share every known fact, and sends nothing more", () => {
+  it("is ambiguous when two rows share every known fact and no context tells them apart, and sends nothing more", () => {
     const twins = new Map(was);
     twins.set(65620, twins.get(65619));
     const port = recordedPttPort({ screen: resultsPage(twins, 65624), answers: { "65619\r": resultsPage(twins, 65619) } });
@@ -208,6 +209,119 @@ describe("PageRoute.locate: search results", () => {
     const row = rowIdentity(shown.rowTexts[shown.curY]);
     const port = recordedPttPort({ screen: shown, answers: { [num + "\r"]: shown } });
     expect(locate(port, { board: "Test", list: "results", row, lastNum: num }).ended[0]).toMatchObject({ arrived: true, num });
+  });
+});
+
+// Twin articles (twin_rows.js): two rows of PTT's page share every fact of
+// the tapped row's identity. The list the reader saw (target.around) tells
+// them apart by the articles around them; nothing else is sent for it.
+describe("PageRoute.locate: twin articles", () => {
+  // Pages of 30 rows (a 34-row terminal), as the phone's taller screen shows.
+  const SIZE = 30;
+  const UNIQ = n => ` +   7/07 ${("u" + n).padEnd(13)}R: [閒聊] 結果 ${n}`;
+  const TWIN = ` +   7/07 ${"dup".padEnd(13)}[閒聊] 重複發文`;
+  const line = (articles, n, cursor) => (n === cursor ? ">" : " ") + String(n).padStart(6) + articles.get(n);
+  function bigPage(articles, cursor) {
+    const top = Math.floor((cursor - 1) / SIZE) * SIZE + 1;
+    const rowTexts = RESULTS.slice(0, 3);
+    for (let n = top; n < top + SIZE; n++) rowTexts.push(articles.has(n) ? line(articles, n, cursor) : "");
+    rowTexts.push(RESULTS[23]);
+    return listFacts(rowTexts, 3 + cursor - top);
+  }
+  // Results `from`..`to`, the twins at `twins`, unique articles elsewhere
+  // (named by `nameOf`, so a renumbered list keeps each article's name).
+  function list(from, to, twins, nameOf = n => n) {
+    const articles = new Map();
+    for (let n = from; n <= to; n++) articles.set(n, twins.includes(n) ? TWIN : UNIQ(nameOf(n)));
+    return articles;
+  }
+  // The context of the twin `num` in the list the reader saw.
+  const around = (articles, num) => {
+    const nums = [...articles.keys()].sort((a, b) => a - b);
+    return twinContext(nums.map(n => line(articles, n, null)), nums.indexOf(num));
+  };
+  const enter = { keys: "\r", kind: "locate-act", expect: facts => facts.kind === "article" && "opened" };
+  const ARTICLE = { kind: "article" };
+  // The recording: C_Chat's search results, twins 21 rows apart on one page.
+  const seen = list(23101, 23180, [23135, 23156]);
+  const tap = num => ({ board: "C_Chat", list: "results", row: rowIdentity(line(seen, num, null)), lastNum: num, around: around(seen, num), act: enter });
+
+  it("opens the tapped twin where the number still holds it, either twin", () => {
+    for (const num of [23135, 23156]) {
+      const port = recordedPttPort({ screen: bigPage(seen, 23180), answers: { [num + "\r"]: bigPage(seen, num), "\r": ARTICLE } });
+      const { ended } = locate(port, tap(num));
+      expect(port.sent).toEqual([num + "\r", "\r"]);
+      expect(ended).toEqual([{ arrived: true, num, pinned: false, acted: "opened" }]);
+    }
+  });
+
+  it("goes to the tapped twin when articles that joined put the cursor on the other", () => {
+    // Push-count search results: five articles joined above the first twin
+    // and two between the twins, so the second twin's old number now holds
+    // the first one, where the cursor lands.
+    const was = list(23101, 23180, [23133, 23138]);
+    const joins = n => (n < 23133 ? 0 : n < 23138 ? 5 : 7);
+    const now = new Map();
+    for (const [n, text] of was) now.set(n + joins(n), text);
+    for (let n = 23101; n <= 23187; n++) if (!now.has(n)) now.set(n, UNIQ("new" + n));
+    expect([now.get(23138), now.get(23145)]).toEqual([TWIN, TWIN]);
+    const port = recordedPttPort({
+      screen: bigPage(was, 23180),
+      answers: { "23138\r": bigPage(now, 23138), "23145\r": bigPage(now, 23145), "\r": ARTICLE }
+    });
+    const { ended } = locate(port, { ...tap(23138), row: rowIdentity(line(was, 23138, null)), around: around(was, 23138) });
+    expect(port.sent).toEqual(["23138\r", "23145\r", "\r"]);
+    expect(ended).toEqual([{ arrived: true, num: 23145, pinned: false, acted: "opened" }]);
+  });
+
+  it("checks the twins again on the confirm's page and goes on to the tapped one", () => {
+    // An article joined between the twins before the jump, and one more
+    // before the confirm: the confirm lands on another article, and its page
+    // shows the tapped twin a row lower.
+    const once = new Map([...seen].map(([n, text]) => [n <= 23140 ? n : n + 1, text]));
+    once.set(23141, UNIQ("new1"));
+    const twice = new Map([...once].map(([n, text]) => [n < 23140 ? n : n + 1, text]));
+    twice.set(23140, UNIQ("new2"));
+    expect(once.get(23157)).toBe(TWIN);
+    expect(twice.get(23158)).toBe(TWIN);
+    const port = recordedPttPort({
+      screen: bigPage(seen, 23180),
+      answers: { "23156\r": bigPage(once, 23156), "23157\r": bigPage(twice, 23157), "23158\r": bigPage(twice, 23158), "\r": ARTICLE }
+    });
+    const { ended } = locate(port, tap(23156));
+    expect(port.sent).toEqual(["23156\r", "23157\r", "23158\r", "\r"]);
+    expect(ended).toEqual([{ arrived: true, num: 23158, pinned: false, acted: "opened" }]);
+  });
+
+  it("opens adjacent twins by their order, and is ambiguous once a third appears", () => {
+    const pair = list(23101, 23180, [23140, 23141]);
+    const at = num => ({ ...tap(num), row: rowIdentity(line(pair, num, null)), around: around(pair, num) });
+    const port = recordedPttPort({ screen: bigPage(pair, 23180), answers: { "23141\r": bigPage(pair, 23141), "\r": ARTICLE } });
+    expect(locate(port, at(23141)).ended).toEqual([{ arrived: true, num: 23141, pinned: false, acted: "opened" }]);
+    // The cursor on the first, the tapped second one confirmed by its order.
+    const lower = new Map([...pair].map(([n, text]) => [n > 23130 ? n - 1 : n, text]));
+    const port2 = recordedPttPort({ screen: bigPage(pair, 23180), answers: { "23141\r": bigPage(lower, 23141), "23140\r": bigPage(lower, 23140), "\r": ARTICLE } });
+    expect(locate(port2, at(23141)).ended).toEqual([{ arrived: true, num: 23140, pinned: false, acted: "opened" }]);
+    expect(port2.sent).toEqual(["23141\r", "23140\r", "\r"]);
+    // A third twin joined beside them: nothing tells which one was tapped.
+    const three = new Map(pair);
+    three.set(23142, TWIN);
+    const port3 = recordedPttPort({ screen: bigPage(pair, 23180), answers: { "23141\r": bigPage(three, 23141), "\r": ARTICLE } });
+    expect(locate(port3, at(23141)).ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.AMBIGUOUS, stoppedAt: "jump" }]);
+    expect(port3.sent).toEqual(["23141\r"]);
+  });
+
+  it("is ambiguous without the list the reader saw, and sends nothing more", () => {
+    const port = recordedPttPort({ screen: bigPage(seen, 23180), answers: { "23135\r": bigPage(seen, 23135), "\r": ARTICLE } });
+    const { ended } = locate(port, { ...tap(23135), around: undefined });
+    expect(port.sent).toEqual(["23135\r"]);
+    expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.AMBIGUOUS, stoppedAt: "jump" }]);
+  });
+
+  it("ignores a context built for another row", () => {
+    const port = recordedPttPort({ screen: bigPage(seen, 23180), answers: { "23135\r": bigPage(seen, 23135), "\r": ARTICLE } });
+    const { ended } = locate(port, { ...tap(23135), around: around(seen, 23136) });
+    expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.AMBIGUOUS, stoppedAt: "jump" }]);
   });
 });
 

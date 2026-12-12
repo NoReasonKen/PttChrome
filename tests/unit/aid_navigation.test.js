@@ -24,6 +24,7 @@ import { recordSearchResults, readSearchResultsContext } from "../../src/js/sear
 import { digestAddress } from "../../src/js/page_address";
 import { i18n, setupI18n } from "../../src/js/i18n";
 import { BUG_TAG } from "../../src/js/bug_event";
+import { twinContext } from "../../src/js/twin_rows";
 
 vi.useFakeTimers();
 
@@ -2880,7 +2881,7 @@ describe("AidNavigation.openRow: the picked row, found where PTT lists it now", 
     expect(h.hints.at(-1)).toBe(i18n("stack_articleGone"));
   });
 
-  test("ambiguous: two rows of PTT's page show it, so nothing is opened, the reader is told, and a bug is logged", () => {
+  test("ambiguous: two rows of PTT's page show it and nothing tells them apart, so nothing is opened, the reader is told, and no bug is logged", () => {
     const h = makeHarness();
     const bugs = [];
     h.core.debugRecorder = { log: (tag, info) => tag === BUG_TAG && bugs.push(info) };
@@ -2891,8 +2892,25 @@ describe("AidNavigation.openRow: the picked row, found where PTT lists it now", 
     expect(h.sent).not.toContain("\r");
     expect(ends).toEqual([expect.objectContaining({ ok: false })]);
     expect(ends[0].missed).toBeUndefined();
-    expect(h.hints.at(-1)).toBe(i18n("list_articleNotLocated"));
-    expect(bugs).toEqual([expect.objectContaining({ source: "aidNavigation", reason: "openRowNotLocated" })]);
+    expect(h.hints.at(-1)).toBe(i18n("list_articleTwins"));
+    expect(bugs).toEqual([]);
+  });
+
+  test("twins: the row's context in the list the reader saw tells them apart, and the tapped one opens", () => {
+    const h = makeHarness();
+    const twice = { nums: range(101, 20), titleOf: n => (n === 110 || n === 118 ? "[Talk] Post 118" : "[Talk] Post " + n) };
+    const shown = range(101, 20).map(n => row(n, "dave", twice.titleOf(n)));
+    h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+    const ends = [];
+    const around = twinContext(shown, 17);
+    expect(h.nav.openRow("Test", { list: "full", text: PICKED, num: 118, around }, r => ends.push(r))).toBe(true);
+    const landing = page({ ...twice, cursorNum: 101 });
+    showList(h, landing);
+    settle(h.queue, listFacts(landing, null));
+    settle(h.queue, listFacts(page({ ...twice, cursorNum: 118 }), 118));
+    expect(h.sent.at(-1)).toBe("\r");
+    settle(h.queue, facts("article"));
+    expect(ends).toEqual([{ ok: true }]);
   });
 
   test("over an easy-reading article, a row not found holds the article with the notice, logged once", () => {

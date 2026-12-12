@@ -490,6 +490,7 @@ for (const list of [FULL, TITLE]) {
 // `edits`: PTT's changes besides the gone row; `arm`: how PTT answers the
 // skip's open (aid_navigation.openRow's second call this pull).
 const NOT_LOCATED = "Couldn't find this article in PTT's list right now";
+const TWINS = "Two articles have the same author and title; can't tell which one this is";
 const onSkipOpen = (page, how) => page.evaluate(how => {
   const app = window.__app;
   const openRow = app.aidNavigation.openRow;
@@ -515,8 +516,10 @@ const onSkipOpen = (page, how) => page.evaluate(how => {
 }, how);
 const SKIP_FAILURES = {
   // The row after the gone one is listed twice: another article (one that
-  // matches the search) takes its author, date and title.
+  // matches the search) takes its author, date and title, right beside it,
+  // so nothing in the list read tells them apart (twin_rows.js).
   'PTT lists the next row twice': {
+    notice: TWINS,
     edits: list => {
       const twin = seen(list, 2);
       return [{ num: twin.num + (list.kind ? -3 : 1), set: { author: twin.author, date: twin.date || '10/01', title: twin.title } }];
@@ -528,7 +531,7 @@ const SKIP_FAILURES = {
 };
 
 async function skipFails(page, list, failure) {
-  const { edits, arm } = SKIP_FAILURES[failure];
+  const { edits, arm, notice } = SKIP_FAILURES[failure];
   await readListToCard(page, list);
   await changeArticles(page, [...goneEdits(list, [1]), ...(edits ? edits(list) : [])]);
   if (arm) await arm(page);
@@ -538,7 +541,8 @@ async function skipFails(page, list, failure) {
   // The failure's notice, never the skip's hint.
   const hints = await recordedHints(page);
   expect(hints).not.toContain(SKIPPED(1));
-  expect(hints.some(h => h === ARTICLE_GONE || h.startsWith(NOT_LOCATED) || /失敗/.test(h))).toBe(true);
+  if (notice) expect(hints).toContain(notice);
+  else expect(hints.some(h => h === ARTICLE_GONE || h.startsWith(NOT_LOCATED) || /失敗/.test(h))).toBe(true);
   await expect(page.locator('[data-stack-layer]').filter({ hasText: `by ${seen(list, 0).author}.` })).toBeVisible();
 }
 

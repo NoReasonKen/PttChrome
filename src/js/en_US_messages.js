@@ -1342,6 +1342,9 @@ export const en_US = {
   "list_articleNotLocated": {
     "message": "Couldn't find this article in PTT's list right now. Pull down to refresh to retry"
   },
+  "list_articleTwins": {
+    "message": "Two articles have the same author and title; can't tell which one this is"
+  },
   "list_emptyUsers": {
     "message": "No users online"
   },
