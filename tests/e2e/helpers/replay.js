@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { installResizeObserverGuard } = require('./resize_observer_guard');
 const { installNativeGridGuard } = require('./native_grid_guard');
+const { installNewMail, resolveNewMail } = require('./offline_new_mail');
 const {
   beginImageRequest,
   endImageRequest,
@@ -94,12 +95,19 @@ function isBbsSocketUrl(raw) {
 // opts.neverOpenExceptHost='<host>'：同 neverOpen，但该 host 的 /bbs socket 照常开。
 //   模拟「直连被 Origin 白名单挡、经 proxy 却连得上」（连线失败诊断的 origin 分支，
 //   见 src/js/connection_probe.js）。
+// opts.newMail：PTT's 你有新信件 notice on every list and menu title row
+//   (helpers/offline_new_mail.js). Defaults to the adverse condition of the
+//   project or env OFFLINE_NEW_MAIL.
 async function installReplay(page, opts = {}) {
   const openHost = opts.neverOpenExceptHost || null;
   const neverOpen = opts.neverOpen === true || !!openHost;
   const isBbsSrc = isBbsSocketUrl.toString();
   await installResizeObserverGuard(page);
   await installNativeGridGuard(page, { mode: opts.nativeGridGuard });
+  const newMail = opts.newMail === undefined
+    ? resolveNewMail({ env: process.env, projectName: currentProjectName() })
+    : !!opts.newMail;
+  if (newMail) await installNewMail(page);
   // 文章工具側欄（pref enableArticleTools）是好讀文章右邊的浮層，會擋掉落在那裡的滑鼠
   // ⇒ 預設關，只有 article_tools.offline.spec.js 以 opts.articleTools 打開。
   // 手機推文列收進底部導覽（pref mobileCommentBarFold，預設開）：打開推文列的 spec 多半在驗
@@ -868,6 +876,7 @@ async function bootOffline(page, ptt, opts = {}) {  // eslint-disable-line no-un
     articleTools: !!opts.articleTools,
     commentBarFold: !!opts.commentBarFold,
     nativeGridGuard: opts.nativeGridGuard,
+    newMail: opts.newMail,
   });
   await installOfflineNetwork(page, { profile: offlineImageProfile(opts.imageProfile) });
   await page.goto('/');

@@ -238,6 +238,7 @@ jobs:
           retention-days: 14
 
   # 逆境圖片情境（慢／404／301／混合）：每個 PR 都必跑（test.yml 的 adverse job），所以一樣要重複輪測。
+  # The new-mail buckets (你有新信件 on every title row) run there too and repeat here.
   # matrix 比照 test.yml（slow 桶最慢再拆兩片）；一輪約 2～3 分，×10 輪仍在 timeout 內。
   # 每桶的 shard 必須 1..shards 一個不漏（守護 tests/unit/flaky_hunt_workflow.test.js）。
   e2e-adverse-repeat:
@@ -262,6 +263,14 @@ jobs:
             shard: 1
             shards: 1
           - bucket: offline-mixed
+            workers: 4
+            shard: 1
+            shards: 1
+          - bucket: offline-new-mail
+            workers: 4
+            shard: 1
+            shards: 1
+          - bucket: offline-mobile-new-mail
             workers: 4
             shard: 1
             shards: 1

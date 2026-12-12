@@ -23,7 +23,15 @@ const PORT = 8080;
 
 // 桶名必須與 playwright.config.js 的逆境 project 對齊；漂移由
 // tests/unit/adverse_runner_parse.test.js 擋下。
-export const ADVERSE_PROJECTS = ["offline-slow", "offline-broken", "offline-mixed"];
+// offline-new-mail／offline-mobile-new-mail draw PTT's 你有新信件 notice on every
+// title row instead of changing images (tests/e2e/helpers/offline_new_mail.js).
+export const ADVERSE_PROJECTS = [
+  "offline-slow",
+  "offline-broken",
+  "offline-mixed",
+  "offline-new-mail",
+  "offline-mobile-new-mail",
+];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -37,7 +45,12 @@ export function parseAdverseSpecs(source) {
     if (!m) return [];
     return [...m[1].matchAll(/['"]([^'"]+)['"]/g)].map((x) => x[1]);
   };
-  return { layout: grab("ADVERSE_LAYOUT_SPECS"), image: grab("ADVERSE_IMAGE_SPECS") };
+  return {
+    layout: grab("ADVERSE_LAYOUT_SPECS"),
+    image: grab("ADVERSE_IMAGE_SPECS"),
+    newMail: grab("ADVERSE_NEW_MAIL_SPECS"),
+    newMailMobile: grab("ADVERSE_NEW_MAIL_MOBILE_SPECS"),
+  };
 }
 
 // 一次 playwright 執行的結論。**真斷言失敗永遠不重試**——offline e2e 不接受 flaky，
@@ -73,6 +86,14 @@ export function parseArgs(argv) {
 // filters ＝ 使用者給的位置參數（playwright 的檔名 filter）。spec 模式下**不能**原封
 // 不動往下傳：每批自己已經帶一個檔名 filter，playwright 的多個位置參數是 OR ⇒ 每一批
 // 都會順便再跑一次那些檔案。所以這裡改成拿它來篩批次清單本身。
+// Each project's specs, as its testMatch in playwright.config.js lists them.
+function projectSpecs(project, specs) {
+  if (project === "offline-slow") return [...(specs.layout || []), ...(specs.image || [])];
+  if (project === "offline-new-mail") return specs.newMail || [];
+  if (project === "offline-mobile-new-mail") return specs.newMailMobile || [];
+  return specs.layout || [];
+}
+
 export function buildBatches({ batch, only }, specs = { layout: [], image: [] }, filters = []) {
   const projects = only || ADVERSE_PROJECTS;
   if (batch === "project") {
@@ -81,8 +102,7 @@ export function buildBatches({ batch, only }, specs = { layout: [], image: [] },
   const batches = [];
   for (const project of projects) {
     // Tier B（圖片本身當主題）只在 slow 跑，與 config 的 testMatch 一致。
-    const list = project === "offline-slow" ? [...specs.layout, ...specs.image] : specs.layout;
-    for (const spec of list) {
+    for (const spec of projectSpecs(project, specs)) {
       const file = spec.split("/").pop();
       if (filters.length && !filters.some((f) => file.includes(f) || f.includes(file))) continue;
       batches.push({ label: `${project}__${file}`, project, args: [file] });

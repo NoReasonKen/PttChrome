@@ -397,6 +397,33 @@ CI 另開平行 job（`.github/workflows/test.yml`）：`test-e2e-offline-advers
 `image_load_conditions.offline.spec.js` 刻意**不在**逆境清單裡：它自己逐條指定 profile
 （明確傳入優先序最高），放進去只會原封不動再跑一次。
 
+#### New-mail condition (`offline-new-mail`, `offline-mobile-new-mail`)
+
+While the user has unread mail, PTT draws 你有新信件 on a red background in the
+middle of every list and menu title row. On a board with a long 板主 list it
+reaches past col 60, inside the part of the title bar the app reads to tell a
+list or menu from other pages. These two buckets replay their specs with that
+notice drawn into every frame that paints such a title row, so a change that
+lets something on the title row break page detection fails here. Article
+screens and frames without a list or menu title bar pass unchanged.
+
+- Hook: `installReplay` (so `bootOffline` and `bootScenario` too) wraps
+  `App.onData` in the page with `helpers/new_mail_notice.js#withNewMailNotice`
+  (`helpers/offline_new_mail.js`). Frames fed by hand through
+  `window.__app.onData` get it as well; `window.__newMailFrames` counts the
+  frames rewritten.
+- On: the two project names, or `OFFLINE_NEW_MAIL=1` with any offline project
+  (`OFFLINE_NEW_MAIL=0` turns it off; `bootOffline(page, ptt, { newMail })`
+  overrides both for one test).
+- Specs: `ADVERSE_NEW_MAIL_SPECS` (desktop) and `ADVERSE_NEW_MAIL_MOBILE_SPECS`
+  in `playwright.config.js`: page changes and Back between the home dashboard,
+  lists and articles on the recorded C_Chat routes, whose notice reaches cols
+  60-61. `mobile_stack_not_followed` stays out: its own new-mail cases assert
+  where the notice is absent.
+- Run: `yarn test:e2e:offline:adverse --only=offline-new-mail,offline-mobile-new-mail`.
+  CI runs both as the third step of each adverse cell, sharded by the cell's
+  `slow_shard`.
+
 實測（2026-08-27，本機 Windows／chromium）：`offline` 215 passed **6.3m**、
 `offline:adverse` 189 passed **10.4m**（連跑兩輪結果一致）。CI 上這兩個 job 平行跑，牆鐘時間不變。
 

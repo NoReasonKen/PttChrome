@@ -137,8 +137,15 @@ export default defineConfig(({ command, mode }) => {
       // 明確開：Vite 8 預設是「偵測到 AI agent 才開」⇒ CI／人手跑的 dev server 行為不同
       //（offline harness 的 HMR 流量測試本機綠、CI 必紅）。守護 tests/unit/vite_forward_console.test.js。
       forwardConsole: true,
+      // No automatic reload on file change, in any development use: saving a
+      // source file (another agent's edit, a branch switch) used to reload every
+      // open page, which killed e2e pages mid-run and re-ran the phone's
+      // automatic login. The watcher stays on, so a manual reload or a new page
+      // still gets the edited code; restart the server after editing anyway.
+      // The Vite client socket stays open, so forwardConsole above still works.
+      hmr: false,
       watch: {
-        // build 產物與測試報告非 source：一旦被監看，e2e 進行中跑 `yarn build`
+        // build 產物與測試報告非 source：不必監看。原本被監看時，e2e 進行中跑 `yarn build`
         // 或 Playwright 寫報告會觸發 dev server 廣播 full reload，炸掉被測頁面。
         ignored: ['**/dist/**', '**/playwright-report/**', '**/test-results/**', '**/3rd_script/**', '**/.claude/worktrees/**'],
       },
