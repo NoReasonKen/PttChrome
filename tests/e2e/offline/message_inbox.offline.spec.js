@@ -13,6 +13,11 @@ const {
 } = require('../helpers/replay');
 const { startCapture, expectOnlyFence } = require('../helpers/capture');
 const { elementUnder } = require('../helpers/layout');
+const { installLongArticleSim } = require('../helpers/pmore_long_article');
+const chatRepliesFx = require('../../unit/fixtures/ptt_src_screens/waterball_chat_replies.json');
+const chatFullFx = require('../../unit/fixtures/ptt_src_screens/waterball_chat_full.json');
+const legacyOfoFx = require('../../unit/fixtures/ptt_src_screens_legacy/waterball_ofo.json');
+const legacyDefaultFx = require('../../unit/fixtures/ptt_src_screens_legacy/waterball_default.json');
 
 // 文字轉 Big5 位元組（同 helpers/main_menu.js 的做法：查 app 已載入的表）。
 async function feedBig5(page, text) {
@@ -101,85 +106,123 @@ test.describe('通知', () => {
     );
   });
 
-  // 回不是最新一位的寄件人：在原生回覆畫面裡按 ^R 換人。這裡模擬一對一模式的 ofo_my_write
-  //（mbbsd/wmsg.c：row 0「丟<id>:」、row 1「↑反擊對象↓」，^R 換下一位），驗真鍵盤路徑送出的
-  // 位元組、真 TermBuf 的 screenSettled 接線，以及換到對象就停手。
-  test('點較早寄件人的「回覆」：^R 換到他為止就停手', async ({ page }) => {
-    await feedBig5(page, waterball('friend01', '早'));
-    await feedBig5(page, waterball('friend02', '在嗎'));
-    await page.evaluate(() => {
-      const big5 = (t) =>
-        [...t]
-          .map((ch) => {
-            const c = ch.charCodeAt(0);
-            return c < 0x80
-              ? ch
-              : String.fromCharCode(window.lib.u2bArray[2 * c]) + String.fromCharCode(window.lib.u2bArray[2 * c + 1]);
-          })
-          .join('');
-      const order = ['friend02', 'friend01'];
-      let at = -1;
-      window.__sentLog = [];
-      window.__stubWSSent = (sent) => {
-        window.__sentLog.push(sent);
-        if (sent !== '\x12') return;
-        at = (at + 1) % order.length;
-        const screen =
-          '\x1b[1;1H\x1b[K丟' + order[at] + ':\x1b[2;30H\x1b[1;33;46m ↑反擊對象↓ \x1b[m';
-        setTimeout(() => window.__app.onData(big5(screen)), 30);
-      };
-    });
-    await page.locator('[data-inbox-bell]').click();
-    await replyOf(page, 'friend01').click();
-    await expect(page.locator('.inboxPanel')).toHaveCount(0);
-    // waitScreenSettled 等到這一幀的 settle 跑完：要多送第三下（把對象換回 friend02）就是在
-    // 那一刻送的。之後的對照鍵 x 證明前面只有兩下 ^R，而且焦點還在終端機、使用者可以直接打字。
-    await waitScreenSettled(page, { 0: '丟friend01:' });
+  // Replies played against upstream's own frames (tests/unit/fixtures, made by
+  // tools/ptt-src-screens from pttbbs source; docs/ptt-src-screens.md): the
+  // inbox holds alice, bob, carol (carol newest), as the scenes' seed sends
+  // them; PTT's screen starts as the scene's frame `from`; each key the app or
+  // the reader sends that the scene recorded next makes PTT draw that frame
+  // 30 ms later. Any other key draws nothing, as for a key PTT ignores. The
+  // fence key x then proves nothing more went out and the terminal keeps focus.
+  // Easy reading is off: over the main menu it shows the home dashboard, which
+  // refuses Ctrl+R (#191) as its article does (the last test below).
+  async function playScene(page, fx, from, senders = ['alice', 'bob', 'carol']) {
+    await ptt.applyPrefs(page, { enableEasyReading: false });
+    for (const id of senders) await feedBig5(page, waterball(id, `wb ${id}`));
+    const at = fx.frames.findIndex((f) => f.name === from);
+    expect(at).toBeGreaterThanOrEqual(0);
+    // A scene's first frame may draw the senders' alerts on row 24 (one ★ for
+    // all three, pfterm sends only what changed) before the main menu. The
+    // inbox holds the senders already, so that part (up to its last bell) is
+    // left out: the rest is the frame's own clear and menu, byte for byte.
+    const menu = fx.frames[0].bytes;
+    const alerts = menu.indexOf('\x1b[24;1H\x1b[1;33;46m');
+    const drawn = [alerts < 0 ? menu : menu.slice(0, alerts) + menu.slice(menu.lastIndexOf('\x07') + 1)];
+    for (let i = 1; i <= at; i++) drawn.push(fx.frames[i].bytes);
+    await feedRaw(page, drawn.join(''));
+    await page.evaluate(
+      ({ frames, at }) => {
+        let typed = '';
+        window.__sentLog = [];
+        window.__stubWSSent = (sent) => {
+          window.__sentLog.push(sent);
+          const next = frames[at + 1];
+          typed += sent;
+          if (!next || !next.keys.startsWith(typed)) typed = '';
+          else if (typed === next.keys) {
+            typed = '';
+            at++;
+            setTimeout(() => window.__app.onData(next.bytes), 30);
+          }
+        };
+      },
+      { frames: fx.frames.map((f) => ({ keys: f.keys, bytes: f.bytes })), at }
+    );
+  }
+  // PTT drew `rows` (row number → text) and the reply sent `keys` and nothing more.
+  // Waiting for `keys` first: a screen the reply ends on may also be one it
+  // passes (once around the tabs ends where it began).
+  async function expectReplyEnds(page, rows, keys) {
+    await expect.poll(() => page.evaluate(() => window.__sentLog.join(''))).toBe(keys);
+    await waitScreenSettled(page, rows);
     await page.keyboard.press('x');
     await expect.poll(() => page.evaluate(() => window.__sentLog.join(''))).toContain('x');
-    expect(await page.evaluate(() => window.__sentLog.join(''))).toBe('\x12\x12x');
+    expect(await page.evaluate(() => window.__sentLog.join(''))).toBe(keys + 'x');
+  }
+  const tapReply = async (page, from) => {
+    await page.locator('[data-inbox-bell]').click();
+    await replyOf(page, from).click();
+    await expect(page.locator('.inboxPanel')).toHaveCount(0);
+  };
+
+  // Before pttbbs d5d1a743: one-to-one mode's 「↑反擊對象↓」 list, ^R to the next.
+  test('older PTT, one-to-one list: ^R down to an earlier sender, then stop', async ({ page }) => {
+    await playScene(page, legacyOfoFx, 'menu');
+    await tapReply(page, 'bob');
+    await expectReplyEnds(page, { 0: '丟bob:' }, '\x12\x12');
   });
 
-  // pttbbs d5d1a743's chat window (chat.c#chat_ui_write): ^R opens one full-screen
-  // window on the newest sender's tab, its prompt `丟<id>: ` on row 23, and Tab
-  // moves to the next sender's tab. Proves the Tab key leaves through the real
-  // keyboard path as one byte and the reply stops on the target's tab.
-  test('reply to an earlier sender in the chat window: Tab until the prompt names them', async ({ page }) => {
-    await feedBig5(page, waterball('friend01', '早'));
-    await feedBig5(page, waterball('friend02', '在嗎'));
-    await page.evaluate(() => {
-      const big5 = (t) =>
-        [...t]
-          .map((ch) => {
-            const c = ch.charCodeAt(0);
-            return c < 0x80
-              ? ch
-              : String.fromCharCode(window.lib.u2bArray[2 * c]) + String.fromCharCode(window.lib.u2bArray[2 * c + 1]);
-          })
-          .join('');
-      const order = ['friend02', 'friend01'];
-      let at = -1;
-      window.__sentLog = [];
-      window.__stubWSSent = (sent) => {
-        window.__sentLog.push(sent);
-        if (sent !== '\x12' && sent !== '\t') return;
-        at = (at + 1) % order.length;
-        const id = order[at];
-        const screen =
-          '\x1b[2J\x1b[1;1H\x1b[1;37;46m 訊息對話 \x1b[1;33;44m ' + id + '\x1b[m' +
-          '\x1b[23;1H丟' + id + ': ' +
-          '\x1b[24;1H\x1b[34;46m 訊息對話 \x1b[m (Tab/S-Tab)切換對象 (^C/空行)離開' +
-          '\x1b[23;' + (id.length + 5) + 'H';
-        setTimeout(() => window.__app.onData(big5(screen)), 30);
-      };
-    });
-    await page.locator('[data-inbox-bell]').click();
-    await replyOf(page, 'friend01').click();
-    await expect(page.locator('.inboxPanel')).toHaveCount(0);
-    await waitScreenSettled(page, { 22: '丟friend01:' });
-    await page.keyboard.press('x');
-    await expect.poll(() => page.evaluate(() => window.__sentLog.join(''))).toContain('x');
-    expect(await page.evaluate(() => window.__sentLog.join(''))).toBe('\x12\tx');
+  // Before d5d1a743, default mode: the 訊息傳過去 prompt, then 訊息回顧 picked with ^R.
+  test('older PTT, 訊息回顧: ^R to the message of an earlier sender, then stop', async ({ page }) => {
+    await playScene(page, legacyDefaultFx, 'menu');
+    await tapReply(page, 'bob');
+    await expectReplyEnds(page, { 0: '訊息傳過去', 4: '>bob' }, '\x12\x12\x12');
+  });
+
+  // Since d5d1a743 (chat.c#chat_ui_write): one window, the prompt `丟<id>: ` on
+  // row 23 naming whom a line goes to, Tab to the next tab.
+  test('chat window: an earlier sender is one Tab from the newest', async ({ page }) => {
+    await playScene(page, chatRepliesFx, 'menu');
+    await tapReply(page, 'bob');
+    await expectReplyEnds(page, { 0: '訊息對話  bob', 22: '丟bob:' }, '\x12\t');
+  });
+
+  test('chat window: a second reply after writing to the first opens on the unread tab and goes past [全部]', async ({ page }) => {
+    await playScene(page, chatRepliesFx, 'menu');
+    await tapReply(page, 'bob');
+    await waitScreenSettled(page, { 22: '丟bob:' });
+    // The reader writes to bob and leaves the window with an empty line.
+    await page.keyboard.type('hi');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await waitScreenSettled(page, { 0: '主功能表' });
+    await tapReply(page, 'carol');
+    await expectReplyEnds(page, { 0: '訊息對話  carol', 22: '丟carol:' }, '\x12\thi\r\r\x12\t\t\t');
+  });
+
+  test('chat window: the newest sender, the window opening on the tab written last', async ({ page }) => {
+    await playScene(page, chatRepliesFx, 'r3-exit');
+    await tapReply(page, 'carol');
+    await expectReplyEnds(page, { 0: '訊息對話  carol', 22: '丟carol:' }, '\x12\t');
+  });
+
+  test('chat window: opening on [全部] whose prompt names the sender, ^R only', async ({ page }) => {
+    await playScene(page, chatRepliesFx, 'r5-exit');
+    await tapReply(page, 'alice');
+    await expectReplyEnds(page, { 1: '[全部]', 22: '丟alice:' }, '\x12');
+  });
+
+  // On the newest incoming sender's tab a ^R redraws nothing (write_ui_peek_key).
+  test('chat window still open on the newest sender after writing: Tab to another', async ({ page }) => {
+    await playScene(page, chatRepliesFx, 'r7-sent');
+    await tapReply(page, 'alice');
+    await expectReplyEnds(page, { 0: '訊息對話  alice', 22: '丟alice:' }, '\t\t');
+  });
+
+  test('chat window: a sender pushed out of its 16 tabs gets one round of Tabs, then the reply stops', async ({ page }) => {
+    const senders = ['alice', 'bob', 'carol', ...Array.from({ length: 14 }, (_, i) => `peer${String(i + 1).padStart(2, '0')}`)];
+    await playScene(page, chatFullFx, 'menu', senders);
+    await tapReply(page, 'alice');
+    await expectReplyEnds(page, { 0: '訊息對話  peer14', 22: '丟peer14:' }, '\x12' + '\t'.repeat(17));
   });
 
   // 新信提示走 screenSettled（App 的 TermBuf 接線），不是 onData 的位元組掃描。
@@ -225,4 +268,23 @@ test.describe('通知', () => {
     await waitScreenSettled(page, { 0: 'friend01' });
     await expect(page.locator('#messageInbox')).toHaveCount(0);
   });
+});
+
+// Easy reading's article refuses Ctrl+R (#160, docs/message-inbox.md「回覆」): the
+// reply sends nothing and says why; nothing follows when the reply gives up.
+test('回覆 in an easy-reading article: Ctrl+R refused with the hint, no byte sent', async ({ page }) => {
+  await bootOffline(page, ptt);
+  await ptt.applyPrefs(page, { enableEasyReading: true });
+  await feedBig5(page, waterball('friend01', '早'));
+  await feedBig5(page, waterball('friend02', '在嗎'));
+  await installLongArticleSim(page, { total: 30 });
+  await page.waitForFunction(() => window.__app.buf.pageState === 3);
+  await page.evaluate(() => window.__app.easyReading.enterEasyReading());
+  await page.waitForFunction(() => window.__app.view.useEasyReadingMode && window.__app.buf.pageLines.length > 0);
+  await page.locator('[data-inbox-bell]').click();
+  await startCapture(page);
+  await page.locator('.inboxItem', { has: page.locator('.inboxFrom', { hasText: 'friend01' }) }).locator('[data-inbox-reply]').click();
+  // The refusal and its hint come in the same call as the tap: anything it sent is logged by now.
+  await expect(page.locator('.ListHint')).toContainText('好讀模式目前不支援這個按鍵');
+  expect(await page.evaluate(() => window.__sentLog.join(''))).toBe('');
 });

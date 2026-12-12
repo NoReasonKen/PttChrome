@@ -11,7 +11,7 @@
 // fixtures/ptt_src_screens_legacy keeps screens upstream no longer draws (the
 // waterball reply prompt and one-to-one list before d5d1a743); generate.sh and the
 // nightly leave them alone.
-import { screenAt } from "./helpers/src_screens";
+import { screenAt, scenePlayer } from "./helpers/src_screens";
 import { classifyListScreen } from "../../src/js/list_session";
 import { boardEntryArms, boardNoteDecision } from "../../src/js/board_note_skip";
 import {
@@ -48,7 +48,10 @@ import legacyWaterballOfoFx from "./fixtures/ptt_src_screens_legacy/waterball_of
 import mainMenuNewMailFx from "./fixtures/ptt_src_screens/main_menu_newmail.json";
 import pushFx from "./fixtures/ptt_src_screens/push.json";
 import { classifyReplyScreen, nextReplyStep } from "../../src/js/waterball_reply";
-import { newMailOnScreen } from "../../src/js/message_inbox";
+import { newMailOnScreen, MessageInbox } from "../../src/js/message_inbox";
+import { STEP_TIMEOUT_MS } from "../../src/js/waterball_reply";
+import waterballChatRepliesFx from "./fixtures/ptt_src_screens/waterball_chat_replies.json";
+import waterballChatFullFx from "./fixtures/ptt_src_screens/waterball_chat_full.json";
 import { hasNewMail } from "../../src/js/home_dashboard";
 import { appBarFromFacts } from "../../src/js/mobile_app_bar";
 import { classifyPushScreen, detectIpLogged } from "../../src/js/push_screen";
@@ -542,6 +545,282 @@ describe("upstream pttbbs's waterball chat window (Tab in the former one-to-one 
     expect(step("ofo-3")).toEqual({ mode: "chat", selected: "alice", panel: false });
     expect(nextReplyStep(step("ofo-2"), "alice", "carol", 2)).toBe("next");
     expect(nextReplyStep(step("ofo-3"), "alice", "carol", 3)).toBe("done");
+  });
+});
+
+// Tapping 回覆 in the inbox (MessageInbox.reply) against PTT played back from
+// upstream's own frames (helpers/src_screens.js#scenePlayer): the keys the app
+// sends, the frame PTT ends on, and that the reply stops watching. A key the
+// scene did not record draws nothing, as PTT would for a key it ignores.
+const SENDERS = ["alice", "bob", "carol"];
+const FULL_SENDERS = [...SENDERS, ...Array.from({ length: 14 }, (_, i) => `peer${String(i + 1).padStart(2, "0")}`)];
+const R = "\x12";
+const TAB = "\t";
+const inboxWire = (from, msg) => u2b("\x1b[1;33;46m★" + from + "\x1b[0;1;37;45m " + msg + " \x1b[m\x1b[K");
+
+// `refuse`: the app keeps the key from PTT (easy reading's article refuses ^R).
+function tapReply(fx, from, target, { senders = SENDERS, refuse = false } = {}) {
+  const ptt = scenePlayer(fx, from);
+  if (refuse) ptt.view.sendKeyAsUser = (key) => ptt.sent.push(`refused ${key}`);
+  let watching = 0;
+  const add = ptt.buf.addEventListener.bind(ptt.buf);
+  const remove = ptt.buf.removeEventListener.bind(ptt.buf);
+  ptt.buf.addEventListener = (type, fn) => {
+    if (type === "screenSettled") watching++;
+    add(type, fn);
+  };
+  ptt.buf.removeEventListener = (type, fn) => {
+    if (type === "screenSettled") watching--;
+    remove(type, fn);
+  };
+  const inbox = new MessageInbox({ buf: ptt.buf, view: ptt.view });
+  // The inbox's own new-mail watch stays; count only the reply's.
+  const base = watching;
+  senders.forEach((id, i) => inbox.noteData(inboxWire(id, `wb ${i}`)));
+  const tap = (who) => {
+    const item = inbox.state.items.find((i) => i.from === who);
+    expect(inbox.reply(item)).toBe(true);
+  };
+  tap(target);
+  return { ptt, inbox, tap, watching: () => watching - base };
+}
+
+// The prompt above the footer: whom a line typed now goes to.
+const promptOf = (fx, name) => classifyReplyScreen(screenAt(fx, name).rowTexts);
+
+describe("replying from the inbox in upstream's chat window (waterball_chat_replies)", () => {
+  test("the scene's frames are the tabs upstream's chat_ui_write and Tab give", () => {
+    const tab = (name) => {
+      const rows = screenAt(waterballChatRepliesFx, name).rowTexts;
+      const sel = /\[([^\]]+)\]/.exec(rows[1]);
+      return [sel && sel[1], promptOf(waterballChatRepliesFx, name).selected];
+    };
+    // Every sender unread: the newest's tab.
+    expect(tab("r1-open")).toEqual(["carol", "carol"]);
+    // bob written and left: alice is the only unread tab; [全部] names the tab first in line (bob, written last).
+    expect(tab("r2-open")).toEqual(["alice", "alice"]);
+    expect(tab("r2-all")).toEqual(["全部", "bob"]);
+    // Nothing unread: the tab left last (carol, written to).
+    expect(tab("r3-open")).toEqual(["carol", "carol"]);
+    expect(tab("r4-open")).toEqual(["alice", "alice"]);
+    // Left on [全部]: it opens there, naming alice (written last).
+    expect(tab("r6-open")).toEqual(["全部", "alice"]);
+  });
+
+  test("the newest sender, the window opening on their unread tab: ^R only", () => {
+    const { ptt, watching } = tapReply(waterballChatRepliesFx, "menu", "carol");
+    ptt.settle();
+    expect(ptt.sent).toEqual([R]);
+    expect(ptt.frame).toBe("r1-open");
+    expect(watching()).toBe(0);
+  });
+
+  test("the second newest sender: ^R, one Tab", () => {
+    const { ptt, watching } = tapReply(waterballChatRepliesFx, "menu", "bob");
+    ptt.settle();
+    expect(ptt.sent).toEqual([R, TAB]);
+    expect(ptt.frame).toBe("r1-bob");
+    expect(watching()).toBe(0);
+  });
+
+  test("the third newest sender: ^R, two Tabs (waterball_ofo)", () => {
+    const { ptt, watching } = tapReply(waterballOfoFx, "menu", "alice");
+    ptt.settle();
+    expect(ptt.sent).toEqual([R, TAB, TAB]);
+    expect(ptt.frame).toBe("ofo-3");
+    expect(watching()).toBe(0);
+  });
+
+  test("a second reply after the first: the window opens on the unread alice and Tabs past [全部] to carol", () => {
+    const { ptt, tap, watching } = tapReply(waterballChatRepliesFx, "menu", "bob");
+    ptt.settle();
+    ptt.type("hi\r");
+    ptt.type("\r");
+    expect(ptt.frame).toBe("r1-exit");
+    tap("carol");
+    ptt.settle();
+    expect(ptt.sent).toEqual([R, TAB, R, TAB, TAB, TAB]);
+    expect(ptt.frame).toBe("r2-carol");
+    expect(watching()).toBe(0);
+  });
+
+  test("nothing unread: the window reopens on the tab written last", () => {
+    let t = tapReply(waterballChatRepliesFx, "r2-exit", "carol");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame]).toEqual([[R], "r3-open"]);
+    t = tapReply(waterballChatRepliesFx, "r2-exit", "alice");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame]).toEqual([[R, TAB, TAB], "r3-alice"]);
+    expect(t.watching()).toBe(0);
+  });
+
+  test("the newest sender while the window opens on another sender's tab: ^R, then Tab to them", () => {
+    const { ptt, watching } = tapReply(waterballChatRepliesFx, "r3-exit", "carol");
+    ptt.settle();
+    expect(ptt.sent).toEqual([R, TAB]);
+    expect(ptt.frame).toBe("r4-carol");
+    expect(watching()).toBe(0);
+  });
+
+  test("[全部] whose prompt names the target is where the reply stops", () => {
+    const { ptt, watching } = tapReply(waterballChatRepliesFx, "r4-exit", "alice");
+    ptt.settle();
+    expect(ptt.sent).toEqual([R, TAB, TAB]);
+    expect(ptt.frame).toBe("r5-all");
+    expect(watching()).toBe(0);
+  });
+
+  test("the window opening on [全部]: ^R only when it names the target, else Tab around", () => {
+    let t = tapReply(waterballChatRepliesFx, "r5-exit", "alice");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame]).toEqual([[R], "r6-open"]);
+    t = tapReply(waterballChatRepliesFx, "r5-exit", "bob");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame]).toEqual([[R, TAB, TAB, TAB], "r6-bob"]);
+    expect(t.watching()).toBe(0);
+  });
+
+  test("the window still open after writing: Tab from the tab it is on", () => {
+    const { ptt, watching } = tapReply(waterballChatRepliesFx, "r6-sent", "carol");
+    ptt.settle();
+    expect(ptt.sent).toEqual([TAB, TAB]);
+    expect(ptt.frame).toBe("r7-carol");
+    expect(watching()).toBe(0);
+  });
+
+  // On the newest incoming sender's tab a ^R redraws nothing (write_ui_peek_key).
+  test("the window still open on the newest sender's tab: Tab to another, nothing for them", () => {
+    let t = tapReply(waterballChatRepliesFx, "r7-sent", "alice");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame]).toEqual([[TAB, TAB], "r8-alice"]);
+    expect(t.watching()).toBe(0);
+    t = tapReply(waterballChatRepliesFx, "r7-sent", "carol");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame]).toEqual([[], "r7-sent"]);
+    expect(t.watching()).toBe(0);
+  });
+
+  test("another reply tapped before PTT answered takes over: only its Tabs follow", () => {
+    const { ptt, tap, watching } = tapReply(waterballChatRepliesFx, "menu", "alice");
+    tap("bob");
+    ptt.settle();
+    // The second ^R reaches the window as it opens: the scene has no frame for it.
+    expect(ptt.sent).toEqual([R, R, TAB]);
+    expect(ptt.frame).toBe("r1-bob");
+    expect(watching()).toBe(0);
+  });
+
+  test("the connection closing mid-reply (inbox reset) sends nothing more", () => {
+    const { ptt, inbox, watching } = tapReply(waterballChatRepliesFx, "menu", "alice");
+    inbox.reset();
+    ptt.settle();
+    expect([ptt.sent, ptt.frame, watching()]).toEqual([[R], "r1-open", 0]);
+  });
+
+  test("a frame that settles twice gets one Tab", () => {
+    const { ptt, watching } = tapReply(waterballChatRepliesFx, "menu", "bob");
+    expect(ptt.step()).toBe(true); // r1-open
+    expect(ptt.sent).toEqual([R, TAB]);
+    ptt.settleAgain();
+    expect(ptt.sent).toEqual([R, TAB]);
+    ptt.settle();
+    expect(ptt.frame).toBe("r1-bob");
+    expect(ptt.sent).toEqual([R, TAB]);
+    expect(watching()).toBe(0);
+  });
+});
+
+describe("replying from the inbox with more senders than the chat window keeps (waterball_chat_full)", () => {
+  test("the window keeps the 16 newest: bob, the oldest kept, is 15 Tabs on; [全部] follows him", () => {
+    expect(promptOf(waterballChatFullFx, "open").selected).toBe("peer14");
+    expect(promptOf(waterballChatFullFx, "tab-15").selected).toBe("bob");
+    expect(screenAt(waterballChatFullFx, "tab-16").rowTexts[0]).toContain("16");
+    const { ptt, watching } = tapReply(waterballChatFullFx, "menu", "bob", { senders: FULL_SENDERS });
+    ptt.settle();
+    expect(ptt.sent).toEqual([R, ...Array(15).fill(TAB)]);
+    expect(ptt.frame).toBe("tab-15");
+    expect(watching()).toBe(0);
+  });
+
+  test("alice has no tab: once around the 17 tabs, then the reply stops", () => {
+    const { ptt, watching } = tapReply(waterballChatFullFx, "menu", "alice", { senders: FULL_SENDERS });
+    ptt.settle();
+    expect(ptt.sent).toEqual([R, ...Array(17).fill(TAB)]);
+    expect(ptt.frame).toBe("tab-17");
+    expect(promptOf(waterballChatFullFx, "tab-17")).toEqual(promptOf(waterballChatFullFx, "open"));
+    expect(watching()).toBe(0);
+  });
+});
+
+describe("replying from the inbox on PTT before d5d1a743 (legacy frames)", () => {
+  test("default mode: the newest sender is the prompt's; the others are picked in 訊息回顧 with ^R", () => {
+    let t = tapReply(legacyWaterballDefaultFx, "menu", "carol");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame, t.watching()]).toEqual([[R], "prompt", 0]);
+    t = tapReply(legacyWaterballDefaultFx, "menu", "bob");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame, t.watching()]).toEqual([[R, R, R], "panel-2", 0]);
+    t = tapReply(legacyWaterballDefaultFx, "menu", "alice");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame, t.watching()]).toEqual([[R, R, R, R], "panel-3", 0]);
+  });
+
+  test("one-to-one mode: ^R down the list to the sender", () => {
+    let t = tapReply(legacyWaterballOfoFx, "menu", "carol");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame, t.watching()]).toEqual([[R], "ofo-1", 0]);
+    t = tapReply(legacyWaterballOfoFx, "menu", "bob");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame, t.watching()]).toEqual([[R, R], "ofo-2", 0]);
+    t = tapReply(legacyWaterballOfoFx, "menu", "alice");
+    t.ptt.settle();
+    expect([t.ptt.sent, t.ptt.frame, t.watching()]).toEqual([[R, R, R], "ofo-3", 0]);
+  });
+
+  test("one-to-one mode: a frame that settles twice gets one ^R", () => {
+    const { ptt, watching } = tapReply(legacyWaterballOfoFx, "menu", "alice");
+    expect(ptt.step()).toBe(true); // ofo-1
+    expect(ptt.sent).toEqual([R, R]);
+    ptt.settleAgain();
+    expect(ptt.sent).toEqual([R, R]);
+    ptt.settle();
+    expect([ptt.sent, ptt.frame, watching()]).toEqual([[R, R, R], "ofo-3", 0]);
+  });
+});
+
+describe("replying from the inbox when PTT shows nothing the reply knows", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test("^R refused (easy reading's article): no other key, the reply gives up after 3 s", () => {
+    const { ptt, watching } = tapReply(waterballChatRepliesFx, "menu", "bob", { refuse: true });
+    ptt.settle();
+    vi.advanceTimersByTime(STEP_TIMEOUT_MS - 1);
+    expect(watching()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(watching()).toBe(0);
+    expect(ptt.sent).toEqual(["refused r"]);
+    expect(ptt.frame).toBe("menu");
+  });
+
+  test("a key PTT draws nothing for: no further key, the reply gives up 3 s after it", () => {
+    // The window open on alice's tab, the scene's last frame: the Tab toward
+    // someone else draws nothing here.
+    const { ptt, watching } = tapReply(waterballChatRepliesFx, "r8-alice", "nobody", { senders: [...SENDERS, "nobody"] });
+    ptt.settle();
+    expect(ptt.sent).toEqual([TAB]);
+    vi.advanceTimersByTime(STEP_TIMEOUT_MS);
+    expect(watching()).toBe(0);
+    expect(ptt.sent).toEqual([TAB]);
+  });
+
+  test("each key restarts the 3 s: a slow PTT that answers every key within it still gets the reply through", () => {
+    const { ptt, watching } = tapReply(waterballChatRepliesFx, "r1-exit", "carol");
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(STEP_TIMEOUT_MS - 1);
+      expect(ptt.step()).toBe(true);
+    }
+    expect([ptt.sent, ptt.frame, watching()]).toEqual([[R, TAB, TAB, TAB], "r2-carol", 0]);
   });
 });
 

@@ -111,6 +111,9 @@ export function startWaterballReply(core, target, latest, opts) {
   let steps = 0;
   let timer = null;
   let ended = false;
+  // The screen the last key was sent on: settling again unchanged is not PTT's
+  // answer to it (a repaint, the cursor parked late), so it gets no second key.
+  let pressedOn = null;
 
   const finish = (outcome) => {
     if (ended) return;
@@ -119,27 +122,46 @@ export function startWaterballReply(core, target, latest, opts) {
     buf.removeEventListener('screenSettled', onSettled);
     onEnd(outcome);
   };
-  const press = (key) => {
+  const screenRows = () => {
+    const rows = [];
+    for (let i = 0; i < buf.rows; i++) rows.push(buf.getRowText(i));
+    return rows;
+  };
+  const press = (key, rows) => {
+    pressedOn = rows.join('\n');
     if (timer) clearTimer(timer);
     timer = setTimer(() => finish('timeout'), STEP_TIMEOUT_MS);
     if (key.mods) view.sendKeyAsUser(key.key, key.mods);
     else view.sendKeyAsUser(key.key);
   };
   function onSettled() {
-    const rows = [];
-    for (let i = 0; i < buf.rows; i++) rows.push(buf.getRowText(i));
+    const rows = screenRows();
+    if (rows.join('\n') === pressedOn) return;
     const screen = classifyReplyScreen(rows);
     const step = nextReplyStep(screen, target, latest, steps);
     if (step === 'wait') return;
     if (step === 'next') {
       steps++;
-      press(switchKey(screen));
+      press(switchKey(screen), rows);
     } else {
       finish(step);
     }
   }
 
   buf.addEventListener('screenSettled', onSettled);
-  press(CTRL_R);
+  // The chat window may still be open (a line just written to someone): ^R
+  // there only jumps to the newest sender's tab, and on that tab redraws
+  // nothing, so the reply starts from the tab the window is on.
+  const rows = screenRows();
+  const open = classifyReplyScreen(rows);
+  if (open && open.mode === 'chat') {
+    if (open.selected === target) finish('done');
+    else {
+      steps++;
+      press(TAB, rows);
+    }
+  } else {
+    press(CTRL_R, rows);
+  }
   return () => finish('cancel');
 }

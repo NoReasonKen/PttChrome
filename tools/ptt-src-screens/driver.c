@@ -92,6 +92,19 @@ int __wrap_ipc_check_reconnect(void)
     return 0;
 }
 
+// A waterball written in the chat window goes to ipc.svc
+// (common/bbs/message.c#write_message_full → ipc_wmsg_send). generate.sh links
+// with --wrap=ipc_wmsg_send and the driver answers as a service that delivered
+// it, so the window records the line and moves its sender's tab first, as on PTT.
+int __wrap_ipc_wmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
+                         uint32_t flags, const char *from_userid, pid_t from_pid,
+                         int from_uslot, int msgmode, const char *text)
+{
+    (void)to_userid; (void)to_pid; (void)to_person; (void)flags;
+    (void)from_userid; (void)from_pid; (void)from_uslot; (void)msgmode; (void)text;
+    return 0;
+}
+
 // PTT keeps read marks in readmark.svc, which mbbsd requires since ptt/pttbbs
 // e0f8b7c8 (no more .brc3 files in home). Unreachable, the list shows a pause
 // ("文章已讀資料服務無法連線…") and then counts every post as read. generate.sh links
@@ -162,7 +175,9 @@ static char fav_names[MAX_FAV][IDLEN + 1];
 static int fav_count = 0;
 
 // 水球只在 wmsg 入口才送進來：其他場景的畫面不能被它改到（fixture 要逐位元組不變）。
-#define MAX_WB MAX_MSGS
+// More than the chat window keeps (chat.c#CHAT_MAX_PEERS = 16), so a scene can
+// push its oldest sender out.
+#define MAX_WB 24
 static char wb_from[MAX_WB][IDLEN + 1];
 static char wb_text[MAX_WB][76];
 static int wb_count = 0;

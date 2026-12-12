@@ -221,3 +221,41 @@ describe("startWaterballReply", () => {
     expect(t.ends).toEqual(["cancel"]);
   });
 });
+
+// An angel's tab in the chat window prompts with angel.c#angel_wmsg_reply's
+// PROMPT_ANGEL_AGAIN (to one's angel) or PROMPT_ANGEL_ANSWER (to a master), not
+// `丟<id>: `: the reply does not know whom a line goes to there and sends nothing.
+describe("the chat window on an angel's tab", () => {
+  const angelTab = (prompt) => {
+    const rows = chatWindow("bbb");
+    rows[22] = prompt;
+    return rows;
+  };
+
+  test.each(["再問一次: ", "回答小主人: "])("prompt %s is not a reply target", (prompt) => {
+    expect(classifyReplyScreen(angelTab(prompt))).toBeNull();
+  });
+
+  test("opening on it: no further key, the reply gives up after the step timeout", () => {
+    vi.useFakeTimers();
+    try {
+      const sent = [];
+      const ends = [];
+      const buf = Object.assign(new EventTarget(), { rows: 24, screen: [] });
+      buf.getRowText = (i) => buf.screen[i] || "";
+      startWaterballReply({ buf, view: { sendKeyAsUser: (k) => sent.push(k) } }, "aaa", "aaa", {
+        onEnd: (o) => ends.push(o),
+      });
+      buf.screen = angelTab("再問一次: ");
+      buf.dispatchEvent(new CustomEvent("screenSettled"));
+      expect(STEP_TIMEOUT_MS).toBe(3000);
+      vi.advanceTimersByTime(STEP_TIMEOUT_MS - 1);
+      expect(ends).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(ends).toEqual(["timeout"]);
+      expect(sent).toEqual(["r"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
