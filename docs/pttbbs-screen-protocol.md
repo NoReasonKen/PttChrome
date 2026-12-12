@@ -639,6 +639,7 @@ the client then holds the article with a message (`articleMovie_lost`) instead o
   第二段之所以是 `0;1;37;45` 而非 source 的 `37;45`：fg 回到預設 7 觸發 `fterm_chattr` 的 reset，
   再由 `FTCONF_WORKAROUND_BOLD` 補印 `37`。尾端的 `ESC[K` 只有新訊息比前一則**短**時才會送 ⇒ 不可當必要條件。
 - **client 指紋**：無 in-flight ∧ 非使用者觸發的 settle，髒列集合 ⊆ {底列}（msg_occupied>0 時上移一列），且該列以反白 `★` 帶 `1;33;46`／`1;37;46` 色起頭。dogetch 等待中即時觸發（`io.c`），可出現在任何畫面。
+- **Upstream d5d1a743 and later** (CONFIRMED by reading `mbbsd/chat.c` at a9cb22a6; whether PTT's production server runs it is unknown): waterballs arrive from ipc.svc (`chat_on_write_deliver`), and `format_write_alert` keeps the alert literal above. Inside the ^R chat window (`chat_ui_write`, `chat_nonmodal`) a waterball from the sender on screen (or any sender on [全部]) goes into the window's history instead of the alert row; one from another sender still gets the alert row (`write_ui_handle_incoming`). The reply window itself: row 0 and the last row carry the 訊息對話 caption (`vs_draw_hdr2`, `vs_footer`), row 1 the tabs, the second-to-last row the prompt `丟<id>: ` (`write_ui_prompt`); Tab/^F next tab, S-Tab/^G previous, ^R on [全部] picks an older incoming message, ^R on a sender's tab jumps to the latest incoming sender and redraws nothing when already there. The app reads it in `waterball_reply.js` (`docs/message-inbox.md`).
 
 ## 10. last-read 高亮（readdoent title-match，CONFIRMED）
 

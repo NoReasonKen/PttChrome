@@ -150,6 +150,33 @@ describe("回覆（只代按使用者自己會按的 Ctrl+R）", () => {
     expect(sent).toEqual([["r", { ctrlKey: true }], ["r", { ctrlKey: true }]]);
   });
 
+  // pttbbs d5d1a743's chat window opens on the tab last written to when nothing
+  // is unread (chat.c#chat_ui_write), so even the newest sender's reply checks
+  // the prompt and switches tabs when it names someone else.
+  test("newest sender, chat window opened on another tab: Tab until the prompt names them", () => {
+    const sent = [];
+    const buf = Object.assign(new EventTarget(), { rows: 24, screen: [] });
+    buf.getRowText = (i) => buf.screen[i] || "";
+    const show = (id) => {
+      buf.screen = Array.from({ length: 24 }, () => "");
+      buf.screen[0] = ` 訊息對話  ${id}`;
+      buf.screen[22] = `丟${id}: `;
+      buf.screen[23] = " 訊息對話  (Tab/S-Tab)切換對象 (PgUp/PgDn)回顧 (^Z)說明     (^C/空行)離開 ";
+      buf.dispatchEvent(new CustomEvent("screenSettled"));
+    };
+    const inbox = new MessageInbox({
+      buf,
+      view: { sendKeyAsUser: (key, mods) => sent.push([key, mods]) }
+    });
+    inbox.noteData(wire("aaa", "一"));
+    inbox.noteData(wire("bbb", "二"));
+    expect(inbox.reply(inbox.state.items.find((i) => i.from === "bbb"))).toBe(true);
+    show("aaa");
+    show("bbb");
+    show("aaa");
+    expect(sent).toEqual([["r", { ctrlKey: true }], ["Tab", undefined]]);
+  });
+
   test("最新一則是廣播時，最新一位寄件人仍是最後丟水球的人", () => {
     const { inbox } = make();
     inbox.noteData(wire("aaa", "一"));

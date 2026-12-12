@@ -8,8 +8,23 @@ import {
   nextReplyStep,
   startWaterballReply,
   MAX_SWITCH_STEPS,
+  MAX_CHAT_SWITCH_STEPS,
   STEP_TIMEOUT_MS,
 } from "../../src/js/waterball_reply";
+
+// Since pttbbs d5d1a743 (chat.c#chat_ui_write): one full-screen window. Row 0 the
+// 訊息對話 header (vs_draw_hdr2), row 1 the tabs, the prompt `丟<id>: ` on the
+// second-to-last row (write_ui_prompt), the 訊息對話 footer on the last row.
+const chatWindow = (id, rows = 24) => {
+  const screen = Array.from({ length: rows }, () => "");
+  screen[0] = ` 訊息對話  ${id}`;
+  screen[1] = `  全部  [${id}]  zzz*`;
+  screen[2] = "[12/12 05:00] zzz: 你好";
+  screen[rows - 3] = "──────────── ^Z 說明 ^C 離開 ";
+  screen[rows - 2] = `丟${id}: `;
+  screen[rows - 1] = " 訊息對話  (Tab/S-Tab)切換對象 (PgUp/PgDn)回顧 (^Z)說明     (^C/空行)離開 ";
+  return screen;
+};
 
 const OFO_LIST = "                             ↑反擊對象↓ ";
 const ofo = (id) => [`丟${id}:`, OFO_LIST, "                            > aaa", "                              bbb"];
@@ -40,6 +55,19 @@ describe("classifyReplyScreen", () => {
     });
   });
 
+  test("chat window: the prompt above the footer names the reply target", () => {
+    expect(classifyReplyScreen(chatWindow("bbb"))).toEqual({ mode: "chat", selected: "bbb", panel: false });
+    expect(classifyReplyScreen(chatWindow("bbb", 40))).toEqual({ mode: "chat", selected: "bbb", panel: false });
+  });
+
+  test.each([
+    ["chat window without the 訊息對話 header", ["作者 someone", ...chatWindow("aaa").slice(1)]],
+    ["chat window without the 訊息對話 footer", [...chatWindow("aaa").slice(0, 23), "請按任意鍵繼續"]],
+    ["chat window whose prompt is not 丟<id>: (an angel's)", [...chatWindow("aaa").slice(0, 22), "問小天使: ", chatWindow("aaa")[23]]],
+  ])("not recognized: %s", (_name, rows) => {
+    expect(classifyReplyScreen(rows)).toBeNull();
+  });
+
   test.each([
     ["文章內文剛好有「丟xxx:」但沒有反擊對象名單", ["丟aaa: 這是內文", "作者 someone"]],
     ["一般畫面", ["【主功能表】", "", ""]],
@@ -67,6 +95,19 @@ describe("nextReplyStep", () => {
   test("換滿一輪還找不到 ⇒ 停手", () => {
     expect(nextReplyStep({ mode: "ofo", selected: "bbb" }, "aaa", "bbb", MAX_SWITCH_STEPS - 1)).toBe("next");
     expect(nextReplyStep({ mode: "ofo", selected: "bbb" }, "aaa", "bbb", MAX_SWITCH_STEPS)).toBe("stop");
+  });
+
+  test("chat window: done once the prompt names the target, whoever is newest", () => {
+    expect(nextReplyStep({ mode: "chat", selected: "aaa", panel: false }, "aaa", "bbb", 1)).toBe("done");
+    // The window may open on another tab (the one last written to): switch even for the newest sender.
+    expect(nextReplyStep({ mode: "chat", selected: "aaa", panel: false }, "bbb", "bbb", 0)).toBe("next");
+  });
+
+  test("chat window: gives up after every tab (16 senders and [全部]) went by", () => {
+    const s = { mode: "chat", selected: "bbb", panel: false };
+    expect(MAX_CHAT_SWITCH_STEPS).toBe(17);
+    expect(nextReplyStep(s, "aaa", "bbb", MAX_CHAT_SWITCH_STEPS - 1)).toBe("next");
+    expect(nextReplyStep(s, "aaa", "bbb", MAX_CHAT_SWITCH_STEPS)).toBe("stop");
   });
 
   test("認不出 ⇒ 等（不送鍵）", () => {
@@ -117,6 +158,24 @@ describe("startWaterballReply", () => {
     expect(t.ends).toEqual(["done"]);
   });
 
+  test("chat window: Tab to the next sender's tab until the prompt names the target", () => {
+    const t = setup();
+    startWaterballReply({ buf: t.buf, view: t.view }, "aaa", "ccc", { onEnd: t.onEnd });
+    t.show(chatWindow("ccc"));
+    t.show(chatWindow("bbb"));
+    t.show(chatWindow("aaa"));
+    expect(t.sent).toEqual(["r^", "Tab", "Tab"]);
+    expect(t.ends).toEqual(["done"]);
+  });
+
+  test("chat window: the target is not among the tabs ⇒ stop after one round", () => {
+    const t = setup();
+    startWaterballReply({ buf: t.buf, view: t.view }, "zzz", "aaa", { onEnd: t.onEnd });
+    for (let i = 0; i < 40 && !t.ends.length; i++) t.show(chatWindow(i % 2 ? "bbb" : "aaa"));
+    expect(t.ends).toEqual(["stop"]);
+    expect(t.sent).toEqual(["r^", ...Array(MAX_CHAT_SWITCH_STEPS).fill("Tab")]);
+  });
+
   test("按下第一下時先停一次舊畫面（好讀切原生鏡像）：不送鍵，等 PTT 的回應", () => {
     const t = setup();
     startWaterballReply({ buf: t.buf, view: t.view }, "aaa", "bbb", { onEnd: t.onEnd });
@@ -160,5 +219,43 @@ describe("startWaterballReply", () => {
     t.show(ofo("bbb"));
     expect(t.sent).toEqual(["r^"]);
     expect(t.ends).toEqual(["cancel"]);
+  });
+});
+
+// An angel's tab in the chat window prompts with angel.c#angel_wmsg_reply's
+// PROMPT_ANGEL_AGAIN (to one's angel) or PROMPT_ANGEL_ANSWER (to a master), not
+// `丟<id>: `: the reply does not know whom a line goes to there and sends nothing.
+describe("the chat window on an angel's tab", () => {
+  const angelTab = (prompt) => {
+    const rows = chatWindow("bbb");
+    rows[22] = prompt;
+    return rows;
+  };
+
+  test.each(["再問一次: ", "回答小主人: "])("prompt %s is not a reply target", (prompt) => {
+    expect(classifyReplyScreen(angelTab(prompt))).toBeNull();
+  });
+
+  test("opening on it: no further key, the reply gives up after the step timeout", () => {
+    vi.useFakeTimers();
+    try {
+      const sent = [];
+      const ends = [];
+      const buf = Object.assign(new EventTarget(), { rows: 24, screen: [] });
+      buf.getRowText = (i) => buf.screen[i] || "";
+      startWaterballReply({ buf, view: { sendKeyAsUser: (k) => sent.push(k) } }, "aaa", "aaa", {
+        onEnd: (o) => ends.push(o),
+      });
+      buf.screen = angelTab("再問一次: ");
+      buf.dispatchEvent(new CustomEvent("screenSettled"));
+      expect(STEP_TIMEOUT_MS).toBe(3000);
+      vi.advanceTimersByTime(STEP_TIMEOUT_MS - 1);
+      expect(ends).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(ends).toEqual(["timeout"]);
+      expect(sent).toEqual(["r"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

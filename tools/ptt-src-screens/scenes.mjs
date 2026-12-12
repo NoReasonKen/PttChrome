@@ -10,6 +10,17 @@
 //     那正是要抓的。
 export const COLS = 80;
 
+// One reply in the chat window (waterball_chat_replies): ^R unless the window is
+// already open, then one Tab per further tab; `write` sends a line, `exit` leaves
+// with an empty line. Frames are named <reply>-<tab> (the tab the prompt is on
+// by upstream's logic; the test checks it), <reply>-sent and <reply>-exit.
+function chatReply(reply, tabs, { write = false, exit = false, open = false } = {}) {
+  const steps = tabs.map((tab, i) => ({ keys: i === 0 && !open ? '\x12' : '\t', name: `${reply}-${tab}` }));
+  if (write) steps.push({ keys: 'hi\r', name: `${reply}-sent` });
+  if (exit) steps.push({ keys: '\r', name: `${reply}-exit` });
+  return steps;
+}
+
 // #208 stage 2 (compose_quote.js): reply, keep the title, answer the quote
 // prompt, read the editor (`reading` holds the keys that page or move the
 // margin), then leave without saving and open the article again.
@@ -309,6 +320,44 @@ export const SCENES = [
       { keys: '\x12', name: 'ofo-1' },
       { keys: '\t', name: 'ofo-2' },
       { keys: '\t', name: 'ofo-3' },
+    ],
+  },
+  {
+    // The chat window across replies from the inbox (waterball_reply.js), each
+    // step the key the app or the reader sends. Senders alice, bob, carol (seed
+    // order, carol newest). rN-* is the Nth reply: ^R opens the window on the
+    // newest unread sender's tab, else on the tab it was left on (chat.c#
+    // chat_ui_write); Tab moves one tab on, [全部] after the last sender; the
+    // reader writes `hi` (the sender's tab moves first) and leaves with an empty
+    // line. r7 and r8 start with the window still open after writing.
+    file: 'waterball_chat_replies',
+    entry: 'wmsg:default',
+    rows: 24,
+    steps: [
+      { name: 'menu' },
+      ...chatReply('r1', ['open', 'bob'], { write: true, exit: true }),
+      ...chatReply('r2', ['open', 'all', 'bob', 'carol'], { write: true, exit: true }),
+      ...chatReply('r3', ['open', 'bob', 'alice'], { write: true, exit: true }),
+      ...chatReply('r4', ['open', 'carol'], { exit: true }),
+      ...chatReply('r5', ['open', 'bob', 'all'], { write: true, exit: true }),
+      ...chatReply('r6', ['open', 'alice', 'carol', 'bob'], { write: true }),
+      ...chatReply('r7', ['alice', 'carol'], { write: true, open: true }),
+      ...chatReply('r8', ['bob', 'alice'], { open: true }),
+    ],
+  },
+  {
+    // More senders than the chat window keeps: 14 more after the shared seed's
+    // three, so the window holds the 16 newest (chat.c#CHAT_MAX_PEERS) and alice,
+    // the oldest, has no tab. ^R opens peer14's tab; 17 Tabs go once around the
+    // 16 tabs and [全部] back to it.
+    file: 'waterball_chat_full',
+    entry: 'wmsg:default',
+    rows: 24,
+    seed: Array.from({ length: 14 }, (_, i) => `W\tpeer${String(i + 1).padStart(2, '0')}\tmsg ${i + 1}`),
+    steps: [
+      { name: 'menu' },
+      { keys: '\x12', name: 'open' },
+      ...Array.from({ length: 17 }, (_, i) => ({ keys: '\t', name: `tab-${i + 1}` })),
     ],
   },
   {

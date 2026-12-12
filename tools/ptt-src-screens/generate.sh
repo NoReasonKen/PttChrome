@@ -54,11 +54,11 @@ for o in "$O"/*.o; do
 done
 clang -g -O0 -w $INC -DBBSHOME='"/root"' -c "$HERE/driver.c" -o "$OUT/driver.o" || exit 2
 # --wrap：driver.c 接住 upstream 等 stdin 的阻塞點，在 stdout 標出幀尾（WAIT_MARK，見 driver.c）。
-# --wrap=ipc_check_reconnect stands in for PTT's ipc.svc (see driver.c).
+# --wrap=ipc_check_reconnect,ipc_wmsg_send stand in for PTT's ipc.svc (see driver.c).
 # --wrap=passwd_query/passwd_load_user answer from the driver's account table (see driver.c).
 # --wrap=svc_connect stands in for PTT's readmark.svc (see driver.c).
 # shellcheck disable=SC2086
-clang -o "$OUT/driver" -Wl,--wrap=read,--wrap=select,--wrap=poll,--wrap=ipc_check_reconnect,--wrap=passwd_query,--wrap=passwd_load_user,--wrap=svc_connect "$OUT/driver.o" "$OUT/mbbsd_nomain.o" $OBJS "$OUT/vers.o" \
+clang -o "$OUT/driver" -Wl,--wrap=read,--wrap=select,--wrap=poll,--wrap=ipc_check_reconnect,--wrap=ipc_wmsg_send,--wrap=passwd_query,--wrap=passwd_load_user,--wrap=svc_connect "$OUT/driver.o" "$OUT/mbbsd_nomain.o" $OBJS "$OUT/vers.o" \
   $BOF -L../common/bbs -L../common/sys -L../common/osdep -lcmbbs -lcmsys -losdep -lrt -pthread || exit 2
 
 iconv -f UTF-8 -t BIG5 "$HERE/seed.tsv" >"$OUT/seed.big5" || exit 2

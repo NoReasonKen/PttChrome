@@ -326,6 +326,8 @@ MessageInbox.prototype = {
   // ofo_my_write 預設選 swater[0]，swater_get_slot 每收一則就把寄件人提到 [0]）⇒ 回他只按一下。
   // 回別人：在原生回覆畫面裡再按 ^R 換到他為止，每一下都要從畫面認出模式與目前的對象，
   // 認不出就停手（waterball_reply.js）。回傳有沒有開始。
+  // Since pttbbs d5d1a743 the first ^R opens a chat window that can sit on
+  // another sender's tab; waterball_reply.js then presses Tab instead of ^R.
   canReply: function(item) {
     return !!item && item.kind === 'waterball' && !!item.from;
   },
@@ -337,11 +339,14 @@ MessageInbox.prototype = {
     if (!view || typeof view.sendKeyAsUser !== 'function') return false;
     this.setOpen(false);
     const latest = latestSender(this._state.items);
-    if (item.from === latest) {
+    const canWatch = !!core.buf && typeof core.buf.addEventListener === 'function';
+    // pttbbs d5d1a743's chat window may open on the tab last written to, so the
+    // newest sender's reply also watches the screen when it can.
+    if (item.from === latest && !canWatch) {
       view.sendKeyAsUser('r', { ctrlKey: true });
       return true;
     }
-    if (!core.buf || typeof core.buf.addEventListener !== 'function') return false;
+    if (!canWatch) return false;
     if (this._cancelReply) this._cancelReply();
     const self = this;
     this._cancelReply = startWaterballReply(core, item.from, latest, {
