@@ -3,15 +3,23 @@
 // 設計、限制與部署見 docs/ptt-headlines.md。
 //
 // 一輪（round）的流程，全部分數用同一個「本輪時間」now：
-//   1. 抓 hotboards.html，看板人氣 ≥ 1000（PTT 顯示「爆!」）→ 頭條 25 篇，
+//   1. 抓 hotboards.html，看板人氣 ≥ 1000（PTT 顯示「爆!」）→ 頭條 25 篇（N），
 //      否則 人氣/100 四捨五入（< 50 ⇒ 0 篇，不處理）。人氣高的板先處理。
-//   2. 每板搜尋 recommend:11（推文分數 > 10），往舊翻到超過 24 小時為止。
+//      同一個 task 用一次 D1 讀各板上一輪頭條的第 N 篇（分子和發文時間），用本輪的 now 重算它的分數 S，
+//      記在 job.boards[板].s。上一輪沒有頭條或不到 N 篇 ⇒ S ＝ 0。
+//   2. 候選門檻依板、依文章年齡：thr(年齡) ＝ ceil(0.4 ×（S × (小時 + 1.5)^1.5 ＋ 2）)，夾在 2–11（threshold）。
+//      S × (小時 + 1.5)^1.5 是這個年齡要追上第 N 篇需要的分子，＋2 換回列表推文分數，取它的 0.4 倍當下限。
+//      年齡越大門檻越高（不會變低）。S ＝ 0 ⇒ 每個年齡都是 2。
+//      ptt.cc 的 search?q=recommend:T 回傳列表推文分數 ≥ T 的文章，由新到舊、一頁 20 篇（searchPlan）：
+//      - 第一段 recommend:thr(24 小時)，往舊翻到超過 24 小時為止；
+//      - thr(0) < thr(24 小時) 時第二段 recommend:thr(0)，往舊翻到超過「門檻還低於 thr(24 小時)」的最大年齡（＋5 分鐘）。
+//      兩段的列合併（依 file 去重），只留列表推文分數 ≥ thr(年齡) 的（搜尋時就濾，只存合格的列）。
 //   3. 到期的文章（從沒抓過內文，或離上次抓已滿重抓間隔：發文 < 6 小時每輪、6–12 小時每 60 分鐘、
 //      12–18 小時每 90 分鐘、18–24 小時每 120 分鐘）全部抓內文頁數 推／噓／→（DETAIL_TOP 可設上限）。
 //   4. 分子：抓過內文 ⇒ 最後一次的 推 + 0.5→ − 0.5噓 − 2；沒有 ⇒ 列表推文分數 − 2。
-//      分數 ＝ 分子 / (小時 + 1)^1.5。
+//      分數 ＝ 分子 / (小時 + 1.5)^1.5。
 //   5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子、用新的 now 重算；24 小時內的
-//      一律以本輪搜尋結果為準（搜不到 ⇒ 推文分數已 ≤ 10 或被刪，移出頭條）。
+//      一律以本輪搜尋結果為準（搜不到 ⇒ 推文分數已低於門檻或被刪，移出頭條）。
 //   6. 本輪沒處理到的看板（人氣掉到 50 以下）移除頭條。
 //
 // Workers 免費方案限制：一次執行最多 50 個 subrequest（ptt.cc 的 fetch 和 D1 呼叫都算，
@@ -30,8 +38,21 @@ import { Buffer } from "node:buffer";
 
 export const PTT = "https://www.ptt.cc";
 export const HOT_URL = `${PTT}/bbs/hotboards.html`;
-export const MIN_RECOMMEND = 11;
 export const WINDOW_SEC = 24 * 3600;
+// 分數的時間衰減：分子 / (小時 + DECAY_OFFSET)^DECAY_POWER。2026-12-14 由 (小時 + 1) 改成 (小時 + 1.5)
+// （研究數字見 docs/ptt-headlines.md）。
+export const DECAY_OFFSET = 1.5;
+export const DECAY_POWER = 1.5;
+// 候選門檻（threshold）：上一輪第 N 篇的分數 S 換算成這個年齡要的列表推文分數，取 FLOOR_K 倍，
+// 夾在 MIN_THRESHOLD–MAX_THRESHOLD。MAX_THRESHOLD 11 就是原本固定的 recommend:11。
+export const FLOOR_K = 0.4;
+export const MIN_THRESHOLD = 2;
+export const MAX_THRESHOLD = 11;
+// 第二段搜尋多翻的年齡（秒）：算出來的邊界加一個 5 分鐘的步長，浮點誤差不會漏掉邊界上的文章。
+export const PASS2_SLACK_SEC = 5 * 60;
+// 第二段搜尋的頁存在 seen 的頁碼 ＝ PASS2_PAGE ＋ 頁數（要大於 MAX_SEARCH_PAGES）：跟第一段的頁分開，
+// 重試只蓋掉自己；排在第一段之後，mergeCandidates 去重時留第二段（較晚抓的）。
+export const PASS2_PAGE = 100;
 // 每板每輪最多抓幾篇非爆文的內文（爆文不限）。Infinity ＝ 不設上限：到期的全抓（2026-12-06 決定）。
 // 改回有限的數字（例如 40）⇒ 到期的非爆文依列表分數取前 DETAIL_TOP 篇，不到期的不佔名額、由後面的補上。
 export const DETAIL_TOP = Infinity;
@@ -45,7 +66,8 @@ export const MAX_KILLS = 3;
 // 內文計數（detail 表）留多久：publish 時刪掉 detail_round 早於本輪 − DETAIL_KEEP_SEC 的列。
 // 24 小時內的文章一定在這段時間內抓過（最長間隔 120 分鐘），所以最後一次的計數一直用得到。
 export const DETAIL_KEEP_SEC = 24 * 3600;
-const MAX_SEARCH_PAGES = 30;
+// 每段搜尋最多翻幾頁。
+export const MAX_SEARCH_PAGES = 30;
 // 一次 tick 的 CPU 估計（ms），2026-11-30 在 workerd 實測的單位成本（雜訊 ±50%）：
 // 固定開銷、每個 ptt.cc fetch、每 MB 讀取（讀 body 約 2ms/MB ＋ countTags 2–4ms/MB）、
 // 每次 store 呼叫（D1 小查詢約 0.35ms、100 列的 batch 約 1.3ms）、每列 candidates（600 列約 1.7ms）。
@@ -66,7 +88,9 @@ export const CPU_COST = { fixed: 0.75, fetch: 0.5, perMB: 4, store: 0.35, row: 0
 // tick 從 Ticker.run 拿到呼叫次數，≤ YOUNG_INVOCATIONS 時估計多算 YOUNG_CPU_MS。
 export const YOUNG_INVOCATIONS = 5;
 export const YOUNG_CPU_MS = 1.2;
-// 一頁搜尋結果最多幾列：pick 開始前用頁數估 candidates 的列數。
+// hot 開始前不知道有幾板：predictCost 用這個數估它讀上一輪頭條第 N 篇的列數（一輪約 40–50 板）。
+export const HOT_BOARDS = 50;
+// 一頁搜尋結果最多幾列：舊版 job 的 pick 只帶頁數（沒有 rows），用它估 candidates 的列數。
 const ROWS_PER_PAGE = 20;
 // 每輪的前 WARMUP_TASKS 個 task 各自一個 child（做完就停）：一輪做完後閒置 20 多分鐘，新一輪的前三個 child
 // （hot 和最先的幾個 search）CPU 中位數比之後高 1–2ms、偶爾到 13–15ms（2026-12-04 Workers Logs，
@@ -185,7 +209,7 @@ export function detailInterval(age) {
 // 這篇本輪要不要抓內文：從沒抓過，或離上次抓（detailRound）已滿重抓間隔。爆文和其他文章一樣。
 export const detailDue = (r, now, round) => r.detailRound == null || round - r.detailRound >= detailInterval(now - r.posted);
 
-// 公式集中在這裡，調演算法只改這三個函式。
+// 公式集中在這裡，調演算法只改這幾個函式和上面的常數。
 export function detailNumerator({ push, boo, arrow }) {
   return push + 0.5 * arrow - 0.5 * boo - 2;
 }
@@ -194,10 +218,39 @@ export function listNumerator(nrec) {
   return nrec - 2;
 }
 
+// 分數的分母，age 是發文經過的秒數（本輪開始後才發的文算 0）。
+const decay = (age) => Math.pow(Math.max(0, age) / 3600 + DECAY_OFFSET, DECAY_POWER);
+
 export function score(num, posted, now) {
-  const h = Math.max(0, now - posted) / 3600;
-  return num / Math.pow(h + 1, 1.5);
+  return num / decay(now - posted);
 }
+
+// 年齡 age（秒）的文章要當候選，列表推文分數至少要多少。s：這板上一輪頭條第 N 篇在本輪 now 的分數。
+// s × decay(age) 是這個年齡要追上第 N 篇的分子，＋2 換回列表推文分數（listNumerator 的反函式），取 FLOOR_K 倍。
+// s ≥ 0 時隨年齡遞增（不會變低）；s ≤ 0 ⇒ 都是 MIN_THRESHOLD。s ＝ Infinity ⇒ 都是 MAX_THRESHOLD（舊版的固定 11）。
+export function threshold(age, s) {
+  const t = Math.ceil(FLOOR_K * (s * decay(age) + 2));
+  return Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, t));
+}
+
+// 一板的兩段搜尋（ptt.cc 的 recommend:T 回傳列表推文分數 ≥ T 的文章，由新到舊）：
+// - 第一段 recommend:hi（hi ＝ thr(24 小時)，門檻的最大值）往舊翻到超過 24 小時；
+// - lo（＝ thr(0)，門檻的最小值）< hi ⇒ 第二段 recommend:lo 往舊翻到超過 age2 秒：門檻還低於 hi 的最大年齡
+//   ＋ PASS2_SLACK_SEC。比 age2 舊的文章門檻都是 hi，第一段已經搜到。age2 ＝ 0 ⇒ 沒有第二段。
+// thr(age) < hi ⟺ ceil(FLOOR_K ×（s × decay(age) ＋ 2）) ≤ hi − 1 ⟺ decay(age) ≤ ((hi − 1) / FLOOR_K − 2) / s
+// （lo < hi 時 s > 0、hi ≤ MAX_THRESHOLD，夾住的上下限不影響這個不等式）。
+// s 不是有限數字（舊版 job 的 boards 沒有 s）⇒ 當 Infinity：hi ＝ lo ＝ 11，跟舊版一樣只搜 recommend:11。
+export function searchPlan(s) {
+  const sv = Number.isFinite(s) ? s : Infinity;
+  const hi = threshold(WINDOW_SEC, sv);
+  const lo = threshold(0, sv);
+  if (lo >= hi) return { s: sv, hi, lo: hi, age2: 0 };
+  const h = Math.pow(((hi - 1) / FLOOR_K - 2) / sv, 1 / DECAY_POWER) - DECAY_OFFSET;
+  return { s: sv, hi, lo, age2: Math.min(WINDOW_SEC, Math.max(0, h * 3600) + PASS2_SLACK_SEC) };
+}
+
+// 這篇（搜尋結果的一列）是不是本輪的候選文章：列表推文分數 ≥ 它在本輪 now 的年齡的門檻。
+export const qualifies = (r, now, s) => r.nrec >= threshold(now - r.posted, s);
 
 // xs 依 score 由大到小、同分保持原順序（穩定排序）的前 k 個。只要前 k 個時比整個 sort 省很多：
 // Worker 上比較函式多半還沒最佳化，200 多篇整個排序約 1ms、這樣約 0.15ms（2026-12-04 本機 --jitless）。
@@ -261,8 +314,7 @@ export function buildHeadline({ cands, prev = [], size, now }) {
   );
 }
 
-export const searchUrl = (board, page) =>
-  `${PTT}/bbs/${board}/search?page=${page}&q=recommend%3A${MIN_RECOMMEND}`;
+export const searchUrl = (board, page, min) => `${PTT}/bbs/${board}/search?page=${page}&q=recommend%3A${min}`;
 export const articleUrl = (board, file) => `${PTT}/bbs/${board}/${file}.html`;
 
 // ---- task ----
@@ -277,7 +329,7 @@ export class HttpError extends Error {
 }
 
 const HANDLERS = {
-  async hot(_task, { get, job, read }) {
+  async hot(_task, { get, store, job, read, rowsRead }) {
     const res = await get(HOT_URL);
     if (!res.ok) throw new HttpError(HOT_URL, res.status);
     const html = await res.text();
@@ -287,28 +339,45 @@ const HANDLERS = {
       .filter((b) => b.size > 0)
       .sort((a, b) => b.nuser - a.nuser);
     if (!boards.length) throw new Error("hotboards.html 解析不到看板");
-    job.boards = Object.fromEntries(boards.map((b) => [b.board, { nuser: b.nuser, size: b.size, cls: b.cls, title: b.title }]));
+    // 各板上一輪頭條的第 N 篇（N ＝本輪的頭條大小），全部板一次 D1；只回傳上一輪頭條至少 N 篇的板。
+    const nth = await store.nthItems(Object.fromEntries(boards.map((b) => [b.board, b.size])));
+    rowsRead(nth.length);
+    const bar = new Map(nth.map((r) => [r.board, r]));
+    // s：第 N 篇用本輪 now 重算的分數（searchPlan／threshold 用）。沒有第 N 篇 ⇒ 0（門檻都是 2）。
+    const sOf = (board) => {
+      const r = bar.get(board);
+      return r && Number.isFinite(r.num) && Number.isFinite(r.posted) ? score(r.num, r.posted, job.now) : 0;
+    };
+    job.boards = Object.fromEntries(
+      boards.map((b) => [b.board, { nuser: b.nuser, size: b.size, cls: b.cls, title: b.title, s: sOf(b.board) }]),
+    );
     return {
       append: [...boards.map((b) => ({ t: "search", b: b.board, p: 1 })), { t: "publish" }],
     };
   },
 
-  async search({ b, p }, { get, job, read }) {
-    const url = searchUrl(b, p);
+  // 第 pass 段的第 p 頁（searchPlan）。rows：這板到目前為止存了幾列（兩段合計），交給 pick 估 CPU。
+  // 只存 24 小時（第二段：age2）內、列表推文分數 ≥ 門檻（qualifies）的列：門檻只看 s 和本輪的 now，
+  // 在這裡濾跟在 pick／finish 濾結果一樣，但 seen 存的 JSON 和 pick／finish 每次要解析的列都少了。
+  async search({ b, p, pass = 1, rows = 0 }, { get, job, read }) {
+    const plan = searchPlan(job.boards[b]?.s);
+    const url = searchUrl(b, p, pass === 2 ? plan.lo : plan.hi);
     const res = await get(url);
-    // pick／finish 帶著頁數／列數，tick 開始前才估得到它們的 CPU（predictCost）。
-    if (res.status === 404) return { next: [{ t: "pick", b, pages: p - 1 }] };
+    // pick／finish 帶著列數，tick 開始前才估得到它們的 CPU（predictCost）。
+    if (res.status === 404) return { next: [afterSearch(b, pass, rows, plan)] };
     if (!res.ok) throw new HttpError(url, res.status);
     const html = await res.text();
     read(html.length * 2);
-    const { rows, hasOlder } = parseSearch(html);
-    const cutoff = job.now - WINDOW_SEC;
-    const fresh = rows.filter((r) => r.posted > cutoff);
-    const more = hasOlder && rows.length > 0 && fresh.length === rows.length && p < MAX_SEARCH_PAGES;
+    const { rows: found, hasOlder } = parseSearch(html);
+    const cutoff = job.now - (pass === 2 ? plan.age2 : WINDOW_SEC);
+    const fresh = found.filter((r) => r.posted > cutoff);
+    const keep = fresh.filter((r) => qualifies(r, job.now, plan.s));
+    const more = hasOlder && found.length > 0 && fresh.length === found.length && p < MAX_SEARCH_PAGES;
+    const total = rows + keep.length;
     return {
-      // 一頁一個 op（store 存成一列）：同一頁重試會蓋掉，不會重複。
-      ops: fresh.length ? [{ type: "seen", board: b, page: p, round: job.slot, rows: fresh }] : [],
-      next: [more ? { t: "search", b, p: p + 1 } : { t: "pick", b, pages: fresh.length ? p : p - 1 }],
+      // 一頁一個 op（store 存成一列，第二段的頁碼加 PASS2_PAGE）：同一頁重試會蓋掉，不會重複。
+      ops: keep.length ? [{ type: "seen", board: b, page: pass === 2 ? PASS2_PAGE + p : p, round: job.slot, rows: keep }] : [],
+      next: [more ? searchTask(b, p + 1, pass, total) : afterSearch(b, pass, total, plan)],
     };
   },
 
@@ -337,15 +406,15 @@ const HANDLERS = {
   },
 
   async finish({ b }, { store, job, rowsRead }) {
-    const info = job.boards[b];
+    const { nuser, size, cls, title } = job.boards[b];
     // candidates 和上一輪頭條一次讀（一個 D1 呼叫）。
     const { cands, prev, detailRows } = await store.finishData(b, job.slot);
     rowsRead(cands.length + detailRows);
-    const items = buildHeadline({ cands, prev, size: info.size, now: job.now });
+    const items = buildHeadline({ cands, prev, size, now: job.now });
     return {
       ops: [
         items.length
-          ? { type: "headline", board: b, ...info, round: job.slot, updated: job.now, items }
+          ? { type: "headline", board: b, nuser, size, cls, title, round: job.slot, updated: job.now, items }
           : { type: "dropHeadline", board: b },
       ],
     };
@@ -357,10 +426,15 @@ const HANDLERS = {
   },
 };
 
-// 某個 task 重試 MAX_TRIES 次仍失敗時：search 用已搜到的部分繼續；其他直接略過
+const searchTask = (b, p, pass, rows) => (pass === 2 ? { t: "search", b, p, pass, rows } : { t: "search", b, p, rows });
+
+// 一段搜尋翻完之後：第一段 ⇒ 有第二段就接著搜，否則 pick；第二段 ⇒ pick。
+const afterSearch = (b, pass, rows, plan) => (pass === 1 && plan.age2 > 0 ? searchTask(b, 1, 2, rows) : { t: "pick", b, rows });
+
+// 某個 task 重試 MAX_TRIES 次仍失敗時：search 用已搜到的部分繼續（第一段失敗照樣做第二段）；其他直接略過
 // （detail 略過 ⇒ 該篇用列表分數；hot 失敗 ⇒ 本輪結束，保留上一輪頭條）。
-function giveUp(task) {
-  return task.t === "search" ? [{ t: "pick", b: task.b, pages: task.p - 1 }] : [];
+function giveUp(task, job) {
+  return task.t === "search" ? [afterSearch(task.b, task.pass ?? 1, task.rows ?? 0, searchPlan(job.boards[task.b]?.s))] : [];
 }
 
 const FETCHING = new Set(["hot", "search", "detail"]);
@@ -378,16 +452,20 @@ export function commentsOf(c) {
 }
 
 // task 開始前估它的 CPU（ms）：開始前的 flush（needFlush：有東西要寫的 pick／finish，或小心模式）＋
-// - pick／finish：handler 的 1 次 D1 ＋ 讀到的列數（搜尋結果＋內文計數）。pick 用頁數 × 20 × 2：每篇候選文章
-//   大多有一列內文計數（到期的都抓、留 24 小時）；finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
+// - pick／finish：handler 的 1 次 D1 ＋ 讀到的列數（搜尋結果＋內文計數）。pick 用 search 存的列數 × 2：每篇候選文章
+//   大多有一列內文計數（到期的都抓、留 24 小時）；兩段都搜到的文章在兩段各存一列，都算（多估一點）。
+//   舊版 job 的 pick 只帶頁數 ⇒ 頁數 × 20 × 2。finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
 // - detail：fetch ＋ 讀內文頁（pageBytes(n)，n 是 pick 給的推文數；舊版 job 沒帶的當 0）。大的爆文頁不會在
 //   預算快用完時才開始，留給下一個 child（有完整的預算；不是第一個的 child 一定至少做一個 task）。
-// - hot／search：0，照舊做完再看 cpuEst（一輪只有 1 個 hot；搜尋頁大小差不多，約 30–100 KB）。
+// - hot：讀上一輪頭條第 N 篇的 1 次 D1 ＋ HOT_BOARDS 列（還不知道有幾板）；fetch 和 hotboards.html 照舊做完再看 cpuEst
+//   （一輪只有 1 個 hot，而且是每輪開頭自己一個 child：WARMUP_TASKS）。
+// - search：0，照舊做完再看 cpuEst（搜尋頁大小差不多，約 30–100 KB）。
 export function predictCost(task, needFlush) {
   const flush = needFlush ? CPU_COST.store : 0;
   if (task.t === "detail") return flush + CPU_COST.fetch + (CPU_COST.perMB * pageBytes(task.n ?? 0)) / 1e6;
+  if (task.t === "hot") return flush + CPU_COST.store + CPU_COST.row * HOT_BOARDS;
   if (FETCHING.has(task.t)) return flush;
-  const rows = task.t === "pick" ? (task.pages ?? 0) * ROWS_PER_PAGE * 2 : task.t === "finish" ? (task.n ?? 0) : 0;
+  const rows = task.t === "pick" ? (task.rows ?? (task.pages ?? 0) * ROWS_PER_PAGE) * 2 : task.t === "finish" ? (task.n ?? 0) : 0;
   const calls = (needFlush ? 1 : 0) + (task.t === "pick" || task.t === "finish" ? 1 : 0);
   return CPU_COST.store * calls + CPU_COST.row * rows;
 }
@@ -527,7 +605,7 @@ export async function tick({
           log(`${task.t} ${task.b ?? ""} ${task.p ?? task.f ?? ""} 已經有 ${kills} 個 child 在它上面中斷，放棄`);
           job.queue.shift();
           job.errors.push({ task, error: `child 在這個 task 上中斷 ${kills} 次`, at: clock() });
-          job.queue.unshift(...giveUp(task));
+          job.queue.unshift(...giveUp(task, job));
           dirty = true;
           await flush();
           continue;
@@ -557,7 +635,7 @@ export async function tick({
           break; // ptt.cc 不穩時不要連打，下一分鐘的 cron 再試
         }
         job.errors.push({ task, error: e.message, at: clock() });
-        job.queue.unshift(...giveUp(task));
+        job.queue.unshift(...giveUp(task, job));
       }
       if (++sinceFlush >= flushEvery || careful) await flush();
     }
