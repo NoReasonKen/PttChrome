@@ -1,5 +1,5 @@
 // core.js 的 store 介面在 D1 上的實作。schema 在 ../schema.sql。
-// 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch），core.tick 依此計 subrequest 預算。
+// 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch；nthItems 是一個查詢），core.tick 依此計 subrequest 預算。
 // tick 的收尾（最後一次 flush 和放 lease）用 commit 的 release 併成一次呼叫。
 //
 // D1 免費方案一天最多寫 10 萬列，所以寫入照「列數」設計（2026-12-01 實測 wrangler d1 insights）：
@@ -13,7 +13,9 @@
 import { WINDOW_SEC } from "./core.js";
 
 // 搜尋頁（依頁碼）＋內文計數合成 candidates。列表翻頁時有新文章擠進來，同一篇可能出現在
-// 相鄰兩頁 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新）。本輪內文頁 404（gone_round ＝ round）的不算。
+// 相鄰兩頁，也可能兩段搜尋（core.js searchPlan）都搜到 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新；
+// 第二段的頁碼加 PASS2_PAGE，排在第一段之後）。本輪內文頁 404（gone_round ＝ round）的不算。
+// search 只存合格（qualifies）的列，這裡不再濾門檻。
 export function mergeCandidates(pages, details, round) {
   const byFile = new Map(details.map((d) => [d.file, d]));
   const out = new Map();
@@ -124,6 +126,23 @@ export class D1Store {
       ),
       detailRows: d.results.length,
     };
+  }
+
+  // hot 用：各板上一輪頭條第 N 篇的分子和發文時間（sizes：{ 板: N }，N 是本輪的頭條大小），全部板一次 D1 呼叫。
+  // 在 SQLite 裡用 json_extract 取那一篇，不把整個 items 傳回 Worker 解析（約 50 板 × 25 篇）。
+  // 上一輪頭條不到 N 篇的板不回傳。回傳 [{ board, num, posted }]。
+  async nthItems(sizes) {
+    const { results } = await this.db
+      .prepare(
+        `SELECT h.board AS board,
+                json_extract(h.items, '$[' || (s.value - 1) || '].num') AS num,
+                json_extract(h.items, '$[' || (s.value - 1) || '].posted') AS posted
+           FROM json_each(?1) AS s JOIN headline AS h ON h.board = s.key
+          WHERE json_array_length(h.items) >= s.value`,
+      )
+      .bind(JSON.stringify(sizes))
+      .all();
+    return results;
   }
 
   async headlines() {

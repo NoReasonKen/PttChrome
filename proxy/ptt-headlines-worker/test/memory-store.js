@@ -45,6 +45,15 @@ export class MemoryStore {
     this.calls.push("finishData");
     return { ...c, prev: this.heads.has(board) ? structuredClone(this.heads.get(board).items) : [] };
   }
+  async nthItems(sizes) {
+    this.calls.push("nthItems");
+    const out = [];
+    for (const [board, n] of Object.entries(sizes)) {
+      const it = this.heads.get(board)?.items[n - 1];
+      if (it) out.push({ board, num: it.num, posted: it.posted });
+    }
+    return out;
+  }
   async headlines() {
     this.calls.push("headlines");
     return [...this.heads.values()].sort((a, b) => b.nuser - a.nuser).map((h) => structuredClone(h));

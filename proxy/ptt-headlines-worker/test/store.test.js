@@ -102,13 +102,15 @@ describe("D1Store（本機 D1）", () => {
       "INSERT INTO headline": 2 * 2,
     });
     // 第二輪（30 分鐘後）：同樣的頁、同樣的板 ⇒ 都是更新既有列，各 1。
+    // Small（頭條 1 篇）上一輪有第 1 篇 ⇒ 門檻 2–11，多一段 recommend:2 的搜尋：它的第一頁（頁碼 101）是新列（2）。
+    // Stock 上一輪不到 25 篇 ⇒ 門檻都是 2，只有一段。
     // 「二十小時」那篇 18 小時以上、上一輪才抓過（間隔 120 分鐘）⇒ 不重抓，只抓 4 篇。prune 沒有要刪的。
     cs.advance(ROUND_SEC * 1000);
     const r2 = await meteredRound(cs);
     expect(r2.written).toEqual({
       "UPDATE lease": 2 * r2.ticks,
       "INSERT OR REPLACE": r2.commits,
-      "INSERT INTO seen": 3,
+      "INSERT INTO seen": 3 + 2,
       "INSERT INTO detail": 4,
       "INSERT INTO headline": 2,
     });
@@ -127,11 +129,11 @@ describe("D1Store（本機 D1）", () => {
 
   test("工作中的 child 固定 2 次 D1 呼叫（acquire＋收尾：最後的 flush 和 release 同一個 batch），其餘是 flush／讀取", async () => {
     const db = metered(raw);
-    // 預算 0 ⇒ 只做 hot：acquire、最後的 flush 帶 release
+    // 預算 0 ⇒ 只做 hot：acquire、讀上一輪頭條的第 N 篇（nthItems）、最後的 flush 帶 release
     const r = await tick({ fetch: fakePtt(siteFor()).fetch, store: new D1Store(db), ...clockSleep(T0), cpuBudgetMs: 0 });
     expect(r.tasks).toBe(1);
-    expect(r.storeCalls).toBe(2);
-    expect(db.calls).toBe(2);
+    expect(r.storeCalls).toBe(3);
+    expect(db.calls).toBe(3);
     expect(db.written).toEqual({ "UPDATE lease": 2, "INSERT OR REPLACE": 1 });
     expect((await raw.prepare("SELECT until FROM lease WHERE id = 1").first()).until).toBe(0);
   }, 30_000);
@@ -196,6 +198,26 @@ describe("D1Store（本機 D1）", () => {
     expect(await s.finishData("S", round)).toEqual({ ...(await store.candidates("S", round)), prev: items });
     expect(db.calls).toBe(1);
     expect(await s.finishData("T", round)).toEqual({ cands: [], detailRows: 0, prev: [] });
+  });
+
+  test("nthItems：一次 D1 呼叫讀各板上一輪頭條第 N 篇的分子和發文時間；不到 N 篇、沒有頭條的板不回傳，跟記憶體 store 一樣", async () => {
+    const round = 1_800_000_000;
+    const item = (k) => ({ file: `f${k}`, title: "t", posted: round - k * 600, num: 100 - k, rank: k });
+    const head = (board, n) => ({ type: "headline", board, nuser: 100, size: n, round, updated: round, items: Array.from({ length: n }, (_, i) => item(i + 1)) });
+    const ops = [head("Full", 25), head("Short", 3), head("Exact", 2)];
+    const d1 = new D1Store(raw);
+    const mem = new MemoryStore();
+    await d1.commit(ops);
+    await mem.commit(ops);
+    const sizes = { Full: 25, Short: 25, Exact: 2, None: 10, Smaller: 1 };
+    const db = metered(raw);
+    const got = await new D1Store(db).nthItems(sizes);
+    expect(db.calls).toBe(1);
+    const byBoard = (rs) => Object.fromEntries(rs.map((r) => [r.board, [r.num, r.posted]]));
+    expect(byBoard(got)).toEqual({ Full: [75, round - 25 * 600], Exact: [98, round - 2 * 600] });
+    expect(byBoard(await mem.nthItems(sizes))).toEqual(byBoard(got));
+    // 本輪的 N 比上一輪的頭條小：取上一輪的第 N 篇
+    expect(byBoard(await d1.nthItems({ Full: 3 }))).toEqual({ Full: [97, round - 3 * 600] });
   });
 
   test("只讀發文在 24 小時內的內文計數（檔名依字串比較就是依發文時間），跟記憶體 store 一樣", async () => {
