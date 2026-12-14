@@ -866,25 +866,29 @@ async function androidBack(page) {
 
 // ---- How soon ------------------------------------------------------------------
 
-// From now on, the time of the first painted frame where `fn` holds: an
-// expression run in the page, `document` and `window` in scope. Read it
-// with `watched`, which waits for it.
+// From now on, the time of the first painted frame where `predicate(arg)`
+// holds. `predicate` is a real function that runs in the page: it sees the
+// page's globals and its one argument, nothing of this module. `arg` is
+// plain data (Playwright serializes it); values never go into source text.
+// The page rebuilds the function from its source, as Playwright does for
+// `page.evaluate`. Read the time with `watched`, which waits for it.
 // `max`: stop watching after this many ms (then `watched` gives Infinity).
-async function watchFor(page, name, fn, { max = 30000 } = {}) {
-  await page.evaluate(({ name, fn, max }) => {
-    const test = new Function('return (' + fn + ')');
+async function watchFor(page, name, predicate, { arg, max = 30000 } = {}) {
+  if (typeof predicate !== 'function') throw new TypeError('watchFor takes a function, not source text');
+  await page.evaluate(({ name, src, arg, max }) => {
+    const test = new Function('return (' + src + ')')();
     const start = performance.now();
     window.__watch = window.__watch || {};
     window.__watch[name] = null;
     const tick = () => {
       let ok = false;
-      try { ok = !!test(); } catch { ok = false; }
+      try { ok = !!test(arg); } catch { ok = false; }
       if (ok) window.__watch[name] = Math.round(performance.now() - start);
       else if (performance.now() - start < max) requestAnimationFrame(tick);
       else window.__watch[name] = Infinity;
     };
     requestAnimationFrame(tick);
-  }, { name, fn, max });
+  }, { name, src: predicate.toString(), arg, max });
 }
 async function watched(page, name) {
   await expect.poll(() => page.evaluate(name => window.__watch?.[name], name), { timeout: 35000 }).not.toBeNull();

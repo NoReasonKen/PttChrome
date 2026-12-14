@@ -7,28 +7,26 @@ const {
   heldAnswers, watchFor, watched, pttWhere, expectContiguous
 } = require('../helpers/phone_ptt');
 const { BOUNDS } = require('./journey');
+const { readerHasRowMatching, readerTopRowIs, pageShows } = require('./page_predicates');
 
 // The controlled PTT titles article N of board B "[閒聊] B topic N" and
 // numbers it N (helpers/phone_ptt.js), so a row's text names its article.
 const articleTitle = (board, id) => `${board} topic ${id}`;
 const rowIs = (board, id) => new RegExp(`${articleTitle(board, id)}(?!\\d)`);
 
-// In the page: the reader sees `board`'s article list (easy-reading cards,
-// not a blank page) with article `id` among its rows.
-const articleListShows = (board, id) => `(() => {
-  const s = window.__readerSees();
-  return !s.blank && s.rows.some(r => ${rowIs(board, id)}.test(r));
-})()`;
+// The row pattern (a regular expression's source) of article `id` of `board`.
+// `watchFor(page, name, readerHasRowMatching, { arg: articleRowPattern(board, id) })`
+const articleRowPattern = (board, id) => rowIs(board, id).source;
 
-// In the page: the page on top shows article `id`'s body.
-const articleShows = (board, id) => `window.__pageSees().includes(${JSON.stringify(`Body of article ${id} by`)})`;
+// The text article `id`'s body shows: `watchFor(page, name, pageShows, { arg: articleBodyText(id) })`
+const articleBodyText = id => `Body of article ${id} by`;
 
 // The reader taps a board card (on `part` of it, see tapCardPart): its
 // article list slides in and shows the board's newest article within the
 // open bound, as easy-reading cards, the App Bar naming the board (draft C3:
 // "文章列表（easy-reading 卡片）出現，停在最新文章").
 async function openBoard(page, card, board, newest, part) {
-  await watchFor(page, 'articles', articleListShows(board, newest), { max: BOUNDS.OPEN_MS + 5000 });
+  await watchFor(page, 'articles', readerHasRowMatching, { arg: articleRowPattern(board, newest), max: BOUNDS.OPEN_MS + 5000 });
   await tapCardPart(page, card, part);
   return expectArticleList(page, board, newest);
 }
@@ -70,7 +68,7 @@ async function articlesInView(page) {
 // and shows its body within the article bound, and it is the article tapped
 // (PTT opened it, its title and body show).
 async function openArticle(page, board, id, part) {
-  await watchFor(page, 'article', articleShows(board, id), { max: BOUNDS.ARTICLE_MS + 5000 });
+  await watchFor(page, 'article', pageShows, { arg: articleBodyText(id), max: BOUNDS.ARTICLE_MS + 5000 });
   await tapCardPart(page, articleCard(page, id), part);
   return expectArticle(page, board, id);
 }
@@ -105,7 +103,7 @@ async function backToList(page, left, back, { release = true, read = null } = {}
     left = { ...left, sees: { ...left.sees, rows } };
   }
   await holdPtt(page);
-  await watchFor(page, 'back', `(() => { const s = window.__readerSees(); return !s.blank && s.rows.length > 0 && s.rows[0] === ${JSON.stringify(left.sees.rows[0])}; })()`, { max: 10000 });
+  await watchFor(page, 'back', readerTopRowIs, { arg: left.sees.rows[0], max: 10000 });
   await back(page);
   const ms = await watched(page, 'back');
   expect(ms, `the list shows within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
@@ -125,6 +123,6 @@ async function backToList(page, left, back, { release = true, read = null } = {}
 }
 
 module.exports = {
-  articleTitle, rowIs, articleListShows, articleShows, openBoard, expectArticleList, articleCard, articlesInView,
+  articleTitle, rowIs, articleRowPattern, articleBodyText, openBoard, expectArticleList, articleCard, articlesInView,
   openArticle, expectArticle, leaving, backToList
 };

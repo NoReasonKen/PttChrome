@@ -36,8 +36,9 @@ const {
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS } = require('./journey');
 const {
-  levelList, seesWhere, openRow, leaving, scrollALittle, boardInView, backTo, expectLoadingClears, setAsideIssue418, changePttList, hintShown, pttWhere
+  levelList, openRow, leaving, scrollALittle, boardInView, backTo, expectLoadingClears, setAsideIssue418, changePttList, pttWhere
 } = require('./board_journeys');
+const { readerHasRow, hintShown } = require('./page_predicates');
 
 // Several pages deep, each step waiting for what the reader sees.
 test.describe.configure({ timeout: 180000 });
@@ -46,7 +47,7 @@ test.describe.configure({ timeout: 180000 });
 // list shows a row only PTT's current list has (`newRow`), and the pull
 // reached PTT.
 async function pull(page, newRow, what) {
-  await watchFor(page, 'refreshed', seesWhere(`s.rows.some(r => r.includes(${JSON.stringify(newRow)}))`));
+  await watchFor(page, 'refreshed', readerHasRow, { arg: newRow });
   const from = await sentCount(page);
   await pullToRefresh(page);
   const ms = await watched(page, 'refreshed');
@@ -104,7 +105,7 @@ test('原生我的最愛: a pull shows PTT\'s current list, a second within the 
   await changePttList(page, 1, { remove: ['Fav005'] });
   const before = (await shownRows(page)).map(r => r.name);
   const from = await sentCount(page);
-  await watchFor(page, 'cooldown', hintShown());
+  await watchFor(page, 'cooldown', hintShown);
   await pullToRefresh(page);
   expect(await watched(page, 'cooldown'), 'the pull within the cooldown gets a visible answer').toBeLessThanOrEqual(BOUNDS.OPEN_MS);
   await quiet(page);
