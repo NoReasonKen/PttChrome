@@ -3,9 +3,11 @@
 // 設計、限制與部署見 docs/ptt-headlines.md。
 //
 // 一輪（round）的流程，全部分數用同一個「本輪時間」now：
-//   1. 抓 hotboards.html，看板人氣 ≥ 1000（PTT 顯示「爆!」）→ 頭條 25 篇（N），
-//      否則 人氣/100 四捨五入（< 50 ⇒ 0 篇，不處理）。人氣高的板先處理。
-//      同一個 task 用一次 D1 讀各板上一輪頭條的第 N 篇（分子和發文時間），用本輪的 now 重算它的分數 S，
+//   1. 抓 hotboards.html 記下各板人氣（popularity 表，留 24 小時）。頭條大小（N）看 24 小時內的最高人氣：
+//      ≥ 1000（PTT 顯示「爆!」）→ 25 篇，否則 人氣/100 四捨五入（< 50 ⇒ 0 篇，不處理）。
+//      24 小時內最高人氣夠的板都處理，本輪不在列表上、或人氣已掉到 50 以下也一樣；最高人氣高的板先處理。
+//      hotboards.html 失敗（例如 PTT 每週維護）⇒ 只用 24 小時的紀錄照樣做這一輪；連紀錄都沒有 ⇒ 本輪結束。
+//      同一個 task 用一次 D1 讀紀錄和各板上一輪頭條的第 N 篇（分子和發文時間），用本輪的 now 重算它的分數 S，
 //      記在 job.boards[板].s。上一輪沒有頭條或不到 N 篇 ⇒ S ＝ 0。
 //   2. 候選門檻依板、依文章年齡：thr(年齡) ＝ ceil(0.4 ×（S × (小時 + 1.5)^1.5 ＋ 2）)，夾在 2–11（threshold）。
 //      S × (小時 + 1.5)^1.5 是這個年齡要追上第 N 篇需要的分子，＋2 換回列表推文分數，取它的 0.4 倍當下限。
@@ -20,7 +22,8 @@
 //      分數 ＝ 分子 / (小時 + 1.5)^1.5。
 //   5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子、用新的 now 重算；24 小時內的
 //      一律以本輪搜尋結果為準（搜不到 ⇒ 推文分數已低於門檻或被刪，移出頭條）。
-//   6. 本輪沒處理到的看板（人氣掉到 50 以下）移除頭條。
+//   6. 搜尋整個失敗（一頁都沒搜到，例如 ptt.cc 掛了）的板保留上一輪頭條，下一輪再試。
+//      24 小時內最高人氣都不到 50 的板（本輪沒處理）移除頭條。
 //
 // Workers 免費方案限制：一次執行最多 50 個 subrequest（ptt.cc 的 fetch 和 D1 呼叫都算，
 // 一個 db.batch 算 1 個）、CPU 10ms。所以一輪拆成一串 task 存在 job 裡，每次 tick 只做
@@ -88,8 +91,11 @@ export const CPU_COST = { fixed: 0.75, fetch: 0.5, perMB: 4, store: 0.35, row: 0
 // tick 從 Ticker.run 拿到呼叫次數，≤ YOUNG_INVOCATIONS 時估計多算 YOUNG_CPU_MS。
 export const YOUNG_INVOCATIONS = 5;
 export const YOUNG_CPU_MS = 1.2;
-// hot 開始前不知道有幾板：predictCost 用這個數估它讀上一輪頭條第 N 篇的列數（一輪約 40–50 板）。
-export const HOT_BOARDS = 50;
+// hot 開始前不知道有幾板：predictCost 用這個數估它讀到的列數（hotBoards 每板一列）。同一時間人氣 ≥ 50 的板
+// 約 40–50 個（2026-12），24 小時內最高人氣 ≥ 50 的板多一些（深夜掉到 50 以下的也算）⇒ 估 60。
+export const HOT_BOARDS = 60;
+// 人氣紀錄留多久：頭條大小看這段時間內的最高人氣（popularity 表；publish 時刪掉更舊的）。
+export const HISTORY_SEC = 24 * 3600;
 // 一頁搜尋結果最多幾列：舊版 job 的 pick 只帶頁數（沒有 rows），用它估 candidates 的列數。
 const ROWS_PER_PAGE = 20;
 // 每輪的前 WARMUP_TASKS 個 task 各自一個 child（做完就停）：一輪做完後閒置 20 多分鐘，新一輪的前三個 child
@@ -100,6 +106,7 @@ const FETCH_TIMEOUT_MS = 15000;
 
 // ---- 純函式 ----
 
+// 改這條規則要同時改 store.js hotBoards 的 SQL（在 SQLite 裡算第 N 篇用）；store.test.js 檢查兩邊一樣。
 export function headlineSize(nuser) {
   return nuser >= 1000 ? 25 : Math.floor(nuser / 100 + 0.5);
 }
@@ -329,29 +336,43 @@ export class HttpError extends Error {
 }
 
 const HANDLERS = {
-  async hot(_task, { get, store, job, read, rowsRead }) {
-    const res = await get(HOT_URL);
-    if (!res.ok) throw new HttpError(HOT_URL, res.status);
-    const html = await res.text();
-    read(html.length * 2);
-    const boards = parseHotboards(html)
-      .map((b) => ({ ...b, size: headlineSize(b.nuser) }))
-      .filter((b) => b.size > 0)
-      .sort((a, b) => b.nuser - a.nuser);
-    if (!boards.length) throw new Error("hotboards.html 解析不到看板");
-    // 各板上一輪頭條的第 N 篇（N ＝本輪的頭條大小），全部板一次 D1；只回傳上一輪頭條至少 N 篇的板。
-    const nth = await store.nthItems(Object.fromEntries(boards.map((b) => [b.board, b.size])));
-    rowsRead(nth.length);
-    const bar = new Map(nth.map((r) => [r.board, r]));
+  // history：hotboards.html 重試 MAX_TRIES 次都失敗之後（giveUp）的 hot，不抓列表、只用 24 小時的人氣紀錄。
+  async hot({ history }, { get, store, job, read, rowsRead }) {
+    let all = [];
+    if (!history) {
+      const res = await get(HOT_URL);
+      if (!res.ok) throw new HttpError(HOT_URL, res.status);
+      const html = await res.text();
+      read(html.length * 2);
+      all = parseHotboards(html);
+    }
+    // 只記、只拿去算最高人氣的是人氣 ≥ 50 的板：更低的人氣不會讓頭條大小 > 0。
+    const listed = all.filter((b) => headlineSize(b.nuser) > 0);
+    if (!history && !listed.length) throw new Error("hotboards.html 解析不到看板");
+    const current = new Map(all.map((b) => [b.board, b]));
+    const nuser = Object.fromEntries(listed.map((b) => [b.board, b.nuser]));
+    // 一次 D1：24 小時內（含本輪列表）各板的最高人氣和最後一次的人氣，以及上一輪頭條的第 N 篇（N ＝最高人氣的頭條大小）。
+    // 只回傳最高人氣夠大（頭條大小 > 0）的板。本輪的人氣在這次 flush 才寫進 popularity（ops）。
+    const rows = await store.hotBoards(nuser, job.slot - HISTORY_SEC);
+    rowsRead(rows.length);
     // s：第 N 篇用本輪 now 重算的分數（searchPlan／threshold 用）。沒有第 N 篇 ⇒ 0（門檻都是 2）。
-    const sOf = (board) => {
-      const r = bar.get(board);
-      return r && Number.isFinite(r.num) && Number.isFinite(r.posted) ? score(r.num, r.posted, job.now) : 0;
-    };
-    job.boards = Object.fromEntries(
-      boards.map((b) => [b.board, { nuser: b.nuser, size: b.size, cls: b.cls, title: b.title, s: sOf(b.board) }]),
-    );
+    const sOf = (r) => (Number.isFinite(r.num) && Number.isFinite(r.posted) ? score(r.num, r.posted, job.now) : 0);
+    const boards = rows
+      .map((r) => {
+        const b = current.get(r.board);
+        // 人氣：本輪列表上的；不在列表上 ⇒ 紀錄裡最後一次的。cls／title 只有列表上的板有（headline 沿用舊的）。
+        return { board: r.board, peak: r.peak, size: headlineSize(r.peak), nuser: b?.nuser ?? r.last, cls: b?.cls, title: b?.title, s: sOf(r) };
+      })
+      .filter((b) => b.size > 0)
+      .sort((a, b) => b.peak - a.peak || b.nuser - a.nuser || (a.board < b.board ? -1 : 1));
+    job.boards = Object.fromEntries(boards.map(({ board, peak: _p, ...b }) => [board, b]));
+    if (!boards.length) {
+      // 只會在 history（hotboards.html 失敗）時發生：沒有紀錄（例如第一次部署）⇒ 本輪結束，頭條停在上一輪的。
+      job.errors.push({ task: { t: "hot", history: true }, error: "hotboards.html 失敗，也沒有 24 小時內的人氣紀錄", at: job.now * 1000 });
+      return {};
+    }
     return {
+      ops: listed.length ? [{ type: "popularity", slot: job.slot, nuser }] : [],
       append: [...boards.map((b) => ({ t: "search", b: b.board, p: 1 })), { t: "publish" }],
     };
   },
@@ -420,9 +441,21 @@ const HANDLERS = {
     };
   },
 
-  // 收掉別輪的頭條和搜尋頁，和超過 DETAIL_KEEP_SEC 沒再抓的內文計數（文章已超過 24 小時，不會再用）。
+  // 收掉本輪沒處理的板（24 小時內最高人氣不到 50）的頭條、別輪的搜尋頁、超過 DETAIL_KEEP_SEC 沒再抓的
+  // 內文計數（文章已超過 24 小時，不會再用）和超過 HISTORY_SEC 的人氣紀錄。
+  // keep：本輪處理的板。搜尋整個失敗的板沒有 finish，頭條還是上一輪的（round 不是本輪），靠 keep 留下來。
   async publish(_task, { job }) {
-    return { ops: [{ type: "prune", round: job.slot, detailBefore: job.slot - DETAIL_KEEP_SEC }] };
+    return {
+      ops: [
+        {
+          type: "prune",
+          round: job.slot,
+          keep: Object.keys(job.boards),
+          detailBefore: job.slot - DETAIL_KEEP_SEC,
+          historyBefore: job.slot - HISTORY_SEC,
+        },
+      ],
+    };
   },
 };
 
@@ -431,10 +464,20 @@ const searchTask = (b, p, pass, rows) => (pass === 2 ? { t: "search", b, p, pass
 // 一段搜尋翻完之後：第一段 ⇒ 有第二段就接著搜，否則 pick；第二段 ⇒ pick。
 const afterSearch = (b, pass, rows, plan) => (pass === 1 && plan.age2 > 0 ? searchTask(b, 1, 2, rows) : { t: "pick", b, rows });
 
-// 某個 task 重試 MAX_TRIES 次仍失敗時：search 用已搜到的部分繼續（第一段失敗照樣做第二段）；其他直接略過
-// （detail 略過 ⇒ 該篇用列表分數；hot 失敗 ⇒ 本輪結束，保留上一輪頭條）。
+// 某個 task 重試 MAX_TRIES 次仍失敗時：
+// - hot：改用只看人氣紀錄的 hot（{ t: "hot", history: true }），它再失敗 ⇒ 本輪結束，保留上一輪頭條。
+// - search：用已搜到的部分繼續（第一段失敗照樣做第二段）。但這板一頁都沒搜到（第一段的第 1 頁失敗，
+//   而且沒有第二段、或第二段的第 1 頁也失敗：failed）⇒ 不 pick／finish，頭條留著上一輪的（publish 的 keep），下一輪再試。
+//   搜到了但沒有合格的文章不算失敗，照常 finish。
+// - 其他直接略過（detail 略過 ⇒ 該篇用列表分數）。
 function giveUp(task, job) {
-  return task.t === "search" ? [afterSearch(task.b, task.pass ?? 1, task.rows ?? 0, searchPlan(job.boards[task.b]?.s))] : [];
+  if (task.t === "hot") return task.history ? [] : [{ t: "hot", history: true }];
+  if (task.t !== "search") return [];
+  const pass = task.pass ?? 1;
+  const next = afterSearch(task.b, pass, task.rows ?? 0, searchPlan(job.boards[task.b]?.s));
+  const none = task.p === 1 && (pass === 1 || task.failed === true);
+  if (!none) return [next];
+  return next.t === "search" ? [{ ...next, failed: true }] : [];
 }
 
 const FETCHING = new Set(["hot", "search", "detail"]);
@@ -457,8 +500,9 @@ export function commentsOf(c) {
 //   舊版 job 的 pick 只帶頁數 ⇒ 頁數 × 20 × 2。finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
 // - detail：fetch ＋ 讀內文頁（pageBytes(n)，n 是 pick 給的推文數；舊版 job 沒帶的當 0）。大的爆文頁不會在
 //   預算快用完時才開始，留給下一個 child（有完整的預算；不是第一個的 child 一定至少做一個 task）。
-// - hot：讀上一輪頭條第 N 篇的 1 次 D1 ＋ HOT_BOARDS 列（還不知道有幾板）；fetch 和 hotboards.html 照舊做完再看 cpuEst
-//   （一輪只有 1 個 hot，而且是每輪開頭自己一個 child：WARMUP_TASKS）。
+// - hot：讀人氣紀錄和上一輪頭條第 N 篇的 1 次 D1（hotBoards）＋ HOT_BOARDS 列（還不知道有幾板）；fetch 和
+//   hotboards.html 照舊做完再看 cpuEst（一輪只有 1 個 hot，而且是每輪開頭自己一個 child：WARMUP_TASKS）。
+//   本輪人氣的寫入是收尾 flush 的 batch 裡多一個語句，不多一次 D1。
 // - search：0，照舊做完再看 cpuEst（搜尋頁大小差不多，約 30–100 KB）。
 export function predictCost(task, needFlush) {
   const flush = needFlush ? CPU_COST.store : 0;

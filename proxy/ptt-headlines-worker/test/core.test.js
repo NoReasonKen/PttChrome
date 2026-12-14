@@ -46,6 +46,7 @@ import {
   HOT_BOARDS,
   MAX_SEARCH_PAGES,
   MAX_TRIES,
+  HISTORY_SEC,
 } from "../src/core.js";
 import { mergeCandidates } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
@@ -589,12 +590,12 @@ describe("候選門檻與兩段搜尋", () => {
     store.heads.set("Small", { board: "Small", nuser: 140, size: 2, round: SLOT - ROUND_SEC, items: [item(1, 18, 0.5), item(2, 5, 4)] });
     const r = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
     expect(r.kinds).toEqual({ hot: 1 });
-    expect(store.calls).toEqual(["acquire", "nthItems", "commit+release"]);
-    expect(r.rows).toBe(1); // 只有 Small 有第 N 篇
+    expect(store.calls).toEqual(["acquire", "hotBoards", "commit+release"]);
+    expect(r.rows).toBe(2); // 頭條大小 > 0 的板各一列（Tiny 人氣 30 不算）
     expect(store.job.boards.Stock.s).toBe(0);
     expect(store.job.boards.Small.s).toBeCloseTo(score(18, NOW - 0.5 * H, NOW));
     expect(store.job.boards.Small.s).toBeCloseTo(18 / Math.pow(2, 1.5));
-    expect(r.cpuEst).toBeCloseTo(CPU_COST.fixed + CPU_COST.fetch + (CPU_COST.perMB * r.bytes) / 1e6 + CPU_COST.store * 3 + CPU_COST.row * 1);
+    expect(r.cpuEst).toBeCloseTo(CPU_COST.fixed + CPU_COST.fetch + (CPU_COST.perMB * r.bytes) / 1e6 + CPU_COST.store * 3 + CPU_COST.row * 2);
   });
 
   test("兩段搜尋：recommend:hi 翻到 24 小時、recommend:lo 翻到 age2；兩段都搜到的只算一次，只存合格的列", async () => {
@@ -889,7 +890,7 @@ describe("預估 pick／finish 的 CPU", () => {
     // 舊版 job 的 detail 沒有 n ⇒ 當 0；小心模式多一次 flush
     expect(predictCost({ t: "detail", b: "S", f: "x" }, false)).toBeCloseTo(CPU_COST.fetch + (CPU_COST.perMB * 10_000) / 1e6);
     expect(predictCost({ t: "detail", b: "S", f: "x" }, true) - predictCost({ t: "detail", b: "S", f: "x" }, false)).toBeCloseTo(CPU_COST.store);
-    // hot：讀上一輪頭條第 N 篇的 1 次 D1 ＋ HOT_BOARDS 列；search 做完再看
+    // hot：讀人氣紀錄和上一輪頭條第 N 篇的 1 次 D1 ＋ HOT_BOARDS 列；search 做完再看
     expect(predictCost({ t: "hot" }, false)).toBeCloseTo(CPU_COST.store + CPU_COST.row * HOT_BOARDS);
     expect(predictCost({ t: "search", b: "S", p: 1 }, false)).toBe(0);
     expect(commentsOf({ nrec: 100, detailRound: null, push: null, boo: null, arrow: null })).toBe(100);
@@ -1253,5 +1254,208 @@ describe("fanOut", () => {
     expect(rs.length).toBeGreaterThan(1);
     for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(GAP_MS);
     expect((await store.headlines()).map((h) => h.board)).toEqual(["Stock", "Small"]);
+  });
+});
+
+describe("24 小時人氣紀錄", () => {
+  const H = 3600;
+  const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  // 假 ptt.cc。hot：hotboards.html 列的 [板, 人氣]，null ⇒ 回 503（例如每週維護）。
+  // posts：{ 板: 篇數 }，每篇列表 20 分、內文 20 推，發文在 NOW 的 10、20、30… 分鐘前；0 篇 ⇒ 搜尋 404。
+  // down(q)：這個搜尋請求回 520（q ＝ { board, page, min }）。
+  function pttOf({ hot, posts, down = () => false }) {
+    const calls = [];
+    const fetch = async (u) => {
+      calls.push(u);
+      if (u.endsWith("/hotboards.html")) return hot ? new Response(hotHtml(hot)) : new Response("維護中", { status: 503 });
+      const q = parseSearchUrl(u);
+      if (q) {
+        if (down(q)) return new Response("bad gateway", { status: 520 });
+        const n = posts[q.board] ?? 0;
+        if (q.page > 1 || !n) return new Response("Not Found", { status: 404 });
+        const hex = (i) => ((q.board.charCodeAt(0) * 32 + i) % 4096).toString(16).toUpperCase().padStart(3, "0");
+        const rows = Array.from({ length: n }, (_, i) => ({ file: file(NOW - 600 * (i + 1), hex(i)), nrec: 20, title: `${q.board}#${i}` }));
+        return new Response(searchHtml(q.board, rows));
+      }
+      if (/\/M\.\d+\.A\.\w+\.html$/.test(u)) return new Response(articleHtml({ push: 20 }));
+      return new Response("Not Found", { status: 404 });
+    };
+    return { fetch, calls };
+  }
+  const searchesOf = (calls, board) => calls.filter((u) => parseSearchUrl(u)?.board === board);
+  // 上一輪（SLOT − 30 分鐘）的頭條：n 篇，第 k 篇分子 40 − k、發文 k／2 小時前（都在 24 小時內，不會沿用快取）。
+  const prevHead = (board, nuser, n, extra = {}) => ({
+    board,
+    nuser,
+    size: headlineSize(nuser),
+    cls: "綜合",
+    title: `${board} 板`,
+    round: SLOT - ROUND_SEC,
+    updated: NOW - ROUND_SEC,
+    items: Array.from({ length: n }, (_, i) => ({ file: file(NOW - (i + 1) * 1800, "F" + String(i).padStart(2, "0")), title: `舊${i + 1}`, posted: NOW - (i + 1) * 1800, num: 40 - i, rank: i + 1 })),
+    ...extra,
+  });
+  const record = (store, slot, nuser) => store.commit([{ type: "popularity", slot, nuser }]);
+  const boards = async (store) => Object.fromEntries((await store.headlines()).map((h) => [h.board, [h.nuser, h.size, h.items.length, h.round]]));
+
+  test("每輪記下列表上人氣 ≥ 50 的板；publish 刪掉 24 小時前的紀錄", async () => {
+    expect(HISTORY_SEC).toBe(24 * H);
+    const store = new MemoryStore();
+    await record(store, SLOT - HISTORY_SEC, { Stock: 4000 });
+    await record(store, SLOT - HISTORY_SEC + ROUND_SEC, { Stock: 3900 });
+    await runRound(store, fakePtt(siteFor()), clockSleep(T0));
+    expect([...store.popularity.values()].sort((a, b) => a.slot - b.slot || (a.board < b.board ? -1 : 1))).toEqual([
+      { board: "Stock", slot: SLOT - HISTORY_SEC + ROUND_SEC, nuser: 3900 },
+      { board: "Small", slot: SLOT, nuser: 140 },
+      { board: "Stock", slot: SLOT, nuser: 4437 },
+    ]); // Tiny（人氣 30）不記
+  });
+
+  test("頭條大小看 24 小時內的最高人氣：深夜人氣掉下來，頭條照樣 25 篇；人氣顯示本輪的", async () => {
+    const store = new MemoryStore();
+    await record(store, SLOT - 8 * H, { Mid: 1200 });
+    await record(store, SLOT - ROUND_SEC, { Mid: 600 });
+    const ptt = pttOf({ hot: [["Mid", 300]], posts: { Mid: 30 } });
+    await runRound(store, ptt, clockSleep(T0));
+    expect(store.job.boards.Mid).toMatchObject({ nuser: 300, size: 25 });
+    expect(await boards(store)).toEqual({ Mid: [300, 25, 25, SLOT] });
+  });
+
+  test("不在本輪列表上（或人氣已掉到 50 以下）但 24 小時內夠大的板照樣處理：大小看最高人氣、人氣是最後一次的，cls／title 沿用", async () => {
+    const store = new MemoryStore();
+    await record(store, SLOT - 5 * H, { Away: 900, Low: 400, Big: 5000 });
+    await record(store, SLOT - 2 * H, { Away: 450, Low: 200, Big: 4800 });
+    store.heads.set("Away", prevHead("Away", 450, 5));
+    const ptt = pttOf({ hot: [["Big", 4700], ["Low", 40]], posts: { Big: 3, Away: 12, Low: 2 } });
+    await runRound(store, ptt, clockSleep(T0));
+    // 最高人氣高的先處理
+    expect(Object.keys(store.job.boards)).toEqual(["Big", "Away", "Low"]);
+    expect(store.job.boards.Away).toMatchObject({ nuser: 450, size: 9 });
+    expect(store.job.boards.Low).toMatchObject({ nuser: 40, size: 4 });
+    expect(await boards(store)).toEqual({ Big: [4700, 25, 3, SLOT], Away: [450, 9, 9, SLOT], Low: [40, 4, 2, SLOT] });
+    expect(store.heads.get("Away")).toMatchObject({ cls: "綜合", title: "Away 板" });
+    // 本輪只記列表上 ≥ 50 的（Low 本輪 40 不記）
+    expect([...store.popularity.values()].filter((p) => p.slot === SLOT)).toEqual([{ board: "Big", slot: SLOT, nuser: 4700 }]);
+  });
+
+  test("列表只有少數板（維護剛結束）：其他板靠紀錄照樣處理", async () => {
+    const store = new MemoryStore();
+    await record(store, SLOT - ROUND_SEC, { A: 3000, B: 2000, C: 800, D: 120 });
+    for (const [b, n] of [["A", 3000], ["B", 2000], ["C", 800], ["D", 120]]) store.heads.set(b, prevHead(b, n, 3));
+    const ptt = pttOf({ hot: [["A", 2900], ["C", 700]], posts: { A: 4, B: 4, C: 4, D: 4 } });
+    await runRound(store, ptt, clockSleep(T0));
+    expect(Object.keys(store.job.boards)).toEqual(["A", "B", "C", "D"]);
+    expect(await boards(store)).toEqual({ A: [2900, 25, 4, SLOT], B: [2000, 25, 4, SLOT], C: [700, 8, 4, SLOT], D: [120, 1, 1, SLOT] });
+  });
+
+  test("hotboards.html 一直失敗（每週維護）：重試 3 次後只用紀錄照樣搜尋，這一輪做完、頭條更新", async () => {
+    const store = new MemoryStore();
+    await record(store, SLOT - 3 * H, { A: 1500, B: 300 });
+    await record(store, SLOT - ROUND_SEC, { A: 1400, B: 250 });
+    store.heads.set("A", prevHead("A", 1400, 25));
+    store.heads.set("B", prevHead("B", 250, 3));
+    const ptt = pttOf({ hot: null, posts: { A: 6, B: 5 } });
+    const results = await runRound(store, ptt, clockSleep(T0));
+    expect(ptt.calls.filter((u) => u.endsWith("/hotboards.html"))).toHaveLength(MAX_TRIES);
+    expect(results.at(-1).job.finishedAt).toBeDefined();
+    expect(store.job.errors.map((e) => e.task.t)).toEqual(["hot"]);
+    expect(store.job.boards).toMatchObject({ A: { nuser: 1400, size: 25 }, B: { nuser: 250, size: 3 } });
+    expect(searchesOf(ptt.calls, "A").length).toBeGreaterThan(0);
+    // 頭條是這一輪搜到的（round ＝本輪）；沒寫本輪的人氣（不知道）
+    expect(await boards(store)).toEqual({ A: [1400, 25, 6, SLOT], B: [250, 3, 3, SLOT] });
+    expect(store.heads.get("A").items.every((i) => i.title.startsWith("A#"))).toBe(true);
+    expect([...store.popularity.values()].some((p) => p.slot === SLOT)).toBe(false);
+  });
+
+  test("hotboards.html 失敗、也沒有紀錄（第一次部署）：這一輪結束，頭條停在上一輪的", async () => {
+    const store = new MemoryStore();
+    store.heads.set("A", prevHead("A", 1400, 25));
+    const ptt = pttOf({ hot: null, posts: { A: 6 } });
+    const results = await runRound(store, ptt, clockSleep(T0));
+    expect(results.at(-1).job.finishedAt).toBeDefined();
+    expect(ptt.calls.every((u) => u.endsWith("/hotboards.html"))).toBe(true);
+    expect(store.job.boards).toEqual({});
+    expect(store.job.errors.map((e) => e.error)).toEqual([expect.stringContaining("503"), "hotboards.html 失敗，也沒有 24 小時內的人氣紀錄"]);
+    expect(await boards(store)).toEqual({ A: [1400, 25, 25, SLOT - ROUND_SEC] });
+  });
+
+  test("搜尋整個失敗（一頁都沒搜到）的板保留上一輪頭條、不被 prune；其他板照常；下一輪再試", async () => {
+    const store = new MemoryStore();
+    // B 上一輪頭條 3 篇 ⇒ S > 0、有兩段搜尋，兩段的第 1 頁都失敗
+    store.heads.set("A", prevHead("A", 1500, 25));
+    store.heads.set("B", prevHead("B", 300, 3));
+    const before = structuredClone(store.heads.get("B"));
+    expect(searchPlan(score(38, NOW - 1.5 * H, NOW)).age2).toBeGreaterThan(0);
+    const cs = clockSleep(T0);
+    const ptt = pttOf({ hot: [["A", 1500], ["B", 300]], posts: { A: 4, B: 4 }, down: (q) => q.board === "B" });
+    await runRound(store, ptt, cs);
+    const mins = searchesOf(ptt.calls, "B").map((u) => parseSearchUrl(u).min);
+    expect(mins).toEqual([...Array(MAX_TRIES).fill(11), ...Array(MAX_TRIES).fill(mins.at(-1))]);
+    expect(mins.at(-1)).toBeLessThan(11);
+    expect(store.job.errors.map((e) => [e.task.b, e.task.pass ?? 1])).toEqual([["B", 1], ["B", 2]]);
+    expect(store.heads.get("B")).toEqual(before);
+    expect(await boards(store)).toEqual({ A: [1500, 25, 4, SLOT], B: [300, 3, 3, SLOT - ROUND_SEC] });
+
+    // 下一輪 ptt.cc 好了：B 照常更新
+    cs.advance(ROUND_SEC * 1000);
+    await runRound(store, pttOf({ hot: [["A", 1500], ["B", 300]], posts: { A: 4, B: 4 } }), cs);
+    expect((await boards(store)).B).toEqual([300, 3, 3, store.job.slot]);
+  });
+
+  test("只有一段搜尋（沒有上一輪頭條）的第 1 頁失敗：不建頭條；第一段失敗、第二段搜到 ⇒ 照常 finish", async () => {
+    const store = new MemoryStore();
+    store.heads.set("B", prevHead("B", 300, 3));
+    const ptt = pttOf({ hot: [["N", 500], ["B", 300]], posts: { N: 4, B: 4 }, down: (q) => q.board === "N" || (q.board === "B" && q.min === 11) });
+    await runRound(store, ptt, clockSleep(T0));
+    expect(searchesOf(ptt.calls, "N")).toHaveLength(MAX_TRIES);
+    expect(store.heads.has("N")).toBe(false);
+    expect(await boards(store)).toEqual({ B: [300, 3, 3, SLOT] });
+    expect(store.heads.get("B").items.every((i) => i.title.startsWith("B#"))).toBe(true);
+  });
+
+  test("搜到了但沒有合格的文章不算失敗：照常重建（只剩超過 24 小時的快取，或移除頭條）", async () => {
+    const store = new MemoryStore();
+    // A 上一輪頭條有一篇超過 24 小時的 ⇒ 沿用；Z 上一輪都是 24 小時內的 ⇒ 移除；E：搜尋頁 200 但沒有列
+    store.heads.set("A", prevHead("A", 1500, 2, { items: [{ file: file(NOW - 30 * H, "0AA"), title: "舊", posted: NOW - 30 * H, num: 500, rank: 1 }] }));
+    store.heads.set("Z", prevHead("Z", 300, 3));
+    store.heads.set("E", prevHead("E", 300, 3));
+    const base = pttOf({ hot: [["A", 1500], ["Z", 300], ["E", 200]], posts: {} });
+    const fetch = (u, init) => (parseSearchUrl(u)?.board === "E" ? Promise.resolve(new Response(searchHtml("E", []))) : base.fetch(u, init));
+    await runRound(store, { fetch, calls: base.calls }, clockSleep(T0));
+    expect(store.job.errors).toEqual([]);
+    expect(await boards(store)).toEqual({ A: [1500, 25, 1, SLOT] });
+    expect(store.heads.get("A").items[0]).toMatchObject({ title: "舊", cached: true });
+  });
+
+  test("24 小時內的最高人氣都不到 50（紀錄過了 24 小時）：不處理，頭條在 publish 移除", async () => {
+    const store = new MemoryStore();
+    await record(store, SLOT - HISTORY_SEC, { Old: 800 });
+    await record(store, SLOT - HISTORY_SEC + ROUND_SEC, { Edge: 800 });
+    store.heads.set("Old", prevHead("Old", 800, 3));
+    store.heads.set("Edge", prevHead("Edge", 800, 3));
+    const ptt = pttOf({ hot: [["Stock", 2000]], posts: { Stock: 2, Old: 2, Edge: 2 } });
+    await runRound(store, ptt, clockSleep(T0));
+    expect(searchesOf(ptt.calls, "Old")).toEqual([]);
+    expect(Object.keys(store.job.boards)).toEqual(["Stock", "Edge"]);
+    expect(await boards(store)).toEqual({ Stock: [2000, 25, 2, SLOT], Edge: [800, 8, 2, SLOT] });
+    expect([...store.popularity.values()].map((p) => p.board).sort()).toEqual(["Edge", "Stock"]);
+  });
+
+  test("舊版開始的一輪（job.boards 沒有新欄位、task 沒有 failed）照常做完", async () => {
+    const store = new MemoryStore();
+    store.heads.set("Stock", prevHead("Stock", 4437, 3));
+    store.heads.set("Gone", prevHead("Gone", 300, 3));
+    store.job = {
+      slot: SLOT,
+      now: NOW,
+      startedAt: T0,
+      queue: [{ t: "search", b: "Stock", p: 1 }, { t: "publish" }],
+      boards: { Stock: { nuser: 4437, size: 25, cls: "綜合", title: "Stock 板", s: 0 } },
+      fetches: 1,
+      done: 1,
+      errors: [],
+    };
+    await runRound(store, pttOf({ hot: [], posts: { Stock: 3 } }), clockSleep(T0));
+    expect(await boards(store)).toEqual({ Stock: [4437, 25, 3, SLOT] });
   });
 });
