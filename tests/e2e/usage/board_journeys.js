@@ -8,6 +8,7 @@ const {
   androidBack, holdPtt, releasePtt, heldAnswers, watchFor, watched, pttRows, pttWhere, expectContiguous, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS } = require('./journey');
+const { readerHasRow, readerTopRowIs } = require('./page_predicates');
 const INVARIANTS = require('../helpers/reader_invariants').BOUNDS;
 
 const pad3 = n => String(n).padStart(3, '0');
@@ -63,14 +64,10 @@ const FAV_PATH = {
   ]
 };
 
-// What the reader sees satisfies `cond` (a page expression over `s`, the
-// result of window.__readerSees()), and is not blank.
-const seesWhere = cond => `(() => { const s = window.__readerSees(); return !s.blank && s.rows.length > 0 && (${cond}); })()`;
-
 // The reader taps `card`: its page slides in and shows a row with `firstRow`
 // within the open bound (draft C2), and comes to rest.
 async function openRow(page, card, firstRow) {
-  await watchFor(page, 'open', seesWhere(`s.rows.some(r => r.includes(${JSON.stringify(firstRow)}))`));
+  await watchFor(page, 'open', readerHasRow, { arg: firstRow });
   await tapCard(page, card);
   const ms = await watched(page, 'open');
   expect(ms, `the opened page shows its rows within ${BOUNDS.OPEN_MS} ms of the tap`).toBeLessThanOrEqual(BOUNDS.OPEN_MS);
@@ -122,7 +119,7 @@ async function boardInView(page) {
 // Then PTT answers, and nothing moves.
 async function backTo(page, left, what) {
   await holdPtt(page);
-  await watchFor(page, 'back', seesWhere(`s.rows[0] === ${JSON.stringify(left.sees.rows[0])}`));
+  await watchFor(page, 'back', readerTopRowIs, { arg: left.sees.rows[0] });
   await androidBack(page);
   const ms = await watched(page, 'back');
   expect(ms, `${what}: Back shows it within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
@@ -221,10 +218,7 @@ async function setAsideIssue418(page) {
   expect(found, '#418 no longer shows (讀取中 cleared after the refresh): remove setAsideIssue418').toBeGreaterThan(0);
 }
 
-// The hint the app flashes over the list, while it shows.
-const hintShown = () => `(() => { const h = document.querySelector('.ListHint'); return !!h && h.isConnected && h.style.opacity !== '0' && h.style.display !== 'none' && h.textContent.trim().length > 0; })()`;
-
 module.exports = {
-  MAIN, CLASS_PATH, FAV_PATH, levelList, seesWhere, openRow, expectListFromTop, leaving, scrollALittle, boardInView, backTo,
-  loadingShown, expectLoadingClears, setAsideIssue418, changePttList, hintShown, pttWhere, appBar
+  MAIN, CLASS_PATH, FAV_PATH, levelList, openRow, expectListFromTop, leaving, scrollALittle, boardInView, backTo,
+  loadingShown, expectLoadingClears, setAsideIssue418, changePttList, pttWhere, appBar
 };

@@ -23,7 +23,8 @@ const {
 const { touchDrag } = require('../helpers/real_input');
 const { waitScrollStable, waitRectStable } = require('../helpers/layout');
 const { BOUNDS, LATENCY_MS } = require('./journey');
-const { articleListShows, expectArticleList } = require('./article_journeys');
+const { articleRowPattern, expectArticleList } = require('./article_journeys');
+const { readerHasRowMatching, homeTopBoardIs } = require('./page_predicates');
 
 const FAVORITES = Array.from({ length: 40 }, (_, i) => `Fav${String(i + 1).padStart(2, '0')}`);
 const WORLD = { home: { favorites: FAVORITES }, boardSize: 30, boards: { Found: { size: 2000 } }, latency: LATENCY_MS };
@@ -32,7 +33,7 @@ const WORLD = { home: { favorites: FAVORITES }, boardSize: 30, boards: { Found: 
 // Back bound as the reader left it; once PTT answers, nothing moves.
 async function backHome(page, left) {
   await holdPtt(page);
-  await watchFor(page, 'home', `(() => { const h = window.__homeSees(); return !!h && h.boards.length > 0 && h.boards[0] === ${JSON.stringify(left.boards[0])}; })()`, { max: 10000 });
+  await watchFor(page, 'home', homeTopBoardIs, { arg: left.boards[0], max: 10000 });
   await androidBack(page);
   const ms = await watched(page, 'home');
   expect(ms, `Back shows the home dashboard within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
@@ -62,7 +63,7 @@ test('the dashboard\'s search: a board typed by name opens, and Back shows the d
   await tapAt(page, input);
   await expect(input).toBeFocused();
   await page.keyboard.type('Found');
-  await watchFor(page, 'articles', articleListShows('Found', 2000), { max: BOUNDS.OPEN_MS + 5000 });
+  await watchFor(page, 'articles', readerHasRowMatching, { arg: articleRowPattern('Found', 2000), max: BOUNDS.OPEN_MS + 5000 });
   await page.keyboard.press('Enter');
   await expectArticleList(page, 'Found', 2000);
   expect(await pttWhere(page)).toMatchObject({ surface: 'articleList', board: 'Found' });
@@ -83,7 +84,7 @@ test('a 好讀我的最愛 button, the dashboard scrolled: the board opens, and 
   expect(left.boards[0], 'the dashboard has scrolled past its first buttons').not.toBe(FAVORITES[0]);
   const board = left.boards[Math.floor(left.boards.length / 2)];
 
-  await watchFor(page, 'articles', articleListShows(board, 30), { max: BOUNDS.OPEN_MS + 5000 });
+  await watchFor(page, 'articles', readerHasRowMatching, { arg: articleRowPattern(board, 30), max: BOUNDS.OPEN_MS + 5000 });
   await tapAt(page, page.locator(`#homeDashboard [data-home-board="${board}"]`));
   await expectArticleList(page, board, 30);
   expect(await pttWhere(page)).toMatchObject({ surface: 'articleList', board });

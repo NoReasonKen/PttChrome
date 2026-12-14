@@ -22,7 +22,8 @@ const {
   bootPhonePtt, swipeList, listRests, androidBack, swipeBack, releasePtt, watchFor, tapCardPart, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS } = require('./journey');
-const { openArticle, expectArticle, articleShows, articleCard, articlesInView, leaving, backToList } = require('./article_journeys');
+const { openArticle, expectArticle, articleBodyText, articleCard, articlesInView, leaving, backToList } = require('./article_journeys');
+const { pageShows } = require('./page_predicates');
 
 const BOARD = 'Large';
 const SIZE = 3000;
@@ -63,7 +64,7 @@ for (const way of WAYS) {
     const { left, opened, next } = await readOne(page);
     await backToList(page, left, way.back, { release: false, read: opened });
     // The reader taps while PTT's answer to the return is still on its way.
-    await watchFor(page, 'article', articleShows(BOARD, next), { max: BOUNDS.ARTICLE_MS + 5000 });
+    await watchFor(page, 'article', pageShows, { arg: articleBodyText(next), max: BOUNDS.ARTICLE_MS + 5000 });
     await tapCardPart(page, articleCard(page, next), '.listCardTitleText');
     await releasePtt(page);
     await expectArticle(page, BOARD, next);
