@@ -420,6 +420,45 @@ jobs:
     steps:
       - run: test "${{ needs.test-e2e-offline-adverse-bucket.result }}" = success
 
+  # Usage tests: the owner's everyday journeys on the phone viewport, against a
+  # controlled PTT (tests/e2e/usage/README.md). The `offline-usage` project is
+  # offline like the others (the no-network proxy is set in playwright.config.js,
+  # no live PTT), so the container needs nothing extra.
+  # One job, no matrix: the job name is itself the required check
+  # `test / test-e2e-usage`. Guard: tests/unit/ci_playwright_container.test.js.
+  test-e2e-usage:
+    needs: playwright-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.playwright-version.outputs.version }}-noble
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-e2e
+
+      - name: Runner resources
+        run: node scripts/ci-resource-monitor.mjs start
+
+      - name: Usage E2E tests
+        run: |
+          yarn install --immutable
+          yarn test:e2e:usage
+
+      - name: Runner resources report
+        if: always()
+        run: node scripts/ci-resource-monitor.mjs report
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-usage-attempt-${{ github.run_attempt }}
+          path: |
+            test-results/
+            ci-diagnostics/
+          retention-days: 14
+
   # Android 模擬器上的真 Chrome：長按／選取把手（desktop 模擬觸控測不到，見 docs/android-e2e.md）。
   # 每次都跑（本機才用 --if-changed）。exit code 直接決定紅綠：0 綠／1 斷言紅／2 環境問題
   #（失敗全帶 [android-env]）—— 2 也是紅，判讀見 docs/ci-troubleshooting.md。
