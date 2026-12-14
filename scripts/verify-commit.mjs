@@ -62,6 +62,21 @@ const offlineSpecGroups = [
       "mobile_stack_reconnect", "mobile_list_repost_rows", "mobile_compose_post_return", "mobile_row_locate",
     ]),
   },
+  {
+    name: "next article and jump by code",
+    files: new Set([
+      "src/js/next_article.js", "src/js/aid_navigation.js", "src/js/article_hold.js",
+    ]),
+    prefixes: [],
+    specs: [
+      ...mobileSpecs([
+        "mobile_next_article", "mobile_next_article_back", "mobile_next_article_after_aid_jump",
+        "mobile_article_aid_jump", "mobile_article_open_locate", "mobile_gem_digest",
+      ]),
+      { project: "offline", spec: "tests/e2e/offline/next_article.offline.spec.js" },
+      { project: "offline", spec: "tests/e2e/offline/aid_jump.offline.spec.js" },
+    ],
+  },
 ];
 
 export function assertOfflineSpecs(root, selections) {

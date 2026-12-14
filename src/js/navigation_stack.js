@@ -1330,6 +1330,10 @@ export class NavigationStack {
     if (gone) this.gone = new KeptSource(h);
     core._refreshScreenContext?.();
     core.commentBar?.refresh();
+    // A revealed article's next-article card follows the list layer below it
+    // now (ShownList.pageFor): during the handoff it could only follow the
+    // list last shown, and the card's open notes its place on that list.
+    core.nextArticle?.presentArticle?.();
     if (how === 'timeout' && h.hint) h.hint();
     // A remembered action runs from its own task, once the real page is shown.
     if (gone && h.action) this.refusesComment();
