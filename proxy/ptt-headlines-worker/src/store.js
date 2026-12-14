@@ -1,5 +1,5 @@
 // core.js 的 store 介面在 D1 上的實作。schema 在 ../schema.sql。
-// 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch；nthItems 是一個查詢），core.tick 依此計 subrequest 預算。
+// 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch；hotBoards 是一個查詢），core.tick 依此計 subrequest 預算。
 // tick 的收尾（最後一次 flush 和放 lease）用 commit 的 release 併成一次呼叫。
 //
 // D1 免費方案一天最多寫 10 萬列，所以寫入照「列數」設計（2026-12-01 實測 wrangler d1 insights）：
@@ -128,19 +128,33 @@ export class D1Store {
     };
   }
 
-  // hot 用：各板上一輪頭條第 N 篇的分子和發文時間（sizes：{ 板: N }，N 是本輪的頭條大小），全部板一次 D1 呼叫。
-  // 在 SQLite 裡用 json_extract 取那一篇，不把整個 items 傳回 Worker 解析（約 50 板 × 25 篇）。
-  // 上一輪頭條不到 N 篇的板不回傳。回傳 [{ board, num, posted }]。
-  async nthItems(sizes) {
+  // hot 用，一次 D1 呼叫：24 小時內各板的最高人氣（popularity 表 slot > since 的紀錄，加上本輪列表 current：
+  // { 板: 人氣 }，還沒寫進表）、紀錄裡最後一次的人氣，和上一輪頭條的第 N 篇（N ＝ headlineSize(最高人氣)）的分子和發文時間。
+  // 頭條大小在 SQLite 裡算（跟 core.js headlineSize 同一條規則；人氣是整數，(人氣 + 50) / 100 是整數除法 ＝ 四捨五入），
+  // 才能用 json_extract 只取那一篇，不把整個 items 傳回 Worker 解析（約 50 板 × 25 篇）。
+  // 只回傳頭條大小 > 0 的板。回傳 [{ board, peak, last, num, posted }]：
+  // last ＝紀錄裡最後一次的人氣（只有本輪列表上的板 ⇒ null）；上一輪頭條不到 N 篇或沒有頭條 ⇒ num、posted 是 null。
+  async hotBoards(current, since) {
     const { results } = await this.db
       .prepare(
-        `SELECT h.board AS board,
-                json_extract(h.items, '$[' || (s.value - 1) || '].num') AS num,
-                json_extract(h.items, '$[' || (s.value - 1) || '].posted') AS posted
-           FROM json_each(?1) AS s JOIN headline AS h ON h.board = s.key
-          WHERE json_array_length(h.items) >= s.value`,
+        `WITH cur AS (SELECT key AS board, value AS nuser FROM json_each(?1)),
+              peak AS (
+                SELECT board, max(nuser) AS peak FROM (
+                  SELECT board, nuser FROM popularity WHERE slot > ?2 UNION ALL SELECT board, nuser FROM cur)
+                GROUP BY board),
+              -- SQLite：只有一個 max() 時，其他欄位取自 max 那一列 ⇒ 最後一次的人氣。
+              last AS (SELECT board, nuser AS last, max(slot) FROM popularity WHERE slot > ?2 GROUP BY board),
+              sized AS (
+                SELECT board, peak, CASE WHEN peak >= 1000 THEN 25 ELSE (peak + 50) / 100 END AS size FROM peak)
+         SELECT s.board AS board, s.peak AS peak, l.last AS last,
+                json_extract(h.items, '$[' || (s.size - 1) || '].num') AS num,
+                json_extract(h.items, '$[' || (s.size - 1) || '].posted') AS posted
+           FROM sized AS s
+           LEFT JOIN last AS l ON l.board = s.board
+           LEFT JOIN headline AS h ON h.board = s.board AND json_array_length(h.items) >= s.size
+          WHERE s.size > 0`,
       )
-      .bind(JSON.stringify(sizes))
+      .bind(JSON.stringify(current), since)
       .all();
     return results;
   }
@@ -190,22 +204,38 @@ export class D1Store {
             .bind(op.board, op.file, op.round),
         ];
       case "headline":
+        // cls／title 只有本輪 hotboards.html 列出的板才有；沒有（null）⇒ 沿用表裡的。
         return [
           db
             .prepare(
               `INSERT INTO headline (board, nuser, size, cls, title, round, updated, items)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                ON CONFLICT (board) DO UPDATE SET
-                 nuser = excluded.nuser, size = excluded.size, cls = excluded.cls, title = excluded.title,
-                 round = excluded.round, updated = excluded.updated, items = excluded.items`,
+                 nuser = excluded.nuser, size = excluded.size, cls = coalesce(excluded.cls, cls),
+                 title = coalesce(excluded.title, title), round = excluded.round, updated = excluded.updated, items = excluded.items`,
             )
-            .bind(op.board, op.nuser, op.size, op.cls ?? "", op.title ?? "", op.round, op.updated, JSON.stringify(op.items)),
+            .bind(op.board, op.nuser, op.size, op.cls ?? null, op.title ?? null, op.round, op.updated, JSON.stringify(op.items)),
+        ];
+      case "popularity":
+        // 本輪列表上各板的人氣，一個語句（json_each）寫全部板；同一輪重寫是原地更新。
+        // WHERE true：INSERT … SELECT 接 ON CONFLICT 時 SQLite 要求 SELECT 有 WHERE（避免語法歧義）。
+        return [
+          db
+            .prepare(
+              `INSERT INTO popularity (board, slot, nuser) SELECT key, ?1, value FROM json_each(?2) WHERE true
+               ON CONFLICT (board, slot) DO UPDATE SET nuser = excluded.nuser`,
+            )
+            .bind(op.slot, JSON.stringify(op.nuser)),
         ];
       case "dropHeadline":
         return [db.prepare("DELETE FROM headline WHERE board = ?1").bind(op.board)];
       case "prune":
         return [
-          db.prepare("DELETE FROM headline WHERE round <> ?1").bind(op.round),
+          // 本輪處理的板（keep）不刪：搜尋整個失敗的板頭條還是上一輪的（round 不是本輪）。
+          db
+            .prepare("DELETE FROM headline WHERE round <> ?1 AND board NOT IN (SELECT value FROM json_each(?2))")
+            .bind(op.round, JSON.stringify(op.keep)),
+          db.prepare("DELETE FROM popularity WHERE slot <= ?1").bind(op.historyBefore),
           // 頁數比上一輪少時，多出來的舊頁。
           db.prepare("DELETE FROM seen WHERE round <> ?1").bind(op.round),
           db
