@@ -47,12 +47,13 @@ const jobs = (yaml = YAML) => {
 const E2E_CMD = /^\s*yarn test:e2e/m;
 const e2eJobs = () => jobs().filter((j) => E2E_CMD.test(j.body));
 
-const E2E_JOBS = ["test-e2e-offline-shard", "test-e2e-offline-adverse-bucket"];
+const E2E_JOBS = ["test-e2e-offline-shard", "test-e2e-offline-adverse-bucket", "test-e2e-usage"];
 
 describe("container process-inspection dependencies", () => {
   test.each([
     { workflow: "test.yml", yaml: YAML, name: "test-e2e-offline-shard" },
     { workflow: "test.yml", yaml: YAML, name: "test-e2e-offline-adverse-bucket" },
+    { workflow: "test.yml", yaml: YAML, name: "test-e2e-usage" },
     { workflow: "flaky-hunt.yml", yaml: NIGHTLY_YAML, name: "e2e-offline-repeat" },
     { workflow: "flaky-hunt.yml", yaml: NIGHTLY_YAML, name: "e2e-adverse-repeat" },
   ])("$workflow / $name prepares its environment after checkout and before E2E cleanup", ({ yaml, name }) => {
@@ -101,6 +102,15 @@ describe("container process-inspection dependencies", () => {
 // 失敗現場要留得下來：offline 偶發紅常常本機重現不出來，CI 沒上傳 test-results 時
 // 只剩一行 Received 可猜（issue #53 後續那次 long_push_image_upload 的偶發紅）。
 describe("test.yml：e2e job 失敗時上傳 test-results；trace 不全錄", () => {
+  test("test-e2e-usage: runs the usage project and uploads test-results/ on failure", () => {
+    const job = jobs().find((j) => j.name === "test-e2e-usage");
+    expect(job.body).toMatch(/^\s*yarn test:e2e:usage\s*$/m);
+    const step = job.body.split(/^\s*- /m).find((s) => /actions\/upload-artifact@/.test(s));
+    expect(step).toMatch(/^\s*if: failure\(\)\s*$/m);
+    expect(step).toMatch(/path: (\|[\s\S]*?^\s*)?test-results\/?\s*$/m);
+    expect(step).toMatch(/name: .*\$\{\{ github\.run_attempt \}\}/);
+  });
+
   test("test-e2e-offline-shard：if: failure() 上傳 test-results/", () => {
     const job = jobs().find((j) => j.name === "test-e2e-offline-shard");
     const step = job.body.split(/^\s*- /m).find((s) => /actions\/upload-artifact@/.test(s));

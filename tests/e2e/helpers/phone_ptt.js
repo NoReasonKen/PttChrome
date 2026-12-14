@@ -1,0 +1,1018 @@
+// A phone and a controlled PTT, for usage tests (tests/e2e/usage/README.md)
+// and any mobile offline spec that walks everyday use: what the reader does
+// (tap, swipe, fling, pull, Back) and what the reader sees, with a PTT that
+// answers every key the way pttbbs does, after a network's latency.
+//
+// The controlled PTT holds one world, so a journey can go anywhere in it:
+//
+// - Board lists (board.c#choose_board, psb.c#psb_main): 原生我的最愛 with its
+//   目錄 folders ('fav'), a class's 看板列表 with its group boards Σ
+//   ('class'), the 分類看板 root ('classroot') and 熱門看板 ('hot'). A page is
+//   the terminal's rows less four (less eight on the class root, whose rows
+//   start under seven rows of art). Enter on a folder, a group or a class
+//   root row opens another board list; Enter on a board opens its article
+//   list (its entry note first, a pause screen, when it has one); ← goes back
+//   one level. `c` switches the number column to article totals (總數), `/`
+//   asks for a keyword, which 熱門看板 refuses with a message (board.c:
+//   熱門看板模式下不支援); 熱門看板 reorders by readers online, so its order
+//   may differ each time PTT draws it after a Back.
+// - Article lists (read.c, bbs.c): every board has its own list (`boards`,
+//   or `boardSize` articles), PTT's cursor kept per board. A page is the
+//   terminal's rows less four; `t` tags and moves down, `v` then `w` marks
+//   read up to the cursor, `Q` shows the article's info box, Ctrl-Q its
+//   author, `s<board>` Enter reloads the list where the cursor is (the
+//   refresh, screen_refresh.js), Enter opens the article, ← goes back to the
+//   board list it was entered from.
+// - Articles: one page each; ← goes back to the article list.
+// - The main menu (menu.c#domenu, `home`): what the home dashboard sits on.
+//   Ctrl-Z f opens 原生我的最愛 (menu.c#ZA_Select), q or ← there goes back to
+//   the menu; `s` asks for a board name (bbs.c#do_select's prompt on row 2,
+//   completing it the way name.c does: Space lists the boards it could be),
+//   Enter there, or `s<board>` Enter in one send, enters the board, and ← on
+//   its article list comes back to the menu.
+// - A board with a running poll (`polls`): entering it shows PTT's poll
+//   question (poll.c#b_notes_poll, after bbs.c#Read's notes) instead of the
+//   pause screen; Enter, n or Ctrl-C (晚點再說) and s (不要再問) go on to the
+//   article list. Voting (y) is not modelled: no journey votes.
+//
+// Everything is invented: names, notes, totals, authors, titles.
+// Nothing here reads the app's internal state to decide what the reader sees;
+// app state is read only to wait until PTT and the app are quiet.
+const { expect } = require('@playwright/test');
+const ptt = require('./ptt');
+const { bootOffline } = require('./replay');
+const { touchDrag, cdp, nextFrames } = require('./real_input');
+const { installPaintedFrameProbe } = require('./layout');
+const { MAIN_MENU, ART, FIRST_ITEM_ROW } = require('./main_menu');
+
+// The owner's phone: CSS viewport 411×840 at device pixel ratio 2.625 (the
+// Pixel 7 emulation gives the ratio and touch). About 52 terminal rows, so
+// the controlled PTT sizes its pages from `app.buf.rows`.
+const PHONE = { width: 411, height: 840 };
+const MAIN = '.main:not([data-stack-layer])';
+const VIEW = `${MAIN} .listBodyView`;
+const BOARD_LAYER = '[data-stack-layer="boardList"]:not([data-stack-parked])';
+const ANY_LAYER = '[data-stack-layer]:not([data-stack-parked])';
+
+// A spec in a project with another viewport (offline-mobile's 412×390) gets
+// the phone's; the usage project already starts at it.
+async function usePhone(page) {
+  const size = page.viewportSize();
+  if (!size || size.width !== PHONE.width || size.height !== PHONE.height) await page.setViewportSize(PHONE);
+}
+
+// ---- The controlled PTT ------------------------------------------------------
+
+// Runs in the page. See bootPhonePtt for the options.
+function pttModel(opts) {
+  const app = window.__app;
+  const encode = text => [...text].map(ch => {
+    const c = ch.charCodeAt(0);
+    return c < 128 ? ch : String.fromCharCode(window.lib.u2bArray[2 * c], window.lib.u2bArray[2 * c + 1]);
+  }).join('');
+  const width = s => [...s].reduce((w, ch) => w + (ch.charCodeAt(0) < 0x80 ? 1 : 2), 0);
+  const pad = (s, n) => s + ' '.repeat(Math.max(0, n - width(s)));
+  const at = (row, col) => '\x1b[' + row + ';' + (col || 1) + 'H';
+  const REV = '\x1b[7m';
+  const OFF = '\x1b[0m';
+  const rowsNow = () => app.buf.rows;
+
+  // ---- board lists
+  const FOOTER = {
+    fav: '  選擇看板    (a)增加看板 (s)進入已知板名 (y)列出全部 (v/V)已讀/未讀',
+    class: ' 看板列表  (m)加入最愛 (v)已讀/未讀 (t)標記                 (←)回上層 (h)說明'
+  };
+  const HINTS = {
+    fav: '[←][q]回上層 [→][r]閱讀 [↑↓]選擇 [PgUp][PgDn]翻頁 [c]新文章 [/]搜尋 [h]求助',
+    class: '[y]只列最愛 [→]進入 [s]找看板 [/]搜尋 [c]新文章 [S]排序 [PgUp]上頁 [PgDn]下頁'
+  };
+  const total = name => 100 + [...name].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 9000, 7);
+  const boardPage = list => (list.kind === 'classroot' ? rowsNow() - 8 : rowsNow() - 4);
+  const opensList = row => /^(目錄|Σ):/.test(row);
+  const boardRow = (list, name, num, selected) => {
+    const shownNum = list.counts ? (name === '------' || opensList(name) ? '' : String(total(name))) : String(num);
+    // `%7d%c%s`: the number, the hidden-board mark, then the unread mark ˇ
+    // (two cells) when the board's newest article is unread
+    // (board.c#brdlist_renderer); a board never opened has every article unread.
+    const isBoard = name !== '------' && !opensList(name);
+    const unread = isBoard && (!boards[name] || ['+', 'M'].includes(boards[name].articles.at(-1)?.mark));
+    const head = shownNum.padStart(7, ' ') + ' ' + (unread ? 'ˇ' : '  ');
+    const body = name === '------' ? '-'.repeat(12) + '      ' + '-'.repeat(42)
+      : name.startsWith('目錄:') ? 'MyFavFolder  目錄 □' + name.slice(3)
+      : name.startsWith('Σ:') ? name.slice(2).padEnd(13, ' ') + '他站 Σ' + pad('群組看板', 34) + '    someone'
+      : name.padEnd(13, ' ') + '綜合 ◎' + pad('測試用看板', 34) + 'HOT someone';
+    return (selected ? '>' + head.slice(1) : head) + body;
+  };
+  const boardListFrame = list => {
+    const PAGE = boardPage(list);
+    const first = Math.floor((list.cursor - 1) / PAGE) * PAGE;
+    let d = '\x1b[H\x1b[2J';
+    if (list.kind === 'classroot') {
+      // board.c#choose_board IN_CLASSROOT: seven header rows of art, then
+      // `"          %s%s"` with `%7d%c%s`, a 40-cell description and the BMs.
+      d += at(1) + REV + pad('【分類看板】                     批踢踢實業坊', 80) + OFF;
+      d += at(4) + '     ︿︿︿︿︿︿︿︿                               ║ ◣◢███▼▼▼║';
+      list.rows.slice(first, first + PAGE).forEach((desc, i) => {
+        const n = first + i + 1;
+        const num = String(n).padStart(7, ' ') + '   ';
+        d += at(8 + i) + ' '.repeat(10) + (n === list.cursor ? '>' + num.slice(1) : num) + pad(desc.replace(' ', '     '), 40) + 'bm' + desc.slice(6, 8);
+      });
+      d += at(rowsNow()) + REV + pad(' 分類看板  (m)加入最愛 (v)已讀/未讀 (t)標記 (y)只列最愛     (←)回上層 (h)說明', 79) + OFF;
+      return d + at(7 + list.cursor - first, 11);
+    }
+    const kind = list.kind === 'fav' ? 'fav' : 'class';
+    d += at(1) + REV + pad('【看板列表】                     批踢踢實業坊', 80) + OFF;
+    d += at(2) + HINTS[kind];
+    d += at(3) + REV + pad('   ' + (list.counts ? '總數' : '編號') + '   看  板       類別   中   文   敘   述               人氣 板   主', 80) + OFF;
+    list.rows.slice(first, first + PAGE).forEach((name, i) => {
+      const num = first + i + 1;
+      d += at(4 + i) + boardRow(list, name, num, num === list.cursor);
+    });
+    d += at(rowsNow()) + REV + pad(FOOTER[kind], 79) + OFF;
+    return d + at(4 + list.cursor - first - 1);
+  };
+
+  // ---- article lists and articles
+  const AUTHORS = ['alice', 'bob', 'carol', 'dave', 'erin', 'frank'];
+  const AIDC = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+  const boards = {};
+  const boardOf = name => {
+    if (boards[name]) return boards[name];
+    const size = opts.boards?.[name]?.size ?? opts.boardSize;
+    const board = { name, articles: [], cursor: size, nextId: 1 };
+    board.make = () => {
+      const n = board.nextId++;
+      return { id: n, author: AUTHORS[n % AUTHORS.length], title: `[閒聊] ${name} topic ${n}`, date: `${1 + (n % 12)}/${String(1 + (n % 28)).padStart(2, '0')}`, mark: '+' };
+    };
+    for (let i = 0; i < size; i++) board.articles.push(board.make());
+    boards[name] = board;
+    return board;
+  };
+  const stamp = (board, a) => 1790000000 + a.id * 3600 + [...board.name].reduce((n, ch) => n + ch.charCodeAt(0), 0);
+  const aidOf = (board, a) => {
+    let aidu = stamp(board, a) * 4096 + a.id, out = '';
+    for (let i = 0; i < 8; i++, aidu = Math.floor(aidu / 64)) out = AIDC[aidu % 64] + out;
+    return out;
+  };
+  const urlLine = (board, a) => `※ 文章網址: https://www.ptt.cc/bbs/${board.name}/M.${stamp(board, a)}.A.${a.id.toString(16).toUpperCase().padStart(3, '0')}.html`;
+  const articlePage = () => rowsNow() - 4;
+  const READ = { '+': ' ', '~': ' ', M: 'm' };
+  const listRow = (a, num, selected) => {
+    const text = `${String(num).padStart(7)} ${a.tagged ? 'D' : a.mark}${'  '}${a.date.padStart(5)} ${a.author.padEnd(13)}□ ${a.title}`;
+    return selected ? '>' + text.slice(1) : text;
+  };
+  const screen = (rows, cursorAt, inverse) => {
+    let data = '\x1b[2J';
+    for (const [index, text] of Object.entries(rows)) {
+      const encoded = encode(text);
+      data += `\x1b[${Number(index) + 1};1H${inverse.includes(Number(index)) ? '\x1b[7m' + encoded.padEnd(80) : encoded}\x1b[0m`;
+    }
+    return data + `\x1b[${cursorAt[0]};${cursorAt[1]}H`;
+  };
+  const articleListFrame = () => {
+    const board = state.board;
+    const BODY = rowsNow() - 1;
+    if (state.surface === 'article') {
+      const a = state.open;
+      return screen({
+        0: `作者  ${a.author} (${a.author}) 看板 ${board.name}`,
+        1: `標題  ${a.title}`,
+        2: '時間  Mon Jan  5 10:00:00 2026',
+        4: `Body of article ${a.id} by ${a.author}.`,
+        6: urlLine(board, a),
+        [BODY]: '  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 01~23 行  (y)回應(X%)推文(h)說明(←)離開 '
+      }, [rowsNow(), 80], []);
+    }
+    if (state.surface === 'query') {
+      const id = state.queryUser;
+      return screen({
+        0: `【板主：test】看板《${board.name}》`,
+        1: '《ＩＤ暱稱》' + id + ' (' + id + ' 的暱稱)' + ' '.repeat(10) + '《經濟狀況》清寒',
+        2: '《登入次數》12 次 (同天內只計一次)      《有效文章》3 篇 (退:0)',
+        3: '《目前動態》不在站上                    《私人信箱》最近無新信件',
+        4: '《上次上站》01/02/2026 03:04:05 Fri     《上次故鄉》某地',
+        5: '《 五子棋 》    0 勝     0 敗     0 和  《象棋戰績》    0 勝     0 敗     0 和',
+        7: '《個人名片》' + id + ' 目前沒有名片',
+        [BODY]: '▄'.repeat(15) + ' 請按任意鍵繼續 ' + '▄'.repeat(15)
+      }, [rowsNow(), 1], []);
+    }
+    const PAGE = articlePage();
+    const articles = board.articles;
+    const first = Math.floor((board.cursor - 1) / PAGE) * PAGE + 1;
+    const rows = {
+      0: '【板主:test】  [測試] 一般描述  看板《' + board.name + '》',
+      1: '[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄',
+      2: '  編號    日 期 作  者       文  章  標  題',
+      [BODY]: ' 文章列表  (y)回應 (X)推文 (←)離開 '
+    };
+    for (let i = 0; i < PAGE && first + i <= articles.length; i++)
+      rows[3 + i] = listRow(articles[first + i - 1], first + i, first + i === board.cursor);
+    let cursorAt = [4 + board.cursor - first, 1];
+    if (state.surface === 'listInfo') {
+      const a = articles[board.cursor - 1];
+      const line = 3 + board.cursor - first;
+      const area = line + 6 > BODY ? line - 6 : line + 1;
+      rows[area] = '┌' + '─'.repeat(37) + '┐';
+      rows[area + 1] = `│ 文章代碼(AID): #${aidOf(board, a)} (${board.name}) [ptt.cc] ${a.title}`;
+      rows[area + 2] = '│ ' + urlLine(board, a).slice(2);
+      rows[area + 3] = '│ 這一篇文章值 0 Ptt幣';
+      rows[area + 4] = '└' + '─'.repeat(24) + ' [再按 Q 切換價格列表]  ─┘';
+      rows[BODY] = '                    請按任意鍵繼續';
+      cursorAt = [rowsNow(), 1];
+    }
+    if (state.surface === 'markReadPrompt') {
+      rows[BODY - 1] = '設定所有文章 (U)未讀 (V)已讀 (W)前已讀後未讀 (Q)取消？[Q] ' + state.typed;
+      cursorAt = [BODY, 52 + state.typed.length];
+    }
+    return screen(rows, cursorAt, [0, 2]);
+  };
+  // The board's entry note (bbs.c#Read: more(notes) then pressanykey).
+  const noteFrame = name => {
+    let d = '\x1b[H\x1b[2J';
+    d += at(3) + '          歡迎來到 ' + name + ' 看板';
+    d += at(5) + '          板規請見精華區';
+    d += at(rowsNow()) + ' ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ 請按任意鍵繼續 ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄';
+    return d + at(rowsNow(), 1);
+  };
+  // The board's poll question (poll.c#poll_list then b_notes_poll's getdata on
+  // b_lines - 1, the row above the last).
+  const POLL_PROMPT = '現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ';
+  const pollFrame = name => {
+    let d = '\x1b[H\x1b[2J';
+    d += at(1) + '本看板正在進行以下投票：';
+    d += at(3) + '(1) ' + name + ' 板規修訂意見調查';
+    d += at(rowsNow() - 1) + POLL_PROMPT + state.typed;
+    return d + at(rowsNow() - 1, width(POLL_PROMPT) + state.typed.length + 1);
+  };
+  // The main menu (menu.c#domenu, as helpers/main_menu.js draws it): title,
+  // the banner art, the items from FIRST_ITEM_ROW, the status bar.
+  // MSG_SELECT_BOARD (include/common.h), drawn from row 1 by do_select.
+  const BOARD_PROMPT = '請輸入看板名稱(按空白鍵自動搜尋): ';
+  const menuFrame = () => {
+    const menu = opts.home.menu;
+    let d = '\x1b[H\x1b[2J';
+    d += at(1) + REV + pad('【' + menu.title + '】', 80) + OFF;
+    menu.art.forEach((t, i) => { d += at(i + 2) + t; });
+    menu.items.forEach((t, i) => {
+      d += at(menu.firstRow + i + 1) + ' '.repeat(20) + (i === menu.cursor ? '>' : ' ') + ' ' + t;
+    });
+    d += at(rowsNow()) + REV + pad(menu.status, 79 - width(menu.right)) + menu.right + OFF;
+    if (state.surface === 'boardPrompt') {
+      d += at(1) + REV + '【 選擇看板 】' + OFF + '\x1b[K' + at(2) + BOARD_PROMPT + state.typed + '\x1b[K';
+      if (state.listing) {
+        // clrtobot under the prompt, printdash(COMPLETE_LIST_TITLE), then
+        // ShowVector's columns. Rows are cleared one by one, as pfterm
+        // sends them (its only ESC[J is followed by a cursor move).
+        for (let r = 3; r <= rowsNow(); r++) d += at(r) + '\x1b[K';
+        d += at(3) + '─'.repeat(15) + ' 相關資訊一覽表 ' + '─'.repeat(16);
+        const per = rowsNow() - 4;
+        state.listing.slice(0, per * 5).forEach((n, i) => { d += at(4 + (i % per), 1 + 16 * Math.floor(i / per)) + n; });
+      }
+      return d + at(2, width(BOARD_PROMPT) + state.typed.length + 1);
+    }
+    return d + at(menu.firstRow + menu.cursor + 1, 21);
+  };
+
+  // surface: menu | boardPrompt | boardList | keyword | vmsg | note | poll |
+  // articleList | article | listInfo | query | markReadPrompt. `stack`: the
+  // board lists opened, the one shown last (none on the main menu); `board`:
+  // the board whose article list is open, entered from `boardFrom` (the
+  // surface ← on its article list goes back to).
+  const top = () => state.stack[state.stack.length - 1];
+  const state = {
+    stack: opts.home ? [] : [{ kind: opts.kind, rows: [...opts.rows], cursor: opts.cursor, counts: opts.counts }],
+    surface: opts.home ? 'menu' : 'boardList', board: null, boardFrom: 'boardList', open: null, typed: '', queryUser: null,
+    sent: [], hold: false, held: [], reorders: 0, za: false, listing: null
+  };
+  if (opts.board) {
+    state.board = boardOf(opts.board);
+    state.surface = 'articleList';
+  }
+  const frame = () => encode('') + (
+    state.surface === 'menu' || state.surface === 'boardPrompt' ? encode(menuFrame())
+      : state.surface === 'poll' ? encode(pollFrame(state.board.name))
+      : state.surface === 'note' ? encode(noteFrame(state.board.name))
+      : state.board && ['articleList', 'article', 'listInfo', 'query', 'markReadPrompt'].includes(state.surface) ? articleListFrame()
+      : encode(boardListFrame(top()) + (state.surface === 'keyword'
+        ? at(rowsNow() - 1) + '\x1b[K' + '請輸入看板中文關鍵字: ' + at(rowsNow() - 1, 23)
+        : state.surface === 'vmsg'
+          ? at(rowsNow()) + '\x1b[K' + REV + pad('熱門看板模式下不支援此功能', 60) + '[按任意鍵繼續]' + OFF + at(rowsNow(), 1)
+          : '')));
+  // 熱門看板's order changes with readers online: each redraw after a Back
+  // moves every fifth board down one place.
+  const reorder = list => {
+    if (list.kind !== 'hot') return;
+    state.reorders++;
+    for (let i = state.reorders % 5; i + 1 < list.rows.length; i += 5) {
+      [list.rows[i], list.rows[i + 1]] = [list.rows[i + 1], list.rows[i]];
+    }
+  };
+  const LEFT = '\x1b[D';
+  const RIGHT = '\x1b[C';
+  // bbs.c#Read: the board's notes (a pause screen) or its poll question
+  // first, then its article list, the cursor on its newest article.
+  const enterBoard = (name, from) => {
+    const fresh = !boards[name];
+    state.board = boardOf(name);
+    if (!fresh) state.board.cursor = state.board.articles.length;
+    state.boardFrom = from;
+    state.typed = '';
+    state.surface = opts.polls.includes(name) ? 'poll' : opts.notes.includes(name) ? 'note' : 'articleList';
+  };
+  const onMenu = token => {
+    if (state.za) {
+      state.za = false;
+      if (token === 'f') {
+        state.stack.push({ kind: 'fav', rows: [...opts.home.favorites], cursor: 1, counts: false });
+        state.surface = 'boardList';
+      }
+      return;
+    }
+    if (token === '\x1a') state.za = true;
+    else if (/^s\w+\r$/.test(token)) enterBoard(token.slice(1, -1), 'menu');
+    else if (token === 's') { state.typed = ''; state.listing = null; state.surface = 'boardPrompt'; }
+  };
+  // The board names PTT knows (namecomplete's sorted board list): every
+  // board named anywhere in this world.
+  const directory = () => [...new Set([
+    ...(opts.home?.favorites || []), ...(opts.rows || []), ...Object.values(opts.lists || {}).flat(),
+    ...Object.keys(opts.boards || {}), ...opts.notes, ...opts.polls, ...Object.keys(boards)
+  ])].filter(n => /^[A-Za-z0-9_-]+$/.test(n)).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  const matching = prefix => directory().filter(n => n.toLowerCase().startsWith(prefix.toLowerCase()));
+  // name.c#complete_cb_peek: a letter no board name continues with is
+  // dropped (a bell); Space extends the field to the matches' common prefix
+  // (the whole name when one matches) and lists them under 相關資訊一覽表;
+  // Enter takes the board the field names exactly or alone, else clears.
+  const onBoardPrompt = token => {
+    if (token === '\x03' || token === '\x1b') { state.typed = ''; state.listing = null; state.surface = 'menu'; return; }
+    if (token.startsWith('\x1b')) return;
+    const enter = token.endsWith('\r');
+    for (const ch of enter ? token.slice(0, -1) : token) {
+      if (ch === '\x15') state.typed = '';
+      else if (ch === '\b' || ch === '\x7f') state.typed = state.typed.slice(0, -1);
+      else if (ch === ' ' || ch === '\t') {
+        const found = matching(state.typed);
+        if (found.length === 1) state.typed = found[0];
+        else if (found.length > 1) {
+          let n = state.typed.length;
+          while (found.every(f => f.length > n && f[n].toLowerCase() === found[0][n].toLowerCase())) n++;
+          state.typed = found[0].slice(0, n);
+        }
+        state.listing = found;
+        continue;
+      } else if (matching(state.typed + ch).length) state.typed += ch;
+      state.listing = null;
+    }
+    if (!enter) return;
+    const found = matching(state.typed);
+    const name = found.find(n => n.toLowerCase() === state.typed.toLowerCase()) || (found.length === 1 ? found[0] : null);
+    state.typed = '';
+    state.listing = null;
+    if (name) enterBoard(name, 'menu');
+  };
+  const onBoardList = token => {
+    const list = top();
+    const last = list.rows.length;
+    if (token === '/') state.surface = list.kind === 'hot' ? 'vmsg' : 'keyword';
+    else if (token === 'c' && list.kind !== 'classroot') list.counts = !list.counts;
+    else if (/^\d+\r$/.test(token)) list.cursor = Math.min(Math.max(1, parseInt(token, 10)), last);
+    else if (token === '\r' || token === RIGHT || token === 'r') {
+      const row = list.rows[list.cursor - 1];
+      if (row === '------') return;
+      if (list.kind === 'classroot' || opensList(row)) {
+        const title = list.kind === 'classroot' ? row : row.slice(row.indexOf(':') + 1);
+        const rows = opts.lists[title] || ['In' + title.replace(/\W/g, '').slice(0, 8), 'TestBoard'];
+        // A folder of 原生我的最愛 is another 原生我的最愛; anything else a class.
+        state.stack.push({ kind: row.startsWith('目錄:') ? 'fav' : 'class', rows: [...rows], cursor: 1, counts: false });
+        return;
+      }
+      enterBoard(row, 'boardList');
+    } else if (token === LEFT || (token === 'q' && state.stack.length > (opts.home ? 0 : 1))) {
+      // 原生我的最愛 opened from the main menu goes back to it.
+      if (opts.home && state.stack.length === 1) {
+        state.stack.pop();
+        state.surface = 'menu';
+      } else if (state.stack.length > 1) {
+        state.stack.pop();
+        // board.c#brdlist_loader: back in the count view, the cursor moves
+        // to the first unread board from the row opened (here the next).
+        const outer = top();
+        if (outer.counts) outer.cursor = Math.min(outer.rows.length, outer.cursor + 1);
+        reorder(outer);
+      }
+    } else if (token === '\x1b[A') list.cursor = Math.max(1, list.cursor - 1);
+    else if (token === '\x1b[B') list.cursor = Math.min(last, list.cursor + 1);
+    else if (token === '\x1b[5~') list.cursor = Math.max(1, list.cursor - boardPage(list));
+    else if (token === '\x1b[6~') list.cursor = Math.min(last, list.cursor + boardPage(list));
+    else if (token === '\x1b[1~' || token === '0') list.cursor = 1;
+    else if (token === '\x1b[4~' || token === '$') list.cursor = last;
+  };
+  const onArticleList = token => {
+    const board = state.board;
+    const articles = board.articles;
+    const last = articles.length;
+    if (/^s\w+\r$/.test(token)) return;
+    if (/^\d+\r$/.test(token)) board.cursor = Math.min(Math.max(1, parseInt(token, 10)), last);
+    else if (token === 'Q') state.surface = 'listInfo';
+    else if (token === '\x11') { state.surface = 'query'; state.queryUser = articles[board.cursor - 1].author; }
+    else if (token === 'v') state.surface = 'markReadPrompt';
+    else if (token === 't') {
+      const a = articles[board.cursor - 1];
+      a.tagged = !a.tagged;
+      board.cursor = Math.min(last, board.cursor + 1);
+    } else if (token === '\r' || token === RIGHT || token === 'r') {
+      state.open = articles[board.cursor - 1];
+      state.open.mark = READ[state.open.mark] ?? state.open.mark;
+      state.surface = 'article';
+    } else if (token === LEFT || token === 'q') {
+      state.surface = state.boardFrom;
+      if (state.surface === 'boardList') reorder(top());
+    } else if (token === '\x1b[5~') board.cursor = Math.max(1, board.cursor - articlePage());
+    else if (token === '\x1b[6~') board.cursor = Math.min(last, board.cursor + articlePage());
+    else if (token === '\x1b[A') board.cursor = Math.max(1, board.cursor - 1);
+    else if (token === '\x1b[B') board.cursor = Math.min(last, board.cursor + 1);
+    else if (token === '\x1b[1~') board.cursor = 1;
+    else if (token === '\x1b[4~' || token === '$') board.cursor = last;
+  };
+  const apply = token => {
+    switch (state.surface) {
+      case 'vmsg': state.surface = 'boardList'; return;
+      case 'keyword': if (token === '\r') state.surface = 'boardList'; return;
+      case 'menu': onMenu(token); return;
+      case 'boardPrompt': onBoardPrompt(token); return;
+      case 'note': state.surface = 'articleList'; return;
+      case 'poll': {
+        // getdata(LCECHO): typed letters echo; Enter answers, an empty answer
+        // being N (晚點再說); Ctrl-C ends the input as N too.
+        if (token === '\x03') token = '\r';
+        if (token.startsWith('\x1b')) return;
+        if (!token.endsWith('\r')) return void (state.typed += token.toLowerCase());
+        state.typed = '';
+        state.surface = 'articleList';
+        return;
+      }
+      case 'listInfo': case 'query': state.surface = 'articleList'; return;
+      case 'article': if (token === LEFT || token === 'q') state.surface = 'articleList'; return;
+      case 'markReadPrompt': {
+        if (token !== '\r') return void (state.typed += token);
+        const answer = state.typed.toLowerCase();
+        state.typed = '';
+        state.surface = 'articleList';
+        const upTo = answer === 'v' ? state.board.articles.length : answer === 'w' ? state.board.cursor : 0;
+        state.board.articles.slice(0, upTo).forEach(a => { a.mark = READ[a.mark] ?? a.mark; });
+        return;
+      }
+      case 'articleList': onArticleList(token); return;
+      default: onBoardList(token);
+    }
+  };
+  const TOKEN = /\x1b\[[0-9;]*[A-Za-z~]|\d+\r|s\w+\r|[\s\S]/g;
+  window.__stubWSSent = bytes => {
+    state.sent.push(bytes);
+    for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
+    const answer = frame();
+    setTimeout(() => (state.hold ? state.held.push(answer) : app.onData(answer)), opts.latency);
+  };
+  window.__phonePtt = {
+    state, boards, boardOf, aidOf,
+    // PTT's list the reader is on, as it stands now: the innermost board
+    // list's rows, or the open board's articles.
+    rows: () => (state.board && !['boardList', 'menu', 'boardPrompt'].includes(state.surface) ? state.board.articles.map(a => a.id) : top() ? [...top().rows] : []),
+    // New articles at the end of a board (posted meanwhile).
+    post: (name, n) => { const b = boardOf(name); for (let i = 0; i < n; i++) b.articles.push(b.make()); },
+    // PTT changes the board list the reader started on.
+    editRoot: edit => {
+      const list = state.stack[0];
+      if (edit.remove) list.rows = list.rows.filter(r => !edit.remove.includes(r));
+      if (edit.append) list.rows.push(...edit.append);
+    }
+  };
+  app.onData(frame());
+}
+
+// Runs in the page: `window.__readerSees()` tells what the reader sees in the
+// reading area between the App Bar and the toolbar: the page on top there
+// (whatever is painted at its middle), whether it is still blank (a page
+// sliding in that shows only its loading state), the list rows wholly on it,
+// top to bottom, and the App Bar's title.
+function readerProbe() {
+  window.__readerSees = () => {
+    const bar = document.getElementById('mobileAppBar');
+    const tool = document.getElementById('mobileToolbar')?.getBoundingClientRect();
+    const top = bar ? bar.getBoundingClientRect().bottom : 0;
+    const bottom = tool && tool.top > top ? tool.top : innerHeight;
+    const hit = document.elementFromPoint(innerWidth / 2, (top + bottom) / 2);
+    const page = hit?.closest?.('.main');
+    const title = bar?.querySelector('.mobileAppBarTitle')?.textContent.trim() || '';
+    if (!page) return { page: null, blank: true, rows: [], title };
+    const blank = !!(page.closest('.stackEntryLoading') || page.querySelector('.stackEntryLoading') || hit.closest('.stackEntryLoading'));
+    const view = page.querySelector('.listBodyView');
+    // A row's text without the cursor mark: where PTT's cursor is, is not
+    // what the row says.
+    const rowText = card => {
+      const parts = card.querySelectorAll('.listCardLine > :not(.listCardCursor)');
+      const text = parts.length ? [...parts].map(e => e.textContent).join(' ') : card.textContent;
+      return text.replace(/\s+/g, ' ').trim().slice(0, 60);
+    };
+    const rows = [];
+    if (view && !blank) {
+      const r = view.getBoundingClientRect();
+      for (const card of view.querySelectorAll(':scope > .listCard')) {
+        const b = card.getBoundingClientRect();
+        if (card.textContent.trim() && b.top >= r.top - 1 && b.bottom <= r.bottom + 1)
+          rows.push(rowText(card));
+      }
+    }
+    return { page: page.getAttribute('data-stack-layer') || 'main', blank, rows, title };
+  };
+  // The text of the page on top of the reading area (an article's body),
+  // or '' while it is still blank.
+  window.__pageSees = () => {
+    const bar = document.getElementById('mobileAppBar');
+    const tool = document.getElementById('mobileToolbar')?.getBoundingClientRect();
+    const top = bar ? bar.getBoundingClientRect().bottom : 0;
+    const bottom = tool && tool.top > top ? tool.top : innerHeight;
+    const hit = document.elementFromPoint(innerWidth / 2, top + Math.min(120, (bottom - top) / 2));
+    const page = hit?.closest?.('.main');
+    if (!page || page.closest('.stackEntryLoading') || page.querySelector('.stackEntryLoading')) return '';
+    return page.textContent.replace(/\s+/g, ' ');
+  };
+  // The home dashboard the reader sees (the live one or its layer): the
+  // 好讀我的最愛 buttons wholly on screen, top to bottom, and the first one's
+  // distance from the dashboard's top edge; null when no dashboard is on top.
+  window.__homeSees = () => {
+    const bar = document.getElementById('mobileAppBar');
+    const tool = document.getElementById('mobileToolbar')?.getBoundingClientRect();
+    const top = bar ? bar.getBoundingClientRect().bottom : 0;
+    const bottom = tool && tool.top > top ? tool.top : innerHeight;
+    const hit = document.elementFromPoint(innerWidth / 2, (top + bottom) / 2);
+    const home = hit?.closest?.('#homeDashboard, [data-stack-layer="home"]');
+    if (!home) return null;
+    const r = home.getBoundingClientRect();
+    const buttons = [...home.querySelectorAll('[data-home-board]')];
+    const shown = buttons.filter(b => {
+      const box = b.getBoundingClientRect();
+      return box.top >= Math.max(r.top, top) - 1 && box.bottom <= Math.min(r.bottom, bottom) + 1;
+    });
+    return {
+      layer: home.getAttribute('data-stack-layer') || 'live',
+      boards: shown.map(b => b.getAttribute('data-home-board')),
+      firstOffset: shown.length ? Math.round(shown[0].getBoundingClientRect().top - r.top) : null
+    };
+  };
+}
+
+// What the reader sees now (see readerProbe).
+const readerSees = page => page.evaluate(() => window.__readerSees());
+
+// Boot the app on a phone, easy reading on, connected to the controlled PTT,
+// and wait until the first page is drawn and quiet.
+// - `kind`, `rows`, `cursor`, `counts`: the board list the reader starts on
+//   (or returns to from `board`). `rows`: a board name, '目錄:<title>' (a
+//   folder of 原生我的最愛), 'Σ:<name>' (a class's group board), '------' (a
+//   separator); on the class root, 'GroupNNN 分類NNN'.
+// - `lists`: the rows of the board list a folder, a group or a class root
+//   row opens, by its title or name; one not given holds two boards.
+// - `board`: start on this board's article list instead.
+// - `boards`: per board `{ size }`, its number of articles (default
+//   `boardSize`, 30). `notes`: boards that show an entry note first.
+// - `polls`: boards that ask PTT's poll question on entry.
+// - `home`: `{ favorites }`, start on the main menu with the home dashboard
+//   over it, which reads 原生我的最愛 (these board names) the way it does on
+//   the phone; `kind` and `rows` are then unused.
+// - `latency`: PTT's answer time in ms.
+async function bootPhonePtt(page, {
+  kind = 'class', rows = ['TestBoard'], lists = {}, cursor = 1, counts = false,
+  board = null, boards = {}, boardSize = 30, notes = [], polls = [], home = null, latency = 30
+} = {}) {
+  await usePhone(page);
+  // The dashboard reads 原生我的最愛 itself once it shows (Ctrl-Z f).
+  await bootOffline(page, ptt, { favoritesFetch: !!home });
+  await ptt.applyPrefs(page, { enableEasyReading: true, refreshMinIntervalSec: 0 });
+  await page.evaluate(readerProbe);
+  const menu = home && {
+    title: MAIN_MENU.title, art: ART, items: MAIN_MENU.items, cursor: MAIN_MENU.cursor,
+    status: MAIN_MENU.status, right: MAIN_MENU.right, firstRow: FIRST_ITEM_ROW
+  };
+  await page.evaluate(pttModel, {
+    kind, rows, lists, cursor, counts, board, boards, boardSize, notes, polls,
+    home: home && { favorites: home.favorites, menu }, latency
+  });
+  await (home ? homeQuiet(page, home.favorites.length) : board ? articleListQuiet(page) : boardListQuiet(page));
+}
+
+// The home dashboard shows `count` 好讀我的最愛 buttons, and neither the app
+// nor PTT has anything pending.
+async function homeQuiet(page, count) {
+  await page.waitForFunction(n => {
+    const app = window.__app;
+    return app.homeDashboard.state.visible === true && !app.homeDashboard.state.fetching &&
+      document.querySelectorAll('#homeDashboard [data-home-board]').length === n &&
+      app.commandQueue.idle && !app.buf._settleTimer;
+  }, count, { timeout: 20000 });
+  await quiet(page);
+}
+
+// The app owns the board list, and neither it nor PTT has anything pending.
+const boardListQuiet = page => page.waitForFunction(() => {
+  const app = window.__app;
+  return app.buf.listRenderOwner === 'board-list' && app.boardListSession.state === 'active' &&
+    app.commandQueue.idle && !app.buf._settleTimer;
+}, null, { timeout: 20000 });
+
+// The app owns the article list, and neither it nor PTT has anything pending.
+const articleListQuiet = page => page.waitForFunction(() => {
+  const app = window.__app;
+  return app.buf.pageState === 2 && app.listSession.state === 'active' && app.commandQueue.idle && !app.buf._settleTimer;
+}, null, { timeout: 20000 });
+
+// PTT's list as it stands (the innermost board list's rows, or the open
+// board's article ids).
+const pttRows = page => page.evaluate(() => window.__phonePtt.rows());
+// Where PTT is: { surface, board, depth }.
+const pttWhere = page => page.evaluate(() => {
+  const s = window.__phonePtt.state;
+  return { surface: s.surface, board: s.board?.name ?? null, depth: s.stack.length };
+});
+
+// ---- Holding PTT's answers ---------------------------------------------------
+
+async function holdPtt(page) {
+  await page.evaluate(() => { window.__phonePtt.state.hold = true; });
+}
+async function releasePtt(page) {
+  await page.evaluate(() => {
+    const s = window.__phonePtt.state;
+    s.hold = false;
+    for (const answer of s.held.splice(0)) window.__app.onData(answer);
+  });
+}
+const heldAnswers = page => page.evaluate(() => window.__phonePtt.state.held.length);
+const sentCount = page => page.evaluate(() => window.__phonePtt.state.sent.length);
+const sentSince = (page, from) => page.evaluate(from => window.__phonePtt.state.sent.slice(from)
+  .map(k => k.replace(/\f/g, '')).filter(Boolean), from);
+
+// Nothing sent to PTT for `polls` looks 300 ms apart, nothing held back, and
+// the app idle.
+async function quiet(page, polls = 2) {
+  let last = -1;
+  let still = 0;
+  await expect.poll(async () => {
+    const idle = await page.evaluate(() => window.__app.commandQueue.idle && !window.__app.buf._settleTimer);
+    const n = await sentCount(page);
+    still = idle && n === last ? still + 1 : 0;
+    last = n;
+    return still >= polls;
+  }, { intervals: [300], timeout: 30000 }).toBe(true);
+}
+
+// ---- What the reader sees ----------------------------------------------------
+
+// The rows the list in `root` shows, top to bottom: an article's number,
+// author and title; a board's name (a folder '目錄:<title>', a group
+// 'Σ:<name>', a class root row 'GroupNNN 分類NNN', a separator '------'),
+// with the number its card shows as `num`.
+const shownRows = (page, root = MAIN) => page.locator(root).first().evaluate(main => {
+  const view = main.querySelector('.listBodyView');
+  if (!view) return [];
+  return [...view.querySelectorAll(':scope > .listCard')].filter(c => c.textContent.trim() && !c.hasAttribute('data-list-empty')).map(card => {
+    // An article card numbers itself in .listCardNum; a board card puts its
+    // number column (position, or total in the count view) in .listCardInfo.
+    const numText = card.querySelector('.listCardNum')?.textContent ??
+      [...card.querySelectorAll('.listCardInfo')].map(e => e.textContent).join(' ');
+    const num = /\d+/.exec(numText)?.[0] || '';
+    const author = card.querySelector('.listCardAuthor')?.textContent.trim();
+    if (author) return { num, author, title: card.querySelector('.listCardTitleText')?.textContent.trim() || '' };
+    const text = card.textContent;
+    const group = /Group\d{3} +分類\d{3}/.exec(text);
+    if (group) return { num, name: group[0].replace(/ +/, ' ') };
+    const folder = /目錄 *□ *(\S+)/.exec(text);
+    if (folder) return { num, name: '目錄:' + folder[1].replace(/\d+$/, '') };
+    if (/他站 *Σ/.test(text)) return { num, name: 'Σ:' + (card.getAttribute('data-list-board') || /(\S+) +他站/.exec(text)?.[1]) };
+    if (/-{6,}/.test(text)) return { num, name: '------' };
+    return { num, name: card.getAttribute('data-list-board') || /[A-Za-z][\w-]+/.exec(text.replace(/^\s*[>\d\s]+/, ''))?.[0] || text.trim() };
+  });
+});
+
+// The row at the top of the list in `root` and how far its top sits from the
+// list's top edge (negative: partly scrolled away).
+const topRow = (page, root = MAIN) => page.locator(root).first().evaluate(main => {
+  const view = main.querySelector('.listBodyView');
+  const r = view.getBoundingClientRect();
+  const card = [...view.querySelectorAll(':scope > .listCard')].find(c => c.textContent.trim() && c.getBoundingClientRect().bottom > r.top + 1);
+  if (!card) return null;
+  // Its text without the cursor mark (where PTT's cursor is, not what the row says).
+  const parts = card.querySelectorAll('.listCardLine > :not(.listCardCursor)');
+  const text = (parts.length ? [...parts].map(e => e.textContent).join(' ') : card.textContent).replace(/\s+/g, ' ').trim();
+  return { text: text.slice(0, 60), offset: Math.round(card.getBoundingClientRect().top - r.top) };
+});
+
+// The rows fully inside the list's visible area, by their card text.
+const visibleRows = (page, root = MAIN) => page.locator(root).first().evaluate(main => {
+  const view = main.querySelector('.listBodyView');
+  const r = view.getBoundingClientRect();
+  return [...view.querySelectorAll(':scope > .listCard')].filter(c => {
+    const b = c.getBoundingClientRect();
+    return c.textContent.trim() && b.top >= r.top - 1 && b.bottom <= r.bottom + 1;
+  }).map(c => c.textContent.replace(/\s+/g, ' ').trim().slice(0, 60));
+});
+
+// The App Bar's title and subtitle.
+const appBar = page => page.locator('#mobileAppBar').evaluate(bar => ({
+  title: bar.querySelector('.mobileAppBarTitle')?.textContent.trim() || '',
+  subtitle: bar.querySelector('.mobileAppBarSubtitle')?.textContent.trim() || ''
+}));
+
+// The card on the real list whose board name is `name`.
+const boardCard = (page, name) => page.locator(`${MAIN} .listCard[data-list-board="${name}"]`).first();
+// The card on the real list whose text has `text`.
+const cardWith = (page, text) => page.locator(`${MAIN} .listCard`).filter({ hasText: text }).first();
+
+// ---- What the reader does ----------------------------------------------------
+
+// Tap a card where the finger lands on a phone: the middle of the part of it
+// the list shows. The card must already be on screen (a reader does not tap
+// what they cannot see), and the list is not scrolled first.
+async function tapCard(page, card) {
+  const view = await page.locator(VIEW).boundingBox();
+  const box = await card.boundingBox();
+  expect(box, 'the card is on the page').not.toBeNull();
+  const top = Math.max(box.y, view.y);
+  const bottom = Math.min(box.y + box.height, view.y + view.height);
+  expect(bottom - top, 'the card shows on the list').toBeGreaterThan(10);
+  await page.touchscreen.tap(box.x + box.width / 2, (top + bottom) / 2);
+}
+
+// Swipe the list with a finger: `dy` < 0 moves the content up (reading on
+// down the list), > 0 down. Many `steps` = a slow drag; few = a fling.
+async function swipeList(page, dy, { steps = 12 } = {}) {
+  const r = await page.locator(VIEW).boundingBox();
+  const x = r.x + r.width / 2;
+  const from = dy < 0 ? r.y + r.height - 40 : r.y + 40;
+  const to = Math.max(r.y + 5, Math.min(r.y + r.height - 5, from + dy));
+  await touchDrag(page, { x, y: from }, { x, y: to }, steps);
+  return to - from;
+}
+const flingList = (page, dy) => swipeList(page, dy, { steps: 3 });
+
+// The list's scroll position.
+const scrollTop = page => page.locator(VIEW).evaluate(v => v.scrollTop);
+
+// Drag the list with the finger held down, `dy` (< 0 reads on down the
+// list) in `steps` moves, two frames after each, then lift it: how far the
+// list had moved under the finger at each step, as { finger, moved } (both
+// positive in the direction of the drag).
+async function dragFollowing(page, dy, steps = 8) {
+  const session = await cdp(page);
+  const r = await page.locator(VIEW).boundingBox();
+  const x = r.x + r.width / 2;
+  const from = dy < 0 ? r.y + r.height - 40 : r.y + 40;
+  const start = await scrollTop(page);
+  const samples = [];
+  const touch = y => [{ x, y }];
+  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touch(from) });
+  for (let i = 1; i <= steps; i++) {
+    const y = from + (dy * i) / steps;
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touch(y) });
+    await nextFrames(page, 2);
+    const moved = (start - (await scrollTop(page))) * Math.sign(dy);
+    samples.push({ finger: Math.abs(y - from), moved: Math.round(moved) });
+  }
+  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  return samples;
+}
+
+// From now on, the list's scroll position at every painted frame; read it
+// with `tracedScroll`. Each entry is [scrollTop, number of cards].
+async function traceScroll(page) {
+  await installPaintedFrameProbe(page);
+  await page.evaluate(sel => {
+    if (window.__scrollTrace) window.__paintedFrame.remove(window.__scrollTrace.sample);
+    const trace = { frames: [] };
+    trace.sample = () => {
+      const view = document.querySelector(sel);
+      if (view && trace.frames.length < 20000) trace.frames.push([Math.round(view.scrollTop), view.childElementCount]);
+    };
+    window.__scrollTrace = trace;
+    window.__paintedFrame.add(trace.sample);
+  }, VIEW);
+}
+const tracedScroll = page => page.evaluate(() => window.__scrollTrace.frames.slice());
+
+// The list comes to rest: its scroll position and rows stay the same for
+// three looks a frame apart, and the app and PTT are quiet.
+async function listRests(page) {
+  await page.waitForFunction(sel => new Promise(resolve => {
+    const view = document.querySelector(sel);
+    if (!view) return resolve(true);
+    let last = '';
+    let still = 0;
+    let frames = 0;
+    const tick = () => {
+      const key = view.scrollTop + ':' + view.scrollHeight + ':' + view.childElementCount;
+      still = key === last ? still + 1 : 0;
+      last = key;
+      if (still >= 3 || ++frames > 600) resolve(true);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), VIEW);
+  await quiet(page);
+}
+
+// Fling toward the end of the list until it stays at its end.
+async function scrollToEnd(page, { max = 60 } = {}) {
+  let last = null;
+  for (let i = 0; i < max; i++) {
+    await flingList(page, -500);
+    await listRests(page);
+    const atEnd = await page.locator(VIEW).evaluate(v => v.scrollTop + v.clientHeight >= v.scrollHeight - 2);
+    const rows = await shownRows(page);
+    const now = JSON.stringify(rows[rows.length - 1]);
+    if (atEnd && now === last) return i + 1;
+    last = now;
+  }
+  throw new Error('the list never stayed at its end');
+}
+
+// Fling toward the top of the list until it stays at its top.
+async function scrollToTop(page, { max = 60 } = {}) {
+  let first = null;
+  for (let i = 0; i < max; i++) {
+    await flingList(page, 500);
+    await listRests(page);
+    const atTop = await page.locator(VIEW).evaluate(v => v.scrollTop <= 0);
+    const rows = await shownRows(page);
+    const now = JSON.stringify(rows[0]);
+    if (atTop && now === first) return i + 1;
+    first = now;
+  }
+  throw new Error('the list never stayed at its top');
+}
+
+// Pull to refresh with a finger at the top of the list.
+async function pullToRefresh(page) {
+  const r = await page.locator(VIEW).boundingBox();
+  const x = r.x + r.width / 2;
+  await touchDrag(page, { x, y: r.y + 40 }, { x, y: r.y + 320 }, 10);
+}
+
+// Android's Back: the app shell hands it to the page's history
+// (MainActivity: WebView goBack), which the app's history guard takes.
+async function androidBack(page) {
+  await page.waitForFunction(() => !!window.history.state?.pttchromeBackGuard);
+  await page.goBack();
+}
+
+// ---- How soon ------------------------------------------------------------------
+
+// From now on, the time of the first painted frame where `fn` holds: an
+// expression run in the page, `document` and `window` in scope. Read it
+// with `watched`, which waits for it.
+// `max`: stop watching after this many ms (then `watched` gives Infinity).
+async function watchFor(page, name, fn, { max = 30000 } = {}) {
+  await page.evaluate(({ name, fn, max }) => {
+    const test = new Function('return (' + fn + ')');
+    const start = performance.now();
+    window.__watch = window.__watch || {};
+    window.__watch[name] = null;
+    const tick = () => {
+      let ok = false;
+      try { ok = !!test(); } catch { ok = false; }
+      if (ok) window.__watch[name] = Math.round(performance.now() - start);
+      else if (performance.now() - start < max) requestAnimationFrame(tick);
+      else window.__watch[name] = Infinity;
+    };
+    requestAnimationFrame(tick);
+  }, { name, fn, max });
+}
+async function watched(page, name) {
+  await expect.poll(() => page.evaluate(name => window.__watch?.[name], name), { timeout: 35000 }).not.toBeNull();
+  return page.evaluate(name => window.__watch[name], name);
+}
+
+// Board-list positions shown run on without a gap or a repeat (the number
+// column is the 1-based position, board.c#brdlist_renderer); article
+// numbers likewise.
+function expectContiguous(rows) {
+  const nums = rows.map(r => r.num).filter(n => /^\d+$/.test(n)).map(Number);
+  const repeats = nums.filter((n, i) => nums.indexOf(n) !== i);
+  expect(repeats, 'numbers shown twice').toEqual([]);
+  const gaps = nums.slice(1).map((n, i) => [nums[i], n]).filter(([a, b]) => b !== a + 1);
+  expect(gaps, 'gaps between consecutive rows').toEqual([]);
+  return nums;
+}
+
+// ---- More of what the reader sees and does ----------------------------------
+
+// The text of the page on top (an article's body), '' while it is blank.
+const pageSees = page => page.evaluate(() => window.__pageSees());
+// The home dashboard on top: { layer, boards, firstOffset } or null.
+const homeSees = page => page.evaluate(() => window.__homeSees());
+
+// Tap the part of a card the finger lands on: the middle of `part` (a
+// selector inside the card, such as '.listCardBoard' or '.listCardDate'),
+// which must show on the list. Without a part, the card's middle.
+// The card may be on the real list or on a list revealed by Back (a layer).
+async function tapCardPart(page, card, part) {
+  if (!part) return tapCard(page, card);
+  const view = await card.locator('xpath=ancestor::*[contains(concat(" ", @class, " "), " listBodyView ")]').boundingBox();
+  const box = await card.locator(part).first().boundingBox();
+  expect(box, `the card shows its ${part}`).not.toBeNull();
+  const top = Math.max(box.y, view.y);
+  const bottom = Math.min(box.y + box.height, view.y + view.height);
+  expect(bottom - top, `the card's ${part} shows on the list`).toBeGreaterThan(4);
+  await page.touchscreen.tap(box.x + Math.min(box.width / 2, 60), (top + bottom) / 2);
+}
+
+// Tap an element the reader sees (a 好讀我的最愛 button, a toolbar key) in
+// its middle.
+async function tapAt(page, locator) {
+  await expect(locator).toBeVisible();
+  const box = await locator.boundingBox();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+// A fast fling with a finger: `dy` px (< 0 reads on down the list, > 0
+// toward its top) at `speed` px/s, the touch events stamped 8 ms apart the
+// way a phone's touchscreen reports them, so the browser starts its inertial
+// scroll at that speed (the #360 fling probe's gesture).
+async function flingFast(page, dy, { speed = 9000 } = {}) {
+  const session = await cdp(page);
+  const r = await page.locator(VIEW).boundingBox();
+  const x = r.x + r.width / 2;
+  const from = dy < 0 ? r.y + r.height - 40 : r.y + 40;
+  const to = Math.max(r.y + 5, Math.min(r.y + r.height - 5, from + dy));
+  const dt = 0.008;
+  const n = Math.max(3, Math.round(Math.abs(to - from) / (speed * dt)));
+  const t0 = Date.now() / 1000;
+  const point = i => [{ id: 0, x, y: from + ((to - from) * i) / n }];
+  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', timestamp: t0, touchPoints: point(0) });
+  for (let i = 1; i <= n; i++)
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', timestamp: t0 + i * dt, touchPoints: point(i) });
+  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: t0 + (n + 1) * dt, touchPoints: [] });
+}
+
+// Android's WebView while a finger scrolls a list or its fling runs: the
+// compositor overwrites any scroll position the page writes (measured on an
+// Android 14 emulator, docs/easy-reading-list.md "A pure shift does not
+// write scrollTop"). Emulated as the #360 fling probe did: once the reader
+// has touched the screen, a write to a list's scroll position within 60 ms
+// of the list's last scroll event is dropped. Returns how many were dropped
+// so far.
+async function androidScrollWrites(page) {
+  await page.evaluate(() => {
+    if (window.__androidWrites) return;
+    const state = { dropped: 0, last: 0, touched: false };
+    window.__androidWrites = state;
+    const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    const list = el => el?.classList?.contains('listBodyView');
+    const flinging = el => list(el) && state.touched && performance.now() - state.last < 60;
+    document.addEventListener('scroll', e => { if (list(e.target)) state.last = performance.now(); }, { capture: true, passive: true });
+    document.addEventListener('touchstart', () => { state.touched = true; }, { capture: true, passive: true });
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true,
+      get() { return desc.get.call(this); },
+      set(v) {
+        if (flinging(this)) { state.dropped++; return; }
+        desc.set.call(this, v);
+      }
+    });
+    for (const name of ['scrollTo', 'scrollBy']) {
+      const original = Element.prototype[name];
+      Element.prototype[name] = function (...args) {
+        if (flinging(this)) { state.dropped++; return; }
+        return original.apply(this, args);
+      };
+    }
+  });
+}
+const droppedScrollWrites = page => page.evaluate(() => window.__androidWrites?.dropped ?? 0);
+
+// The right swipe that leaves an article: a finger from the left edge across
+// the page, at reading speed, then lifted.
+async function swipeBack(page) {
+  const session = await cdp(page);
+  const { width } = page.viewportSize();
+  const bar = await page.locator('#mobileAppBar').boundingBox();
+  // Near the article's top, on its header and body: a short article shows
+  // the next-article card below its body, where a swipe does not leave.
+  const y = (bar ? bar.y + bar.height : 0) + 50;
+  const at = x => [{ id: 0, x, y }];
+  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(20) });
+  for (let i = 1; i <= 8; i++) {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(20 + ((width - 60) * i) / 8) });
+    await nextFrames(page, 1);
+  }
+  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+module.exports = {
+  PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
+  bootPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere,
+  holdPtt, releasePtt, heldAnswers, sentCount, sentSince, quiet,
+  readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
+  tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, androidBack,
+  watchFor, watched, expectContiguous,
+  homeQuiet, pageSees, homeSees, tapCardPart, tapAt, flingFast, androidScrollWrites, droppedScrollWrites, swipeBack
+};

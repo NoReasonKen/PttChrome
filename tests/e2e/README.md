@@ -283,6 +283,9 @@ debug 時想即時看到 page console / pageerror：設環境變數 `$env:E2E_EC
 - `tools/record-scenarios.spec.js`：scenario 錄製器（見 `docs/offline-replay-testing.md`「scenario 卷」）
 - `helpers/fixtures.js`：共用登入 session fixture（見上）
 - `core.spec.js`：live 核心（見「live 範圍」）
+- `usage/`：usage tests（日常操作旅程，project `offline-usage`，`yarn test:e2e:usage`）；寫法與
+  `helpers/phone_ptt.js`（手機＋受控 PTT）、`helpers/reader_invariants.js`（讀者可見不變式檢查器，
+  其他手機 offline spec 用 `--config playwright.reader-invariants.config.js` 開）見 `usage/README.md`
 
 ## 規範：可設定的快捷鍵不准 hardcode
 

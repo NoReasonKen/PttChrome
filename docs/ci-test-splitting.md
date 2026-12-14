@@ -32,6 +32,16 @@ nine-test standalone job. Failure artifact names include scope, shard and attemp
 Unit contracts cover exact-once file selection, complete shard ranges, and the
 required aggregate checks.
 
+## Usage tests
+
+`test-e2e-usage` runs the `offline-usage` project (tests/e2e/usage/README.md)
+in one job in the same Playwright container, with the same setup, resource
+sampling and failure artifacts as the offline cells. It is not sharded and its
+job name is the check name, so it needs no gate job; the owner adds
+`test / test-e2e-usage` to branch protection as a ninth required check. The
+suite takes one to two minutes on a 6-core machine; the job has a 30-minute
+timeout.
+
 ## Mobile UI at five shards
 
 By December 2026 the three `mobile-ui` shards were the slowest jobs in every

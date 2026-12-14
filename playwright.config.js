@@ -134,7 +134,7 @@ module.exports = defineConfig({
       name: 'live',
       use: { ...devices['Desktop Chrome'] },
       dependencies: ['preflight'],
-      testIgnore: ['offline/**', 'android/**', 'tools/**', 'preflight.setup.js'],
+      testIgnore: ['offline/**', 'usage/**', 'android/**', 'tools/**', 'preflight.setup.js'],
     },
     {
       name: 'offline',
@@ -163,6 +163,21 @@ module.exports = defineConfig({
         proxy: OFFLINE_NO_NETWORK,
       },
       testMatch: ['offline/mobile_*.spec.js'],
+    },
+    {
+      // offline-usage: usage tests (`yarn test:e2e:usage`, tests/e2e/usage/README.md),
+      // everyday journeys on the owner's phone: its full viewport (411×840 at
+      // Pixel 7's DPR 2.625, about 52 terminal rows) and touch, against a
+      // controlled PTT or offline cassettes, never live PTT. The name starts
+      // with offline so workers_policy allows parallel workers.
+      name: 'offline-usage',
+      fullyParallel: true,
+      use: {
+        ...devices['Pixel 7'],
+        viewport: { width: 411, height: 840 },
+        proxy: OFFLINE_NO_NETWORK,
+      },
+      testMatch: 'usage/**/*.usage.spec.js',
     },
     {
       // offline-firefox：只跑「選取文字」那支。issue #22 的兩個症狀（選取自動複製、
