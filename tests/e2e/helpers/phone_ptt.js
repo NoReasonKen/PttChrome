@@ -23,7 +23,19 @@
 //   author, `s<board>` Enter reloads the list where the cursor is (the
 //   refresh, screen_refresh.js), Enter opens the article, ← goes back to the
 //   board list it was entered from.
-// - Articles: one page each; ← goes back to the article list.
+// - Title search (read.c#select_read, `/`): the prompt 搜尋標題: on the last
+//   row, then the results, the articles whose title holds the words
+//   (MODE_SELECT: the title row says 系列《board》, the rows are numbered
+//   1, 2, … in their own order, the cursor on the last). ← on the results
+//   goes back to the full list, the cursor on the same article;
+//   `s<board>` Enter, from the list or an article, also leaves them for the
+//   full list. `#<AID>` Enter (read.c#select_by_aid) moves the full list's
+//   cursor to that article; the results refuse it with a box, as does the
+//   full list for a code it does not have.
+// - Articles: one page each; ← goes back to the list they were opened from
+//   (the results stay), Q shows the article's info box. `boards[name]
+//   .comments` gives an article comment rows: { [id]: [text] }, where
+//   {aid:N} stands for `#<AID of article N> (<board>)`.
 // - The main menu (menu.c#domenu, `home`): what the home dashboard sits on.
 //   Ctrl-Z f opens 原生我的最愛 (menu.c#ZA_Select), q or ← there goes back to
 //   the menu; `s` asks for a board name (bbs.c#do_select's prompt on row 2,
@@ -139,7 +151,7 @@ function pttModel(opts) {
   const boardOf = name => {
     if (boards[name]) return boards[name];
     const size = opts.boards?.[name]?.size ?? opts.boardSize;
-    const board = { name, articles: [], cursor: size, nextId: 1 };
+    const board = { name, articles: [], cursor: size, nextId: 1, words: [], comments: opts.boards?.[name]?.comments || {} };
     board.make = () => {
       const n = board.nextId++;
       return { id: n, author: AUTHORS[n % AUTHORS.length], title: `[閒聊] ${name} topic ${n}`, date: `${1 + (n % 12)}/${String(1 + (n % 28)).padStart(2, '0')}`, mark: '+' };
@@ -156,6 +168,18 @@ function pttModel(opts) {
   };
   const urlLine = (board, a) => `※ 文章網址: https://www.ptt.cc/bbs/${board.name}/M.${stamp(board, a)}.A.${a.id.toString(16).toUpperCase().padStart(3, '0')}.html`;
   const articlePage = () => rowsNow() - 4;
+  // The list PTT shows of `board`: its title search's results, or every
+  // article. `board.cursor` is a place on it.
+  const searching = board => board.words.length > 0;
+  const listOf = board => (searching(board)
+    ? board.articles.filter(a => board.words.every(w => a.title.toLowerCase().includes(w))) : board.articles);
+  // Leave the results for the full list, the cursor on `article`.
+  const leaveSearch = (board, article) => {
+    board.words = [];
+    if (article) board.cursor = board.articles.indexOf(article) + 1;
+  };
+  const commentRow = (board, text) => text.replace(/\{aid:(\d+)\}/g, (m, n) => `#${aidOf(board, board.articles[n - 1])} (${board.name})`)
+    .padEnd(60) + ' 01/05 10:30';
   const READ = { '+': ' ', '~': ' ', M: 'm' };
   const listRow = (a, num, selected) => {
     const text = `${String(num).padStart(7)} ${a.tagged ? 'D' : a.mark}${'  '}${a.date.padStart(5)} ${a.author.padEnd(13)}□ ${a.title}`;
@@ -174,14 +198,22 @@ function pttModel(opts) {
     const BODY = rowsNow() - 1;
     if (state.surface === 'article') {
       const a = state.open;
-      return screen({
+      const rows = {
         0: `作者  ${a.author} (${a.author}) 看板 ${board.name}`,
         1: `標題  ${a.title}`,
         2: '時間  Mon Jan  5 10:00:00 2026',
         4: `Body of article ${a.id} by ${a.author}.`,
         6: urlLine(board, a),
+        ...Object.fromEntries((board.comments[a.id] || []).map((text, i) => [8 + i, commentRow(board, text)])),
         [BODY]: '  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 01~23 行  (y)回應(X%)推文(h)說明(←)離開 '
-      }, [rowsNow(), 80], []);
+      };
+      // Q: the post's info box over the page (bbs.c view_postinfo).
+      if (state.info) {
+        rows[12] = `│ 文章代碼(AID): #${aidOf(board, a)} (${board.name}) [ptt.cc] ${a.title}`;
+        rows[13] = '│ ' + urlLine(board, a).slice(2);
+        rows[BODY] = '                    請按任意鍵繼續';
+      }
+      return screen(rows, [rowsNow(), state.info ? 1 : 80], []);
     }
     if (state.surface === 'query') {
       const id = state.queryUser;
@@ -197,13 +229,13 @@ function pttModel(opts) {
       }, [rowsNow(), 1], []);
     }
     const PAGE = articlePage();
-    const articles = board.articles;
+    const articles = listOf(board);
     const first = Math.floor((board.cursor - 1) / PAGE) * PAGE + 1;
     const rows = {
-      0: '【板主:test】  [測試] 一般描述  看板《' + board.name + '》',
+      0: '【板主:test】  [測試] 一般描述  ' + (searching(board) ? '系列《' : '看板《') + board.name + '》',
       1: '[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄',
       2: '  編號    日 期 作  者       文  章  標  題',
-      [BODY]: ' 文章列表  (y)回應 (X)推文 (←)離開 '
+      [BODY]: (searching(board) ? ' 系列文章 ' : ' 文章列表 ') + ' (y)回應 (X)推文 (←)離開 '
     };
     for (let i = 0; i < PAGE && first + i <= articles.length; i++)
       rows[3 + i] = listRow(articles[first + i - 1], first + i, first + i === board.cursor);
@@ -223,6 +255,16 @@ function pttModel(opts) {
     if (state.surface === 'markReadPrompt') {
       rows[BODY - 1] = '設定所有文章 (U)未讀 (V)已讀 (W)前已讀後未讀 (Q)取消？[Q] ' + state.typed;
       cursorAt = [BODY, 52 + state.typed.length];
+    }
+    if (state.surface === 'searchPrompt') {
+      rows[BODY] = '搜尋標題: ' + state.typed;
+      cursorAt = [rowsNow(), 11 + state.typed.length];
+    }
+    // A pressanykey box over the list (read.c#select_by_aid → vmsg).
+    if (state.surface === 'listBox') {
+      rows[BODY - 1] = state.box;
+      rows[BODY] = '                    請按任意鍵繼續';
+      cursorAt = [rowsNow(), 1];
     }
     return screen(rows, cursorAt, [0, 2]);
   };
@@ -274,7 +316,8 @@ function pttModel(opts) {
   };
 
   // surface: menu | boardPrompt | boardList | keyword | vmsg | note | poll |
-  // articleList | article | listInfo | query | markReadPrompt. `stack`: the
+  // articleList | article (`info`: its Q box) | listInfo | query |
+  // markReadPrompt | searchPrompt | listBox (`box`: its text). `stack`: the
   // board lists opened, the one shown last (none on the main menu); `board`:
   // the board whose article list is open, entered from `boardFrom` (the
   // surface ← on its article list goes back to).
@@ -292,7 +335,7 @@ function pttModel(opts) {
     state.surface === 'menu' || state.surface === 'boardPrompt' ? encode(menuFrame())
       : state.surface === 'poll' ? encode(pollFrame(state.board.name))
       : state.surface === 'note' ? encode(noteFrame(state.board.name))
-      : state.board && ['articleList', 'article', 'listInfo', 'query', 'markReadPrompt'].includes(state.surface) ? articleListFrame()
+      : state.board && ['articleList', 'article', 'listInfo', 'query', 'markReadPrompt', 'searchPrompt', 'listBox'].includes(state.surface) ? articleListFrame()
       : encode(boardListFrame(top()) + (state.surface === 'keyword'
         ? at(rowsNow() - 1) + '\x1b[K' + '請輸入看板中文關鍵字: ' + at(rowsNow() - 1, 23)
         : state.surface === 'vmsg'
@@ -314,7 +357,10 @@ function pttModel(opts) {
   const enterBoard = (name, from) => {
     const fresh = !boards[name];
     state.board = boardOf(name);
-    if (!fresh) state.board.cursor = state.board.articles.length;
+    if (!fresh) {
+      state.board.words = [];
+      state.board.cursor = state.board.articles.length;
+    }
     state.boardFrom = from;
     state.typed = '';
     state.surface = opts.polls.includes(name) ? 'poll' : opts.notes.includes(name) ? 'note' : 'articleList';
@@ -407,11 +453,29 @@ function pttModel(opts) {
     else if (token === '\x1b[1~' || token === '0') list.cursor = 1;
     else if (token === '\x1b[4~' || token === '$') list.cursor = last;
   };
+  // `s<board>` Enter on the open board (the refresh, an article-code jump's
+  // first step): its full list, the cursor on `article`.
+  const reselect = (token, article) => {
+    const name = token.slice(1, -1);
+    if (name.toLowerCase() !== state.board.name.toLowerCase()) return void enterBoard(name, state.boardFrom);
+    if (searching(state.board)) leaveSearch(state.board, article);
+    state.surface = 'articleList';
+  };
   const onArticleList = token => {
     const board = state.board;
-    const articles = board.articles;
+    const articles = listOf(board);
     const last = articles.length;
-    if (/^s\w+\r$/.test(token)) return;
+    if (/^s\w+\r$/.test(token)) return reselect(token, articles[board.cursor - 1]);
+    if (/^#[\w-]{8}\r$/.test(token)) {
+      const at = articles.findIndex(a => aidOf(board, a) === token.slice(1, 9));
+      if (searching(board)) state.box = '此狀態下無法使用搜尋文章代碼(AID)功能';
+      else if (at < 0) state.box = '找不到這個文章代碼(AID)，可能是文章已消失，或是你找錯看板了';
+      else return void (board.cursor = at + 1);
+      state.surface = 'listBox';
+      return;
+    }
+    if (token === '/') { state.typed = ''; state.surface = 'searchPrompt'; return; }
+    if ((token === LEFT || token === 'q') && searching(board)) return leaveSearch(board, articles[board.cursor - 1]);
     if (/^\d+\r$/.test(token)) board.cursor = Math.min(Math.max(1, parseInt(token, 10)), last);
     else if (token === 'Q') state.surface = 'listInfo';
     else if (token === '\x11') { state.surface = 'query'; state.queryUser = articles[board.cursor - 1].author; }
@@ -452,7 +516,12 @@ function pttModel(opts) {
         return;
       }
       case 'listInfo': case 'query': state.surface = 'articleList'; return;
-      case 'article': if (token === LEFT || token === 'q') state.surface = 'articleList'; return;
+      case 'article':
+        if (state.info) state.info = false;
+        else if (token === LEFT || token === 'q') state.surface = 'articleList';
+        else if (token === 'Q') state.info = true;
+        else if (/^s\w+\r$/.test(token)) reselect(token, state.open);
+        return;
       case 'markReadPrompt': {
         if (token !== '\r') return void (state.typed += token);
         const answer = state.typed.toLowerCase();
@@ -462,11 +531,25 @@ function pttModel(opts) {
         state.board.articles.slice(0, upTo).forEach(a => { a.mark = READ[a.mark] ?? a.mark; });
         return;
       }
+      // The title search's prompt: Enter lists the results, the cursor on the
+      // last; an empty answer (or none matching, not modelled) cancels.
+      case 'searchPrompt': {
+        if (token === '\x03' || token === '\x1b') { state.typed = ''; state.surface = 'articleList'; return; }
+        if (!token.endsWith('\r')) return void (state.typed += token);
+        const words = (state.typed + token.slice(0, -1)).trim().toLowerCase();
+        state.typed = '';
+        state.surface = 'articleList';
+        if (!words) return;
+        state.board.words.push(words);
+        state.board.cursor = listOf(state.board).length;
+        return;
+      }
+      case 'listBox': state.surface = 'articleList'; return;
       case 'articleList': onArticleList(token); return;
       default: onBoardList(token);
     }
   };
-  const TOKEN = /\x1b\[[0-9;]*[A-Za-z~]|\d+\r|s\w+\r|[\s\S]/g;
+  const TOKEN = /\x1b\[[0-9;]*[A-Za-z~]|\d+\r|s\w+\r|#[\w-]{8}\r|[\s\S]/g;
   window.__stubWSSent = bytes => {
     state.sent.push(bytes);
     for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
@@ -477,7 +560,7 @@ function pttModel(opts) {
     state, boards, boardOf, aidOf,
     // PTT's list the reader is on, as it stands now: the innermost board
     // list's rows, or the open board's articles.
-    rows: () => (state.board && !['boardList', 'menu', 'boardPrompt'].includes(state.surface) ? state.board.articles.map(a => a.id) : top() ? [...top().rows] : []),
+    rows: () => (state.board && !['boardList', 'menu', 'boardPrompt'].includes(state.surface) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
     // New articles at the end of a board (posted meanwhile).
     post: (name, n) => { const b = boardOf(name); for (let i = 0; i < n; i++) b.articles.push(b.make()); },
     // PTT changes the board list the reader started on.

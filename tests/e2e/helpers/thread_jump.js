@@ -66,8 +66,10 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     const PAGE = 20;
     // surface: article | info | list | listInfo | authorPrompt | searchPrompt |
     // markReadPrompt | boardPrompt | box (a pressanykey message over the list,
-    // `state.box`); `filter`: the subject the results show, `byAuthor`: the
-    // author they show (`a`), `preds`: the other searches' conditions
+    // `state.box`) | notice (read.c select_read's answer that nothing matched,
+    // on the last row); `refuseSearch`: every search prompt answered with
+    // that notice, as when PTT turns a search down; `filter`: the subject the
+    // results show, `byAuthor`: the author they show (`a`), `preds`: the other searches' conditions
     // ({ kind, value }), `prompt`: the search prompt open ({ kind, label });
     // `longTitle`: the board's description is too long for the list's title
     // row to keep its right part (看板《Test》/系列《Test》, menu.c
@@ -222,6 +224,11 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
           rows[1] = '請輸入看板名稱(按空白鍵自動搜尋): ' + state.typed;
           cursor = [2, 33 + state.typed.length];
         }
+        // A search PTT turned down: its notice on the last row.
+        if (state.surface === 'notice') {
+          rows[BODY] = '找不到符合條件的文章';
+          cursor = [app.buf.rows, 1];
+        }
         // A pressanykey box over the list (read.c#select_by_aid → vmsg).
         if (state.surface === 'box') {
           rows[BODY - 1] = state.box;
@@ -231,7 +238,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       }
       let data = '\x1b[2J';
       for (const [index, text] of Object.entries(rows)) {
-        const inverse = ['list', 'listInfo', 'authorPrompt', 'searchPrompt', 'boardPrompt', 'box'].includes(state.surface) && [0, 2].includes(Number(index));
+        const inverse = ['list', 'listInfo', 'authorPrompt', 'searchPrompt', 'boardPrompt', 'box', 'notice'].includes(state.surface) && [0, 2].includes(Number(index));
         const encoded = encode(text);
         data += `\x1b[${Number(index) + 1};1H${inverse ? '\x1b[7m' + encoded.padEnd(80) : encoded}\x1b[0m`;
       }
@@ -245,8 +252,8 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
         state.surface = 'list';
         return;
       }
-      // Any key closes the box; the list is drawn again.
-      if (state.surface === 'box') {
+      // Any key closes the box or the notice; the list is drawn again.
+      if (state.surface === 'box' || state.surface === 'notice') {
         state.surface = 'list';
         return;
       }
@@ -266,7 +273,8 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
         if (!token.endsWith('\r')) return void (state.typed += token);
         const value = (state.typed + token.slice(0, -1)).trim();
         state.typed = '';
-        state.surface = 'list';
+        state.surface = state.refuseSearch && value ? 'notice' : 'list';
+        if (state.surface === 'notice') return;
         if (!value || (state.prompt.kind === 'mark' && !['m', 's'].includes(value.toLowerCase()))) return;
         state.preds.push({ kind: state.prompt.kind, value: value.toLowerCase() });
         state.cursor = view().length;

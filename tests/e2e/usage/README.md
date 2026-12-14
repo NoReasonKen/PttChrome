@@ -71,7 +71,11 @@ PTT in one world:
   `bootPhonePtt` options beyond the lists: `home: { favorites }` starts on
   the main menu with the home dashboard over it, reading 原生我的最愛 the way
   it does on the phone (then `homeQuiet` waits for its 好讀我的最愛 buttons);
-  `polls` names the boards that ask PTT's poll question on entry.
+  `polls` names the boards that ask PTT's poll question on entry. An
+  article list answers a title search (`/`, its results numbered on their
+  own) and an article-code jump (`#<AID>` on the full list), and
+  `boards[name].comments` gives articles comment rows, `{aid:N}` standing
+  for article N's code (a link the reader can tap).
 - What the reader sees: `readerSees(page)` (the page on top, whether it is
   still blank, the rows wholly on screen without the cursor mark, the App
   Bar's title), `shownRows`, `topRow`, `visibleRows`, `appBar`; `pageSees`
