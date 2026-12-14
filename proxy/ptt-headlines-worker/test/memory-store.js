@@ -1,5 +1,6 @@
 // 測試用的 store：介面同 src/store.js 的 D1Store，資料放記憶體（表的形狀照 schema.sql）。
 import { mergeCandidates, jobIdle, detailFloor } from "../src/store.js";
+import { headlineSize } from "../src/core.js";
 
 export class MemoryStore {
   constructor() {
@@ -8,6 +9,7 @@ export class MemoryStore {
     this.seen = new Map(); // `${board}/${page}` → { board, page, round, rows }
     this.details = new Map(); // `${board}/${file}` → { board, file, push, boo, arrow, detailRound, goneRound }
     this.heads = new Map();
+    this.popularity = new Map(); // `${board}/${slot}` → { board, slot, nuser }
     this.commits = 0;
     this.calls = []; // 方法名，依呼叫順序
   }
@@ -45,12 +47,21 @@ export class MemoryStore {
     this.calls.push("finishData");
     return { ...c, prev: this.heads.has(board) ? structuredClone(this.heads.get(board).items) : [] };
   }
-  async nthItems(sizes) {
-    this.calls.push("nthItems");
+  async hotBoards(current, since) {
+    this.calls.push("hotBoards");
+    const peak = new Map(Object.entries(current));
+    const last = new Map();
+    for (const p of [...this.popularity.values()].sort((a, b) => a.slot - b.slot)) {
+      if (p.slot <= since) continue;
+      peak.set(p.board, Math.max(peak.get(p.board) ?? -Infinity, p.nuser));
+      last.set(p.board, p.nuser);
+    }
     const out = [];
-    for (const [board, n] of Object.entries(sizes)) {
+    for (const [board, max] of peak) {
+      const n = headlineSize(max);
+      if (n <= 0) continue;
       const it = this.heads.get(board)?.items[n - 1];
-      if (it) out.push({ board, num: it.num, posted: it.posted });
+      out.push({ board, peak: max, last: last.get(board) ?? null, num: it?.num ?? null, posted: it?.posted ?? null });
     }
     return out;
   }
@@ -76,11 +87,16 @@ export class MemoryStore {
         detail(op.file).goneRound = op.round;
       } else if (op.type === "headline") {
         const { type: _t, ...h } = op;
-        this.heads.set(op.board, structuredClone(h));
+        // cls／title 沒有 ⇒ 沿用舊的（跟 D1Store 的 coalesce 一樣）
+        const old = this.heads.get(op.board);
+        this.heads.set(op.board, structuredClone({ ...h, cls: h.cls ?? old?.cls ?? null, title: h.title ?? old?.title ?? null }));
+      } else if (op.type === "popularity") {
+        for (const [board, nuser] of Object.entries(op.nuser)) this.popularity.set(`${board}/${op.slot}`, { board, slot: op.slot, nuser });
       } else if (op.type === "dropHeadline") {
         this.heads.delete(op.board);
       } else if (op.type === "prune") {
-        for (const [b, h] of this.heads) if (h.round !== op.round) this.heads.delete(b);
+        for (const [b, h] of this.heads) if (h.round !== op.round && !op.keep.includes(b)) this.heads.delete(b);
+        for (const [k, p] of this.popularity) if (p.slot <= op.historyBefore) this.popularity.delete(k);
         for (const [k, s] of this.seen) if (s.round !== op.round) this.seen.delete(k);
         for (const [k, d] of this.details) if (Math.max(d.detailRound ?? 0, d.goneRound ?? 0) < op.detailBefore) this.details.delete(k);
       } else if (op.type === "job") {

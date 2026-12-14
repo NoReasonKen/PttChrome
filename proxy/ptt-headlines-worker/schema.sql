@@ -1,4 +1,4 @@
--- ptt-headlines Worker 的 D1 schema。重跑安全（IF NOT EXISTS／OR IGNORE）。
+-- ptt-headlines Worker 的 D1 schema。重跑安全（IF NOT EXISTS／OR IGNORE／NOT EXISTS）。
 -- npx wrangler d1 execute ptt-headlines --file schema.sql [--local | --remote]
 
 -- 防止兩個 cron tick 同時推進同一輪：until 是 lease 到期的毫秒時間，0 ＝ 沒人持有。
@@ -44,3 +44,17 @@ CREATE TABLE IF NOT EXISTS headline (
   updated INTEGER NOT NULL,
   items TEXT NOT NULL
 );
+
+-- 各板每輪在 hotboards.html 的人氣（core.js hot；只記人氣 ≥ 50 的板），留 24 小時（publish 時刪更舊的）。
+-- 頭條大小看 24 小時內的最高人氣，hotboards.html 失敗時也靠它決定這一輪處理哪些板。
+-- WITHOUT ROWID：列很小，插入一列只算 1 列寫入。
+CREATE TABLE IF NOT EXISTS popularity (
+  board TEXT NOT NULL,
+  slot INTEGER NOT NULL,
+  nuser INTEGER NOT NULL,
+  PRIMARY KEY (board, slot)
+) WITHOUT ROWID;
+
+-- 第一次加這個表時用目前頭條的人氣當第一筆紀錄（那一輪的 slot），部署後的第一輪就有紀錄可用。
+-- 表裡已經有紀錄就不做，重跑安全。
+INSERT INTO popularity (board, slot, nuser) SELECT board, round, nuser FROM headline WHERE NOT EXISTS (SELECT 1 FROM popularity);
