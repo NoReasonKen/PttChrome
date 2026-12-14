@@ -4,23 +4,27 @@
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { tick, ROUND_SEC, DETAIL_KEEP_SEC, WINDOW_SEC } from "../src/core.js";
+import { tick, headlineSize, ROUND_SEC, DETAIL_KEEP_SEC, WINDOW_SEC } from "../src/core.js";
 import { D1Store } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
 import { T0, siteFor, fakePtt, clockSleep, runRound } from "./fixtures.js";
 
-const TABLES = ["lease", "job", "seen", "detail", "headline"];
+const TABLES = ["lease", "job", "seen", "detail", "headline", "popularity"];
 
 let mf;
 let raw;
-beforeAll(async () => {
-  mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", d1Databases: { DB: "test" } }));
-  raw = await mf.getD1Database("DB");
+// schema.sql 的每個語句依序跑一次（部署時的 d1 execute --file schema.sql）。
+async function applySchema() {
   const sql = readFileSync(new URL("../schema.sql", import.meta.url), "utf8")
     .split("\n")
     .filter((l) => !l.startsWith("--"))
     .join("\n");
   for (const s of sql.split(";").map((s) => s.trim()).filter(Boolean)) await raw.prepare(s).run();
+}
+beforeAll(async () => {
+  mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", d1Databases: { DB: "test" } }));
+  raw = await mf.getD1Database("DB");
+  await applySchema();
 }, 60_000);
 afterAll(() => mf?.dispose());
 beforeEach(async () => {
@@ -100,6 +104,7 @@ describe("D1Store（本機 D1）", () => {
       "INSERT INTO seen": 3 * 2, // Stock 兩頁、Small 一頁
       "INSERT INTO detail": 5,
       "INSERT INTO headline": 2 * 2,
+      "INSERT INTO popularity": 2, // 人氣 ≥ 50 的板一板一列（WITHOUT ROWID，插新列也只算 1）；Tiny（30）不記
     });
     // 第二輪（30 分鐘後）：同樣的頁、同樣的板 ⇒ 都是更新既有列，各 1。
     // Small（頭條 1 篇）上一輪有第 1 篇 ⇒ 門檻 2–11，多一段 recommend:2 的搜尋：它的第一頁（頁碼 101）是新列（2）。
@@ -113,6 +118,7 @@ describe("D1Store（本機 D1）", () => {
       "INSERT INTO seen": 3 + 2,
       "INSERT INTO detail": 4,
       "INSERT INTO headline": 2,
+      "INSERT INTO popularity": 2, // 新的一輪是新列；24 小時前的紀錄還沒有，prune 沒有要刪的
     });
   }, 30_000);
 
@@ -129,12 +135,12 @@ describe("D1Store（本機 D1）", () => {
 
   test("工作中的 child 固定 2 次 D1 呼叫（acquire＋收尾：最後的 flush 和 release 同一個 batch），其餘是 flush／讀取", async () => {
     const db = metered(raw);
-    // 預算 0 ⇒ 只做 hot：acquire、讀上一輪頭條的第 N 篇（nthItems）、最後的 flush 帶 release
+    // 預算 0 ⇒ 只做 hot：acquire、讀人氣紀錄和上一輪頭條的第 N 篇（hotBoards）、最後的 flush 帶 release（本輪人氣在同一個 batch）
     const r = await tick({ fetch: fakePtt(siteFor()).fetch, store: new D1Store(db), ...clockSleep(T0), cpuBudgetMs: 0 });
     expect(r.tasks).toBe(1);
     expect(r.storeCalls).toBe(3);
     expect(db.calls).toBe(3);
-    expect(db.written).toEqual({ "UPDATE lease": 2, "INSERT OR REPLACE": 1 });
+    expect(db.written).toEqual({ "UPDATE lease": 2, "INSERT OR REPLACE": 1, "INSERT INTO popularity": 2 });
     expect((await raw.prepare("SELECT until FROM lease WHERE id = 1").first()).until).toBe(0);
   }, 30_000);
 
@@ -200,24 +206,99 @@ describe("D1Store（本機 D1）", () => {
     expect(await s.finishData("T", round)).toEqual({ cands: [], detailRows: 0, prev: [] });
   });
 
-  test("nthItems：一次 D1 呼叫讀各板上一輪頭條第 N 篇的分子和發文時間；不到 N 篇、沒有頭條的板不回傳，跟記憶體 store 一樣", async () => {
+  test("hotBoards：一次 D1 呼叫讀 24 小時內（含本輪列表）的最高人氣、最後一次的人氣和上一輪頭條第 N 篇；跟記憶體 store 一樣", async () => {
     const round = 1_800_000_000;
+    const since = round - 24 * 3600;
     const item = (k) => ({ file: `f${k}`, title: "t", posted: round - k * 600, num: 100 - k, rank: k });
-    const head = (board, n) => ({ type: "headline", board, nuser: 100, size: n, round, updated: round, items: Array.from({ length: n }, (_, i) => item(i + 1)) });
-    const ops = [head("Full", 25), head("Short", 3), head("Exact", 2)];
+    const head = (board, n) => ({ type: "headline", board, nuser: 100, size: n, round: round - ROUND_SEC, updated: round, items: Array.from({ length: n }, (_, i) => item(i + 1)) });
+    const pop = (slot, nuser) => ({ type: "popularity", slot, nuser });
+    const ops = [
+      head("Dawn", 25),
+      head("Short", 3),
+      head("Gone", 4),
+      head("Aged", 9),
+      // Dawn：6 小時前 1200（25 篇）、1 小時前 400；Gone：本輪不在列表上，最後一次 420；
+      // Aged：剛好 24 小時前（不算）900；Low：紀錄都 < 50（不記，這裡硬寫一筆 49 也不算）。
+      pop(round - 6 * 3600, { Dawn: 1200, Gone: 380 }),
+      pop(round - 3600, { Dawn: 400, Gone: 420, Short: 260, Low: 49 }),
+      pop(since, { Aged: 900 }),
+    ];
     const d1 = new D1Store(raw);
     const mem = new MemoryStore();
     await d1.commit(ops);
     await mem.commit(ops);
-    const sizes = { Full: 25, Short: 25, Exact: 2, None: 10, Smaller: 1 };
+    const current = { Dawn: 300, Short: 2500, Fresh: 140, Tiny: 30 };
     const db = metered(raw);
-    const got = await new D1Store(db).nthItems(sizes);
+    const got = await new D1Store(db).hotBoards(current, since);
     expect(db.calls).toBe(1);
-    const byBoard = (rs) => Object.fromEntries(rs.map((r) => [r.board, [r.num, r.posted]]));
-    expect(byBoard(got)).toEqual({ Full: [75, round - 25 * 600], Exact: [98, round - 2 * 600] });
-    expect(byBoard(await mem.nthItems(sizes))).toEqual(byBoard(got));
-    // 本輪的 N 比上一輪的頭條小：取上一輪的第 N 篇
-    expect(byBoard(await d1.nthItems({ Full: 3 }))).toEqual({ Full: [97, round - 3 * 600] });
+    const byBoard = (rs) => Object.fromEntries(rs.map((r) => [r.board, [r.peak, r.last, r.num, r.posted]]));
+    expect(byBoard(got)).toEqual({
+      Dawn: [1200, 400, 75, round - 25 * 600], // 頭條大小看最高人氣 ⇒ 第 25 篇
+      Short: [2500, 260, null, null], // 本輪 2500 ⇒ 25 篇，上一輪頭條只有 3 篇
+      Gone: [420, 420, 96, round - 4 * 600], // 不在列表上：最後一次 420 ⇒ 4 篇
+      Fresh: [140, null, null, null], // 只有本輪列表：沒有紀錄、沒有頭條
+    });
+    expect(byBoard(await mem.hotBoards(current, since))).toEqual(byBoard(got));
+    // 沒有本輪列表（hotboards.html 失敗）：只看紀錄
+    expect(Object.keys(byBoard(await d1.hotBoards({}, since))).sort()).toEqual(["Dawn", "Gone", "Short"]);
+    expect(await d1.hotBoards({}, round)).toEqual([]);
+  });
+
+  test("hotBoards 在 SQLite 裡算的頭條大小跟 headlineSize 一樣（人氣 0–2000）", async () => {
+    // 每板的上一輪頭條 25 篇、第 k 篇的分子 ＝ k ⇒ 取到的分子就是 SQL 算的頭條大小。
+    const items = JSON.stringify(Array.from({ length: 25 }, (_, i) => ({ num: i + 1, posted: 1 })));
+    await raw
+      .prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+         INSERT INTO headline (board, nuser, size, round, updated, items) SELECT 'B' || i, i, 1, 1, 1, ?1 FROM n`,
+      )
+      .bind(items)
+      .run();
+    const current = Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`B${i}`, i]));
+    const got = await new D1Store(raw).hotBoards(current, 0);
+    const want = Object.entries(current).filter(([, n]) => headlineSize(n) > 0);
+    expect(got).toHaveLength(want.length);
+    for (const r of got) expect([r.board, r.num]).toEqual([r.board, headlineSize(r.peak)]);
+  }, 30_000);
+
+  test("popularity：同一輪重寫是原地更新（1 列）；headline 沒有 cls／title ⇒ 沿用表裡的", async () => {
+    const store = new D1Store(raw);
+    const round = 1_800_000_000;
+    const db = metered(raw);
+    const s = new D1Store(db);
+    await s.commit([{ type: "popularity", slot: round, nuser: { A: 100, B: 200 } }]);
+    await s.commit([{ type: "popularity", slot: round, nuser: { A: 150 } }]);
+    expect(db.written).toEqual({ "INSERT INTO popularity": 3 });
+    expect((await raw.prepare("SELECT board, slot, nuser FROM popularity ORDER BY board").all()).results).toEqual([
+      { board: "A", slot: round, nuser: 150 },
+      { board: "B", slot: round, nuser: 200 },
+    ]);
+    const h = (extra) => ({ type: "headline", board: "A", nuser: 100, size: 1, round, updated: round, items: [], ...extra });
+    await store.commit([h({ cls: "綜合", title: "舊標題" })]);
+    await store.commit([h({ nuser: 90 })]);
+    expect(await raw.prepare("SELECT nuser, cls, title FROM headline").first()).toEqual({ nuser: 90, cls: "綜合", title: "舊標題" });
+    // 從沒列出過的板：cls／title 是 null
+    await store.commit([{ ...h({}), board: "N" }]);
+    expect(await raw.prepare("SELECT cls, title FROM headline WHERE board = 'N'").first()).toEqual({ cls: null, title: null });
+  });
+
+  test("schema.sql：第一次建 popularity 時用目前頭條的人氣當第一筆紀錄；表裡已經有紀錄就不再做", async () => {
+    const round = 1_800_000_000;
+    await raw.prepare("DROP TABLE popularity").run();
+    await new D1Store(raw).commit([
+      { type: "headline", board: "A", nuser: 1500, size: 25, round, updated: round, items: [] },
+      { type: "headline", board: "B", nuser: 80, size: 1, round: round - ROUND_SEC, updated: round, items: [] },
+    ]);
+    await applySchema();
+    const rows = async () => (await raw.prepare("SELECT board, slot, nuser FROM popularity ORDER BY board").all()).results;
+    const seeded = [
+      { board: "A", slot: round, nuser: 1500 },
+      { board: "B", slot: round - ROUND_SEC, nuser: 80 },
+    ];
+    expect(await rows()).toEqual(seeded);
+    await raw.prepare("UPDATE headline SET nuser = 5, round = ?1").bind(round + ROUND_SEC).run();
+    await applySchema();
+    expect(await rows()).toEqual(seeded);
   });
 
   test("只讀發文在 24 小時內的內文計數（檔名依字串比較就是依發文時間），跟記憶體 store 一樣", async () => {
@@ -241,7 +322,7 @@ describe("D1Store（本機 D1）", () => {
     expect(await mem.candidates("S", round)).toEqual(got);
   });
 
-  test("prune：刪別輪的搜尋頁、別輪的頭條、24 小時沒再抓的內文計數", async () => {
+  test("prune：刪本輪沒處理的板（keep 以外）的別輪頭條、別輪的搜尋頁、24 小時沒再抓的內文計數、24 小時前的人氣紀錄", async () => {
     const store = new D1Store(raw);
     const round = 1_800_000_000;
     const counts = { push: 1, boo: 0, arrow: 0 };
@@ -254,14 +335,19 @@ describe("D1Store（本機 D1）", () => {
       { type: "gone", board: "S", file: "gone-old", round: round - 2 * DETAIL_KEEP_SEC },
       { type: "headline", board: "S", nuser: 1, size: 1, round, updated: round, items: [] },
       { type: "headline", board: "T", nuser: 1, size: 1, round: round - ROUND_SEC, updated: round, items: [] },
+      // K：本輪處理了但搜尋整個失敗 ⇒ 頭條還是上一輪的，在 keep 裡 ⇒ 留著
+      { type: "headline", board: "K", nuser: 1, size: 1, round: round - ROUND_SEC, updated: round, items: [] },
+      { type: "popularity", slot: round - WINDOW_SEC, nuser: { S: 100, T: 60 } },
+      { type: "popularity", slot: round - WINDOW_SEC + ROUND_SEC, nuser: { S: 90 } },
     ]);
     const db = metered(raw);
-    await new D1Store(db).commit([{ type: "prune", round, detailBefore: round - DETAIL_KEEP_SEC }]);
-    expect(db.written).toEqual({ "DELETE FROM headline": 1, "DELETE FROM seen": 1, "DELETE FROM detail": 2 });
+    await new D1Store(db).commit([{ type: "prune", round, keep: ["S", "K"], detailBefore: round - DETAIL_KEEP_SEC, historyBefore: round - WINDOW_SEC }]);
+    expect(db.written).toEqual({ "DELETE FROM headline": 1, "DELETE FROM seen": 1, "DELETE FROM detail": 2, "DELETE FROM popularity": 2 });
     const all = async (sql) => (await raw.prepare(sql).all()).results;
     expect(await all("SELECT board, page FROM seen")).toEqual([{ board: "S", page: 1 }]);
     expect(await all("SELECT file FROM detail ORDER BY file")).toEqual([{ file: "gone-now" }, { file: "keep" }]);
-    expect(await all("SELECT board FROM headline")).toEqual([{ board: "S" }]);
+    expect(await all("SELECT board FROM headline ORDER BY board")).toEqual([{ board: "K" }, { board: "S" }]);
+    expect(await all("SELECT board, slot FROM popularity")).toEqual([{ board: "S", slot: round - WINDOW_SEC + ROUND_SEC }]);
   });
 
   test("acquire 的三種結果：got（拿 lease、帶 job）／busy（沒過期）／idle（本輪做完，不寫 lease）", async () => {
