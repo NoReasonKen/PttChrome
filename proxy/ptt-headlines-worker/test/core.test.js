@@ -47,10 +47,12 @@ import {
   MAX_SEARCH_PAGES,
   MAX_TRIES,
   HISTORY_SEC,
+  OUTAGE_BOARDS,
+  SEARCH_PAGE_MARK,
 } from "../src/core.js";
 import { mergeCandidates } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
-import { hotHtml, searchHtml, articleHtml, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl } from "./fixtures.js";
+import { hotHtml, searchHtml, realSearchSample, articleHtml, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl } from "./fixtures.js";
 
 describe("純函式", () => {
   test("頭條大小：≥1000 ⇒ 25，否則 人氣/100 四捨五入", () => {
@@ -1457,5 +1459,118 @@ describe("24 小時人氣紀錄", () => {
     };
     await runRound(store, pttOf({ hot: [], posts: { Stock: 3 } }), clockSleep(T0));
     expect(await boards(store)).toEqual({ Stock: [4437, 25, 3, SLOT] });
+  });
+});
+
+describe("ptt.cc 掛了或在維護", () => {
+  const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  // 跟上面一樣的假 ptt.cc（每板 posts 篇、列表 20 分）；fail(u) ⇒ 520，maint(u) ⇒ 200 的維護頁。
+  function pttOf({ hot, posts, fail = () => false, maint = () => false }) {
+    const calls = [];
+    const fetch = async (u) => {
+      calls.push(u);
+      if (fail(u)) return new Response("bad gateway", { status: 520 });
+      if (maint(u)) return new Response("<html><body>系統維護中</body></html>");
+      if (u.endsWith("/hotboards.html")) return new Response(hotHtml(hot));
+      const q = parseSearchUrl(u);
+      if (q) {
+        const n = posts[q.board] ?? 0;
+        if (q.page > 1 || !n) return new Response("Not Found", { status: 404 });
+        const rows = Array.from({ length: n }, (_, i) => ({ file: file(NOW - 600 * (i + 1), (q.board.charCodeAt(0) * 32 + i).toString(16).toUpperCase().slice(-3)), nrec: 20, title: `${q.board}#${i}` }));
+        return new Response(searchHtml(q.board, rows));
+      }
+      if (/\/M\.\d+\.A\.\w+\.html$/.test(u)) return new Response(articleHtml({ push: 20 }));
+      return new Response("Not Found", { status: 404 });
+    };
+    return { fetch, calls };
+  }
+  const NAMES = ["A", "B", "C", "D", "E"];
+  // 人氣 A > B > C > D > E（處理順序），上一輪都有頭條（2 篇、24 小時內）。
+  const hot = NAMES.map((b, i) => [b, 500 - i * 50]);
+  const seeded = () => {
+    const store = new MemoryStore();
+    for (const [b, n] of hot)
+      store.heads.set(b, {
+        board: b,
+        nuser: n,
+        size: headlineSize(n),
+        round: SLOT - ROUND_SEC,
+        updated: NOW - ROUND_SEC,
+        items: [1, 2].map((k) => ({ file: file(NOW - k * 3600, "E0" + k), title: `舊${k}`, posted: NOW - k * 3600, num: 2, rank: k })),
+      });
+    return store;
+  };
+  const searched = (calls) => [...new Set(calls.map((u) => parseSearchUrl(u)?.board).filter(Boolean))];
+  const kept = (store) => Object.fromEntries([...store.heads].map(([b, h]) => [b, h.round === SLOT ? "新" : "舊"]));
+  const posts = Object.fromEntries(NAMES.map((b) => [b, 3]));
+
+  test("真的搜尋結果頁有列表容器，照常解析", () => {
+    expect(realSearchSample).toContain(SEARCH_PAGE_MARK);
+    expect(searchHtml("S", [])).toContain(SEARCH_PAGE_MARK);
+    const { rows, hasOlder } = parseSearch(realSearchSample);
+    expect(rows).toEqual([{ file: "M.1797179301.A.6EB", title: "[問卦] 範例標題", author: "someone", nrec: 100, posted: 1797179301 }]);
+    expect(hasOlder).toBe(true);
+  });
+
+  test("搜尋回 200 但不是列表（維護頁）⇒ 這一頁失敗、重試；真的頁照常存", async () => {
+    const store = new MemoryStore();
+    const slot = SLOT;
+    store.job = { slot, now: NOW, startedAt: T0, queue: [{ t: "search", b: "Gossiping", p: 1 }, { t: "publish" }], boards: { Gossiping: { nuser: 9000, size: 25, s: 0 } }, fetches: 0, done: 99, errors: [] };
+    let page = "<html><body>系統維護中</body></html>";
+    const fetch = async () => new Response(page);
+    const r = await tick({ fetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
+    expect(r.retry).toBe(true);
+    expect(store.job.queue[0]).toEqual({ t: "search", b: "Gossiping", p: 1, tries: 1 });
+    page = realSearchSample;
+    await tick({ fetch, store, ...clockSleep(T0 + 60_000), cpuBudgetMs: 0 });
+    expect([...store.seen.values()].map((x) => x.rows.map((row) => row.file))).toEqual([["M.1797179301.A.6EB"]]);
+    expect(store.job.queue[0]).toMatchObject({ t: "search", b: "Gossiping", p: 2 });
+  });
+
+  test(`ptt.cc 在 hotboards 之後掛了：連續 ${OUTAGE_BOARDS} 板搜尋整個失敗 ⇒ 其餘的板不搜、全部保留上一輪頭條，這一輪做完；下一輪照常`, async () => {
+    expect(OUTAGE_BOARDS).toBe(2);
+    const store = seeded();
+    const cs = clockSleep(T0);
+    const ptt = pttOf({ hot, posts, fail: (u) => !!parseSearchUrl(u) });
+    const results = await runRound(store, ptt, cs);
+    expect(results.at(-1).job.finishedAt).toBeDefined();
+    expect(searched(ptt.calls)).toEqual(["A", "B"]);
+    // A、B 只有一段（上一輪頭條不到 N 篇 ⇒ S ＝ 0）：各重試 MAX_TRIES 次
+    expect(ptt.calls.filter((u) => parseSearchUrl(u))).toHaveLength(2 * MAX_TRIES);
+    expect(kept(store)).toEqual({ A: "舊", B: "舊", C: "舊", D: "舊", E: "舊" });
+    expect(store.job.errors.at(-1)).toMatchObject({ task: { t: "outage", boards: ["C", "D", "E"] }, error: expect.stringContaining("其餘 3 板") });
+    expect(store.job.failStreak).toBeUndefined();
+
+    cs.advance(ROUND_SEC * 1000);
+    const next = pttOf({ hot, posts });
+    await runRound(store, next, cs);
+    expect(searched(next.calls)).toEqual(NAMES);
+    expect(Object.values(kept(store)).length).toBe(5);
+    expect([...store.heads.values()].every((h) => h.round === store.job.slot)).toBe(true);
+  });
+
+  test("只有零星的板失敗（中間有成功的）不會觸發：每板都搜，失敗的板保留頭條", async () => {
+    const store = seeded();
+    const ptt = pttOf({ hot, posts, fail: (u) => ["B", "D"].includes(parseSearchUrl(u)?.board) });
+    await runRound(store, ptt, clockSleep(T0));
+    expect(searched(ptt.calls)).toEqual(NAMES);
+    expect(kept(store)).toEqual({ A: "新", B: "舊", C: "新", D: "舊", E: "新" });
+    expect(store.job.errors.some((e) => e.task.t === "outage")).toBe(false);
+    // 最後一個失敗的 D 之後 E 成功 ⇒ 歸零
+    expect(store.job.failStreak).toBeUndefined();
+  });
+
+  test("維護時 hotboards.html 和搜尋都回 200 的維護頁：hot 改用紀錄、搜 2 板後停，頭條全部保留、這一輪做完", async () => {
+    const store = seeded();
+    await store.commit([{ type: "popularity", slot: SLOT - ROUND_SEC, nuser: Object.fromEntries(hot) }]);
+    const ptt = pttOf({ hot, posts, maint: () => true });
+    const results = await runRound(store, ptt, clockSleep(T0));
+    expect(results.at(-1).job.finishedAt).toBeDefined();
+    expect(ptt.calls.filter((u) => u.endsWith("/hotboards.html"))).toHaveLength(MAX_TRIES);
+    expect(store.job.errors[0]).toMatchObject({ task: { t: "hot" }, error: "hotboards.html 解析不到看板" });
+    expect(Object.keys(store.job.boards)).toEqual(NAMES);
+    expect(searched(ptt.calls)).toEqual(["A", "B"]);
+    expect(store.job.errors.filter((e) => e.task.t === "search").map((e) => e.error)).toEqual([expect.stringContaining("不是搜尋結果頁"), expect.stringContaining("不是搜尋結果頁")]);
+    expect(kept(store)).toEqual({ A: "舊", B: "舊", C: "舊", D: "舊", E: "舊" });
   });
 });

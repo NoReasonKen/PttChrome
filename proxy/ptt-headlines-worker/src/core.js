@@ -22,7 +22,8 @@
 //      分數 ＝ 分子 / (小時 + 1.5)^1.5。
 //   5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子、用新的 now 重算；24 小時內的
 //      一律以本輪搜尋結果為準（搜不到 ⇒ 推文分數已低於門檻或被刪，移出頭條）。
-//   6. 搜尋整個失敗（一頁都沒搜到，例如 ptt.cc 掛了）的板保留上一輪頭條，下一輪再試。
+//   6. 搜尋整個失敗（一頁都沒搜到，例如 ptt.cc 掛了；回 200 但不是列表的維護頁也算失敗）的板保留上一輪頭條，
+//      下一輪再試。連續 OUTAGE_BOARDS 板這樣 ⇒ 本輪其餘的板也不搜、保留頭條，這一輪直接做完。
 //      24 小時內最高人氣都不到 50 的板（本輪沒處理）移除頭條。
 //
 // Workers 免費方案限制：一次執行最多 50 個 subrequest（ptt.cc 的 fetch 和 D1 呼叫都算，
@@ -71,6 +72,13 @@ export const MAX_KILLS = 3;
 export const DETAIL_KEEP_SEC = 24 * 3600;
 // 每段搜尋最多翻幾頁。
 export const MAX_SEARCH_PAGES = 30;
+// 連續幾板搜尋整個失敗（一頁都沒搜到）就當 ptt.cc 掛了：本輪其餘的板不搜、保留上一輪頭條，這一輪直接 publish。
+// 每板失敗要重試 3 次（每次等下一分鐘的 cron），不停的話 ptt.cc 掛著時一輪會拖好幾個小時。搜到任何一頁就歸零。
+export const OUTAGE_BOARDS = 2;
+// 真的搜尋結果頁一定有文章列表的容器（2026-12-14 實抓 Gossiping 的 search?q=recommend:99）。PTT 維護時 ptt.cc
+// 會回 200 但內容不是列表（2026-12-12 維護時 hotboards.html 解析不到看板），沒有這個就當這一頁失敗、重試。
+// 沒有結果是 404（照舊當搜完）。
+export const SEARCH_PAGE_MARK = '<div class="r-list-container';
 // 一次 tick 的 CPU 估計（ms），2026-11-30 在 workerd 實測的單位成本（雜訊 ±50%）：
 // 固定開銷、每個 ptt.cc fetch、每 MB 讀取（讀 body 約 2ms/MB ＋ countTags 2–4ms/MB）、
 // 每次 store 呼叫（D1 小查詢約 0.35ms、100 列的 batch 約 1.3ms）、每列 candidates（600 列約 1.7ms）。
@@ -384,11 +392,17 @@ const HANDLERS = {
     const plan = searchPlan(job.boards[b]?.s);
     const url = searchUrl(b, p, pass === 2 ? plan.lo : plan.hi);
     const res = await get(url);
-    // pick／finish 帶著列數，tick 開始前才估得到它們的 CPU（predictCost）。
-    if (res.status === 404) return { next: [afterSearch(b, pass, rows, plan)] };
+    // pick／finish 帶著列數，tick 開始前才估得到它們的 CPU（predictCost）。404 ＝沒有（更多）結果，也算搜到了。
+    if (res.status === 404) {
+      delete job.failStreak;
+      return { next: [afterSearch(b, pass, rows, plan)] };
+    }
     if (!res.ok) throw new HttpError(url, res.status);
     const html = await res.text();
     read(html.length * 2);
+    if (!html.includes(SEARCH_PAGE_MARK)) throw new Error(`不是搜尋結果頁（可能在維護）：${url}`);
+    // 這板搜到了：連續失敗的板數歸零（OUTAGE_BOARDS）。
+    delete job.failStreak;
     const { rows: found, hasOlder } = parseSearch(html);
     const cutoff = job.now - (pass === 2 ? plan.age2 : WINDOW_SEC);
     const fresh = found.filter((r) => r.posted > cutoff);
@@ -468,16 +482,33 @@ const afterSearch = (b, pass, rows, plan) => (pass === 1 && plan.age2 > 0 ? sear
 // - hot：改用只看人氣紀錄的 hot（{ t: "hot", history: true }），它再失敗 ⇒ 本輪結束，保留上一輪頭條。
 // - search：用已搜到的部分繼續（第一段失敗照樣做第二段）。但這板一頁都沒搜到（第一段的第 1 頁失敗，
 //   而且沒有第二段、或第二段的第 1 頁也失敗：failed）⇒ 不 pick／finish，頭條留著上一輪的（publish 的 keep），下一輪再試。
-//   搜到了但沒有合格的文章不算失敗，照常 finish。
+//   搜到了但沒有合格的文章不算失敗，照常 finish。連續 OUTAGE_BOARDS 板這樣失敗 ⇒ 拿掉本輪其餘的搜尋（那些板
+//   同樣保留上一輪頭條），記一筆 job.errors，這一輪接著 publish。下一輪照常全部再試。
 // - 其他直接略過（detail 略過 ⇒ 該篇用列表分數）。
-function giveUp(task, job) {
+// at：記進 job.errors 的時間。
+function giveUp(task, job, at) {
   if (task.t === "hot") return task.history ? [] : [{ t: "hot", history: true }];
   if (task.t !== "search") return [];
   const pass = task.pass ?? 1;
   const next = afterSearch(task.b, pass, task.rows ?? 0, searchPlan(job.boards[task.b]?.s));
   const none = task.p === 1 && (pass === 1 || task.failed === true);
   if (!none) return [next];
-  return next.t === "search" ? [{ ...next, failed: true }] : [];
+  if (next.t === "search") return [{ ...next, failed: true }];
+  job.failStreak = (job.failStreak ?? 0) + 1;
+  if (job.failStreak >= OUTAGE_BOARDS) {
+    // 一板做完才輪到下一板，所以 queue 裡剩下的 search 都是還沒碰過的板。
+    const skipped = job.queue.filter((t) => t.t === "search").map((t) => t.b);
+    // 原地改（呼叫端拿著 job.queue 這個陣列接著 unshift）。
+    job.queue.splice(0, job.queue.length, ...job.queue.filter((t) => t.t !== "search"));
+    delete job.failStreak;
+    if (skipped.length)
+      job.errors.push({
+        task: { t: "outage", boards: skipped },
+        error: `連續 ${OUTAGE_BOARDS} 板搜尋整個失敗（ptt.cc 可能掛了），本輪其餘 ${skipped.length} 板不搜、保留上一輪頭條`,
+        at,
+      });
+  }
+  return [];
 }
 
 const FETCHING = new Set(["hot", "search", "detail"]);
@@ -649,7 +680,7 @@ export async function tick({
           log(`${task.t} ${task.b ?? ""} ${task.p ?? task.f ?? ""} 已經有 ${kills} 個 child 在它上面中斷，放棄`);
           job.queue.shift();
           job.errors.push({ task, error: `child 在這個 task 上中斷 ${kills} 次`, at: clock() });
-          job.queue.unshift(...giveUp(task, job));
+          job.queue.unshift(...giveUp(task, job, clock()));
           dirty = true;
           await flush();
           continue;
@@ -679,7 +710,7 @@ export async function tick({
           break; // ptt.cc 不穩時不要連打，下一分鐘的 cron 再試
         }
         job.errors.push({ task, error: e.message, at: clock() });
-        job.queue.unshift(...giveUp(task, job));
+        job.queue.unshift(...giveUp(task, job, clock()));
       }
       if (++sinceFlush >= flushEvery || careful) await flush();
     }
