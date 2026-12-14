@@ -8,8 +8,9 @@ INSERT OR IGNORE INTO lease (id, until) VALUES (1, 0);
 -- 目前這一輪的進度（core.js 的 job 物件，JSON）。
 CREATE TABLE IF NOT EXISTS job (id INTEGER PRIMARY KEY CHECK (id = 1), v TEXT NOT NULL);
 
--- 本輪的 recommend:11 搜尋結果，一頁一列。rows 是 JSON 陣列 [{file, title, author, posted, nrec}]
--- （只留 24 小時內的）。round ＝哪一輪搜的；頁數比上一輪少時，多的舊頁留到本輪結束的 prune 才刪。
+-- 本輪的搜尋結果（core.js searchPlan 的兩段 recommend:T），一頁一列；第二段的 page 是 100 ＋ 頁數。
+-- rows 是 JSON 陣列 [{file, title, author, posted, nrec}]（只留 24 小時內、達到門檻的）。
+-- round ＝哪一輪搜的；頁數比上一輪少時，多的舊頁留到本輪結束的 prune 才刪。
 CREATE TABLE IF NOT EXISTS seen (
   board TEXT NOT NULL,
   page INTEGER NOT NULL,

@@ -32,10 +32,24 @@ import {
   detailDue,
   predictCost,
   childLog,
+  threshold,
+  searchPlan,
+  qualifies,
+  searchUrl,
+  DECAY_OFFSET,
+  DECAY_POWER,
+  FLOOR_K,
+  MIN_THRESHOLD,
+  MAX_THRESHOLD,
+  PASS2_PAGE,
+  PASS2_SLACK_SEC,
+  HOT_BOARDS,
+  MAX_SEARCH_PAGES,
+  MAX_TRIES,
 } from "../src/core.js";
 import { mergeCandidates } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
-import { hotHtml, searchHtml, articleHtml, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound } from "./fixtures.js";
+import { hotHtml, searchHtml, articleHtml, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl } from "./fixtures.js";
 
 describe("純函式", () => {
   test("頭條大小：≥1000 ⇒ 25，否則 人氣/100 四捨五入", () => {
@@ -100,11 +114,13 @@ describe("純函式", () => {
     expect(countTags(bytes)).toEqual({ push: 10, boo: 1, arrow: 4 });
   });
 
-  test("分數隨時間衰減，分子相同時新的高", () => {
+  test("分數隨時間衰減，分子相同時新的高：分子 / (小時 + 1.5)^1.5", () => {
+    expect([DECAY_OFFSET, DECAY_POWER]).toEqual([1.5, 1.5]);
     const now = 1_800_000_000;
-    expect(score(100, now, now)).toBe(100);
-    expect(score(100, now - 3 * 3600, now)).toBeCloseTo(100 / 8);
-    expect(score(100, now + 60, now)).toBe(100); // 本輪開始後才發的文：年齡算 0
+    expect(score(100, now, now)).toBeCloseTo(54.4331, 4); // 100 / 1.5^1.5
+    expect(score(100, now - 3 * 3600, now)).toBeCloseTo(10.4757, 4); // 100 / 4.5^1.5
+    expect(score(100, now - 24 * 3600, now)).toBeCloseTo(0.776586, 5); // 100 / 25.5^1.5
+    expect(score(100, now + 60, now)).toBe(score(100, now, now)); // 本輪開始後才發的文：年齡算 0
   });
 
   test("重抓間隔依發文時間：< 6h 每輪、6–12h 60 分、12–18h 90 分、18–24h 120 分", () => {
@@ -350,7 +366,7 @@ describe("tick", () => {
 
   test("ptt.cc 暫時錯誤：這個 tick 停下（retry），下個 tick 重試成功", async () => {
     const store = new MemoryStore();
-    const url = "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A11";
+    const url = "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A2";
     const ptt = fakePtt(siteFor(), { failOnce: new Set([url]) });
     const cs = clockSleep(T0);
     const results = await runRound(store, ptt, cs);
@@ -478,6 +494,211 @@ describe("tick", () => {
   });
 });
 
+describe("候選門檻與兩段搜尋", () => {
+  const H = 3600;
+  const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  // 假 ptt.cc：boards ＝ { 板: [{ file, posted, nrec, title }] }，搜尋照 ptt.cc 只回傳 nrec ≥ recommend:T 的，
+  // 由新到舊、一頁 20 篇，還有更舊的就有「上頁」。
+  const siteOf = (boards, { hot = [], counts = {} } = {}) => (u) => {
+    if (u.endsWith("/hotboards.html")) return hotHtml(hot);
+    const q = parseSearchUrl(u);
+    if (q) {
+      const rows = (boards[q.board] ?? []).filter((r) => r.nrec >= q.min).sort((a, b) => b.posted - a.posted);
+      const page = rows.slice((q.page - 1) * 20, q.page * 20);
+      return page.length ? searchHtml(q.board, page, { older: rows.length > q.page * 20 }) : undefined;
+    }
+    const m = /\/(M\.\d+\.A\.\w+)\.html$/.exec(u);
+    if (m) return articleHtml(counts[m[1]] ?? { push: 0, boo: 0, arrow: 0 });
+    return undefined;
+  };
+  // 跑 tick 直到 queue 開頭是這板的 pick（search 做完），回傳 ptt.cc 請求。
+  async function searchBoard(store, site, board, s, fetch) {
+    store.job = { slot: SLOT, now: NOW, startedAt: T0, queue: [{ t: "search", b: board, p: 1 }], boards: { [board]: { nuser: 5000, size: 25, s } }, fetches: 0, done: 0, errors: [] };
+    const ptt = site ? fakePtt(site) : { fetch, calls: [] };
+    const cs = clockSleep(T0);
+    for (let i = 0; i < 100 && store.job.queue[0].t === "search"; i++) {
+      // 預算 0 ⇒ 每個 tick 只做一個 task，停在 pick 之前
+      await tick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, warmupTasks: 0, cpuBudgetMs: 0 });
+      cs.advance(60_000);
+    }
+    return ptt.calls;
+  }
+  const minOf = (u) => parseSearchUrl(u).min;
+  const searches = (calls) => calls.filter((u) => parseSearchUrl(u));
+  // 每 10 分鐘一篇，從 1 分鐘前到 26 小時前；列表分數輪流 2、4、6、8、10、12、15。
+  const many = Array.from({ length: 157 }, (_, i) => {
+    const posted = NOW - 60 - i * 600;
+    return { file: file(posted, (0x100 + i).toString(16).toUpperCase()), posted, nrec: [2, 4, 6, 8, 10, 12, 15][i % 7], title: `#${i}` };
+  });
+
+  test("門檻：ceil(0.4 ×（S × (小時 + 1.5)^1.5 ＋ 2）)，夾在 2–11；S ＝ 0 ⇒ 都是 2", () => {
+    expect([FLOOR_K, MIN_THRESHOLD, MAX_THRESHOLD]).toEqual([0.4, 2, 11]);
+    const ages = [0, 1, 3, 6, 12, 24].map((h) => h * H);
+    const row = (s) => ages.map((a) => threshold(a, s));
+    expect(row(0)).toEqual([2, 2, 2, 2, 2, 2]);
+    expect(row(-3)).toEqual([2, 2, 2, 2, 2, 2]); // 第 N 篇分子是負的
+    // S ＝ 1：0 時 ceil(0.4 × (1.837 ＋ 2)) ＝ 2；3 小時 ceil(0.4 × (9.546 ＋ 2)) ＝ 5；6 小時 ceil(0.4 × (20.54 ＋ 2)) ＝ 10
+    expect(row(1)).toEqual([2, 3, 5, 10, 11, 11]);
+    // S ＝ 2：0 時 ceil(0.4 × (3.674 ＋ 2)) ＝ 3
+    expect(row(2)).toEqual([3, 4, 9, 11, 11, 11]);
+    expect(row(10)).toEqual([9, 11, 11, 11, 11, 11]);
+    expect(row(Infinity)).toEqual([11, 11, 11, 11, 11, 11]); // 舊版的固定 recommend:11
+    // 年齡越大門檻越高（不會變低）
+    for (const s of [0.05, 0.3, 1, 2.5, 7]) {
+      let last = 0;
+      for (let a = 0; a <= 24 * H; a += 300) {
+        const t = threshold(a, s);
+        expect(t).toBeGreaterThanOrEqual(last);
+        last = t;
+      }
+    }
+  });
+
+  test("searchPlan：hi ＝ thr(24 小時)、lo ＝ thr(0)；lo < hi 才有第二段，翻到門檻還低於 hi 的最大年齡＋5 分鐘", () => {
+    expect(PASS2_SLACK_SEC).toBe(300);
+    expect(searchPlan(0)).toEqual({ s: 0, hi: 2, lo: 2, age2: 0 });
+    expect(searchPlan(20)).toMatchObject({ hi: 11, lo: 11, age2: 0 }); // thr(0) 已經是 11
+    // 舊版 job 的 boards 沒有 s ⇒ 跟舊版一樣只搜 recommend:11
+    expect(searchPlan(undefined)).toMatchObject({ hi: 11, lo: 11, age2: 0 });
+    for (const s of [0.05, 0.3, 1, 2.5, 7]) {
+      const { hi, lo, age2 } = searchPlan(s);
+      expect([hi, lo]).toEqual([threshold(WINDOW_SEC, s), threshold(0, s)]);
+      expect(lo).toBeLessThan(hi);
+      const edge = age2 - PASS2_SLACK_SEC;
+      expect(threshold(edge - 1, s)).toBeLessThan(hi);
+      expect(threshold(edge + 1, s)).toBe(hi);
+    }
+    // S ＝ 1：((11 − 1) / 0.4 − 2)^(2/3) − 1.5 ＝ 23^(2/3) − 1.5 ≈ 6.587 小時
+    expect(searchPlan(1).age2 / H).toBeCloseTo(6.587 + 5 / 60, 2);
+  });
+
+  test("候選文章依年齡濾：年輕的低分文章合格，同樣分數的舊文章不合格", () => {
+    // S ＝ 1：30 分鐘的門檻 2、5 小時的門檻 ceil(0.4 × (6.5^1.5 ＋ 2)) ＝ 8
+    expect(qualifies({ nrec: 3, posted: NOW - 1800 }, NOW, 1)).toBe(true);
+    expect(qualifies({ nrec: 3, posted: NOW - 5 * H }, NOW, 1)).toBe(false);
+    expect(qualifies({ nrec: 8, posted: NOW - 5 * H }, NOW, 1)).toBe(true);
+    expect(qualifies({ nrec: 100, posted: NOW - 23 * H }, NOW, 1)).toBe(true);
+    expect(qualifies({ nrec: 10, posted: NOW - 23 * H }, NOW, 1)).toBe(false);
+  });
+
+  test("hot 讀上一輪頭條的第 N 篇（N ＝本輪大小），用本輪的 now 重算成 S；不到 N 篇或沒有頭條 ⇒ 0", async () => {
+    const store = new MemoryStore();
+    const item = (k, num, ageH) => ({ file: file(NOW - ageH * H, "A0" + k), title: `${k}`, posted: NOW - ageH * H, num, rank: k });
+    // Stock 本輪 25 篇、上一輪只有 3 篇；Small 本輪 1 篇，上一輪 2 篇：取第 1 篇
+    store.heads.set("Stock", { board: "Stock", nuser: 4437, size: 25, round: SLOT - ROUND_SEC, items: [item(1, 90, 2), item(2, 50, 3), item(3, 20, 1)] });
+    store.heads.set("Small", { board: "Small", nuser: 140, size: 2, round: SLOT - ROUND_SEC, items: [item(1, 18, 0.5), item(2, 5, 4)] });
+    const r = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
+    expect(r.kinds).toEqual({ hot: 1 });
+    expect(store.calls).toEqual(["acquire", "nthItems", "commit+release"]);
+    expect(r.rows).toBe(1); // 只有 Small 有第 N 篇
+    expect(store.job.boards.Stock.s).toBe(0);
+    expect(store.job.boards.Small.s).toBeCloseTo(score(18, NOW - 0.5 * H, NOW));
+    expect(store.job.boards.Small.s).toBeCloseTo(18 / Math.pow(2, 1.5));
+    expect(r.cpuEst).toBeCloseTo(CPU_COST.fixed + CPU_COST.fetch + (CPU_COST.perMB * r.bytes) / 1e6 + CPU_COST.store * 3 + CPU_COST.row * 1);
+  });
+
+  test("兩段搜尋：recommend:hi 翻到 24 小時、recommend:lo 翻到 age2；兩段都搜到的只算一次，只存合格的列", async () => {
+    const s = 1;
+    const { hi, lo, age2 } = searchPlan(s);
+    expect([hi, lo]).toEqual([11, 2]);
+    const store = new MemoryStore();
+    const calls = searches(await searchBoard(store, siteOf({ Big: many }), "Big", s));
+    const pass1 = calls.filter((u) => minOf(u) === hi);
+    const pass2 = calls.filter((u) => minOf(u) === lo);
+    expect(calls).toEqual([...pass1, ...pass2]);
+    // 第一段：nrec ≥ 11 的每 7 篇有 2 篇。第 40 篇（第 2 頁最後一篇）23.2 小時 ⇒ 翻第 3 頁，那頁都超過 24 小時 ⇒ 停
+    expect(pass1).toEqual([1, 2, 3].map((p) => searchUrl("Big", p, hi)));
+    // 第二段：每頁 20 篇 ＝ 200 分鐘；age2 ≈ 6.67 小時 ⇒ 第 2 頁還沒超過、第 3 頁有超過的
+    expect(pass2).toEqual([1, 2, 3].map((p) => searchUrl("Big", p, lo)));
+    // 第一段第 3 頁沒有 24 小時內的、第二段第 3 頁沒有 age2 內的列 ⇒ 都不存
+    expect([...store.seen.keys()]).toEqual(["Big/1", "Big/2", `Big/${PASS2_PAGE + 1}`, `Big/${PASS2_PAGE + 2}`]);
+    // 存的列都合格、都在各段的年齡內
+    for (const { page, rows } of store.seen.values()) {
+      for (const r of rows) {
+        expect(qualifies(r, NOW, s)).toBe(true);
+        expect(NOW - r.posted).toBeLessThan(page > PASS2_PAGE ? age2 : WINDOW_SEC);
+      }
+    }
+    // candidates ＝ 24 小時內合格的文章，每篇一次（兩段都搜到的 nrec ≥ 11 年輕文章去重）
+    const want = many.filter((r) => NOW - r.posted < WINDOW_SEC && r.nrec >= threshold(NOW - r.posted, s)).map((r) => r.file);
+    const { cands } = await store.candidates("Big", SLOT);
+    expect(cands.map((c) => c.file).sort()).toEqual([...want].sort());
+    const stored = [...store.seen.values()].reduce((n, x) => n + x.rows.length, 0);
+    expect(stored).toBeGreaterThan(want.length); // 有重複
+    expect(store.job.queue[0]).toEqual({ t: "pick", b: "Big", rows: stored });
+    // pick：每篇只抓一次內文
+    await tick({ fetch: fakePtt(siteOf({ Big: many })).fetch, store, ...clockSleep(T0 + 3600_000), cpuBudgetMs: 0 });
+    const details = store.job.queue.filter((t) => t.t === "detail").map((t) => t.f);
+    expect(details.sort()).toEqual([...want].sort());
+  });
+
+  test("lo ＝ hi ⇒ 沒有第二段：S ＝ 0 只搜 recommend:2、S 很大只搜 recommend:11", async () => {
+    for (const [s, min] of [[0, 2], [20, 11]]) {
+      const store = new MemoryStore();
+      const calls = searches(await searchBoard(store, siteOf({ Big: many }), "Big", s));
+      expect(new Set(calls.map(minOf))).toEqual(new Set([min]));
+      expect([...store.seen.keys()].every((k) => Number(k.split("/")[1]) < PASS2_PAGE)).toBe(true);
+      const want = many.filter((r) => NOW - r.posted < WINDOW_SEC && r.nrec >= min).length;
+      expect((await store.candidates("Big", SLOT)).cands).toHaveLength(want);
+    }
+  });
+
+  test("每段最多翻 MAX_SEARCH_PAGES 頁", async () => {
+    // 每分鐘一篇、全部 nrec 15：第一段翻滿 30 頁（600 分鐘）就停；第二段也是
+    const dense = Array.from({ length: 1500 }, (_, i) => ({ file: file(NOW - 60 - i * 60, "ABC"), posted: NOW - 60 - i * 60, nrec: 15, title: "t" }));
+    const store = new MemoryStore();
+    const calls = searches(await searchBoard(store, siteOf({ Big: dense }), "Big", 0.05));
+    const { hi, lo, age2 } = searchPlan(0.05);
+    expect(lo).toBeLessThan(hi);
+    expect(age2).toBeGreaterThan(10 * H);
+    expect(calls.filter((u) => minOf(u) === hi)).toHaveLength(MAX_SEARCH_PAGES);
+    expect(calls.filter((u) => minOf(u) === lo)).toHaveLength(MAX_SEARCH_PAGES);
+  });
+
+  test("第一段的頁一直失敗：放棄後照樣做第二段，用已搜到的部分繼續", async () => {
+    const s = 1;
+    const site = siteOf({ Big: many });
+    const bad = searchUrl("Big", 2, searchPlan(s).hi);
+    const ok = fakePtt(site);
+    // fakePtt 的 failOnce 只失敗一次，這裡每次都回 520
+    const fetch = async (u, init) => (u === bad ? new Response("bad gateway", { status: 520 }) : ok.fetch(u, init));
+    const store = new MemoryStore();
+    await searchBoard(store, null, "Big", s, fetch);
+    expect(store.job.errors.map((e) => e.task)).toEqual([{ t: "search", b: "Big", p: 2, rows: 20, tries: MAX_TRIES - 1 }]);
+    expect([...store.seen.keys()]).toEqual(["Big/1", `Big/${PASS2_PAGE + 1}`, `Big/${PASS2_PAGE + 2}`]);
+    expect(store.job.queue[0].t).toBe("pick");
+  });
+
+  test("整輪（記憶體 store）：第二輪的門檻來自第一輪頭條的第 N 篇，低於門檻的舊文章不是候選、不抓內文", async () => {
+    // Mid 人氣 300 ⇒ 頭條 3 篇。第一輪沒有上一輪頭條 ⇒ 門檻 2：5 篇都是候選，頭條 A、B、E。
+    // 第二輪（30 分鐘後）S ＝ E 的分數 1 / (0.7 小時 + 1.5)^1.5 ≈ 0.306 ⇒ hi 11、lo 2：
+    // D（10.5 小時、列表 5 分）門檻 ceil(0.4 × (0.306 × 12^1.5 ＋ 2)) ＝ 6 ⇒ 不合格；C（5.5 小時、8 分）門檻 4 ⇒ 合格。
+    const art = (k, ageH, nrec) => ({ file: file(NOW - Math.round(ageH * H), "B0" + k), posted: NOW - Math.round(ageH * H), nrec, title: k });
+    const rows = [art("A", 1, 50), art("B", 3, 30), art("C", 5, 8), art("D", 10, 5), art("E", 0.2, 3)];
+    const counts = Object.fromEntries(rows.map((r) => [r.file, { push: r.nrec, boo: 0, arrow: 0 }]));
+    const site = siteOf({ Mid: rows }, { hot: [["Mid", 300]], counts });
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const p1 = fakePtt(site);
+    await runRound(store, p1, cs);
+    expect((await store.headlines())[0].items.map((i) => i.title)).toEqual(["A", "B", "E"]);
+    expect(searches(p1.calls).map(minOf)).toEqual([2]);
+
+    cs.advance(ROUND_SEC * 1000);
+    const p2 = fakePtt(site);
+    await runRound(store, p2, cs);
+    const now2 = store.job.now;
+    expect(store.job.boards.Mid.s).toBeCloseTo(score(1, rows[4].posted, now2));
+    expect(searches(p2.calls).map(minOf)).toEqual([11, 2]);
+    const cands = (await store.candidates("Mid", store.job.slot)).cands.map((c) => c.title).sort();
+    expect(cands).toEqual(["A", "B", "C", "E"]);
+    expect(p2.calls.some((u) => u.includes(rows[3].file))).toBe(false);
+    expect(p1.calls.some((u) => u.includes(rows[3].file))).toBe(true);
+    // 30 分鐘後 C（分子 6、5.5 小時）的分數 0.324 超過 E（分子 1、0.7 小時）的 0.306
+    expect((await store.headlines())[0].items.map((i) => i.title)).toEqual(["A", "B", "C"]);
+  });
+});
+
 describe("被平台中止的 child（沒 release）", () => {
   const detailOf = (hex) => (u) => u.includes(`.A.${hex}.html`);
   // 抓到 poison 的網址就永遠不回來：tick 停在那裡，之後的程式和 finally 的 release 都不會跑，跟被平台中止一樣。
@@ -565,7 +786,7 @@ describe("被平台中止的 child（沒 release）", () => {
   test("正常 release 的 lease、ptt.cc 暫時錯誤都不會進小心模式", async () => {
     const store = new MemoryStore();
     const logs = [];
-    const url = "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A11";
+    const url = "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A2";
     const results = await runRound(store, fakePtt(siteFor(), { failOnce: new Set([url]) }), clockSleep(T0), { log: (m) => logs.push(m) });
     expect(results.some((r) => r.retry)).toBe(true);
     expect(results.every((r) => r.careful === false)).toBe(true);
@@ -616,7 +837,7 @@ describe("預估 pick／finish 的 CPU", () => {
   };
   const small = { t: "detail", b: "Small", f: file(NOW - 600, "006") };
 
-  test("search 交給 pick 頁數、pick 交給 finish 列數", async () => {
+  test("search 交給 pick 存了幾列、pick 交給 finish 列數", async () => {
     const store = new MemoryStore();
     const tasks = [];
     const commit = store.commit.bind(store);
@@ -626,8 +847,8 @@ describe("預估 pick／finish 的 CPU", () => {
     };
     await runRound(store, fakePtt(siteFor()), clockSleep(T0), { cpuBudgetMs: 0 });
     const uniq = (t) => [...new Map(tasks.filter((x) => x.t === t).map((x) => [x.b, x])).values()];
-    // Stock 第 2 頁還有 24h 內的 ⇒ 2 頁；candidates 4 篇。Small 1 頁 1 篇。
-    expect(uniq("pick")).toEqual([{ t: "pick", b: "Stock", pages: 2 }, { t: "pick", b: "Small", pages: 1 }]);
+    // 第一輪沒有上一輪頭條 ⇒ 門檻都是 2、只有一段。Stock 兩頁存 3＋1 列（超過一天的不存）；Small 1 列。
+    expect(uniq("pick")).toEqual([{ t: "pick", b: "Stock", rows: 4 }, { t: "pick", b: "Small", rows: 1 }]);
     // finish 的列數：候選文章＋內文計數（第一輪還沒有）＋本輪新抓的內文列
     expect(uniq("finish")).toEqual([{ t: "finish", b: "Stock", n: 4 + 4 }, { t: "finish", b: "Small", n: 1 + 1 }]);
   });
@@ -642,8 +863,10 @@ describe("預估 pick／finish 的 CPU", () => {
       ...rows.slice(0, 5).map((r) => ({ type: "detail", board: "Stock", file: r.file, round: SLOT - ROUND_SEC, counts })),
       { type: "detail", board: "Stock", file: old, round: SLOT - ROUND_SEC, counts },
     ]);
+    expect(predictCost({ t: "pick", b: "Stock", rows: 20 }, false)).toBeCloseTo(CPU_COST.store + CPU_COST.row * 40);
+    // 舊版 job 的 pick 只帶頁數：頁數 × 20 列
     expect(predictCost({ t: "pick", b: "Stock", pages: 1 }, false)).toBeCloseTo(CPU_COST.store + CPU_COST.row * 40);
-    withJob(store, [{ t: "pick", b: "Stock", pages: 1 }]);
+    withJob(store, [{ t: "pick", b: "Stock", rows: 20 }]);
     const r = await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
     expect(r.rows).toBe(20 + 5);
     // 20 篇都到期（< 6 小時、上一輪抓的）；沒抓過的 15 篇會各多一列
@@ -666,7 +889,9 @@ describe("預估 pick／finish 的 CPU", () => {
     // 舊版 job 的 detail 沒有 n ⇒ 當 0；小心模式多一次 flush
     expect(predictCost({ t: "detail", b: "S", f: "x" }, false)).toBeCloseTo(CPU_COST.fetch + (CPU_COST.perMB * 10_000) / 1e6);
     expect(predictCost({ t: "detail", b: "S", f: "x" }, true) - predictCost({ t: "detail", b: "S", f: "x" }, false)).toBeCloseTo(CPU_COST.store);
-    expect([predictCost({ t: "hot" }, false), predictCost({ t: "search", b: "S", p: 1 }, false)]).toEqual([0, 0]);
+    // hot：讀上一輪頭條第 N 篇的 1 次 D1 ＋ HOT_BOARDS 列；search 做完再看
+    expect(predictCost({ t: "hot" }, false)).toBeCloseTo(CPU_COST.store + CPU_COST.row * HOT_BOARDS);
+    expect(predictCost({ t: "search", b: "S", p: 1 }, false)).toBe(0);
     expect(commentsOf({ nrec: 100, detailRound: null, push: null, boo: null, arrow: null })).toBe(100);
     expect(commentsOf({ nrec: 100, detailRound: 1, push: 700, boo: 20, arrow: 80 })).toBe(800);
     expect(commentsOf({ nrec: 30, detailRound: null, push: null, boo: null, arrow: null })).toBe(30);
@@ -686,16 +911,16 @@ describe("預估 pick／finish 的 CPU", () => {
     expect([next.tasks, next.kinds]).toEqual([1, { detail: 1 }]);
   });
 
-  test("search 頁 404 ⇒ pick 0 頁；最後一頁沒有 24h 內的不算", async () => {
+  test("search 頁 404 ⇒ pick 帶已存的列數；最後一頁沒有 24h 內的不算", async () => {
     const store = new MemoryStore();
     withJob(store, [{ t: "search", b: "Gone", p: 1 }]);
     await tick({ fetch: fakePtt(() => undefined).fetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
-    expect(store.job.queue[0]).toEqual({ t: "pick", b: "Gone", pages: 0 });
+    expect(store.job.queue[0]).toEqual({ t: "pick", b: "Gone", rows: 0 });
 
     const old = searchHtml("Stock", [{ file: file(NOW - 30 * 3600, "005"), nrec: 90, title: "超過一天" }], { older: true });
-    withJob(store, [{ t: "search", b: "Stock", p: 3 }]);
+    withJob(store, [{ t: "search", b: "Stock", p: 3, rows: 37 }]);
     await tick({ fetch: fakePtt(() => old).fetch, store, ...clockSleep(T0 + 60_000), cpuBudgetMs: 0 });
-    expect(store.job.queue[0]).toEqual({ t: "pick", b: "Stock", pages: 2 });
+    expect(store.job.queue[0]).toEqual({ t: "pick", b: "Stock", rows: 37 });
   });
 
   test("已做過 task 時，預估會超過預算的 pick／finish 留給下一個 child", async () => {
@@ -704,8 +929,8 @@ describe("預估 pick／finish 的 CPU", () => {
     // finish 10 列：flush＋finishData 0.7＋0.07 ⇒ 2.7 < 4 做；200 列 ⇒ 0.7＋1.4 ⇒ 4.05 > 4 不做。
     // 這裡測的是一輪中間：關掉每輪開頭的暖機（warmupTasks）。
     for (const [next, done] of [
-      [{ t: "pick", b: "Stock", pages: 1 }, true],
-      [{ t: "pick", b: "Stock", pages: 10 }, false],
+      [{ t: "pick", b: "Stock", rows: 20 }, true],
+      [{ t: "pick", b: "Stock", rows: 200 }, false],
       [{ t: "finish", b: "Stock", n: 10 }, true],
       [{ t: "finish", b: "Stock", n: 200 }, false],
     ]) {
@@ -731,7 +956,7 @@ describe("預估 pick／finish 的 CPU", () => {
     const firstChild = async (cpuBudgetMs) => {
       const store = new MemoryStore();
       seed(store, "Stock", 1);
-      withJob(store, [{ t: "pick", b: "Stock", pages: 1 }]);
+      withJob(store, [{ t: "pick", b: "Stock", rows: 20 }]);
       return (await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs, first: true })).tasks;
     };
     expect([await firstChild(0.8), await firstChild(1.1)]).toEqual([0, 1]);
@@ -768,19 +993,19 @@ describe("預估 pick／finish 的 CPU", () => {
   test("cron 的第一個 child 遇到預估超過預算的 task：一個都不做、不寫 D1，下一個 child 做", async () => {
     const store = new MemoryStore();
     seed(store, "Stock", 10);
-    withJob(store, [{ t: "pick", b: "Stock", pages: 10 }]);
+    withJob(store, [{ t: "pick", b: "Stock", rows: 200 }]);
     const r = await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs: 2, first: true });
     expect(tickSummary(r)).toMatchObject({ finished: false, retry: false, left: 1, tasks: 0, rows: 0 });
     expect(store.calls).toEqual(["acquire", "release"]);
     expect(store.leaseUntil).toBe(0);
 
     // 輕的 pick（1 頁 ⇒ 預估 0.35＋40 列 0.28，加收尾 0.35 ＝ 0.98 < 2）第一個 child 照做
-    withJob(store, [{ t: "pick", b: "Stock", pages: 1 }]);
+    withJob(store, [{ t: "pick", b: "Stock", rows: 20 }]);
     const light = await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs: 2, first: true });
     expect(light.tasks).toBe(1);
 
     // 經 fanOut：第一個 child 回 0 個 task，fanOut 繼續叫下一個，它做這個 pick
-    withJob(store, [{ t: "pick", b: "Stock", pages: 10 }]);
+    withJob(store, [{ t: "pick", b: "Stock", rows: 200 }]);
     const cs = clockSleep(T0);
     const ptt = fakePtt(siteFor());
     const run = async (cpuBudgetMs, first) =>
