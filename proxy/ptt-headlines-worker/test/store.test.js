@@ -9,18 +9,19 @@ import { D1Store } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
 import { T0, siteFor, fakePtt, clockSleep, runRound } from "./fixtures.js";
 
-const TABLES = ["lease", "job", "seen", "detail", "headline", "popularity"];
+const TABLES = ["lease", "job", "seen", "detail", "detail_board", "headline", "popularity"];
 
 let mf;
 let raw;
-// schema.sql 的每個語句依序跑一次（部署時的 d1 execute --file schema.sql）。
-async function applySchema() {
-  const sql = readFileSync(new URL("../schema.sql", import.meta.url), "utf8")
+// SQL 檔的每個語句依序跑一次（部署時的 d1 execute --file schema.sql 等）。
+async function runSqlFile(path) {
+  const sql = readFileSync(new URL(path, import.meta.url), "utf8")
     .split("\n")
     .filter((l) => !l.startsWith("--"))
     .join("\n");
   for (const s of sql.split(";").map((s) => s.trim()).filter(Boolean)) await raw.prepare(s).run();
 }
+const applySchema = () => runSqlFile("../schema.sql");
 beforeAll(async () => {
   mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", d1Databases: { DB: "test" } }));
   raw = await mf.getD1Database("DB");
@@ -299,6 +300,38 @@ describe("D1Store（本機 D1）", () => {
     await raw.prepare("UPDATE headline SET nuser = 5, round = ?1").bind(round + ROUND_SEC).run();
     await applySchema();
     expect(await rows()).toEqual(seeded);
+  });
+
+  test("one-time/detail-board-copy.sql：detail 裡 24 小時內抓過的計數複製成一板一列；已有的板不動、重跑不變", async () => {
+    // 檔案用 SQLite 的 now 算 24 小時：測試資料跟著真的時間。
+    const now = Math.floor(Date.now() / 1000);
+    const slot = Math.floor(now / ROUND_SEC) * ROUND_SEC;
+    const f = (posted, hex = "ABC") => `M.${posted}.A.${hex}`;
+    const ins = (board, file, push, round, gone = null) =>
+      raw
+        .prepare("INSERT INTO detail (board, file, push, boo, arrow, detail_round, gone_round) VALUES (?1, ?2, ?3, 1, 2, ?4, ?5)")
+        .bind(board, file, push, round, gone);
+    await raw.batch([
+      ins("S", f(now - 3600), 10, slot),
+      ins("S", f(now - 7200), 20, slot - ROUND_SEC),
+      ins("S", f(now - WINDOW_SEC - 600), 30, slot - ROUND_SEC), // 超過 24 小時：不複製
+      ins("S", f(now - 600, "DEF"), null, null, slot), // 只有 404 的紀錄：不複製
+      ins("T", f(now - 60), 5, slot),
+    ]);
+    // U：新程式已經寫過（不被舊資料蓋掉）
+    await raw.prepare("INSERT INTO detail_board (board, round, v) VALUES ('U', 1, '{}')").run();
+    await raw.batch([ins("U", f(now - 60), 7, slot)]);
+    const rows = async () =>
+      (await raw.prepare("SELECT board, round, v FROM detail_board ORDER BY board").all()).results.map((r) => ({ ...r, v: JSON.parse(r.v) }));
+    await runSqlFile("../one-time/detail-board-copy.sql");
+    const want = [
+      { board: "S", round: slot, v: { [f(now - 3600)]: [10, 1, 2, slot], [f(now - 7200)]: [20, 1, 2, slot - ROUND_SEC] } },
+      { board: "T", round: slot, v: { [f(now - 60)]: [5, 1, 2, slot] } },
+      { board: "U", round: 1, v: {} },
+    ];
+    expect(await rows()).toEqual(want);
+    await runSqlFile("../one-time/detail-board-copy.sql");
+    expect(await rows()).toEqual(want);
   });
 
   test("只讀發文在 24 小時內的內文計數（檔名依字串比較就是依發文時間），跟記憶體 store 一樣", async () => {
