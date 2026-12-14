@@ -1018,9 +1018,10 @@ test.describe('the digest in easy reading', () => {
     expect(await hinted(page, '操作逾時')).toBe(false);
   });
 
-  // A digest item is no post on the board's list: nothing follows it there,
-  // so no next-article card ends it, before and after the post it copies.
-  test('Back from the post 到原文 opened: the digest item ends with no next article, as when it was opened', async ({ page }) => {
+  // A digest item is no post on the board's list, and the post 到原文 opens
+  // is reached by its code (owner decision): nothing follows either, so no
+  // next-article card ends the item, the post, or the item after Back.
+  test('Back from the post 到原文 opened: neither the post nor the digest item ends with a next article', async ({ page }) => {
     await openList(page, { urls: true });
     await openDigest(page);
     await tapCard(page, 'Beta topic');
@@ -1031,8 +1032,8 @@ test.describe('the digest in easy reading', () => {
     await expect.poll(() => surface(page)).toBe('article');
     await waitArticle(page, 'Beta');
     await settled(page);
-    // The post itself has one: the board's list goes on after it.
-    await expect(page.locator('#nextArticleCard')).toBeVisible();
+    // The post was reached by its code from the item: it has none either.
+    await expect(page.locator('#nextArticleCard')).toBeHidden();
     await nativeBack(page);
     await expect(page.locator(ARTICLE_LAYER)).toHaveCount(0, { timeout: 10000 });
     await settled(page);
