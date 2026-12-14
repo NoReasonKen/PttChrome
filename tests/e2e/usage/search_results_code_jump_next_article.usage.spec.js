@@ -32,7 +32,8 @@ const {
 const { touchDrag } = require('../helpers/real_input');
 const { readingRect } = require('../helpers/layout');
 const { BOUNDS, LATENCY_MS } = require('./journey');
-const { articleTitle, articleShows, expectArticle } = require('./article_journeys');
+const { articleTitle, articleBodyText, expectArticle } = require('./article_journeys');
+const { pageShows } = require('./page_predicates');
 
 const BOARD = 'Topics';
 // "topic 2" matches articles 2 and 20 to 29: eleven results, numbered 1 to
@@ -52,12 +53,11 @@ const topicOf = row => Number(/topic (\d+)/.exec(row)?.[1]);
 // In the page: the reader sees the results, every row one of them, in
 // their order, down to the last (the results open at their end, PTT's cursor
 // on the last, read.c#select_read).
-const resultsShow = `(() => {
+const resultsShow = all => {
   const s = window.__readerSees();
-  const ids = s.rows.map(r => Number(/topic (\\d+)/.exec(r)?.[1]));
-  const all = ${JSON.stringify(RESULTS)};
+  const ids = s.rows.map(r => Number(/topic (\d+)/.exec(r)?.[1]));
   return !s.blank && ids.length >= 4 && ids.at(-1) === all.at(-1) && JSON.stringify(ids) === JSON.stringify(all.slice(-ids.length));
-})()`;
+};
 
 // Every error notice the reader sees from now on (the status hint at the
 // bottom, shown at its error level).
@@ -85,7 +85,7 @@ test('search results: an article code followed from a result and back, then the 
   // (Playwright's tap waits for that, then taps with the touchscreen).
   await sheet.locator('.searchKindItem:has(input[value="title"]) label').tap();
   await sheet.locator('input[name="searchKeyword"]').fill(WORDS);
-  await watchFor(page, 'results', resultsShow, { max: BOUNDS.OPEN_MS + 5000 });
+  await watchFor(page, 'results', resultsShow, { arg: RESULTS, max: BOUNDS.OPEN_MS + 5000 });
   await sheet.getByRole('button', { name: await page.evaluate(() => window.__i18n('searchModal_confirm')), exact: true }).tap();
   await expect(sheet).toHaveCount(0);
   const resultsMs = await watched(page, 'results');
@@ -95,7 +95,7 @@ test('search results: an article code followed from a result and back, then the 
   const results = await readerSees(page);
 
   // A, opened from the results.
-  await watchFor(page, 'article', articleShows(BOARD, A), { max: BOUNDS.ARTICLE_MS + 5000 });
+  await watchFor(page, 'article', pageShows, { arg: articleBodyText(A), max: BOUNDS.ARTICLE_MS + 5000 });
   await tapCardPart(page, cardWith(page, articleTitle(BOARD, A)), '.listCardTitleText');
   await expectArticle(page, BOARD, A);
   await quiet(page);
@@ -104,7 +104,7 @@ test('search results: an article code followed from a result and back, then the 
   // B, by the article code in A's comments.
   const code = page.locator(`${MAIN} a.aidLink`);
   await expect(code, 'A\'s comment shows the article code as a link').toHaveCount(1);
-  await watchFor(page, 'article', articleShows(BOARD, B), { max: BOUNDS.ARTICLE_MS + 5000 });
+  await watchFor(page, 'article', pageShows, { arg: articleBodyText(B), max: BOUNDS.ARTICLE_MS + 5000 });
   await tapAt(page, code);
   await expectArticle(page, BOARD, B);
   await quiet(page);
@@ -113,7 +113,7 @@ test('search results: an article code followed from a result and back, then the 
 
   // Back to A with the right swipe, PTT not answering.
   await holdPtt(page);
-  await watchFor(page, 'back', articleShows(BOARD, A), { max: 10000 });
+  await watchFor(page, 'back', pageShows, { arg: articleBodyText(A), max: 10000 });
   await swipeBack(page);
   const backMs = await watched(page, 'back');
   expect(backMs, `A shows within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
@@ -130,7 +130,7 @@ test('search results: an article code followed from a result and back, then the 
   const reading = await readingRect(page, MAIN);
   const x = reading.left + reading.width / 2;
   const from = reading.top + reading.height - 20;
-  await watchFor(page, 'article', articleShows(BOARD, NEXT), { max: BOUNDS.ARTICLE_MS + 5000 });
+  await watchFor(page, 'article', pageShows, { arg: articleBodyText(NEXT), max: BOUNDS.ARTICLE_MS + 5000 });
   await touchDrag(page, { x, y: from }, { x, y: from - 260 });
   await expectArticle(page, BOARD, NEXT);
   await quiet(page);
@@ -140,7 +140,7 @@ test('search results: an article code followed from a result and back, then the 
 
   // Back to the results, PTT not answering: the rows the reader left.
   await holdPtt(page);
-  await watchFor(page, 'back', resultsShow, { max: 10000 });
+  await watchFor(page, 'back', resultsShow, { arg: RESULTS, max: 10000 });
   await androidBack(page);
   const resultsBackMs = await watched(page, 'back');
   expect(resultsBackMs, `the results show within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
