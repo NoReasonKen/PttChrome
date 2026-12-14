@@ -24,6 +24,7 @@ export const searchHtml = (board, rows, { older = false } = {}) => `
 <div class="btn-group btn-group-paging">
   ${older ? `<a class="btn wide" href="/bbs/${board}/search?page=2&amp;q=recommend%3A2">&lsaquo; 上頁</a>` : `<a class="btn wide disabled">&lsaquo; 上頁</a>`}
 </div>
+<div class="r-list-container action-bar-margin bbs-screen">
 ${rows
   .map((r) =>
     r.deleted
@@ -39,7 +40,58 @@ ${rows
 			</div>
 		</div>`,
   )
-  .join("\n")}`;
+  .join("\n")}
+</div>`;
+
+// 真的 ptt.cc 搜尋結果頁（2026-12-14 抓 Gossiping 的 search?page=1&q=recommend%3A99），只留分頁按鈕、列表容器和
+// 第一列；作者、標題和「搜尋同標題／作者」的連結換成假的。
+export const realSearchSample = `<div id="action-bar-container">
+		<div class="action-bar">
+			<div class="btn-group btn-group-dir">
+				<a class="btn" href="/bbs/Gossiping/index.html">&lsaquo; 看板</a>
+				<a class="btn" href="/man/Gossiping/index.html">精華區</a>
+			</div>
+			<div class="btn-group btn-group-paging">
+				<a class="btn wide" href="/bbs/Gossiping/search?page=1108&amp;q=recommend%3A99">最舊</a>
+				<a class="btn wide" href="/bbs/Gossiping/search?page=2&amp;q=recommend%3A99">&lsaquo; 上頁</a>
+				<a class="btn wide disabled">下頁 &rsaquo;</a>
+				<a class="btn wide" href="/bbs/Gossiping/search?page=1&amp;q=recommend%3A99">最新</a>
+			</div>
+		</div>
+	</div>
+
+	<div class="r-list-container action-bar-margin bbs-screen">
+		<div class="search-bar">
+			<form type="get" action="search" id="search-bar">
+				<input class="query" type="text" name="q" value="recommend:99" placeholder="搜尋文章&#x22ef;">
+			</form>
+		</div>
+
+		<div class="r-ent">
+			<div class="nrec"><span class="hl f1">爆</span></div>
+			<div class="title">
+			
+				<a href="/bbs/Gossiping/M.1797179301.A.6EB.html">[問卦] 範例標題</a>
+			
+			</div>
+			<div class="meta">
+				<div class="author">someone</div>
+				<div class="article-menu">
+					
+					<div class="trigger">&#x22ef;</div>
+					<div class="dropdown">
+						<div class="item"><a href="/bbs/Gossiping/search?q=thread%3A">搜尋同標題文章</a></div>
+						
+						<div class="item"><a href="/bbs/Gossiping/search?q=author%3Asomeone">搜尋看板內 someone 的文章</a></div>
+						
+					</div>
+					
+				</div>
+				<div class="date">12/14</div>
+				<div class="mark"></div>
+			</div>
+		</div>
+	</div>`;
 
 export const articleHtml = ({ push = 0, boo = 0, arrow = 0 }) =>
   [

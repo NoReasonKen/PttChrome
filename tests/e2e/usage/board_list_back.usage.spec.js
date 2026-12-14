@@ -17,6 +17,7 @@ const {
   expectContiguous, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS, classList, chatGroup } = require('./journey');
+const { readerHasRow, readerTopRowIs } = require('./page_predicates');
 
 const CLASS_ROWS = classList(260);
 const CHAT_ROWS = chatGroup(90);
@@ -48,7 +49,7 @@ async function boardInView(page) {
 // and shows the board's articles within the open bound, the App Bar naming
 // the board.
 async function openBoard(page, board) {
-  await watchFor(page, 'articles', `(() => { const s = window.__readerSees(); return !s.blank && s.rows.some(r => r.includes(${JSON.stringify(`${board} topic`)})); })()`);
+  await watchFor(page, 'articles', readerHasRow, { arg: `${board} topic` });
   await tapCard(page, boardCard(page, board));
   const ms = await watched(page, 'articles');
   expect(ms, `${board}'s articles show within ${BOUNDS.OPEN_MS} ms of the tap`).toBeLessThanOrEqual(BOUNDS.OPEN_MS);
@@ -61,7 +62,7 @@ async function openBoard(page, board) {
 // as it was. Then PTT answers, and nothing moves.
 async function backToList(page, left) {
   await holdPtt(page);
-  await watchFor(page, 'back', `(() => { const s = window.__readerSees(); return !s.blank && s.rows.length > 0 && s.rows[0] === ${JSON.stringify(left.sees.rows[0])}; })()`);
+  await watchFor(page, 'back', readerTopRowIs, { arg: left.sees.rows[0] });
   await androidBack(page);
   const ms = await watched(page, 'back');
   expect(ms, `Back shows the board list within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
@@ -100,7 +101,7 @@ test('a group board in a class\'s 看板列表: Back from a board shows the grou
   // The class list, at its group board Chat.
   await expect(boardCard(page, 'Chat')).toBeVisible();
   const classLeft = await leaving(page);
-  await watchFor(page, 'group', `(() => { const s = window.__readerSees(); return !s.blank && s.rows.some(r => r.includes('Chat001')); })()`);
+  await watchFor(page, 'group', readerHasRow, { arg: 'Chat001' });
   await tapCard(page, boardCard(page, 'Chat'));
   expect(await watched(page, 'group'), `the group shows its boards within ${BOUNDS.OPEN_MS} ms`).toBeLessThanOrEqual(BOUNDS.OPEN_MS);
   await listRests(page);

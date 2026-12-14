@@ -23,6 +23,7 @@ const {
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS } = require('./journey');
 const { openBoard, expectArticleList, leaving, backToList } = require('./article_journeys');
+const { choicesShown, readerHasRowMatching } = require('./page_predicates');
 
 const LARGE = 3000;
 const SMALL = 30;
@@ -60,18 +61,13 @@ test('a board with a running poll: PTT\'s poll question shows as a prompt, and �
   test.fail();
   await bootPhonePtt(page, WORLD);
   const choice = label => page.locator('button, [role="button"], [data-key]').filter({ hasText: label }).first();
-  await watchFor(page, 'prompt', `(() => {
-    if (window.__readerSees().blank) return false;
-    const shown = label => [...document.querySelectorAll('button, [role="button"], [data-key]')]
-      .some(b => b.textContent.includes(label) && b.getClientRects().length > 0);
-    return ['投票', '不要再問', '晚點再說'].every(shown);
-  })()`, { max: BOUNDS.OPEN_MS + 1000 });
+  await watchFor(page, 'prompt', choicesShown, { arg: ['投票', '不要再問', '晚點再說'], max: BOUNDS.OPEN_MS + 1000 });
   await tapCardPart(page, boardCard(page, 'Polled'), '.listCardBoard');
   const ms = await watched(page, 'prompt');
   expect(ms, `the poll question shows with its three choices within ${BOUNDS.OPEN_MS} ms`).toBeLessThanOrEqual(BOUNDS.OPEN_MS);
   expect((await pttWhere(page)).surface, 'PTT is still asking').toBe('poll');
 
-  await watchFor(page, 'articles', `(() => { const s = window.__readerSees(); return !s.blank && s.rows.some(r => /Polled topic ${SMALL}(?!\\d)/.test(r)); })()`, { max: BOUNDS.OPEN_MS + 5000 });
+  await watchFor(page, 'articles', readerHasRowMatching, { arg: `Polled topic ${SMALL}(?!\\d)`, max: BOUNDS.OPEN_MS + 5000 });
   await tapAt(page, choice('晚點再說'));
   await expectArticleList(page, 'Polled', SMALL);
   expect(await pttWhere(page), 'PTT took 晚點再說 and shows the article list').toMatchObject({ surface: 'articleList', board: 'Polled' });

@@ -21,6 +21,7 @@ const {
   watchFor, watched, pttRows, expectContiguous, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS, CLASSES, LONG_CLASS, classList, chatGroup } = require('./journey');
+const { readerHasRow } = require('./page_predicates');
 
 const CLASS_ROWS = classList(260);
 const CHAT_ROWS = chatGroup(90);
@@ -49,7 +50,7 @@ const backwardJumps = (frames, dir) => frames.slice(1)
 // The reader opens a row of a board list: its page slides in and shows rows
 // within the open bound.
 async function openRow(page, card, firstRow) {
-  await watchFor(page, 'open', `(() => { const s = window.__readerSees(); return !s.blank && s.rows.some(r => r.includes(${JSON.stringify(firstRow)})); })()`);
+  await watchFor(page, 'open', readerHasRow, { arg: firstRow });
   await tapCard(page, card);
   const ms = await watched(page, 'open');
   expect(ms, `the opened list shows its rows within ${BOUNDS.OPEN_MS} ms`).toBeLessThanOrEqual(BOUNDS.OPEN_MS);

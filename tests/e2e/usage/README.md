@@ -95,9 +95,12 @@ PTT in one world:
   event once the reader has touched the screen, the way the Android
   compositor overwrites it; `droppedScrollWrites(page)` returns how many
   were dropped.
-- How soon: `watchFor(page, name, expression)` starts timing before the
-  gesture, `watched(page, name)` returns the milliseconds until the first
-  painted frame where the expression held. `traceScroll`/`tracedScroll`
+- How soon: `watchFor(page, name, predicate, { arg, max })` starts timing
+  before the gesture, `watched(page, name)` returns the milliseconds until
+  the first painted frame where `predicate(arg)` held. The predicate is a
+  real function that runs in the page (see [page_predicates.js](page_predicates.js):
+  it sees page globals and its one argument, no Node variable); `arg` is
+  plain data. Never build the predicate from a string or template literal. `traceScroll`/`tracedScroll`
   record the list's position at every painted frame.
 - PTT: `holdPtt`/`releasePtt` hold its answers (to prove a page came from the
   app, not from PTT), `heldAnswers`, `sentSince`, `pttRows` (PTT's own list),
