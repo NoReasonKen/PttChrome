@@ -64,13 +64,16 @@ export function fakeListSession() {
               edgeDown: held.edgeDown,
               selectedNum: held.selectedNum,
               numberOffset: 0,
+              search: held.search ?? null,
             }
           : null,
     },
-    show(frame, { travel = false, fresh = false } = {}) {
+    // `search`: the search that found these results (ListSession.listPage).
+    show(frame, { travel = false, fresh = false, search } = {}) {
       if (frame.pageState === 2 && !travel) {
         state = "active";
         held = readIn(held, frame.rowTexts, fresh);
+        if (search !== undefined) held.search = search;
       } else {
         state = "suspended";
       }

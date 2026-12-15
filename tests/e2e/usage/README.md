@@ -71,7 +71,11 @@ PTT in one world:
   `bootPhonePtt` options beyond the lists: `home: { favorites }` starts on
   the main menu with the home dashboard over it, reading 原生我的最愛 the way
   it does on the phone (then `homeQuiet` waits for its 好讀我的最愛 buttons);
-  `polls` names the boards that ask PTT's poll question on entry.
+  `polls` names the boards that ask PTT's poll question on entry. An
+  article list answers a title search (`/`, its results numbered on their
+  own) and an article-code jump (`#<AID>` on the full list), and
+  `boards[name].comments` gives articles comment rows, `{aid:N}` standing
+  for article N's code (a link the reader can tap).
 - What the reader sees: `readerSees(page)` (the page on top, whether it is
   still blank, the rows wholly on screen without the cursor mark, the App
   Bar's title), `shownRows`, `topRow`, `visibleRows`, `appBar`; `pageSees`
@@ -79,7 +83,8 @@ PTT in one world:
   `homeSees` (the home dashboard on top: its boards and offset, or null).
 - What the reader does: `tapCard`, `swipeList`, `flingList`,
   `dragFollowing` (a drag that measures how far the list followed the
-  finger), `scrollToEnd`, `scrollToTop`, `pullToRefresh`, `androidBack`;
+  finger), `scrollToEnd`, `scrollToTop`, `pullToRefresh`, `pullHolding(page,
+  whileDown)` (a pull whose finger stays down while PTT answers), `androidBack`;
   `tapCardPart(page, card, part)` (tap one part of a card, such as its board
   name or date, instead of its middle), `tapAt` (tap an element's middle, a
   好讀我的最愛 button or a toolbar key), `flingFast(page, dy, { speed })` (a
@@ -99,7 +104,8 @@ PTT in one world:
   plain data. Never build the predicate from a string or template literal. `traceScroll`/`tracedScroll`
   record the list's position at every painted frame.
 - PTT: `holdPtt`/`releasePtt` hold its answers (to prove a page came from the
-  app, not from PTT), `heldAnswers`, `sentSince`, `pttRows` (PTT's own list),
+  app, not from PTT; `releasePtt(page, { thenHold: true })` shows the held
+  answers and holds the next), `heldAnswers`, `sentSince`, `pttRows` (PTT's own list),
   `quiet` (nothing sent, nothing held, the app idle), `homeQuiet(page, count)`
   (the home dashboard shows `count` buttons and nothing is pending).
 
