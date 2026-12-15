@@ -33,6 +33,17 @@ CREATE TABLE IF NOT EXISTS detail (
   PRIMARY KEY (board, file)
 ) WITHOUT ROWID;
 
+-- 內文計數，一板一列（2026-12 起取代上面的 detail；detail 不再讀寫，留著當退回舊版的資料，之後經 owner 同意才 DROP）。
+-- v 是 JSON 物件 {"M.…": [推, 噓, →, 哪一輪抓的]}，只留發文在最後一次寫入那輪 24 小時內的文章。
+-- 本輪抓到的計數先放在 job（job.counts），這板 finish 時才合併寫進這一列；round ＝最後一次寫入的輪次，
+-- publish 刪掉 24 小時沒再寫的板（已經不處理的板）。第一次部署時從 detail 複製一次：one-time/detail-board-copy.sql。
+-- WITHOUT ROWID：主鍵就是表本身，插入、更新都只算 1 列。
+CREATE TABLE IF NOT EXISTS detail_board (
+  board TEXT PRIMARY KEY,
+  round INTEGER NOT NULL,
+  v TEXT NOT NULL
+) WITHOUT ROWID;
+
 -- 每板目前的頭條。items 是排好的陣列（JSON），含分子快取 num。
 CREATE TABLE IF NOT EXISTS headline (
   board TEXT PRIMARY KEY,

@@ -33,8 +33,8 @@
 // 用 text()＋字串 indexOf 數標籤 ⇒ 35–54ms。所以內文頁不轉字串、直接在 bytes 上找
 // （Buffer.indexOf 是原生的），發文越久重抓間隔越長（detailInterval）。
 // 即使這樣一次 tick 做 45 個 subrequest 仍要 25–41ms，所以 cron 改成扇出（fanOut）：
-// 每分鐘的 cron 透過 self service binding 呼叫 tick 最多 15 次，每次是獨立的 invocation、
-// 各自算 CPU，tick 依估計的 CPU（CPU_COST）只做幾個 task 就停。
+// 每分鐘的 cron 透過 self service binding 呼叫 tick（前半最多 14 次，後半由 relay 叫最多 15 次；cronMinute），
+// 每次是獨立的 invocation、各自算 CPU，tick 依估計的 CPU（CPU_COST）只做幾個 task 就停。
 //
 // 這個檔只用 Web 標準 API ＋ node:buffer（Worker 開 nodejs_compat），不 import 其他模組：
 // wrangler 會把它打包進 Worker，unit test 用 test/memory-store.js 代替 D1。
@@ -43,6 +43,11 @@ import { Buffer } from "node:buffer";
 export const PTT = "https://www.ptt.cc";
 export const HOT_URL = `${PTT}/bbs/hotboards.html`;
 export const WINDOW_SEC = 24 * 3600;
+// 只用發文在本輪 24 小時內的內文計數：檔名 M.<10 位秒數>.A.XXX 依字串比較就是依發文時間。
+// 早於 24 小時的不會是候選文章，store 讀的時候濾掉（省下解析的 CPU），finish 寫回時也不留。
+export const detailFloor = (round) => `M.${round - WINDOW_SEC}`;
+// 本輪（slot）已做完：跟 store.acquire 的 SQL 條件一致（finishedAt 不是 null 且 slot ≥ 本輪）。
+export const jobIdle = (job, slot) => job?.finishedAt != null && job.slot >= slot;
 // 分數的時間衰減：分子 / (小時 + DECAY_OFFSET)^DECAY_POWER。2026-12-14 由 (小時 + 1) 改成 (小時 + 1.5)
 // （研究數字見 docs/ptt-headlines.md）。
 export const DECAY_OFFSET = 1.5;
@@ -63,11 +68,45 @@ export const DETAIL_TOP = Infinity;
 export const ROUND_SEC = 30 * 60;
 export const GAP_MS = 1000;
 export const MAX_TRIES = 3;
-// child 被平台中止（例如超過 CPU 上限）時不會呼叫 release，也不會走到 catch，tries 不會加。下一個 child 拿到的是
-// 過期沒放的 lease（acquire 的 interrupted）⇒ 小心模式：每個 task 開始前先在它身上記 kills＋1 並寫進 D1。
+// child 被平台中止（例如超過 CPU 上限）時不會走到 catch，tries 不會加。parent 看到的是 RPC 失敗（2026-12-14 用測試
+// Worker 實測：`Error: Worker exceeded CPU time limit.`）⇒ 下一個 child 用小心模式：每個 task 開始前先在它身上記
+// kills＋1 並寫進 D1。這一分鐘最後一個 child 被中止 ⇒ parent 放 lease 時記 -1（RELEASED_AFTER_KILL），
+// 下一分鐘的第一個 child 也是小心模式。
 // 已經記到 MAX_KILLS（三個 child 在它上面中斷）的 task 不再做，記進 job.errors、照 giveUp 略過，這一輪才做得完。
 export const MAX_KILLS = 3;
-// 內文計數（detail 表）留多久：publish 時刪掉 detail_round 早於本輪 − DETAIL_KEEP_SEC 的列。
+// 一分鐘（cronMinute）分兩半：cron 的 parent 從 cron 開始（t0）叫 child 到 t0＋HALF_MS（最多 PARENT_CALLS 次），
+// 再叫 relay（Ticker.relay，另一個 invocation，自己的 CPU 10ms 和 50 個 subrequest），relay 叫 child 到
+// t0＋MINUTE_MS（最多 RELAY_CALLS 次）。一個 invocation 鏈最多 32 個 invocation：parent 1＋14＋relay 1＋15 ＝ 31。
+// 每一半叫的次數跟以前一個 parent 一樣（15 次以內），parent 和 relay 的 CPU 也跟以前的 parent 一樣。
+// 以前 parent 每分鐘只叫 15 次、每次前先睡 1 秒，一分鐘最後 15 秒空著；現在 child 之間不睡（請求間隔由 tick 自己
+// 用 job.lastFetchAt 隔開），一分鐘做到 55 秒（2026-12-12 的紀錄重放：每分鐘的請求約 29 → 51 個，一輪的分鐘數少約 40%）。
+export const HALF_MS = 27_000;
+export const MINUTE_MS = 55_000;
+export const PARENT_CALLS = 14;
+export const RELAY_CALLS = 15;
+// cron 開始時 lease 被占用（上一分鐘的 relay 還在等最後一個 child）：每 BUSY_RETRY_MS 再拿一次，到 t0＋BUSY_WAIT_MS 為止。
+export const BUSY_RETRY_MS = 1000;
+export const BUSY_WAIT_MS = 8000;
+// 每個 child 的 CPU 預算（ms）：cron 的第一個 child 用 FIRST_BUDGET_MS（見 fanOut）。
+export const BUDGET_MS = 3.6;
+export const FIRST_BUDGET_MS = 1.7;
+// lease（每分鐘一個，cron 的 parent 拿、parent 放；child 只拿它的 until 當 token，寫 job 時確認還是它）：
+// - until ＝ parent 拿到的時間 ＋ LEASE_MS。parent 正常時等 relay 回來才放（0）；parent 自己死掉時等它過期。
+//   LEASE_MS 涵蓋最後一個 child 能活多久：relay 最晚在 t0＋MINUTE_MS 叫 child，之後是 DRAIN_MS：child 最多
+//   CHILD_WALL_MS 內開始新的 task，最後一個請求最多等 FETCH_TIMEOUT_MS，再留 5 秒。child 也不在
+//   until − FETCH_TIMEOUT_MS − 5 秒之後開始新的 task，所以 lease 過期之前，這個 cron 的 child 一定都結束了，
+//   下一個 cron 的 child 不會跟它同時抓 ptt.cc。
+// - 放的時候：0 ＝正常；RELEASED_AFTER_KILL（-1）＝最後一個 child 被中止；relay 的 RPC 失敗（relay 被中止，它叫的
+//   child 可能還在跑）⇒ 放成現在＋DRAIN_MS：那個 child 結束之前下一個 cron 拿不到，之後拿到時是 interrupted。
+//   acquire 看舊的 until 不是 0 就是 interrupted（舊版程式的判斷一樣：-1 也 < now，拿得到、也算 interrupted）。
+export const CHILD_WALL_MS = 20_000;
+export const FETCH_TIMEOUT_MS = 15_000;
+export const DRAIN_MS = CHILD_WALL_MS + FETCH_TIMEOUT_MS + 5000;
+export const LEASE_MS = MINUTE_MS + DRAIN_MS;
+export const RELEASED_AFTER_KILL = -1;
+// 跨 child（不同機器）的請求間隔多留的毫秒：job.lastFetchAt 是上一個 child 那台機器的時鐘。
+export const SKEW_MS = 50;
+// 內文計數（detail_board 表，一板一列）留多久：publish 時刪掉最後一次寫入早於本輪 − DETAIL_KEEP_SEC 的板。
 // 24 小時內的文章一定在這段時間內抓過（最長間隔 120 分鐘），所以最後一次的計數一直用得到。
 export const DETAIL_KEEP_SEC = 24 * 3600;
 // 每段搜尋最多翻幾頁。
@@ -94,6 +133,8 @@ export const SEARCH_PAGE_MARK = '<div class="r-list-container';
 // 實際 cpuTimeMs 是整數 ms）。估計變低了，所以 fanOut 的預算跟著調（見 fanOut）。
 // 同一版本 11:13–16:35 UTC 的 2330 個工作中的 child 重算：fixed 0.6 平均偏低 0.17ms ⇒ 0.75（平均 −0.02；detail
 // ＋0.01、pick ＋0.24、search −0.16、新 isolate ＋0.06）。偏差隨時段變：11 時 ＋0.33、16 時（台灣 0 時）−0.24。
+// 2026-12-16 起 child 不碰 lease（cronMinute）：讀 job 換成 readJob（同樣 1 次 D1）、收尾的 batch 少放 lease 的語句；
+// 單位成本沒重算（差距在雜訊內，部署後看 Workers Logs）。
 export const CPU_COST = { fixed: 0.75, fetch: 0.5, perMB: 4, store: 0.35, row: 0.007 };
 // isolate 的第 2–5 次呼叫比之後的呼叫多約 1.2ms（2026-12-06，約 7 個標準差；之後持平；沒看到有 task 的第 1 次）。
 // tick 從 Ticker.run 拿到呼叫次數，≤ YOUNG_INVOCATIONS 時估計多算 YOUNG_CPU_MS。
@@ -102,6 +143,13 @@ export const YOUNG_CPU_MS = 1.2;
 // hot 開始前不知道有幾板：predictCost 用這個數估它讀到的列數（hotBoards 每板一列）。同一時間人氣 ≥ 50 的板
 // 約 40–50 個（2026-12），24 小時內最高人氣 ≥ 50 的板多一些（深夜掉到 50 以下的也算）⇒ 估 60。
 export const HOT_BOARDS = 60;
+// hot 的 child 實際比估計多的 CPU（ms）：2026-12-12 09:00–21:50 UTC 的 Workers Logs，hot 的 child（每輪開頭自己一個）
+// 實際平均 7.0ms、估計 3.69ms（其他 task 的估計平均等於實際）。多在哪裡沒找到便宜的解釋（hotboards.html 的解析、
+// 人氣紀錄的查詢都量不出這麼多），先照實際補進估計：predictCost 預估 hot 約 5ms，比第一個 child 的預算（1.7）大，
+// 它不做、留給下一個 child（一輪多叫一次 child）；做完 hot 的 child 的 cpuEst 也加上它（log 的估計對得上實際）。
+export const HOT_CPU_MS = 3.3;
+// hotboards.html 讀進來的大小（read 算的 bytes：字元數 × 2），predictCost 估 hot 用。
+export const HOT_PAGE_BYTES = 100_000;
 // 人氣紀錄留多久：頭條大小看這段時間內的最高人氣（popularity 表；publish 時刪掉更舊的）。
 export const HISTORY_SEC = 24 * 3600;
 // 一頁搜尋結果最多幾列：舊版 job 的 pick 只帶頁數（沒有 rows），用它估 candidates 的列數。
@@ -110,7 +158,6 @@ const ROWS_PER_PAGE = 20;
 // （hot 和最先的幾個 search）CPU 中位數比之後高 1–2ms、偶爾到 13–15ms（2026-12-04 Workers Logs，
 // 新一輪頭 2 分鐘的 child 1% 超過 10ms、之後 0.24%），看起來是程式還沒熱。只多花幾個 child。
 export const WARMUP_TASKS = 6;
-const FETCH_TIMEOUT_MS = 15000;
 
 // ---- 純函式 ----
 
@@ -416,9 +463,10 @@ const HANDLERS = {
     };
   },
 
-  async pick({ b }, { store, job, rowsRead }) {
-    const { cands, detailRows } = await store.candidates(b, job.slot);
-    const n = cands.length + detailRows;
+  // ops：還沒寫進 D1 的寫入（tick 的 READING），跟讀取放在同一個 batch。
+  async pick({ b }, { store, job, rowsRead, ops }) {
+    const { cands, entries } = candidatesOf(await store.candidates(b, job.slot, ops), job, b);
+    const n = cands.length + entries;
     rowsRead(n);
     const files = pickDetail(cands, job.now, job.slot);
     // finish 讀的列數 ＝ pick 讀到的 ＋ 這輪新增的內文列（從沒抓過的文章；內文頁 404 也會多一列）。
@@ -429,38 +477,61 @@ const HANDLERS = {
     return { next: [...files.map((f) => ({ t: "detail", b, f, n: commentsOf(byFile.get(f)) })), { t: "finish", b, n: n + added }] };
   },
 
+  // 抓到的計數先記在 job.counts[板][檔名]（[推, 噓, →]；被刪了 ⇒ 0），不寫 D1：這板 finish 時一次寫進
+  // detail_board 的一列（一板一列，不是一篇一列）。job 照常每幾個 task 寫一次，child 被中止時重做的跟以前一樣。
   async detail({ b, f }, { get, job, read }) {
     const url = articleUrl(b, f);
     const res = await get(url);
     // 被刪了 ⇒ 本輪的 candidates 不算這篇（finish 不放進頭條）。
-    if (res.status === 404) return { ops: [{ type: "gone", board: b, file: f, round: job.slot }] };
+    if (res.status === 404) {
+      countsOf(job, b)[f] = 0;
+      return {};
+    }
     if (!res.ok) throw new HttpError(url, res.status);
     const bytes = new Uint8Array(await res.arrayBuffer());
     read(bytes.byteLength);
-    return { ops: [{ type: "detail", board: b, file: f, round: job.slot, counts: countTags(bytes) }] };
+    const { push, boo, arrow } = countTags(bytes);
+    countsOf(job, b)[f] = [push, boo, arrow];
+    return {};
   },
 
-  async finish({ b }, { store, job, rowsRead }) {
+  // 寫這板的內文計數（D1 那列疊上本輪 job.counts 裡的，只留發文在 24 小時內的），清掉 job.counts[b]：兩個在同一次
+  // flush 寫進 D1（寫入在前、job 在後）。這板本輪沒抓到內文 ⇒ 不寫（那列沒變）。
+  async finish({ b }, { store, job, rowsRead, ops }) {
     const { nuser, size, cls, title } = job.boards[b];
-    // candidates 和上一輪頭條一次讀（一個 D1 呼叫）。
-    const { cands, prev, detailRows } = await store.finishData(b, job.slot);
-    rowsRead(cands.length + detailRows);
-    const items = buildHeadline({ cands, prev, size, now: job.now });
-    return {
-      ops: [
-        items.length
-          ? { type: "headline", board: b, nuser, size, cls, title, round: job.slot, updated: job.now, items }
-          : { type: "dropHeadline", board: b },
-      ],
-    };
+    // 還沒寫進 D1 的寫入、candidates 和上一輪頭條一次（一個 D1 呼叫）。
+    const data = await store.finishData(b, job.slot, ops);
+    const { cands, entries, merged } = candidatesOf(data, job, b);
+    rowsRead(cands.length + entries);
+    const items = buildHeadline({ cands, prev: data.prev, size, now: job.now });
+    const out = [
+      items.length
+        ? { type: "headline", board: b, nuser, size, cls, title, round: job.slot, updated: job.now, items }
+        : { type: "dropHeadline", board: b },
+    ];
+    if (Object.values(job.counts?.[b] ?? {}).some(Array.isArray)) {
+      const floor = detailFloor(job.slot);
+      const keep = Object.fromEntries(Object.entries(merged).filter(([f]) => f >= floor));
+      out.push({ type: "detailBoard", board: b, round: job.slot, entries: keep });
+    }
+    if (job.counts) delete job.counts[b];
+    return { ops: out };
   },
 
-  // 收掉本輪沒處理的板（24 小時內最高人氣不到 50）的頭條、別輪的搜尋頁、超過 DETAIL_KEEP_SEC 沒再抓的
-  // 內文計數（文章已超過 24 小時，不會再用）和超過 HISTORY_SEC 的人氣紀錄。
+  // 收掉本輪沒處理的板（24 小時內最高人氣不到 50）的頭條、別輪的搜尋頁、24 小時沒再寫的板的內文計數
+  // （那板的文章都已超過 24 小時，不會再用）和超過 HISTORY_SEC 的人氣紀錄。
   // keep：本輪處理的板。搜尋整個失敗的板沒有 finish，頭條還是上一輪的（round 不是本輪），靠 keep 留下來。
+  // job.counts 裡還有的（finish 放棄了的板）照樣寫進那板的列（detailPatch：只加不刪），下一輪不重抓，
+  // 跟以前一篇一列、抓到就寫的時候一樣。
   async publish(_task, { job }) {
+    const left = Object.entries(job.counts ?? {}).flatMap(([b, counts]) => {
+      const entries = Object.fromEntries(Object.entries(counts).flatMap(([f, c]) => (Array.isArray(c) ? [[f, [...c, job.slot]]] : [])));
+      return Object.keys(entries).length ? [{ type: "detailPatch", board: b, round: job.slot, entries }] : [];
+    });
+    delete job.counts;
     return {
       ops: [
+        ...left,
         {
           type: "prune",
           round: job.slot,
@@ -472,6 +543,50 @@ const HANDLERS = {
     };
   },
 };
+
+// job.counts[b]（沒有就建；舊版開始的一輪沒有 job.counts）。
+const countsOf = (job, b) => ((job.counts ??= {})[b] ??= {});
+
+// 搜尋頁＋內文計數合成 candidates。列表翻頁時有新文章擠進來，同一篇可能出現在
+// 相鄰兩頁，也可能兩段搜尋（searchPlan）都搜到 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新；
+// 第二段的頁碼加 PASS2_PAGE，排在第一段之後）。gone（本輪內文頁 404）的不算。
+// entries：{ 檔名: [推, 噓, →, 哪一輪抓的] }。search 只存合格（qualifies）的列，這裡不再濾門檻。
+export function mergeCandidates(pages, entries, gone = new Set()) {
+  const out = new Map();
+  for (const rows of pages) {
+    for (const r of rows) {
+      if (gone.has(r.file)) continue;
+      const d = entries[r.file];
+      out.set(r.file, {
+        file: r.file,
+        title: r.title,
+        author: r.author,
+        posted: r.posted,
+        nrec: r.nrec,
+        push: d?.[0] ?? null,
+        boo: d?.[1] ?? null,
+        arrow: d?.[2] ?? null,
+        detailRound: d?.[3] ?? null,
+      });
+    }
+  }
+  return [...out.values()];
+}
+
+// D1 讀到的這板（store.candidates／finishData：{ pages, entries }）疊上本輪還在 job.counts[b] 的計數（還沒 finish
+// 的；一般只有 finish 時有，pick 時只有 child 被中止、重做的時候才有），合成 candidates。
+// 回傳 { cands, entries（讀到幾篇的內文計數，CPU 估計用）, merged（疊好的，finish 寫回 D1）}。
+// 本輪 404 的不算進 candidates，D1 裡舊的計數照樣留著（以前一篇一列時，gone_round 也不清掉內文計數；
+// 被刪的文章也不會再出現在搜尋結果）。
+function candidatesOf({ pages, entries }, job, b) {
+  const merged = { ...entries };
+  const gone = new Set();
+  for (const [f, c] of Object.entries(job.counts?.[b] ?? {})) {
+    if (Array.isArray(c)) merged[f] = [...c, job.slot];
+    else gone.add(f);
+  }
+  return { cands: mergeCandidates(pages, merged, gone), entries: Object.keys(entries).length, merged };
+}
 
 const searchTask = (b, p, pass, rows) => (pass === 2 ? { t: "search", b, p, pass, rows } : { t: "search", b, p, rows });
 
@@ -525,38 +640,51 @@ export function commentsOf(c) {
   return Math.max(0, c.detailRound != null ? (c.push ?? 0) + (c.boo ?? 0) + (c.arrow ?? 0) : c.nrec);
 }
 
-// task 開始前估它的 CPU（ms）：開始前的 flush（needFlush：有東西要寫的 pick／finish，或小心模式）＋
-// - pick／finish：handler 的 1 次 D1 ＋ 讀到的列數（搜尋結果＋內文計數）。pick 用 search 存的列數 × 2：每篇候選文章
-//   大多有一列內文計數（到期的都抓、留 24 小時）；兩段都搜到的文章在兩段各存一列，都算（多估一點）。
+// task 開始前估它的 CPU（ms）：開始前的 flush（needFlush：小心模式每個 task 前寫一次 job）＋
+// - pick／finish：handler 的 1 次 D1 ＋ 讀到的列數（搜尋結果＋內文計數）。還沒寫進 D1 的寫入（前面 task 的 ops）跟這次
+//   讀取在同一個 batch（不先 flush、不多一次 D1）。pick 用 search 存的列數 × 2：每篇候選文章
+//   大多有一筆內文計數（到期的都抓、留 24 小時；2026-12-16 起一板一列，「列數」算的是裡面的篇數，
+//   解析一篇的 JSON 跟以前讀一列差不多）；兩段都搜到的文章在兩段各存一列，都算（多估一點）。
 //   舊版 job 的 pick 只帶頁數 ⇒ 頁數 × 20 × 2。finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
 // - detail：fetch ＋ 讀內文頁（pageBytes(n)，n 是 pick 給的推文數；舊版 job 沒帶的當 0）。大的爆文頁不會在
 //   預算快用完時才開始，留給下一個 child（有完整的預算；不是第一個的 child 一定至少做一個 task）。
-// - hot：讀人氣紀錄和上一輪頭條第 N 篇的 1 次 D1（hotBoards）＋ HOT_BOARDS 列（還不知道有幾板）；fetch 和
-//   hotboards.html 照舊做完再看 cpuEst（一輪只有 1 個 hot，而且是每輪開頭自己一個 child：WARMUP_TASKS）。
-//   本輪人氣的寫入是收尾 flush 的 batch 裡多一個語句，不多一次 D1。
+// - hot：fetch ＋ 讀 hotboards.html（HOT_PAGE_BYTES；history 的 hot 不抓）＋ 讀人氣紀錄和上一輪頭條第 N 篇的
+//   1 次 D1（hotBoards）＋ HOT_BOARDS 列（還不知道有幾板）＋ HOT_CPU_MS（實際比單位成本多的）。一輪只有 1 個 hot，
+//   而且是每輪開頭自己一個 child（WARMUP_TASKS）。本輪人氣的寫入是收尾 flush 的 batch 裡多一個語句，不多一次 D1。
 // - search：0，照舊做完再看 cpuEst（搜尋頁大小差不多，約 30–100 KB）。
 export function predictCost(task, needFlush) {
   const flush = needFlush ? CPU_COST.store : 0;
   if (task.t === "detail") return flush + CPU_COST.fetch + (CPU_COST.perMB * pageBytes(task.n ?? 0)) / 1e6;
-  if (task.t === "hot") return flush + CPU_COST.store + CPU_COST.row * HOT_BOARDS;
+  if (task.t === "hot") {
+    const page = task.history ? 0 : CPU_COST.fetch + (CPU_COST.perMB * HOT_PAGE_BYTES) / 1e6;
+    return flush + page + CPU_COST.store + CPU_COST.row * HOT_BOARDS + HOT_CPU_MS;
+  }
   if (FETCHING.has(task.t)) return flush;
   const rows = task.t === "pick" ? (task.rows ?? (task.pages ?? 0) * ROWS_PER_PAGE) * 2 : task.t === "finish" ? (task.n ?? 0) : 0;
-  const calls = (needFlush ? 1 : 0) + (task.t === "pick" || task.t === "finish" ? 1 : 0);
+  const calls = (needFlush ? 1 : 0) + (READING.has(task.t) ? 1 : 0);
   return CPU_COST.store * calls + CPU_COST.row * rows;
 }
 
+// pick／finish 讀 D1（搜尋頁、內文計數）：還沒寫進 D1 的 ops 交給它，跟讀取放在同一個 batch（讀得到前面 task 寫的
+// 搜尋頁），不先寫 job。child 之後被中止 ⇒ job 沒前進，下一個 child 重做這些 task，ops 都是 upsert，重寫一次結果一樣。
+const READING = new Set(["pick", "finish"]);
+
+// lease 已經不是這個 cron 的（job 的寫入沒寫到）：child 立刻停，不再抓也不再寫。
+class LeaseLost extends Error {}
+
 // 一次 tick（fanOut 的一個 child）。fetch／store／clock／sleep 都由呼叫端注入。
-// 上一個 child 沒放 lease 就結束（acquire 回 interrupted）⇒ 這個 child 用小心模式（MAX_KILLS）：每個 task 前後各 flush 一次。
+// lease：cron 的 parent 拿到的 lease 的 until（token）。child 不拿也不放 lease：讀 job 時確認 lease 還是這個 token，
+// 每次寫 job 都以它為條件（store.commit），寫不到 ⇒ lease 已經不是這個 cron 的（例如過期後被下一個 cron 拿走），
+// 回 { lost: true }，parent 就停。沒傳 ⇒ 不檢查（測試、本機模擬直接呼叫 tick）；Ticker.run 沒有 token 就不呼叫 tick。
+// careful：上一個 child 被中止（parent 看到 RPC 失敗，或 acquire 的 interrupted）⇒ 小心模式（MAX_KILLS）：每個 task 前後各 flush 一次。
 // 估計的 CPU（CPU_COST）到 cpuBudgetMs、或加上下一個 task 的預估（predictCost）會超過，就不再開始新的
 // task，但至少做一個。例外：first（cron 的第一個 child，有暖機）遇到預估超過整個預算的 task 就一個都不做，
 // 留給下一個 child（fanOut 只有第一次傳 first，之後的 child 一定至少做一個，不會一直推下去）。
-// first 而且 isolate 剛起來（invocation ≤ YOUNG_INVOCATIONS）⇒ 只暖機：不做 task、不碰 D1（不拿 lease），
+// first 而且 isolate 剛起來（invocation ≤ YOUNG_INVOCATIONS）⇒ 只暖機：不做 task、不碰 D1，
 // 回 { warmup: true }，fanOut 接著叫下一個 child（同一個 isolate，已經暖好）。2026-12-10 正式環境：這種 child
 // 實際平均 5.27ms、比估計多 2.0ms，超過 10ms 的 11 個 child 有 4 個是它（見 docs/ptt-headlines.md）。
 // 本輪的前 warmupTasks 個 task 各自一個 child（WARMUP_TASKS）。
-// 決定要不要開始下一個 task 時，也算進收尾：最後一次 flush 帶著 release（store.commit 的 release，同一個 D1 batch），
-// 沒東西要寫就只 release，都是 1 次 store 呼叫（2026-12-10 之前是 flush 和 release 各 1 次）。出錯時 finally 才 release，
-// 已經放過就不再放。
+// 決定要不要開始下一個 task 時，也算進收尾：最後一次 flush（1 次 store 呼叫）。
 // invocation：這個 isolate 第幾次被呼叫（Ticker.run 傳），≤ YOUNG_INVOCATIONS 時估計加 YOUNG_CPU_MS；沒傳 ⇒ 不加。
 // subrequestLimit 和 wallMs 是保險。
 export async function tick({
@@ -568,10 +696,12 @@ export async function tick({
   cpuBudgetMs = 5,
   first = false,
   subrequestLimit = 45,
-  wallMs = 20000,
+  wallMs = CHILD_WALL_MS,
   flushEvery = 5,
   warmupTasks = WARMUP_TASKS,
   invocation,
+  lease,
+  careful = false,
 }) {
   const young = Number.isFinite(invocation) && invocation <= YOUNG_INVOCATIONS ? YOUNG_CPU_MS : 0;
   if (first && young) return { warmup: true };
@@ -588,92 +718,90 @@ export async function tick({
     },
   });
   const slot = Math.floor(t0 / 1000 / ROUND_SEC) * ROUND_SEC;
-  const lease = t0 + wallMs + FETCH_TIMEOUT_MS + 5000;
-  // 一次 D1 呼叫拿 lease 並讀 job。本輪已做完、還不到下一輪 ⇒ idle：不拿也不放 lease。
-  // 一輪做完後每分鐘的 cron 都會走到這裡，lease 的兩次 UPDATE 是 D1 寫入（免費一天 10 萬列），不寫就省下來。
-  const got = await store.acquire(t0, lease, slot);
-  if (got.status === "idle") return { idle: true, job: got.job };
-  if (got.status !== "got") {
-    log("上一個 tick 還沒結束，跳過");
-    return { skipped: true };
+  // lease 過期前要結束：之後不開始新的 task（最後一個請求最多等 FETCH_TIMEOUT_MS）。
+  const stopAt = lease === undefined ? Infinity : lease - FETCH_TIMEOUT_MS - 5000;
+  // 一次 D1 呼叫讀 job 和 lease。本輪已做完、還不到下一輪 ⇒ idle（parent 拿 lease 時已經擋掉，這裡是保險）。
+  const got = await store.readJob(lease);
+  if (!got.held) {
+    log("lease 已經不是這個 cron 的，不做");
+    return { lost: true };
   }
-  const careful = got.interrupted === true;
-  if (careful) log("上一個 child 沒放 lease 就結束（可能被平台中止）：小心模式，每個 task 開始前記 kills 並寫 D1，做完再寫一次");
-  let released = false;
+  if (jobIdle(got.job, slot)) return { idle: true, job: got.job };
+  if (careful) log("上一個 child 被中止（parent 的 RPC 失敗或 lease 沒放）：小心模式，每個 task 開始前記 kills 並寫 D1，做完再寫一次");
+  let job = got.job;
+  let dirty = false;
+  // job 不是本輪已做完的：沒有 job 或上一輪做完了就開新一輪。
+  if (!job || job.finishedAt) {
+    job = { slot, now: Math.floor(t0 / 1000), startedAt: t0, queue: [{ t: "hot" }], boards: {}, fetches: 0, done: 0, errors: [] };
+    dirty = true;
+    log(`開始新一輪 ${new Date(t0).toISOString()}`);
+  }
+
+  let pending = [];
+  let fetches = 0;
+  let bytes = 0;
+  let rows = 0;
+  let tasks = 0;
+  let retry = false;
+  // 診斷用（child 的 log）：各種 task 做了幾個、各種 task 讀了多少 bytes、最後寫進 D1 的 job JSON 長度。
+  const kinds = {};
+  const readBy = {};
+  let kind = "";
+  let jobLen = 0;
+  // 上一個 child 的最後一個請求也算進間隔（job.lastFetchAt，另一台機器的時鐘 ⇒ 多等 SKEW_MS）。
+  let lastFetch = job.lastFetchAt ?? 0;
+  let gap = GAP_MS + SKEW_MS;
+  // 單位成本以外另外算的（hot 的 HOT_CPU_MS）。
+  let extra = 0;
+  const cpuEst = () =>
+    CPU_COST.fixed +
+    young +
+    extra +
+    CPU_COST.fetch * fetches +
+    (CPU_COST.perMB * bytes) / 1e6 +
+    CPU_COST.store * storeCalls +
+    CPU_COST.row * rows;
+  // 收尾：最後一次 flush，1 次 store 呼叫。
+  const closing = CPU_COST.store;
+  let sinceFlush = 0;
+  const flush = async () => {
+    if (!pending.length && !dirty) return;
+    const json = JSON.stringify(job);
+    jobLen = json.length;
+    const r = await store.commit([...pending, { type: "job", job, json }], lease);
+    if (r?.lost) throw new LeaseLost();
+    pending = [];
+    sinceFlush = 0;
+    dirty = false;
+  };
+  const get = async (url) => {
+    const wait = lastFetch + gap - clock();
+    if (lastFetch && wait > 0) await sleep(wait);
+    gap = GAP_MS;
+    fetches++;
+    job.fetches++;
+    lastFetch = job.lastFetchAt = clock();
+    return fetch(url, { headers: { cookie: "over18=1" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  };
+  const read = (n) => {
+    bytes += n;
+    readBy[kind] = (readBy[kind] ?? 0) + n;
+  };
+
   try {
-    let job = got.job;
-    let dirty = false;
-    // 拿得到 lease ⇒ job 不是本輪已做完的（acquire 的條件）：沒有 job 或上一輪做完了就開新一輪。
-    if (!job || job.finishedAt) {
-      job = { slot, now: Math.floor(t0 / 1000), startedAt: t0, queue: [{ t: "hot" }], boards: {}, fetches: 0, done: 0, errors: [] };
-      dirty = true;
-      log(`開始新一輪 ${new Date(t0).toISOString()}`);
-    }
-
-    let pending = [];
-    let fetches = 0;
-    let bytes = 0;
-    let rows = 0;
-    let tasks = 0;
-    let retry = false;
-    // 診斷用（child 的 log）：各種 task 做了幾個、各種 task 讀了多少 bytes、最後寫進 D1 的 job JSON 長度。
-    const kinds = {};
-    const readBy = {};
-    let kind = "";
-    let jobLen = 0;
-    // 上一個 tick 的最後一個請求也算進間隔：fanOut 每次呼叫前已經睡 GAP_MS，
-    // 這裡再擋 cron 重疊時兩個 child 前後接得太近。
-    let lastFetch = job.lastFetchAt ?? 0;
-    const cpuEst = () =>
-      CPU_COST.fixed +
-      young +
-      CPU_COST.fetch * fetches +
-      (CPU_COST.perMB * bytes) / 1e6 +
-      CPU_COST.store * storeCalls +
-      CPU_COST.row * rows;
-    // 收尾：最後一次 flush 帶著 release，1 次 store 呼叫。
-    const closing = CPU_COST.store;
-    let sinceFlush = 0;
-    // release：收尾用，把 lease 一起放掉（沒東西要寫就只 release）。
-    const flush = async (release) => {
-      if (!pending.length && !dirty) {
-        if (release !== undefined) await store.release(release);
-        return;
-      }
-      const json = JSON.stringify(job);
-      jobLen = json.length;
-      await store.commit([...pending, { type: "job", job, json }], release === undefined ? undefined : { release });
-      pending = [];
-      sinceFlush = 0;
-      dirty = false;
-    };
-    const get = async (url) => {
-      const wait = lastFetch + GAP_MS - clock();
-      if (lastFetch && wait > 0) await sleep(wait);
-      fetches++;
-      job.fetches++;
-      lastFetch = job.lastFetchAt = clock();
-      return fetch(url, { headers: { cookie: "over18=1" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    };
-    const read = (n) => {
-      bytes += n;
-      readBy[kind] = (readBy[kind] ?? 0) + n;
-    };
-    const ctx = { get, store, job, read, rowsRead: (n) => (rows += n) };
-
-    // 保留：收尾（最後一次 flush 帶 release）＋ pick／finish 自己的讀取（acquire 已算在 storeCalls）。
+    // 保留：收尾（最後一次 flush）＋ pick／finish 自己的讀取（讀 job 已算在 storeCalls）。
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
-      // 小心模式每個 task 開始前一定 flush（記 kills）；一般模式只有 pick／finish 開始前 flush。
-      const cost = predictCost(task, careful || (!FETCHING.has(task.t) && (pending.length > 0 || dirty)));
+      // 小心模式每個 task 開始前一定 flush（記 kills）。
+      const cost = predictCost(task, careful);
       const est = cpuEst() + closing;
       if (tasks > 0 && (est >= budget || est + cost > budget || job.done <= warmupTasks)) break;
       if (tasks === 0 && first && cost + closing > budget) {
         log(`第一個 child 不做 ${task.t} ${task.b ?? ""}（預估 ${cost.toFixed(1)}ms），留給下一個`);
         break;
       }
-      if (fetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs) break;
+      if (fetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs || clock() > stopAt) break;
       if (careful) {
         const kills = task.kills ?? 0;
         if (kills >= MAX_KILLS) {
@@ -688,15 +816,19 @@ export async function tick({
         // 換成新物件：handler 失敗走 catch 時重試的是原本的 task，kills 不因為這次（沒被中止）而增加。
         job.queue[0] = { ...task, kills: kills + 1 };
         dirty = true;
-        await flush(); // 也讓 pick／finish 讀到前面寫進 store 的資料
-      } else if (!FETCHING.has(task.t)) await flush(); // pick／finish 要讀到前面寫進 store 的資料
+        await flush();
+      }
       job.queue.shift();
       dirty = true;
       tasks++;
       kind = task.t;
       kinds[kind] = (kinds[kind] ?? 0) + 1;
+      if (task.t === "hot") extra += HOT_CPU_MS;
+      const reading = READING.has(task.t);
       try {
-        const r = await HANDLERS[task.t](task, ctx);
+        const r = await HANDLERS[task.t](task, { get, store, job, read, rowsRead: (n) => (rows += n), ops: reading ? pending : [] });
+        // pick／finish 已經把 pending 和讀取放在同一個 batch 寫進 D1。
+        if (reading) pending = [];
         job.queue.unshift(...(r.next ?? []));
         job.queue.push(...(r.append ?? []));
         pending.push(...(r.ops ?? []));
@@ -719,19 +851,20 @@ export async function tick({
       dirty = true;
       log(`本輪完成：${job.fetches} 個請求，${Object.keys(job.boards).length} 個看板`);
     }
-    await flush(lease);
-    released = true;
-    return { job, tasks, retry, careful, fetches, storeCalls, bytes, rows, cpuEst: cpuEst(), kinds, readBy, jobLen };
-  } finally {
-    // 出錯（例如 D1 呼叫失敗）才走到這裡還沒放；收尾的 batch 失敗時整個 batch 沒生效，這裡再放一次。
-    if (!released) await store.release(lease);
+    await flush();
+  } catch (e) {
+    if (!(e instanceof LeaseLost)) throw e;
+    log("寫 job 時 lease 已經不是這個 cron 的：停下，不再抓也不再寫");
+    return { lost: true };
   }
+  return { job, tasks, retry, careful, fetches, storeCalls, bytes, rows, cpuEst: cpuEst(), kinds, readBy, jobLen };
 }
 
 // tick 的結果縮成給 fanOut 的小物件（RPC 回傳值，不帶整個 job）。
 export function tickSummary(r) {
   if (r.warmup) return { warmup: true };
   if (r.skipped) return { skipped: true };
+  if (r.lost) return { lost: true };
   if (r.idle) return { idle: true };
   return {
     finished: !!r.job.finishedAt,
@@ -749,6 +882,22 @@ export function tickSummary(r) {
   };
 }
 
+// Ticker.run 的本體：tick 的結果縮成 tickSummary；tick 丟錯（例如 D1 呼叫失敗）就回 { error }，不讓 RPC 失敗：
+// parent 分得出「child 自己結束了」（停在這一分鐘）和「child 被中止」（RPC 失敗，下一個 child 用小心模式）。
+// 沒有 lease（舊版的 parent：child 自己拿 lease 的版本，部署交替時可能叫到新版的 child）⇒ 不做，回 skipped（那個 parent 就停）。
+export async function runTick(args) {
+  if (!Number.isFinite(args.lease)) {
+    args.log?.("舊版 parent（沒有傳 lease），不做");
+    return { skipped: true };
+  }
+  try {
+    return tickSummary(await tick(args));
+  } catch (e) {
+    args.log?.(`tick 失敗：${e.message}`);
+    return { error: e.message };
+  }
+}
+
 // child 的一行 log（src/index.js Ticker.run），全部取自 tickSummary。跟 tail 裡這次 invocation 的 cpuTime 對照，
 // 用來校正 CPU_COST。invocation ＝這個 isolate 第幾次被呼叫；≤ YOUNG_INVOCATIONS 標「新」（isolate 剛起來，
 // 估計多算 YOUNG_CPU_MS 的那些呼叫）。
@@ -763,10 +912,15 @@ export function childLog(s, invocation) {
   );
 }
 
-// cron 的 parent：連續呼叫 child（run 回傳 tickSummary）最多 maxCalls 次或 wallMs 內，
-// child 回報 idle／finished／skipped（另一個 parent 的 child 拿著 lease）／retry（ptt.cc 暫時錯誤，
-// 下一分鐘再試）或呼叫失敗就停。child 回報 warmup（只暖機）不停：算一次呼叫，下一個 child 不是第一個，用 budgetMs。
-// 每次呼叫傳 CPU 預算給 child：每個 cron 的第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs，
+
+// parent／relay 叫 child 的迴圈：連續呼叫 child（run 回傳 tickSummary）最多 maxCalls 次，到 until（絕對時間）為止，
+// child 回報 idle／finished／skipped（舊版 parent 叫到新版 child，或反過來）／lost（lease 已經不是這個 cron 的）／
+// retry（ptt.cc 暫時錯誤，下一分鐘再試）／error（child 自己丟錯，Ticker.run 接住）就停（stop：relay 不用接著叫）。
+// child 回報 warmup（只暖機）不停：算一次呼叫，下一個 child 不是第一個，用 budgetMs。
+// RPC 失敗（run 丟錯）＝ child 被平台中止（2026-12-14 實測 CPU 超過上限時是 `Worker exceeded CPU time limit.`）：
+// 不停，下一個 child 用小心模式（careful）。連續 MAX_KILLS ＋ 1 次失敗就停（不是 child 的問題時不要一直叫）。
+// 回傳 { results, careful, stop }：careful ＝最後一個做事的 child 被中止（下一個 child 該用小心模式；放 lease 時記 -1）。
+// 每次呼叫傳 CPU 預算給 child：第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs，
 // 並傳 first = true（預估比預算重的 task 它不做，回 0 個 task，由下一個 child 做）；之後用 budgetMs。budgetMs 原本 4：2026-12-01 台灣尖峰 P999 幾乎都超過 10ms、P99 偶爾超過，調成 3.5 留餘裕。
 // 2026-12-06 估計改成平均等於實際（CPU_COST、YOUNG_CPU_MS、收尾），detail 也先預估內文頁大小之後，同樣的
 // 3.5／2 會讓 child 做的 task 數變。預算的目的是讓每個 child 的實際負載維持原樣，所以照舊程式的 task 數重調：
@@ -776,30 +930,119 @@ export function childLog(s, invocation) {
 // 3.55 時第一輪只剩 2.05 個、3.65 時 2.27 個。firstBudgetMs 1.7：第一個 child 不做的 pick 跟舊版一樣是 3 頁以上
 // （舊：預估 0.6＋0.52 × 頁數 > 2；新：0.35＋0.28 × 頁數＋收尾 0.7 > 1.7；模擬裡 1.5–2.3 結果相同）。
 // 2026-12-10 收尾併成 1 次 D1（0.35）之後，預算不變，同樣的式子是 4 頁以上；每個 child 的估計少 0.35、實際也少一次 D1。
-// parent 自己不碰 D1 和 ptt.cc。每次呼叫前先睡 GAP_MS：child 的第一個請求和上一個 child
-// 的最後一個請求至少隔 1 秒（child 內的請求由 tick 自己隔開）。
+// parent 自己不碰 ptt.cc，child 之間不睡：child 的第一個請求等到上一個 child 的最後一個請求（job.lastFetchAt，
+// 每個 child 結束時寫進 D1）之後 GAP_MS＋SKEW_MS（tick 的 get）。child 被中止或丟錯時 lastFetchAt 可能沒寫進 D1
+// ⇒ 那次呼叫之後睡 GAP_MS＋SKEW_MS（接著要叫的是下一個 child、relay，或放 lease 之後下一分鐘的 child）。
 export async function fanOut({
   run,
+  lease,
+  careful = false,
   clock = Date.now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  maxCalls = 15,
-  wallMs = 45000,
-  firstBudgetMs = 1.7,
-  budgetMs = 3.6,
+  maxCalls = PARENT_CALLS,
+  until = clock() + HALF_MS,
+  firstBudgetMs = FIRST_BUDGET_MS,
+  budgetMs = BUDGET_MS,
 }) {
-  const t0 = clock();
   const results = [];
-  while (results.length < maxCalls && clock() - t0 < wallMs) {
-    await sleep(GAP_MS);
+  let rejects = 0;
+  let stop = false;
+  while (results.length < maxCalls && clock() < until) {
     let r;
     try {
       const first = results.length === 0;
-      r = await run(first ? firstBudgetMs : budgetMs, first);
+      r = await run(first ? firstBudgetMs : budgetMs, first, { token: lease, careful });
     } catch (e) {
-      r = { error: e.message };
+      r = { error: e.message, died: true };
     }
     results.push(r);
-    if (r.error || r.skipped || r.idle || r.finished || r.retry) break;
+    if (r.error) await sleep(GAP_MS + SKEW_MS);
+    if (r.died) {
+      careful = true;
+      if (++rejects > MAX_KILLS) {
+        stop = true;
+        break;
+      }
+      continue;
+    }
+    rejects = 0;
+    if (!r.warmup) careful = false;
+    if (r.error || r.skipped || r.lost || r.idle || r.finished || r.retry) {
+      stop = true;
+      break;
+    }
   }
-  return results;
+  return { results, careful, stop };
+}
+
+// relay（src/index.js Ticker.relay）：cron 的 parent 叫 child 到 t0＋HALF_MS 之後，接著叫到 t0＋MINUTE_MS。
+// lease：{ token, careful, t0 }（parent 拿到的 lease、parent 那一半最後的 careful、cron 開始的時間）。
+// relay 的第一個 child 也傳 first = true（落在剛起來的 isolate 時只暖機），預算跟其他 child 一樣是 budgetMs：
+// 它前面已經有一連串 child，不是一分鐘沒動之後的第一個。relay 不碰 D1。
+export function relayHalf({ token, careful, t0, run, clock, sleep, maxCalls = RELAY_CALLS, budgetMs = BUDGET_MS }) {
+  return fanOut({ run, lease: token, careful, clock, sleep, maxCalls, until: t0 + MINUTE_MS, firstBudgetMs: budgetMs, budgetMs });
+}
+
+// cron 的 parent（src/index.js scheduled）：拿這一分鐘的 lease（store.acquire：本輪已做完 ⇒ idle、別人拿著 ⇒ busy，
+// busy 時每 BUSY_RETRY_MS 再拿，到 t0＋BUSY_WAIT_MS 為止；都不叫 child），fanOut 叫 child 到 t0＋HALF_MS，
+// 沒停（stop）就叫 relay 接到 t0＋MINUTE_MS，最後放 lease（最後一個 child 被中止 ⇒ RELEASED_AFTER_KILL；relay 的 RPC
+// 失敗 ⇒ 現在＋DRAIN_MS）。lease 一分鐘只拿、放各一次（2 列寫入；busy 的 acquire 不寫），child 不碰 lease。
+// acquire 的 interrupted（上一個 parent 放的不是 0，或沒放就過期）⇒ 第一個 child 用小心模式。
+// relay：叫 relay 的函式（正式環境是 Ticker.relay 的 RPC）；沒傳 ⇒ 在同一個 invocation 跑 relayHalf（測試用）。
+// 回傳 { status, results（parent 和 relay 的 child，依序）, relayCalls, relayError, careful, interrupted, waited }
+// （status：got／idle／busy；waited：等 lease 等了幾毫秒）。
+export async function cronMinute({
+  store,
+  run,
+  relay,
+  clock = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  parentCalls = PARENT_CALLS,
+  relayCalls = RELAY_CALLS,
+  firstBudgetMs,
+  budgetMs,
+}) {
+  const t0 = clock();
+  const slot = Math.floor(t0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  let lease;
+  let got;
+  for (;;) {
+    const now = clock();
+    lease = now + LEASE_MS;
+    got = await store.acquire(now, lease, slot);
+    if (got.status !== "busy" || clock() + BUSY_RETRY_MS - t0 > BUSY_WAIT_MS) break;
+    await sleep(BUSY_RETRY_MS);
+  }
+  const waited = clock() - t0;
+  if (got.status !== "got") return { status: got.status, results: [], waited };
+  relay ??= (a) => relayHalf({ ...a, run, clock, sleep, maxCalls: relayCalls, budgetMs });
+  let out = { results: [], careful: true };
+  let relayed = null;
+  let relayError = null;
+  try {
+    out = await fanOut({ run, lease, careful: got.interrupted, clock, sleep, maxCalls: parentCalls, until: t0 + HALF_MS, firstBudgetMs, budgetMs });
+    if (!out.stop && relayCalls > 0 && clock() < t0 + MINUTE_MS) {
+      try {
+        relayed = await relay({ token: lease, careful: out.careful, t0 });
+      } catch (e) {
+        relayError = e.message;
+      }
+    }
+  } finally {
+    const results = [...out.results, ...(relayed?.results ?? [])];
+    // lease 已經不是這個 cron 的：不放（release 也有條件，放了也不會動到別人的，省一次 D1）。
+    if (!results.some((r) => r.lost)) {
+      const careful = relayed ? relayed.careful : out.careful;
+      await store.release(lease, relayError !== null ? clock() + DRAIN_MS : careful ? RELEASED_AFTER_KILL : 0);
+    }
+  }
+  return {
+    status: "got",
+    results: [...out.results, ...(relayed?.results ?? [])],
+    relayCalls: relayed?.results.length ?? 0,
+    relayError,
+    careful: relayError !== null || (relayed ? relayed.careful : out.careful),
+    interrupted: got.interrupted,
+    waited,
+  };
 }
