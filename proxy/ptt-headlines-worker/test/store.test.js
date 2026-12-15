@@ -103,29 +103,31 @@ describe("D1Store（本機 D1）", () => {
     }
   }, 30_000);
 
-  test("每種寫入的列數：搜尋一頁一列、內文一篇一列、lease 每分鐘兩列（parent 拿、放）；第二輪起都是原地更新", async () => {
+  test("每種寫入的列數：搜尋一頁一列、內文計數一板一列、lease 每分鐘兩列（parent 拿、放）；第二輪起都是原地更新", async () => {
     const cs = clockSleep(T0);
-    // 第一輪：表是空的，seen／headline 插新列各算 2（表＋主鍵索引），detail 是 WITHOUT ROWID 只算 1。
+    // 第一輪：表是空的，seen／headline 插新列各算 2（表＋主鍵索引），detail_board 是 WITHOUT ROWID 只算 1。
+    // 內文計數：抓到的先放在 job，每板 finish 時寫一列（Stock 抓 4 篇、Small 1 篇 ⇒ 2 列，以前一篇一列是 5 列）。
     const r1 = await meteredRound(cs);
     expect(r1.written).toEqual({
       "UPDATE lease": 2 * r1.minutes,
       "INSERT INTO job": r1.commits, // job：每次 flush 一列（INTEGER 主鍵，插入、更新都 1 列）
       "INSERT INTO seen": 3 * 2, // Stock 兩頁、Small 一頁
-      "INSERT INTO detail": 5,
+      "INSERT INTO detail_board": 2,
       "INSERT INTO headline": 2 * 2,
       "INSERT INTO popularity": 2, // 人氣 ≥ 50 的板一板一列（WITHOUT ROWID，插新列也只算 1）；Tiny（30）不記
     });
     // 第二輪（30 分鐘後）：同樣的頁、同樣的板 ⇒ 都是更新既有列，各 1。
     // Small（頭條 1 篇）上一輪有第 1 篇 ⇒ 門檻 2–11，多一段 recommend:2 的搜尋：它的第一頁（頁碼 101）是新列（2）。
     // Stock 上一輪不到 25 篇 ⇒ 門檻都是 2，只有一段。
-    // 「二十小時」那篇 18 小時以上、上一輪才抓過（間隔 120 分鐘）⇒ 不重抓，只抓 4 篇。prune 沒有要刪的。
+    // 「二十小時」那篇 18 小時以上、上一輪才抓過（間隔 120 分鐘）⇒ 不重抓，只抓 4 篇（兩板都有）⇒ 每板 1 列。
+    // prune 沒有要刪的。
     cs.advance(ROUND_SEC * 1000);
     const r2 = await meteredRound(cs);
     expect(r2.written).toEqual({
       "UPDATE lease": 2 * r2.minutes,
       "INSERT INTO job": r2.commits,
       "INSERT INTO seen": 3 + 2,
-      "INSERT INTO detail": 4,
+      "INSERT INTO detail_board": 2,
       "INSERT INTO headline": 2,
       "INSERT INTO popularity": 2, // 新的一輪是新列；24 小時前的紀錄還沒有，prune 沒有要刪的
     });
@@ -186,19 +188,19 @@ describe("D1Store（本機 D1）", () => {
     const round = 1_800_000_000;
     const row = { file: `M.${round - 60}.A.ABC`, title: "t", author: "u", posted: round - 60, nrec: 5 };
     const ops = [{ type: "seen", board: "S", page: 1, round, rows: [row] }];
-    expect((await store.candidates("S", round, ops)).cands.map((c) => c.file)).toEqual([row.file]);
-    expect((await store.finishData("S", round, [{ ...ops[0], page: 2 }])).cands.map((c) => c.file)).toEqual([row.file]);
+    expect((await store.candidates("S", round, ops)).pages).toEqual([[row]]);
+    expect((await store.finishData("S", round, [{ ...ops[0], page: 2 }])).pages).toEqual([[row], [row]]);
     expect(db.calls).toBe(2);
     expect(db.written).toEqual({ "INSERT INTO seen": 4 });
   }, 30_000);
 
-  test("下一輪重搜同一頁是原地更新（1 列）；跨頁重複只算一次、本輪 404 的不算", async () => {
+  test("下一輪重搜同一頁是原地更新（1 列）；candidates 回本輪這板的各頁（依頁碼）和這板的內文計數", async () => {
     const store = new D1Store(raw);
     const round = 1_800_000_000;
     const row = (f, nrec) => ({ file: f, title: `t${nrec}`, author: "u", posted: round - 60, nrec });
     await store.commit([
       { type: "seen", board: "S", page: 1, round: round - ROUND_SEC, rows: [row("old", 11)] },
-      { type: "detail", board: "S", file: "b", round: round - ROUND_SEC, counts: { push: 9, boo: 1, arrow: 2 } },
+      { type: "detailBoard", board: "S", round: round - ROUND_SEC, entries: { b: [9, 1, 2, round - ROUND_SEC] } },
     ]);
     const db = metered(raw);
     const s = new D1Store(db);
@@ -206,18 +208,17 @@ describe("D1Store（本機 D1）", () => {
     expect(db.written).toEqual({ "INSERT INTO seen": 1 });
     await s.commit([
       { type: "seen", board: "S", page: 2, round, rows: [row("b", 31), row("c", 40)] },
-      { type: "gone", board: "S", file: "c", round },
       { type: "seen", board: "T", page: 1, round, rows: [row("x", 12)] },
     ]);
     expect(await s.candidates("S", round)).toEqual({
-      cands: [
-        { file: "a", title: "t20", author: "u", posted: round - 60, nrec: 20, push: null, boo: null, arrow: null, detailRound: null },
-        { file: "b", title: "t31", author: "u", posted: round - 60, nrec: 31, push: 9, boo: 1, arrow: 2, detailRound: round - ROUND_SEC },
+      pages: [
+        [row("a", 20), row("b", 30)],
+        [row("b", 31), row("c", 40)],
       ],
-      detailRows: 2, // b 和 c（404）
+      entries: { b: [9, 1, 2, round - ROUND_SEC] },
     });
-    expect((await s.candidates("S", round - ROUND_SEC)).cands).toEqual([]); // 第 1 頁已被本輪蓋掉
-    expect((await s.candidates("T", round)).cands.map((c) => c.file)).toEqual(["x"]);
+    expect((await s.candidates("S", round - ROUND_SEC)).pages).toEqual([]); // 第 1 頁已被本輪蓋掉
+    expect(await s.candidates("T", round)).toEqual({ pages: [[row("x", 12)]], entries: {} });
     expect((await raw.prepare("SELECT count(*) AS n FROM seen").first()).n).toBe(3);
   });
 
@@ -234,7 +235,7 @@ describe("D1Store（本機 D1）", () => {
     const s = new D1Store(db);
     expect(await s.finishData("S", round)).toEqual({ ...(await store.candidates("S", round)), prev: items });
     expect(db.calls).toBe(1);
-    expect(await s.finishData("T", round)).toEqual({ cands: [], detailRows: 0, prev: [] });
+    expect(await s.finishData("T", round)).toEqual({ pages: [], entries: {}, prev: [] });
   });
 
   test("hotBoards：一次 D1 呼叫讀 24 小時內（含本輪列表）的最高人氣、最後一次的人氣和上一輪頭條第 N 篇；跟記憶體 store 一樣", async () => {
@@ -367,35 +368,52 @@ describe("D1Store（本機 D1）", () => {
   test("只讀發文在 24 小時內的內文計數（檔名依字串比較就是依發文時間），跟記憶體 store 一樣", async () => {
     const round = 1_800_000_000;
     const f = (posted) => `M.${posted}.A.ABC`;
-    const counts = { push: 9, boo: 0, arrow: 0 };
+    const c = [9, 0, 0, round - ROUND_SEC];
     const ops = [
       { type: "seen", board: "S", page: 1, round, rows: [{ file: f(round - 3600), title: "t", author: "u", posted: round - 3600, nrec: 20 }] },
-      { type: "detail", board: "S", file: f(round - 3600), round: round - ROUND_SEC, counts },
-      { type: "detail", board: "S", file: f(round - WINDOW_SEC + 60), round: round - ROUND_SEC, counts },
-      { type: "detail", board: "S", file: f(round - WINDOW_SEC - 60), round: round - ROUND_SEC, counts },
-      { type: "gone", board: "S", file: f(round - 30 * 3600), round: round - ROUND_SEC },
+      { type: "detailBoard", board: "S", round: round - ROUND_SEC, entries: { [f(round - 3600)]: c, [f(round - WINDOW_SEC + 60)]: c, [f(round - WINDOW_SEC - 60)]: c } },
     ];
     const d1 = new D1Store(raw);
     const mem = new MemoryStore();
     await d1.commit(ops);
     await mem.commit(ops);
     const got = await d1.candidates("S", round);
-    expect(got.detailRows).toBe(2);
-    expect(got.cands.map((c) => [c.file, c.push])).toEqual([[f(round - 3600), 9]]);
+    expect(got.entries).toEqual({ [f(round - 3600)]: c, [f(round - WINDOW_SEC + 60)]: c });
     expect(await mem.candidates("S", round)).toEqual(got);
   });
 
-  test("prune：刪本輪沒處理的板（keep 以外）的別輪頭條、別輪的搜尋頁、24 小時沒再抓的內文計數、24 小時前的人氣紀錄", async () => {
+  test("detail_board：finish 寫整列（插新列、更新都 1 列）；publish 的 detailPatch 只加不刪、round 取大的；跟記憶體 store 一樣", async () => {
+    const round = 1_800_000_000;
+    const db = metered(raw);
+    const d1 = new D1Store(db);
+    const mem = new MemoryStore();
+    const both = async (ops) => (await d1.commit(ops), await mem.commit(ops));
+    await both([{ type: "detailBoard", board: "S", round: round - ROUND_SEC, entries: { a: [1, 0, 0, round - ROUND_SEC], b: [2, 0, 0, round - ROUND_SEC] } }]);
+    await both([{ type: "detailBoard", board: "S", round, entries: { b: [3, 0, 0, round], c: [4, 0, 0, round] } }]);
+    expect(db.written).toEqual({ "INSERT INTO detail_board": 2 });
+    await both([{ type: "detailPatch", board: "S", round: round - ROUND_SEC, entries: { b: [5, 0, 0, round - ROUND_SEC], d: [6, 0, 0, round - ROUND_SEC] } }]);
+    await both([{ type: "detailPatch", board: "T", round, entries: { x: [7, 0, 0, round] } }]);
+    expect(db.written).toEqual({ "INSERT INTO detail_board": 4 });
+    const want = { b: [5, 0, 0, round - ROUND_SEC], c: [4, 0, 0, round], d: [6, 0, 0, round - ROUND_SEC] };
+    expect((await d1.candidates("S", round)).entries).toEqual(want);
+    expect((await mem.candidates("S", round)).entries).toEqual(want);
+    expect((await d1.candidates("T", round)).entries).toEqual({ x: [7, 0, 0, round] });
+    expect((await raw.prepare("SELECT board, round FROM detail_board ORDER BY board").all()).results).toEqual([
+      { board: "S", round },
+      { board: "T", round },
+    ]);
+  });
+
+  test("prune：刪本輪沒處理的板（keep 以外）的別輪頭條、別輪的搜尋頁、24 小時沒再寫的板的內文計數、24 小時前的人氣紀錄", async () => {
     const store = new D1Store(raw);
     const round = 1_800_000_000;
-    const counts = { push: 1, boo: 0, arrow: 0 };
+    // 舊的 detail 表（退回舊版用）不動
+    await raw.prepare("INSERT INTO detail (board, file, push, boo, arrow, detail_round) VALUES ('S', 'old', 1, 0, 0, 1)").run();
     await store.commit([
       { type: "seen", board: "S", page: 1, round, rows: [] },
       { type: "seen", board: "S", page: 2, round: round - ROUND_SEC, rows: [] },
-      { type: "detail", board: "S", file: "keep", round: round - DETAIL_KEEP_SEC, counts },
-      { type: "detail", board: "S", file: "old", round: round - DETAIL_KEEP_SEC - ROUND_SEC, counts },
-      { type: "gone", board: "S", file: "gone-now", round },
-      { type: "gone", board: "S", file: "gone-old", round: round - 2 * DETAIL_KEEP_SEC },
+      { type: "detailBoard", board: "S", round: round - DETAIL_KEEP_SEC, entries: { a: [1, 0, 0, round - DETAIL_KEEP_SEC] } },
+      { type: "detailBoard", board: "T", round: round - DETAIL_KEEP_SEC - ROUND_SEC, entries: { b: [1, 0, 0, round - DETAIL_KEEP_SEC - ROUND_SEC] } },
       { type: "headline", board: "S", nuser: 1, size: 1, round, updated: round, items: [] },
       { type: "headline", board: "T", nuser: 1, size: 1, round: round - ROUND_SEC, updated: round, items: [] },
       // K：本輪處理了但搜尋整個失敗 ⇒ 頭條還是上一輪的，在 keep 裡 ⇒ 留著
@@ -405,10 +423,11 @@ describe("D1Store（本機 D1）", () => {
     ]);
     const db = metered(raw);
     await new D1Store(db).commit([{ type: "prune", round, keep: ["S", "K"], detailBefore: round - DETAIL_KEEP_SEC, historyBefore: round - WINDOW_SEC }]);
-    expect(db.written).toEqual({ "DELETE FROM headline": 1, "DELETE FROM seen": 1, "DELETE FROM detail": 2, "DELETE FROM popularity": 2 });
+    expect(db.written).toEqual({ "DELETE FROM headline": 1, "DELETE FROM seen": 1, "DELETE FROM detail_board": 1, "DELETE FROM popularity": 2 });
     const all = async (sql) => (await raw.prepare(sql).all()).results;
     expect(await all("SELECT board, page FROM seen")).toEqual([{ board: "S", page: 1 }]);
-    expect(await all("SELECT file FROM detail ORDER BY file")).toEqual([{ file: "gone-now" }, { file: "keep" }]);
+    expect(await all("SELECT board FROM detail_board")).toEqual([{ board: "S" }]);
+    expect(await all("SELECT file FROM detail")).toEqual([{ file: "old" }]);
     expect(await all("SELECT board FROM headline ORDER BY board")).toEqual([{ board: "K" }, { board: "S" }]);
     expect(await all("SELECT board, slot FROM popularity")).toEqual([{ board: "S", slot: round - WINDOW_SEC + ROUND_SEC }]);
   });

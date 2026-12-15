@@ -1,13 +1,13 @@
 // 測試用的 store：介面同 src/store.js 的 D1Store，資料放記憶體（表的形狀照 schema.sql）。
-import { mergeCandidates, jobIdle, detailFloor } from "../src/store.js";
-import { headlineSize } from "../src/core.js";
+import { jobIdle } from "../src/store.js";
+import { headlineSize, detailFloor } from "../src/core.js";
 
 export class MemoryStore {
   constructor() {
     this.leaseUntil = 0;
     this.job = null;
     this.seen = new Map(); // `${board}/${page}` → { board, page, round, rows }
-    this.details = new Map(); // `${board}/${file}` → { board, file, push, boo, arrow, detailRound, goneRound }
+    this.boards = new Map(); // board → { round, v: { 檔名: [推, 噓, →, 哪一輪抓的] } }（detail_board）
     this.heads = new Map();
     this.popularity = new Map(); // `${board}/${slot}` → { board, slot, nuser }
     this.commits = 0;
@@ -43,8 +43,8 @@ export class MemoryStore {
       .sort((a, b) => a.page - b.page)
       .map((s) => structuredClone(s.rows));
     const floor = detailFloor(round);
-    const details = [...this.details.values()].filter((d) => d.board === board && d.file >= floor);
-    return { cands: mergeCandidates(pages, details, round), detailRows: details.length };
+    const v = this.boards.get(board)?.v ?? {};
+    return { pages, entries: structuredClone(Object.fromEntries(Object.entries(v).filter(([f]) => f >= floor))) };
   }
   async finishData(board, round, ops = []) {
     const c = await this.candidates(board, round, ops);
@@ -84,17 +84,13 @@ export class MemoryStore {
     let lost = false;
     this.written.push(...ops);
     for (const op of ops) {
-      const detail = (f) => {
-        const k = `${op.board}/${f}`;
-        if (!this.details.has(k)) this.details.set(k, { board: op.board, file: f, push: null, boo: null, arrow: null, detailRound: null, goneRound: null });
-        return this.details.get(k);
-      };
       if (op.type === "seen") {
         this.seen.set(`${op.board}/${op.page}`, { board: op.board, page: op.page, round: op.round, rows: structuredClone(op.rows) });
-      } else if (op.type === "detail") {
-        Object.assign(detail(op.file), { ...op.counts, detailRound: op.round });
-      } else if (op.type === "gone") {
-        detail(op.file).goneRound = op.round;
+      } else if (op.type === "detailBoard") {
+        this.boards.set(op.board, { round: op.round, v: structuredClone(op.entries) });
+      } else if (op.type === "detailPatch") {
+        const old = this.boards.get(op.board);
+        this.boards.set(op.board, { round: Math.max(old?.round ?? op.round, op.round), v: { ...old?.v, ...structuredClone(op.entries) } });
       } else if (op.type === "headline") {
         const { type: _t, ...h } = op;
         // cls／title 沒有 ⇒ 沿用舊的（跟 D1Store 的 coalesce 一樣）
@@ -108,7 +104,7 @@ export class MemoryStore {
         for (const [b, h] of this.heads) if (h.round !== op.round && !op.keep.includes(b)) this.heads.delete(b);
         for (const [k, p] of this.popularity) if (p.slot <= op.historyBefore) this.popularity.delete(k);
         for (const [k, s] of this.seen) if (s.round !== op.round) this.seen.delete(k);
-        for (const [k, d] of this.details) if (Math.max(d.detailRound ?? 0, d.goneRound ?? 0) < op.detailBefore) this.details.delete(k);
+        for (const [b, d] of this.boards) if (d.round < op.detailBefore) this.boards.delete(b);
       } else if (op.type === "job") {
         if (token === undefined || this.leaseUntil === token) this.job = structuredClone(op.job);
         else lost = true;

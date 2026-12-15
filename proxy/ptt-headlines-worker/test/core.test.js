@@ -55,10 +55,17 @@ import {
   HISTORY_SEC,
   OUTAGE_BOARDS,
   SEARCH_PAGE_MARK,
+  mergeCandidates,
+  detailFloor,
 } from "../src/core.js";
-import { mergeCandidates } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
 import { hotHtml, searchHtml, realSearchSample, articleHtml, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl } from "./fixtures.js";
+
+// store 裡這板本輪的 candidates（搜尋頁＋內文計數；不含 job 裡還沒 finish 的計數）。
+const candsOf = async (store, b, round) => {
+  const { pages, entries } = await store.candidates(b, round);
+  return mergeCandidates(pages, entries);
+};
 
 describe("純函式", () => {
   test("頭條大小：≥1000 ⇒ 25，否則 人氣/100 四捨五入", () => {
@@ -438,7 +445,8 @@ describe("tick", () => {
       return site(u);
     };
     const store = new MemoryStore();
-    await runRound(store, fakePtt(shifted), clockSleep(T0));
+    const ptt = fakePtt(shifted);
+    await runRound(store, ptt, clockSleep(T0));
     const ops = store.written;
 
     const seen = ops.filter((o) => o.type === "seen");
@@ -452,7 +460,7 @@ describe("tick", () => {
     expect(items.filter((i) => i.title === "四十")).toHaveLength(1);
     expect(items.find((i) => i.title === "四十").nrec).toBe(45); // 留較晚抓的那頁
     // 同一篇只抓一次內文
-    expect(ops.filter((o) => o.type === "detail" && o.file === moved.file)).toHaveLength(1);
+    expect(ptt.calls.filter((u) => u === articleUrl("Stock", moved.file))).toHaveLength(1);
   });
 
   test("內文頁 404（被刪）⇒ 本輪頭條不算這篇；下一輪又搜到、內文正常就回來", async () => {
@@ -462,9 +470,9 @@ describe("tick", () => {
     const store = new MemoryStore();
     const cs = clockSleep(T0);
     await runRound(store, fakePtt((u) => (deleted && u.includes(gone) ? undefined : site(u))), cs);
-    const slot = store.job.slot;
     expect((await store.headlines())[0].items.map((i) => i.title)).toEqual(["爆文", "十五", "二十小時"]);
-    expect(store.details.get(`Stock/${gone}`)).toMatchObject({ goneRound: slot, detailRound: null });
+    // 沒抓到計數 ⇒ 那板的列裡沒有這篇（下一輪又搜到就再抓）
+    expect(store.boards.get("Stock").v[gone]).toBeUndefined();
 
     deleted = false;
     cs.advance(ROUND_SEC * 1000);
@@ -472,25 +480,23 @@ describe("tick", () => {
     expect((await store.headlines())[0].items.map((i) => i.title)).toContain("四十");
   });
 
-  test("prune：收掉別輪的搜尋頁和 24 小時沒再抓的內文計數", async () => {
+  test("prune：收掉別輪的搜尋頁和 24 小時沒再寫的板的內文計數", async () => {
     expect(DETAIL_KEEP_SEC).toBe(24 * 3600);
     const store = new MemoryStore();
     const round = 1_800_000_000;
-    const counts = { push: 1, boo: 0, arrow: 0 };
+    const c = (r) => ({ a: [1, 0, 0, r] });
     await store.commit([
       { type: "seen", board: "S", page: 1, round, rows: [] },
       { type: "seen", board: "S", page: 2, round: round - ROUND_SEC, rows: [] },
-      { type: "detail", board: "S", file: "keep", round: round - DETAIL_KEEP_SEC, counts },
-      { type: "detail", board: "S", file: "keep-5h", round: round - 5 * 3600, counts },
-      { type: "detail", board: "S", file: "old", round: round - DETAIL_KEEP_SEC - ROUND_SEC, counts },
-      { type: "gone", board: "S", file: "gone-now", round },
-      { type: "gone", board: "S", file: "gone-old", round: round - DETAIL_KEEP_SEC - ROUND_SEC },
+      { type: "detailBoard", board: "Keep", round: round - DETAIL_KEEP_SEC, entries: c(round - DETAIL_KEEP_SEC) },
+      { type: "detailBoard", board: "Keep5h", round: round - 5 * 3600, entries: c(round - 5 * 3600) },
+      { type: "detailBoard", board: "Old", round: round - DETAIL_KEEP_SEC - ROUND_SEC, entries: c(round - DETAIL_KEEP_SEC - ROUND_SEC) },
     ]);
     // publish 交出的 prune
     store.job = { slot: round, now: round + 30, startedAt: round * 1000, queue: [{ t: "publish" }], boards: {}, fetches: 0, done: 99, errors: [] };
     await tick({ fetch: () => { throw new Error("不該抓"); }, store, ...clockSleep(round * 1000 + 30_000) });
     expect([...store.seen.keys()]).toEqual(["S/1"]);
-    expect([...store.details.keys()].sort()).toEqual(["S/gone-now", "S/keep", "S/keep-5h"]);
+    expect([...store.boards.keys()].sort()).toEqual(["Keep", "Keep5h"]);
   });
 });
 
@@ -621,7 +627,7 @@ describe("候選門檻與兩段搜尋", () => {
     }
     // candidates ＝ 24 小時內合格的文章，每篇一次（兩段都搜到的 nrec ≥ 11 年輕文章去重）
     const want = many.filter((r) => NOW - r.posted < WINDOW_SEC && r.nrec >= threshold(NOW - r.posted, s)).map((r) => r.file);
-    const { cands } = await store.candidates("Big", SLOT);
+    const cands = await candsOf(store, "Big", SLOT);
     expect(cands.map((c) => c.file).sort()).toEqual([...want].sort());
     const stored = [...store.seen.values()].reduce((n, x) => n + x.rows.length, 0);
     expect(stored).toBeGreaterThan(want.length); // 有重複
@@ -639,7 +645,7 @@ describe("候選門檻與兩段搜尋", () => {
       expect(new Set(calls.map(minOf))).toEqual(new Set([min]));
       expect([...store.seen.keys()].every((k) => Number(k.split("/")[1]) < PASS2_PAGE)).toBe(true);
       const want = many.filter((r) => NOW - r.posted < WINDOW_SEC && r.nrec >= min).length;
-      expect((await store.candidates("Big", SLOT)).cands).toHaveLength(want);
+      expect(await candsOf(store, "Big", SLOT)).toHaveLength(want);
     }
   });
 
@@ -690,7 +696,7 @@ describe("候選門檻與兩段搜尋", () => {
     const now2 = store.job.now;
     expect(store.job.boards.Mid.s).toBeCloseTo(score(1, rows[4].posted, now2));
     expect(searches(p2.calls).map(minOf)).toEqual([11, 2]);
-    const cands = (await store.candidates("Mid", store.job.slot)).cands.map((c) => c.title).sort();
+    const cands = (await candsOf(store, "Mid", store.job.slot)).map((c) => c.title).sort();
     expect(cands).toEqual(["A", "B", "C", "E"]);
     expect(p2.calls.some((u) => u.includes(rows[3].file))).toBe(false);
     expect(p1.calls.some((u) => u.includes(rows[3].file))).toBe(true);
@@ -902,12 +908,9 @@ describe("預估 pick／finish 的 CPU", () => {
     const store = new MemoryStore();
     seed(store, "Stock", 1);
     const rows = store.seen.get("Stock/1").rows;
-    const counts = { push: 20, boo: 0, arrow: 0 };
     const old = file(NOW - WINDOW_SEC - 3600, "ABC");
-    await store.commit([
-      ...rows.slice(0, 5).map((r) => ({ type: "detail", board: "Stock", file: r.file, round: SLOT - ROUND_SEC, counts })),
-      { type: "detail", board: "Stock", file: old, round: SLOT - ROUND_SEC, counts },
-    ]);
+    const entries = Object.fromEntries([...rows.slice(0, 5).map((r) => r.file), old].map((f) => [f, [20, 0, 0, SLOT - ROUND_SEC]]));
+    await store.commit([{ type: "detailBoard", board: "Stock", round: SLOT - ROUND_SEC, entries }]);
     expect(predictCost({ t: "pick", b: "Stock", rows: 20 }, false)).toBeCloseTo(CPU_COST.store + CPU_COST.row * 40);
     // 舊版 job 的 pick 只帶頁數：頁數 × 20 列
     expect(predictCost({ t: "pick", b: "Stock", pages: 1 }, false)).toBeCloseTo(CPU_COST.store + CPU_COST.row * 40);
@@ -1349,6 +1352,130 @@ describe("child 的診斷 log", () => {
   });
 });
 
+describe("內文計數一板一列（detail_board）", () => {
+  const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  const f1 = file(NOW - 1800, "001"); // 爆文：抓得到
+  const f2 = file(NOW - 3600, "0FF"); // 被刪（404）
+  const kept = file(NOW - 7200, "003"); // 上一輪抓過、這輪不抓
+  const old = file(SLOT - WINDOW_SEC - 60, "OLD"); // 發文已超過 24 小時
+  const row = (f, nrec) => ({ file: f, title: f.slice(-3), author: "u", posted: Number(f.split(".")[1]), nrec });
+  const withJob = (store, queue) => {
+    store.job = { slot: SLOT, now: NOW, startedAt: T0, queue, boards: { Stock: { nuser: 4437, size: 25 } }, fetches: 0, done: 99, errors: [] };
+  };
+  const step = (store) => tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
+
+  test("detail 不寫 D1，計數放在 job.counts；finish 疊上 D1 那列、寫回一列（不留超過 24 小時的），清掉 job.counts[板]", async () => {
+    const store = new MemoryStore();
+    store.seen.set("Stock/1", { board: "Stock", page: 1, round: SLOT, rows: [row(f1, 100), row(f2, 40), row(kept, 15)] });
+    store.boards.set("Stock", { round: SLOT - ROUND_SEC, v: { [kept]: [16, 1, 3, SLOT - ROUND_SEC], [old]: [9, 9, 9, SLOT - WINDOW_SEC] } });
+    withJob(store, [{ t: "detail", b: "Stock", f: f1 }, { t: "detail", b: "Stock", f: f2 }, { t: "finish", b: "Stock" }]);
+
+    await step(store);
+    await step(store);
+    expect(store.written.filter((o) => o.type !== "job")).toEqual([]);
+    expect(store.job.counts).toEqual({ Stock: { [f1]: [300, 10, 100], [f2]: 0 } });
+
+    await step(store);
+    expect(store.written.filter((o) => o.type === "detailBoard")).toEqual([
+      { type: "detailBoard", board: "Stock", round: SLOT, entries: { [kept]: [16, 1, 3, SLOT - ROUND_SEC], [f1]: [300, 10, 100, SLOT] } },
+    ]);
+    expect(store.job.counts).toEqual({});
+    // 被刪的不在頭條；抓到的用本輪的計數，上一輪抓的用 D1 的
+    const items = (await store.headlines())[0].items;
+    expect(items.map((i) => [i.title, i.push])).toEqual([
+      ["001", 300],
+      ["003", 16],
+    ]);
+  });
+
+  test("這板本輪沒抓到內文（都不到期、或都被刪）：finish 不寫那列", async () => {
+    const store = new MemoryStore();
+    store.seen.set("Stock/1", { board: "Stock", page: 1, round: SLOT, rows: [row(kept, 15)] });
+    store.boards.set("Stock", { round: SLOT - ROUND_SEC, v: { [kept]: [16, 1, 3, SLOT - ROUND_SEC] } });
+    withJob(store, [{ t: "finish", b: "Stock" }]);
+    store.job.counts = { Stock: { [f2]: 0 } };
+    await step(store);
+    expect(store.written.filter((o) => o.type !== "job" && o.type !== "headline")).toEqual([]);
+    expect(store.boards.get("Stock").round).toBe(SLOT - ROUND_SEC);
+    expect(store.job.counts).toEqual({});
+  });
+
+  test("舊版開始的一輪（job 沒有 counts）：pick／finish 當作沒有，detail 照常記", async () => {
+    const store = new MemoryStore();
+    store.seen.set("Stock/1", { board: "Stock", page: 1, round: SLOT, rows: [row(f1, 100)] });
+    withJob(store, [{ t: "pick", b: "Stock", rows: 1 }]);
+    await step(store);
+    expect(store.job.queue.map((t) => t.t)).toEqual(["detail", "finish"]);
+    expect(store.job.counts).toBeUndefined();
+    await step(store);
+    expect(store.job.counts).toEqual({ Stock: { [f1]: [300, 10, 100] } });
+    withJob(store, [{ t: "finish", b: "Stock" }]);
+    await step(store);
+    expect(store.written.some((o) => o.type === "detailBoard")).toBe(false);
+  });
+
+  test("child 在 finish 之後、寫 job 之前被中止：重做的 finish 寫一樣的列", async () => {
+    const store = new MemoryStore();
+    store.seen.set("Stock/1", { board: "Stock", page: 1, round: SLOT, rows: [row(f1, 100), row(kept, 15)] });
+    store.boards.set("Stock", { round: SLOT - ROUND_SEC, v: { [kept]: [16, 1, 3, SLOT - ROUND_SEC] } });
+    withJob(store, [{ t: "finish", b: "Stock" }]);
+    store.job.counts = { Stock: { [f1]: [300, 10, 100] } };
+    // 第一次 finish 的寫入進了 D1、job 沒寫：同一個 job 再做一次，讀到的列已經疊過
+    const job = structuredClone(store.job);
+    await step(store);
+    store.job = job;
+    store.written.length = 0;
+    await step(store);
+    const rows = store.written.filter((o) => o.type === "detailBoard");
+    expect(rows).toEqual([{ type: "detailBoard", board: "Stock", round: SLOT, entries: { [kept]: [16, 1, 3, SLOT - ROUND_SEC], [f1]: [300, 10, 100, SLOT] } }]);
+    expect(store.boards.get("Stock").v).toEqual(rows[0].entries);
+  });
+
+  test("finish 一直失敗、放棄了：publish 把 job.counts 裡的寫進那板的列，下一輪抓的內文跟沒失敗一樣", async () => {
+    const twoRounds = async (failing) => {
+      const store = new MemoryStore();
+      const finishData = store.finishData.bind(store);
+      store.finishData = async (b, r, ops) => {
+        if (failing && b === "Stock") throw new Error("D1 壞了");
+        return finishData(b, r, ops);
+      };
+      const cs = clockSleep(T0);
+      await runRound(store, fakePtt(siteFor()), cs);
+      const errors = store.job.errors.map((e) => e.task.t);
+      expect(store.job.counts).toBeUndefined();
+      const v = store.boards.get("Stock")?.v;
+      failing = false;
+      cs.advance(ROUND_SEC * 1000);
+      const ptt = fakePtt(siteFor());
+      await runRound(store, ptt, cs);
+      return { errors, v, details: ptt.calls.filter((u) => u.includes("/M.")) };
+    };
+    const ok = await twoRounds(false);
+    const gaveUp = await twoRounds(true);
+    expect(gaveUp.errors).toEqual(["finish"]);
+    expect(gaveUp.v).toEqual(ok.v);
+    expect(gaveUp.details).toEqual(ok.details);
+  });
+
+  test("publish：job.counts 清掉；24 小時沒再寫的板刪掉", async () => {
+    const store = new MemoryStore();
+    store.boards.set("Gone", { round: SLOT - DETAIL_KEEP_SEC - ROUND_SEC, v: { a: [1, 0, 0, 1] } });
+    store.boards.set("Live", { round: SLOT - DETAIL_KEEP_SEC, v: { a: [1, 0, 0, 1] } });
+    withJob(store, [{ t: "publish" }]);
+    store.job.counts = { Live: { b: [2, 0, 0], c: 0 }, Other: { d: 0 } };
+    await step(store);
+    expect(store.job.counts).toBeUndefined();
+    expect(store.written.filter((o) => o.type === "detailPatch")).toEqual([{ type: "detailPatch", board: "Live", round: SLOT, entries: { b: [2, 0, 0, SLOT] } }]);
+    expect([...store.boards.keys()].sort()).toEqual(["Live"]);
+    expect(store.boards.get("Live")).toEqual({ round: SLOT, v: { a: [1, 0, 0, 1], b: [2, 0, 0, SLOT] } });
+  });
+
+  test("detailFloor：發文在本輪 24 小時內的檔名才 ≥ 它", () => {
+    expect(file(SLOT - WINDOW_SEC + 1, "A") >= detailFloor(SLOT)).toBe(true);
+    expect(file(SLOT - WINDOW_SEC - 1, "A") >= detailFloor(SLOT)).toBe(false);
+  });
+});
+
 describe("mergeCandidates", () => {
   const row = (f, nrec, title = f) => ({ file: f, title, author: "u", posted: 1, nrec });
   test("依 file 去重（留後面那頁）、合併內文計數、略過本輪 404 的", () => {
@@ -1357,13 +1484,13 @@ describe("mergeCandidates", () => {
       [row("a", 20), row("b", 30, "舊")],
       [row("b", 31, "新"), row("c", 40), row("d", 50)],
     ];
-    const details = [
-      { file: "b", push: 9, boo: 1, arrow: 2, detailRound: round, goneRound: null },
-      { file: "c", push: null, boo: null, arrow: null, detailRound: null, goneRound: round },
-      { file: "d", push: 5, boo: 0, arrow: 0, detailRound: round - ROUND_SEC, goneRound: round - ROUND_SEC },
-      { file: "z", push: 1, boo: 1, arrow: 1, detailRound: round, goneRound: null }, // 本輪沒搜到 ⇒ 不算
-    ];
-    expect(mergeCandidates(pages, details, round)).toEqual([
+    const entries = {
+      b: [9, 1, 2, round],
+      c: [3, 0, 0, round - ROUND_SEC], // 本輪 404
+      d: [5, 0, 0, round - ROUND_SEC],
+      z: [1, 1, 1, round], // 本輪沒搜到 ⇒ 不算
+    };
+    expect(mergeCandidates(pages, entries, new Set(["c"]))).toEqual([
       { file: "a", title: "a", author: "u", posted: 1, nrec: 20, push: null, boo: null, arrow: null, detailRound: null },
       { file: "b", title: "新", author: "u", posted: 1, nrec: 31, push: 9, boo: 1, arrow: 2, detailRound: round },
       { file: "d", title: "d", author: "u", posted: 1, nrec: 50, push: 5, boo: 0, arrow: 0, detailRound: round - ROUND_SEC },

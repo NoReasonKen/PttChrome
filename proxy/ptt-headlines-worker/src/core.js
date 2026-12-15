@@ -43,6 +43,9 @@ import { Buffer } from "node:buffer";
 export const PTT = "https://www.ptt.cc";
 export const HOT_URL = `${PTT}/bbs/hotboards.html`;
 export const WINDOW_SEC = 24 * 3600;
+// 只用發文在本輪 24 小時內的內文計數：檔名 M.<10 位秒數>.A.XXX 依字串比較就是依發文時間。
+// 早於 24 小時的不會是候選文章，store 讀的時候濾掉（省下解析的 CPU），finish 寫回時也不留。
+export const detailFloor = (round) => `M.${round - WINDOW_SEC}`;
 // 本輪（slot）已做完：跟 store.acquire 的 SQL 條件一致（finishedAt 不是 null 且 slot ≥ 本輪）。
 export const jobIdle = (job, slot) => job?.finishedAt != null && job.slot >= slot;
 // 分數的時間衰減：分子 / (小時 + DECAY_OFFSET)^DECAY_POWER。2026-12-14 由 (小時 + 1) 改成 (小時 + 1.5)
@@ -85,7 +88,7 @@ export const LEASE_MS = FANOUT_WALL_MS + CHILD_WALL_MS + FETCH_TIMEOUT_MS + 5000
 export const RELEASED_AFTER_KILL = -1;
 // 跨 child（不同機器）的請求間隔多留的毫秒：job.lastFetchAt 是上一個 child 那台機器的時鐘。
 export const SKEW_MS = 50;
-// 內文計數（detail 表）留多久：publish 時刪掉 detail_round 早於本輪 − DETAIL_KEEP_SEC 的列。
+// 內文計數（detail_board 表，一板一列）留多久：publish 時刪掉最後一次寫入早於本輪 − DETAIL_KEEP_SEC 的板。
 // 24 小時內的文章一定在這段時間內抓過（最長間隔 120 分鐘），所以最後一次的計數一直用得到。
 export const DETAIL_KEEP_SEC = 24 * 3600;
 // 每段搜尋最多翻幾頁。
@@ -437,8 +440,8 @@ const HANDLERS = {
 
   // ops：還沒寫進 D1 的寫入（tick 的 READING），跟讀取放在同一個 batch。
   async pick({ b }, { store, job, rowsRead, ops }) {
-    const { cands, detailRows } = await store.candidates(b, job.slot, ops);
-    const n = cands.length + detailRows;
+    const { cands, entries } = candidatesOf(await store.candidates(b, job.slot, ops), job, b);
+    const n = cands.length + entries;
     rowsRead(n);
     const files = pickDetail(cands, job.now, job.slot);
     // finish 讀的列數 ＝ pick 讀到的 ＋ 這輪新增的內文列（從沒抓過的文章；內文頁 404 也會多一列）。
@@ -449,38 +452,61 @@ const HANDLERS = {
     return { next: [...files.map((f) => ({ t: "detail", b, f, n: commentsOf(byFile.get(f)) })), { t: "finish", b, n: n + added }] };
   },
 
+  // 抓到的計數先記在 job.counts[板][檔名]（[推, 噓, →]；被刪了 ⇒ 0），不寫 D1：這板 finish 時一次寫進
+  // detail_board 的一列（一板一列，不是一篇一列）。job 照常每幾個 task 寫一次，child 被中止時重做的跟以前一樣。
   async detail({ b, f }, { get, job, read }) {
     const url = articleUrl(b, f);
     const res = await get(url);
     // 被刪了 ⇒ 本輪的 candidates 不算這篇（finish 不放進頭條）。
-    if (res.status === 404) return { ops: [{ type: "gone", board: b, file: f, round: job.slot }] };
+    if (res.status === 404) {
+      countsOf(job, b)[f] = 0;
+      return {};
+    }
     if (!res.ok) throw new HttpError(url, res.status);
     const bytes = new Uint8Array(await res.arrayBuffer());
     read(bytes.byteLength);
-    return { ops: [{ type: "detail", board: b, file: f, round: job.slot, counts: countTags(bytes) }] };
+    const { push, boo, arrow } = countTags(bytes);
+    countsOf(job, b)[f] = [push, boo, arrow];
+    return {};
   },
 
+  // 寫這板的內文計數（D1 那列疊上本輪 job.counts 裡的，只留發文在 24 小時內的），清掉 job.counts[b]：兩個在同一次
+  // flush 寫進 D1（寫入在前、job 在後）。這板本輪沒抓到內文 ⇒ 不寫（那列沒變）。
   async finish({ b }, { store, job, rowsRead, ops }) {
     const { nuser, size, cls, title } = job.boards[b];
     // 還沒寫進 D1 的寫入、candidates 和上一輪頭條一次（一個 D1 呼叫）。
-    const { cands, prev, detailRows } = await store.finishData(b, job.slot, ops);
-    rowsRead(cands.length + detailRows);
-    const items = buildHeadline({ cands, prev, size, now: job.now });
-    return {
-      ops: [
-        items.length
-          ? { type: "headline", board: b, nuser, size, cls, title, round: job.slot, updated: job.now, items }
-          : { type: "dropHeadline", board: b },
-      ],
-    };
+    const data = await store.finishData(b, job.slot, ops);
+    const { cands, entries, merged } = candidatesOf(data, job, b);
+    rowsRead(cands.length + entries);
+    const items = buildHeadline({ cands, prev: data.prev, size, now: job.now });
+    const out = [
+      items.length
+        ? { type: "headline", board: b, nuser, size, cls, title, round: job.slot, updated: job.now, items }
+        : { type: "dropHeadline", board: b },
+    ];
+    if (Object.values(job.counts?.[b] ?? {}).some(Array.isArray)) {
+      const floor = detailFloor(job.slot);
+      const keep = Object.fromEntries(Object.entries(merged).filter(([f]) => f >= floor));
+      out.push({ type: "detailBoard", board: b, round: job.slot, entries: keep });
+    }
+    if (job.counts) delete job.counts[b];
+    return { ops: out };
   },
 
-  // 收掉本輪沒處理的板（24 小時內最高人氣不到 50）的頭條、別輪的搜尋頁、超過 DETAIL_KEEP_SEC 沒再抓的
-  // 內文計數（文章已超過 24 小時，不會再用）和超過 HISTORY_SEC 的人氣紀錄。
+  // 收掉本輪沒處理的板（24 小時內最高人氣不到 50）的頭條、別輪的搜尋頁、24 小時沒再寫的板的內文計數
+  // （那板的文章都已超過 24 小時，不會再用）和超過 HISTORY_SEC 的人氣紀錄。
   // keep：本輪處理的板。搜尋整個失敗的板沒有 finish，頭條還是上一輪的（round 不是本輪），靠 keep 留下來。
+  // job.counts 裡還有的（finish 放棄了的板）照樣寫進那板的列（detailPatch：只加不刪），下一輪不重抓，
+  // 跟以前一篇一列、抓到就寫的時候一樣。
   async publish(_task, { job }) {
+    const left = Object.entries(job.counts ?? {}).flatMap(([b, counts]) => {
+      const entries = Object.fromEntries(Object.entries(counts).flatMap(([f, c]) => (Array.isArray(c) ? [[f, [...c, job.slot]]] : [])));
+      return Object.keys(entries).length ? [{ type: "detailPatch", board: b, round: job.slot, entries }] : [];
+    });
+    delete job.counts;
     return {
       ops: [
+        ...left,
         {
           type: "prune",
           round: job.slot,
@@ -492,6 +518,50 @@ const HANDLERS = {
     };
   },
 };
+
+// job.counts[b]（沒有就建；舊版開始的一輪沒有 job.counts）。
+const countsOf = (job, b) => ((job.counts ??= {})[b] ??= {});
+
+// 搜尋頁＋內文計數合成 candidates。列表翻頁時有新文章擠進來，同一篇可能出現在
+// 相鄰兩頁，也可能兩段搜尋（searchPlan）都搜到 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新；
+// 第二段的頁碼加 PASS2_PAGE，排在第一段之後）。gone（本輪內文頁 404）的不算。
+// entries：{ 檔名: [推, 噓, →, 哪一輪抓的] }。search 只存合格（qualifies）的列，這裡不再濾門檻。
+export function mergeCandidates(pages, entries, gone = new Set()) {
+  const out = new Map();
+  for (const rows of pages) {
+    for (const r of rows) {
+      if (gone.has(r.file)) continue;
+      const d = entries[r.file];
+      out.set(r.file, {
+        file: r.file,
+        title: r.title,
+        author: r.author,
+        posted: r.posted,
+        nrec: r.nrec,
+        push: d?.[0] ?? null,
+        boo: d?.[1] ?? null,
+        arrow: d?.[2] ?? null,
+        detailRound: d?.[3] ?? null,
+      });
+    }
+  }
+  return [...out.values()];
+}
+
+// D1 讀到的這板（store.candidates／finishData：{ pages, entries }）疊上本輪還在 job.counts[b] 的計數（還沒 finish
+// 的；一般只有 finish 時有，pick 時只有 child 被中止、重做的時候才有），合成 candidates。
+// 回傳 { cands, entries（讀到幾篇的內文計數，CPU 估計用）, merged（疊好的，finish 寫回 D1）}。
+// 本輪 404 的不算進 candidates，D1 裡舊的計數照樣留著（以前一篇一列時，gone_round 也不清掉內文計數；
+// 被刪的文章也不會再出現在搜尋結果）。
+function candidatesOf({ pages, entries }, job, b) {
+  const merged = { ...entries };
+  const gone = new Set();
+  for (const [f, c] of Object.entries(job.counts?.[b] ?? {})) {
+    if (Array.isArray(c)) merged[f] = [...c, job.slot];
+    else gone.add(f);
+  }
+  return { cands: mergeCandidates(pages, merged, gone), entries: Object.keys(entries).length, merged };
+}
 
 const searchTask = (b, p, pass, rows) => (pass === 2 ? { t: "search", b, p, pass, rows } : { t: "search", b, p, rows });
 
@@ -548,7 +618,8 @@ export function commentsOf(c) {
 // task 開始前估它的 CPU（ms）：開始前的 flush（needFlush：小心模式每個 task 前寫一次 job）＋
 // - pick／finish：handler 的 1 次 D1 ＋ 讀到的列數（搜尋結果＋內文計數）。還沒寫進 D1 的寫入（前面 task 的 ops）跟這次
 //   讀取在同一個 batch（不先 flush、不多一次 D1）。pick 用 search 存的列數 × 2：每篇候選文章
-//   大多有一列內文計數（到期的都抓、留 24 小時）；兩段都搜到的文章在兩段各存一列，都算（多估一點）。
+//   大多有一筆內文計數（到期的都抓、留 24 小時；2026-12-16 起一板一列，「列數」算的是裡面的篇數，
+//   解析一篇的 JSON 跟以前讀一列差不多）；兩段都搜到的文章在兩段各存一列，都算（多估一點）。
 //   舊版 job 的 pick 只帶頁數 ⇒ 頁數 × 20 × 2。finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
 // - detail：fetch ＋ 讀內文頁（pageBytes(n)，n 是 pick 給的推文數；舊版 job 沒帶的當 0）。大的爆文頁不會在
 //   預算快用完時才開始，留給下一個 child（有完整的預算；不是第一個的 child 一定至少做一個 task）。

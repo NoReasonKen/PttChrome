@@ -7,48 +7,16 @@
 // D1 免費方案一天最多寫 10 萬列，所以寫入照「列數」設計（2026-12-01 實測 wrangler d1 insights）：
 // - 搜尋結果一頁一列（seen，rows 是 JSON），不再每篇文章一列：原本每輪每篇都因 seen_round 改變重寫一次，
 //   約 980 列／輪，改成約等於搜尋頁數。
-// - 內文計數另存 detail，用 upsert，不必先有文章列。
+// - 內文計數一板一列（detail_board，v 是 { 檔名: [推, 噓, →, 哪一輪抓的] }）：抓到的先放在 job，這板 finish 時
+//   寫一次，不是一篇一列（以前的 detail 表約 490 列／輪）。舊的 detail 表不再讀寫，留著當退回舊版的資料。
 // - seen／detail／headline 用 ON CONFLICT DO UPDATE 而不是 INSERT OR REPLACE：主鍵不是 INTEGER 的表另有
 //   主鍵索引，REPLACE 和插新列都算 2 列，原地更新只算 1 列（本機 miniflare 實測）。
-//   detail 用 WITHOUT ROWID（沒有另外的主鍵索引），插新列也只算 1 列。
+//   detail_board 用 WITHOUT ROWID（沒有另外的主鍵索引），插新列也只算 1 列。
 //   job 的主鍵是 INTEGER（就是 rowid），REPLACE 只算 1 列，不用改。
-import { WINDOW_SEC } from "./core.js";
+import { detailFloor } from "./core.js";
 
 // 測試的記憶體 store 用。
 export { jobIdle } from "./core.js";
-
-// 搜尋頁（依頁碼）＋內文計數合成 candidates。列表翻頁時有新文章擠進來，同一篇可能出現在
-// 相鄰兩頁，也可能兩段搜尋（core.js searchPlan）都搜到 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新；
-// 第二段的頁碼加 PASS2_PAGE，排在第一段之後）。本輪內文頁 404（gone_round ＝ round）的不算。
-// search 只存合格（qualifies）的列，這裡不再濾門檻。
-export function mergeCandidates(pages, details, round) {
-  const byFile = new Map(details.map((d) => [d.file, d]));
-  const out = new Map();
-  for (const rows of pages) {
-    for (const r of rows) {
-      const d = byFile.get(r.file);
-      if (d?.goneRound === round) continue;
-      out.set(r.file, {
-        file: r.file,
-        title: r.title,
-        author: r.author,
-        posted: r.posted,
-        nrec: r.nrec,
-        push: d?.push ?? null,
-        boo: d?.boo ?? null,
-        arrow: d?.arrow ?? null,
-        detailRound: d?.detailRound ?? null,
-      });
-    }
-  }
-  return [...out.values()];
-}
-
-// candidates 只讀發文在本輪 24 小時內的內文計數：檔名 M.<10 位秒數>.A.XXX 依字串比較就是依發文時間，
-// 走主鍵 (board, file) 的範圍。內文計數最後一次抓之後還留 24 小時（DETAIL_KEEP_SEC），表裡約有兩天的文章，
-// 早於 24 小時的不會是候選文章，不讀省下 Worker 解析這些列的 CPU。
-export const detailFloor = (round) => `M.${round - WINDOW_SEC}`;
-
 
 export class D1Store {
   constructor(db) {
@@ -95,13 +63,13 @@ export class D1Store {
     return r ? JSON.parse(r.v) : null;
   }
 
-  // 一個 batch 讀本輪這板的搜尋頁和這板的內文計數，在 JS 合併（mergeCandidates）。
+  // 一個 batch 讀本輪這板的搜尋頁和這板的內文計數（core.js 疊上 job 裡的、合成 candidates）。
   // ops：還沒寫進 D1 的寫入（core.tick 的 pending），放在同一個 batch 的前面（讀得到它們），不多一次 D1。
-  // 回傳 { cands, detailRows }：detailRows ＝讀到幾列內文計數（core 的 CPU 估計要算進去）。
+  // 回傳 { pages: 每頁的列, entries: { 檔名: [推, 噓, →, 哪一輪抓的] } }，只有發文在本輪 24 小時內的（detailFloor）。
   async candidates(board, round, ops = []) {
     const w = this.#writes(ops);
     const [s, d] = (await this.db.batch([...w, ...this.#candidateStmts(board, round)])).slice(w.length);
-    return this.#merge(s, d, round);
+    return this.#parse(s, d, round);
   }
 
   // finish 用：（ops 的寫入、）candidates ＋ 這板上一輪頭條的 items，同一個 batch（一個 subrequest）。
@@ -115,28 +83,22 @@ export class D1Store {
       ])
     ).slice(w.length);
     const r = h.results[0];
-    return { ...this.#merge(s, d, round), prev: r ? JSON.parse(r.items) : [] };
+    return { ...this.#parse(s, d, round), prev: r ? JSON.parse(r.items) : [] };
   }
 
   #candidateStmts(board, round) {
     return [
       this.db.prepare("SELECT rows FROM seen WHERE board = ?1 AND round = ?2 ORDER BY page").bind(board, round),
-      this.db
-        .prepare(
-          "SELECT file, push, boo, arrow, detail_round AS detailRound, gone_round AS goneRound FROM detail WHERE board = ?1 AND file >= ?2",
-        )
-        .bind(board, detailFloor(round)),
+      this.db.prepare("SELECT v FROM detail_board WHERE board = ?1").bind(board),
     ];
   }
 
-  #merge(s, d, round) {
+  #parse(s, d, round) {
+    const floor = detailFloor(round);
+    const v = d.results[0] ? JSON.parse(d.results[0].v) : {};
     return {
-      cands: mergeCandidates(
-        s.results.map((r) => JSON.parse(r.rows)),
-        d.results,
-        round,
-      ),
-      detailRows: d.results.length,
+      pages: s.results.map((r) => JSON.parse(r.rows)),
+      entries: Object.fromEntries(Object.entries(v).filter(([f]) => f >= floor)),
     };
   }
 
@@ -203,24 +165,25 @@ export class D1Store {
             )
             .bind(op.board, op.page, op.round, JSON.stringify(op.rows)),
         ];
-      case "detail":
+      case "detailBoard":
+        // finish：這板疊好的整列（發文超過 24 小時的已經濾掉）。
         return [
           db
             .prepare(
-              `INSERT INTO detail (board, file, push, boo, arrow, detail_round) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-               ON CONFLICT (board, file) DO UPDATE SET
-                 push = excluded.push, boo = excluded.boo, arrow = excluded.arrow, detail_round = excluded.detail_round`,
+              `INSERT INTO detail_board (board, round, v) VALUES (?1, ?2, ?3)
+               ON CONFLICT (board) DO UPDATE SET round = excluded.round, v = excluded.v`,
             )
-            .bind(op.board, op.file, op.counts.push, op.counts.boo, op.counts.arrow, op.round),
+            .bind(op.board, op.round, JSON.stringify(op.entries)),
         ];
-      case "gone":
+      case "detailPatch":
+        // publish：finish 放棄了的板，本輪抓到的加進那列（json_patch：同一篇蓋掉，其他的留著）。
         return [
           db
             .prepare(
-              `INSERT INTO detail (board, file, gone_round) VALUES (?1, ?2, ?3)
-               ON CONFLICT (board, file) DO UPDATE SET gone_round = excluded.gone_round`,
+              `INSERT INTO detail_board (board, round, v) VALUES (?1, ?2, ?3)
+               ON CONFLICT (board) DO UPDATE SET round = max(round, excluded.round), v = json_patch(v, excluded.v)`,
             )
-            .bind(op.board, op.file, op.round),
+            .bind(op.board, op.round, JSON.stringify(op.entries)),
         ];
       case "headline":
         // cls／title 只有本輪 hotboards.html 列出的板才有；沒有（null）⇒ 沿用表裡的。
@@ -257,9 +220,8 @@ export class D1Store {
           db.prepare("DELETE FROM popularity WHERE slot <= ?1").bind(op.historyBefore),
           // 頁數比上一輪少時，多出來的舊頁。
           db.prepare("DELETE FROM seen WHERE round <> ?1").bind(op.round),
-          db
-            .prepare("DELETE FROM detail WHERE max(coalesce(detail_round, 0), coalesce(gone_round, 0)) < ?1")
-            .bind(op.detailBefore),
+          // 24 小時沒再寫的板（舊的 detail 表不動）。
+          db.prepare("DELETE FROM detail_board WHERE round < ?1").bind(op.detailBefore),
         ];
       case "job": {
         // json：tick 已經序列化過（順便記長度），不再做一次。
