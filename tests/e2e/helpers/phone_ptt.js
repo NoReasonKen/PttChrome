@@ -20,8 +20,10 @@
 //   or `boardSize` articles), PTT's cursor kept per board. A page is the
 //   terminal's rows less four; `t` tags and moves down, `v` then `w` marks
 //   read up to the cursor, `Q` shows the article's info box, Ctrl-Q its
-//   author, `s<board>` Enter reloads the list where the cursor is (the
-//   refresh, screen_refresh.js), Enter opens the article, ← goes back to the
+//   author, `s` asks for a board name (bbs.c#do_select: the main menu's
+//   prompt over the list's first two rows) and `<board>` Enter there, or
+//   `s<board>` Enter in one send, reloads the list where the cursor is (the
+//   refresh, screen_refresh.js); Enter opens the article, ← goes back to the
 //   board list it was entered from.
 // - Title search (read.c#select_read, `/`): the prompt 搜尋標題: on the last
 //   row, then the results, the articles whose title holds the words
@@ -299,23 +301,26 @@ function pttModel(opts) {
       d += at(menu.firstRow + i + 1) + ' '.repeat(20) + (i === menu.cursor ? '>' : ' ') + ' ' + t;
     });
     d += at(rowsNow()) + REV + pad(menu.status, 79 - width(menu.right)) + menu.right + OFF;
-    if (state.surface === 'boardPrompt') {
-      d += at(1) + REV + '【 選擇看板 】' + OFF + '\x1b[K' + at(2) + BOARD_PROMPT + state.typed + '\x1b[K';
-      if (state.listing) {
-        // clrtobot under the prompt, printdash(COMPLETE_LIST_TITLE), then
-        // ShowVector's columns. Rows are cleared one by one, as pfterm
-        // sends them (its only ESC[J is followed by a cursor move).
-        for (let r = 3; r <= rowsNow(); r++) d += at(r) + '\x1b[K';
-        d += at(3) + '─'.repeat(15) + ' 相關資訊一覽表 ' + '─'.repeat(16);
-        const per = rowsNow() - 4;
-        state.listing.slice(0, per * 5).forEach((n, i) => { d += at(4 + (i % per), 1 + 16 * Math.floor(i / per)) + n; });
-      }
-      return d + at(2, width(BOARD_PROMPT) + state.typed.length + 1);
-    }
+    if (state.surface === 'boardPrompt') return d + boardPromptFrame();
     return d + at(menu.firstRow + menu.cursor + 1, 21);
   };
+  // do_select's prompt, drawn over the first two rows of the screen it was
+  // asked from (the main menu or an article list).
+  const boardPromptFrame = () => {
+    let d = at(1) + REV + '【 選擇看板 】' + OFF + '\x1b[K' + at(2) + BOARD_PROMPT + state.typed + '\x1b[K';
+    if (state.listing) {
+      // clrtobot under the prompt, printdash(COMPLETE_LIST_TITLE), then
+      // ShowVector's columns. Rows are cleared one by one, as pfterm
+      // sends them (its only ESC[J is followed by a cursor move).
+      for (let r = 3; r <= rowsNow(); r++) d += at(r) + '\x1b[K';
+      d += at(3) + '─'.repeat(15) + ' 相關資訊一覽表 ' + '─'.repeat(16);
+      const per = rowsNow() - 4;
+      state.listing.slice(0, per * 5).forEach((n, i) => { d += at(4 + (i % per), 1 + 16 * Math.floor(i / per)) + n; });
+    }
+    return d + at(2, width(BOARD_PROMPT) + state.typed.length + 1);
+  };
 
-  // surface: menu | boardPrompt | boardList | keyword | vmsg | note | poll |
+  // surface: menu | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
   // articleList | article (`info`: its Q box) | listInfo | query |
   // markReadPrompt | searchPrompt | listBox (`box`: its text). `stack`: the
   // board lists opened, the one shown last (none on the main menu); `board`:
@@ -325,14 +330,16 @@ function pttModel(opts) {
   const state = {
     stack: opts.home ? [] : [{ kind: opts.kind, rows: [...opts.rows], cursor: opts.cursor, counts: opts.counts }],
     surface: opts.home ? 'menu' : 'boardList', board: null, boardFrom: 'boardList', open: null, typed: '', queryUser: null,
-    sent: [], hold: false, held: [], reorders: 0, za: false, listing: null
+    sent: [], hold: false, held: [], reorders: 0, za: false, listing: null, promptFrom: 'menu'
   };
   if (opts.board) {
     state.board = boardOf(opts.board);
     state.surface = 'articleList';
   }
+  const listPrompt = () => state.surface === 'boardPrompt' && state.promptFrom === 'articleList';
   const frame = () => encode('') + (
-    state.surface === 'menu' || state.surface === 'boardPrompt' ? encode(menuFrame())
+    listPrompt() ? articleListFrame() + encode(boardPromptFrame())
+      : state.surface === 'menu' || state.surface === 'boardPrompt' ? encode(menuFrame())
       : state.surface === 'poll' ? encode(pollFrame(state.board.name))
       : state.surface === 'note' ? encode(noteFrame(state.board.name))
       : state.board && ['articleList', 'article', 'listInfo', 'query', 'markReadPrompt', 'searchPrompt', 'listBox'].includes(state.surface) ? articleListFrame()
@@ -376,8 +383,9 @@ function pttModel(opts) {
     }
     if (token === '\x1a') state.za = true;
     else if (/^s\w+\r$/.test(token)) enterBoard(token.slice(1, -1), 'menu');
-    else if (token === 's') { state.typed = ''; state.listing = null; state.surface = 'boardPrompt'; }
+    else if (token === 's') askBoard('menu');
   };
+  const askBoard = from => { state.typed = ''; state.listing = null; state.promptFrom = from; state.surface = 'boardPrompt'; };
   // The board names PTT knows (namecomplete's sorted board list): every
   // board named anywhere in this world.
   const directory = () => [...new Set([
@@ -390,7 +398,8 @@ function pttModel(opts) {
   // (the whole name when one matches) and lists them under 相關資訊一覽表;
   // Enter takes the board the field names exactly or alone, else clears.
   const onBoardPrompt = token => {
-    if (token === '\x03' || token === '\x1b') { state.typed = ''; state.listing = null; state.surface = 'menu'; return; }
+    // Ctrl-C or Esc: do_select gets no name and returns to where it was asked.
+    if (token === '\x03' || token === '\x1b') { state.typed = ''; state.listing = null; state.surface = state.promptFrom; return; }
     if (token.startsWith('\x1b')) return;
     const enter = token.endsWith('\r');
     for (const ch of enter ? token.slice(0, -1) : token) {
@@ -414,7 +423,9 @@ function pttModel(opts) {
     const name = found.find(n => n.toLowerCase() === state.typed.toLowerCase()) || (found.length === 1 ? found[0] : null);
     state.typed = '';
     state.listing = null;
-    if (name) enterBoard(name, 'menu');
+    if (!name) return;
+    if (state.promptFrom === 'articleList') reselect('s' + name + '\r', listOf(state.board)[state.board.cursor - 1]);
+    else enterBoard(name, 'menu');
   };
   const onBoardList = token => {
     const list = top();
@@ -466,6 +477,7 @@ function pttModel(opts) {
     const articles = listOf(board);
     const last = articles.length;
     if (/^s\w+\r$/.test(token)) return reselect(token, articles[board.cursor - 1]);
+    if (token === 's') return askBoard('articleList');
     if (/^#[\w-]{8}\r$/.test(token)) {
       const at = articles.findIndex(a => aidOf(board, a) === token.slice(1, 9));
       if (searching(board)) state.box = '此狀態下無法使用搜尋文章代碼(AID)功能';
@@ -560,7 +572,7 @@ function pttModel(opts) {
     state, boards, boardOf, aidOf,
     // PTT's list the reader is on, as it stands now: the innermost board
     // list's rows, or the open board's articles.
-    rows: () => (state.board && !['boardList', 'menu', 'boardPrompt'].includes(state.surface) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
+    rows: () => (state.board && (listPrompt() || !['boardList', 'menu', 'boardPrompt'].includes(state.surface)) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
     // New articles at the end of a board (posted meanwhile).
     post: (name, n) => { const b = boardOf(name); for (let i = 0; i < n; i++) b.articles.push(b.make()); },
     // PTT changes the board list the reader started on.
@@ -723,12 +735,15 @@ const pttWhere = page => page.evaluate(() => {
 async function holdPtt(page) {
   await page.evaluate(() => { window.__phonePtt.state.hold = true; });
 }
-async function releasePtt(page) {
-  await page.evaluate(() => {
+// `thenHold`: hold again once the held answers are shown, so PTT's answer
+// to whatever the app sends in reply waits too.
+async function releasePtt(page, { thenHold = false } = {}) {
+  await page.evaluate(thenHold => {
     const s = window.__phonePtt.state;
     s.hold = false;
     for (const answer of s.held.splice(0)) window.__app.onData(answer);
-  });
+    s.hold = thenHold;
+  }, thenHold);
 }
 const heldAnswers = page => page.evaluate(() => window.__phonePtt.state.held.length);
 const sentCount = page => page.evaluate(() => window.__phonePtt.state.sent.length);
@@ -777,7 +792,9 @@ const shownRows = (page, root = MAIN) => page.locator(root).first().evaluate(mai
   });
 });
 
-// The row at the top of the list in `root` and how far its top sits from the
+// The row at the top of the list in `root`, the one the reader sees there
+// (not the first row loaded, which can sit far above): its text, the number
+// its card shows (as `shownRows` reads it) and how far its top sits from the
 // list's top edge (negative: partly scrolled away).
 const topRow = (page, root = MAIN) => page.locator(root).first().evaluate(main => {
   const view = main.querySelector('.listBodyView');
@@ -787,7 +804,10 @@ const topRow = (page, root = MAIN) => page.locator(root).first().evaluate(main =
   // Its text without the cursor mark (where PTT's cursor is, not what the row says).
   const parts = card.querySelectorAll('.listCardLine > :not(.listCardCursor)');
   const text = (parts.length ? [...parts].map(e => e.textContent).join(' ') : card.textContent).replace(/\s+/g, ' ').trim();
-  return { text: text.slice(0, 60), offset: Math.round(card.getBoundingClientRect().top - r.top) };
+  const numText = card.querySelector('.listCardNum')?.textContent ??
+    [...card.querySelectorAll('.listCardInfo')].map(e => e.textContent).join(' ');
+  const num = /\d+/.exec(numText)?.[0] || '';
+  return { text: text.slice(0, 60), num, offset: Math.round(card.getBoundingClientRect().top - r.top) };
 });
 
 // The rows fully inside the list's visible area, by their card text.
@@ -938,6 +958,19 @@ async function pullToRefresh(page) {
   const r = await page.locator(VIEW).boundingBox();
   const x = r.x + r.width / 2;
   await touchDrag(page, { x, y: r.y + 40 }, { x, y: r.y + 320 }, 10);
+}
+
+// A pull whose finger stays down, past the refresh threshold, while
+// `whileDown()` runs (PTT answering meanwhile), then lets go.
+async function pullHolding(page, whileDown) {
+  const session = await cdp(page);
+  const r = await page.locator(VIEW).boundingBox();
+  const x = r.x + r.width / 2;
+  const at = dy => [{ id: 0, x, y: r.y + 40 + dy }];
+  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+  for (let i = 1; i <= 10; i++) await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i * 25) });
+  await whileDown();
+  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
 // Android's Back: the app shell hands it to the page's history
@@ -1099,7 +1132,7 @@ module.exports = {
   bootPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere,
   holdPtt, releasePtt, heldAnswers, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
-  tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, androidBack,
+  tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack,
   watchFor, watched, expectContiguous,
   homeQuiet, pageSees, homeSees, tapCardPart, tapAt, flingFast, androidScrollWrites, droppedScrollWrites, swipeBack
 };

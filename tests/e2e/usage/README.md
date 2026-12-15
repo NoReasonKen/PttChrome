@@ -83,7 +83,8 @@ PTT in one world:
   `homeSees` (the home dashboard on top: its boards and offset, or null).
 - What the reader does: `tapCard`, `swipeList`, `flingList`,
   `dragFollowing` (a drag that measures how far the list followed the
-  finger), `scrollToEnd`, `scrollToTop`, `pullToRefresh`, `androidBack`;
+  finger), `scrollToEnd`, `scrollToTop`, `pullToRefresh`, `pullHolding(page,
+  whileDown)` (a pull whose finger stays down while PTT answers), `androidBack`;
   `tapCardPart(page, card, part)` (tap one part of a card, such as its board
   name or date, instead of its middle), `tapAt` (tap an element's middle, a
   好讀我的最愛 button or a toolbar key), `flingFast(page, dy, { speed })` (a
@@ -103,7 +104,8 @@ PTT in one world:
   plain data. Never build the predicate from a string or template literal. `traceScroll`/`tracedScroll`
   record the list's position at every painted frame.
 - PTT: `holdPtt`/`releasePtt` hold its answers (to prove a page came from the
-  app, not from PTT), `heldAnswers`, `sentSince`, `pttRows` (PTT's own list),
+  app, not from PTT; `releasePtt(page, { thenHold: true })` shows the held
+  answers and holds the next), `heldAnswers`, `sentSince`, `pttRows` (PTT's own list),
   `quiet` (nothing sent, nothing held, the app idle), `homeQuiet(page, count)`
   (the home dashboard shows `count` buttons and nothing is pending).
 
