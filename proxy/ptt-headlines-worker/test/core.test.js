@@ -13,8 +13,16 @@ import {
   tickSummary,
   fanOut,
   cronMinute,
+  relayHalf,
   runTick,
   LEASE_MS,
+  DRAIN_MS,
+  CHILD_WALL_MS,
+  HALF_MS,
+  MINUTE_MS,
+  PARENT_CALLS,
+  RELAY_CALLS,
+  BUSY_WAIT_MS,
   RELEASED_AFTER_KILL,
   FETCH_TIMEOUT_MS,
   SKEW_MS,
@@ -725,7 +733,7 @@ describe("被平台中止的 child（parent 的 RPC 失敗）", () => {
       });
     return { run, calls: ptt.calls };
   }
-  // 每分鐘一個 cron（cronMinute，一分鐘 maxCalls 個 child），直到這輪做完；回傳每個 child 的結果和 log。
+  // 每分鐘一個 cron（cronMinute，一分鐘 maxCalls 個 child，不叫 relay），直到這輪做完；回傳每個 child 的結果和 log。
   async function children(store, ptt, cs, { maxCalls = 1, ...opts } = {}) {
     const out = [];
     for (let i = 0; i < 50; i++) {
@@ -733,7 +741,8 @@ describe("被平台中止的 child（parent 的 RPC 失敗）", () => {
         store,
         clock: cs.clock,
         sleep: cs.sleep,
-        maxCalls,
+        parentCalls: maxCalls,
+        relayCalls: 0,
         run: async (budget, first, lease) => {
           const logs = [];
           const before = ptt.calls.length;
@@ -1117,14 +1126,15 @@ describe("lease 一分鐘一個（cronMinute）", () => {
   const childOf = (store, ptt, cs, opts = {}) => (cpuBudgetMs, first, lease) =>
     runTick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first, lease: lease?.token, careful: lease?.careful, ...opts });
 
-  test("parent 拿 lease（until ＝開始時間＋LEASE_MS）、child 都用它當 token、最後 parent 放成 0；一分鐘 lease 只寫 2 次", async () => {
+  test("parent 拿 lease（until ＝開始時間＋LEASE_MS）、parent 和 relay 的 child 都用它當 token、relay 回來後 parent 放成 0；一分鐘 lease 只寫 2 次", async () => {
     const store = new MemoryStore();
     withJob(store, [small, small, small, { t: "publish" }]);
     const cs = clockSleep(T0);
     const tokens = [];
     const run = childOf(store, fakePtt(siteFor()), cs, { cpuBudgetMs: 0 });
-    const m = await cronMinute({ store, clock: cs.clock, sleep: cs.sleep, run: (b, f, l) => (tokens.push(l), run(b, f, l)) });
+    const m = await cronMinute({ store, clock: cs.clock, sleep: cs.sleep, parentCalls: 2, run: (b, f, l) => (tokens.push(l), run(b, f, l)) });
     expect(m.status).toBe("got");
+    expect(m.relayCalls).toBeGreaterThan(0);
     expect(tokens.map((l) => l.token)).toEqual(Array(tokens.length).fill(T0 + LEASE_MS));
     expect(m.results.at(-1).finished).toBe(true);
     expect(store.calls.filter((c) => c === "acquire" || c === "release")).toEqual(["acquire", "release"]);
@@ -1133,8 +1143,11 @@ describe("lease 一分鐘一個（cronMinute）", () => {
     expect(store.leaseUntil).toBe(0);
   });
 
-  test("lease 涵蓋最後一個 child：parent 最晚 45 秒叫、child 20 秒內開始 task、請求最多等 15 秒", () => {
-    expect(LEASE_MS).toBeGreaterThanOrEqual(45_000 + 20_000 + FETCH_TIMEOUT_MS);
+  test("lease 涵蓋最後一個 child：relay 最晚 55 秒叫、child 20 秒內開始 task、請求最多等 15 秒", () => {
+    expect(LEASE_MS).toBeGreaterThanOrEqual(MINUTE_MS + CHILD_WALL_MS + FETCH_TIMEOUT_MS);
+    expect(DRAIN_MS).toBeGreaterThanOrEqual(CHILD_WALL_MS + FETCH_TIMEOUT_MS);
+    // 一個 invocation 鏈最多 32 個：parent＋它的 child＋relay＋它的 child
+    expect(1 + PARENT_CALLS + 1 + RELAY_CALLS).toBeLessThanOrEqual(32);
   });
 
   test("lease 別人拿著（busy）或本輪已做完（idle）：不叫 child、不放 lease", async () => {
@@ -1145,12 +1158,31 @@ describe("lease 一分鐘一個（cronMinute）", () => {
     const run = () => {
       throw new Error("不該叫 child");
     };
-    expect(await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep })).toEqual({ status: "busy", results: [] });
+    // busy：每秒再拿一次，到 BUSY_WAIT_MS 為止（9 次 acquire，busy 的 acquire 不寫）
+    expect(await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep })).toEqual({ status: "busy", results: [], waited: BUSY_WAIT_MS });
     expect(store.leaseUntil).toBe(T0 + 30_000);
+    expect(store.calls).toEqual(Array(9).fill("acquire"));
+    store.calls.length = 0;
     store.leaseUntil = 0;
     store.job.finishedAt = T0;
-    expect(await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep })).toEqual({ status: "idle", results: [] });
-    expect(store.calls).toEqual(["acquire", "acquire"]);
+    expect(await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep })).toEqual({ status: "idle", results: [], waited: 0 });
+    expect(store.calls).toEqual(["acquire"]);
+  });
+
+  test("lease 被上一分鐘占著、幾秒內放了：每秒再拿一次，拿到就照常叫 child（窗口還是從 cron 開始算）", async () => {
+    const store = new MemoryStore();
+    withJob(store, [small, { t: "publish" }]);
+    store.leaseUntil = T0 + 3500; // 上一分鐘沒放、3.5 秒後過期（例如 relay 失敗時放成現在＋DRAIN_MS）
+    const cs = clockSleep(T0);
+    const at = [];
+    const run = childOf(store, fakePtt(siteFor()), cs);
+    const m = await cronMinute({ store, clock: cs.clock, sleep: cs.sleep, run: (b, f, l) => (at.push([cs.clock(), l.token]), run(b, f, l)) });
+    expect(m.status).toBe("got");
+    expect(m.waited).toBe(4000);
+    expect(m.interrupted).toBe(true);
+    expect(at[0]).toEqual([T0 + 4000, T0 + 4000 + LEASE_MS]);
+    expect(store.calls.filter((c) => c === "acquire")).toHaveLength(5);
+    expect(store.leaseUntil).toBe(0);
   });
 
   test("child 寫 job 時 lease 已經不是這個 cron 的：job 不寫、child 回 lost，parent 停、不放 lease", async () => {
@@ -1217,7 +1249,7 @@ describe("lease 一分鐘一個（cronMinute）", () => {
       if (kills-- > 0) throw new Error("Worker exceeded CPU time limit.");
       return ok(b, f, l);
     };
-    const m = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, maxCalls: 2 });
+    const m = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, parentCalls: 2, relayCalls: 0 });
     expect(seen).toEqual([false, true]);
     expect(m.results[0]).toEqual({ error: "Worker exceeded CPU time limit.", died: true });
     expect(m.careful).toBe(false);
@@ -1226,11 +1258,11 @@ describe("lease 一分鐘一個（cronMinute）", () => {
     // 這一分鐘最後一個 child 被中止
     seen.length = 0;
     kills = 1;
-    const m2 = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, maxCalls: 1 });
+    const m2 = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, parentCalls: 1, relayCalls: 0 });
     expect(m2.careful).toBe(true);
     expect(store.leaseUntil).toBe(RELEASED_AFTER_KILL);
     cs.advance(60_000);
-    const m3 = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, maxCalls: 1 });
+    const m3 = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, parentCalls: 1, relayCalls: 0 });
     expect(m3.interrupted).toBe(true);
     expect(seen).toEqual([false, true]);
     expect(store.leaseUntil).toBe(0);
@@ -1255,6 +1287,40 @@ describe("lease 一分鐘一個（cronMinute）", () => {
     withJob(store);
     expect(await runTick({ fetch: () => { throw new Error("不該抓"); }, store, ...clockSleep(T0) })).toEqual({ skipped: true });
     expect(store.calls).toEqual([]);
+  });
+
+  test("relay 叫不起來（RPC 失敗，例如部署交替時叫到沒有 relay 的舊版）：parent 把 lease 放成現在＋DRAIN_MS，下一分鐘小心模式", async () => {
+    const store = new MemoryStore();
+    withJob(store, [small, small, small, { t: "publish" }]);
+    const cs = clockSleep(T0);
+    const run = childOf(store, fakePtt(siteFor()), cs, { cpuBudgetMs: 0 });
+    const m = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, parentCalls: 2, relay: async () => { throw new Error("no such method relay"); } });
+    expect(m.relayError).toBe("no such method relay");
+    expect(m.careful).toBe(true);
+    expect(store.leaseUntil).toBe(cs.clock() + DRAIN_MS);
+    cs.advance(DRAIN_MS);
+    const seen = [];
+    const m2 = await cronMinute({ store, clock: cs.clock, sleep: cs.sleep, run: (b, f, l) => (seen.push(l.careful), run(b, f, l)) });
+    expect(m2.interrupted).toBe(true);
+    expect(seen[0]).toBe(true);
+  });
+
+  test("relay 的 RPC 失敗時它叫的 child 還在跑：lease 換了值，那個 child 寫 job 時是 lost、不再抓", async () => {
+    const store = new MemoryStore();
+    withJob(store, [small, small, small, { t: "publish" }]);
+    const cs = clockSleep(T0);
+    const ptt = fakePtt(siteFor());
+    const run = childOf(store, ptt, cs, { cpuBudgetMs: 0 });
+    let zombie;
+    const relay = async ({ token, careful }) => {
+      // relay 被中止：它叫的 child 之後才跑
+      zombie = () => run(3.6, false, { token, careful });
+      throw new Error("relay 被中止");
+    };
+    await cronMinute({ store, run, relay, clock: cs.clock, sleep: cs.sleep, parentCalls: 1 });
+    const before = ptt.calls.length;
+    expect(await zombie()).toEqual({ lost: true });
+    expect(ptt.calls.length).toBe(before);
   });
 
   test("部署交替：舊版的 child 拿著自己的 lease（40 秒）時，新版的 parent 看到 busy、不叫 child", async () => {
@@ -1499,23 +1565,35 @@ describe("mergeCandidates", () => {
 });
 
 describe("fanOut", () => {
-  test("每次呼叫 child 前睡 GAP_MS，child 回報 finished／idle／skipped／lost／retry／錯誤就停（warmup 不停）", async () => {
+  test("child 之間不睡；child 回報 finished／idle／skipped／lost／retry／錯誤就停（stop），warmup 不停；錯誤之後睡 GAP_MS＋SKEW_MS", async () => {
     for (const stop of [{ finished: true }, { idle: true }, { skipped: true }, { lost: true }, { retry: true }, { error: "D1 壞了" }]) {
       const cs = clockSleep(T0);
       const seq = [{ warmup: true }, { left: 9 }, { left: 5 }, stop, { left: 1 }];
-      const { results: rs } = await fanOut({ run: async () => seq.shift(), clock: cs.clock, sleep: cs.sleep });
-      expect(rs).toEqual([{ warmup: true }, { left: 9 }, { left: 5 }, stop]);
-      expect(cs.sleeps).toEqual([GAP_MS, GAP_MS, GAP_MS, GAP_MS]);
+      const out = await fanOut({ run: async () => seq.shift(), clock: cs.clock, sleep: cs.sleep });
+      expect(out.results).toEqual([{ warmup: true }, { left: 9 }, { left: 5 }, stop]);
+      expect(out.stop).toBe(true);
+      expect(cs.sleeps).toEqual(stop.error ? [GAP_MS + SKEW_MS] : []);
     }
   });
 
-  test("最多 maxCalls 次、超過 wallMs 不再呼叫", async () => {
+  test("child 被中止（RPC 失敗）之後睡 GAP_MS＋SKEW_MS 再叫下一個；最後一個被中止也睡完才回（接著叫的是 relay 或下一分鐘）", async () => {
     const cs = clockSleep(T0);
-    expect((await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep, maxCalls: 15 })).results).toHaveLength(15);
+    const seq = [() => ({ left: 3 }), () => Promise.reject(new Error("killed")), () => ({ left: 2 }), () => Promise.reject(new Error("killed"))];
+    const out = await fanOut({ run: async () => seq.shift()(), clock: cs.clock, sleep: cs.sleep, maxCalls: 4 });
+    expect(out.results.map((r) => !!r.died)).toEqual([false, true, false, true]);
+    expect(cs.sleeps).toEqual([GAP_MS + SKEW_MS, GAP_MS + SKEW_MS]);
+    expect(out).toMatchObject({ careful: true, stop: false });
+  });
+
+  test("最多 maxCalls 次、到 until 不再呼叫（預設 PARENT_CALLS 次、HALF_MS）", async () => {
+    const cs = clockSleep(T0);
+    const out = await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep });
+    expect(out.results).toHaveLength(PARENT_CALLS);
+    expect(out.stop).toBe(false);
     expect((await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep, maxCalls: 3 })).results).toHaveLength(3);
     const slow = clockSleep(T0);
-    const { results: rs } = await fanOut({ run: async () => (slow.advance(9000), { left: 1 }), clock: slow.clock, sleep: slow.sleep, wallMs: 45000 });
-    expect(rs).toHaveLength(5); // 每次 1 + 9 秒，第 5 次後已 50 秒
+    const { results: rs } = await fanOut({ run: async () => (slow.advance(9000), { left: 1 }), clock: slow.clock, sleep: slow.sleep });
+    expect(rs).toHaveLength(3); // 0、9、18 秒叫；27 秒已到 HALF_MS
   });
 
   test("第一次呼叫傳 firstBudgetMs 和 first = true，之後傳 budgetMs 和 false（預設 1.7／3.6）", async () => {
@@ -1535,11 +1613,100 @@ describe("fanOut", () => {
     const ptt = fakePtt(siteFor());
     const fetch = (u, init) => (at.push(cs.clock()), ptt.fetch(u, init));
     const run = async (cpuBudgetMs, first) => tickSummary(await tick({ fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first }));
-    const { results: rs } = await fanOut({ run, clock: cs.clock, sleep: cs.sleep });
+    const { results: rs } = await fanOut({ run, clock: cs.clock, sleep: cs.sleep, until: Infinity, maxCalls: 50 });
     expect(rs.at(-1).finished).toBe(true);
     expect(rs.length).toBeGreaterThan(1);
     for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(GAP_MS);
     expect((await store.headlines()).map((h) => h.board)).toEqual(["Stock", "Small"]);
+  });
+});
+
+describe("一分鐘兩半：parent 到 27 秒、relay 到 55 秒", () => {
+  test("parent 最多 14 次、relay 最多 15 次；relay 的第一個 child 傳 first、預算 3.6", async () => {
+    const cs = clockSleep(T0);
+    const store = new MemoryStore();
+    const seen = [];
+    const m = await cronMinute({ store, run: async (b, first) => (seen.push([b, first]), { left: 1 }), clock: cs.clock, sleep: cs.sleep });
+    expect(m.results).toHaveLength(PARENT_CALLS + RELAY_CALLS);
+    expect(m.relayCalls).toBe(RELAY_CALLS);
+    expect(seen[0]).toEqual([1.7, true]);
+    expect(seen[PARENT_CALLS]).toEqual([3.6, true]);
+    expect(seen.filter(([, f]) => f)).toHaveLength(2);
+    expect(store.leaseUntil).toBe(0);
+  });
+
+  test("child 慢的時候看時間：parent 叫到 27 秒、relay 接著叫到 55 秒，之後不叫", async () => {
+    const cs = clockSleep(T0);
+    const store = new MemoryStore();
+    const at = [];
+    const m = await cronMinute({ store, run: async () => (at.push(cs.clock() - T0), cs.advance(3000), { left: 1 }), clock: cs.clock, sleep: cs.sleep });
+    expect(at).toEqual([0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48, 51, 54].map((s) => s * 1000));
+    expect(m.relayCalls).toBe(10);
+    expect(Math.max(...at)).toBeLessThan(MINUTE_MS);
+    expect(at[m.results.length - m.relayCalls]).toBeGreaterThanOrEqual(HALF_MS);
+  });
+
+  test("parent 那一半停了（finished／idle／lost／錯誤……）：不叫 relay", async () => {
+    for (const stop of [{ finished: true }, { idle: true }, { retry: true }, { error: "x" }]) {
+      const store = new MemoryStore();
+      let relayed = false;
+      const m = await cronMinute({ store, run: async () => stop, relay: async () => ((relayed = true), { results: [], careful: false }), ...clockSleep(T0) });
+      expect(relayed).toBe(false);
+      expect(m.relayCalls).toBe(0);
+    }
+  });
+
+  test("relay 叫的 child 回 lost：不放 lease；relay 最後一個 child 被中止：放成 -1", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const relay = async () => ({ results: [{ left: 1 }, { lost: true }], careful: false, stop: true });
+    await cronMinute({ store, run: async () => ({ left: 1 }), relay, ...cs });
+    expect(store.calls.includes("release")).toBe(false);
+    cs.advance(LEASE_MS);
+    const store2 = new MemoryStore();
+    const relay2 = async ({ careful, t0 }) => relayHalf({ token: 1, careful, t0, run: async () => Promise.reject(new Error("killed")), ...cs, maxCalls: 1 });
+    const m = await cronMinute({ store: store2, run: async () => ({ left: 1 }), relay: relay2, ...cs });
+    expect(m.careful).toBe(true);
+    expect(store2.leaseUntil).toBe(RELEASED_AFTER_KILL);
+  });
+
+  test("好幾分鐘、有 child 被中止：parent、relay 和下一分鐘的 child 之間，ptt.cc 的請求都隔 1 秒以上", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const ptt = fakePtt(siteFor());
+    const at = [];
+    let n = 0;
+    // 第 3、9 次呼叫的 child 在第一個請求送出後被中止（請求時間沒寫進 D1）
+    const run = (cpuBudgetMs, first, lease) => {
+      const killed = [3, 9].includes(++n);
+      return new Promise((resolve, reject) => {
+        const fetch = (u, init) => {
+          at.push(cs.clock());
+          if (killed) {
+            reject(new Error("Worker exceeded CPU time limit."));
+            return new Promise(() => {});
+          }
+          return ptt.fetch(u, init);
+        };
+        runTick({ fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first, lease: lease.token, careful: lease.careful }).then(resolve, reject);
+      });
+    };
+    // 第 3 次是第一分鐘 parent 的最後一個（接著是 relay 的第一個），第 9 次是第二分鐘 parent 的第二個
+    let minutes = 0;
+    const ms = [];
+    for (; minutes < 20; minutes++) {
+      const m = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, parentCalls: 3, relayCalls: 4 });
+      ms.push(m);
+      if (m.results.at(-1)?.finished) break;
+      cs.advance(60_000 - ((cs.clock() - T0) % 60_000));
+    }
+    expect(minutes).toBeGreaterThan(0);
+    expect(store.job.finishedAt).toBeDefined();
+    expect(ms[0].results.map((r) => !!r.died)).toEqual([false, false, true, false, false, false, false]);
+    expect(ms[0].relayCalls).toBe(4);
+    expect(ms[1].results[1].died).toBe(true);
+    expect(at.length).toBeGreaterThan(10);
+    for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(GAP_MS);
   });
 });
 

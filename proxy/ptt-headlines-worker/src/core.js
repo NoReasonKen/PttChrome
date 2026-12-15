@@ -33,8 +33,8 @@
 // 用 text()＋字串 indexOf 數標籤 ⇒ 35–54ms。所以內文頁不轉字串、直接在 bytes 上找
 // （Buffer.indexOf 是原生的），發文越久重抓間隔越長（detailInterval）。
 // 即使這樣一次 tick 做 45 個 subrequest 仍要 25–41ms，所以 cron 改成扇出（fanOut）：
-// 每分鐘的 cron 透過 self service binding 呼叫 tick 最多 15 次，每次是獨立的 invocation、
-// 各自算 CPU，tick 依估計的 CPU（CPU_COST）只做幾個 task 就停。
+// 每分鐘的 cron 透過 self service binding 呼叫 tick（前半最多 14 次，後半由 relay 叫最多 15 次；cronMinute），
+// 每次是獨立的 invocation、各自算 CPU，tick 依估計的 CPU（CPU_COST）只做幾個 task 就停。
 //
 // 這個檔只用 Web 標準 API ＋ node:buffer（Worker 開 nodejs_compat），不 import 其他模組：
 // wrangler 會把它打包進 Worker，unit test 用 test/memory-store.js 代替 D1。
@@ -74,17 +74,35 @@ export const MAX_TRIES = 3;
 // 下一分鐘的第一個 child 也是小心模式。
 // 已經記到 MAX_KILLS（三個 child 在它上面中斷）的 task 不再做，記進 job.errors、照 giveUp 略過，這一輪才做得完。
 export const MAX_KILLS = 3;
+// 一分鐘（cronMinute）分兩半：cron 的 parent 從 cron 開始（t0）叫 child 到 t0＋HALF_MS（最多 PARENT_CALLS 次），
+// 再叫 relay（Ticker.relay，另一個 invocation，自己的 CPU 10ms 和 50 個 subrequest），relay 叫 child 到
+// t0＋MINUTE_MS（最多 RELAY_CALLS 次）。一個 invocation 鏈最多 32 個 invocation：parent 1＋14＋relay 1＋15 ＝ 31。
+// 每一半叫的次數跟以前一個 parent 一樣（15 次以內），parent 和 relay 的 CPU 也跟以前的 parent 一樣。
+// 以前 parent 每分鐘只叫 15 次、每次前先睡 1 秒，一分鐘最後 15 秒空著；現在 child 之間不睡（請求間隔由 tick 自己
+// 用 job.lastFetchAt 隔開），一分鐘做到 55 秒（2026-12-12 的紀錄重放：每分鐘的請求約 29 → 51 個，一輪的分鐘數少約 40%）。
+export const HALF_MS = 27_000;
+export const MINUTE_MS = 55_000;
+export const PARENT_CALLS = 14;
+export const RELAY_CALLS = 15;
+// cron 開始時 lease 被占用（上一分鐘的 relay 還在等最後一個 child）：每 BUSY_RETRY_MS 再拿一次，到 t0＋BUSY_WAIT_MS 為止。
+export const BUSY_RETRY_MS = 1000;
+export const BUSY_WAIT_MS = 8000;
+// 每個 child 的 CPU 預算（ms）：cron 的第一個 child 用 FIRST_BUDGET_MS（見 fanOut）。
+export const BUDGET_MS = 3.6;
+export const FIRST_BUDGET_MS = 1.7;
 // lease（每分鐘一個，cron 的 parent 拿、parent 放；child 只拿它的 until 當 token，寫 job 時確認還是它）：
-// - until ＝ parent 開始時間 ＋ LEASE_MS。parent 正常時一分鐘結束就放（0）；parent 自己死掉時等它過期。
-//   LEASE_MS 涵蓋最後一個 child 能活多久：parent 最晚在 FANOUT_WALL_MS 叫 child，child 最多 CHILD_WALL_MS 內
-//   開始新的 task，最後一個請求最多等 FETCH_TIMEOUT_MS，再留 5 秒。child 也不在 until − FETCH_TIMEOUT_MS − 5 秒之後
-//   開始新的 task，所以 lease 過期之前，這個 cron 的 child 一定都結束了，下一個 cron 的 child 不會跟它同時抓 ptt.cc。
-// - 放的時候：0 ＝正常；RELEASED_AFTER_KILL（-1）＝最後一個 child 被中止。acquire 看舊的 until 不是 0 就是
-//   interrupted（舊版程式的判斷一樣：-1 也 < now，拿得到、也算 interrupted）。
-export const FANOUT_WALL_MS = 45_000;
+// - until ＝ parent 拿到的時間 ＋ LEASE_MS。parent 正常時等 relay 回來才放（0）；parent 自己死掉時等它過期。
+//   LEASE_MS 涵蓋最後一個 child 能活多久：relay 最晚在 t0＋MINUTE_MS 叫 child，之後是 DRAIN_MS：child 最多
+//   CHILD_WALL_MS 內開始新的 task，最後一個請求最多等 FETCH_TIMEOUT_MS，再留 5 秒。child 也不在
+//   until − FETCH_TIMEOUT_MS − 5 秒之後開始新的 task，所以 lease 過期之前，這個 cron 的 child 一定都結束了，
+//   下一個 cron 的 child 不會跟它同時抓 ptt.cc。
+// - 放的時候：0 ＝正常；RELEASED_AFTER_KILL（-1）＝最後一個 child 被中止；relay 的 RPC 失敗（relay 被中止，它叫的
+//   child 可能還在跑）⇒ 放成現在＋DRAIN_MS：那個 child 結束之前下一個 cron 拿不到，之後拿到時是 interrupted。
+//   acquire 看舊的 until 不是 0 就是 interrupted（舊版程式的判斷一樣：-1 也 < now，拿得到、也算 interrupted）。
 export const CHILD_WALL_MS = 20_000;
 export const FETCH_TIMEOUT_MS = 15_000;
-export const LEASE_MS = FANOUT_WALL_MS + CHILD_WALL_MS + FETCH_TIMEOUT_MS + 5000;
+export const DRAIN_MS = CHILD_WALL_MS + FETCH_TIMEOUT_MS + 5000;
+export const LEASE_MS = MINUTE_MS + DRAIN_MS;
 export const RELEASED_AFTER_KILL = -1;
 // 跨 child（不同機器）的請求間隔多留的毫秒：job.lastFetchAt 是上一個 child 那台機器的時鐘。
 export const SKEW_MS = 50;
@@ -881,14 +899,14 @@ export function childLog(s, invocation) {
 }
 
 
-// cron 的 parent 叫 child 的迴圈：連續呼叫 child（run 回傳 tickSummary）最多 maxCalls 次或 wallMs 內，
+// parent／relay 叫 child 的迴圈：連續呼叫 child（run 回傳 tickSummary）最多 maxCalls 次，到 until（絕對時間）為止，
 // child 回報 idle／finished／skipped（舊版 parent 叫到新版 child，或反過來）／lost（lease 已經不是這個 cron 的）／
-// retry（ptt.cc 暫時錯誤，下一分鐘再試）／error（child 自己丟錯，Ticker.run 接住）就停。child 回報 warmup（只暖機）不停：
-// 算一次呼叫，下一個 child 不是第一個，用 budgetMs。
+// retry（ptt.cc 暫時錯誤，下一分鐘再試）／error（child 自己丟錯，Ticker.run 接住）就停（stop：relay 不用接著叫）。
+// child 回報 warmup（只暖機）不停：算一次呼叫，下一個 child 不是第一個，用 budgetMs。
 // RPC 失敗（run 丟錯）＝ child 被平台中止（2026-12-14 實測 CPU 超過上限時是 `Worker exceeded CPU time limit.`）：
 // 不停，下一個 child 用小心模式（careful）。連續 MAX_KILLS ＋ 1 次失敗就停（不是 child 的問題時不要一直叫）。
-// 回傳 { results, careful }：careful ＝最後一個做事的 child 被中止（下一個 child 該用小心模式；parent 放 lease 時記 -1）。
-// 每次呼叫傳 CPU 預算給 child：每個 cron 的第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs，
+// 回傳 { results, careful, stop }：careful ＝最後一個做事的 child 被中止（下一個 child 該用小心模式；放 lease 時記 -1）。
+// 每次呼叫傳 CPU 預算給 child：第一個 child 要暖機（實測多 3–6ms），用 firstBudgetMs，
 // 並傳 first = true（預估比預算重的 task 它不做，回 0 個 task，由下一個 child 做）；之後用 budgetMs。budgetMs 原本 4：2026-12-01 台灣尖峰 P999 幾乎都超過 10ms、P99 偶爾超過，調成 3.5 留餘裕。
 // 2026-12-06 估計改成平均等於實際（CPU_COST、YOUNG_CPU_MS、收尾），detail 也先預估內文頁大小之後，同樣的
 // 3.5／2 會讓 child 做的 task 數變。預算的目的是讓每個 child 的實際負載維持原樣，所以照舊程式的 task 數重調：
@@ -898,25 +916,24 @@ export function childLog(s, invocation) {
 // 3.55 時第一輪只剩 2.05 個、3.65 時 2.27 個。firstBudgetMs 1.7：第一個 child 不做的 pick 跟舊版一樣是 3 頁以上
 // （舊：預估 0.6＋0.52 × 頁數 > 2；新：0.35＋0.28 × 頁數＋收尾 0.7 > 1.7；模擬裡 1.5–2.3 結果相同）。
 // 2026-12-10 收尾併成 1 次 D1（0.35）之後，預算不變，同樣的式子是 4 頁以上；每個 child 的估計少 0.35、實際也少一次 D1。
-// parent 自己不碰 ptt.cc。每次呼叫前先睡 GAP_MS：child 的第一個請求和上一個 child
-// 的最後一個請求至少隔 1 秒（child 內的請求由 tick 自己隔開）。child 被中止之後多睡 SKEW_MS。
+// parent 自己不碰 ptt.cc，child 之間不睡：child 的第一個請求等到上一個 child 的最後一個請求（job.lastFetchAt，
+// 每個 child 結束時寫進 D1）之後 GAP_MS＋SKEW_MS（tick 的 get）。child 被中止或丟錯時 lastFetchAt 可能沒寫進 D1
+// ⇒ 那次呼叫之後睡 GAP_MS＋SKEW_MS（接著要叫的是下一個 child、relay，或放 lease 之後下一分鐘的 child）。
 export async function fanOut({
   run,
   lease,
   careful = false,
   clock = Date.now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  maxCalls = 15,
-  wallMs = FANOUT_WALL_MS,
-  firstBudgetMs = 1.7,
-  budgetMs = 3.6,
+  maxCalls = PARENT_CALLS,
+  until = clock() + HALF_MS,
+  firstBudgetMs = FIRST_BUDGET_MS,
+  budgetMs = BUDGET_MS,
 }) {
-  const t0 = clock();
   const results = [];
   let rejects = 0;
-  let died = false;
-  while (results.length < maxCalls && clock() - t0 < wallMs) {
-    await sleep(died ? GAP_MS + SKEW_MS : GAP_MS);
+  let stop = false;
+  while (results.length < maxCalls && clock() < until) {
     let r;
     try {
       const first = results.length === 0;
@@ -925,36 +942,93 @@ export async function fanOut({
       r = { error: e.message, died: true };
     }
     results.push(r);
-    died = r.died === true;
-    if (died) {
+    if (r.error) await sleep(GAP_MS + SKEW_MS);
+    if (r.died) {
       careful = true;
-      if (++rejects > MAX_KILLS) break;
+      if (++rejects > MAX_KILLS) {
+        stop = true;
+        break;
+      }
       continue;
     }
     rejects = 0;
     if (!r.warmup) careful = false;
-    if (r.error || r.skipped || r.lost || r.idle || r.finished || r.retry) break;
+    if (r.error || r.skipped || r.lost || r.idle || r.finished || r.retry) {
+      stop = true;
+      break;
+    }
   }
-  return { results, careful };
+  return { results, careful, stop };
+}
+
+// relay（src/index.js Ticker.relay）：cron 的 parent 叫 child 到 t0＋HALF_MS 之後，接著叫到 t0＋MINUTE_MS。
+// lease：{ token, careful, t0 }（parent 拿到的 lease、parent 那一半最後的 careful、cron 開始的時間）。
+// relay 的第一個 child 也傳 first = true（落在剛起來的 isolate 時只暖機），預算跟其他 child 一樣是 budgetMs：
+// 它前面已經有一連串 child，不是一分鐘沒動之後的第一個。relay 不碰 D1。
+export function relayHalf({ token, careful, t0, run, clock, sleep, maxCalls = RELAY_CALLS, budgetMs = BUDGET_MS }) {
+  return fanOut({ run, lease: token, careful, clock, sleep, maxCalls, until: t0 + MINUTE_MS, firstBudgetMs: budgetMs, budgetMs });
 }
 
 // cron 的 parent（src/index.js scheduled）：拿這一分鐘的 lease（store.acquire：本輪已做完 ⇒ idle、別人拿著 ⇒ busy，
-// 都不叫 child），fanOut 叫 child，最後放 lease（最後一個 child 被中止 ⇒ RELEASED_AFTER_KILL）。
-// lease 一分鐘只拿、放各一次（2 列寫入），child 不碰 lease。
-// acquire 的 interrupted（上一個 parent 放的是 -1，或沒放就過期）⇒ 第一個 child 用小心模式。
-// 回傳 { status, results, careful, interrupted }（status：got／idle／busy）。
-export async function cronMinute({ store, run, clock = Date.now, sleep, ...opts }) {
+// busy 時每 BUSY_RETRY_MS 再拿，到 t0＋BUSY_WAIT_MS 為止；都不叫 child），fanOut 叫 child 到 t0＋HALF_MS，
+// 沒停（stop）就叫 relay 接到 t0＋MINUTE_MS，最後放 lease（最後一個 child 被中止 ⇒ RELEASED_AFTER_KILL；relay 的 RPC
+// 失敗 ⇒ 現在＋DRAIN_MS）。lease 一分鐘只拿、放各一次（2 列寫入；busy 的 acquire 不寫），child 不碰 lease。
+// acquire 的 interrupted（上一個 parent 放的不是 0，或沒放就過期）⇒ 第一個 child 用小心模式。
+// relay：叫 relay 的函式（正式環境是 Ticker.relay 的 RPC）；沒傳 ⇒ 在同一個 invocation 跑 relayHalf（測試用）。
+// 回傳 { status, results（parent 和 relay 的 child，依序）, relayCalls, relayError, careful, interrupted, waited }
+// （status：got／idle／busy；waited：等 lease 等了幾毫秒）。
+export async function cronMinute({
+  store,
+  run,
+  relay,
+  clock = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  parentCalls = PARENT_CALLS,
+  relayCalls = RELAY_CALLS,
+  firstBudgetMs,
+  budgetMs,
+}) {
   const t0 = clock();
   const slot = Math.floor(t0 / 1000 / ROUND_SEC) * ROUND_SEC;
-  const lease = t0 + LEASE_MS;
-  const got = await store.acquire(t0, lease, slot);
-  if (got.status !== "got") return { status: got.status, results: [] };
-  let out = { results: [], careful: true };
-  try {
-    out = await fanOut({ run, lease, careful: got.interrupted, clock, sleep, ...opts });
-  } finally {
-    // lease 已經不是這個 cron 的：不放（release 也有條件，放了也不會動到別人的，省一次 D1）。
-    if (!out.results.some((r) => r.lost)) await store.release(lease, out.careful ? RELEASED_AFTER_KILL : 0);
+  let lease;
+  let got;
+  for (;;) {
+    const now = clock();
+    lease = now + LEASE_MS;
+    got = await store.acquire(now, lease, slot);
+    if (got.status !== "busy" || clock() + BUSY_RETRY_MS - t0 > BUSY_WAIT_MS) break;
+    await sleep(BUSY_RETRY_MS);
   }
-  return { status: "got", ...out, interrupted: got.interrupted };
+  const waited = clock() - t0;
+  if (got.status !== "got") return { status: got.status, results: [], waited };
+  relay ??= (a) => relayHalf({ ...a, run, clock, sleep, maxCalls: relayCalls, budgetMs });
+  let out = { results: [], careful: true };
+  let relayed = null;
+  let relayError = null;
+  try {
+    out = await fanOut({ run, lease, careful: got.interrupted, clock, sleep, maxCalls: parentCalls, until: t0 + HALF_MS, firstBudgetMs, budgetMs });
+    if (!out.stop && relayCalls > 0 && clock() < t0 + MINUTE_MS) {
+      try {
+        relayed = await relay({ token: lease, careful: out.careful, t0 });
+      } catch (e) {
+        relayError = e.message;
+      }
+    }
+  } finally {
+    const results = [...out.results, ...(relayed?.results ?? [])];
+    // lease 已經不是這個 cron 的：不放（release 也有條件，放了也不會動到別人的，省一次 D1）。
+    if (!results.some((r) => r.lost)) {
+      const careful = relayed ? relayed.careful : out.careful;
+      await store.release(lease, relayError !== null ? clock() + DRAIN_MS : careful ? RELEASED_AFTER_KILL : 0);
+    }
+  }
+  return {
+    status: "got",
+    results: [...out.results, ...(relayed?.results ?? [])],
+    relayCalls: relayed?.results.length ?? 0,
+    relayError,
+    careful: relayError !== null || (relayed ? relayed.careful : out.careful),
+    interrupted: got.interrupted,
+    waited,
+  };
 }

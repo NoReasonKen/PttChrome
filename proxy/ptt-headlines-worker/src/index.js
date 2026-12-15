@@ -1,15 +1,16 @@
 // PTT 看板頭條的 Cloudflare Worker 殼。邏輯在 core.js，D1 存取在 store.js。
 //
-// - scheduled：每分鐘一次（core.js cronMinute）：拿這一分鐘的 lease，用 fanOut 呼叫 Ticker.run 最多 15 次推進
-//   目前這一輪（每 30 分鐘開新一輪），最後放 lease。每次呼叫是獨立的 invocation，各自算 CPU 10ms。
+// - scheduled：每分鐘一次（core.js cronMinute）：拿這一分鐘的 lease，用 fanOut 呼叫 Ticker.run 最多 14 次（到第 27 秒）
+//   推進目前這一輪（每 30 分鐘開新一輪），再呼叫 Ticker.relay 接著叫最多 15 次（到第 55 秒），最後放 lease。
+//   每次呼叫是獨立的 invocation，各自算 CPU 10ms。
 // - Ticker：named entrypoint，只能從 service binding（wrangler.jsonc 的 TICKER，綁自己）呼叫，
-//   workers.dev 上連不到。
+//   workers.dev 上連不到。run 是 child（做 task），relay 是一分鐘的後半（只叫 child）。
 // - fetch（唯讀、公開）：
 //     GET /                      網頁版頭條
 //     GET /api/headlines?boards=Stock,C_Chat   JSON（boards 不分大小寫，省略＝全部）
 //     GET /api/status            本輪進度
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { runTick, childLog, cronMinute, articleUrl, ROUND_SEC } from "./core.js";
+import { runTick, childLog, cronMinute, relayHalf, articleUrl, ROUND_SEC } from "./core.js";
 import { D1Store } from "./store.js";
 
 // 這個 isolate 被呼叫了幾次（cron、網頁、Ticker.run 都算）：child 的 log 帶著它，tick 用它判斷 isolate 是不是剛起來
@@ -37,15 +38,26 @@ export class Ticker extends WorkerEntrypoint {
     if (s.tasks || s.warmup) console.log(childLog(s, invocation));
     return s;
   }
+
+  // 一分鐘的後半（core.js relayHalf）：lease ＝ { token, careful, t0 }。回傳 { results, careful, stop }（cron 的 log 和放 lease 用）。
+  // 自己記一行「relay：」（本機的 telemetry 工具靠它把這個 invocation 排除在 child 之外）。
+  async relay(lease) {
+    invocations++;
+    const m = await relayHalf({ ...lease, run: (budget, first, l) => this.env.TICKER.run(budget, first, l) });
+    console.log(`relay：${calls(m.results)}`);
+    return m;
+  }
 }
 
 export default {
   async scheduled(_event, env, ctx) {
     invocations++;
     ctx.waitUntil(
-      cronMinute({ store: new D1Store(env.DB), run: (budget, first, lease) => env.TICKER.run(budget, first, lease) }).then((m) =>
-        console.log(cronLog(m)),
-      ),
+      cronMinute({
+        store: new D1Store(env.DB),
+        run: (budget, first, lease) => env.TICKER.run(budget, first, lease),
+        relay: (lease) => env.TICKER.relay(lease),
+      }).then((m) => console.log(cronLog(m))),
     );
   },
 
@@ -74,12 +86,10 @@ export default {
   },
 };
 
-// cron 的一行 log（每分鐘一行，「cron：」開頭；本機的 telemetry 工具數這一行）。
-function cronLog(m) {
-  if (m.status !== "got") return `cron：0 次 child（${m.status === "idle" ? "idle" : "lease 被占用"}）`;
-  const rs = m.results;
+// 為什麼停（fanOut 最後一個結果）。
+function why(rs) {
   const last = rs.at(-1) ?? {};
-  const why = last.died
+  return last.died
     ? `被中止 ${last.error}`
     : last.error
       ? `錯誤 ${last.error}`
@@ -94,11 +104,27 @@ function cronLog(m) {
               : last.retry
                 ? "retry"
                 : "上限";
+}
+
+// relay 的一行 log：「relay：N 次 child（為什麼停），M 個 task、K 個 ptt.cc 請求」。
+function calls(rs) {
+  const sum = (k) => rs.reduce((n, r) => n + (r[k] ?? 0), 0);
+  return `${rs.length} 次 child（${why(rs)}），${sum("tasks")} 個 task、${sum("fetches")} 個 ptt.cc 請求`;
+}
+
+// cron 的一行 log（每分鐘一行，「cron：」開頭；本機的 telemetry 工具數這一行）。數字是整分鐘的（parent 和 relay 叫的
+// child 合起來）；relay 叫了其中幾次、relay 失敗、等 lease 等了多久另外寫。
+function cronLog(m) {
+  const waited = m.waited >= 1000 ? `，等 lease ${Math.round(m.waited / 1000)} 秒` : "";
+  if (m.status !== "got") return `cron：0 次 child（${m.status === "idle" ? "idle" : "lease 被占用"}${waited}）`;
+  const rs = m.results;
+  const last = rs.at(-1) ?? {};
   const sum = (k) => rs.reduce((n, r) => n + (r[k] ?? 0), 0);
   const died = rs.filter((r) => r.died).length;
+  const relay = m.relayError != null ? `，relay 失敗 ${m.relayError}` : m.relayCalls ? `，relay 叫了其中 ${m.relayCalls} 次` : "";
   return (
-    `cron：${rs.length} 次 child（${why}${rs[0]?.warmup ? "，第一個只暖機" : ""}${m.interrupted ? "，接手被中止的上一分鐘" : ""}` +
-    `${died ? `，${died} 個被中止` : ""}），${sum("tasks")} 個 task、${sum("fetches")} 個 ptt.cc 請求、${sum("storeCalls")} 次 D1，` +
+    `cron：${rs.length} 次 child（${why(rs)}${rs[0]?.warmup ? "，第一個只暖機" : ""}${m.interrupted ? "，接手被中止的上一分鐘" : ""}` +
+    `${died ? `，${died} 個被中止` : ""}${relay}${waited}），${sum("tasks")} 個 task、${sum("fetches")} 個 ptt.cc 請求、${sum("storeCalls")} 次 D1，` +
     `估計 CPU ${rs.map((r) => r.cpuEst ?? "-").join("/")} ms，剩 ${last.left ?? "-"} 個 task`
   );
 }
