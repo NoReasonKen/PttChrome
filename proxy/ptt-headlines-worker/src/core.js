@@ -143,6 +143,13 @@ export const YOUNG_CPU_MS = 1.2;
 // hot 開始前不知道有幾板：predictCost 用這個數估它讀到的列數（hotBoards 每板一列）。同一時間人氣 ≥ 50 的板
 // 約 40–50 個（2026-12），24 小時內最高人氣 ≥ 50 的板多一些（深夜掉到 50 以下的也算）⇒ 估 60。
 export const HOT_BOARDS = 60;
+// hot 的 child 實際比估計多的 CPU（ms）：2026-12-12 09:00–21:50 UTC 的 Workers Logs，hot 的 child（每輪開頭自己一個）
+// 實際平均 7.0ms、估計 3.69ms（其他 task 的估計平均等於實際）。多在哪裡沒找到便宜的解釋（hotboards.html 的解析、
+// 人氣紀錄的查詢都量不出這麼多），先照實際補進估計：predictCost 預估 hot 約 5ms，比第一個 child 的預算（1.7）大，
+// 它不做、留給下一個 child（一輪多叫一次 child）；做完 hot 的 child 的 cpuEst 也加上它（log 的估計對得上實際）。
+export const HOT_CPU_MS = 3.3;
+// hotboards.html 讀進來的大小（read 算的 bytes：字元數 × 2），predictCost 估 hot 用。
+export const HOT_PAGE_BYTES = 100_000;
 // 人氣紀錄留多久：頭條大小看這段時間內的最高人氣（popularity 表；publish 時刪掉更舊的）。
 export const HISTORY_SEC = 24 * 3600;
 // 一頁搜尋結果最多幾列：舊版 job 的 pick 只帶頁數（沒有 rows），用它估 candidates 的列數。
@@ -641,14 +648,17 @@ export function commentsOf(c) {
 //   舊版 job 的 pick 只帶頁數 ⇒ 頁數 × 20 × 2。finish 用 pick 交給它的列數（舊版 job 只算了搜尋結果，沒帶的當 0）。
 // - detail：fetch ＋ 讀內文頁（pageBytes(n)，n 是 pick 給的推文數；舊版 job 沒帶的當 0）。大的爆文頁不會在
 //   預算快用完時才開始，留給下一個 child（有完整的預算；不是第一個的 child 一定至少做一個 task）。
-// - hot：讀人氣紀錄和上一輪頭條第 N 篇的 1 次 D1（hotBoards）＋ HOT_BOARDS 列（還不知道有幾板）；fetch 和
-//   hotboards.html 照舊做完再看 cpuEst（一輪只有 1 個 hot，而且是每輪開頭自己一個 child：WARMUP_TASKS）。
-//   本輪人氣的寫入是收尾 flush 的 batch 裡多一個語句，不多一次 D1。
+// - hot：fetch ＋ 讀 hotboards.html（HOT_PAGE_BYTES；history 的 hot 不抓）＋ 讀人氣紀錄和上一輪頭條第 N 篇的
+//   1 次 D1（hotBoards）＋ HOT_BOARDS 列（還不知道有幾板）＋ HOT_CPU_MS（實際比單位成本多的）。一輪只有 1 個 hot，
+//   而且是每輪開頭自己一個 child（WARMUP_TASKS）。本輪人氣的寫入是收尾 flush 的 batch 裡多一個語句，不多一次 D1。
 // - search：0，照舊做完再看 cpuEst（搜尋頁大小差不多，約 30–100 KB）。
 export function predictCost(task, needFlush) {
   const flush = needFlush ? CPU_COST.store : 0;
   if (task.t === "detail") return flush + CPU_COST.fetch + (CPU_COST.perMB * pageBytes(task.n ?? 0)) / 1e6;
-  if (task.t === "hot") return flush + CPU_COST.store + CPU_COST.row * HOT_BOARDS;
+  if (task.t === "hot") {
+    const page = task.history ? 0 : CPU_COST.fetch + (CPU_COST.perMB * HOT_PAGE_BYTES) / 1e6;
+    return flush + page + CPU_COST.store + CPU_COST.row * HOT_BOARDS + HOT_CPU_MS;
+  }
   if (FETCHING.has(task.t)) return flush;
   const rows = task.t === "pick" ? (task.rows ?? (task.pages ?? 0) * ROWS_PER_PAGE) * 2 : task.t === "finish" ? (task.n ?? 0) : 0;
   const calls = (needFlush ? 1 : 0) + (READING.has(task.t) ? 1 : 0);
@@ -741,9 +751,12 @@ export async function tick({
   // 上一個 child 的最後一個請求也算進間隔（job.lastFetchAt，另一台機器的時鐘 ⇒ 多等 SKEW_MS）。
   let lastFetch = job.lastFetchAt ?? 0;
   let gap = GAP_MS + SKEW_MS;
+  // 單位成本以外另外算的（hot 的 HOT_CPU_MS）。
+  let extra = 0;
   const cpuEst = () =>
     CPU_COST.fixed +
     young +
+    extra +
     CPU_COST.fetch * fetches +
     (CPU_COST.perMB * bytes) / 1e6 +
     CPU_COST.store * storeCalls +
@@ -810,6 +823,7 @@ export async function tick({
       tasks++;
       kind = task.t;
       kinds[kind] = (kinds[kind] ?? 0) + 1;
+      if (task.t === "hot") extra += HOT_CPU_MS;
       const reading = READING.has(task.t);
       try {
         const r = await HANDLERS[task.t](task, { get, store, job, read, rowsRead: (n) => (rows += n), ops: reading ? pending : [] });

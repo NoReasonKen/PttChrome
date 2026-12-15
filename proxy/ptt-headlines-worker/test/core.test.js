@@ -58,6 +58,9 @@ import {
   PASS2_PAGE,
   PASS2_SLACK_SEC,
   HOT_BOARDS,
+  HOT_CPU_MS,
+  HOT_PAGE_BYTES,
+  FIRST_BUDGET_MS,
   MAX_SEARCH_PAGES,
   MAX_TRIES,
   HISTORY_SEC,
@@ -608,7 +611,7 @@ describe("候選門檻與兩段搜尋", () => {
     expect(store.job.boards.Stock.s).toBe(0);
     expect(store.job.boards.Small.s).toBeCloseTo(score(18, NOW - 0.5 * H, NOW));
     expect(store.job.boards.Small.s).toBeCloseTo(18 / Math.pow(2, 1.5));
-    expect(r.cpuEst).toBeCloseTo(CPU_COST.fixed + CPU_COST.fetch + (CPU_COST.perMB * r.bytes) / 1e6 + CPU_COST.store * 3 + CPU_COST.row * 2);
+    expect(r.cpuEst).toBeCloseTo(CPU_COST.fixed + CPU_COST.fetch + (CPU_COST.perMB * r.bytes) / 1e6 + CPU_COST.store * 3 + CPU_COST.row * 2 + HOT_CPU_MS);
   });
 
   test("兩段搜尋：recommend:hi 翻到 24 小時、recommend:lo 翻到 age2；兩段都搜到的只算一次，只存合格的列", async () => {
@@ -946,8 +949,12 @@ describe("預估 pick／finish 的 CPU", () => {
     // 舊版 job 的 detail 沒有 n ⇒ 當 0；小心模式多一次 flush
     expect(predictCost({ t: "detail", b: "S", f: "x" }, false)).toBeCloseTo(CPU_COST.fetch + (CPU_COST.perMB * 10_000) / 1e6);
     expect(predictCost({ t: "detail", b: "S", f: "x" }, true) - predictCost({ t: "detail", b: "S", f: "x" }, false)).toBeCloseTo(CPU_COST.store);
-    // hot：讀人氣紀錄和上一輪頭條第 N 篇的 1 次 D1 ＋ HOT_BOARDS 列；search 做完再看
-    expect(predictCost({ t: "hot" }, false)).toBeCloseTo(CPU_COST.store + CPU_COST.row * HOT_BOARDS);
+    // hot：fetch＋hotboards.html＋讀人氣紀錄和上一輪頭條第 N 篇的 1 次 D1 ＋ HOT_BOARDS 列＋HOT_CPU_MS；
+    // history 的 hot 不抓列表。search 做完再看
+    const hotD1 = CPU_COST.store + CPU_COST.row * HOT_BOARDS + HOT_CPU_MS;
+    expect(predictCost({ t: "hot" }, false)).toBeCloseTo(CPU_COST.fetch + (CPU_COST.perMB * HOT_PAGE_BYTES) / 1e6 + hotD1);
+    expect(predictCost({ t: "hot", history: true }, false)).toBeCloseTo(hotD1);
+    expect(predictCost({ t: "hot" }, false)).toBeGreaterThan(FIRST_BUDGET_MS);
     expect(predictCost({ t: "search", b: "S", p: 1 }, false)).toBe(0);
     expect(commentsOf({ nrec: 100, detailRound: null, push: null, boo: null, arrow: null })).toBe(100);
     expect(commentsOf({ nrec: 100, detailRound: 1, push: 700, boo: 20, arrow: 80 })).toBe(800);
@@ -1087,6 +1094,23 @@ describe("預估 pick／finish 的 CPU", () => {
     const { results: rs } = await fanOut({ run, clock: cs.clock, sleep: cs.sleep });
     expect(rs.map((x) => x.tasks)).toEqual([0, 1, 1, 1]);
     expect(rs.at(-1).finished).toBe(true);
+  });
+});
+
+describe("hot 的 CPU 估計", () => {
+  test("新一輪：cron 的第一個 child 不做 hot（預估比 1.7 大），下一個 child 只做 hot，估計含 HOT_CPU_MS", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const ptt = fakePtt(siteFor());
+    const logs = [];
+    const run = async (cpuBudgetMs, first) =>
+      tickSummary(await tick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first, log: (m) => logs.push(m) }));
+    const { results: rs } = await fanOut({ run, clock: cs.clock, sleep: cs.sleep, maxCalls: 2 });
+    expect(rs[0].tasks).toBe(0);
+    expect(logs.some((m) => m.startsWith("第一個 child 不做 hot"))).toBe(true);
+    expect(rs[1].kinds).toEqual({ hot: 1 });
+    expect(rs[1].cpuEst).toBeGreaterThan(HOT_CPU_MS + CPU_COST.fixed);
+    expect(ptt.calls).toEqual(["https://www.ptt.cc/bbs/hotboards.html"]);
   });
 });
 
