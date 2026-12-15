@@ -12,26 +12,31 @@ export class MemoryStore {
     this.popularity = new Map(); // `${board}/${slot}` → { board, slot, nuser }
     this.commits = 0;
     this.calls = []; // 方法名，依呼叫順序
+    this.written = []; // 寫進來的 op（commit，和 candidates／finishData 同一個 batch 寫的），依順序
   }
   async acquire(now, until, slot) {
     this.calls.push("acquire");
-    const job = this.job && structuredClone(this.job);
-    if (jobIdle(job, slot)) return { status: "idle", job, interrupted: false };
-    if (this.leaseUntil >= now) return { status: "busy", job, interrupted: false };
-    // lease 不是 0 ⇒ 上一個持有者沒有 release 就結束了（跟 D1Store 一樣）。
+    if (jobIdle(this.job, slot)) return { status: "idle", interrupted: false };
+    if (this.leaseUntil >= now) return { status: "busy", interrupted: false };
+    // lease 不是 0 ⇒ 上一個持有者放的是 -1，或沒放就結束了（跟 D1Store 一樣）。
     const interrupted = this.leaseUntil !== 0;
     this.leaseUntil = until;
-    return { status: "got", job, interrupted };
+    return { status: "got", interrupted };
   }
-  async release(until) {
+  async release(token, to = 0) {
     this.calls.push("release");
-    if (this.leaseUntil === until) this.leaseUntil = 0;
+    if (this.leaseUntil === token) this.leaseUntil = to;
+  }
+  async readJob(token) {
+    this.calls.push("readJob");
+    return { job: this.job && structuredClone(this.job), held: token === undefined || this.leaseUntil === token };
   }
   async loadJob() {
     this.calls.push("loadJob");
     return this.job && structuredClone(this.job);
   }
-  async candidates(board, round) {
+  async candidates(board, round, ops = []) {
+    this.#write(ops);
     this.calls.push("candidates");
     const pages = [...this.seen.values()]
       .filter((s) => s.board === board && s.round === round)
@@ -41,8 +46,8 @@ export class MemoryStore {
     const details = [...this.details.values()].filter((d) => d.board === board && d.file >= floor);
     return { cands: mergeCandidates(pages, details, round), detailRows: details.length };
   }
-  async finishData(board, round) {
-    const c = await this.candidates(board, round);
+  async finishData(board, round, ops = []) {
+    const c = await this.candidates(board, round, ops);
     this.calls.pop();
     this.calls.push("finishData");
     return { ...c, prev: this.heads.has(board) ? structuredClone(this.heads.get(board).items) : [] };
@@ -69,10 +74,15 @@ export class MemoryStore {
     this.calls.push("headlines");
     return [...this.heads.values()].sort((a, b) => b.nuser - a.nuser).map((h) => structuredClone(h));
   }
-  // release：跟 D1Store 一樣在同一次呼叫最後放 lease；calls 記成 "commit+release"。
-  async commit(ops, { release } = {}) {
-    this.calls.push(release !== undefined ? "commit+release" : "commit");
+  // token：跟 D1Store 一樣，lease 不是 token 就不寫 job、回 lost（其他寫入照寫）。
+  async commit(ops, token) {
+    this.calls.push("commit");
     this.commits++;
+    return { lost: this.#write(ops, token) };
+  }
+  #write(ops, token) {
+    let lost = false;
+    this.written.push(...ops);
     for (const op of ops) {
       const detail = (f) => {
         const k = `${op.board}/${f}`;
@@ -100,9 +110,10 @@ export class MemoryStore {
         for (const [k, s] of this.seen) if (s.round !== op.round) this.seen.delete(k);
         for (const [k, d] of this.details) if (Math.max(d.detailRound ?? 0, d.goneRound ?? 0) < op.detailBefore) this.details.delete(k);
       } else if (op.type === "job") {
-        this.job = structuredClone(op.job);
+        if (token === undefined || this.leaseUntil === token) this.job = structuredClone(op.job);
+        else lost = true;
       } else throw new Error(`unknown op ${op.type}`);
     }
-    if (release !== undefined && this.leaseUntil === release) this.leaseUntil = 0;
+    return lost;
   }
 }

@@ -12,6 +12,12 @@ import {
   tick,
   tickSummary,
   fanOut,
+  cronMinute,
+  runTick,
+  LEASE_MS,
+  RELEASED_AFTER_KILL,
+  FETCH_TIMEOUT_MS,
+  SKEW_MS,
   CPU_COST,
   GAP_MS,
   WINDOW_SEC,
@@ -380,15 +386,7 @@ describe("tick", () => {
     expect(store.job.errors).toEqual([]);
   });
 
-  test("lease 沒過期時第二個 tick 直接跳過", async () => {
-    const store = new MemoryStore();
-    store.leaseUntil = T0 + 30_000;
-    const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, clock: () => T0 });
-    expect(r.skipped).toBe(true);
-    expect(store.leaseUntil).toBe(T0 + 30_000);
-  });
-
-  test("一輪做完、還不到下一輪：只呼叫一次 acquire（不拿也不放 lease，不寫 D1）", async () => {
+  test("一輪做完、還不到下一輪：child 只讀一次 job（不寫 D1）；到了下一輪照常做，最後寫一次", async () => {
     const store = new MemoryStore();
     const cs = clockSleep(T0);
     await runRound(store, fakePtt(siteFor()), cs);
@@ -396,37 +394,38 @@ describe("tick", () => {
     store.calls = [];
     const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, clock: cs.clock, sleep: cs.sleep });
     expect(r.idle).toBe(true);
-    expect(store.calls).toEqual(["acquire"]);
-    expect(store.leaseUntil).toBe(0);
+    expect(store.calls).toEqual(["readJob"]);
     expect(store.commits).toBeGreaterThan(0);
     const commits = store.commits;
-    // 到了下一輪：要拿 lease
     cs.advance(ROUND_SEC * 1000);
     store.calls = [];
     const next = await tick({ fetch: fakePtt(siteFor()).fetch, store, clock: cs.clock, sleep: cs.sleep });
     expect(next.idle).toBeUndefined();
-    expect(store.calls[0]).toBe("acquire");
-    expect(store.calls.filter((c) => c === "acquire")).toHaveLength(1);
-    expect(store.calls.at(-1)).toBe("commit+release");
-    expect(store.calls.filter((c) => c.includes("release"))).toHaveLength(1);
+    expect(store.calls[0]).toBe("readJob");
+    expect(store.calls.at(-1)).toBe("commit");
+    expect(store.calls.filter((c) => c.includes("release") || c === "acquire")).toEqual([]);
     expect(store.commits).toBeGreaterThan(commits);
   });
 
-  test("acquire 的三種結果：got（拿 lease、帶 job）／idle（本輪做完，不拿）／busy（別人拿著）", async () => {
+  test("acquire 的三種結果：got（拿 lease）／idle（本輪做完，不拿）／busy（別人拿著）；release 只放自己的", async () => {
     const store = new MemoryStore();
     const slot = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
-    expect(await store.acquire(T0, T0 + 1000, slot)).toEqual({ status: "got", job: null, interrupted: false });
-    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "busy", job: null, interrupted: false });
+    expect(await store.acquire(T0, T0 + 1000, slot)).toEqual({ status: "got", interrupted: false });
+    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "busy", interrupted: false });
     // 本輪做完：lease 還被拿著也回 idle（不必等），lease 不動
     store.job = { slot, finishedAt: T0, queue: [] };
-    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toMatchObject({ status: "idle", job: { slot } });
+    expect(await store.acquire(T0 + 500, T0 + 2000, slot)).toEqual({ status: "idle", interrupted: false });
     expect(store.leaseUntil).toBe(T0 + 1000);
-    // 上一輪做完的 job ⇒ 照常拿 lease（tick 會開新一輪）
+    // 上一輪做完的 job ⇒ 照常拿 lease（child 會開新一輪）
+    await store.release(T0 + 999);
+    expect(store.leaseUntil).toBe(T0 + 1000);
     await store.release(T0 + 1000);
-    expect(await store.acquire(T0 + 500, T0 + 2000, slot + ROUND_SEC)).toMatchObject({ status: "got", job: { slot }, interrupted: false });
+    expect(await store.acquire(T0 + 500, T0 + 2000, slot + ROUND_SEC)).toEqual({ status: "got", interrupted: false });
     expect(store.leaseUntil).toBe(T0 + 2000);
-    // 沒 release、等 lease 過期才拿到 ⇒ interrupted
-    expect(await store.acquire(T0 + 2500, T0 + 3000, slot + ROUND_SEC)).toMatchObject({ status: "got", interrupted: true });
+    // 沒 release、等 lease 過期才拿到 ⇒ interrupted；放的是 RELEASED_AFTER_KILL 也是
+    expect(await store.acquire(T0 + 2500, T0 + 3000, slot + ROUND_SEC)).toEqual({ status: "got", interrupted: true });
+    await store.release(T0 + 3000, RELEASED_AFTER_KILL);
+    expect(await store.acquire(T0 + 2500, T0 + 4000, slot + ROUND_SEC)).toEqual({ status: "got", interrupted: true });
   });
 
   test("搜尋結果一頁一個 seen op（帶頁碼）；翻頁時移到下一頁的文章只算一次", async () => {
@@ -439,10 +438,8 @@ describe("tick", () => {
       return site(u);
     };
     const store = new MemoryStore();
-    const ops = [];
-    const commit = store.commit.bind(store);
-    store.commit = (o, opts) => (ops.push(...o), commit(o, opts));
     await runRound(store, fakePtt(shifted), clockSleep(T0));
+    const ops = store.written;
 
     const seen = ops.filter((o) => o.type === "seen");
     expect(seen.map((o) => [o.board, o.page, o.rows.length])).toEqual([
@@ -592,7 +589,7 @@ describe("候選門檻與兩段搜尋", () => {
     store.heads.set("Small", { board: "Small", nuser: 140, size: 2, round: SLOT - ROUND_SEC, items: [item(1, 18, 0.5), item(2, 5, 4)] });
     const r = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
     expect(r.kinds).toEqual({ hot: 1 });
-    expect(store.calls).toEqual(["acquire", "hotBoards", "commit+release"]);
+    expect(store.calls).toEqual(["readJob", "hotBoards", "commit"]);
     expect(r.rows).toBe(2); // 頭條大小 > 0 的板各一列（Tiny 人氣 30 不算）
     expect(store.job.boards.Stock.s).toBe(0);
     expect(store.job.boards.Small.s).toBeCloseTo(score(18, NOW - 0.5 * H, NOW));
@@ -702,12 +699,12 @@ describe("候選門檻與兩段搜尋", () => {
   });
 });
 
-describe("被平台中止的 child（沒 release）", () => {
+describe("被平台中止的 child（parent 的 RPC 失敗）", () => {
   const detailOf = (hex) => (u) => u.includes(`.A.${hex}.html`);
-  // 抓到 poison 的網址就永遠不回來：tick 停在那裡，之後的程式和 finally 的 release 都不會跑，跟被平台中止一樣。
-  // run 跑一個 child：卡住 ⇒ 回 { died: true }。
-  function poisoned(site, isPoison) {
-    const ptt = fakePtt(site);
+  // 抓到 poison 的網址就永遠不回來：tick 停在那裡，之後的程式都不會跑，跟被平台中止一樣。
+  // run 跑一個 child：卡住 ⇒ 丟錯（parent 看到的 RPC 失敗）。
+  function poisoned(site, isPoison, opts) {
+    const ptt = fakePtt(site, opts);
     let hit = () => {};
     const fetch = (u, init) => {
       if (!isPoison(u)) return ptt.fetch(u, init);
@@ -717,20 +714,39 @@ describe("被平台中止的 child（沒 release）", () => {
     };
     const run = (args) =>
       new Promise((resolve, reject) => {
-        hit = () => resolve({ died: true });
+        hit = () => reject(new Error("Worker exceeded CPU time limit."));
         tick({ ...args, fetch }).then(resolve, reject);
       });
     return { run, calls: ptt.calls };
   }
-  // 一分鐘一個 child（lease 已過期），直到這輪做完；回傳每個 child 的結果和 log。
-  async function children(store, ptt, cs, opts = {}) {
+  // 每分鐘一個 cron（cronMinute，一分鐘 maxCalls 個 child），直到這輪做完；回傳每個 child 的結果和 log。
+  async function children(store, ptt, cs, { maxCalls = 1, ...opts } = {}) {
     const out = [];
     for (let i = 0; i < 50; i++) {
-      const logs = [];
-      const before = ptt.calls.length;
-      const r = await ptt.run({ store, clock: cs.clock, sleep: cs.sleep, log: (m) => logs.push(m), cpuBudgetMs: 100, warmupTasks: 0, ...opts });
-      out.push({ ...r, logs, urls: ptt.calls.slice(before) });
-      if (r.job?.finishedAt) return out;
+      await cronMinute({
+        store,
+        clock: cs.clock,
+        sleep: cs.sleep,
+        maxCalls,
+        run: async (budget, first, lease) => {
+          const logs = [];
+          const before = ptt.calls.length;
+          const o = { logs };
+          out.push(o);
+          try {
+            const args = { store, clock: cs.clock, sleep: cs.sleep, log: (m) => logs.push(m), cpuBudgetMs: 100, warmupTasks: 0, ...opts };
+            Object.assign(o, await ptt.run({ ...args, lease: lease.token, careful: lease.careful }));
+            o.finished = !!o.job?.finishedAt;
+            return o;
+          } catch (e) {
+            o.died = true;
+            throw e;
+          } finally {
+            o.urls = ptt.calls.slice(before);
+          }
+        },
+      });
+      if (out.at(-1)?.finished) return out;
       cs.advance(60_000);
     }
     throw new Error("一輪跑不完");
@@ -751,19 +767,38 @@ describe("被平台中止的 child（沒 release）", () => {
     const ptt = poisoned(siteFor(), (u) => detailOf("003")(u) && left-- > 0);
     const jobs = [];
     const commit = store.commit.bind(store);
-    store.commit = (ops, opts) => (jobs.push(...ops.filter((o) => o.type === "job").map((o) => structuredClone(o.job))), commit(ops, opts));
+    store.commit = (ops, token) => (jobs.push(...ops.filter((o) => o.type === "job").map((o) => structuredClone(o.job))), commit(ops, token));
     const out = await children(store, ptt, cs);
 
+    // 這一分鐘的最後一個 child 被中止 ⇒ parent 放 lease 時記 -1 ⇒ 下一分鐘的第一個 child 小心模式
     expect(out.map((r) => [!!r.died, careful(r)])).toEqual([[true, false], [false, true]]);
     expect(out[1].careful).toBe(true);
-    // 第一個 child 在 pick 前寫過 D1（hot、兩頁搜尋）⇒ 不重做；pick 之後的 detail 001、002 重做
+    // 第一個 child 每 5 個 task 寫一次 job（hot、兩頁搜尋、pick、detail 001）⇒ 不重做；之後的 detail 002 重做
     expect(out[1].urls.some((u) => u.includes("hotboards") || u.includes("/Stock/search"))).toBe(false);
     const count = (hex) => ptt.calls.filter(detailOf(hex)).length;
-    expect([count("001"), count("002"), count("003"), count("004")]).toEqual([2, 2, 2, 1]);
+    expect([count("001"), count("002"), count("003"), count("004")]).toEqual([1, 2, 2, 1]);
     // 小心模式：每個 task 開始前寫進 D1 的 job，queue 開頭就是這個 task、kills 1
     const marked = jobs.filter((j) => j.queue[0]?.kills === 1).map((j) => j.queue[0].t);
-    expect(marked).toEqual(["pick", "detail", "detail", "detail", "detail", "finish", "search", "pick", "detail", "finish", "publish"]);
+    expect(marked).toEqual(["detail", "detail", "detail", "finish", "search", "pick", "detail", "finish", "publish"]);
     expect(out[1].tasks).toBe(marked.length);
+    expect(store.job.errors).toEqual([]);
+    expect(await titles(store)).toEqual(await clean());
+  });
+
+  test("pick 前不寫 job（搜尋頁跟 pick 的讀取同一個 batch 寫）：pick 之後就被中止 ⇒ 下一個 child 重做 hot、搜尋、pick，結果一樣", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    let left = 1;
+    const ptt = poisoned(siteFor(), (u) => detailOf("001")(u) && left-- > 0);
+    const out = await children(store, ptt, cs, { flushEvery: 100 });
+    // 小心模式的 child 每個 task 寫兩次 D1，做到 subrequest 上限就停，下一分鐘的 child 接著做
+    expect(out.slice(0, 2).map((r) => [!!r.died, careful(r)])).toEqual([[true, false], [false, true]]);
+    expect(out.slice(2).some((r) => r.died || careful(r))).toBe(false);
+    // 第一個 child 的搜尋頁已經在 pick 的 batch 寫進 D1，但 job 沒寫 ⇒ 全部重做
+    expect(out[0].urls.filter((u) => u.includes("/Stock/search"))).toHaveLength(2);
+    expect(out[1].urls.filter((u) => u.includes("hotboards") || u.includes("/Stock/search"))).toHaveLength(3);
+    expect(store.written.filter((o) => o.type === "seen" && o.board === "Stock").map((o) => o.page)).toEqual([1, 2, 1, 2]);
+    expect([...store.seen.keys()].sort()).toEqual(["Small/1", "Stock/1", "Stock/2"]);
     expect(store.job.errors).toEqual([]);
     expect(await titles(store)).toEqual(await clean());
   });
@@ -786,14 +821,28 @@ describe("被平台中止的 child（沒 release）", () => {
     expect(await titles(store)).toEqual(want);
   });
 
-  test("正常 release 的 lease、ptt.cc 暫時錯誤都不會進小心模式", async () => {
+  test("同一分鐘裡：被中止的 child 之後，parent 叫的下一個 child 用小心模式，做完一個正常的 child 之後恢復", async () => {
     const store = new MemoryStore();
-    const logs = [];
+    const cs = clockSleep(T0);
+    let left = 1;
+    const ptt = poisoned(siteFor(), (u) => detailOf("003")(u) && left-- > 0);
+    const out = await children(store, ptt, cs, { maxCalls: 15, cpuBudgetMs: 3.6 });
+    const died = out.findIndex((r) => r.died);
+    expect(died).toBeGreaterThan(0);
+    expect(careful(out[died + 1])).toBe(true);
+    expect(out.slice(died + 2).some(careful)).toBe(false);
+    expect(store.leaseUntil).toBe(0);
+    expect(await titles(store)).toEqual(await clean());
+  });
+
+  test("正常放的 lease、ptt.cc 暫時錯誤都不會進小心模式", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
     const url = "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A2";
-    const results = await runRound(store, fakePtt(siteFor(), { failOnce: new Set([url]) }), clockSleep(T0), { log: (m) => logs.push(m) });
-    expect(results.some((r) => r.retry)).toBe(true);
-    expect(results.every((r) => r.careful === false)).toBe(true);
-    expect(logs.some((m) => m.includes("小心模式"))).toBe(false);
+    const out = await children(store, poisoned(siteFor(), () => false, { failOnce: new Set([url]) }), cs);
+    expect(out.some((r) => r.retry)).toBe(true);
+    expect(out.every((r) => r.careful === false)).toBe(true);
+    expect(out.some(careful)).toBe(false);
     expect(store.leaseUntil).toBe(0);
   });
 
@@ -802,12 +851,10 @@ describe("被平台中止的 child（沒 release）", () => {
     const slot = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
     const task = { t: "detail", b: "Small", f: file(NOW - 600, "006") };
     store.job = { slot, now: NOW, startedAt: T0, queue: [task, { t: "publish" }], boards: {}, fetches: 0, done: 99, errors: [] };
-    store.leaseUntil = T0 - 1; // 上一個 child 沒放、已過期
     const ptt = fakePtt(siteFor(), { failOnce: new Set([articleUrl("Small", task.f)]) });
-    const r = await tick({ fetch: ptt.fetch, store, ...clockSleep(T0) });
+    const r = await tick({ fetch: ptt.fetch, store, ...clockSleep(T0), careful: true });
     expect([r.careful, r.retry]).toEqual([true, true]);
     expect(store.job.queue[0]).toEqual({ ...task, tries: 1 });
-    expect(store.leaseUntil).toBe(0);
   });
 });
 
@@ -842,13 +889,8 @@ describe("預估 pick／finish 的 CPU", () => {
 
   test("search 交給 pick 存了幾列、pick 交給 finish 列數", async () => {
     const store = new MemoryStore();
-    const tasks = [];
-    const commit = store.commit.bind(store);
-    store.commit = (ops, opts) => {
-      for (const o of ops) if (o.type === "job") tasks.push(...o.job.queue.filter((t) => t.t === "pick" || t.t === "finish"));
-      return commit(ops, opts);
-    };
     await runRound(store, fakePtt(siteFor()), clockSleep(T0), { cpuBudgetMs: 0 });
+    const tasks = store.written.flatMap((o) => (o.type === "job" ? o.job.queue.filter((t) => t.t === "pick" || t.t === "finish") : []));
     const uniq = (t) => [...new Map(tasks.filter((x) => x.t === t).map((x) => [x.b, x])).values()];
     // 第一輪沒有上一輪頭條 ⇒ 門檻都是 2、只有一段。Stock 兩頁存 3＋1 列（超過一天的不存）；Small 1 列。
     expect(uniq("pick")).toEqual([{ t: "pick", b: "Stock", rows: 4 }, { t: "pick", b: "Small", rows: 1 }]);
@@ -927,15 +969,16 @@ describe("預估 pick／finish 的 CPU", () => {
   });
 
   test("已做過 task 時，預估會超過預算的 pick／finish 留給下一個 child", async () => {
-    // detail 之後 cpuEst 約 1.6（固定 0.75＋acquire 0.35＋fetch 0.5），加收尾（flush 帶 release）0.35 ⇒ 1.95。
-    // pick 1 頁（搜尋結果＋內文計數各 20 列）：flush＋candidates 0.7＋40 列 0.28 ⇒ 2.9 < 4 做；10 頁：0.7＋400 列 2.8 ⇒ 5.5 不做。
-    // finish 10 列：flush＋finishData 0.7＋0.07 ⇒ 2.7 < 4 做；200 列 ⇒ 0.7＋1.4 ⇒ 4.05 > 4 不做。
+    // detail 之後 cpuEst 約 1.6（固定 0.75＋讀 job 0.35＋fetch 0.5），加收尾（最後的 flush）0.35 ⇒ 1.95。
+    // pick／finish 前不先 flush：detail 的寫入跟讀取在同一個 batch（1 次 D1）。
+    // pick 1 頁（搜尋結果＋內文計數各 20 列）：candidates 0.35＋40 列 0.28 ⇒ 2.6 < 4 做；10 頁：0.35＋400 列 2.8 ⇒ 5.1 不做。
+    // finish 10 列：finishData 0.35＋0.07 ⇒ 2.4 < 4 做；300 列 ⇒ 0.35＋2.1 ⇒ 4.4 > 4 不做。
     // 這裡測的是一輪中間：關掉每輪開頭的暖機（warmupTasks）。
     for (const [next, done] of [
       [{ t: "pick", b: "Stock", rows: 20 }, true],
       [{ t: "pick", b: "Stock", rows: 200 }, false],
       [{ t: "finish", b: "Stock", n: 10 }, true],
-      [{ t: "finish", b: "Stock", n: 200 }, false],
+      [{ t: "finish", b: "Stock", n: 300 }, false],
     ]) {
       const store = new MemoryStore();
       seed(store, "Stock", 10);
@@ -946,15 +989,15 @@ describe("預估 pick／finish 的 CPU", () => {
     }
   });
 
-  test("停止條件算進收尾（最後的 flush 帶 release，1 次 D1）：估計＋預估沒超過、加上收尾會超過 ⇒ 留給下一個 child", async () => {
-    // detail 之後約 1.6，finish 10 列預估 0.77 ⇒ 2.37；加收尾 0.35 ⇒ 2.72。
+  test("停止條件算進收尾（最後的 flush，1 次 D1）：估計＋預估沒超過、加上收尾會超過 ⇒ 留給下一個 child", async () => {
+    // detail 之後約 1.6，finish 10 列預估 0.42 ⇒ 2.02；加收尾 0.35 ⇒ 2.37。
     const run = async (cpuBudgetMs) => {
       const store = new MemoryStore();
       seed(store, "Stock", 1);
       withJob(store, [small, { t: "finish", b: "Stock", n: 10 }]);
       return (await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs, warmupTasks: 0 })).tasks;
     };
-    expect([await run(2.5), await run(2.8)]).toEqual([1, 2]);
+    expect([await run(2.3), await run(2.6)]).toEqual([1, 2]);
     // cron 的第一個 child：pick 1 頁預估 0.63，加收尾 0.98
     const firstChild = async (cpuBudgetMs) => {
       const store = new MemoryStore();
@@ -973,7 +1016,7 @@ describe("預估 pick／finish 的 CPU", () => {
       return tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 3.5, warmupTasks: 0, invocation });
     };
     const [young, edge, older, none] = [await run(2), await run(YOUNG_INVOCATIONS), await run(YOUNG_INVOCATIONS + 1), await run(undefined)];
-    // 沒加：detail 之後 1.95（含收尾）＋finish 10 列 0.77 ⇒ 2.7 < 3.5 做；加 1.2 ⇒ 3.9 不做
+    // 沒加：detail 之後 1.95（含收尾）＋finish 10 列 0.42 ⇒ 2.4 < 3.5 做；加 1.2 ⇒ 3.6 不做
     expect([young.tasks, edge.tasks, older.tasks, none.tasks]).toEqual([1, 1, 2, 2]);
     const solo = async (invocation) => {
       const store = new MemoryStore();
@@ -999,8 +1042,7 @@ describe("預估 pick／finish 的 CPU", () => {
     withJob(store, [{ t: "pick", b: "Stock", rows: 200 }]);
     const r = await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs: 2, first: true });
     expect(tickSummary(r)).toMatchObject({ finished: false, retry: false, left: 1, tasks: 0, rows: 0 });
-    expect(store.calls).toEqual(["acquire", "release"]);
-    expect(store.leaseUntil).toBe(0);
+    expect(store.calls).toEqual(["readJob"]);
 
     // 輕的 pick（1 頁 ⇒ 預估 0.35＋40 列 0.28，加收尾 0.35 ＝ 0.98 < 2）第一個 child 照做
     withJob(store, [{ t: "pick", b: "Stock", rows: 20 }]);
@@ -1013,7 +1055,7 @@ describe("預估 pick／finish 的 CPU", () => {
     const ptt = fakePtt(siteFor());
     const run = async (cpuBudgetMs, first) =>
       tickSummary(await tick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first }));
-    const rs = await fanOut({ run, clock: cs.clock, sleep: cs.sleep, maxCalls: 2 });
+    const { results: rs } = await fanOut({ run, clock: cs.clock, sleep: cs.sleep, maxCalls: 2 });
     expect(rs.map((x) => [x.tasks, x.rows])).toEqual([
       [0, 0],
       [1, 200],
@@ -1030,77 +1072,194 @@ describe("預估 pick／finish 的 CPU", () => {
     const cs = clockSleep(T0);
     const run = async (cpuBudgetMs, first) =>
       tickSummary(await tick({ fetch: noFetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first }));
-    const rs = await fanOut({ run, clock: cs.clock, sleep: cs.sleep });
+    const { results: rs } = await fanOut({ run, clock: cs.clock, sleep: cs.sleep });
     expect(rs.map((x) => x.tasks)).toEqual([0, 1, 1, 1]);
     expect(rs.at(-1).finished).toBe(true);
   });
 });
 
-describe("收尾：最後的 flush 帶 release，一次 store 呼叫", () => {
+describe("收尾：最後的 flush，一次 store 呼叫", () => {
   const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
   const small = { t: "detail", b: "Small", f: file(NOW - 600, "006") };
   const withJob = (store) => {
     store.job = { slot: SLOT, now: NOW, startedAt: T0, queue: [small, { t: "publish" }], boards: {}, fetches: 0, done: 99, errors: [] };
   };
 
-  test("正常結束：一次 commit 同時寫 job 和放 lease，不另外 release", async () => {
+  test("正常結束：讀 job、做完寫一次，child 不碰 lease", async () => {
     const store = new MemoryStore();
     withJob(store);
     const r = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
     expect(r.tasks).toBe(1);
-    expect(store.calls).toEqual(["acquire", "commit+release"]);
+    expect(store.calls).toEqual(["readJob", "commit"]);
     expect(r.storeCalls).toBe(2);
-    expect(store.leaseUntil).toBe(0);
     expect(store.job.queue).toEqual([{ t: "publish" }]);
   });
 
-  test("最後沒東西要寫（小心模式每個 task 後已經寫過）：只 release，一次呼叫", async () => {
+  test("最後沒東西要寫（小心模式每個 task 後已經寫過）：不再呼叫 D1", async () => {
     const store = new MemoryStore();
     withJob(store);
-    store.leaseUntil = T0 - 1; // 上一個 child 沒放、已過期 ⇒ 小心模式
-    const r = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
+    const r = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), cpuBudgetMs: 0, careful: true });
     expect([r.careful, r.tasks]).toEqual([true, 1]);
-    expect(store.calls).toEqual(["acquire", "commit", "commit", "release"]);
+    expect(store.calls).toEqual(["readJob", "commit", "commit"]);
+  });
+});
+
+describe("lease 一分鐘一個（cronMinute）", () => {
+  const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  const small = { t: "detail", b: "Small", f: file(NOW - 600, "006") };
+  const withJob = (store, queue = [small, { t: "publish" }]) => {
+    store.job = { slot: SLOT, now: NOW, startedAt: T0, queue, boards: {}, fetches: 0, done: 99, errors: [] };
+  };
+  // cron 的 child：照 Ticker.run 的樣子呼叫 runTick。
+  const childOf = (store, ptt, cs, opts = {}) => (cpuBudgetMs, first, lease) =>
+    runTick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first, lease: lease?.token, careful: lease?.careful, ...opts });
+
+  test("parent 拿 lease（until ＝開始時間＋LEASE_MS）、child 都用它當 token、最後 parent 放成 0；一分鐘 lease 只寫 2 次", async () => {
+    const store = new MemoryStore();
+    withJob(store, [small, small, small, { t: "publish" }]);
+    const cs = clockSleep(T0);
+    const tokens = [];
+    const run = childOf(store, fakePtt(siteFor()), cs, { cpuBudgetMs: 0 });
+    const m = await cronMinute({ store, clock: cs.clock, sleep: cs.sleep, run: (b, f, l) => (tokens.push(l), run(b, f, l)) });
+    expect(m.status).toBe("got");
+    expect(tokens.map((l) => l.token)).toEqual(Array(tokens.length).fill(T0 + LEASE_MS));
+    expect(m.results.at(-1).finished).toBe(true);
+    expect(store.calls.filter((c) => c === "acquire" || c === "release")).toEqual(["acquire", "release"]);
+    expect(store.calls[0]).toBe("acquire");
+    expect(store.calls.at(-1)).toBe("release");
     expect(store.leaseUntil).toBe(0);
   });
 
-  test("D1 呼叫失敗：finally 放 lease，只放一次", async () => {
-    // 收尾的 commit＋release 失敗（整個 batch 沒生效）⇒ finally 再 release
-    const a = new MemoryStore();
-    withJob(a);
-    const commitA = a.commit.bind(a);
-    a.commit = async (ops, opts) => {
-      if (opts?.release !== undefined) {
-        a.calls.push("commit+release");
-        throw new Error("D1 壞了");
-      }
-      return commitA(ops, opts);
-    };
-    await expect(tick({ fetch: fakePtt(siteFor()).fetch, store: a, ...clockSleep(T0), cpuBudgetMs: 0 })).rejects.toThrow("D1 壞了");
-    expect(a.calls).toEqual(["acquire", "commit+release", "release"]);
-    expect(a.leaseUntil).toBe(0);
+  test("lease 涵蓋最後一個 child：parent 最晚 45 秒叫、child 20 秒內開始 task、請求最多等 15 秒", () => {
+    expect(LEASE_MS).toBeGreaterThanOrEqual(45_000 + 20_000 + FETCH_TIMEOUT_MS);
+  });
 
-    // 中間的 flush 失敗
-    const b = new MemoryStore();
-    withJob(b);
-    b.commit = async () => {
-      b.calls.push("commit");
+  test("lease 別人拿著（busy）或本輪已做完（idle）：不叫 child、不放 lease", async () => {
+    const store = new MemoryStore();
+    withJob(store);
+    store.leaseUntil = T0 + 30_000;
+    const cs = clockSleep(T0);
+    const run = () => {
+      throw new Error("不該叫 child");
+    };
+    expect(await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep })).toEqual({ status: "busy", results: [] });
+    expect(store.leaseUntil).toBe(T0 + 30_000);
+    store.leaseUntil = 0;
+    store.job.finishedAt = T0;
+    expect(await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep })).toEqual({ status: "idle", results: [] });
+    expect(store.calls).toEqual(["acquire", "acquire"]);
+  });
+
+  test("child 寫 job 時 lease 已經不是這個 cron 的：job 不寫、child 回 lost，parent 停、不放 lease", async () => {
+    const store = new MemoryStore();
+    withJob(store);
+    const cs = clockSleep(T0);
+    const ptt = fakePtt(siteFor());
+    // 抓內文時 lease 過期、被下一個 cron 拿走
+    const fetch = (u, init) => ((store.leaseUntil = T0 + 999_999), ptt.fetch(u, init));
+    const logs = [];
+    const m = await cronMinute({ store, clock: cs.clock, sleep: cs.sleep, run: childOf(store, { fetch }, cs, { log: (x) => logs.push(x) }) });
+    expect(m.results).toEqual([{ lost: true }]);
+    expect(store.job.queue).toEqual([small, { t: "publish" }]); // 沒寫到
+    expect(store.leaseUntil).toBe(T0 + 999_999);
+    expect(store.calls.includes("release")).toBe(false);
+    expect(logs.some((x) => x.includes("lease 已經不是這個 cron 的"))).toBe(true);
+  });
+
+  test("child 開始時 lease 已經不是這個 cron 的：不抓 ptt.cc、不寫 D1", async () => {
+    const store = new MemoryStore();
+    withJob(store);
+    store.leaseUntil = 123;
+    const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, ...clockSleep(T0), lease: 456 });
+    expect(r).toEqual({ lost: true });
+    expect(tickSummary(r)).toEqual({ lost: true });
+    expect(store.calls).toEqual(["readJob"]);
+  });
+
+  test("lease 快過期（剩不到一個請求的等待時間＋5 秒）就不開始新的 task", async () => {
+    const store = new MemoryStore();
+    withJob(store);
+    store.leaseUntil = T0 + FETCH_TIMEOUT_MS + 4000;
+    const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, ...clockSleep(T0), lease: store.leaseUntil });
+    expect(r.tasks).toBe(0);
+    store.leaseUntil = T0 + FETCH_TIMEOUT_MS + 6000;
+    const ok = await tick({ fetch: fakePtt(siteFor()).fetch, store, ...clockSleep(T0), lease: store.leaseUntil, cpuBudgetMs: 0 });
+    expect(ok.tasks).toBe(1);
+  });
+
+  test("child 自己丟錯（例如 D1 失敗）：回 error、parent 停，lease 照常放成 0（不是被中止）", async () => {
+    const store = new MemoryStore();
+    withJob(store);
+    store.commit = async () => {
       throw new Error("D1 壞了");
     };
-    await expect(tick({ fetch: fakePtt(siteFor()).fetch, store: b, ...clockSleep(T0), cpuBudgetMs: 100, flushEvery: 1 })).rejects.toThrow("D1 壞了");
-    expect(b.calls).toEqual(["acquire", "commit", "release"]);
-    expect(b.leaseUntil).toBe(0);
+    const cs = clockSleep(T0);
+    const logs = [];
+    const m = await cronMinute({ store, clock: cs.clock, sleep: cs.sleep, run: childOf(store, fakePtt(siteFor()), cs, { log: (x) => logs.push(x) }) });
+    expect(m.results).toEqual([{ error: "D1 壞了" }]);
+    expect(m.careful).toBe(false);
+    expect(store.leaseUntil).toBe(0);
+    expect(logs).toContain("tick 失敗：D1 壞了");
   });
 
-  test("lease 已經不是自己的（過期後被別的 child 拿走）：收尾照寫 job，lease 不動", async () => {
+  test("RPC 失敗（child 被中止）：下一個 child 小心模式；最後一個 child 被中止 ⇒ lease 放成 -1，下一分鐘的第一個 child 小心模式", async () => {
     const store = new MemoryStore();
     withJob(store);
-    const ptt = fakePtt(siteFor());
-    const fetch = (u, init) => ((store.leaseUntil = 999), ptt.fetch(u, init));
-    await tick({ fetch, store, ...clockSleep(T0), cpuBudgetMs: 0 });
-    expect(store.calls).toEqual(["acquire", "commit+release"]);
-    expect(store.leaseUntil).toBe(999);
-    expect(store.job.queue).toEqual([{ t: "publish" }]);
+    const cs = clockSleep(T0);
+    const seen = [];
+    const ok = childOf(store, fakePtt(siteFor()), cs, { cpuBudgetMs: 0 });
+    let kills = 1;
+    const run = async (b, f, l) => {
+      seen.push(l.careful);
+      if (kills-- > 0) throw new Error("Worker exceeded CPU time limit.");
+      return ok(b, f, l);
+    };
+    const m = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, maxCalls: 2 });
+    expect(seen).toEqual([false, true]);
+    expect(m.results[0]).toEqual({ error: "Worker exceeded CPU time limit.", died: true });
+    expect(m.careful).toBe(false);
+    expect(store.leaseUntil).toBe(0);
+
+    // 這一分鐘最後一個 child 被中止
+    seen.length = 0;
+    kills = 1;
+    const m2 = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, maxCalls: 1 });
+    expect(m2.careful).toBe(true);
+    expect(store.leaseUntil).toBe(RELEASED_AFTER_KILL);
+    cs.advance(60_000);
+    const m3 = await cronMinute({ store, run, clock: cs.clock, sleep: cs.sleep, maxCalls: 1 });
+    expect(m3.interrupted).toBe(true);
+    expect(seen).toEqual([false, true]);
+    expect(store.leaseUntil).toBe(0);
+  });
+
+  test("暖機的 child 不清掉小心模式：被中止之後下一個做事的 child 照樣小心", async () => {
+    const seen = [];
+    const seq = [() => Promise.reject(new Error("killed")), async () => ({ warmup: true }), async () => ({ tasks: 1, left: 1 }), async () => ({ tasks: 1, left: 1 })];
+    const { careful } = await fanOut({ run: async (b, f, l) => (seen.push(l.careful), seq.shift()()), ...clockSleep(T0), maxCalls: 4 });
+    expect(seen).toEqual([false, true, true, false]);
+    expect(careful).toBe(false);
+  });
+
+  test("連續 MAX_KILLS＋1 次 RPC 失敗：這一分鐘不再叫 child", async () => {
+    const { results, careful } = await fanOut({ run: async () => { throw new Error("rpc 壞了"); }, ...clockSleep(T0) });
+    expect(results).toHaveLength(MAX_KILLS + 1);
+    expect(careful).toBe(true);
+  });
+
+  test("舊版的 parent（沒傳 lease）叫到新版的 child：不做，回 skipped", async () => {
+    const store = new MemoryStore();
+    withJob(store);
+    expect(await runTick({ fetch: () => { throw new Error("不該抓"); }, store, ...clockSleep(T0) })).toEqual({ skipped: true });
+    expect(store.calls).toEqual([]);
+  });
+
+  test("部署交替：舊版的 child 拿著自己的 lease（40 秒）時，新版的 parent 看到 busy、不叫 child", async () => {
+    const store = new MemoryStore();
+    withJob(store);
+    store.leaseUntil = T0 + 40_000;
+    const cs = clockSleep(T0 + 1000);
+    expect((await cronMinute({ store, run: () => ({}), clock: cs.clock, sleep: cs.sleep })).status).toBe("busy");
   });
 });
 
@@ -1136,7 +1295,7 @@ describe("cron 的第一個 child 落在剛起來的 isolate：只暖機", () =>
     for (const [first, invocation] of [[true, YOUNG_INVOCATIONS + 1], [false, 2], [true, undefined]]) {
       const { r, store } = await run(first, invocation);
       expect([first, invocation, r.warmup, r.tasks > 0]).toEqual([first, invocation, undefined, true]);
-      expect(store.calls[0]).toBe("acquire");
+      expect(store.calls[0]).toBe("readJob");
     }
   });
 
@@ -1151,7 +1310,7 @@ describe("cron 的第一個 child 落在剛起來的 isolate：只暖機", () =>
       seen.push([cpuBudgetMs, first]);
       return tickSummary(await tick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first, invocation: ++invocations }));
     };
-    const rs = await fanOut({ run: child, clock: cs.clock, sleep: cs.sleep });
+    const { results: rs } = await fanOut({ run: child, clock: cs.clock, sleep: cs.sleep });
     expect(rs[0]).toEqual({ warmup: true });
     expect(seen.slice(0, 2)).toEqual([[1.7, true], [3.6, false]]);
     expect(rs[1].tasks).toBeGreaterThan(0);
@@ -1160,7 +1319,7 @@ describe("cron 的第一個 child 落在剛起來的 isolate：只暖機", () =>
     // 上限也算暖機那次
     withJob(store);
     invocations = 1;
-    expect(await fanOut({ run: child, clock: cs.clock, sleep: cs.sleep, maxCalls: 1 })).toEqual([{ warmup: true }]);
+    expect((await fanOut({ run: child, clock: cs.clock, sleep: cs.sleep, maxCalls: 1 })).results).toEqual([{ warmup: true }]);
   });
 });
 
@@ -1213,24 +1372,22 @@ describe("mergeCandidates", () => {
 });
 
 describe("fanOut", () => {
-  test("每次呼叫 child 前睡 GAP_MS，child 回報 finished／idle／skipped／retry／錯誤就停（warmup 不停）", async () => {
-    for (const stop of [{ finished: true }, { idle: true }, { skipped: true }, { retry: true }]) {
+  test("每次呼叫 child 前睡 GAP_MS，child 回報 finished／idle／skipped／lost／retry／錯誤就停（warmup 不停）", async () => {
+    for (const stop of [{ finished: true }, { idle: true }, { skipped: true }, { lost: true }, { retry: true }, { error: "D1 壞了" }]) {
       const cs = clockSleep(T0);
       const seq = [{ warmup: true }, { left: 9 }, { left: 5 }, stop, { left: 1 }];
-      const rs = await fanOut({ run: async () => seq.shift(), clock: cs.clock, sleep: cs.sleep });
+      const { results: rs } = await fanOut({ run: async () => seq.shift(), clock: cs.clock, sleep: cs.sleep });
       expect(rs).toEqual([{ warmup: true }, { left: 9 }, { left: 5 }, stop]);
       expect(cs.sleeps).toEqual([GAP_MS, GAP_MS, GAP_MS, GAP_MS]);
     }
-    const rs = await fanOut({ run: async () => { throw new Error("rpc 壞了"); }, ...clockSleep(T0) });
-    expect(rs).toEqual([{ error: "rpc 壞了" }]);
   });
 
   test("最多 maxCalls 次、超過 wallMs 不再呼叫", async () => {
     const cs = clockSleep(T0);
-    expect(await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep, maxCalls: 15 })).toHaveLength(15);
-    expect(await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep, maxCalls: 3 })).toHaveLength(3);
+    expect((await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep, maxCalls: 15 })).results).toHaveLength(15);
+    expect((await fanOut({ run: async () => ({ left: 1 }), clock: cs.clock, sleep: cs.sleep, maxCalls: 3 })).results).toHaveLength(3);
     const slow = clockSleep(T0);
-    const rs = await fanOut({ run: async () => (slow.advance(9000), { left: 1 }), clock: slow.clock, sleep: slow.sleep, wallMs: 45000 });
+    const { results: rs } = await fanOut({ run: async () => (slow.advance(9000), { left: 1 }), clock: slow.clock, sleep: slow.sleep, wallMs: 45000 });
     expect(rs).toHaveLength(5); // 每次 1 + 9 秒，第 5 次後已 50 秒
   });
 
@@ -1251,7 +1408,7 @@ describe("fanOut", () => {
     const ptt = fakePtt(siteFor());
     const fetch = (u, init) => (at.push(cs.clock()), ptt.fetch(u, init));
     const run = async (cpuBudgetMs, first) => tickSummary(await tick({ fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first }));
-    const rs = await fanOut({ run, clock: cs.clock, sleep: cs.sleep });
+    const { results: rs } = await fanOut({ run, clock: cs.clock, sleep: cs.sleep });
     expect(rs.at(-1).finished).toBe(true);
     expect(rs.length).toBeGreaterThan(1);
     for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(GAP_MS);

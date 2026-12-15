@@ -1,6 +1,8 @@
 // core.js 的 store 介面在 D1 上的實作。schema 在 ../schema.sql。
-// 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch；hotBoards 是一個查詢），core.tick 依此計 subrequest 預算。
-// tick 的收尾（最後一次 flush 和放 lease）用 commit 的 release 併成一次呼叫。
+// 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch；hotBoards、readJob 是一個查詢），
+// core.tick 依此計 subrequest 預算。
+// lease 一分鐘一個：cron 的 parent 用 acquire 拿、release 放（core.cronMinute）；child 只用它的 until 當 token，
+// readJob 時確認、commit 寫 job 時當條件（寫不到 ⇒ lost）。
 //
 // D1 免費方案一天最多寫 10 萬列，所以寫入照「列數」設計（2026-12-01 實測 wrangler d1 insights）：
 // - 搜尋結果一頁一列（seen，rows 是 JSON），不再每篇文章一列：原本每輪每篇都因 seen_round 改變重寫一次，
@@ -11,6 +13,9 @@
 //   detail 用 WITHOUT ROWID（沒有另外的主鍵索引），插新列也只算 1 列。
 //   job 的主鍵是 INTEGER（就是 rowid），REPLACE 只算 1 列，不用改。
 import { WINDOW_SEC } from "./core.js";
+
+// 測試的記憶體 store 用。
+export { jobIdle } from "./core.js";
 
 // 搜尋頁（依頁碼）＋內文計數合成 candidates。列表翻頁時有新文章擠進來，同一篇可能出現在
 // 相鄰兩頁，也可能兩段搜尋（core.js searchPlan）都搜到 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新；
@@ -44,20 +49,18 @@ export function mergeCandidates(pages, details, round) {
 // 早於 24 小時的不會是候選文章，不讀省下 Worker 解析這些列的 CPU。
 export const detailFloor = (round) => `M.${round - WINDOW_SEC}`;
 
-// 本輪（slot）已做完：跟 acquire 的 SQL 條件一致（finishedAt 不是 null 且 slot ≥ 本輪）。
-export const jobIdle = (job, slot) => job?.finishedAt != null && job.slot >= slot;
 
 export class D1Store {
   constructor(db) {
     this.db = db;
   }
 
-  // 只有 lease 過期（until < now）才拿得到；D1 是強一致的，可以當鎖。
+  // cron 的 parent 拿這一分鐘的 lease：只有過期（until < now）才拿得到；D1 是強一致的，可以當鎖。
   // 本輪（slot）的 job 已做完 ⇒ 不拿 lease（UPDATE 不寫列）：一輪做完後每分鐘的 cron 都會走到這裡。
-  // UPDATE 和讀 job 放在同一個 batch：一個 subrequest，讀到的是拿到 lease 之後的進度。
-  // 回傳 { status, job, interrupted }：status 是 got（拿到 lease）／idle（本輪已做完，沒拿 lease）／busy（別的 child 拿著）。
-  // interrupted：拿到的 lease 原本不是 0 ⇒ 上一個 child 沒呼叫 release 就結束了（被平台中止，例如超過 CPU 上限），
-  // lease 是等它過期才拿到的。同一個 batch 先讀舊的 until（不多一個 subrequest），batch 裡的語句依序執行。
+  // 回傳 { status, interrupted }：status 是 got（拿到 lease）／idle（本輪已做完，沒拿 lease）／busy（別人拿著）。
+  // interrupted：拿到的 lease 原本不是 0 ⇒ 上一個 parent 放的是 RELEASED_AFTER_KILL（最後一個 child 被中止），
+  // 或沒放就結束了（lease 是等它過期才拿到的）。同一個 batch 先讀舊的 until、最後只讀 job 是不是本輪已做完
+  // （不把整個 job 傳回 parent 解析），一個 subrequest，batch 裡的語句依序執行。
   async acquire(now, until, slot) {
     const [l, u, j] = await this.db.batch([
       this.db.prepare("SELECT until FROM lease WHERE id = 1"),
@@ -67,21 +70,24 @@ export class D1Store {
              SELECT 1 FROM job WHERE id = 1 AND json_extract(v, '$.finishedAt') IS NOT NULL AND json_extract(v, '$.slot') >= ?3)`,
         )
         .bind(until, now, slot),
-      this.db.prepare("SELECT v FROM job WHERE id = 1"),
+      this.db
+        .prepare("SELECT json_extract(v, '$.finishedAt') IS NOT NULL AND json_extract(v, '$.slot') >= ?1 AS idle FROM job WHERE id = 1")
+        .bind(slot),
     ]);
-    const r = j.results[0];
-    const job = r ? JSON.parse(r.v) : null;
     const got = u.meta.changes === 1;
-    return { status: got ? "got" : jobIdle(job, slot) ? "idle" : "busy", job, interrupted: got && l.results[0].until !== 0 };
+    return { status: got ? "got" : j.results[0]?.idle ? "idle" : "busy", interrupted: got && l.results[0].until !== 0 };
   }
 
-  // 只放自己的 lease（until 相同）：過期後被別的 child 拿走的不動。
-  async release(until) {
-    await this.#releaseStmt(until).run();
+  // 放 lease（to：0，或最後一個 child 被中止時 RELEASED_AFTER_KILL）。只放自己的（until 還是 token）：
+  // 過期後被別的 cron 拿走的不動。
+  async release(token, to = 0) {
+    await this.db.prepare("UPDATE lease SET until = ?2 WHERE id = 1 AND until = ?1").bind(token, to).run();
   }
 
-  #releaseStmt(until) {
-    return this.db.prepare("UPDATE lease SET until = 0 WHERE id = 1 AND until = ?1").bind(until);
+  // child 讀 job，同一個查詢讀 lease：held ＝ lease 還是 token（沒傳 token ⇒ 不檢查，當 true）。
+  async readJob(token) {
+    const r = await this.db.prepare("SELECT (SELECT v FROM job WHERE id = 1) AS v, (SELECT until FROM lease WHERE id = 1) AS until").first();
+    return { job: r?.v ? JSON.parse(r.v) : null, held: token === undefined || r?.until === token };
   }
 
   async loadJob() {
@@ -90,18 +96,24 @@ export class D1Store {
   }
 
   // 一個 batch 讀本輪這板的搜尋頁和這板的內文計數，在 JS 合併（mergeCandidates）。
+  // ops：還沒寫進 D1 的寫入（core.tick 的 pending），放在同一個 batch 的前面（讀得到它們），不多一次 D1。
   // 回傳 { cands, detailRows }：detailRows ＝讀到幾列內文計數（core 的 CPU 估計要算進去）。
-  async candidates(board, round) {
-    const [s, d] = await this.db.batch(this.#candidateStmts(board, round));
+  async candidates(board, round, ops = []) {
+    const w = this.#writes(ops);
+    const [s, d] = (await this.db.batch([...w, ...this.#candidateStmts(board, round)])).slice(w.length);
     return this.#merge(s, d, round);
   }
 
-  // finish 用：candidates ＋ 這板上一輪頭條的 items，同一個 batch（一個 subrequest）。
-  async finishData(board, round) {
-    const [s, d, h] = await this.db.batch([
-      ...this.#candidateStmts(board, round),
-      this.db.prepare("SELECT items FROM headline WHERE board = ?1").bind(board),
-    ]);
+  // finish 用：（ops 的寫入、）candidates ＋ 這板上一輪頭條的 items，同一個 batch（一個 subrequest）。
+  async finishData(board, round, ops = []) {
+    const w = this.#writes(ops);
+    const [s, d, h] = (
+      await this.db.batch([
+        ...w,
+        ...this.#candidateStmts(board, round),
+        this.db.prepare("SELECT items FROM headline WHERE board = ?1").bind(board),
+      ])
+    ).slice(w.length);
     const r = h.results[0];
     return { ...this.#merge(s, d, round), prev: r ? JSON.parse(r.items) : [] };
   }
@@ -164,15 +176,22 @@ export class D1Store {
     return results.map((r) => ({ ...r, items: JSON.parse(r.items) }));
   }
 
-  // release：同一個 batch 最後也放 lease（跟 release 一樣的條件），收尾只要一次 D1 呼叫。D1 的 batch 是一個
-  // transaction：寫入和放 lease 一起成功或一起失敗（失敗時 tick 的 finally 再 release 一次）。
-  async commit(ops, { release } = {}) {
-    const stmts = ops.flatMap((op) => this.#stmts(op));
-    if (release !== undefined) stmts.push(this.#releaseStmt(release));
-    if (stmts.length) await this.db.batch(stmts);
+  // 一個 batch 寫 ops（D1 的 batch 是一個 transaction）。token：寫 job 的條件是 lease 還是它（core.tick 的 lease）；
+  // job 沒寫到（meta.changes 0）⇒ 回 { lost: true }。同一個 batch 的其他寫入照樣寫：都是 upsert／刪除，
+  // 接手的 cron 會重做這些 task、寫一樣的結果。沒傳 token ⇒ 不檢查。
+  async commit(ops, token) {
+    const stmts = this.#writes(ops, token);
+    if (!stmts.length) return { lost: false };
+    const rs = await this.db.batch(stmts);
+    const fenced = token !== undefined && ops.at(-1)?.type === "job";
+    return { lost: fenced && rs.at(-1).meta.changes === 0 };
   }
 
-  #stmts(op) {
+  #writes(ops, token) {
+    return ops.flatMap((op) => this.#stmts(op, token));
+  }
+
+  #stmts(op, token) {
     const db = this.db;
     switch (op.type) {
       case "seen":
@@ -242,9 +261,20 @@ export class D1Store {
             .prepare("DELETE FROM detail WHERE max(coalesce(detail_round, 0), coalesce(gone_round, 0)) < ?1")
             .bind(op.detailBefore),
         ];
-      case "job":
+      case "job": {
         // json：tick 已經序列化過（順便記長度），不再做一次。
-        return [db.prepare("INSERT OR REPLACE INTO job (id, v) VALUES (1, ?1)").bind(op.json ?? JSON.stringify(op.job))];
+        const v = op.json ?? JSON.stringify(op.job);
+        if (token === undefined) return [db.prepare("INSERT OR REPLACE INTO job (id, v) VALUES (1, ?1)").bind(v)];
+        // lease 還是 token 才寫（SELECT 沒有列 ⇒ 不插也不更新，changes 0）。INTEGER 主鍵，更新只算 1 列。
+        return [
+          db
+            .prepare(
+              `INSERT INTO job (id, v) SELECT 1, ?1 WHERE (SELECT until FROM lease WHERE id = 1) = ?2
+               ON CONFLICT (id) DO UPDATE SET v = excluded.v`,
+            )
+            .bind(v, token),
+        ];
+      }
       default:
         throw new Error(`unknown op ${op.type}`);
     }
