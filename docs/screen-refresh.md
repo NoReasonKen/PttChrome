@@ -118,6 +118,9 @@ The article list still reloads in place (`s<board>⏎`); refreshing it by its ar
   (reply to a waterball), which never reloads the web page anyway.
 - **The page cannot intercept the refresh button beside the browser's address bar** (the Web platform has no API for it; only beforeunload can "ask").
 - During the cooldown or while the line is busy, F5 is **still swallowed**, with a notice: the reader wants this screen refreshed, and it must not turn into a full page reload, which disconnects.
+- While the line is busy, PTT may be showing an intermediate screen of that operation, such as the board-name prompt of a refresh on the wire. No refresh starts
+  from such a screen, but it is the busy notice the reader gets (a second pull before PTT answered the first, F5, the toolbar), never 「這個畫面不支援重新整理」
+  ("this screen does not support refresh").
 
 ## Rate limit
 
@@ -162,3 +165,5 @@ above, and has no rate protection (1 second minimum). This feature leaves it unc
   `mobile_stack_layer_actions.offline.spec.js` (toolbar, F5 and pull-to-refresh on a revealed list before PTT catches up),
   `mobile_list_failures.offline.spec.js` (toolbar and pull-to-refresh retrying a failed article list or board list),
   the #193 tests in `mobile_thread_jump`, `mobile_headerless_article` and `mobile_article_rotation.offline.spec.js` (retrying a held article).
+- Usage: `article_list_fling.usage.spec.js` (a fling up at the article list's top refreshes it and article 1 stays at the top edge; a second pull while that
+  refresh's board-name prompt is on PTT's screen gets the busy notice).

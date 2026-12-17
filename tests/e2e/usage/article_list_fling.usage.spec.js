@@ -4,7 +4,9 @@
 // its newest) and flings it fast toward older articles again and again,
 // then back down to the newest. On a board of a few hundred articles the
 // reader first scrolls a little, then flings up fast, repeatedly, until the
-// list's top, and flings up once more there.
+// list's top, and flings up once more there. A finger moving down from the
+// list's top is a pull (GLOSSARY "Pull-to-refresh"; pull_refresh.js), so
+// that last fling also refreshes the list.
 //
 // What the reader must see (usage-journey draft, D1; GLOSSARY "Article-list
 // easy reading"; CONCEPTS.md "Scrolling is not selecting"):
@@ -14,7 +16,15 @@
 // - at rest it never shows blank space above its first row: a fling that
 //   reaches the top stops at article 1, at the list's top edge, and stays
 //   there (the owner saw a fast upward fling overshoot the top on the
-//   phone).
+//   phone);
+// - the fling at the top refreshes the list (docs/screen-refresh.md, article
+//   list: PTT reloads the board, its cursor kept) and the reader still sees
+//   article 1 at the list's top edge;
+// - flings at the top one after another are pulls one after another: a pull
+//   while the refresh before it is still on the wire (PTT showing the
+//   board-name prompt it asked for) gets the busy notice
+//   (docs/screen-refresh.md: "while the line is busy, with a notice"), never
+//   "this screen does not support refresh", and sends nothing.
 //
 // Real flings: CDP touch events stamped 8 ms apart, so the browser runs its
 // own inertial scroll. Android's WebView differs from desktop Chromium in
@@ -29,7 +39,7 @@
 const { test, expect } = require('./fixtures');
 const {
   VIEW, bootPhonePtt, shownRows, topRow, swipeList, flingFast, listRests, readerSees, androidScrollWrites,
-  droppedScrollWrites, expectContiguous, quiet
+  droppedScrollWrites, expectContiguous, quiet, sentCount, sentSince, scrollToTop, holdPtt, releasePtt, pullHolding
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS } = require('./journey');
 
@@ -92,7 +102,7 @@ test('a large board (3000 articles): fast flings toward older articles load them
   }
   expect(jumpsAgainst(await tracedTop(page), -1), 'flung up, the list never jumps back toward newer articles').toEqual([]);
   const up = await expectContiguousRows(page);
-  const topNow = Number(/^\d+/.exec((await topRow(page)).text.replace(/^\D+/, ''))?.[0]);
+  const topNow = Number((await topRow(page)).num || NaN);
   expect(up[0], 'older articles loaded').toBeLessThan(start[0]);
   expect(Number.isNaN(topNow) || topNow < SIZE - 100, 'the reader is well into older articles').toBe(true);
 
@@ -129,26 +139,34 @@ for (const android of [false, true]) {
     await listRests(page);
 
     await traceTop(page);
+    // Until the reader sees article 1 at the list's top edge. The rows
+    // loaded reach article 1 well before that (they are read ahead of the
+    // view), so the check is on the row the reader sees at the top.
     let first = null;
     for (let burst = 0; burst < 40; burst++) {
       for (let i = 0; i < 3; i++) await flingFast(page, 450);
       await listRests(page);
       const top = await expectNoBlankAbove(page);
-      const rows = await shownRows(page);
-      if (rows[0]?.num === '1' && top.offset >= -BOUNDS.EDGE_SLACK_PX) { first = top; break; }
+      if (top.num === '1' && top.offset >= -BOUNDS.EDGE_SLACK_PX) { first = top; break; }
     }
-    expect(first, 'the flings reach the list\'s top').not.toBeNull();
-    expect(first.offset, 'article 1 at the list\'s top edge').toBeGreaterThanOrEqual(-BOUNDS.EDGE_SLACK_PX);
+    expect(first, 'the flings reach the list\'s top: article 1 at its top edge').not.toBeNull();
     expect(jumpsAgainst(await tracedTop(page), -1), 'flung up, the list never jumps back toward newer articles').toEqual([]);
     const nums = await expectContiguousRows(page);
     expect(nums[0]).toBe(1);
+    await quiet(page);
 
-    // At the top, one more fast fling up: the list stays at article 1.
+    // At the top, one more fast fling up. It is a pull: the list refreshes
+    // (PTT asked for the board's name, then reloads it) and stays at
+    // article 1, at its top edge.
+    const from = await sentCount(page);
     await flingFast(page, 450);
     await listRests(page);
+    await quiet(page);
+    await listRests(page);
+    expect(await sentSince(page, from), 'the fling at the top refreshes the list').toEqual(expect.arrayContaining(['s', 'Medium\r']));
     const still = await expectNoBlankAbove(page);
+    expect(still.num, 'article 1 at the top after the refresh').toBe('1');
     expect(still.offset, 'still at the list\'s top edge').toBeGreaterThanOrEqual(-BOUNDS.EDGE_SLACK_PX);
-    expect((await shownRows(page))[0].num).toBe('1');
     // How long blank space showed above article 1 while the flings ran (the
     // invariant checker holds the list at rest; this is for the report).
     const frames = await tracedTop(page);
@@ -160,3 +178,32 @@ for (const android of [false, true]) {
     await quiet(page);
   });
 }
+
+test('at the top, a second fling up before PTT answers the refresh the first one started: the busy notice, and the list stays at article 1', async ({ page }) => {
+  await bootPhonePtt(page, { board: 'Medium', boards: { Medium: { size: 400 } }, latency: LATENCY_MS });
+  await scrollToTop(page);
+  await quiet(page);
+  const from = await sentCount(page);
+
+  // The first fling at the top is a pull: the refresh asks PTT for the
+  // board's name. PTT is held, so its prompt is not shown yet.
+  await holdPtt(page);
+  await flingFast(page, 450);
+  await expect.poll(() => sentSince(page, from)).toContain('s');
+
+  // The second pull starts on the list and lets go once PTT shows its
+  // prompt and the refresh has typed the board's name.
+  await pullHolding(page, async () => {
+    await releasePtt(page, { thenHold: true });
+    await expect.poll(() => sentSince(page, from)).toContain('Medium\r');
+  });
+  await expect(page.locator('.ListHint'), 'the second pull: the line is busy with the refresh').toHaveText('重新整理中，請稍候…');
+
+  await releasePtt(page);
+  await quiet(page);
+  await listRests(page);
+  expect((await sentSince(page, from)).filter(k => k === 's'), 'one refresh sent, none for the second pull').toHaveLength(1);
+  const top = await expectNoBlankAbove(page);
+  expect(top.num, 'article 1 at the top after the refresh').toBe('1');
+  expect(top.offset, 'at the list\'s top edge').toBeGreaterThanOrEqual(-BOUNDS.EDGE_SLACK_PX);
+});

@@ -1642,6 +1642,15 @@
   "next_article_opening": {
     "message": "開啟中…"
   },
+  "openRow_failed": {
+    "message": "切換文章失敗：{0}"
+  },
+  "openRow_failedHeld": {
+    "message": "切換文章失敗：{0}，下拉重新整理以重試。"
+  },
+  "openRow_searchNotRepeated": {
+    "message": "切換文章失敗：PTT 已離開這份搜尋結果，也無法重新搜尋"
+  },
   "options_enableArticleTools": {
     "message": "文章工具側欄"
   },

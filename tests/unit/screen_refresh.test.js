@@ -349,6 +349,25 @@ describe("ScreenRefresh.refresh", () => {
     expect(hints.at(-1)).toMatch(/請稍候/);
   });
 
+  // A second pull while a refresh is on the wire: PTT shows the board-name
+  // prompt the refresh asked for, a screen no refresh starts from. The line
+  // is busy with the refresh, so the reader gets the busy notice, never
+  // "this screen does not support refresh", and F5 is still swallowed.
+  test("重新整理途中 PTT 畫著選板 prompt ⇒ 忙碌提示，不是「不支援」，不送鍵", () => {
+    const { core, enqueued, hints } = makeCore(LIST);
+    const r = new ScreenRefresh(core);
+    r._now = () => 100000;
+    expect(r.refresh("pull")).toBe(true);
+    expect(enqueued.map((c) => c.keys)).toEqual(["s"]);
+    const prompt = frame({ 0: "【 選擇看板 】", 1: "請輸入看板名稱(按空白鍵自動搜尋): " }, { curY: 1 });
+    core.buf.getRowText = (row) => prompt.rowTexts[row];
+    core.buf.cur_y = 1;
+    expect(r.target()).toBeNull();
+    for (const source of ["pull", "toolbar", "key"]) expect(r.refresh(source)).toBe(true);
+    expect(hints).toEqual(["重新整理中，請稍候…", "重新整理中，請稍候…", "重新整理中，請稍候…"]);
+    expect(enqueued.map((c) => c.keys)).toEqual(["s"]);
+  });
+
   test("首頁儀表板 ⇒ 交給 homeDashboard.fetchFavorites()；與其他畫面同一道冷卻", () => {
     const { core, hints, enqueued } = makeCore({ 0: "【主功能表】    批踢踢實業坊" }, { pageState: 1 });
     core.homeDashboard = { state: { visible: true }, fetchFavorites: vi.fn(() => true) };
