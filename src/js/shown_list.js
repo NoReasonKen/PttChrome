@@ -16,6 +16,7 @@
 import { rowToText } from './comment_parse';
 import { listEntryOf, cursorHintFresh } from './split_reader';
 import { boardNameFromKey, sameBoard } from './screen_titles';
+import { twinContext } from './twin_rows';
 
 const entriesOf = new WeakMap();
 
@@ -42,6 +43,15 @@ export function shownListEntries(page) {
 // The board a list session page lists, or null (the mailbox, a gem directory).
 export function shownListBoard(page) {
   return page ? boardNameFromKey(page.boardName) : null;
+}
+
+// The context of `entry` of `page` in the list the reader saw
+// (twin_rows.js#twinContext): what tells twin articles apart when one is
+// opened (aid_navigation#openRow's row.around). Null without one.
+export function shownTwinContext(page, entry) {
+  const { entries } = shownListEntries(page);
+  const at = entry ? entries.findIndex(e => e.num === entry.num) : -1;
+  return at < 0 ? null : twinContext(entries, at, e => e.text);
 }
 
 // The number PTT listed `entry` of `page` at when the list read it: where

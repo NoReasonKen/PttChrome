@@ -60,6 +60,15 @@ const offlineSpecGroups = [
     prefixes: [],
     specs: mobileSpecs([
       "mobile_stack_reconnect", "mobile_list_repost_rows", "mobile_compose_post_return", "mobile_row_locate",
+      "mobile_twin_articles",
+    ]),
+  },
+  {
+    name: "row locating",
+    files: new Set(["src/js/page_route.js", "src/js/twin_rows.js"]),
+    prefixes: [],
+    specs: mobileSpecs([
+      "mobile_row_locate", "mobile_twin_articles", "mobile_list_held_rows", "mobile_article_open_locate",
     ]),
   },
   {

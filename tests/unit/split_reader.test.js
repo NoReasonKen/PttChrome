@@ -9,6 +9,7 @@ vi.mock("../../src/js/pref_storage", async (importOriginal) => {
   const real = await importOriginal();
   return { ...real, readValuesWithDefault: () => ({ ...real.readValuesWithDefault(), ...prefOverride }) };
 });
+import { rowIdentity } from "../../src/js/row_identity";
 import { parseBlacklist, parseTitleBlacklist } from "../../src/js/comment_parse";
 import {
   listRowUnread,
@@ -343,7 +344,10 @@ describe("SplitReader：點一篇換過去", () => {
     read("C_Chat", "carol", "[閒聊] 第三篇");
     expect(split.openNum(101)).toBe(true);
     expect(starts).toEqual([expect.objectContaining({ board: "C_Chat", num: 101 })]);
-    expect(starts[0].row).toEqual({ list: "full", num: 101, text: PAGE().rowTexts.find((t) => /^\s*101 /.test(t)) });
+    const text = PAGE().rowTexts.find((t) => /^\s*101 /.test(t));
+    expect(starts[0].row).toMatchObject({ list: "full", num: 101, text });
+    // 左欄這一列在列表裡的前後文：分辨作者、日期、標題都一樣的兩篇（twin_rows.js）。
+    expect(starts[0].row.around.keys[starts[0].row.around.at]).toBe(rowIdentity(text).key);
     expect(split.state.pendingNum).toBe(101);
     // 途中經過列表：左欄留著。
     show(PAGE(), { travel: true });

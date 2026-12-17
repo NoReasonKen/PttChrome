@@ -940,8 +940,10 @@ AidNavigation.prototype = {
 
   // Open the article row the reader picked (a split reader's row, the
   // next-article card, a row an agent tool listed) where PTT lists it now
-  // (#361). row = { list: 'full' | 'results', text, num }: `text` the row as
-  // the reader's list shows it, `num` its number there. PTT renumbers its
+  // (#361). row = { list: 'full' | 'results', text, num, around }: `text` the
+  // row as the reader's list shows it, `num` its number there, `around`
+  // (optional) its context in that list (twin_rows.js#twinContext), which
+  // tells twin articles apart. PTT renumbers its
   // lists (a deletion moves every later article up, a search renumbers its
   // results as articles join them), so the number is only where
   // PageRoute.locate starts looking: the row is found by its identity
@@ -1001,7 +1003,8 @@ AidNavigation.prototype = {
     this._onRunEnd = onEnd || null;
     this._switching = true;
     const run = makeRun({
-      board: board, kind: 'num', aid: null, num: row.num, row: identity, rowText: row.text, subList: results
+      board: board, kind: 'num', aid: null, num: row.num, row: identity, rowText: row.text, subList: results,
+      around: row.around || null
     }, 'goto');
     run.external = true;
     run.onList = onList;
@@ -2530,7 +2533,7 @@ AidNavigation.prototype = {
     // picked, the same article the confirmed row of PTT's list shows.
     const rowContext = articleContextFromListRow(t.rowText, t.board);
     const enter = { keys: '\r', kind: 'aid-open', fullRepaint: false, expect: articleLanded, when: () => !this._abandoned };
-    const target = { board: t.board, list: t.subList ? 'results' : 'full', row: t.row, lastNum: t.num, act: enter };
+    const target = { board: t.board, list: t.subList ? 'results' : 'full', row: t.row, lastNum: t.num, act: enter, around: t.around };
     this._locating = run;
     if (!this._core.pageRoute.locate(target, result => this._openRowEnded(run, rowContext, result))) {
       this._locating = null;
@@ -2593,6 +2596,9 @@ AidNavigation.prototype = {
       return this._fail('開啟文章失敗（' + (reason === NOT_ARRIVED.TIMEOUT ? 'timeout' : 'miss') + '）');
     if (reason === NOT_ARRIVED.GONE)
       return this._fail('第 ' + num + ' 篇已不在列表中', { notice: i18n('stack_articleGone'), bug: false, missed: true, quiet: run.quietGone });
+    // Twin articles nothing told apart (twin_rows.js): expected, not a bug.
+    if (reason === NOT_ARRIVED.AMBIGUOUS)
+      return this._fail('列表中有兩篇相同的第 ' + num + ' 篇', { notice: i18n('list_articleTwins'), bug: false });
     reportBug(this._core, 'aidNavigation', 'openRowNotLocated', { locate: reason, stoppedAt: result.stoppedAt || null });
     this._fail('列表中找不到第 ' + num + ' 篇（' + reason + '）', { notice: i18n('list_articleNotLocated'), bug: false });
   },

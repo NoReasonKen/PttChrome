@@ -31,7 +31,7 @@ import { recordFor } from './reading_record';
 import { HINT_ERROR } from './status_hint';
 import { rowIdentity } from './row_identity';
 import { i18n } from './i18n';
-import { shownListEntries, shownListBoard, pttNumHint } from './shown_list';
+import { shownListEntries, shownListBoard, pttNumHint, shownTwinContext } from './shown_list';
 
 export const SPLIT_READER_ID = 'splitReader';
 export const SPLIT_COLLAPSED_KEY = 'pttchrome.splitReader.collapsed.v1';
@@ -372,7 +372,8 @@ SplitReader.prototype = {
       }, NAV_WATCHDOG_MS)
     };
     this._set({ pendingNum: num });
-    if (!nav.openRow(board, { list: 'full', text: entry.text, num: pttNumHint(page, entry) }, done)) {
+    const row = { list: 'full', text: entry.text, num: pttNumHint(page, entry), around: shownTwinContext(page, entry) };
+    if (!nav.openRow(board, row, done)) {
       clearTimeout(this._nav.timer);
       this._nav = null;
       rr.end(bm, 'cancel');
