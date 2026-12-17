@@ -20,7 +20,7 @@ The variant is decided by `class_bid`/`yank_flag`. The old version (03cdf5eb) re
 |---|---|---|---|---|
 | 我的最愛 (favorites, including subfolders) | Main menu `F` → `class_bid=0` + `LIST_FAV()` | `(a)增加看板` | caption `我的最愛` + `(a)增加看板` / row 1 `[y]列出全部` | ✅ `fav` |
 | Category board subcategory | Pick a category in 【分類看板】 → `class_bid>1` | `(m)加入/移出最愛` + `(s)進入已知板名` | caption `看板列表` | ✅ `class` |
-| 熱門看板 (popular boards) | `TopBoards()` / the `BRD_TOP` group → `class_bid=-1` | `(m)加入/移出最愛` + `(y)只列最愛` | caption `看板列表` (**indistinguishable from a category subcategory**) | old ❌ `all` / new ✅ `class` (the owner's decision; the order is dynamic, so stitching pages may duplicate or miss boards) |
+| 即時熱門看板 | `TopBoards()` / the `BRD_TOP` group → `class_bid=-1` | `(m)加入/移出最愛` + `(y)只列最愛` | caption `看板列表` (**indistinguishable from a category subcategory**) | old ❌ `all` / new ✅ `class` (the owner's decision; the order is dynamic, so stitching pages may duplicate or miss boards; refreshed by leaving and entering it again, `docs/screen-refresh.md` "即時熱門看板") |
 | 全部看板 (all boards) | `y` on favorites → `class_bid=0` + `LIST_BRD()` | Same as popular boards | caption **still** `我的最愛` + `(m)加入最愛` / row 1 `[y]只列最愛` | ❌ `all` (tens of thousands of rows; how evict feels is unverified) |
 | Article-count view (`newflag`, PTT's hint calls it 「新文章」) | `c` on any board list (per list, not saved, §1) | One of the above | One of the above | Favorites and a class's boards: ✅ only once easy reading itself switched to it, or on Back to a list it switched (#221, §4.7); any other way ❌ `newflag` (row 2 「總數」, total) |
 | Category board **root** (分組討論區) | Main menu `C`, or `Ctrl+Z c` from the home dashboard (`class_bid==1`) | No footer (the menu's status line) | row 0 `【分類看板】` + caption `分類看板` | old ❌ / new ✅ `classroot` (#229, see below) |
@@ -43,8 +43,9 @@ stays native. Class rows open the class's `看板列表` (stacked over the class
 a board row (an unread one shows `ˇ` in the mark cells) opens the board, and its article list is stacked over the class root too: the row names
 no board, so the pending layer is named after the board that opens (`NavigationStack.captureBoardList(name, false)`), and Back from that board
 reveals the class root. A class whose group announcement (a pause screen) shows before its list is entered from the `suspended` state once the
-board note skip answers the pause, and still slides in as a list opened from the class root. The link row `--> 即時熱門看板 <--` opens the hot
-boards list, whose screen is a class list's (caption `看板列表`), so it is read as `class` and stacks over the class root like one. ← on the class root returns to the main menu, or to the home dashboard's layer when the
+board note skip answers the pause, and still slides in as a list opened from the class root. The link row `--> 即時熱門看板 <--` opens
+即時熱門看板, whose screen is a class list's (caption `看板列表`), so it is read as `class` and stacks over the class root like one; its refresh enters it
+again from this row (`docs/screen-refresh.md` "即時熱門看板"). ← on the class root returns to the main menu, or to the home dashboard's layer when the
 class root was opened from it. `term_buf` gives the class root `pageState` 1 (a menu title), so the gestures ask the session
 (`BoardListSession.showsClassRoot`) whether a menu-state screen is a list they may swipe. A one-page class root still costs one end probe when the
 fill asks for rows past its end (the shared end probe: PTT clamps and sends nothing, so the `\f` repaint answers).
