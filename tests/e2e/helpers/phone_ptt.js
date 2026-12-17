@@ -53,7 +53,11 @@
 //   [不再詢問]) go on to the article list; y, or a poll's number when there
 //   are several, votes (poll.c#poll_svc_vote_one): a banner instead when
 //   `voteErrors` names the board or the poll is voted in, otherwise the
-//   poll's text in the pager (← leaves it), the ballot (A/B choose, 1 casts,
+//   notice of what the vote records and makes public (poll_logconf_print's
+//   vmsg 詳閱完畢後請按任意鍵繼續, any key goes on), the poll's text in the
+//   pager (← leaves it), with `voteCaptcha` on that board the code check
+//   (captcha.c#remote_captcha: 請輸入驗證碼 on row 5, `VOTE_CODE` passes,
+//   three wrong codes end the vote with a vmsg), the ballot (A/B choose, 1 casts,
 //   0 cancels: 記得再來投喔!! and a pause), the comment question (y opens the
 //   editor: Enter starts a line, Ctrl-X asks to send, y sends), then 已完成投票！
 //   and a pause, then the article list. `pttPolls` reads the answers and
@@ -325,6 +329,7 @@ function pttModel(opts) {
   // vans, vtextarea and pressanykey).
   const VOTE_OPTIONS = ['同意', '不同意'];
   const BALLOT_FIELD = '輸入您的選擇: ';
+  const VOTE_CODE = 'code1234';
   const COMMENT_QUESTION = '您對這次投票有什麼寶貴的意見嗎？(y/N)[N]: ';
   const COMMENT_CONFIRM = '確定要送出嗎? (Y/S)送出 [N/E]繼續編輯 (Q/A)放棄: ';
   const PAUSE = ' ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ 請按任意鍵繼續 ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄';
@@ -350,6 +355,24 @@ function pttModel(opts) {
     switch (state.surface) {
       case 'voteBanner':
         return screen({ 0: '本看板正在進行以下投票：', [last]: ' ◆ ' + v.message + ' '.repeat(20) + '[按任意鍵繼續]' }, [rowsNow(), 1], []);
+      case 'voteNotice':
+        return screen({
+          10: ' 請詳細閱讀本次投票將記錄並公開之資訊，若不同意請取消投票。 ',
+          11: ' 若您完成投票即代表您同意將您本次投票的以下資訊公開。 ',
+          18: '     本次投票將 不會 記錄並公開您的 帳號 (ID)',
+          19: '     本次投票將 不會 記錄並公開您的 IP 位址',
+          20: '     本次投票將 不會 記錄並公開您的 投票的時間',
+          21: '     本次投票將 不會 記錄並公開您的 投下的選項',
+          [last]: ' ◆ 詳閱完畢後請按任意鍵繼續' + ' '.repeat(36) + '[按任意鍵繼續]  '
+        }, [rowsNow(), 80], []);
+      case 'voteCaptcha': {
+        const rows = {
+          0: '【取得驗證碼】', 2: '請先至以下連結取得認證碼:',
+          3: 'https://www.ptt.cc/captcha?handle=TestHandle0000000000000000000000', 5: '請輸入驗證碼: ' + (v.code || '')
+        };
+        if (v.tries < 3) rows[6] = `驗證碼錯誤, 您還有 ${v.tries} 次機會.`;
+        return screen(rows, [6, width('請輸入驗證碼: ' + (v.code || '')) + 1], []);
+      }
       case 'voteBody':
         return screen({
           0: '投票主題：' + v.poll.title, 2: '請在投票箱選擇同意或不同意。',
@@ -497,11 +520,11 @@ function pttModel(opts) {
     if (k > 0) return startVote(set[k - 1]);
     state.surface = 'articleList';
   };
-  const VOTE_SURFACES = ['voteBanner', 'voteBody', 'ballot', 'voteCancelled', 'voteComment', 'voteEditor', 'voteConfirm', 'voteDone'];
+  const VOTE_SURFACES = ['voteBanner', 'voteNotice', 'voteCaptcha', 'voteBody', 'ballot', 'voteCancelled', 'voteComment', 'voteEditor', 'voteConfirm', 'voteDone'];
   const startVote = poll => {
     const message = poll.status === 'voted' ? '此次投票，你已投過了！' : opts.voteErrors[state.board.name];
-    state.voting = { poll, chosen: [], typed: '', echo: '', comment: '', message };
-    state.surface = message ? 'voteBanner' : 'voteBody';
+    state.voting = { poll, chosen: [], typed: '', echo: '', comment: '', message, tries: 3 };
+    state.surface = message ? 'voteBanner' : 'voteNotice';
   };
   const castVote = () => {
     const v = state.voting;
@@ -515,8 +538,23 @@ function pttModel(opts) {
     const v = state.voting;
     const pause = () => { state.surface = 'articleList'; state.voting = null; };
     if (['voteBanner', 'voteCancelled', 'voteDone'].includes(state.surface)) return pause();
+    if (state.surface === 'voteNotice') return void (state.surface = 'voteBody');
     if (state.surface === 'voteBody') {
-      if ([LEFT, 'q', ' ', '\r', RIGHT].includes(token)) state.surface = 'ballot';
+      if ([LEFT, 'q', ' ', '\r', RIGHT].includes(token))
+        state.surface = opts.voteCaptcha.includes(state.board.name) ? 'voteCaptcha' : 'ballot';
+      return;
+    }
+    if (state.surface === 'voteCaptcha') {
+      if (token.startsWith('\x1b')) return;
+      for (const ch of token) {
+        if (state.surface !== 'voteCaptcha') return;
+        if (ch === '\x03') { v.code = ''; v.entered = true; }
+        else if (ch !== '\r') { if ((v.code || '').length < 8 && ch >= ' ') v.code = (v.code || '') + ch; continue; }
+        const ok = (v.code || '') === VOTE_CODE;
+        v.code = '';
+        if (ok) state.surface = 'ballot';
+        else if (--v.tries <= 0) { v.message = '驗證碼輸入錯誤次數太多, 請重新操作!'; state.surface = 'voteBanner'; }
+      }
       return;
     }
     if (token.startsWith('\x1b')) return;
@@ -712,7 +750,7 @@ function pttModel(opts) {
       case 'poll': onPoll(token); return;
       // pmore with PMORE_AUTO_EXIT: ← leaves it, and the poll is asked.
       case 'notePager': if (token === LEFT || token === 'q') state.surface = 'poll'; return;
-      case 'voteBanner': case 'voteBody': case 'ballot': case 'voteCancelled':
+      case 'voteBanner': case 'voteNotice': case 'voteCaptcha': case 'voteBody': case 'ballot': case 'voteCancelled':
       case 'voteComment': case 'voteEditor': case 'voteConfirm': case 'voteDone': onVote(token); return;
       case 'listInfo': case 'query': state.surface = 'articleList'; return;
       case 'article':
@@ -866,7 +904,7 @@ const readerSees = page => page.evaluate(() => window.__readerSees());
 async function bootPhonePtt(page, {
   kind = 'class', rows = ['TestBoard'], lists = {}, cursor = 1, counts = false,
   board = null, boards = {}, boardSize = 30, notes = [], polls = [], home = null, latency = 30,
-  pollSets = {}, pollNotes = [], voteErrors = {}
+  pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = []
 } = {}) {
   await usePhone(page);
   // The dashboard reads 原生我的最愛 itself once it shows (Ctrl-Z f).
@@ -878,7 +916,7 @@ async function bootPhonePtt(page, {
     status: MAIN_MENU.status, right: MAIN_MENU.right, firstRow: FIRST_ITEM_ROW
   };
   await page.evaluate(pttModel, {
-    kind, rows, lists, cursor, counts, board, boards, boardSize, notes, polls, pollSets, pollNotes, voteErrors,
+    kind, rows, lists, cursor, counts, board, boards, boardSize, notes, polls, pollSets, pollNotes, voteErrors, voteCaptcha,
     home: home && { favorites: home.favorites, menu }, latency
   });
   await (home ? homeQuiet(page, home.favorites.length) : board ? articleListQuiet(page) : boardListQuiet(page));

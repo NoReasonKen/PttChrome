@@ -57,6 +57,10 @@
 //                     held; held.back(outcome) gives it back once PTT shows
 //                     it, held.drop() when the connection closed. Returns
 //                     whether it took it
+//   maxRounds         optional: the most keys on the way back (default the
+//                     board note skip's MAX_ROUNDS)
+//   wide              optional: the page spans the window's full width (the
+//                     vote's page, the new board's page itself, #416)
 //
 // A strategy for what is held underneath:
 //   begin(core, kind)      the reading record's bookmark; anything to do first
@@ -409,7 +413,8 @@ export class ScreenPage {
       label: i18n(kind.words.title),
       onKey: (e) => this._key(e),
       canSwipe: () => this.pageShown,
-      onSwipeLeave: () => this.dismiss()
+      onSwipeLeave: () => this.dismiss(),
+      wide: !!kind.wide
     });
     const root = document.createElement('div');
     root.className = 'main screenPageScreen';
@@ -553,7 +558,7 @@ export class ScreenPage {
         else if (answer.lost) this._lostHome();
         else if (answer.handOff) {
           if (!this._handOff(this._decision())) this._leaveFailed();
-        } else if (round >= MAX_ROUNDS) this._leaveFailed();
+        } else if (round >= (this.kind.maxRounds || MAX_ROUNDS)) this._leaveFailed();
         else {
           // A screen on the way that says how it went (a vote's result).
           if (answer.again.hint) this._doneHint = answer.again.hint;

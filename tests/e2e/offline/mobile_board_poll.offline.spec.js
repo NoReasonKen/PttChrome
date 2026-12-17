@@ -137,7 +137,7 @@ test('several polls: each title with its mark, one 投票 per open poll', async 
   await expect(choice(page, 'vote')).toHaveCount(2);
   await expect(page.locator(`${PROMPT} button[data-poll-num="2"]`)).toHaveCount(0);
   await tapAt(page, page.locator(`${PROMPT} button[data-poll-num="3"]`));
-  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('voteBody');
+  await throughNotice(page);
   expect((await pttPolls(page)).answers).toEqual([{ board: 'Polls', answer: '3' }]);
   // Back on the poll's text leaves the vote: PTT's ballot is cancelled.
   await votePageShown(page);
@@ -157,12 +157,21 @@ test('a long note before the poll question: the question still shows as the prom
 
 // Up to the vote's comment page: 投票, the poll's text (a tap goes on), the
 // ballot (A, then 1).
+// PTT's notice of what the vote records and makes public shows on the
+// vote's page; a tap goes on to the poll's text (PTT's pager).
+async function throughNotice(page) {
+  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('voteNotice');
+  await votePageShown(page);
+  await page.locator('.screenPage [data-stack-layer="pollVote"]').click();
+  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('voteBody');
+}
+
 async function toComment(page) {
   await bootPhonePtt(page, WORLD);
   await enter(page, 'Polled');
   await promptShows(page, 'Polled');
   await tapAt(page, choice(page, 'vote'));
-  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('voteBody');
+  await throughNotice(page);
   await votePageShown(page);
   await page.locator('.screenPage [data-stack-layer="pollVote"]').click();
   await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('ballot');
@@ -263,7 +272,7 @@ test('進板畫面, then 投票 with no comment: the vote is cast and the articl
   await boardNotesFromMore(page);
   await promptShows(page, 'Polled', 1);
   await tapAt(page, choice(page, 'vote'));
-  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('voteBody');
+  await throughNotice(page);
   await votePageShown(page);
   await page.locator('.screenPage [data-stack-layer="pollVote"]').click();
   await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('ballot');
@@ -277,4 +286,115 @@ test('進板畫面, then 投票 with no comment: the vote is cast and the articl
   await tapAt(page, commentButton(page, 'none'));
   await voted(page, '');
   await backShowsBoardList(page);
+});
+
+// A vote that checks a code first (USE_VOTE_CAPTCHA, as on PTT's large
+// boards): after the poll's text, PTT asks for the code from its link. The
+// vote's page shows that screen, nothing reports a failure, and the code the
+// reader types goes to PTT and on to the ballot. Back there cancels.
+test('投票 with PTT\'s code check: the code screen shows on the vote\'s page and takes the typed code', async ({ page }) => {
+  await bootPhonePtt(page, { ...WORLD, voteCaptcha: ['Polled'] });
+  await page.evaluate(() => {
+    window.__hints = [];
+    const flash = window.__app.view.flashListHint.bind(window.__app.view);
+    window.__app.view.flashListHint = (t, ...rest) => { window.__hints.push(t); return flash(t, ...rest); };
+  });
+  await enter(page, 'Polled');
+  await promptShows(page, 'Polled');
+  await tapAt(page, choice(page, 'vote'));
+  await throughNotice(page);
+  await votePageShown(page);
+  await page.locator('.screenPage [data-stack-layer="pollVote"]').click();
+  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('voteCaptcha');
+  await votePageShown(page);
+  // sleep-ok: past the step's probe and miss (about 3 s), nothing may fail; a negative assertion can only wait
+  await page.waitForTimeout(4000);
+  expect(await page.evaluate(() => window.__app.pollVote.phase), 'the vote\'s page stays on the code screen').toBe('shown');
+  expect(await page.evaluate(() => window.__hints), 'no failure is reported').toEqual([]);
+  await page.keyboard.type('code1234');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('ballot');
+  await votePageShown(page);
+  await androidBack(page);
+  await articleList(page, 'Polled');
+  expect((await pttPolls(page)).votes, 'nothing was cast').toEqual([]);
+});
+
+// From the home dashboard (好讀首頁), on the owner's phone's viewport: a
+// 好讀我的最愛 button (the known board's batched entry) and the dashboard's
+// search (the board typed by name). The prompt covers the whole page: no
+// strip of PTT's own screen shows beside it. PTT's question is the entry's
+// answer, not a failed open. 晚點再說 opens the article list, and Back from
+// it shows the dashboard.
+test.describe('from the home dashboard', () => {
+  test.use({ viewport: { width: 411, height: 840 } });
+  const HOME_WORLD = { home: { favorites: ['Polled', 'Other'] }, boardSize: SIZE, polls: ['Polled'], latency: 30 };
+
+  async function watchHints(page) {
+    await page.evaluate(() => {
+      window.__hints = [];
+      const flash = window.__app.view.flashListHint.bind(window.__app.view);
+      window.__app.view.flashListHint = (t, ...rest) => { window.__hints.push(t); return flash(t, ...rest); };
+    });
+  }
+
+  // The prompt spans the page's full width: the first and last columns of
+  // pixels are the prompt's, not the terminal's.
+  async function promptCovers(page) {
+    const at = await page.locator(PROMPT).evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const y = (r.top + r.bottom) / 2;
+      const w = document.documentElement.clientWidth;
+      return {
+        left: r.left, right: r.right, width: w,
+        leftEdge: el.contains(document.elementFromPoint(0, y)),
+        rightEdge: el.contains(document.elementFromPoint(w - 1, y))
+      };
+    });
+    expect(at, 'the prompt covers the page from edge to edge').toMatchObject({ leftEdge: true, rightEdge: true });
+  }
+
+  // The question stays the page's content past the entry's bound, and
+  // nothing reports a failed open.
+  async function staysAsked(page) {
+    // sleep-ok: past the entry step's probe and miss (about 1.6 s), nothing may fail; a negative assertion can only wait
+    await page.waitForTimeout(3500);
+    await expect(page.locator(PROMPT)).toBeVisible();
+    expect(await page.evaluate(() => window.__hints), 'no failure is reported').toEqual([]);
+  }
+
+  async function laterThenBackHome(page) {
+    await choice(page, 'later').click();
+    await articleList(page, 'Polled');
+    await androidBack(page);
+    await expect(page.locator('#homeDashboard [data-home-board="Polled"]')).toBeVisible({ timeout: 1500 });
+    await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('menu');
+    await quiet(page);
+  }
+
+  test('a 好讀我的最愛 button: the prompt covers the page, and the question is no failed open', async ({ page }) => {
+    await bootPhonePtt(page, HOME_WORLD);
+    await watchHints(page);
+    await tapAt(page, page.locator('#homeDashboard [data-home-board="Polled"]'));
+    await promptShows(page, 'Polled');
+    await promptCovers(page);
+    await staysAsked(page);
+    await laterThenBackHome(page);
+  });
+
+  test('the dashboard\'s search: the prompt covers the page, and 晚點再說 then Back shows the dashboard', async ({ page }) => {
+    await bootPhonePtt(page, HOME_WORLD);
+    await watchHints(page);
+    await tapAt(page, page.locator('[data-key="__search"]'));
+    const input = page.locator('input[name="searchKeyword"]');
+    await input.waitFor();
+    await expect.poll(() => input.evaluate(el => el.getAnimations({ subtree: false }).length + (el.closest('[class]')?.getAnimations?.().length || 0))).toBe(0);
+    await tapAt(page, input);
+    await page.keyboard.type('Polled');
+    await page.keyboard.press('Enter');
+    await promptShows(page, 'Polled');
+    await promptCovers(page);
+    await staysAsked(page);
+    await laterThenBackHome(page);
+  });
 });

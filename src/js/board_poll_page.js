@@ -185,7 +185,9 @@ export class BoardPoll {
       label: i18n('boardPoll_title'),
       onKey: (e) => this._key(e),
       canSwipe: () => this.phase === 'shown',
-      onSwipeLeave: () => this.choose('later')
+      onSwipeLeave: () => this.choose('later'),
+      // The new board's page: nothing of PTT's screen shows beside it.
+      wide: true
     });
     const root = document.createElement('div');
     root.className = 'main boardPollScreen';
@@ -489,6 +491,10 @@ export const LIST_POLL_UNDER = Object.freeze({
 export const POLL_VOTE = Object.freeze({
   source: 'pollVote',
   marker: 'poll-vote',
+  wide: true,
+  // Back from the notice before the poll's text: any key, ←, three empty
+  // codes and the vmsg that ends the vote.
+  maxRounds: 8,
   record: null,
   step: 'poll-vote',
   keys: null,
@@ -682,10 +688,14 @@ export class PollVote extends ScreenPage {
   // A tap on the poll's text goes on to the ballot: ← ends PTT's pager, and
   // the ballot follows it (poll.c#poll_svc_vote_one).
   _tap() {
-    if (this.ownsInput() && this.phase === 'shown' && !this._form && voteScreen(screenFacts(this.core.buf)) === 'pager') {
+    const screen = this.ownsInput() && this.phase === 'shown' && !this._form ? voteScreen(screenFacts(this.core.buf)) : null;
+    // The poll's text and the notice before it: a tap goes on (PTT's ← and
+    // any key), the page stays.
+    const key = screen === 'pager' ? KEY_LEFT : screen === 'notice' ? KEY_ANY : null;
+    if (key) {
       const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
       if (sel && !sel.isCollapsed && String(sel).length) return;
-      if (!this.core.sendMachineBytes?.(KEY_LEFT)) this._refuse(this._failed());
+      if (!this.core.sendMachineBytes?.(key)) this._refuse(this._failed());
       return;
     }
     super._tap();

@@ -536,8 +536,16 @@ no live recording. Client: `src/js/board_poll.js` (the facts), `src/js/board_pol
   ends the field empty (later). After the answer the article list is drawn.
 - The vote (`poll_svc_vote_one`). Instead of voting PTT may write a vmsg banner
   (` ◆ … [按任意鍵繼續]`: voted already, cancelled or invalid, not eligible, the system busy,
-  a private poll) and go to the list on any key. Otherwise: the poll's text in pmore with its
-  footer (← leaves it); then 【投票箱】 and the ballot, `getdata(t_lines-4, "輸入您的選擇: ")`:
+  a private poll) and go to the list on any key. Otherwise, in order: a notice of what the
+  vote records and makes public (`poll_logconf_print`: 「請詳細閱讀本次投票將記錄並公開之資訊，
+  若不同意請取消投票。」 on row 10, the four 本次投票將 會/不會 記錄並公開您的 … rows from row
+  18, then `vmsg("詳閱完畢後請按任意鍵繼續")`: a ` ◆ … [按任意鍵繼續]` row like the banners
+  above, but any key goes on to the vote, not to the list); the poll's text in pmore with its
+  footer (← leaves it); on a build with `USE_VOTE_CAPTCHA` (PTT itself, seen on a large board)
+  the code check (`remote_captcha`: 【取得驗證碼】, 「請先至以下連結取得認證碼:」 and the link on
+  row 3, `getdata(5, 0, "請輸入驗證碼: ")`; a wrong or empty code asks again with
+  「驗證碼錯誤, 您還有 N 次機會.」 on row 6, the third ends the vote with
+  `vmsg("驗證碼輸入錯誤次數太多, 請重新操作!")`, nothing cast); then 【投票箱】 and the ballot, `getdata(t_lines-4, "輸入您的選擇: ")`:
   a letter toggles a choice, `1` casts, `0` (or Enter with nothing chosen) cancels with
   「記得再來投喔!!」 and pressanykey. Casting asks
   `vans("您對這次投票有什麼寶貴的意見嗎？(y/N)[N]: ")` (a field: a key and Enter); `y` opens
@@ -548,9 +556,11 @@ no live recording. Client: `src/js/board_poll.js` (the facts), `src/js/board_pol
   重複投票! 不予計票。, 抱歉，此投票已結束。, or the system error) before pressanykey, then the list.
 - Client rules. No answer is ever sent for the reader. Every answer starts with Ctrl-Y (a
   backtick the home batch typed ahead sits in the field) and is sent only after the prompt sees
-  PTT still asking the same polls with the same marks. The vote's way back sends ← on the
-  poll's text, `0` on the ballot and a space on pressanykey, each after PTT answered the one
-  before; on the comment question nothing is sent until the reader answers on the comment
+  PTT still asking the same polls with the same marks. The notice is not a banner: the
+  vote's page shows it, and a tap or a key goes on. The code check shows on the vote's page
+  with its link; the code the reader types goes to PTT. The vote's way back sends a space on
+  the notice, ← on the poll's text, an empty code on the code check (three end the vote), `0`
+  on the ballot and a space on pressanykey, each after PTT answered the one before; on the comment question nothing is sent until the reader answers on the comment
   page (`n`, or `y`, the comment's lines with Enter between them, Ctrl-X and `y`).
 
 ### An article's animation (`p` in the pager, #300)

@@ -6,7 +6,9 @@
 //   - each answer clears the field first and sends PTT's own key;
 //   - two questions are the same only with the same polls and marks;
 //   - the vote's screens are judged for leaving: banner and pressanykey any
-//     key, the poll's text ←, the ballot its cancel, the comment question held
+//     key, the notice before the poll's text any key (and it is no banner:
+//     it does not end the vote), the poll's text ←, the code check an empty
+//     code, the ballot its cancel, the comment question held
 //     for the reader's answer on the comment page;
 //   - a comment goes to PTT's editor as its lines, within three rows.
 import { loadBig5Tables } from "./helpers/load_big5_tables";
@@ -155,6 +157,25 @@ describe("the vote's screens", () => {
   confirm.rowTexts[23] = "確定要送出嗎? (Y/S)送出 [N/E]繼續編輯 (Q/A)放棄: ";
   const done = facts({ 22: "已完成投票！", 23: " ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ 請按任意鍵繼續 ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄" }, 23);
   const banner = facts({ 23: " ◆ 此次投票，你已投過了！                        [按任意鍵繼續]" }, 23);
+  // poll.c#poll_logconf_print, as PTT draws it: a vmsg ends it.
+  const notice = facts(
+    {
+      10: " 請詳細閱讀本次投票將記錄並公開之資訊，若不同意請取消投票。",
+      11: " 若您完成投票即代表您同意將您本次投票的以下資訊公開。",
+      18: "     本次投票將 不會 記錄並公開您的 帳號 (ID)",
+      23: " ◆ 詳閱完畢後請按任意鍵繼續                                    [按任意鍵繼續]",
+    },
+    23,
+    79
+  );
+  // captcha.c#remote_captcha.
+  const captcha = facts(
+    { 0: "【取得驗證碼】", 2: "請先至以下連結取得認證碼:", 3: "https://www.ptt.cc/captcha?handle=TestHandle", 5: "請輸入驗證碼:" },
+    5,
+    14
+  );
+  const captchaAgain = { ...captcha, rowTexts: captcha.rowTexts.slice() };
+  captchaAgain.rowTexts[6] = "驗證碼錯誤, 您還有 2 次機會.";
 
   test("each screen", () => {
     expect(voteScreen(body)).toBe("pager");
@@ -164,6 +185,10 @@ describe("the vote's screens", () => {
     expect(voteScreen(confirm)).toBe("commentConfirm");
     expect(voteScreen(done)).toBe("pause");
     expect(voteScreen(banner)).toBe("banner");
+    expect(voteScreen(notice)).toBe("notice");
+    expect(voteBanner(notice)).toBe(null);
+    expect(voteScreen(captcha)).toBe("captcha");
+    expect(voteScreen(captchaAgain)).toBe("captcha");
     expect(voteBanner(banner)).toBe("此次投票，你已投過了！");
     expect(voteScreen(facts({ 3: "半繪" }, 3))).toBe(null);
   });
@@ -175,6 +200,14 @@ describe("the vote's screens", () => {
     expect(pollVoteDecision(done)).toEqual({ action: "skip", key: " ", shape: "pause", hint: "已完成投票！" });
     expect(voteResult(done)).toBe("已完成投票！");
     expect(pollVoteDecision(banner)).toEqual({ action: "skip", key: " ", shape: "pause" });
+  });
+
+  // The notice is on the way to the poll's text: no pause that ends the
+  // vote's page. The code check: an empty code is a wrong one (three end the
+  // vote, nothing cast).
+  test("leaving: any key on the notice, an empty code on the code check", () => {
+    expect(pollVoteDecision(notice)).toEqual({ action: "skip", key: " ", shape: "notice" });
+    expect(pollVoteDecision(captcha)).toEqual({ action: "skip", key: "\r", shape: "input" });
   });
 
   // Leaving the comment question is the reader's choice on the comment page

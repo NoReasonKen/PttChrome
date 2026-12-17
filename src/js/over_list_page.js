@@ -29,8 +29,13 @@ export class OverListPage {
   // onKey(e): every keydown on window while the page is open.
   // canSwipe(): whether a swipe may leave the page now.
   // onSwipeLeave(): a swipe right left the page.
-  constructor(view, { marker, className, label, onKey, canSwipe, onSwipeLeave }) {
+  // wide: the page spans the window's full width, not the terminal's area:
+  //   a page that is the new board's page itself (the poll question, #416)
+  //   leaves no strip of PTT's own screen beside it, and it is placed
+  //   without measuring the terminal, which may still be sliding in.
+  constructor(view, { marker, className, label, onKey, canSwipe, onSwipeLeave, wide = false }) {
     this.view = view;
+    this._wide = wide;
     this._marker = marker;
     this._onKeyHandler = onKey;
     this._canSwipe = canSwipe;
@@ -104,6 +109,7 @@ export class OverListPage {
   // keypad opening and closing, the soft keyboard, a resize) as the other
   // overlays do, and never measures a layout the keypad had shifted.
   place() {
+    if (this._wide) return void Object.assign(this.el.style, { left: '0px', width: '100%' });
     const main = this.view && this.view.mainDisplay;
     if (!main) return;
     const r = main.getBoundingClientRect();
