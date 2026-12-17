@@ -2965,16 +2965,139 @@ describe("AidNavigation.openRow: the picked row, found where PTT lists it now", 
     expect(h.sent.some(k => k.startsWith("s") || k.startsWith("#"))).toBe(false);
   });
 
-  test("← that lands on the full list (another numbering) locates nothing there", () => {
+  // PTT left the results meanwhile: a jump by article code from an article
+  // opened from them goes through the board's full list, and so does the
+  // way back to that article by its code. ← from it lands on the full list,
+  // where the results' numbers name other articles: their search runs again
+  // there (repeat_search.js, as Back does for a results layer), then the row
+  // is located among the results.
+  // The results' search: thread starters (Backspace, no prompt).
+  const SEARCH = { board: "Test", filters: [{ kind: "newPost", value: "" }] };
+  const results = (cursorNum, titleOf) => page({ results: true, nums: range(101, 20), cursorNum, titleOf });
+
+  test("← that lands on the full list: the results' search runs again there, then the row is found among them and opened", () => {
     const h = makeHarness();
+    h.core.commandQueue = h.queue;
+    const ends = [];
+    expect(h.nav.openRow("Test", { list: "results", text: PICKED, num: 118, search: SEARCH }, r => ends.push(r))).toBe(true);
+    expect(h.sent).toEqual(["\x1b[D\f"]);
+    const plain = page({ nums: range(101, 20), cursorNum: 101 });
+    showList(h, plain);
+    settle(h.queue, listFacts(plain, 101));
+    // The search, typed on the full list; never s or #.
+    expect(h.sent.at(-1)).toBe("\x08");
+    const landing = results(120);
+    showList(h, landing);
+    settle(h.queue, listFacts(landing, 120));
+    expect(h.sent.at(-1)).toBe("118\r\f");
+    settle(h.queue, listFacts(results(118), 118));
+    expect(h.sent.at(-1)).toBe("\r");
+    settle(h.queue, facts("article"));
+    expect(ends).toEqual([{ ok: true }]);
+    expect(h.sent.some(k => k.startsWith("s") || k.startsWith("#"))).toBe(false);
+    expect(readSearchResultsContext(h.core, "Test")).toEqual(SEARCH);
+  });
+
+  test("held over the results while PTT shows the board's full list: their search runs there first, no ← sent", () => {
+    const h = makeHarness();
+    h.core.commandQueue = h.queue;
+    h.core.articleHold = { held: true, hold: vi.fn() };
+    const plain = page({ nums: range(101, 20), cursorNum: 101 });
+    showList(h, plain);
+    h.termBuf.pageState = 2;
+    const ends = [];
+    expect(h.nav.openRow("Test", { list: "results", text: PICKED, num: 118, search: SEARCH }, r => ends.push(r))).toBe(true);
+    expect(h.sent).toEqual(["\x08"]);
+    const landing = results(120);
+    showList(h, landing);
+    settle(h.queue, listFacts(landing, 120));
+    expect(h.sent.at(-1)).toBe("118\r\f");
+    settle(h.queue, listFacts(results(118), 118));
+    expect(h.sent.at(-1)).toBe("\r");
+    settle(h.queue, facts("article"));
+    expect(ends).toEqual([{ ok: true }]);
+  });
+
+  test("results off a READING pager with their search: PTT goes to the board's full list by its route, the search runs, then the row opens", () => {
+    const h = makeHarness();
+    h.core.commandQueue = h.queue;
+    h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+    const ends = [];
+    expect(h.nav.openRow("Test", { list: "results", text: PICKED, num: 118, search: SEARCH }, r => ends.push(r))).toBe(true);
+    expect(h.sent).toEqual(["sTest\r\f"]);
+    const plain = page({ nums: range(101, 20), cursorNum: 101 });
+    showList(h, plain);
+    settle(h.queue, listFacts(plain, null));
+    expect(h.sent.at(-1)).toBe("\x08");
+    const landing = results(120);
+    showList(h, landing);
+    settle(h.queue, listFacts(landing, 120));
+    expect(h.sent.at(-1)).toBe("118\r\f");
+    settle(h.queue, listFacts(results(118), 118));
+    expect(h.sent.at(-1)).toBe("\r");
+    settle(h.queue, facts("article"));
+    expect(ends).toEqual([{ ok: true }]);
+  });
+
+  // Over an easy-reading article: the next-article card's open, held.
+  const overArticle = h => {
+    h.core.view = h.view;
+    h.core.buf = h.termBuf;
+    h.view.useEasyReadingMode = true;
+    h.termBuf.easyReadingFunctionMode = false;
+    h.termBuf.pageState = 3;
+    h.core.articleHold = { run: vi.fn(() => false), hold: vi.fn() };
+    h.core.commandQueue = h.queue;
+    const bugs = [];
+    h.core.debugRecorder = { log: (tag, info) => tag === BUG_TAG && bugs.push(info) };
+    return bugs;
+  };
+
+  test("← that lands on the full list with no search to run again: it stops there, the article held with the switch notice, a bug logged", () => {
+    const h = makeHarness();
+    const bugs = overArticle(h);
     const ends = [];
     h.nav.openRow("Test", { list: "results", text: PICKED, num: 118 }, r => ends.push(r));
     const plain = page({ nums: range(101, 20), cursorNum: 101 });
+    showList(h, plain);
     settle(h.queue, listFacts(plain, 101));
-    vi.advanceTimersByTime(60000);
-    expect(h.sent).toEqual(["\x1b[D\f", "\f"]);
+    expect(h.sent).toEqual(["\x1b[D\f"]);
     expect(h.nav.active).toBe(false);
     expect(ends).toEqual([expect.objectContaining({ ok: false })]);
+    expect(h.core.articleHold.hold).toHaveBeenCalledTimes(1);
+    expect(h.core.articleHold.hold).toHaveBeenCalledWith(expect.objectContaining({ text: i18n("openRow_searchNotRepeated"), bug: false }));
+    expect(bugs).toEqual([expect.objectContaining({ source: "aidNavigation", reason: "resultsSearchNotRepeated" })]);
+  });
+
+  test("PTT turns the search down: it is dismissed back to the full list, nothing opens, the article held with the switch notice", () => {
+    const h = makeHarness();
+    const bugs = overArticle(h);
+    const ends = [];
+    h.nav.openRow("Test", { list: "results", text: PICKED, num: 118, search: SEARCH }, r => ends.push(r));
+    const plain = page({ nums: range(101, 20), cursorNum: 101 });
+    showList(h, plain);
+    settle(h.queue, listFacts(plain, 101));
+    expect(h.sent.at(-1)).toBe("\x08");
+    const notice = { ...plain, rowTexts: [...plain.rowTexts.slice(0, 23), "找不到符合條件的文章"], curY: 23 };
+    settle(h.queue, listFacts(notice, null));
+    expect(h.sent.at(-1)).toBe(" ");
+    settle(h.queue, listFacts(plain, 101));
+    expect(h.nav.active).toBe(false);
+    expect(h.sent).not.toContain("\r");
+    expect(ends).toEqual([expect.objectContaining({ ok: false })]);
+    expect(h.core.articleHold.hold).toHaveBeenCalledWith(expect.objectContaining({ text: i18n("openRow_searchNotRepeated") }));
+    expect(bugs).toEqual([expect.objectContaining({ reason: "resultsSearchNotRepeated" })]);
+  });
+
+  test("a failed open of a row says it is switching articles, not jumping by code", () => {
+    const h = makeHarness();
+    overArticle(h);
+    h.nav.openRow("Test", { list: "results", text: PICKED, num: 118, search: SEARCH });
+    vi.advanceTimersByTime(60000);
+    expect(h.nav.active).toBe(false);
+    const { text } = h.core.articleHold.hold.mock.calls.at(-1)[0];
+    expect(text.startsWith(i18n("openRow_failedHeld").split("{0}")[0])).toBe(true);
+    expect(text).not.toMatch(/AID/);
   });
 
   test("refused without sending: no identity, a bad number, results off a READING pager, a run in flight", () => {

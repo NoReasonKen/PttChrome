@@ -125,7 +125,7 @@ function classifyForeground(dumpsysText, pkg) {
 // fixtures tolerate those. Used to keep a real app crash out of the environment verdict.
 function appCrashExcerpt(logcatText, pkg) {
   const lines = String(logcatText || '').split(/\r?\n/);
-  const esc = pkg.replace(/\./g, '\\.');
+  const esc = pkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const proc = new RegExp(`Process: ${esc}(?:[,:\\s]|$)`);
   for (let i = 0; i < lines.length; i++) {
     if (/FATAL EXCEPTION/.test(lines[i])) {

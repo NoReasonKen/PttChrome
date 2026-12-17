@@ -373,6 +373,20 @@ describe("NextArticle：何時出現", () => {
     read("C_Chat", "alice", "[閒聊] 第一篇");
     expect(next.state.visible).toBe(true);
   });
+  // Owner decision: an article reached by its code (a jump by AID from
+  // another article, the jump sheet, a link) was opened from no list, even
+  // when a list of its board was seen and lists it.
+  test("用文章代碼跳到的文章（不是從列表開的）⇒ 不出現；回到從列表開的那篇 ⇒ 再出現", () => {
+    const t = makeCore();
+    let jumped = true;
+    t.core.aidNavigation.shownByJump = () => jumped;
+    t.show(PAGE());
+    t.read("C_Chat", "alice", "[閒聊] 第一篇");
+    expect(t.next.state.visible).toBe(false);
+    jumped = false;
+    t.read("C_Chat", "alice", "[閒聊] 第一篇");
+    expect(t.next.state.visible).toBe(true);
+  });
   test("別的板、沒看過列表、清單上找不到這篇 ⇒ 不出現", () => {
     let t = makeCore();
     t.show(PAGE());
@@ -559,6 +573,19 @@ describe("NextArticle：搜尋結果裡的下一篇", () => {
     onEnd({ ok: true });
     expect(t.hints).toEqual([]);
     expect(t.next.state.pending).toBe(false);
+  });
+
+  // PTT may have left the results by the time the card opens (a jump by
+  // article code from the article goes through the board's full list):
+  // openRow runs their search again there, so it gets it from the list the
+  // reader saw.
+  test("點卡片時把這份結果的搜尋一起交給 openRow（PTT 離開結果時重新搜尋）", () => {
+    const t = makeCore();
+    const search = { board: "C_Chat", filters: [{ kind: "title", value: "史萊姆" }] };
+    t.show(SEARCH(), { search });
+    READ_317(t);
+    expect(t.next.open()).toBe(true);
+    expect(t.subStarts).toEqual([expect.objectContaining({ list: "results", num: 318, search })]);
   });
 
   test("結果的最後一筆（下面是空列）⇒ 終點卡「已無下一篇」，不送鍵", () => {

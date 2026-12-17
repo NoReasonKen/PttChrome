@@ -5,13 +5,43 @@ code：`proxy/ptt-headlines-worker/`（`src/core.js` 流程與公式、`src/stor
 測試：`proxy/ptt-headlines-worker/test/`（假 ptt.cc＋記憶體 store 跑整輪；`store.test.js` 用 miniflare 的本機 D1
 跑 `D1Store` 的 SQL 並數寫入列數），CI 在 `test-integration-and-workers` job 的一個 step 跑，結果由同名收斂 job `test-ptt-headlines-worker` 回報。
 
+## 原則
+
+Worker 的效率改進（CPU、subrequest、D1 寫入）是為了讓頭條排名有更多資源可用。先找最準確、最合理的
+抓取和排名方法，有需要再回頭優化資源；不因為目前的限制就放棄更好的方法。
+
 ## 一輪的流程
 
-每 30 分鐘一輪，同一輪的分數都用本輪開始時間 now：
+每 30 分鐘一輪，同一輪的分數和門檻都用本輪開始時間 now：
 
-1. `hotboards.html` 取各板人氣。人氣 ≥ 1000（PTT 顯示「爆!」）⇒ 頭條 25 篇；否則人氣/100 四捨五入
-   （999 ⇒ 10，人氣 < 50 ⇒ 0，不處理）。每輪動態決定：沒有符合條件文章的板就沒有頭條。
-2. 每板搜尋 `recommend:11`（推文分數 > 10），由新往舊翻頁，翻到超過 24 小時為止。
+1. `hotboards.html` 取各板人氣，記進 D1 的 `popularity` 表（只記人氣 ≥ 50 的板，留 24 小時，`HISTORY_SEC`）。
+   頭條大小看 **24 小時內的最高人氣**：≥ 1000（PTT 顯示「爆!」）⇒ 頭條 25 篇；否則人氣/100 四捨五入
+   （999 ⇒ 10，< 50 ⇒ 0，不處理）。所以深夜人氣掉下來，白天的大板頭條照樣是 25 篇。
+   本輪處理的板 ＝ 24 小時內最高人氣夠大（頭條大小 > 0）的每一板，本輪不在列表上、或人氣已掉到 50 以下也一樣；
+   最高人氣高的板先處理。頭條顯示的人氣是本輪列表上的，不在列表上 ⇒ 紀錄裡最後一次的；看板分類和標題只有
+   列表上的板有，不在列表上的沿用舊頭條的。沒有符合條件文章的板就沒有頭條（每輪動態決定）。
+   `hotboards.html` 重試 3 次都失敗（例如 PTT 每週維護）⇒ 不結束這一輪，改用只看紀錄的 hot（`{ t: "hot", history: true }`）
+   決定看板和大小，照常搜尋；連紀錄都沒有（例如第一次部署、紀錄已超過 24 小時）⇒ 本輪結束，頭條停在上一輪的。
+   列表只列出少數看板（維護剛結束）不用特別處理：其他板靠紀錄。
+   同一個 task 只用一次 D1（`hotBoards`）讀紀錄裡各板的最高人氣、最後一次的人氣（本輪列表的人氣當參數併進去，
+   還沒寫進表），和上一輪頭條的第 N 篇（N ＝最高人氣的頭條大小）的分子和發文時間，用本輪的 now 重算它的分數 S，
+   記在 job（`job.boards[板].s`）。上一輪沒有頭條或不到 N 篇 ⇒ S ＝ 0。頭條大小也在 SQLite 裡算一次（才能用
+   `json_extract` 只取第 N 篇），規則跟 `headlineSize` 一樣，`store.test.js` 對人氣 0–2000 檢查兩邊相同；改規則要兩邊一起改。
+   本輪的人氣在 hot 之後的 flush 寫進表（同一個 `db.batch` 多一個語句，不多一次 D1）。
+2. 候選門檻依板、依文章年齡（`threshold`）：
+   `thr(年齡) ＝ clamp(ceil(0.4 ×（S × (小時 + 1.5)^1.5 ＋ 2）), 2, 11)`。
+   `S × (小時 + 1.5)^1.5` 是這個年齡要追上上一輪第 N 篇的分子，＋2 換回列表推文分數，取 0.4 倍當下限。
+   年齡越大門檻越高（不會變低）；S ＝ 0 ⇒ 每個年齡都是 2。列表推文分數 ≥ thr(本輪的年齡) 的文章才是候選。
+   ptt.cc 的 `search?q=recommend:T` 回傳列表推文分數 ≥ T 的文章，由新到舊、一頁 20 篇，所以每板搜兩段
+   （`searchPlan`）：
+   - 第一段 `recommend:thr(24 小時)`（門檻的最大值），往舊翻到超過 24 小時為止；
+   - 只有 `thr(0) < thr(24 小時)` 時才有第二段 `recommend:thr(0)`（門檻的最小值），往舊翻到超過
+     「門檻還低於 thr(24 小時) 的最大年齡」（由公式反解，再加 5 分鐘 `PASS2_SLACK_SEC` 吸收浮點誤差）。
+     比這個年齡舊的文章門檻都是 thr(24 小時)，第一段已經搜到。
+   每段最多 `MAX_SEARCH_PAGES`（30）頁。兩段的列合併、依 file 去重，只留列表推文分數 ≥ thr(年齡) 的。
+   門檻只看 S 和本輪的 now，所以在搜尋時就濾，`seen` 只存合格的列（第二段的頁碼是 100 ＋ 頁數，
+   `PASS2_PAGE`），pick／finish 讀到的就是候選文章，不必再濾；`seen` 的 JSON 和 pick／finish 每次要解析的列都少了。
+   同一篇在兩段都搜到 ⇒ 留第二段（較晚抓的）那列。
 3. 到期的文章全部抓內文頁數 推／噓／→（只用 indexOf，大串也 < 1ms），爆文和其他文章一樣。
    到期 ＝ 從沒抓過內文，或離上次抓已滿重抓間隔。間隔依本輪時文章發了多久：< 6 小時每輪（30 分鐘）、
    6–12 小時每 60 分鐘、12–18 小時每 90 分鐘、18–24 小時每 120 分鐘（`detailInterval`／`detailDue`）。
@@ -20,16 +50,39 @@ code：`proxy/ptt-headlines-worker/`（`src/core.js` 流程與公式、`src/stor
    只數第一個 `※ 發信站` 簽名行之後的推文：ptt.cc 只看格式和顏色就把一行畫成推文（pttweb
    `matchPushLine`），內文裡照顏色抄的假推文也會有 `push-tag`。作者編輯文章時另外偽造簽名行就擋不住。
 4. 分子：抓過內文 ⇒ 最後一次抓到的 `推 + 0.5→ − 0.5噓 − 2`，不管多久以前抓的，也不跟列表分數取較大值；
-   沒抓過 ⇒ `列表推文分數 − 2`。分數 ＝ 分子 / (小時 + 1)^1.5。
+   沒抓過 ⇒ `列表推文分數 − 2`。分數 ＝ 分子 / (小時 + 1.5)^1.5（`DECAY_OFFSET` 1.5、`DECAY_POWER` 1.5）。
 5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子，用新的 now 重算；24 小時內的以本輪搜尋結果為準
-   （搜不到 ⇒ 推文分數已 ≤ 10 或被刪，移出）。
-6. 本輪沒處理到的板移除頭條。
+   （搜不到 ⇒ 列表推文分數已低於門檻或被刪，移出）。
+6. 搜尋整個失敗的板（一頁都沒搜到：第一段的第 1 頁重試 3 次都失敗，而且沒有第二段、或第二段的第 1 頁也失敗，
+   例如 ptt.cc 掛了）不 pick／finish，頭條留著上一輪的，下一輪再試。搜到了但沒有合格的文章（搜尋 404 或空的一頁）
+   不算失敗，照常重建（只剩超過 24 小時的快取，或移除頭條）。
+   回 200 但不是搜尋結果頁的（沒有文章列表的容器 `<div class="r-list-container`，`SEARCH_PAGE_MARK`；2026-12-14
+   實抓 Gossiping 的 `search?q=recommend:99` 確認真的頁有它）當這一頁失敗、照樣重試：PTT 維護時 ptt.cc 回 200 的
+   維護頁（2026-12-12 維護時 hotboards.html 就是這樣「解析不到看板」），不能當成「沒有結果」把頭條清掉。
+   連續 `OUTAGE_BOARDS`（2）板搜尋整個失敗 ⇒ 當 ptt.cc 掛了：本輪其餘的板不搜，同樣保留上一輪頭條，
+   `job.errors` 記一筆（`{ t: "outage", boards }`），這一輪接著 publish 做完；中間有任何一板搜到就重新計數，
+   下一輪照常全部再試。不這樣的話每板要重試 3 次、每次等下一分鐘的 cron，ptt.cc 掛著時一輪會拖好幾個小時。
+7. 只有 24 小時內最高人氣都不到 50 的板（本輪沒處理）會在 publish 移除頭條：`prune` 刪 `round` 不是本輪、
+   而且不在本輪看板（`keep` ＝ `job.boards` 的板）裡的頭條，所以第 6 步保留的頭條不會被刪。
 
-公式與參數集中在 `core.js` 的 `detailNumerator`／`listNumerator`／`score`／常數，調演算法只改那裡。
-選這組是因為在 2026-11 對 JPTT 頭條的比對裡，它是常數最簡單、結果最接近的三組之一。只抓爆文的內文，
+公式與參數集中在 `core.js` 的 `detailNumerator`／`listNumerator`／`score`／`threshold`／`searchPlan`／常數
+（`DECAY_OFFSET`、`FLOOR_K` 0.4、`MIN_THRESHOLD` 2、`MAX_THRESHOLD` 11、`PASS2_SLACK_SEC`），調演算法只改那裡。
+分子的公式是 2026-11 對 JPTT 頭條的比對裡，常數最簡單、結果最接近的三組之一。只抓爆文的內文，
 top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善（當時的比較；2026-12-06 改成到期的全抓，
-理由見「延後的改進」）。搜尋門檻 > 10、時間窗 24 小時都不會漏掉
-JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
+理由見「延後的改進」）。時間窗 24 小時不會漏掉 JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
+
+### 衰減和門檻的研究（2026-12）
+
+- **對照的「真值」**：用新抓的推文計數和我們的公式算分數，分子 > 0 且列表推文分數 ≥ 2 的文章都算
+  （JPTT 只當交叉比對）。每輪依發文年齡排程重抓所有候選的內文時（2026-12-12 三輪），頭條和這個真值吻合 99.8%。
+- **衰減 (小時 + 1.5)^1.5**（原本 (小時 + 1)^1.5）：介於舊的衰減和 (小時 + 2)^1.5 之間。和 JPTT 的吻合
+  196/228（舊的 197）；每 30 分鐘的頭條變動 9 篇（舊的 16）；不需要另外限制超過 24 小時的文章留多久。
+- **門檻**（4 個快照，含週日晚上的尖峰，其中一個留作驗證）：
+  - 固定 11（原本）：前 N 篇吻合 84%。
+  - 固定 5：95%，但尖峰一輪要約 680 個請求。
+  - 依人氣分級：94%。人氣和需要的門檻是反向的：頭條 25 篇的大板反而要最低的門檻。
+  - 這個下限規則：前 N 篇吻合 99%，每個頭條的前 min(N, 10) 篇 100%，70 個看板快照中 69 個 ≥ 95%；
+    尖峰一輪約 442 個請求；D1 寫入一天約 4.4 萬列（還沒做計畫中的 D1 優化）。
 
 ## 為什麼這樣拆（免費方案）
 
@@ -38,49 +91,77 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
   470 個 ptt.cc 請求（前 50 板：搜尋約 76 頁＋內文約 395 篇）⇒ 拆成一串 task 存在 D1 的 job，每次
   tick 推進一段（`subrequestLimit` 45 是保險，留 5 個給最後的寫入與讀取）。每 5 個 task 寫一次 D1，
   被中斷最多重做幾個。
-- **child 被中止（例如超過 CPU 上限）**：平台直接結束它，不會走到 catch 和 `release`，lease 要等過期（約 40 秒）。
-  下一分鐘的 child 從最後一次寫進 D1 的 job 接著做，最多重做 5 個 task，不會掉資料。但 task 的重試次數只在
-  catch 裡加，一個每次都讓 child 中止的 task 會一直重做、這一輪永遠做不完，所以：
-  - `acquire` 在同一個 batch 先讀 lease 原本的 `until`（不多一個 subrequest、不改 schema）：拿到的 lease 原本
-    不是 0 ⇒ 上一個持有者沒 release 就結束了（`interrupted`）。
+- **lease 一分鐘一個（2026-12-16 起，`cronMinute`）**：cron 的 parent 拿 lease（`until` ＝拿到的時間＋`LEASE_MS`
+  95 秒），把 `until` 當 token 傳給這一分鐘的每個 child；child 不拿也不放 lease，讀 job 時（`readJob`，同一個查詢）
+  確認 lease 還是這個 token，每次寫 job 也以它為條件（`INSERT … SELECT … WHERE (SELECT until FROM lease) = token`），
+  寫不到 ⇒ lease 已經不是這個 cron 的，child 回 `lost`、不再抓也不再寫，parent 停、不放 lease。parent 等這一分鐘的
+  child 都回來（含 relay，見「CPU 10ms」）才放 lease（0）。lease 一分鐘只寫 2 列（以前每個 child 2 列）。
+  `LEASE_MS` ＝ 55 秒（最後一次叫 child）＋`DRAIN_MS` 40 秒（child 20 秒內開始新的 task、請求最多等 15 秒、再留 5 秒），
+  child 也不在 `until` − 20 秒之後開始新的 task，所以 parent 死掉時 lease 過期之前它的 child 一定都結束了。
+  cron 開始時 lease 被占用（上一分鐘的最後一個 child 還沒回來）⇒ 每秒再拿一次，最多 8 秒（`BUSY_WAIT_MS`），還是拿不到
+  就放棄這一分鐘（log「lease 被占用」）。
+- **child 被中止（例如超過 CPU 上限）**：平台直接結束它，不會走到 catch。parent 看到的是 RPC 失敗（2026-12-14 用測試
+  Worker 實測：`Worker exceeded CPU time limit.`，見 CONFIRMED）。下一個 child 從最後一次寫進 D1 的 job 接著做，
+  最多重做 5 個 task，不會掉資料。但 task 的重試次數只在 catch 裡加，一個每次都讓 child 中止的 task 會一直重做、
+  這一輪永遠做不完，所以：
+  - parent 看到 RPC 失敗 ⇒ 下一個 child 用小心模式；這一分鐘最後一個 child 被中止 ⇒ parent 把 lease 放成 -1
+    （`RELEASED_AFTER_KILL`），下一分鐘的 `acquire` 看到 lease 原本不是 0（`interrupted`），第一個 child 也用小心模式。
+    parent 自己死掉（lease 沒放、等過期）也一樣是 `interrupted`。連續 4 次 RPC 失敗 ⇒ 這一分鐘不再叫 child。
   - 這種 child 用小心模式：每個 task 開始前先在 queue 開頭的它身上記 `kills`＋1 並寫進 D1，做完再寫一次。
     `kills` 已經是 3（`MAX_KILLS`：三個小心模式的 child 都在它上面中斷）的 task 不做，記進 `job.errors`
     （「child 在這個 task 上中斷 3 次」）並照 `giveUp` 略過（內文 ⇒ 該篇用列表分數），這一輪照常做完。
     第一個被中止的 child 是一般模式，不知道停在哪個 task，不算。進小心模式和放棄 task 時各記一行 log。
-  - 每個 task 多 2 次 D1，所以小心模式的 child 做得比較少；正常 release 之後的 child 就回到一般模式。
+  - 每個 task 多 2 次 D1，所以小心模式的 child 做得比較少；下一個正常結束的 child 之後就回到一般模式。
     handler 自己丟錯（ptt.cc 暫時錯誤等）照舊算 `tries`，`kills` 不增加。
   - 2026-12-06 觀察的幾輪沒有 child 被中止過。job 裡多的 `kills` 欄位舊版程式不看，沒有的當 0。
-- **對 ptt.cc 客氣**：請求之間至少隔 1 秒、一次只發一個（跨 tick 也是）。失敗的 task 在下一分鐘的
-  cron 重試，最多 3 次。搜尋失敗 ⇒ 用已搜到的部分；內文失敗 ⇒ 該篇用列表分數。
+- **對 ptt.cc 客氣**：請求之間至少隔 1 秒、一次只發一個（跨 tick 也是）：同一時間只有一個 child 在跑（parent 和 relay
+  一個接一個叫、等它回來；下一分鐘等 lease 放了才開始），child 的第一個請求等到上一個 child 的最後一個請求
+  （job 的 `lastFetchAt`，每個 child 結束時寫進 D1）之後 1 秒＋50 ms（`SKEW_MS`，不同機器的時鐘）。child 被中止或丟錯時
+  `lastFetchAt` 可能沒寫進 D1 ⇒ parent／relay 等 1.05 秒才叫下一個 child、叫 relay 或放 lease。失敗的 task 在下一分鐘的
+  cron 重試，最多 3 次。搜尋失敗 ⇒ 用已搜到的部分（第一段失敗照樣做第二段）；一頁都沒搜到 ⇒ 保留上一輪頭條
+  （流程第 6 步）；內文失敗 ⇒ 該篇用列表分數。
+- **PTT 每週維護**：週日 05:00–06:00（台灣時間）`hotboards.html` 會失敗。hot 重試 3 次（約 3 分鐘）後改用 24 小時的
+  人氣紀錄照常做這一輪（2026-12-14 起；之前是那一輪結束、頭條停在上一輪的）。維護剛結束時 `hotboards.html`
+  可能只列出少數看板（2026-12-13 05:30 只剩 6 板），其他看板靠紀錄照常處理，頭條不再被移除。
+  `hotboards.html` 回 200 的維護頁（解析不到看板）也一樣重試 3 次後改用紀錄。搜尋頁在維護時也失敗（錯誤碼，或 200
+  但不是列表）⇒ 前 2 板各重試約 3–6 分鐘（第 1 頁 3 次，有第二段再 3 次）後觸發 `OUTAGE_BOARDS`，其餘的板不搜，
+  頭條全部保留上一輪的，這一輪約 10–15 分鐘做完；下一輪（30 分鐘後）再全部試一次。
 - **D1 不用 KV**：KV 免費每天只能寫 1,000 次，而且最終一致（最多 60 秒）。每分鐘 tick 會讀到舊進度，
   重做 task。D1 強一致，所以 `lease` 表可以當鎖，防止兩個 tick 重疊。
 - **D1 寫入列數**：免費每天 10 萬列。2026-12-01 `wrangler d1 insights` 實測每輪約 1,650 列（一天約 8 萬）：
   搜尋結果每篇一列、每輪都因 `seen_round` 改變重寫（約 980），lease 每個 child 2 列、連一輪做完後
   閒置的每分鐘也寫（約 240），內文約 210、job 約 170、頭條＋prune 約 65。所以改成：
   - `seen`：搜尋結果一頁一列（`rows` 是 JSON），`INSERT … ON CONFLICT DO UPDATE`，下一輪同一頁原地更新。
-    `candidates` 用一個 `db.batch` 讀本輪的頁和該板的 `detail`，在 JS 合併：翻頁時列表會移動，同一篇
-    出現在兩頁 ⇒ 依 file 去重，留較晚抓的那頁。
-  - `detail`：內文計數（`detail_round`）與內文頁 404 的輪次（`gone_round`，那一輪不算這篇），
-    `WITHOUT ROWID`。發布時刪掉 24 小時沒再抓、也沒 404 的列（`DETAIL_KEEP_SEC`：`detail_round` 和
-    `gone_round` 都早於本輪 − 24 小時）。24 小時內的文章最長 120 分鐘就重抓一次，所以最後一次的計數
-    一直都在。列在文章滿 24 小時後還會留到最後一次抓的 24 小時後，表裡約有兩天的文章，所以
-    `candidates` 只讀發文在本輪 24 小時內的列（`file >= 'M.<本輪 − 24 小時>'`：檔名的 10 位秒數依字串
-    比較就是依發文時間，走主鍵範圍），不讓 Worker 解析用不到的列。
+    `candidates` 用一個 `db.batch` 讀本輪的頁和該板的內文計數，在 JS 合併（`core.js` `mergeCandidates`）：
+    翻頁時列表會移動，同一篇出現在兩頁 ⇒ 依 file 去重，留較晚抓的那頁。
+  - `detail_board`（2026-12-16 起）：內文計數一板一列，`v` 是 `{ 檔名: [推, 噓, →, 哪一輪抓的] }`，`WITHOUT ROWID`。
+    detail 不寫 D1：抓到的計數記在 job 的 `counts[板][檔名]`（404 ⇒ 0，本輪不算這篇），跟 job 一起寫進 D1；
+    這板的 finish 讀那列、疊上 `job.counts[板]` 合成候選文章，建頭條，把疊好的寫回那一列（只留發文在本輪 24 小時內的），
+    同一次 flush 刪掉 `job.counts[板]`。這板本輪沒抓到內文 ⇒ 不寫。finish 放棄了的板（重試 3 次都失敗），publish 把
+    `job.counts` 裡剩的用 `json_patch` 加進那板的列（只加不刪），下一輪抓的內文跟以前一篇一列、抓到就寫的時候一樣。
+    發布時刪掉 24 小時沒再寫的板（`DETAIL_KEEP_SEC`）。讀的時候只解析發文在本輪 24 小時內的（`detailFloor`：
+    檔名的 10 位秒數依字串比較就是依發文時間）。舊的一篇一列的 `detail` 表不再讀寫，留著當退回舊版的資料
+    （確定不退回之後再 `DROP TABLE detail`）。
   - `headline` 也改用 upsert；原本每篇一列的 `article` 表已在正式環境的 D1 手動 `DROP TABLE article`，
     `schema.sql` 也拿掉了。
-  - tick 只呼叫一次 `acquire`：一個 batch 裡讀 lease 原本的 `until`（看上一個 child 有沒有 release）、
-    `UPDATE lease … AND NOT EXISTS (本輪已做完的 job)`，再讀 job。
-    本輪已做完、還不到下一輪 ⇒ UPDATE 不寫列，回 idle，也不放 lease（1 次 D1、0 列）；lease 被別的 child
-    拿著 ⇒ busy（skipped）。工作中的 child 固定 2 次 D1：acquire 和收尾，其餘是 flush 和 pick／finish 的讀取。
-    收尾（2026-12-10 起）：最後一次 flush 的 `db.batch` 最後加上放 lease 的 UPDATE（`commit(ops, { release })`，
-    條件一樣是 `until` 還是自己的），沒東西要寫就只 release；原本是 flush 和 release 各 1 次。一個 batch 是一個
-    transaction，寫 job 和放 lease 一起成功或一起失敗；D1 呼叫失敗時 `finally` 才 release（已放過就不再放）。
-    被平台中止的 child 照舊不放 lease，下一個 child 看到 `interrupted`。寫入列數不變（lease 每個 child 仍是 2 列）。
+  - parent 的 `acquire`：一個 batch 裡讀 lease 原本的 `until`（看上一分鐘有沒有正常放）、
+    `UPDATE lease … AND NOT EXISTS (本輪已做完的 job)`，再看 job。本輪已做完、還不到下一輪 ⇒ UPDATE 不寫列，
+    回 idle，不叫 child、也不放 lease（1 次 D1、0 列）；被占用 ⇒ busy（也是 0 列）。工作中的 child 固定 2 次 D1：
+    `readJob` 和收尾的 flush，其餘是 flush 和 hot／pick／finish 的讀取。pick／finish 之前不先寫 job（2026-12-16 起）：
+    還沒寫的寫入跟它的讀取放在同一個 batch 前面；child 之後被中止，job 沒前進，下一個 child 重做，寫入都是 upsert。
   - 寫入列數的規則（本機 miniflare 的 `meta.rows_written` 實測，正式環境計費是否相同未驗證）：主鍵不是
     INTEGER 的一般表另有主鍵索引，插新列或 `INSERT OR REPLACE` 算 2 列；`ON CONFLICT DO UPDATE` 更新
     既有列算 1 列；`WITHOUT ROWID` 表插入、更新都是 1 列；INTEGER 主鍵（`job`）的 REPLACE 是 1 列。
-  - 估計每輪約 700 列（一天約 3.4 萬）：搜尋頁 50–76、lease 約 200（只剩工作中的 child）、內文約 210、
-    job 約 170、頭條＋prune 約 60–80。
+  - 2026-12-16 之前（每篇內文一列、每個 child 拿放 lease）估計 T=5 一天約 6.9 萬列。之後的估計（用 2026-12-16
+    最近一輪：55 板、511 個請求、622 個 task、94 頁搜尋、40 板抓了 380 篇內文、48 個頭條）每輪約 560 列：
+    job 約 230–290（每個工作中的 child 1 列，task 數 ÷ 每個 child 約 2.2 個）、搜尋頁約 100、`popularity` 約 70–100、
+    頭條約 50、內文計數約 40（每板 1 列）、lease 約 21（每分鐘 2 列，一輪約 10.5 分鐘）⇒ 一天約 2.5–2.8 萬列
+    （本機 miniflare 的計數規則，正式環境部署後用 `wrangler d1 insights` 對照）。
+  - `popularity`（2026-12-14 起）：一板一輪一列 `(board, slot, nuser)`，`WITHOUT ROWID`，主鍵 `(board, slot)`。
+    hot 之後的 flush 用一個語句（`json_each`）寫本輪列表上人氣 ≥ 50 的板，每板 1 列（同一輪重寫是原地更新，也是 1 列）；
+    publish 的 `prune` 刪 `slot` ≤ 本輪 − 24 小時的列，每列也算 1 列。約 40–50 板 ⇒ 每輪寫約 45 列、刪約 45 列，
+    一天約 4,500 列。表裡約 48 輪 × 45 板 ≈ 2,200 列、每列約 25 B ⇒ 約 60 KB。hot 的讀取在 SQLite 裡掃這約 2,200 列
+    （D1 免費每天讀 500 萬列；一天約 11 萬），回傳給 Worker 的只有每板一列。
 - **CPU 10ms**：等待網路不算 CPU，但讀進來的回應要處理。偶爾超過會被容忍，持續超過會被中止（錯誤 1102）。
   - 第一版（2026-11-30）一次 tick 抓 25–30 頁，內文用 `text()` 解碼再數標籤，P90 35–54ms。
     Gossiping 的爆文頁有 50–350 KB，CPU 跟讀取量成正比。
@@ -94,26 +175,43 @@ JPTT 頭條上的文章：大板頭條沒有超過 21 小時的。
     （雜訊 ±50%）：fetch 約 0.5ms、讀 body 約 2ms/MB、`countTags` 2–4ms/MB、`parseSearch` 每頁約 0.5ms、
     D1 小查詢約 0.35ms、讀 600 列約 1.7ms、100 列 upsert 的 batch 約 1.3ms。
   - 所以改成扇出（`core.js` `fanOut`）：每分鐘的 cron（parent）透過綁自己的 service binding
-    `TICKER` 呼叫 named entrypoint `Ticker.run`（RPC），最多 15 次或 45 秒。透過 service binding
+    `TICKER` 呼叫 named entrypoint `Ticker.run`（RPC）。透過 service binding
     呼叫自己是另一個 invocation，有自己的 CPU 時間和 50 個 subrequest；parent 每次只花約 0.3ms、
     算 1 個 subrequest。named entrypoint 從 workers.dev 連不到，公開路由仍只有下面的 GET。
+  - 一分鐘分兩半（2026-12-16 起，`cronMinute`）：parent 從 cron 開始叫 child 到第 27 秒（`HALF_MS`，最多 14 次），
+    再呼叫 `Ticker.relay`（另一個 invocation，自己的 CPU 10ms 和 50 個 subrequest），relay 叫 child 到第 55 秒
+    （`MINUTE_MS`，最多 15 次），parent 等 relay 回來才放 lease。一個 invocation 鏈最多 32 個：1＋14＋1＋15 ＝ 31。
+    每一半叫的次數跟以前一個 parent 一樣，CPU 也一樣。parent 不再在每次呼叫前睡 1 秒（請求間隔由 child 自己用
+    `lastFetchAt` 隔開，見「對 ptt.cc 客氣」）。以前每分鐘最多 15 次、45 秒，每分鐘約 29 個請求；2026-12-12 的
+    child 紀錄照新規則重放約 51 個（child 的 CPU 預算不變），所以 55 板、約 510 個請求的一輪約 16.5 → 10.5 分鐘。
+    relay 叫不起來（RPC 失敗，例如部署交替時叫到沒有 `relay` 的舊版）⇒ parent 把 lease 放成現在＋40 秒（`DRAIN_MS`）：
+    relay 叫的 child 可能還在跑，它之後寫 job 都是 `lost`，下一分鐘等它結束才開始、用小心模式。
+    relay 的第一個 child 也傳 `first`（落在剛起來的 isolate 就只暖機），預算是 3.6（不是 1.7：它前面一直有 child 在跑）。
+    log：cron 一行「cron：N 次 child（…，relay 叫了其中 M 次）…」（整分鐘合計），relay 自己一行「relay：…」。
   - child 跑 `tick`，用估計的 CPU（`CPU_COST`：固定 0.75＋每個 fetch 0.5＋每 MB 4＋每次 D1 0.35＋
-    每列 0.007，isolate 第 5 次以內的呼叫再加 1.2）決定要不要開始下一個 task：估計＋收尾（最後的 flush 帶 release，
+    每列 0.007，isolate 第 5 次以內的呼叫再加 1.2）決定要不要開始下一個 task：估計＋收尾（最後的 flush；2026-12-16 之前帶 release，
     1 次 D1；2026-12-10 之前是 2 次）＋下一個 task 的預估超過 `cpuBudgetMs` 就停（至少做一個）。預算沒跟著改：
     收尾少算 0.35，實際也少一次 D1 呼叫。child log 的估計現在含收尾那次呼叫（原本不含 release）。每個 cron 的第一個 child 預算 1.7、之後
     3.6（`fanOut` 的 `firstBudgetMs`／`budgetMs`），每次約 1–3 個 task。估計平均等於實際（2026-12-06），但每分鐘
-    第一個 child 另外多幾 ms（暖機）、少數 child 會隨機慢好幾 ms，所以預算比 7ms 的目標低很多。child
-    自己拿 lease（本輪已做完時不拿，直接回 idle），兩個 cron 重疊時後來的 child 回報 skipped，那個 parent 就停。parent 每次呼叫前睡
-    1 秒，job 也記著最後一個請求的時間，所以 child 之間的請求也至少隔 1 秒。
+    第一個 child 另外多幾 ms（暖機）、少數 child 會隨機慢好幾 ms，所以預算比 7ms 的目標低很多。
+    舊版 parent（沒有傳 lease）叫到新版 child ⇒ child 不做、回 skipped，那個 parent 就停（部署交替時）。
   - pick／finish 開始前先預估（`predictCost`）：（開始前的 flush＋pick／finish 各 1 次 D1）× 0.35＋列數 × 0.007。
-    列數是搜尋結果加內文計數：pick 用 search 交給它的頁數 × 20 × 2（`{ t: "pick", b, pages }`，404 ⇒ 0 頁；
+    列數是搜尋結果加內文計數：pick 用 search 存的列數 × 2（`{ t: "pick", b, rows }`，兩段合計，兩段都搜到的
+    文章算兩次、多估一點；2026-12-14 之前是頁數 × 20 × 2，舊版 job 只帶 `pages` 的照舊算；
     到期的都抓之後，每篇候選文章大多有一列內文計數），finish 用 pick 讀到的列數加上本輪新抓的內文列
     （`{ t: "finish", b, n }`）。到期的都抓、內文計數留 24 小時之後，估計 Gossiping 的 finish 約讀 150 列內文計數（原本約 56）。已做過 task 且估計＋收尾＋預估 > 預算 ⇒ 停，留給下一個 child。cron 的第一個
-    child（`fanOut` 經 `Ticker.run(budget, first)` 傳 `first`）遇到預估＋收尾 > 預算的 task 就一個都不做，回 0 個 task；
+    child（`fanOut` 經 `Ticker.run(budget, first, lease)` 傳 `first`）遇到預估＋收尾 > 預算的 task 就一個都不做，回 0 個 task；
     之後的 child 不帶 `first`，一定至少做一個，所以不會一直推下去。
+  - hot（2026-12-14 起）多 1 次 D1（`hotBoards`：人氣紀錄的最高值、最後一次的人氣和上一輪頭條的第 N 篇併成一個
+    查詢，在 SQLite 裡用 `json_extract` 取第 N 篇，不把整個 items 傳回 Worker 解析），讀到的列數（頭條大小 > 0 的板
+    每板一列）照樣算進估計。本輪人氣的寫入併在收尾的 flush 裡，不多一次 D1。2026-12-12 的 Workers Logs 裡 hot 的
+    child 實際平均 7.0 ms、估計 3.69 ms（其他 task 平均對得上），多在哪裡沒找到便宜的解釋，所以 2026-12-16 起照實際
+    補進估計：開始前的預估是 fetch 0.5＋hotboards.html 約 100 KB（`HOT_PAGE_BYTES`，0.4）＋1 次 D1 ＋60 列（`HOT_BOARDS`，
+    還不知道有幾板）＋`HOT_CPU_MS` 3.3 ≈ 5 ms，做完 hot 的 child 估計也加 3.3。比 cron 第一個 child 的預算 1.7 大
+    ⇒ 一輪開頭那個 child 不做、留給下一個 child 只做 hot（`WARMUP_TASKS`），一輪多叫一次 child。
   - cron 的第一個 child 落在剛起來的 isolate（`Ticker.run` 傳的呼叫次數 ≤ `YOUNG_INVOCATIONS`；第 1 次是 cron 的
     parent 自己，所以第 2 次就是新的 isolate）⇒ 只暖機（2026-12-10）：不做 task、不碰 D1（不拿 lease），回
-    `warmup`，記一行「child：暖機…」。`fanOut` 不停、算進 15 次的上限，下一個 child（同一個 cron 連續的 child 落在
+    `warmup`，記一行「child：暖機…」。`fanOut` 不停、算進呼叫次數的上限，下一個 child（同一個 cron 連續的 child 落在
     同一個 isolate，已經暖好）不是第一個，用 3.6 的預算照常做。原因：3.5 天約 800 個這種 child 實際平均 5.27 ms、
     估計 3.28 ms（少估 2.0 ms，P99.9 的殘差 +9.8 ms），超過 10 ms 的 11 個 child 有 4 個正是它（「isolate 第 2 次呼叫
     （新）」、1 個 task）；落在舊 isolate 的第一個 child 平均 2.3 ms，照舊做。之後幾次「新」的呼叫照舊多算
@@ -208,6 +306,35 @@ npx wrangler deploy
 而且很難事先測。改 schema 的版本照舊：先 `d1 execute --remote --file schema.sql`（只會新增表）再 deploy，
 這一步同樣在兩輪之間做。
 
+2026-12-16 lease 一分鐘一個、內文計數一板一列、relay 的部署（在 `proxy/ptt-headlines-worker` 執行）：
+
+```bash
+npx wrangler d1 execute ptt-headlines --remote --file schema.sql   # 建 detail_board（只會新增表）
+# 等 /api/status 出現 finishedAt（離下一個整點或半點至少 2 分鐘）之後：
+npx wrangler d1 execute ptt-headlines --remote --file one-time/detail-board-copy.sql   # 舊 detail 表 24 小時內的計數複製成一板一列
+npx wrangler deploy
+```
+
+- 複製只寫還沒有列的板（`ON CONFLICT DO NOTHING`），約 40 列，重跑安全；複製要在 deploy 之前、兩輪之間做，
+  不然新版的第一輪會把所有候選文章當成沒抓過、全部重抓（一輪變長，不掉資料）。
+- 部署後的第一輪看 Workers Logs：每分鐘一行「cron：」、大多帶「relay 叫了其中 N 次」、沒有「lease 被拿走」或
+  「relay 失敗」；每個 Ticker 呼叫的 CPU 跟以前差不多（child 平均約 3 ms）；`/api/status` 的請求數照常增加、
+  一輪約 10–11 分鐘做完；`SELECT board, round FROM detail_board` 本輪有處理的板 `round` 是本輪。
+- 退回舊版：直接 deploy 舊版。舊版讀的是 `detail` 表，部署後就沒再寫，所以退回後的第一輪把那之後到期的內文
+  全部重抓一次（一輪變長，不掉資料）；`detail_board` 留著不用動。舊版看到新版放的 lease（0、-1、或還沒過期的值）
+  都相容：最多等一分鐘。
+
+2026-12-14 新增 `popularity` 表（24 小時人氣紀錄）的部署：
+
+```bash
+npx wrangler d1 execute ptt-headlines --remote --file schema.sql   # 建 popularity，用目前頭條的人氣當第一筆紀錄
+npx wrangler deploy
+```
+
+`schema.sql` 第一次建表時把 `headline` 表各板的人氣當成它那一輪（`round`）的紀錄，部署後的第一輪就有紀錄可用
+（只有一輪的值，之後 24 小時逐漸補滿）；表裡已經有紀錄就不再做，重跑安全。新版的 hot 和 prune 都要這個表，
+所以一定要先跑 schema 再 deploy。舊版程式不看這個表，退回舊版不用動它。
+
 ## 延後的改進
 
 - **讓 child 即時量剩多少 CPU 再決定接幾個 task（不做，2026-12-10）**：正式環境量不到進行中的 CPU（見 CONFIRMED），
@@ -238,9 +365,18 @@ npx wrangler deploy
 
 ## UNVERIFIED
 
-（目前沒有待驗證項目；原本「長期下 child 是否都 < 10ms、偶爾超過會不會被中止」已由 CONFIRMED 的 2026-12-10 長期統計回答。）
+- relay（2026-12-16）：只在本機測過。部署後確認 parent → relay → child 的 invocation 鏈（1＋14＋1＋15）不會碰到
+  32 個的上限而失敗、relay 等 child 的時間（約 28 秒）沒有限制、每分鐘的請求數接近估計的約 51 個。
+- D1 寫入列數（2026-12-16）：估計一天約 2.5–2.8 萬列，用的是本機 miniflare 的計數規則；部署一天後用
+  `wrangler d1 insights` 對照。
 
 ## CONFIRMED
+
+- 2026-12-14 被 CPU 上限中止的 RPC child：用暫時的測試 Worker（已刪）在正式環境實測，parent 的
+  `await env.SELF.run()` 會丟 `Error: Worker exceeded CPU time limit.`，通常在請求後約 0.5 秒內（少數 2–3 秒），
+  從沒卡住或正常回傳；parent 之後照樣能繼續 RPC（一個 invocation 裡被中止兩次也是）。剛部署後的前 10 個請求有 4 個
+  直接回 404 `error code: 1042`（parent 的 catch 沒跑到），之後 100 多次都沒再出現。所以 lease 一分鐘一個的版本
+  靠 RPC 失敗判斷 child 被中止，lease 的過期時間留著當 parent 自己死掉時的保險。
 
 - 2026-12-10 正式環境無法在執行中量 CPU：`process.cpuUsage()` 在 nodejs_compat 下存在但丟
   `ERR_METHOD_NOT_IMPLEMENTED`。`Date.now()` 和 `performance.now()` 相同、整數毫秒、同步程式執行中不動。

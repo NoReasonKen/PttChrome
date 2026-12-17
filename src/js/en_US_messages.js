@@ -1627,6 +1627,15 @@ export const en_US = {
   "next_article_opening": {
     "message": "Opening…"
   },
+  "openRow_failed": {
+    "message": "Switching posts failed: {0}"
+  },
+  "openRow_failedHeld": {
+    "message": "Switching posts failed: {0}. Pull down to refresh and try again."
+  },
+  "openRow_searchNotRepeated": {
+    "message": "Switching posts failed: PTT has left these search results and could not run the search again"
+  },
   "split_unread": {
     "message": "Unread"
   },

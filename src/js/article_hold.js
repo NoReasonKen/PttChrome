@@ -311,11 +311,16 @@ export class ArticleHold {
   }
 
   // The list below the held article (layerBelow) when PTT shows it, as an
-  // open from it that stopped leaves it, or null.
+  // open from it that stopped leaves it, or null. Search results count while
+  // PTT shows the board's full list too: PTT left them (a jump by article
+  // code from an article opened from them goes through the full list), and
+  // their search runs again there once the results layer is revealed, as
+  // for any Back to a results layer (list_session repeat-layer-search).
   listBelow() {
     const below = this.layerBelow();
     if (!below || this.core.buf?.pageState !== 2) return null;
-    return boardListOnScreen(this.core.buf, below.board) === below.list ? below : null;
+    const shown = boardListOnScreen(this.core.buf, below.board);
+    return shown === below.list || (below.list === 'results' && shown === 'full') ? below : null;
   }
 
   // A pressanykey box PTT left over the list below the held article (an open

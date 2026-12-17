@@ -22,8 +22,9 @@ const nrecSpan = (n) => (n === 0 ? "" : `<span class="hl f3">${n >= 100 ? "爆" 
 
 export const searchHtml = (board, rows, { older = false } = {}) => `
 <div class="btn-group btn-group-paging">
-  ${older ? `<a class="btn wide" href="/bbs/${board}/search?page=2&amp;q=recommend%3A11">&lsaquo; 上頁</a>` : `<a class="btn wide disabled">&lsaquo; 上頁</a>`}
+  ${older ? `<a class="btn wide" href="/bbs/${board}/search?page=2&amp;q=recommend%3A2">&lsaquo; 上頁</a>` : `<a class="btn wide disabled">&lsaquo; 上頁</a>`}
 </div>
+<div class="r-list-container action-bar-margin bbs-screen">
 ${rows
   .map((r) =>
     r.deleted
@@ -39,7 +40,58 @@ ${rows
 			</div>
 		</div>`,
   )
-  .join("\n")}`;
+  .join("\n")}
+</div>`;
+
+// 真的 ptt.cc 搜尋結果頁（2026-12-14 抓 Gossiping 的 search?page=1&q=recommend%3A99），只留分頁按鈕、列表容器和
+// 第一列；作者、標題和「搜尋同標題／作者」的連結換成假的。
+export const realSearchSample = `<div id="action-bar-container">
+		<div class="action-bar">
+			<div class="btn-group btn-group-dir">
+				<a class="btn" href="/bbs/Gossiping/index.html">&lsaquo; 看板</a>
+				<a class="btn" href="/man/Gossiping/index.html">精華區</a>
+			</div>
+			<div class="btn-group btn-group-paging">
+				<a class="btn wide" href="/bbs/Gossiping/search?page=1108&amp;q=recommend%3A99">最舊</a>
+				<a class="btn wide" href="/bbs/Gossiping/search?page=2&amp;q=recommend%3A99">&lsaquo; 上頁</a>
+				<a class="btn wide disabled">下頁 &rsaquo;</a>
+				<a class="btn wide" href="/bbs/Gossiping/search?page=1&amp;q=recommend%3A99">最新</a>
+			</div>
+		</div>
+	</div>
+
+	<div class="r-list-container action-bar-margin bbs-screen">
+		<div class="search-bar">
+			<form type="get" action="search" id="search-bar">
+				<input class="query" type="text" name="q" value="recommend:99" placeholder="搜尋文章&#x22ef;">
+			</form>
+		</div>
+
+		<div class="r-ent">
+			<div class="nrec"><span class="hl f1">爆</span></div>
+			<div class="title">
+			
+				<a href="/bbs/Gossiping/M.1797179301.A.6EB.html">[問卦] 範例標題</a>
+			
+			</div>
+			<div class="meta">
+				<div class="author">someone</div>
+				<div class="article-menu">
+					
+					<div class="trigger">&#x22ef;</div>
+					<div class="dropdown">
+						<div class="item"><a href="/bbs/Gossiping/search?q=thread%3A">搜尋同標題文章</a></div>
+						
+						<div class="item"><a href="/bbs/Gossiping/search?q=author%3Asomeone">搜尋看板內 someone 的文章</a></div>
+						
+					</div>
+					
+				</div>
+				<div class="date">12/14</div>
+				<div class="mark"></div>
+			</div>
+		</div>
+	</div>`;
 
 export const articleHtml = ({ push = 0, boo = 0, arrow = 0 }) =>
   [
@@ -49,6 +101,12 @@ export const articleHtml = ({ push = 0, boo = 0, arrow = 0 }) =>
   ].join("\n");
 
 export const file = (ts, hex = "ABC") => `M.${ts}.A.${hex}`;
+
+// 搜尋網址 → { board, page, min }（recommend:min），不是搜尋網址 ⇒ null。
+export function parseSearchUrl(u) {
+  const m = /\/bbs\/(\w+)\/search\?page=(\d+)&q=recommend%3A(-?\d+)$/.exec(u);
+  return m && { board: m[1], page: Number(m[2]), min: Number(m[3]) };
+}
 
 // ---- tick：用假 ptt.cc 跑完整一輪 ----
 
@@ -103,12 +161,14 @@ export function siteFor() {
     "004": { push: 70, boo: 10, arrow: 5 },
     "006": { push: 20, boo: 0, arrow: 0 },
   };
+  // 搜尋照 ptt.cc：只回傳列表推文分數 ≥ recommend:T 的列（這裡保留原本的分頁，不重排）。
+  // Stock 每頁都有「上頁」（第二頁之後還有更舊的，沒列出來），Small 只有一頁。
+  const pages = { Stock: [stock1, stock2], Small: [[{ file: file(NOW - 600, "006"), nrec: 20, title: "小板" }]] };
   return (u) => {
     if (u === "https://www.ptt.cc/bbs/hotboards.html") return hotHtml([["Stock", 4437], ["Small", 140], ["Tiny", 30]]);
-    if (u === "https://www.ptt.cc/bbs/Stock/search?page=1&q=recommend%3A11") return searchHtml("Stock", stock1, { older: true });
-    if (u === "https://www.ptt.cc/bbs/Stock/search?page=2&q=recommend%3A11") return searchHtml("Stock", stock2, { older: true });
-    if (u === "https://www.ptt.cc/bbs/Small/search?page=1&q=recommend%3A11")
-      return searchHtml("Small", [{ file: file(NOW - 600, "006"), nrec: 20, title: "小板" }]);
+    const q = parseSearchUrl(u);
+    const list = q && pages[q.board]?.[q.page - 1];
+    if (list) return searchHtml(q.board, list.filter((r) => r.nrec >= q.min), { older: q.board === "Stock" });
     const m = /\/bbs\/\w+\/M\.\d+\.A\.(\w+)\.html$/.exec(u);
     if (m && counts[m[1]]) return articleHtml(counts[m[1]]);
     return undefined;

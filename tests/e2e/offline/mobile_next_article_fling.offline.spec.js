@@ -14,7 +14,7 @@ const {
   peekCapture,
   takeCapture,
 } = require("../helpers/capture");
-const { cdp, touchDrag } = require("../helpers/real_input");
+const { cdp, nextFrames, touchDrag } = require("../helpers/real_input");
 const { readingRect, waitRectStable } = require("../helpers/layout");
 
 async function feed(page, map, cursor, col) {
@@ -354,9 +354,15 @@ async function modelFlingSpent(page) {
   });
 }
 
-// Ends the model's fling (a touch does the same).
-const endModelFling = (page) =>
-  page.evaluate(() => (window.__modelFling.alive = false));
+// Ends the model's fling (a touch does the same), and returns once the app
+// has seen its last scroll. The fling's last frame may have carried `.main`
+// down just before the end; that scroll's event, the cue the app's watch
+// answers, is dispatched only at the next frame. Until then scrollTop shows
+// the fling's step and the watch has not put the article back yet.
+async function endModelFling(page) {
+  await page.evaluate(() => (window.__modelFling.alive = false));
+  await nextFrames(page);
+}
 
 const mainLocked = (page) =>
   page.evaluate(() =>

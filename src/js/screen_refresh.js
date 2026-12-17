@@ -291,6 +291,16 @@ ScreenRefresh.prototype = {
       toolbarDiag(core, 'refresh', { source: source || null, kind: target ? target.kind : null, outcome: outcome });
     };
     if (!target) {
+      // PTT's screen in the middle of an operation the app sent, such as the
+      // board-name prompt of a refresh on the wire (a second pull before PTT
+      // answered the first): the line is busy, not a screen without a
+      // refresh. The busy notice, and F5 still swallowed.
+      const busy = serializedOpHint(core);
+      if (busy) {
+        diag('droppedBusy');
+        this._hint(busy);
+        return true;
+      }
       diag('unsupported');
       if (source !== 'key') this._hint('這個畫面不支援重新整理');
       return false;

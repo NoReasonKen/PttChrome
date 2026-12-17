@@ -198,10 +198,23 @@ describe('ArticleHold', () => {
       expect(core.articleHold.listBelow()).toBeNull();
     });
 
-    test('search results below are not the full list PTT shows', () => {
+    // PTT left the results (a jump by article code from an article opened
+    // from them goes through the board's full list): its full list is where
+    // PTT's Back from them lands, and the list session runs their search
+    // again there for the revealed layer, as for any Back (list_session
+    // repeat-layer-search). Back sends nothing and never stalls.
+    test('search results below: PTT showing the board\'s full list counts, nothing sent', () => {
       const { core, show, layer } = onLayer(true);
       show(FULL, 2);
       expect(core.articleHold.layerBelow()).toEqual({ layer, board: 'Test', list: 'results' });
+      expect(core.articleHold.listBelow()).toEqual({ layer, board: 'Test', list: 'results' });
+      show({ ...FULL, 0: ' 【板主:none】看板《Other》' }, 2);
+      expect(core.articleHold.listBelow()).toBeNull();
+    });
+
+    test('the full list below is not search results PTT shows', () => {
+      const { core, show } = onLayer(false);
+      show({ 0: ' 【板主:none】系列《Test》', 23: ' 系列文章  (y)回應(X)推文(^X)轉錄 ' }, 2);
       expect(core.articleHold.listBelow()).toBeNull();
     });
 

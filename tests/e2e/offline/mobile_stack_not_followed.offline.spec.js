@@ -157,9 +157,26 @@ test('pull-to-refresh where the page is gone keeps the layer, the message and th
 // is still on its way. PTT then answers with its list under the notice, and
 // the tap opens the article at once: the list is presented, not stalled
 // behind 「PTT 沒有跟著回到這一頁」 for the handoff's 5 s.
-// The title row's cells on a red background: the notice's.
-const redTitleCells = page => page.evaluate(() =>
-  window.__app.buf.lines[0].map((cell, col) => cell.getBg() === 1 ? col : -1).filter(col => col >= 0));
+// The title row's cells on a red background: the notice's. Page-side, shared
+// by the reads below and by the recorder.
+const redCells = () =>
+  window.__app.buf.lines[0].map((cell, col) => cell.getBg() === 1 ? col : -1).filter(col => col >= 0);
+const redTitleCells = page => page.evaluate(redCells);
+
+// The title row's red cells as the next frame from PTT is parsed
+// (window.__redOfFrame). The tap's open is answered right after the list
+// lands and repaints row 0 with the article, so reading the row afterwards
+// can see the article's header instead of the list's.
+const recordRedOfNextFrame = page => page.evaluate(source => {
+  const red = new Function(`return (${source})`)();
+  const onData = window.__app.onData;
+  window.__redOfFrame = null;
+  window.__app.onData = function (...args) {
+    const result = onData.apply(this, args);
+    if (!window.__redOfFrame) window.__redOfFrame = red();
+    return result;
+  };
+}, redCells.toString());
 
 // Mail already unread when the board opens: every title row carries the
 // notice from boot (the owner's phone). Mail arriving later: only from the
@@ -209,11 +226,13 @@ for (const variant of [
   // The release's own click stays suppressed briefly; a reader taps later.
   await page.waitForTimeout(450); // sleep-ok: past the release's click suppression
   await page.locator(cardBody(LIST_LAYER)).first().tap();
+  await recordRedOfNextFrame(page);
   await release();
   const released = Date.now();
   await waitFed(page, back + 1);
   // PTT's list came back under the notice, over the title bar's cols 60-61.
-  expect(await redTitleCells(page)).toEqual(expect.arrayContaining([45, 60, 62]));
+  await expect.poll(() => page.evaluate(() => window.__redOfFrame !== null), { message: 'the list frame was parsed' }).toBe(true);
+  expect(await page.evaluate(() => window.__redOfFrame)).toEqual(expect.arrayContaining([45, 60, 62]));
 
   // The tap's open reached PTT, or the stall dropped it first (its notices).
   const outcome = () => page.evaluate(([reopen, dropped]) => {

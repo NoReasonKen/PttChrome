@@ -74,7 +74,8 @@ import { HINT_ERROR } from './status_hint';
 import { resolveDismiss } from './screen_dismiss';
 import { recordFor } from './reading_record';
 import { articlePresented } from './article_hold';
-import { clearSearchResultsContext } from './search_results_context';
+import { clearSearchResultsContext, recordSearchResults, validateSearchResultsContext } from './search_results_context';
+import { repeatSearch } from './repeat_search';
 import { PAGE } from './page_stack';
 import { ADDRESS, articleAddress, articleListAddress } from './page_address';
 import { rowIdentity } from './row_identity';
@@ -367,6 +368,11 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   // The reader left the page the run in flight opens an article for
   // (abandon): it opens nothing more.
   this._abandoned = false;
+  // The run in flight opens a list row in the reader's place (openRow): its
+  // failure says the switch failed, not a jump by code.
+  this._switching = false;
+  // The openRow run whose results' search runs again now, or null.
+  this._searching = null;
 }
 
 AidNavigation.prototype = {
@@ -396,12 +402,16 @@ AidNavigation.prototype = {
     // screen is shown as it is.
     const overArticle = this._overArticle;
     this._overArticle = false;
+    // An open of a list row (openRow) switches the article the reader reads:
+    // its failure says so, whatever step failed.
+    const switching = this._switching;
     const failed = (what) => {
       if (this._quietEnd) return;
       if (overArticle) {
-        this._core.articleHold.hold({ source: 'aidNavigation', reason: msg, text: notice || what + msg + '，下拉重新整理以重試。', bug, quiet });
+        const text = notice || (switching ? i18n('openRow_failedHeld').replace('{0}', msg) : what + msg + '，下拉重新整理以重試。');
+        this._core.articleHold.hold({ source: 'aidNavigation', reason: msg, text, bug, quiet });
       } else if (!quiet) {
-        this._hint(notice || what + msg + (stays ? '' : '（已停在原生畫面）'), 0, HINT_ERROR);
+        this._hint(notice || (switching ? i18n('openRow_failed').replace('{0}', msg) : what + msg + (stays ? '' : '（已停在原生畫面）')), 0, HINT_ERROR);
       }
     };
     if (this._refreshing) {
@@ -950,6 +960,16 @@ AidNavigation.prototype = {
   // touched. onEnd({ ok, error?, missed? }), missed: PTT no longer lists it.
   // row.quietGone: a row PTT no longer lists ends without the notice; the
   // caller speaks (next_article.js skips to the row after it).
+  // row.search: for search results, the search that found them as the
+  // reader's list keeps it (ListSession.listPage's `search`). PTT may have
+  // left the results since (a jump by article code from an article opened
+  // from them goes through the board's full list, and so does the way back
+  // to that article by its code): where PTT shows the board's full list
+  // (← from the article lands there, or PTT is there already under the held
+  // article), the search runs again before the row is looked for
+  // (_repeatResultsSearch); from any other screen PTT goes to the full list
+  // by its route first. Without a search, results are opened only while PTT
+  // keeps them, and a run that finds PTT on the full list stops there.
   // The reader left the page the run in flight opens an article for (a Back
   // during the next-article open, next_article.js#abandon): the run sends
   // no Enter from then on and ends quietly. Stopped before its Enter, it
@@ -971,32 +991,51 @@ AidNavigation.prototype = {
     if (!results && row.list !== 'full') return false;
     const identity = rowIdentity(row.text);
     if (!identity || !Number.isSafeInteger(row.num) || row.num < 1) return false;
+    const search = results ? validateSearchResultsContext(row.search, board) : null;
     // Under an article held over this list of the board (a row found gone
     // there, next_article.js#_afterGone), PTT already shows the list: the row
-    // is located on it at once, nothing sent before.
-    const onList = this._heldOverList(board, results ? 'results' : 'full');
-    if (results && !onList && this._pagerContext() !== 'reading') return false;
+    // is located on it at once, nothing sent before. Under one held over the
+    // results while PTT shows the board's full list, their search runs there.
+    const shown = this._heldListShown(board);
+    const onList = shown === 'results' ? results : shown === 'full';
+    const viaFull = results && !onList && !!search && this._pagerContext() !== 'reading';
+    if (results && !onList && !viaFull && this._pagerContext() !== 'reading') return false;
     this._onRunEnd = onEnd || null;
+    this._switching = true;
     const run = makeRun({
       board: board, kind: 'num', aid: null, num: row.num, row: identity, rowText: row.text, subList: results,
       around: row.around || null
     }, 'goto');
     run.external = true;
     run.onList = onList;
+    run.onFullList = onList && shown === 'full';
+    run.viaFull = viaFull;
+    run.search = search;
     run.quietGone = !!row.quietGone;
     this._hint(results ? '開啟搜尋結果第 ' + row.num + ' 篇…' : '開啟 ' + board + ' 第 ' + row.num + ' 篇…', PROGRESS_HINT_MS);
     this._begin(run);
     return true;
   },
 
-  // Whether an article is held (article_hold.js) while PTT shows the board's
-  // `list` ('full' or 'results'), as a failed openRow leaves it. The list is
-  // judged as locate judged it: search results whose title lost its tail to
-  // a long board description are told by their caption (page_route.js).
-  _heldOverList: function(board, list) {
+  // Which list of the board PTT shows ('full' or 'results') while an article
+  // is held (article_hold.js), as a failed openRow leaves it, or null. The
+  // list is judged as locate judged it: search results whose title lost its
+  // tail to a long board description are told by their caption
+  // (page_route.js).
+  _heldListShown: function(board) {
     const buf = this._termBuf;
-    if (!this._core.articleHold?.held || buf.pageState !== 2) return false;
-    return boardListOnScreen(buf, board) === list;
+    if (!this._core.articleHold?.held || buf.pageState !== 2) return null;
+    return boardListOnScreen(buf, board) || null;
+  },
+
+  // Whether the article shown was reached by a jump by its code from another
+  // page (an article code in a comment or a link, the jump sheet), not opened
+  // from a list row: the page stack keeps the page it was jumped from right
+  // below it (jumpOriginBelow), or, without a stack, the back history holds
+  // the way back to that page. The next-article card shows on no such
+  // article (docs/next-article.md).
+  shownByJump: function() {
+    return !!this._core.navigationStack?.jumpOriginBelow?.() || this._history.canGoBack();
   },
 
   // 斷線重連後回到原處（reconnect_resume.js；docs/reading-record.md「斷線重連」）。
@@ -1186,6 +1225,8 @@ AidNavigation.prototype = {
     this._jumpPresentation = null;
     this._quietEnd = false;
     this._abandoned = false;
+    this._switching = false;
+    this._searching = null;
     this._finishJumpPresentation(presentation, result, origin);
     if (cb) cb(result);
   },
@@ -1499,7 +1540,7 @@ AidNavigation.prototype = {
 
   // Is a back run available right now (drives the button / the shortcut)?
   canGoBack: function() {
-    return !this.active && (!!this._core.navigationStack?.jumpOriginBelow?.() || this._history.canGoBack());
+    return !this.active && this.shownByJump();
   },
 
   // The anchor for the article we are leaving, by priority (nav_history
@@ -1581,13 +1622,17 @@ AidNavigation.prototype = {
       this._enqueuePickedLanding(run);
       return;
     }
-    // openRow's row on the list PTT shows already: located there.
+    // openRow's row on the list PTT shows already: located there (its
+    // results' search run again first when PTT shows the full list).
     if (run.onList) {
-      this._openLocated(run);
+      if (run.onFullList && run.target.subList) this._repeatResultsSearch(run);
+      else this._openLocated(run);
       return;
     }
     // 搜尋結果裡的一列（openRow 已驗過人在 pager）：← 回到同一份搜尋結果。
-    if (run.target.subList) {
+    // Off a READING pager, the results' search runs again on the full list
+    // its route reaches (_enqueueMiddle).
+    if (run.target.subList && !run.viaFull) {
       this._enqueueBackToSubList(run);
       return;
     }
@@ -2019,7 +2064,8 @@ AidNavigation.prototype = {
       return;
     }
     if (run.target.row) {
-      this._openLocated(run);
+      if (run.target.subList) this._repeatResultsSearch(run);
+      else this._openLocated(run);
       return;
     }
     if (run.target.num != null) {
@@ -2272,8 +2318,11 @@ AidNavigation.prototype = {
     });
   },
 
-  // openRow 搜尋結果的第一步：文章內 ← 回到同一板的子列表（搜尋結果／文摘）。落在完整列表
-  // （認不出的版本差異）不算：那裡的編號是另一個空間，等到逾時、停在 PTT 給的畫面。
+  // openRow 搜尋結果的第一步：文章內 ← 回到同一板的子列表（搜尋結果／文摘）。
+  // ← lands on the board's full list when PTT has left the results (a jump
+  // by article code from an article opened from them goes through the full
+  // list): their numbers name other articles there, so the results' search
+  // runs again first (_repeatResultsSearch).
   _enqueueBackToSubList: function(run) {
     const self = this;
     const boardLower = run.boardLower;
@@ -2290,11 +2339,11 @@ AidNavigation.prototype = {
       expect: function(snapshot, facts) {
         // 文章幀＝好讀自動翻頁還在線上的遲到回應（同 _enqueueEscape），繼續等。
         if (facts.kind === 'article') return false;
-        const landed = landedOnBoardList(facts, boardLower);
-        return landed && landed.sub ? landed : false;
+        return landedOnBoardList(facts, boardLower);
       },
-      onDone: function() {
-        self._openLocated(run);
+      onDone: function(landed) {
+        if (landed.sub) self._openLocated(run);
+        else self._repeatResultsSearch(run);
       },
       onFail: function(reason) {
         self._fail('回到搜尋結果失敗（' + reason + '）');
@@ -2489,6 +2538,38 @@ AidNavigation.prototype = {
     if (!this._core.pageRoute.locate(target, result => this._openRowEnded(run, rowContext, result))) {
       this._locating = null;
       this._fail('開啟文章失敗（無法定位第 ' + t.num + ' 篇）');
+    }
+  },
+
+  // PTT shows the board's full list (verified by the step that brought it
+  // there) while openRow's row is on the results of a search: their numbers
+  // name other articles on the full list, so the results' search runs again
+  // there (repeat_search.js, the run Back makes for a revealed results layer,
+  // list_session repeat-layer-search), then the row is located among the
+  // results. A search that cannot run again (none kept, or PTT turns it
+  // down, which is dismissed back to the full list) opens nothing: the run
+  // stops on the full list, the reader keeps the page with the notice, and a
+  // bug is logged. Interim: this moves into PageRoute once search results
+  // have a page address (#350).
+  _repeatResultsSearch: function(run) {
+    if (this._abandoned) return this._fail('已離開');
+    const search = run.search;
+    const notRepeated = why => {
+      reportBug(this._core, 'aidNavigation', 'resultsSearchNotRepeated', { why, board: run.target.board });
+      this._fail('搜尋結果無法重新搜尋（' + why + '）', { notice: i18n('openRow_searchNotRepeated'), bug: false });
+    };
+    if (!search) return notRepeated('no search');
+    this._searching = run;
+    const started = repeatSearch(this._core, search, ok => {
+      if (this._searching !== run) return;
+      this._searching = null;
+      if (!ok) return notRepeated('refused');
+      recordSearchResults(this._core, search);
+      this._openLocated(run);
+    });
+    if (!started) {
+      this._searching = null;
+      notRepeated('no queue');
     }
   },
 

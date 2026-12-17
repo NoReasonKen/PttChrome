@@ -292,6 +292,14 @@ NextArticle.prototype = {
       this._hide();
       return;
     }
+    // An article reached by its code (an article code or link in another
+    // article, the jump sheet) was opened from no list: nothing follows it,
+    // even when a list of its board was seen and lists it. Back to the
+    // article it was jumped from, the card shows there again.
+    if (core.aidNavigation?.shownByJump?.()) {
+      this._hide();
+      return;
+    }
     const article = { board: board, author: view._articleAuthor, title: view._articleTitle };
     // The list the article was opened from, as the reader saw it (shown_list.js).
     const shown = core.shownList;
@@ -411,6 +419,8 @@ NextArticle.prototype = {
     // lists ends the run quietly: _afterGone speaks.
     const row = {
       list: page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(page, entry), quietGone: true,
+      // PTT may have left the results meanwhile: their search runs again.
+      search: page.search || null,
       around: shownTwinContext(page, entry)
     };
     const started = nav.openRow(board, row, done);
@@ -541,7 +551,7 @@ NextArticle.prototype = {
     const rr = recordFor(core);
     const bm = rr.begin('article-refresh');
     const row = {
-      list: from.page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(from.page, entry),
+      list: from.page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(from.page, entry), search: from.page.search || null,
       around: shownTwinContext(from.page, entry)
     };
     const self = this;

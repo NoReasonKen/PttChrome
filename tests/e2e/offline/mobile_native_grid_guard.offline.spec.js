@@ -67,10 +67,20 @@ test.describe('native grid guard', () => {
       }).join('');
       // PTT's next screen lands in the buffer, undecoded and not notified,
       // in the same task that painted the main menu, before the guard's tick.
+      // The buffer would draw it on its own update timer (30 ms), which a
+      // loaded runner fires before the guard's tick: the list frame would then
+      // replace the menu frame before it was judged. Its draw is held until the
+      // guard has judged the menu frame.
       const render = app.view._renderScreenLines;
       app.view._renderScreenLines = function () {
         const result = render.apply(this, arguments);
         app.view._renderScreenLines = render;
+        const notify = app.buf.notify;
+        app.buf.notify = () => {};
+        window.__drawHeldList = () => {
+          app.buf.notify = notify;
+          app.buf.notify();
+        };
         app.onData('\x1b[2J\x1b[1;1H' + big5('【文章列表】') + '\x1b[24;1H');
         resolve();
         return result;
@@ -80,11 +90,14 @@ test.describe('native grid guard', () => {
       app.buf.notify();
     }));
     await expect.poll(async () => (await hits(page)).length).toBeGreaterThan(0);
-    // The list frame that follows paints later and is its own hit; the main
-    // menu frame, judged first, must report the screen it painted.
+    // The main menu frame, judged while the list's data sat in the buffer,
+    // reports the screen it painted.
     const [first] = await hits(page);
     expect(first.title).toContain('主功能表');
     expect(allowedIssue(first)).toBe('fixture');
+    // The list frame, drawn once released, is its own hit.
+    await page.evaluate(() => window.__drawHeldList());
+    await expect.poll(async () => (await hits(page)).map((hit) => hit.title)).toEqual([first.title, '【文章列表】']);
   });
 
   test('the same screen with easy reading off is not a hit', async ({ page }) => {

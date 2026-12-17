@@ -16,13 +16,21 @@
 // 純靜態掃描 ⇒ 放 unit（比照 tests/unit/e2e_layout_settle.test.js）。
 import fs from "fs";
 import path from "path";
-import { offlineSpecFiles } from "../../scripts/e2e-project-files.mjs";
+import { offlineSpecFiles, e2eProjectFiles, E2E_DIR } from "../../scripts/e2e-project-files.mjs";
 
 const ROOT = path.join(__dirname, "..", "..");
 const OFFLINE_DIR = path.join(ROOT, "tests", "e2e", "offline");
 
 // 範圍取自 playwright.config.js 的 offline* project（遞迴），見 scripts/e2e-project-files.mjs。
 const offlineSpecs = offlineSpecFiles();
+// Usage tests (tests/e2e/usage) follow the same rule, and so do the helpers
+// they are built from.
+const usageFiles = [
+  ...e2eProjectFiles("offline-usage"),
+  ...fs.readdirSync(path.join(E2E_DIR, "usage")).filter((f) => f.endsWith(".js")).map((f) => `usage/${f}`),
+  "helpers/phone_ptt.js",
+  "helpers/reader_invariants.js",
+];
 
 // 固定時間等待的三種寫法：Playwright 的 waitForTimeout、page.evaluate 裡自己包的
 // setTimeout Promise、自訂 sleep() 的定義（定義處標一次即可，呼叫處不再掃）。
@@ -77,6 +85,15 @@ describe("offline e2e 不拿 sleep 當等待", () => {
     const offenders = [];
     for (const f of offlineSpecs) {
       const src = fs.readFileSync(path.join(OFFLINE_DIR, f), "utf8");
+      for (const n of bareSleeps(src)) offenders.push(`${f}:${n}`);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  test("usage tests and their helpers too", () => {
+    const offenders = [];
+    for (const f of new Set(usageFiles)) {
+      const src = fs.readFileSync(path.join(E2E_DIR, f), "utf8");
       for (const n of bareSleeps(src)) offenders.push(`${f}:${n}`);
     }
     expect(offenders).toEqual([]);
