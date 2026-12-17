@@ -21,7 +21,7 @@
 // PTT shows the view the list was left in (the account's UF_FRIEND flag), so
 // `f` (talk.c, the friends / all toggle) is sent only when it shows the other
 // one. List easy reading then takes PTT's list over from the revealed layer.
-import { classifyBoardListScreen, classRootRowName, parseBoardListName } from './board_list_parse';
+import { boardListRowName, classifyBoardListScreen, sameBoardListRowName } from './board_list_parse';
 import { boardNoteDecision } from './board_note_skip';
 import { PAGE } from './page_stack';
 import { recordFor } from './reading_record';
@@ -34,8 +34,8 @@ const KEY_RIGHT = '\x1b[C';
 const STEP_TIMEOUT_MS = 3000;
 const MAX_NOTE_ROUNDS = 3;
 
-const rowName = (text, variant) => (variant === 'classroot' ? classRootRowName(text) : parseBoardListName(text)) || '';
-const sameName = (a, b) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+const rowName = boardListRowName;
+const sameName = sameBoardListRowName;
 
 // The route to the board list on top of `pages` (NavigationStack's pages,
 // bottom first), whose lower pages' captures are `captured` (by depth), with

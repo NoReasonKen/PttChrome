@@ -187,6 +187,29 @@ export function classRootRowName(text) {
   return m ? m[1].replace(/\s+/g, ' ').trim() : '';
 }
 
+// What names a row of a board list of `variant`: its board, or on the class
+// root, whose rows name no board, its description (classRootRowName). '' when
+// the row names nothing.
+export function boardListRowName(text, variant) {
+  return (variant === 'classroot' ? classRootRowName(text) : parseBoardListName(text)) || '';
+}
+
+// Whether two row names name the same row, as PTT compares board names
+// (ignoring case).
+export function sameBoardListRowName(a, b) {
+  return !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+// 即時熱門看板 (class_bid < 0, board.c IN_HOTBOARD) draws exactly as a class's
+// 看板列表, so the screen never tells it apart (brdlist_caption, brdlist_foot).
+// It is entered from the class root's row for the BRD_TOP group
+// (board.c#board_enter_group), whose description reads 「--> 即時熱門看板 <--」.
+const HOT_BOARDS_LINK = '即時熱門看板';
+
+export function isHotBoardsLinkName(name) {
+  return typeof name === 'string' && name.indexOf(HOT_BOARDS_LINK) >= 0;
+}
+
 // 看板列表變體。'unknown' ＝不 engage＝原生，安全。
 //
 // 舊版（CONFIRMED @ 03cdf5eb board.c:1279-1290）：caption 一律「選擇看板」，變體只能

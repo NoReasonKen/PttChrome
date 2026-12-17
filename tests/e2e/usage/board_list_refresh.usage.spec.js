@@ -1,7 +1,8 @@
 // Journey 6: pull-to-refresh on a board list.
 //
 // The reader is on a board list (原生我的最愛; a class's 看板列表 under
-// 分類看板 and a group inside it). Meanwhile PTT's list changes: boards added,
+// 分類看板 and a group inside it; 即時熱門看板, entered from its row in
+// 分類看板). Meanwhile PTT's list changes: boards added,
 // removed, renamed. The reader pulls the list down from its top and lets go;
 // later pulls again, once within the refresh cooldown. Then they scroll, open
 // a board and come Back.
@@ -184,4 +185,32 @@ test('a group\'s class reloaded by PTT on Back: the class shows as the reader le
   await backTo(page, classLeft, 'Back to the class (#419)');
   expect(await pttRows(page), 'PTT reloaded the class on the Back').toContain('BoardLate');
   await quiet(page);
+});
+
+test('即時熱門看板: a pull shows PTT\'s list as it loads it now, and Back shows 分類看板', async ({ page }) => {
+  // PTT reloads 即時熱門看板 only on entering it (it refuses `/` there,
+  // board.c), so the pull leaves it for 分類看板 and enters it again (#411);
+  // the reader sees only their list, refreshed.
+  const link = '--> 即時熱門看板 <--';
+  await bootPhonePtt(page, {
+    kind: 'classroot', rows: [...CLASS_ROOT, link], latency: LATENCY_MS, lists: { [link]: levelList('Hot', 40) }
+  });
+  const rootLeft = await leaving(page);
+  await openRow(page, cardWith(page, '即時熱門看板'), 'Hot001');
+
+  // A board joins at the top, one leaves; pull.
+  await changeUnseen(page, 2, { add: ['HotNew'], insertAt: 0, remove: ['Hot002'] }, 'Hot002');
+  await pullAndSee(page, 'HotNew', '即時熱門看板');
+  expect((await shownRows(page)).map(r => r.name), 'the board that left is gone').not.toContain('Hot002');
+  expect(await pttWhere(page), 'PTT is on 即時熱門看板').toMatchObject({ surface: 'boardList', depth: 2 });
+
+  // Scroll; Back shows 分類看板 as the reader left it. (Back from a board to
+  // 即時熱門看板 meets #419: PTT draws it in a new order on that Back, and
+  // the app rewrites the revealed rows; that bug's own test covers it.)
+  await scrollALittle(page);
+  await backTo(page, rootLeft, 'Back to 分類看板');
+  expect(await pttWhere(page)).toMatchObject({ surface: 'boardList', depth: 1 });
+  expect((await readerSees(page)).title).toBe('分類看板');
+  await quiet(page);
+  await setAsideIssue418(page);
 });
