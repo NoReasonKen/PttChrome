@@ -29,7 +29,8 @@ export const TWIN_CONTEXT_ROWS = 40;
 // identity that repeats outside the window can sit on the wrong side.
 export const TWIN_MAX_DISAGREE = 1;
 // How many more disagreements every other twin must have than the chosen one,
-// so a single misplaced anchor never flips the choice.
+// so a single misplaced anchor never flips the choice; also how many it takes
+// to refuse a single row as the other twin (singleTwinRejected).
 export const TWIN_MARGIN = 2;
 
 // The tapped row's context in the list the reader saw: `rows` the held
@@ -62,6 +63,52 @@ function counts(keys) {
   return out;
 }
 
+// Whether the list the reader saw (`around`, a context of the row of key
+// `twinKey`) shows twin articles of that row: its key two or more times.
+export function twinsSeen(around, twinKey) {
+  return twinContextOf(around, twinKey) && around.keys.filter(k => k === twinKey).length > 1;
+}
+
+// The anchors of `around` on PTT's `page` (see pickTwin): { heldBefore,
+// heldAt, pageAt } for every identity found exactly once on each side, the
+// twins' own excepted.
+function anchorsOf(around, page, twinKey) {
+  const { keys, at } = around;
+  const held = counts(keys);
+  const shown = counts(page.map(row => row.key));
+  const pageIndex = new Map();
+  page.forEach((row, i) => {
+    if (row.key != null) pageIndex.set(row.key, i);
+  });
+  const anchors = [];
+  keys.forEach((k, i) => {
+    if (k != null && k !== twinKey && held.get(k) === 1 && shown.get(k) === 1)
+      anchors.push({ heldBefore: i < at, heldAt: i, pageAt: pageIndex.get(k) });
+  });
+  return anchors;
+}
+
+// How many anchors disagree with PTT's row at page index `i` being the tapped
+// row: the context puts them on one side of it, PTT's page on the other.
+const disagreements = (anchors, i) => anchors.filter(a => a.pageAt < i !== a.heldBefore).length;
+
+// Whether PTT's single row of the identity on `page` is the OTHER of twin
+// articles the reader saw (twinsSeen): the tapped twin may sit on PTT's next
+// page, renumbered there by articles that joined between them, while the
+// page the number led to shows the other one. Refused only on clear
+// evidence, TWIN_MARGIN disagreements or more; without twins in the context,
+// without anchors, or with two or more rows of the identity (pickTwin's
+// case) it is never refused, and the row opens as any single match does.
+export function singleTwinRejected(around, page, twinKey) {
+  if (!twinsSeen(around, twinKey) || !Array.isArray(page)) return false;
+  const shown = [];
+  page.forEach((row, i) => {
+    if (row.key === twinKey) shown.push(i);
+  });
+  if (shown.length !== 1) return false;
+  return disagreements(anchorsOf(around, page, twinKey), shown[0]) >= TWIN_MARGIN;
+}
+
 // Which of PTT's twin rows is the tapped one, or null when that cannot be told.
 //   around   the tapped row's context (twinContext), or null
 //   page     PTT's numbered rows top to bottom: [{ y, num, key }], `key` the
@@ -84,24 +131,13 @@ function counts(keys) {
 //   3. Otherwise: null (ambiguous).
 export function pickTwin(around, page, twinKey) {
   if (!twinContextOf(around, twinKey) || !Array.isArray(page)) return null;
-  const { keys, at } = around;
-  const held = counts(keys);
-  const shown = counts(page.map(row => row.key));
-  const pageIndex = new Map();
-  page.forEach((row, i) => {
-    if (row.key != null) pageIndex.set(row.key, i);
-  });
-  const anchors = [];
-  keys.forEach((k, i) => {
-    if (k != null && k !== twinKey && held.get(k) === 1 && shown.get(k) === 1)
-      anchors.push({ heldBefore: i < at, heldAt: i, pageAt: pageIndex.get(k) });
-  });
+  const anchors = anchorsOf(around, page, twinKey);
   const twins = [];
   page.forEach((row, i) => {
     if (row.key === twinKey) twins.push(i);
   });
   if (twins.length < 1) return null;
-  const disagree = twins.map(i => anchors.filter(a => a.pageAt < i !== a.heldBefore).length);
+  const disagree = twins.map(i => disagreements(anchors, i));
   const least = Math.min(...disagree);
   if (least > TWIN_MAX_DISAGREE) return null;
   const best = disagree.indexOf(least);

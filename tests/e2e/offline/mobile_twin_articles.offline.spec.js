@@ -108,6 +108,18 @@ test('a tap on a twin whose number now holds the other twin opens the tapped one
   expect(keys).toEqual(['107\r\f', '113\r\f', '\r']);
 });
 
+test('a tap on a twin pushed to the next PTT page skips the other twin and opens the tapped one', async ({ page }) => {
+  // Results 111 and 118 (articles 1150 and 1185) on one PTT page of 20.
+  await bootResults(page, [1150, 1185]);
+  // Four articles joined between the twins: the tapped 1185 is result 122,
+  // on PTT's next page; PTT's page at 118 shows only the other twin.
+  await join(page, [1151, 1152, 1153, 1154]);
+  const keys = await tapOpens(page, 118, 1185);
+  // The other twin is not opened: the scan goes on to the next page (the
+  // higher numbers first in results) and the cursor goes to the tapped one.
+  expect(keys).toEqual(['118\r\f', '138\r\f', '122\r\f', '\r']);
+});
+
 test('twin articles nothing tells apart open nothing, and the list says so', async ({ page }) => {
   // Results 101 and 102 (articles 1100 and 1105), next to each other.
   await bootResults(page, [1100, 1105]);

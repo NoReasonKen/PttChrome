@@ -318,6 +318,108 @@ describe("PageRoute.locate: twin articles", () => {
     expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.AMBIGUOUS, stoppedAt: "jump" }]);
   });
 
+  // Twins the reader saw on one page; PTT's page shows only one of them: the
+  // other may be on PTT's next page. The one shown is refused only when the
+  // articles around it say it is the other twin (twin_rows.js#singleTwinRejected).
+  describe("one twin on PTT's page", () => {
+    // The reader saw twins 23140 and 23155 on one page of 30.
+    const was = list(23061, 23180, [23140, 23155]);
+    const at = num => ({ ...tap(num), row: rowIdentity(line(was, num, null)), around: around(was, num) });
+    // Articles joined between the twins (after 23140): the second twin moves
+    // to PTT's next page.
+    function joined(count) {
+      const now = new Map();
+      for (const [n, text] of was) now.set(n > 23140 ? n + count : n, text);
+      for (let n = 23141; n <= 23140 + count; n++) now.set(n, UNIQ("new" + n));
+      return now;
+    }
+
+    it("refuses the other twin and opens the tapped one found on the next page", () => {
+      const now = joined(8);
+      expect([now.get(23140), now.get(23163)]).toEqual([TWIN, TWIN]);
+      const port = recordedPttPort({
+        screen: bigPage(was, 23180),
+        answers: { "23155\r": bigPage(now, 23155), "23185\r": bigPage(now, 23185), "23163\r": bigPage(now, 23163), "\r": ARTICLE }
+      });
+      const { ended } = locate(port, at(23155));
+      // The landed page shows only the first twin: the scan goes on, the
+      // higher numbers first, and finds the tapped one.
+      expect(port.sent).toEqual(["23155\r", "23185\r", "23163\r", "\r"]);
+      expect(ended).toEqual([{ arrived: true, num: 23163, pinned: false, acted: "opened" }]);
+    });
+
+    it("opens the one shown when the articles around it agree", () => {
+      // The first twin alone on its page: the tapped one, opened at once.
+      const apart = list(23061, 23180, [23125, 23140]);
+      const port = recordedPttPort({ screen: bigPage(apart, 23180), answers: { "23140\r": bigPage(apart, 23140), "\r": ARTICLE } });
+      const { ended } = locate(port, { ...at(23140), row: rowIdentity(line(apart, 23140, null)), around: around(apart, 23140) });
+      expect(port.sent).toEqual(["23140\r", "\r"]);
+      expect(ended).toEqual([{ arrived: true, num: 23140, pinned: false, acted: "opened" }]);
+    });
+
+    it("opens the one shown, as before, when nothing around it is known", () => {
+      const now = joined(8);
+      // A context whose other rows PTT's page does not show: no anchors.
+      const strangers = new Map([...was].map(([n, text]) => [n, text === TWIN ? TWIN : UNIQ("old" + n)]));
+      const port = recordedPttPort({ screen: bigPage(was, 23180), answers: { "23155\r": bigPage(now, 23155), "23140\r": bigPage(now, 23140), "\r": ARTICLE } });
+      const { ended } = locate(port, { ...at(23155), around: around(strangers, 23155) });
+      expect(port.sent).toEqual(["23155\r", "23140\r", "\r"]);
+      expect(ended).toEqual([{ arrived: true, num: 23140, pinned: false, acted: "opened" }]);
+    });
+
+    it("is ambiguous, not gone, when the scan finds no twin it can open", () => {
+      // The tapped twin left the results: PTT shows only the other one.
+      const left = new Map([...was].filter(([n]) => n !== 23155).map(([n, text]) => [n < 23155 ? n : n - 1, text]));
+      const port = recordedPttPort({
+        screen: bigPage(was, 23180),
+        answers: {
+          "23155\r": bigPage(left, 23155),
+          // Past the last result, PTT puts the cursor on the last one.
+          "23185\r": bigPage(left, 23179),
+          "23215\r": bigPage(left, 23179),
+          "23125\r": bigPage(left, 23125),
+          "23095\r": bigPage(left, 23095),
+          "\r": ARTICLE
+        }
+      });
+      const { ended } = locate(port, at(23155));
+      expect(port.sent).toEqual(["23155\r", "23185\r", "23215\r", "23125\r", "23095\r"]);
+      expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.AMBIGUOUS, stoppedAt: "scan" }]);
+    });
+
+    it("refuses the other twin under the confirm's cursor too, and scans on", () => {
+      // Twins on two pages of 30: 23125 and the tapped 23140.
+      const apart = list(23061, 23180, [23125, 23140]);
+      const tapped = { ...at(23140), row: rowIdentity(line(apart, 23140, null)), around: around(apart, 23140) };
+      // Two articles joined before the tapped twin: the scan sees it alone at 23142.
+      const once = new Map([...apart].map(([n, text]) => [n > 23130 ? n + 2 : n, text]));
+      once.set(23131, UNIQ("j1"));
+      once.set(23132, UNIQ("j2"));
+      // Then 17 joined before the first twin and 2 between the twins: the
+      // confirm's cursor lands on the first twin, the tapped one at 23161.
+      const twice = new Map();
+      for (const [n, text] of once) twice.set(n < 23125 ? n : n < 23131 ? n + 17 : n + 19, text);
+      for (let n = 23125; n < 23142; n++) twice.set(n, UNIQ("k" + n));
+      twice.set(23148, UNIQ("m1"));
+      twice.set(23149, UNIQ("m2"));
+      expect([once.get(23125), once.get(23142), twice.get(23142), twice.get(23161)]).toEqual([TWIN, TWIN, TWIN, TWIN]);
+      expect(twice.get(23143)).not.toBe(TWIN);
+      const port = recordedPttPort({
+        screen: bigPage(apart, 23180),
+        answers: {
+          "23140\r": bigPage(once, 23140),
+          "23142\r": bigPage(twice, 23142),
+          "23170\r": bigPage(twice, 23170),
+          "23161\r": bigPage(twice, 23161),
+          "\r": ARTICLE
+        }
+      });
+      const { ended } = locate(port, tapped);
+      expect(port.sent).toEqual(["23140\r", "23142\r", "23170\r", "23161\r", "\r"]);
+      expect(ended).toEqual([{ arrived: true, num: 23161, pinned: false, acted: "opened" }]);
+    });
+  });
+
   it("ignores a context built for another row", () => {
     const port = recordedPttPort({ screen: bigPage(seen, 23180), answers: { "23135\r": bigPage(seen, 23135), "\r": ARTICLE } });
     const { ended } = locate(port, { ...tap(23135), around: around(seen, 23136) });
