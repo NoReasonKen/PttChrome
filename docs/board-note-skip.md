@@ -39,6 +39,7 @@ multi-page notice and an interactive movie that ignores the backtick.
 | 末列含「動畫播放中」「暫停播放動畫」 | 送 `q`（唯一不可遮罩的鍵；暫停畫面的任意鍵＝繼續播） |
 | clean-list／row 0 是 主選單・看板列表・我的最愛・分類看板・精華文章 標題 | landed ⇒ 解除。**不可用 kind 'menu'**：它也吃「底列是主選單 footer」，而 do_select 只清 row 0/1 ⇒ 板名回顯幀會被誤判落地（live 實錄） |
 | 末列「請按任意鍵繼續」（不含 vmsg 的「[按任意鍵繼續]」） | 送空白 |
+| row 0 「本看板正在進行以下投票」 ∧ 游標列是 poll.c 的投票問題 prompt（`board_poll.pollQuestion`） | 不送鍵，交給投票問題（`BoardPoll.ask`，#416），解除 |
 | kind article（pmore footer） | 送 ← |
 | kind prompt ∧ 末列空白 ∧ row0 無《板名》（PMORE_AUTO_EXIT 多頁） | 送 ← |
 | 其他（半繪、進板失敗 vmsg） | wait；`ARM_MS`=8s 後解除 |
@@ -58,3 +59,22 @@ multi-page notice and an interactive movie that ignores the backtick.
 - offline 重放是「一個送出 → 一次餵完」，PTT 分段送達的中間幀（板名回顯）重現不了 ⇒ 那類由 unit 守。
 - live helper `gotoBoard` 遇 pass 畫面先等 `boardNoteSkip.active` 落下再判，不跟它搶鍵。
 - 錄製檔 `ptt-debug-*` 的首幀常是使用者的我的最愛（帳號個資）：轉素材時首幀要合成，不可原樣入 repo。
+
+## The poll question (#416)
+
+A board with a running poll asks its poll question right after its notes
+(`bbs.c#Read` → `poll.c#b_notes_poll`), once per board entered in a row
+(`bnote_lastbid`), while one of its polls is neither voted in nor marked
+[不再詢問]. The skip never answers it: `boardNoteDecision` returns `poll` and
+the skip hands the question to the poll prompt (`src/js/board_poll_page.js`),
+which shows it as the new board page's content in place of the loading state.
+Each choice (投票 / 不要再問 / 晚點再說) is sent only after the prompt sees PTT still
+asking the same question; Back, a right swipe, ←, Esc and q mean 晚點再說. A
+backtick the home batch typed into the question's field is cleared by the
+Ctrl-Y in front of every answer. `b` (進板畫面) is followed by the same question
+(`bbs.c#b_notes`); the board entry screen's page hands it to the prompt over
+the article list. The facts and the vote's screens are in
+`docs/pttbbs-screen-protocol.md`, "The poll question on board entry".
+Coverage: `board_poll.test.js`, `board_note_skip.test.js` and
+`mobile_board_poll.offline.spec.js` (the controlled PTT of
+`tests/e2e/helpers/phone_ptt.js`; no live recording).

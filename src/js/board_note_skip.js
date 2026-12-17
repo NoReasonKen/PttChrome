@@ -26,6 +26,10 @@
 //    pressanykey，直接 i_read。互動式動畫會遮罩按鍵（mf_movieMaskedInput），但
 //    `q`／Ctrl-C 永遠不可遮罩（pmore.c:3871-3887）⇒ 動畫一律送 `q`。
 //    播完才按（自然結束 retval 0）就是 pressanykey，同樣吃掉一鍵 ⇒ 兩種競態都無害。
+// 5. A board with a running poll asks its poll question in place of that
+//    pressanykey (poll.c#b_notes_poll, #416; board_poll.js). It is the
+//    reader's question: the skip never answers it but hands it to the poll
+//    prompt (board_poll_page.js), and the entry is over for the skip.
 // 4. 非動畫的公告：一頁以內 pmore 畫完就自動離開 → pressanykey（vtuikit.c:445，
 //    任何真按鍵；Ctrl-L 不算，所以用空白）。多頁的 PMORE_AUTO_EXIT 不畫 footer
 //    prompt（末列空白、游標停末列，classifyListScreen 判 'prompt'）；有 footer 的
@@ -60,6 +64,7 @@ import {
 } from './screen_titles';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { parseHelpMenuScreen } from './help_menu';
+import { pollQuestion } from './board_poll';
 
 export const KEY_LEFT = '\x1b[D';
 export const KEY_ANY = ' ';
@@ -139,6 +144,8 @@ export function boardEntryArms(rowTexts, bytes) {
 // facts 本來就帶；缺的話這裡補算）。回：
 //   { action: 'landed' }                已到文章列表／看板列表／選單 ⇒ 解除
 //   { action: 'skip', key, shape }      進板畫面 ⇒ 送 key
+//   { action: 'poll', poll }            PTT's poll question (board_poll.js):
+//                                       the reader's to answer, never a skip
 //   { action: 'wait' }                  認不出（半繪、vmsg 錯誤訊息…）⇒ 不動
 export function boardNoteDecision(facts) {
   const f = facts || {};
@@ -170,6 +177,8 @@ export function boardNoteDecision(facts) {
     classifyBoardListScreen(f)
   )
     return { action: 'landed' };
+  const poll = pollQuestion({ rowTexts: rowTexts, curY: f.curY });
+  if (poll) return { action: 'poll', poll: poll };
   if (PRESS_ANY_KEY_RE.test(last))
     return { action: 'skip', key: KEY_ANY, shape: 'pause' };
   if (kind === 'article')
@@ -302,6 +311,17 @@ BoardNoteSkip.prototype = {
     });
     if (d.action === 'landed') this._disarm('landed');
     else if (d.action === 'skip') this._enqueueSkip(d);
+    else if (d.action === 'poll') this._handPoll(d.poll);
+  },
+
+  // PTT asks its poll question (#416): the poll prompt takes it over before
+  // the skip lets the screen go, so PTT's question is never drawn natively
+  // meanwhile; without the prompt it is.
+  _handPoll: function(poll) {
+    const owner = this._core && this._core.boardPoll;
+    this._log('poll', { polls: poll.polls.length });
+    if (owner) owner.ask(poll);
+    this._disarm('poll');
   },
 
   _enqueueSkip: function(d) {
@@ -329,12 +349,17 @@ BoardNoteSkip.prototype = {
       expect: function(snapshot, facts) {
         const next = boardNoteDecision(facts);
         if (next.action === 'landed') return { landed: true };
+        if (next.action === 'poll') return { poll: next.poll };
         // 送鍵之前排進來的舊動畫幀還會 settle：不算回應，等 fullRepaint 的整幀。
         if (next.action === 'skip' && next.shape !== 'movie') return { again: next };
         return false;
       },
       onDone: function(result) {
         if (!self.busy) return;
+        if (result.poll) {
+          self._handPoll(result.poll);
+          return;
+        }
         if (result.again) {
           self.busy = false;
           self._enqueueSkip(result.again);

@@ -13,7 +13,9 @@
 //                      as its choices but q and Ctrl-C always stop it; when it
 //                      ends PTT waits in pressanykey
 //   none               「本看板尚無進板畫面。」 at (4,20), then pressanykey
-// After that key PTT draws the article list again.
+// After that key PTT draws the article list again, unless the board runs a
+// poll: then PTT asks its poll question instead (b_notes_poll), which the poll
+// prompt takes over the list (board_poll_page.js askOverList, #416).
 //
 // Easy reading presents it on the page of PTT's own screen (screen_page.js,
 // shared with the article's animation, #300) over the list, as the user query
@@ -60,7 +62,11 @@ export const BOARD_NOTES = Object.freeze({
     return !(typeof core.activeListSession === 'function' && core.activeListSession() !== ls);
   },
   subtitle: (core) => core.listSession.boardNotesBoard(),
-  decide: boardNoteDecision
+  decide: boardNoteDecision,
+  // PTT asks its poll question after the screen (bbs.c#b_notes, #416): the
+  // poll prompt takes it over the list.
+  handsOff: (d) => d.action === 'poll',
+  handOff: (core, d, held, slide) => !!core.boardPoll?.askOverList(d.poll, held, slide)
 });
 
 export class BoardNotes extends ScreenPage {

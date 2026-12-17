@@ -43,7 +43,11 @@ export function isPreviewTarget(el) {
 // 依據「系統／瀏覽器的原生行為不准模擬，一律接入使用」（docs/mouse.md「手勢與瀏覽器返回」）：智慧鏡頭沒有
 // 任何網頁可呼叫的 API，唯一入口就是原生選單 ⇒ 只能拆掉自己擋原生的那道牆
 // （ContextMenu/index.jsx 開頭那個無條件的 preventDefault）。
-export const NATIVE_MENU_SELECTOR = 'img.easyReadingImg';
+//
+// A text field of the app's own pages over the list (the vote's comment box,
+// #416, `textarea.nativeMenuField`) takes the browser's editing menu (paste,
+// select all) the same way: a long press there is the field's.
+export const NATIVE_MENU_SELECTOR = 'img.easyReadingImg, textarea.nativeMenuField';
 
 // e.target 是否落在內嵌預覽圖上（含其後代——<img> 沒有後代，但寫法保持一致）。
 export function isNativeMenuTarget(el) {

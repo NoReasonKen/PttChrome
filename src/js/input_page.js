@@ -12,10 +12,12 @@ export function inputPage(core) {
   return null;
 }
 
-// The pages of PTT's own screen on the core, one per kind (screen_page.js).
-// Those that ask them all (term_view, the toolbar, the list session, the
-// serialized-operation gate) go through here.
-const SCREEN_PAGES = ['boardNotes', 'pollResults', 'articleMovie'];
+// The pages of PTT's own screen on the core, one per kind (screen_page.js),
+// and the poll prompt (board_poll_page.js, #416), which holds PTT's poll
+// question as they hold their screens and answers as they do. Those that ask
+// them all (term_view, the toolbar, the list session, the serialized-operation
+// gate) go through here.
+const SCREEN_PAGES = ['boardNotes', 'pollResults', 'articleMovie', 'boardPoll', 'pollVote'];
 
 export function screenPages(core) {
   return core ? SCREEN_PAGES.map((name) => core[name]).filter(Boolean) : [];

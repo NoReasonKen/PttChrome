@@ -516,6 +516,43 @@ from the code; without it the movie surely keeps playing), and every key of the 
 for PTT's answer to the one before (a `q` typed ahead after a movie ended would land on
 pressanykey, and the next key on the list).
 
+### The poll question on board entry (#416)
+
+Source-only, upstream `ptt/pttbbs` main (`mbbsd/bbs.c`, `mbbsd/poll.c`, `mbbsd/vtuikit.c`);
+no live recording. Client: `src/js/board_poll.js` (the facts), `src/js/board_poll_page.js`
+(the prompt and the vote's page).
+
+- When. `Read()` shows the notes with `more(notes, NA)`, then calls `b_notes_poll()`; it asks
+  only when the board has notes, once per board entered in a row (`bnote_lastbid`, as the notes
+  themselves), and while a poll is open that the reader has neither voted in nor skipped. A
+  question asked skips the notes' pressanykey. `b_notes` (`b`) calls it after the notes too,
+  whatever board was entered last, and returns FULLUPDATE (the list) after it.
+- The question. `poll_list` clears the screen, writes 「本看板正在進行以下投票：」 on row 0 and
+  then one row per poll from row 2, `(n) <title>` with ` [已投票]` or ` [不再詢問]` behind it.
+  One poll: `getdata(b_lines-1, "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ", LCECHO)`;
+  `y` or `1` votes, `s` marks every open poll 不再詢問, anything else (Enter, `n`, empty) is
+  later. Several polls: `poll_choose` asks 「請輸入要投的項目，(s)不要再問，或是 [N]離開。 」,
+  a poll's number votes in it. Both are `getdata` fields: Ctrl-Y clears what is typed, Ctrl-C
+  ends the field empty (later). After the answer the article list is drawn.
+- The vote (`poll_svc_vote_one`). Instead of voting PTT may write a vmsg banner
+  (` ◆ … [按任意鍵繼續]`: voted already, cancelled or invalid, not eligible, the system busy,
+  a private poll) and go to the list on any key. Otherwise: the poll's text in pmore with its
+  footer (← leaves it); then 【投票箱】 and the ballot, `getdata(t_lines-4, "輸入您的選擇: ")`:
+  a letter toggles a choice, `1` casts, `0` (or Enter with nothing chosen) cancels with
+  「記得再來投喔!!」 and pressanykey. Casting asks
+  `vans("您對這次投票有什麼寶貴的意見嗎？(y/N)[N]: ")` (a field: a key and Enter); `y` opens
+  `vtextarea` (prompt 「請問您對這次投票有什麼寶貴的意見？(最多三行) (Enter換行, ^Y刪行, ^X送出)」,
+  caption 「 投票意見 」, three rows): Enter starts a line, Ctrl-X sends blank text at once and
+  otherwise asks 「確定要送出嗎? (Y/S)送出 [N/E]繼續編輯 (Q/A)放棄: 」. The ballot is cast
+  whatever the comment answer. The result is written at `b_lines-1` (已完成投票！,
+  重複投票! 不予計票。, 抱歉，此投票已結束。, or the system error) before pressanykey, then the list.
+- Client rules. No answer is ever sent for the reader. Every answer starts with Ctrl-Y (a
+  backtick the home batch typed ahead sits in the field) and is sent only after the prompt sees
+  PTT still asking the same polls with the same marks. The vote's way back sends ← on the
+  poll's text, `0` on the ballot and a space on pressanykey, each after PTT answered the one
+  before; on the comment question nothing is sent until the reader answers on the comment
+  page (`n`, or `y`, the comment's lines with Enter between them, Ctrl-X and `y`).
+
 ### An article's animation (`p` in the pager, #300)
 
 `p` and `P` in pmore's pager (`pmore_cmds[]`: 「播放動畫」, `pmore_cmd_movie`; a mail is read by

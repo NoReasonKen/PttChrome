@@ -25,6 +25,12 @@ describe("isNativeMenuTarget（放行瀏覽器原生選單）", () => {
     ).toBe(true);
   });
 
+  test("an app page's text field (the vote's comment box, #416) ⇒ 命中; other fields do not", () => {
+    expect(isNativeMenuTarget(make('<textarea class="pollCommentText nativeMenuField"></textarea>'))).toBe(true);
+    expect(isNativeMenuTarget(make("<textarea></textarea>"))).toBe(false);
+    expect(isNativeMenuTarget(make('<input id="t">'))).toBe(false);
+  });
+
   test("佔位盒本身（圖片左右的留白）⇒ 不命中", () => {
     const slot = make('<div class="inlinePreviewSlot"></div>');
     expect(isNativeMenuTarget(slot)).toBe(false);

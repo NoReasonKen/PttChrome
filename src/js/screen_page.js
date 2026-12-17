@@ -41,13 +41,22 @@
 //                     controller being idle and nothing else on the wire)
 //   subtitle(core)    the App Bar's subtitle while the page shows
 //   decide(facts)     what PTT's screen waits for: { action: 'skip', key,
-//                     shape: 'movie'|'pause'|'pager'|'input' } or not 'skip'
+//                     shape: 'movie'|'pause'|'pager'|'input', hint } or not
+//                     'skip'; a hint met on the way back is said over what
+//                     is held
 //   entryMessage(facts)  optional: { key, hint } when PTT answers the asking
 //                     key with a banner that is no page (a message waiting
 //                     for a key): the key is sent and what is held comes back
 //                     with the hint
 //   shownHint(d)      optional: the i18n key of a hint when the page first
 //                     shows the screen judged `d`
+//   handsOff(d)       optional: whether the screen judged `d` is another
+//                     page's (the poll question after the board entry screen,
+//                     #416)
+//   handOff(core, d, held, slide)  that page takes the screen and what is
+//                     held; held.back(outcome) gives it back once PTT shows
+//                     it, held.drop() when the connection closed. Returns
+//                     whether it took it
 //
 // A strategy for what is held underneath:
 //   begin(core, kind)      the reading record's bookmark; anything to do first
@@ -222,9 +231,10 @@ export class ScreenPage {
     return i18n(this.kind.words.failed);
   }
 
-  // Ask PTT for the screen. Returns whether the key was sent; when not, a hint
+  // Ask PTT for the screen: the kind's keys, or `keys` (the vote's answer to
+  // PTT's poll question). Returns whether they were sent; when not, a hint
   // says why.
-  start() {
+  start(keys) {
     const core = this.core;
     const kind = this.kind;
     const busy = serializedOpHint(core);
@@ -247,7 +257,7 @@ export class ScreenPage {
     core.setModalOpen?.(kind.source, true);
     core._refreshScreenContext?.();
     const sent = kind.under.send(core, {
-      keys: kind.keys,
+      keys: keys || kind.keys,
       kind: kind.step,
       // No Ctrl-L behind the key: a playing movie waits for input to stop, and
       // whether Ctrl-L ends that wait is not settled (protocol doc).
@@ -259,14 +269,16 @@ export class ScreenPage {
         if (message) return { message };
         if (kind.under.entryBack && this._back()) return { back: true };
         if (this._lost()) return { lost: true };
-        return this._decision().action === 'skip' ? { page: true } : false;
+        const d = this._decision();
+        if (this._handsOff(d)) return { handOff: true };
+        return d.action === 'skip' ? { page: true } : false;
       },
       onDone: (answer) => {
         if (this.phase !== 'asking') return;
         if (answer.back) queueMicrotask(() => this._backHome('fail', this._failed(), HINT_ERROR));
         else if (answer.lost) this._lostHome();
         else if (answer.message) this._answerMessage(answer.message);
-        else this._firstShow();
+        else if (!(answer.handOff && this._handOff(this._decision()))) this._firstShow();
       },
       onFail: () => this._askFailed()
     });
@@ -336,7 +348,42 @@ export class ScreenPage {
       return;
     }
     if (this._lost()) return void this._lostHome();
+    if (this._handOff(this._decision())) return;
     this._draw();
+  }
+
+  _handsOff(d) {
+    return !!(this.kind.handsOff && this.kind.handsOff(d));
+  }
+
+  // PTT's screen is another page's (the poll question after the board entry
+  // screen): that page takes it, and what is held with it, and this page goes
+  // without giving it back. Returns whether it was handed off.
+  _handOff(d) {
+    if (!this._handsOff(d)) return false;
+    const core = this.core;
+    const kind = this.kind;
+    const bm = this._bookmark;
+    const held = {
+      back: (outcome) => {
+        kind.under.takeBack(core, () => recordFor(core).end(bm, outcome));
+        core.view?.navigationEnded?.();
+        core._refreshScreenContext?.();
+      },
+      drop: () => {
+        if (bm) kind.under.drop(core, bm);
+        core.view?.navigationEnded?.();
+        core._refreshScreenContext?.();
+      }
+    };
+    // The prompt slides in when this page never showed; otherwise it takes
+    // this page's place.
+    if (!kind.handOff(core, d, held, this.phase === 'asking')) return false;
+    this._closePage(false);
+    this._bookmark = null;
+    this._release();
+    core._refreshScreenContext?.();
+    return true;
   }
 
   // PTT shows what is held by itself while the page shows (a movie ended, a
@@ -494,6 +541,7 @@ export class ScreenPage {
         if (this._back()) return { back: true };
         if (this._lost()) return { lost: true };
         const next = this._decision();
+        if (this._handsOff(next)) return { handOff: true };
         // A movie frame drawn before the key that stops a movie arrived is no
         // answer; after any other key (a prompt's) a movie is PTT's answer.
         if (next.action === 'skip' && (next.shape !== 'movie' || d.shape !== 'movie')) return { again: next };
@@ -503,8 +551,14 @@ export class ScreenPage {
         if (this.phase !== 'leaving') return;
         if (answer.back) queueMicrotask(() => this._backHome('done', this._doneHint));
         else if (answer.lost) this._lostHome();
-        else if (round >= MAX_ROUNDS) this._leaveFailed();
-        else this._leaveStep(answer.again, round + 1);
+        else if (answer.handOff) {
+          if (!this._handOff(this._decision())) this._leaveFailed();
+        } else if (round >= MAX_ROUNDS) this._leaveFailed();
+        else {
+          // A screen on the way that says how it went (a vote's result).
+          if (answer.again.hint) this._doneHint = answer.again.hint;
+          this._leaveStep(answer.again, round + 1);
+        }
       },
       onFail: () => this._leaveFailed()
     });

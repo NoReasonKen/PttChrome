@@ -52,6 +52,9 @@ export function serializedOpHint(core) {
   if (core.pollResults?.busy) return i18n('pollResults_busy');
   // An article's animation (article_movie.js, #300): `p`, its page, the way back.
   if (core.articleMovie?.busy) return i18n('articleMovie_busy');
+  // PTT's poll question on board entry and a vote (board_poll_page.js, #416).
+  if (core.boardPoll?.busy) return i18n('boardPoll_busy');
+  if (core.pollVote?.busy) return i18n('pollVote_busy');
   // Where the board is (whereami.js, #293): PTT's screen and the way back.
   if (core.whereAmI?.busy) return i18n('whereAmI_busy');
   // 搜尋彈窗送出的兩步（搜尋鍵 → 等 prompt → 關鍵字），見 article_search.js。

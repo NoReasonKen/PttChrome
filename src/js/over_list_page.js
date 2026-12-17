@@ -47,9 +47,11 @@ export class OverListPage {
   }
 
   // Slide the page in over the list. `onPlaced` runs after every placement
-  // (the open, a window resize), once the page's width is set. Returns
-  // whether it opened: the list's area must be on the page.
-  open(onPlaced) {
+  // (the open, a window resize), once the page's width is set. `slide`
+  // false: the page is there at once (it takes the place of a page that
+  // slid in already). Returns whether it opened: the list's area must be on
+  // the page.
+  open(onPlaced, { slide = true } = {}) {
     const main = this.view && this.view.mainDisplay;
     if (!main || !main.parentNode) return false;
     const page = this.el;
@@ -59,7 +61,7 @@ export class OverListPage {
     this._bindSwipe(page);
     main.parentNode.appendChild(page);
     if (this._onPlaced) this._onPlaced();
-    const ms = slideDuration();
+    const ms = slide ? slideDuration() : 0;
     if (ms) {
       page.style.translate = '100% 0';
       page.getBoundingClientRect();

@@ -398,3 +398,69 @@ describe("停手條件", () => {
     expect(h.skip.busy).toBe(false);
   });
 });
+
+// PTT's poll question (#416): the reader's to answer. The skip sends no key
+// for it and hands it to the poll prompt (core.boardPoll.ask), before it lets
+// the screen go, whether it comes at once or after a note it skipped.
+describe("the poll question", () => {
+  const POLL = screen(
+    {
+      0: "本看板正在進行以下投票：",
+      2: "(1) Android 板規修訂意見調查",
+      22: "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ",
+    },
+    { curX: 48, curY: 22 }
+  );
+
+  function withPrompt(h) {
+    const asked = [];
+    h.core.boardPoll = {
+      holding: false,
+      ask(poll) {
+        // The prompt holds PTT's frames from here; the skip lets go after.
+        expect(h.skip.armed || h.skip.busy).toBe(true);
+        asked.push(poll);
+        this.holding = true;
+        return true;
+      },
+    };
+    return asked;
+  }
+
+  test("decided as the poll, never as a skip", () => {
+    const d = boardNoteDecision({ rowTexts: POLL.rows, rows: ROWS, curX: POLL.curX, curY: POLL.curY });
+    expect(d.action).toBe("poll");
+    expect(d.poll.polls).toEqual([{ num: 1, title: "Android 板規修訂意見調查", status: null }]);
+  });
+
+  test("on entry: handed to the prompt, no key sent, the skip ends", () => {
+    const h = makeHarness(BOARD_LIST);
+    const asked = withPrompt(h);
+    h.userSend("\r");
+    h.settle(POLL);
+    expect(asked).toHaveLength(1);
+    expect(h.sent).toEqual(["\r"]);
+    expect(h.skip.active).toBe(false);
+    expect(serializedOpHint(h.core)).toBe(null);
+  });
+
+  test("after a note the skip dismissed: handed over from the skip's answer", () => {
+    const h = makeHarness(BOARD_LIST);
+    const asked = withPrompt(h);
+    h.userSend("\r");
+    h.settle(AUTOEXIT_PAGER);
+    expect(h.sent).toEqual(["\r", KEY_LEFT + "\f"]);
+    h.settle(POLL);
+    expect(asked).toHaveLength(1);
+    expect(h.sent).toEqual(["\r", KEY_LEFT + "\f"]);
+    expect(h.skip.active).toBe(false);
+  });
+
+  test("without the prompt: PTT's question shows, no key sent", () => {
+    const h = makeHarness(BOARD_LIST);
+    h.userSend("\r");
+    h.settle(POLL);
+    expect(h.sent).toEqual(["\r"]);
+    expect(h.skip.active).toBe(false);
+  });
+});

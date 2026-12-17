@@ -224,6 +224,87 @@
   "postInfo_title": {
     "message": "文章資訊"
   },
+  "boardPoll_title": {
+    "message": "看板投票"
+  },
+  "boardPoll_heading": {
+    "message": "本看板正在進行以下投票"
+  },
+  "boardPoll_questionOne": {
+    "message": "現在可以投票嗎？"
+  },
+  "boardPoll_questionMany": {
+    "message": "請選擇要投的項目"
+  },
+  "boardPoll_vote": {
+    "message": "投票"
+  },
+  "boardPoll_skip": {
+    "message": "不要再問"
+  },
+  "boardPoll_later": {
+    "message": "晚點再說"
+  },
+  "boardPoll_voted": {
+    "message": "[已投票]"
+  },
+  "boardPoll_skipped": {
+    "message": "[不再詢問]"
+  },
+  "boardPoll_busy": {
+    "message": "正在回答投票問題，請稍候…"
+  },
+  "boardPoll_failed": {
+    "message": "PTT 沒有回應這個回答，請再選一次"
+  },
+  "boardPoll_moved": {
+    "message": "PTT 已經不在問這個投票，沒有送出回答"
+  },
+  "pollComment_title": {
+    "message": "投票意見"
+  },
+  "pollComment_question": {
+    "message": "您對這次投票有什麼寶貴的意見嗎？"
+  },
+  "pollComment_note": {
+    "message": "選項已經選好：送出意見或不留意見，這一票都會投出。意見最多三行。"
+  },
+  "pollComment_send": {
+    "message": "送出意見"
+  },
+  "pollComment_none": {
+    "message": "不留意見"
+  },
+  "pollComment_backTitle": {
+    "message": "這一票已經無法取消"
+  },
+  "pollComment_backText": {
+    "message": "選項已經選好，返回會不留意見並投出這一票。"
+  },
+  "pollComment_leave": {
+    "message": "確定返回"
+  },
+  "pollComment_stay": {
+    "message": "回去留言"
+  },
+  "pollComment_tooLong": {
+    "message": "意見最多三行，請縮短後再送出"
+  },
+  "pollVote_title": {
+    "message": "投票"
+  },
+  "pollVote_unavailable": {
+    "message": "只能從看板的投票問題投票"
+  },
+  "pollVote_failed": {
+    "message": "投票畫面沒有回應，請再試一次"
+  },
+  "pollVote_busy": {
+    "message": "投票處理中，請稍候…"
+  },
+  "pollVote_wait": {
+    "message": "投票畫面在等你回答，請先回答再離開"
+  },
   "boardNotes_title": {
     "message": "進板畫面"
   },
