@@ -509,9 +509,7 @@ export class ScreenPage {
         if (answer.back) queueMicrotask(() => this._backHome('done', this._doneHint));
         else if (answer.lost) this._lostHome();
         else if (round >= MAX_ROUNDS) this._leaveFailed();
-        else {
-          this._leaveStep(answer.again, round + 1);
-        }
+        else this._leaveStep(answer.again, round + 1);
       },
       onFail: () => this._leaveFailed()
     });

@@ -14,7 +14,7 @@ in a long pmore notice. The exact batch arms this same skip owner.
 
 The batch completes on a verified list of the requested board, or releases the
 queue when a remaining notice is identified so this owner can dismiss it, or PTT's
-poll question, which the poll prompt takes (a 好讀我的最愛 button on a board with a
+poll question, which this owner declines (a 好讀我的最愛 button on a board with a
 running poll is no failed open). Unknown
 screens, an unclosed board prompt and a different board are not success. This
 shortcut requires easy reading, a supported site, an idle queue, no active list
