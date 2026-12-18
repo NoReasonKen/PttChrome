@@ -49,6 +49,9 @@
 //               the list `snapshotMs` or more after the last time it took
 //               them; users logging in or out (`users` changed) show from
 //               then. Without it, every frame shows `users` as they are.
+//   held        `window.__userListServer.state.held = []` keeps PTT's answers
+//               back; `window.__userListServer.release()` lets them go, each
+//               drawn from `users` as they are then.
 // Not observed, built from the layout notes alone: the number jump, the
 // arrows and PgUp/PgDn at the list's ends (clamped here), where PTT parks
 // the cursor on an empty view (row 3 here) and the form of a `< 離站中..>`
@@ -297,9 +300,16 @@ async function bootUserList(page, { count = 60, friends = [], gone = 0, delay = 
       window.__userListSent.push(bytes);
       state.slept = false;
       for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
-      setTimeout(() => app.onData(frame()), delay + (state.slept ? sleepMs : 0));
+      const wait = delay + (state.slept ? sleepMs : 0);
+      if (state.held) state.held.push(wait);
+      else setTimeout(() => app.onData(frame()), wait);
     };
-    window.__userListServer = { state, users, frame, PAGE, pageRows };
+    const release = () => {
+      const held = state.held || [];
+      state.held = null;
+      for (const wait of held) setTimeout(() => app.onData(frame()), wait);
+    };
+    window.__userListServer = { state, users, frame, PAGE, pageRows, release };
     app.onData(frame());
   }, { count, friends, gone, delay, plans, sleepMs, hidden, twins, snapshotMs, ART, MAIN_MENU, FIRST_ITEM_ROW });
   await page.waitForFunction(() => window.__app.homeDashboard.state.visible);
