@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { assertChecks, assertOfflineSpecs, parseOptions, receiptPath, requiredOfflineSpecs,
+import { assertChecks, fixtureOfflineSpecs, assertOfflineSpecs, parseOptions, receiptPath, requiredOfflineSpecs,
   runOfflineSpec, selectOfflineSpecs, snapshot, uncoveredSources, uncoveredSourceWarning, validate, verifyReceipt } from "../../scripts/verify-commit.mjs";
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -382,4 +382,49 @@ describe("offline spec group coverage warning", () => {
     "covers core module %s by at least one group", name => {
       expect(uncoveredSources([`src/js/${name}.js`])).toEqual([]);
     });
+});
+
+describe("fixture-reading offline specs", () => {
+  const specs = ["tests/e2e/offline/a.offline.spec.js", "tests/e2e/offline/mobile_b.offline.spec.js", "tests/e2e/offline/c.offline.spec.js"];
+  const files = {
+    [specs[0]]: "const fx = require('../../unit/fixtures/x/one.json');",
+    [specs[1]]: "const { load } = require('../helpers/loader');",
+    [specs[2]]: "require('../helpers/other'); const t = `./nothing`;",
+    "tests/e2e/helpers/loader.js": "module.exports.load = () => fs.readFileSync(path.join(__dirname, '../../unit/fixtures/x/two.json'));\nrequire('../../unit/fixtures/x/two.json');",
+    "tests/e2e/helpers/other.js": "module.exports = 1;",
+  };
+  const read = file => files[file] ?? null;
+
+  it("selects specs that require a staged fixture directly or through one helper", () => {
+    expect(fixtureOfflineSpecs(["tests/unit/fixtures/x/one.json"], specs, read))
+      .toEqual([{ project: "offline", spec: specs[0] }]);
+    expect(fixtureOfflineSpecs(["tests/unit/fixtures/x/two.json"], specs, read))
+      .toEqual([{ project: "offline-mobile", spec: specs[1] }]);
+  });
+
+  it("selects nothing for an unreferenced fixture, a staged script or no staged test file", () => {
+    expect(fixtureOfflineSpecs(["tests/unit/fixtures/x/zzz.json"], specs, read)).toEqual([]);
+    expect(fixtureOfflineSpecs(["tests/e2e/helpers/loader.js", "src/js/a.js"], specs, read)).toEqual([]);
+  });
+
+  it("selects the real message inbox spec for a staged waterball fixture and dedupes with the table", () => {
+    const repo = path.resolve(import.meta.dirname, "../..");
+    const spec = "tests/e2e/offline/message_inbox.offline.spec.js";
+    const fixture = "tests/unit/fixtures/ptt_src_screens/waterball_chat_replies.json";
+    git(root, "init");
+    fs.mkdirSync(path.join(root, "tests/e2e/offline"), { recursive: true });
+    fs.mkdirSync(path.dirname(path.join(root, fixture)), { recursive: true });
+    fs.copyFileSync(path.join(repo, spec), path.join(root, spec));
+    fs.writeFileSync(path.join(root, fixture), "{}");
+    git(root, "add", "-A");
+    expect(requiredOfflineSpecs(root)).toEqual([{ project: "offline", spec }]);
+    fs.mkdirSync(path.join(root, "src/js"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src/js/waterball_reply.js"), "");
+    git(root, "add", "-A");
+    expect(requiredOfflineSpecs(root)).toEqual([{ project: "offline", spec }]);
+  });
+
+  it("maps message_inbox.js and waterball_reply.js to the message inbox spec", () => {
+    expect(uncoveredSources(["src/js/message_inbox.js", "src/js/waterball_reply.js"])).toEqual([]);
+  });
 });

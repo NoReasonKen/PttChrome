@@ -35,6 +35,10 @@ that depend on them. The source-to-spec table lives in `verify-commit.mjs`
 their consumers. When a staged `src/js/` file matches no group, `verify:commit`
 prints a `No offline spec group covers: ...` warning (it does not fail or change
 the selection): add `--offline-spec` for the specs it affects, or add a group.
+A staged non-script file under `tests/` (a fixture such as a `.json`) also
+selects every `tests/e2e/offline/*.offline.spec.js` that names its exact path in a relative
+`require`/path literal, directly or through one `tests/e2e/helpers/` module;
+no table entry is needed.
 Current groups:
 
 - the floating-tools host or renderer: the desktop recording and lights-on
