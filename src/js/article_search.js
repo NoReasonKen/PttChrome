@@ -44,6 +44,7 @@ import { KEY_DISMISS } from './screen_dismiss';
 import { footerCaption } from './screen_captions';
 import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
+import { reachStep, stepStop } from './serialized_step';
 
 // 種類 → PTT 端的按鍵。`?` 與 `/` 是同一個指令（read.c:1430-1431），送出一律用 `/`。
 // `Z` 是推文數（大寫；小寫 z 是精華區，bbs.c:4406）。
@@ -893,7 +894,10 @@ export function submitSerializedSteps(core, built, opts) {
       hint: null,
       resumeOnLanding: !!o.resumeOnLanding,
       // Where PTT's cursor is parked before the steps (ListSession, #279).
-      parkCursor: o.parkCursor
+      parkCursor: o.parkCursor,
+      // The steps leave the list first: PTT's cursor is not synced to the
+      // selection before them (BoardListSession._beginLandingTransaction).
+      noSync: !!o.noSync
     });
     return true;
   }
@@ -903,8 +907,18 @@ export function submitSerializedSteps(core, built, opts) {
   // 原生鏡像：文章好讀不會在列表上，這裡不必切 functionMode。
   const enqueue = function(i) {
     const step = steps[i];
+    const next = function() {
+      if (i + 1 < steps.length) enqueue(i + 1);
+    };
+    // Lazy keys, skips and stops (serialized_step.js).
+    const reached = reachStep(step);
+    if (reached.skip) {
+      if (step.onDone) step.onDone(null);
+      return next();
+    }
+    if (reached.stop) return step.onFail && step.onFail(reached.stop.reason, null);
     queue.enqueue({
-      keys: step.keys,
+      keys: reached.keys,
       kind: step.kind,
       // 預設只有第一步補 \f；步驟自己指定時照它（unread_jump 每一步都要）。
       fullRepaint: 'fullRepaint' in step ? step.fullRepaint : i === 0,
@@ -918,8 +932,10 @@ export function submitSerializedSteps(core, built, opts) {
           return true;
         },
       onDone: function(result) {
+        const stop = stepStop(result);
+        if (stop) return step.onFail && step.onFail(stop.reason, null);
         if (step.onDone) step.onDone(result);
-        if (i + 1 < steps.length) enqueue(i + 1);
+        next();
       },
       onFail: step.onFail,
       onFlushed: step.onFlushed

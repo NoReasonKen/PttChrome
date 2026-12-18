@@ -98,6 +98,7 @@ import { parseUserListRow } from './user_list';
 import { gemItemContext, parseGemListRow } from './gem_list';
 import { gemRowMatches, titleList, LOCATE_RUN_MS, NOT_ARRIVED } from './page_route';
 import { rowIdentity } from './row_identity';
+import { twinContext } from './twin_rows';
 import { markReadPromptShown } from './mark_read_prompt';
 import {
   readSearchResultsContext, recordSearchResults, clearSearchResultsContext, validateSearchResultsContext
@@ -120,6 +121,7 @@ import { showListPostInfo } from './post_info';
 import { showBoardInfo } from './board_info';
 import { screenPageHolding } from './input_page';
 import { showWhereAmI } from './whereami';
+import { reachStep, stepStop } from './serialized_step';
 
 // A plain `←`, for a key that leaves as it does (article_gestures.handleBack).
 const PLAIN_BACK_EVENT = Object.freeze({
@@ -3020,17 +3022,35 @@ ListSession.prototype = {
   // 任一步失敗而畫面仍凍著 ⇒ 切原生鏡像（失敗必須看得見）。
   // step.timeoutMs／probeTimeoutMs／hardTimeoutMs：比一般按鍵慢的步驟（進板、搜尋
   // 服務）自帶預算；沒給就吃預設。
-  _enqueuePassthroughStep: function(steps, i, onLanding) {
+  // A step's keys may be computed when it is reached, skip it or stop the
+  // sequence (serialized_step.js). `carried` is the landing of the last step
+  // sent, which a skipped last step hands on.
+  _enqueuePassthroughStep: function(steps, i, onLanding, carried = null) {
     const self = this;
     const step = steps[i];
     let landed = null;
+    const next = function(landing) {
+      if (i + 1 < steps.length) self._enqueuePassthroughStep(steps, i + 1, onLanding, landing);
+      else if (onLanding) onLanding(landing);
+    };
+    const fail = function(reason, facts, hint) {
+      if (onLanding) self._frozenStepBudgetMs = 0;
+      if (step.onFail) step.onFail(reason, facts);
+      if (onLanding && self.state === 'functionMode' && self._renderMode === 'frozen') self._fail(hint || '操作逾時');
+    };
+    const reached = reachStep(step);
+    if (reached.skip) {
+      if (step.onDone) step.onDone(null);
+      return next(carried);
+    }
+    if (reached.stop) return fail(reached.stop.reason, null, reached.stop.hint);
     const expect =
       step.expect ||
       function() {
         return true; // any settle is the response
       };
     this._enqueue({
-      keys: step.keys,
+      keys: reached.keys,
       kind: step.kind || 'native-key',
       // 尾附 \f：PTT 完全忽略某個鍵時（無權限、MODE_SELECT 下的 Ctrl-D…）是
       // **零 byte 零 settle**，命令只能等到 NATIVE_PASSTHROUGH_MS(3s) 才 timeout
@@ -3058,17 +3078,12 @@ ListSession.prototype = {
           }
         : undefined,
       onDone: function(result) {
+        const stop = stepStop(result);
+        if (stop) return fail(stop.reason, null, stop.hint);
         if (step.onDone) step.onDone(result);
-        if (i + 1 < steps.length) self._enqueuePassthroughStep(steps, i + 1, onLanding);
-        else if (onLanding) onLanding(landed);
+        next(landed);
       },
-      onFail: onLanding
-        ? function(reason, facts) {
-            self._frozenStepBudgetMs = 0;
-            if (step.onFail) step.onFail(reason, facts);
-            if (self.state === 'functionMode' && self._renderMode === 'frozen') self._fail('操作逾時');
-          }
-        : step.onFail,
+      onFail: onLanding ? fail : step.onFail,
       // opt-in（command_queue cmd.onFlushed）：握著輸入閘門的呼叫端（搜尋彈窗的
       // searchInFlight）要在被 flush 時解除。
       onFlushed: step.onFlushed
@@ -4984,7 +4999,8 @@ ListSession.prototype = {
             titleRow: this._termBuf.getRowText(0, 0, this._termBuf.cols),
             text: rowToText(this._termBuf.listLines[lrIdx]),
             shownNum: num,
-            offset: this._view.listNumberOffset?.() || 0
+            offset: this._view.listNumberOffset?.() || 0,
+            around: heldTwinContext(this._termBuf.listLines, this._termBuf.listLineNums, lrIdx)
           })
         : null;
     let dirLanded = null;
@@ -5295,6 +5311,11 @@ ListSession.prototype = {
     if (!this._view.flashListHint) return;
     if (reason === NOT_ARRIVED.GONE) {
       this._view.flashListHint(i18n('stack_articleGone'), 4000);
+      return;
+    }
+    // Twin articles nothing told apart (twin_rows.js): expected, not a bug.
+    if (reason === NOT_ARRIVED.AMBIGUOUS) {
+      this._view.flashListHint(i18n('list_articleTwins'), 4000, HINT_ERROR);
       return;
     }
     reportBug(this._core, 'articleList', 'openNotLocated', { locate: reason, stoppedAt: result.stoppedAt || null });
@@ -6736,18 +6757,30 @@ export function articleIdentity(text) {
 // listNumberOffset, as parkPosition). Null when the list is no board's
 // article list (the mailbox, a gem directory, the user list: their keys name
 // no board) or the row shows no article (no author or title): the caller
-// opens those by number.
-export function openLocateTarget({ boardKey, selectMode, titleRow, text, shownNum, offset }) {
+// opens those by number. `around`, when given, is the row's context in the
+// held list (heldTwinContext): what tells twin articles apart.
+export function openLocateTarget({ boardKey, selectMode, titleRow, text, shownNum, offset, around }) {
   const board = boardNameFromKey(boardKey);
   const row = rowIdentity(text);
   if (!board || !row || !Number.isSafeInteger(shownNum)) return null;
   const results = selectMode || titleList(titleRow, board.toLowerCase()) === 'results';
-  return {
+  const target = {
     board,
     list: results ? 'results' : 'full',
     row,
     lastNum: Math.max(1, shownNum - (offset || 0))
   };
+  if (around) target.around = around;
+  return target;
+}
+
+// The context of held row `idx` (twin_rows.js#twinContext) among the held
+// list's numbered rows `lines` / `nums` (flattenListBuffer: numbered rows in
+// list order, then the pinned rows, whose number is null), or null.
+export function heldTwinContext(lines, nums, idx) {
+  if (!Array.isArray(lines) || !Array.isArray(nums) || nums[idx] == null) return null;
+  const pinned = nums.indexOf(null);
+  return twinContext(pinned < 0 ? lines : lines.slice(0, pinned), idx, rowToText);
 }
 
 export function pinnedRowKey(text) {

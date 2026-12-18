@@ -1438,6 +1438,9 @@
   "list_articleNotLocated": {
     "message": "PTT 列表中暫時找不到這篇文章，下拉更新可重試"
   },
+  "list_articleTwins": {
+    "message": "有兩篇作者、標題完全相同的文章，無法判斷是哪一篇"
+  },
   "list_emptyUsers": {
     "message": "目前沒有上線的使用者"
   },

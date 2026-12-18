@@ -60,11 +60,8 @@ import articlePromptsFx from "./fixtures/ptt_src_screens/article_prompts.json";
 import { pushGateFacts, shouldInterceptPushKey } from "../../src/js/long_push_gate";
 import { isSearchPromptFrame, searchGateFacts } from "../../src/js/article_search";
 import { toolbarContextFromFacts } from "../../src/js/mobile_toolbar";
-import {
-  refreshTargetFromFacts,
-  buildBoardListRefreshSteps,
-  isBoardKeywordPromptFrame,
-} from "../../src/js/screen_refresh";
+import { refreshTargetFromFacts } from "../../src/js/screen_refresh";
+import { buildBoardListRefreshSteps, isBoardKeywordPromptFrame } from "../../src/js/list_refresh";
 import boardListRefreshFx from "./fixtures/ptt_src_screens/board_list_refresh.json";
 import aidMissFx from "./fixtures/ptt_src_screens/aid_miss.json";
 import { AID_NOT_FOUND_RE } from "../../src/js/aid_navigation";

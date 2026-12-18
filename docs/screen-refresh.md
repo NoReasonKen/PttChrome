@@ -58,8 +58,8 @@ so its budget is `aid_navigation.SLOW_STEP_BUDGET` (as the board entry of an AID
 - Article list: not an input field, and an ASCII board name readable on the title row; a caption of 「系列文章」 (search results, MODE_SELECT) or
   「文摘列表」 (digest list) means it is not taken over (`s` would leave that mode). **Known limitation**: old versions always show the caption 「文章選讀」, which cannot be told apart from
   search results, so refreshing such a screen returns to the full list.
-- Board list: the screens `classifyBoardListScreen` recognises. The popular-boards screen and category sub-level screens are identical and cannot be told apart, and `/` on
-  popular boards is refused by a vmsg, so the second step's ⏎ happens to close the message, with the notice 「熱門看板不支援重新整理」 ("popular boards do not support refresh").
+- Board list: the screens `classifyBoardListScreen` recognises. 即時熱門看板 and a class's 看板列表 draw the same screen and cannot be told apart, and `/` on
+  即時熱門看板 is refused by a vmsg, so the second step's ⏎ closes the message; that refusal is what tells the refresh it is on 即時熱門看板 (see "即時熱門看板" below).
 - Home dashboard: `home_dashboard`'s `state.visible` (it recognises the main menu itself). It is checked first; while favorites are being fetched, a screen on the favorites list also counts as the home dashboard, so sending is blocked by the busy notice.
 - Anything else (the native main menu once the panel is collapsed, the mailbox list, an open prompt, the editor…): not taken over. F5 goes back to the browser (while connected, beforeunload asks first),
   and the toolbar does not show 「重整」.
@@ -80,6 +80,36 @@ so its budget is `aid_navigation.SLOW_STEP_BUDGET` (as the board entry of an AID
   [#125](https://github.com/NoReasonKen/PttChrome/issues/125)): actions remembered during the handoff are void, the rows kept for that list (#120, #122) are released,
   and every row afterwards is PTT's current data. A refresh during a handoff takes the pending-action path above, and only the `refresh()` after the real screen takes over spends the layer.
   The home dashboard shares its state with its layer, so it does not count as spending it.
+
+## 即時熱門看板 ([#411](https://github.com/NoReasonKen/PttChrome/issues/411))
+
+PTT reloads 即時熱門看板 (board.c, `class_bid < 0`) only when it is entered: `/` there answers 「熱門看板模式下不支援中文關鍵字搜尋」.
+A pull, F5 or the toolbar's 「重整」 on it therefore leaves it for 分類看板 and enters it again from its row there, which loads it anew in PTT's current order:
+
+1. `/`, then ⏎ (`buildBoardListRefreshSteps`): on any other board list this is the in-place reload and the refresh ends; on 即時熱門看板 the ⏎ closes the refusal.
+2. `←` (`board.c#board_enter_group` returns to the list it was entered from with its cursor on the same row): PTT must show 分類看板's root, or the refresh stops.
+3. PTT's cursor goes to the row whose description holds 即時熱門看板 (`<number>⏎`, skipped when it is there already). The row is found by its name on the screen,
+   so a class added or removed above it does not matter; no such row, or more than one, stops the refresh.
+4. ⏎ enters it. A group announcement (a pause screen; `board_enter_group` shows the group's note when it has one) is answered, up to three times.
+5. PTT's cursor goes to the row number the reader had selected (`<number>⏎`, skipped when it is there already; `list_refresh.refreshParkTarget` is the one place to change for another landing).
+   The landing shows the same numbers at the same place, each now the board PTT ranks there.
+
+The steps live in `src/js/list_refresh.js` (`listRefreshSteps`) and run as one frozen landing transaction (`submitSerializedSteps`, `resumeOnLanding`): the reader sees their
+list until it lands, never 分類看板 on the way, and the App Bar and toolbar keep the list's (`BoardListSession.hidesFrames`). Steps compute their keys when reached, skip or stop
+(`src/js/serialized_step.js`); the board note skip stands down while the refresh is in flight and the refresh answers announcements itself.
+
+A refresh that stops or times out after the `←` holds the list with its message and 「，下拉重新整理以重試」 (`BoardListSession.leavingForRefresh`):
+- a pull runs the steps again from where PTT is (from 分類看板 without the `←`; from 即時熱門看板 with it);
+- Back reveals 分類看板's layer when PTT shows it: PTT is asked only to redraw (`\f`, not `←`, which would leave 分類看板 for the main menu), and that layer resumes
+  (`BoardListSession.leavesHeldToParent`). Elsewhere Back stays with the held list until a pull.
+
+PTT also opens 即時熱門看板 from 快速切換 (Ctrl+Z, `t`, `board.c#TopBoards`), where `←` returns to the main menu. The app never sends that key; a refresh there would stop
+after the `←` with 「沒有回到分類看板」 and leave PTT on the main menu.
+
+With easy reading off, 即時熱門看板 is PTT's own screen: a refresh runs the same steps on it (`submitSerializedSteps`' native path), so the reader sees PTT go to 分類看板
+and back; a failure shows only 「重新整理失敗」, with PTT wherever it stopped.
+
+The article list still reloads in place (`s<board>⏎`); refreshing it by its article code is a later change.
 
 ## Keyboard (F5 interception)
 

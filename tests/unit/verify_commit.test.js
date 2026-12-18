@@ -193,7 +193,11 @@ const stackSearch = ["mobile_stack_list_search", "mobile_article_nested_search",
 const geometrySpecs = () => ["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
-const heldList = ["mobile_stack_reconnect", "mobile_list_repost_rows", "mobile_compose_post_return", "mobile_row_locate"].map(name => ({
+const heldList = ["mobile_stack_reconnect", "mobile_list_repost_rows", "mobile_compose_post_return", "mobile_row_locate",
+  "mobile_twin_articles"].map(name => ({
+  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+}));
+const rowLocating = ["mobile_row_locate", "mobile_twin_articles", "mobile_list_held_rows", "mobile_article_open_locate"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
@@ -228,6 +232,16 @@ test.each(["held_list", "row_identity", "stack_list_layer"])(
     expect(required.map(({ spec }) => spec)).toContain("tests/e2e/offline/mobile_stack_reconnect.offline.spec.js");
     validate(root, [], () => {});
     expect(verifyReceipt(root).offlineSpecs).toEqual(required);
+  },
+);
+
+test.each(["page_route", "twin_rows"])(
+  "src/js/%s.js selects exactly the row locating specs", name => {
+    for (const { spec } of rowLocating) addFixture(spec);
+    addFixture(`src/js/${name}.js`);
+    expect(requiredOfflineSpecs(root)).toEqual(rowLocating);
+    validate(root, [], () => {});
+    expect(verifyReceipt(root).offlineSpecs).toEqual(rowLocating);
   },
 );
 

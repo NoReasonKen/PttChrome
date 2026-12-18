@@ -229,7 +229,10 @@ BoardNoteSkip.prototype = {
       (c.listRoute && c.listRoute.active) ||
       (c.longPush && c.longPush.busy) ||
       (c.compose && c.compose.busy) ||
-      (c.logout && c.logout.active)
+      (c.logout && c.logout.active) ||
+      // A list refresh answers the announcement of the list it enters again
+      // itself (list_refresh.js, #411).
+      c.refreshInFlight
     );
   },
 
