@@ -4,12 +4,14 @@ import {
   refreshTargetFromFacts,
   refreshCooldownLeftMs,
   isRefreshKeyEvent,
-  buildArticleListRefreshSteps,
-  buildBoardListRefreshSteps,
-  isBoardKeywordPromptFrame,
   ScreenRefresh,
   DEFAULT_REFRESH_MIN_INTERVAL_SEC,
 } from "../../src/js/screen_refresh";
+import {
+  buildArticleListRefreshSteps,
+  buildBoardListRefreshSteps,
+  isBoardKeywordPromptFrame,
+} from "../../src/js/list_refresh";
 import { DEFAULT_PREFS } from "../../src/js/pref_storage";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { OWNER_ARTICLE_LIST } from "../../src/js/list_render_owner";
@@ -296,7 +298,7 @@ describe("ScreenRefresh.refresh", () => {
     expect(new ScreenRefresh(core).refresh("key")).toBe(true);
     expect(enqueued).toEqual([]);
     expect(calls).toHaveLength(1);
-    expect(calls[0].steps.map((s) => s.keys)).toEqual(keys);
+    expect(calls[0].steps.slice(0, keys.length).map((s) => s.keys)).toEqual(keys);
     expect(calls[0].opts.resumeOnLanding).toBe(true);
   });
 

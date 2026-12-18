@@ -81,6 +81,7 @@ import { HINT_ERROR } from './status_hint';
 import { reportBug } from './bug_event';
 import { recordFor, boardListRecordMatches } from './reading_record';
 import { PAGE } from './page_stack';
+import { reachStep, stepStop } from './serialized_step';
 
 // 待還原捲動錨（_pendingViewport）的壽命與往回補頁的上限（同 list_session）。
 const PENDING_VIEWPORT_MAX_MS = 10000;
@@ -320,6 +321,9 @@ export function BoardListSession(core, view, termBuf, queue) {
   // returns to a count view PTT keeps but whose page does not say where it is.
   this._trail = [];
   this._openFrom = null;
+  // A refresh of 即時熱門看板 that has left it for 分類看板 (list_refresh.js,
+  // #411): { parentVariant, retry }, until it lands or the list is reset.
+  this._reenter = null;
   // The rows' variant and the reader's anchor kept over a help visit
   // (_beginHelp → resumeAfterHelp); null otherwise.
   this._helpList = null;
@@ -902,6 +906,13 @@ BoardListSession.prototype = {
     const altRemap = isAltRemapEvent(e) ? altRemapCharCode(e) : null;
     if (clipboard || (e.altKey && altRemap === null) || e.metaKey) return;
 
+    // Back on 即時熱門看板 held after its refresh left it (#411): PTT shows
+    // 分類看板, which the Back reveals.
+    if (e.key === 'ArrowLeft' && !e.shiftKey && !e.ctrlKey && this.leavesHeldToParent()) {
+      e.preventDefault();
+      this._leaveHeldToParent();
+      return;
+    }
     if (this._busyHint()) {
       e.preventDefault();
       return;
@@ -1244,7 +1255,7 @@ BoardListSession.prototype = {
     // onDone 裡 enqueue（搜尋彈窗的「s → 等 prompt → 板名」靠它，article_search.js）。
     const steps = Array.isArray(bytes) ? bytes : [{ keys: bytes, kind: kind }];
     if (opts && opts.resumeOnLanding && Array.isArray(bytes) && this._autoResumeEnabled())
-      return this._beginLandingTransaction(steps);
+      return this._beginLandingTransaction(steps, { noSync: !!opts.noSync });
     const r = transitionBoardListSession(this.state, {
       type: 'key',
       keyClass: 'passthrough'
@@ -1282,7 +1293,10 @@ BoardListSession.prototype = {
   // 鏡像**、不等靜置探針。前提同樣是最後一步從 prompt 送出（游標原在 prompt 那一列），
   // 落地幀游標 park 在看板列＝server 重畫完才停過來的。認不出 ⇒ 停原生鏡像交給探針。
   // 用的：看板列表重新整理（`/` → ⏎，screen_refresh.js）。
-  _beginLandingTransaction: function(steps) {
+  // opts.noSync: the steps do not act on the cursor row (a refresh that leaves
+  // the list and enters it again, list_refresh.js), so PTT's cursor is not
+  // synced first.
+  _beginLandingTransaction: function(steps, opts) {
     const r = transitionBoardListSession(this.state, { type: 'key', keyClass: 'transact' });
     this.state = r.next; // functionMode（吸收在途 settle／吞鍵），render 是 frozen
     this._freezeForTransaction();
@@ -1299,7 +1313,7 @@ BoardListSession.prototype = {
       if (self.state === 'functionMode' && self._renderMode === 'frozen')
         self._fail('游標同步逾時');
     };
-    if (this._selectedNum != null && !this._cursorOnSelection()) {
+    if (!opts?.noSync && this._selectedNum != null && !this._cursorOnSelection()) {
       this._enqueueCursorSyncJump('native-sync-jump', send, abort);
       return;
     }
@@ -1322,17 +1336,34 @@ BoardListSession.prototype = {
   },
 
   // onLanding（凍結序列專用）：合約同 list_session._enqueuePassthroughStep。
-  _enqueuePassthroughStep: function(steps, i, onLanding) {
+  // A step's keys may be computed when it is reached, skip it or stop the
+  // sequence (serialized_step.js). `carried` is the landing of the last step
+  // sent, which a skipped last step hands on.
+  _enqueuePassthroughStep: function(steps, i, onLanding, carried = null) {
     const self = this;
     const step = steps[i];
     let landed = null;
+    const next = function(landing) {
+      if (i + 1 < steps.length) self._enqueuePassthroughStep(steps, i + 1, onLanding, landing);
+      else if (onLanding) onLanding(landing);
+    };
+    const fail = function(reason, facts, hint) {
+      if (step.onFail) step.onFail(reason, facts);
+      if (onLanding && self.state === 'functionMode' && self._renderMode === 'frozen') self._fail(hint || '操作逾時');
+    };
+    const reached = reachStep(step);
+    if (reached.skip) {
+      if (step.onDone) step.onDone(null);
+      return next(carried);
+    }
+    if (reached.stop) return fail(reached.stop.reason, null, reached.stop.hint);
     const expect =
       step.expect ||
       function() {
         return true; // 任何 settle 都是回應（畫面已經是原生鏡像，畫什麼都對）
       };
     this._queue.enqueue({
-      keys: step.keys,
+      keys: reached.keys,
       kind: BRD_CMD_PREFIX + (step.kind || 'native-key'),
       // 尾附 \f（同 list_session._enqueuePassthroughStep）：PTT 完全忽略某個鍵時
       // （無權限、非最愛清單按 `*`…）是**零 byte 零 settle**，命令只能等滿
@@ -1352,16 +1383,12 @@ BoardListSession.prototype = {
       probeTimeoutMs: step.probeTimeoutMs || (onLanding ? CMD_PROBE_WINDOW_MS : undefined),
       hardTimeoutMs: step.hardTimeoutMs || (onLanding ? CMD_HARD_MS : undefined),
       onDone: function(result) {
+        const stop = stepStop(result);
+        if (stop) return fail(stop.reason, null, stop.hint);
         if (step.onDone) step.onDone(result);
-        if (i + 1 < steps.length) self._enqueuePassthroughStep(steps, i + 1, onLanding);
-        else if (onLanding) onLanding(landed);
+        next(landed);
       },
-      onFail: onLanding
-        ? function(reason, facts) {
-            if (step.onFail) step.onFail(reason, facts);
-            if (self.state === 'functionMode' && self._renderMode === 'frozen') self._fail('操作逾時');
-          }
-        : step.onFail,
+      onFail: onLanding ? fail : step.onFail,
       onFlushed: step.onFlushed
     });
   },
@@ -2520,6 +2547,47 @@ BoardListSession.prototype = {
     return this.state === 'functionMode' && this._holdReason === 'failed';
   },
 
+  // A refresh of 即時熱門看板 leaves it for 分類看板 and enters it again
+  // (list_refresh.js, #411). From the leave on, a failure holds the list with
+  // `hold.retry`, which a pull runs, and Back follows PTT to `parentVariant`.
+  leavingForRefresh: function(hold) {
+    // PTT's own screen (easy reading off) has no held list to keep.
+    if (this.state === 'idle') return;
+    this._reenter = hold;
+  },
+
+  // That refresh landed on the list again.
+  reentered: function() {
+    this._reenter = null;
+    this._core.refreshScreenContext?.();
+  },
+
+  // From the leave until the list is entered again, or while it is held after
+  // that failed, PTT's screens are not the page the reader sees: the App Bar
+  // and toolbar keep the list's (App#_refreshScreenContext).
+  hidesFrames: function() {
+    return !!this._reenter && this.state !== 'idle';
+  },
+
+  // The list is held after that refresh failed, with PTT on the list it left
+  // for: Back reveals that list's layer (article_gestures.js#handleBack).
+  leavesHeldToParent: function() {
+    if (!this.failed() || !this._reenter) return false;
+    const brd = this._collectFacts(null).brd;
+    return !!brd && brd.variant === this._reenter.parentVariant && brd.parked;
+  },
+
+  // PTT is on that list already: its frame is asked for again (\f), and the
+  // landing hands over to the layer Back revealed, as for any Back
+  // (_enqueueLandingKey's leave).
+  _leaveHeldToParent: function() {
+    this._reenter = null;
+    this._holdReason = null;
+    this.state = 'opening';
+    this._freezeForTransaction();
+    this._enqueueLandingKey('\f', 'leave', '回上層逾時', { leaving: true });
+  },
+
   // Pull-to-refresh after a failure, as in ListSession.retry: PTT repaints what
   // it shows, and a board list there is presented again from it. Leaving the
   // board list hands over through the ordinary settle; anything else fails
@@ -2527,6 +2595,19 @@ BoardListSession.prototype = {
   retry: function() {
     if (!this.failed()) return false;
     const self = this;
+    // A refresh of 即時熱門看板 that failed after leaving it runs again from
+    // where PTT is (list_refresh.js).
+    const reenter = this._reenter;
+    if (reenter) {
+      this._reenter = null;
+      this._holdReason = null;
+      this.state = 'active';
+      if (reenter.retry()) return true;
+      this.state = 'functionMode';
+      this._holdReason = 'failed';
+      this._reenter = reenter;
+      return false;
+    }
     this._holdReason = null;
     this._setLoading(true);
     this._armFrozenWatchdog();
@@ -2564,6 +2645,7 @@ BoardListSession.prototype = {
     this._dropPendingViewport('reset');
     this._helpList = null;
     this._holdReason = null;
+    this._reenter = null;
     this._cancelResumeProbe();
     if (this._frozenWatchdog) {
       clearTimeout(this._frozenWatchdog);

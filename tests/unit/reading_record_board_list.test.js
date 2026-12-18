@@ -342,3 +342,129 @@ describe("看板列表重新整理：落地即回平滑捲動（不切原生、�
     expect(h.s.failed()).toBe(true);
   });
 });
+
+// 即時熱門看板 refuses `/` (#411): the refresh leaves it for 分類看板 and enters
+// it again from its row there, all under the frozen page, and lands on the
+// reader's row. A failure after the leave holds the page: a pull runs the
+// reenter again and Back follows PTT to 分類看板.
+describe("即時熱門看板的重新整理：離開再從分類看板進入", () => {
+  const FOOT_CLASS = "  選擇看板    (m)加入/移出最愛 (s)進入已知板名 (v/V)已讀/未讀 ";
+  const ROOT_FOOT = " 分類看板  (m)加入最愛 (v)已讀/未讀 (t)標記 (y)只列最愛     (←)回上層 (h)說明";
+  const ROOT = ["市民廣場     報告站長", "臺灣大學     臺大, 臺大", "    --> 即時熱門看板 <--"];
+  // 即時熱門看板's page from `start`, PTT's cursor on `cursor`.
+  const hot = (h, start, cursor) => {
+    h.termBuf._rowTexts = brdScreenRows(start);
+    h.termBuf._rowTexts[23] = FOOT_CLASS;
+    h.termBuf.cur_x = 0;
+    h.termBuf.cur_y = 3 + cursor - start;
+  };
+  const refused = (h) => {
+    hot(h, 21, 25);
+    h.termBuf._rowTexts[23] = "熱門看板模式下不支援中文關鍵字搜尋  請按任意鍵繼續";
+  };
+  const root = (h, rows, cursor) => {
+    const t = new Array(24).fill("");
+    t[0] = "【分類看板】                     批踢踢實業坊";
+    t[3] = "     ︿︿︿︿︿︿︿︿                               ║ ◣◢███▼▼▼║";
+    rows.forEach((d, i) => (t[7 + i] = " ".repeat(10) + pad7(i + 1) + "   " + d));
+    t[23] = ROOT_FOOT;
+    h.termBuf._rowTexts = t;
+    h.termBuf.cur_x = 10;
+    h.termBuf.cur_y = 6 + cursor;
+  };
+  // PTT answers the last command of `suffix` with the screen set up.
+  const answer = (h, suffix) => {
+    const c = step(h, suffix);
+    const r = c.expect(null, h.s._collectFacts(null));
+    expect(r).toBeTruthy();
+    c.onDone(r);
+    return c;
+  };
+  const hotSession = () => {
+    const h = makeSession();
+    h.s._variant = "class";
+    hot(h, 21, 25);
+    return h;
+  };
+  // The refresh up to PTT on 分類看板 after the ←.
+  const toRoot = (h, rows) => {
+    const sr = new ScreenRefresh(h.core);
+    expect(sr._dispatch({ kind: "board-list" })).toBe(true);
+    refused(h);
+    answer(h, "refresh-open");
+    hot(h, 21, 25);
+    answer(h, "refresh-submit");
+    expect(step(h, "refresh-leave").keys).toBe("\x1b[D");
+    root(h, rows, 3);
+    answer(h, "refresh-leave");
+    return sr;
+  };
+
+  test("enters again and lands on the reader's row, never leaving the frozen page", () => {
+    const h = hotSession();
+    toRoot(h, ROOT);
+    // PTT's 分類看板 does not reach the App Bar.
+    expect(h.s.hidesFrames()).toBe(true);
+    // The cursor is on the row already: no jump.
+    expect(step(h, "refresh-enter").keys).toBe("\r");
+    hot(h, 1, 1);
+    answer(h, "refresh-enter");
+    expect(step(h, "refresh-park").keys).toBe("25\r");
+    expect(h.s._renderMode).toBe("frozen");
+    hot(h, 21, 25);
+    answer(h, "refresh-park");
+    expect(h.s.state).toBe("active");
+    expect(h.s._renderMode).toBe("buffer");
+    expect(h.native.shown).toBe(0);
+    expect(h.s._reenter).toBe(null);
+    expect(h.s.hidesFrames()).toBe(false);
+    expect(h.core.refreshInFlight).toBe(false);
+  });
+
+  test("PTT's own screen (the session idle) keeps no hold", () => {
+    const h = makeSession();
+    h.s.state = "idle";
+    h.s.leavingForRefresh({ parentVariant: "classroot", retry: () => true });
+    expect(h.s._reenter).toBe(null);
+    expect(h.s.hidesFrames()).toBe(false);
+  });
+
+  test("its row gone: the page holds; Back follows PTT on 分類看板 with \\f, a pull enters again", () => {
+    const h = hotSession();
+    const sr = toRoot(h, ROOT.slice(0, 2).concat(["政治大學     政大"]));
+    expect(h.s.failed()).toBe(true);
+    expect(h.s._renderMode).toBe("frozen");
+    expect(h.s.leavesHeldToParent()).toBe(true);
+
+    // A pull with the row back: no ←, the row, ⏎.
+    root(h, ROOT, 3);
+    const before = h.enqueued.length;
+    expect(sr._dispatch({ kind: "list-retry" })).toBe(true);
+    expect(h.enqueued.slice(before).map((c) => c.keys)).toEqual(["\r"]);
+    expect(h.s.failed()).toBe(false);
+
+    // It fails again on the way in: still held, Back still goes to 分類看板.
+    step(h, "refresh-enter").onFail("timeout");
+    expect(h.s.failed()).toBe(true);
+    let prevented = false;
+    h.s.onKeyDown({ key: "ArrowLeft", preventDefault: () => (prevented = true) });
+    expect(prevented).toBe(true);
+    const leave = h.enqueued.at(-1);
+    expect(leave.keys).toBe("\f");
+    expect(leave.kind).toMatch(/leave$/);
+    expect(h.s.state).toBe("opening");
+    expect(h.s._reenter).toBe(null);
+  });
+
+  test("a held page whose PTT is not on 分類看板 keeps Back for the pull", () => {
+    const h = hotSession();
+    toRoot(h, ROOT);
+    step(h, "refresh-enter").onFail("timeout");
+    hot(h, 1, 1);
+    expect(h.s.failed()).toBe(true);
+    expect(h.s.leavesHeldToParent()).toBe(false);
+    const before = h.enqueued.length;
+    h.s.onKeyDown({ key: "ArrowLeft", preventDefault() {} });
+    expect(h.enqueued.length).toBe(before);
+  });
+});

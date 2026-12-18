@@ -121,6 +121,7 @@ import { showListPostInfo } from './post_info';
 import { showBoardInfo } from './board_info';
 import { screenPageHolding } from './input_page';
 import { showWhereAmI } from './whereami';
+import { reachStep, stepStop } from './serialized_step';
 
 // A plain `←`, for a key that leaves as it does (article_gestures.handleBack).
 const PLAIN_BACK_EVENT = Object.freeze({
@@ -3021,17 +3022,35 @@ ListSession.prototype = {
   // 任一步失敗而畫面仍凍著 ⇒ 切原生鏡像（失敗必須看得見）。
   // step.timeoutMs／probeTimeoutMs／hardTimeoutMs：比一般按鍵慢的步驟（進板、搜尋
   // 服務）自帶預算；沒給就吃預設。
-  _enqueuePassthroughStep: function(steps, i, onLanding) {
+  // A step's keys may be computed when it is reached, skip it or stop the
+  // sequence (serialized_step.js). `carried` is the landing of the last step
+  // sent, which a skipped last step hands on.
+  _enqueuePassthroughStep: function(steps, i, onLanding, carried = null) {
     const self = this;
     const step = steps[i];
     let landed = null;
+    const next = function(landing) {
+      if (i + 1 < steps.length) self._enqueuePassthroughStep(steps, i + 1, onLanding, landing);
+      else if (onLanding) onLanding(landing);
+    };
+    const fail = function(reason, facts, hint) {
+      if (onLanding) self._frozenStepBudgetMs = 0;
+      if (step.onFail) step.onFail(reason, facts);
+      if (onLanding && self.state === 'functionMode' && self._renderMode === 'frozen') self._fail(hint || '操作逾時');
+    };
+    const reached = reachStep(step);
+    if (reached.skip) {
+      if (step.onDone) step.onDone(null);
+      return next(carried);
+    }
+    if (reached.stop) return fail(reached.stop.reason, null, reached.stop.hint);
     const expect =
       step.expect ||
       function() {
         return true; // any settle is the response
       };
     this._enqueue({
-      keys: step.keys,
+      keys: reached.keys,
       kind: step.kind || 'native-key',
       // 尾附 \f：PTT 完全忽略某個鍵時（無權限、MODE_SELECT 下的 Ctrl-D…）是
       // **零 byte 零 settle**，命令只能等到 NATIVE_PASSTHROUGH_MS(3s) 才 timeout
@@ -3059,17 +3078,12 @@ ListSession.prototype = {
           }
         : undefined,
       onDone: function(result) {
+        const stop = stepStop(result);
+        if (stop) return fail(stop.reason, null, stop.hint);
         if (step.onDone) step.onDone(result);
-        if (i + 1 < steps.length) self._enqueuePassthroughStep(steps, i + 1, onLanding);
-        else if (onLanding) onLanding(landed);
+        next(landed);
       },
-      onFail: onLanding
-        ? function(reason, facts) {
-            self._frozenStepBudgetMs = 0;
-            if (step.onFail) step.onFail(reason, facts);
-            if (self.state === 'functionMode' && self._renderMode === 'frozen') self._fail('操作逾時');
-          }
-        : step.onFail,
+      onFail: onLanding ? fail : step.onFail,
       // opt-in（command_queue cmd.onFlushed）：握著輸入閘門的呼叫端（搜尋彈窗的
       // searchInFlight）要在被 flush 時解除。
       onFlushed: step.onFlushed
