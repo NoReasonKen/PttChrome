@@ -11,17 +11,17 @@
   {
    "name": "r1-open",
    "keys": "\u0012",
-   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m °T®§¹ï¸Ü \u001b[0;30;47m carol                                                               \u001b[2;2H\u001b[m¥þ³¡  \u001b[1;33;44m[carol]\u001b[2;16H\u001b[0;1;37;45m bob* \u001b[2;23H alice* \r\n\u001b[0;1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\r\u001b[13;1H\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¥ácarol:\u001b[24;2H\u001b[34;46m°T®§¹ï¸Ü \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m ²á¤Ñ°T®§ \u001b[0;30;47m tester ¡÷ carol                                                     \u001b[2;2H\u001b[m¥þ³¡  \u001b[1;33;44m[carol]\u001b[2;16H\u001b[0;1;37;45m bob* \u001b[2;23H alice* \r\n\u001b[0;1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\r\u001b[13;1H\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¶Çµ¹carol:\u001b[24;2H\u001b[34;46m²á¤Ñ°T®§ \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r1-bob",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47mbob  \u001b[2;8H\u001b[0;36m carol  \u001b[1;33;44m[bob]\u001b[m \u001b[1;37;45m alice* \u001b[m\u001b[K\u001b[3;7H\u001b[1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\u001b[23;3Hbob:\u001b[K\u001b[23;8H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47mbob  \u001b[2;8H\u001b[0;36m carol  \u001b[1;33;44m[bob]\u001b[m \u001b[1;37;45m alice* \u001b[m\u001b[K\u001b[3;7H\u001b[1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\u001b[23;5Hbob:\u001b[K\u001b[23;10H\u001b[?2026l"
   },
   {
    "name": "r1-sent",
    "keys": "hi\r",
-   "bytes": "\u001b[?2026h\u001b[2;8H\u001b[1;33;44m[bob]\u001b[m  \u001b[36mcarol \u001b[4;72H\u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;8H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[2;8H\u001b[1;33;44m[bob]\u001b[m  \u001b[36mcarol \u001b[4;72H\u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;10H\u001b[?2026l"
   },
   {
    "name": "r1-exit",
@@ -31,27 +31,27 @@
   {
    "name": "r2-open",
    "keys": "\u0012",
-   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m °T®§¹ï¸Ü \u001b[0;30;47m alice                                                               \u001b[2;2H\u001b[m¥þ³¡  \u001b[36m bob   carol  \u001b[1;33;44m[alice]\r\n\u001b[0;1;30m09:06 \u001b[33malice: \u001b[m²Ä¤@Áû¤ô²y\r\u001b[13;1H\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¥áalice:\u001b[24;2H\u001b[34;46m°T®§¹ï¸Ü \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m ²á¤Ñ°T®§ \u001b[0;30;47m tester ¡÷ alice                                                     \u001b[2;2H\u001b[m¥þ³¡  \u001b[36m bob   carol  \u001b[1;33;44m[alice]\r\n\u001b[0;1;30m09:06 \u001b[33malice: \u001b[m²Ä¤@Áû¤ô²y\r\u001b[13;1H\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¶Çµ¹alice:\u001b[24;2H\u001b[34;46m²á¤Ñ°T®§ \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r2-all",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47m¥þ³¡°T®§ (3 ¦ì¹ï¶H)\r\n\u001b[1;33;44m[¥þ³¡]\u001b[2;22H\u001b[0;36m alice \r\n\n\u001b[1;30m09:06 \u001b[33mbob: \u001b[m²Ä¤GÁû¤ô²y\r\n\u001b[1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\u001b[6;65H\u001b[36m¡÷bob: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[23;3H\u001b[mbob:\u001b[K\u001b[23;8H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47m¥þ³¡ (3 ¦ì¹ï¶H)\r\n\u001b[1;33;44m[¥þ³¡]\u001b[2;22H\u001b[0;36m alice \r\n\n\u001b[1;30m09:06 \u001b[33mbob: \u001b[m²Ä¤GÁû¤ô²y\r\n\u001b[1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\u001b[6;65H\u001b[36m¡÷bob: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[23;5H\u001b[mbob:\u001b[K\u001b[23;10H\u001b[?2026l"
   },
   {
    "name": "r2-bob",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47mbob                \r\n\u001b[m ¥þ³¡  \u001b[1;33;44m[bob]\b\b\b\b\b\b\n\u001b[0;1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\r\n                     \u001b[4;72H\u001b[1;37mhi\u001b[30m 09:06\r\n\u001b[m\u001b[K\n\u001b[K\u001b[23;8H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47mbob            \r\n\u001b[m ¥þ³¡  \u001b[1;33;44m[bob]\b\b\b\b\b\b\n\u001b[0;1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\r\n                     \u001b[4;72H\u001b[1;37mhi\u001b[30m 09:06\r\n\u001b[m\u001b[K\n\u001b[K\u001b[23;10H\u001b[?2026l"
   },
   {
    "name": "r2-carol",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47mcarol\u001b[2;8H\u001b[0;36m bob  \u001b[1;33;44m[carol]\u001b[3;7H\u001b[0;1;33mcarol: \u001b[m²Ä¤TÁû¤ô²y\r\n\u001b[K\u001b[23;3Hcarol:\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47mcarol\u001b[2;8H\u001b[0;36m bob  \u001b[1;33;44m[carol]\u001b[3;7H\u001b[0;1;33mcarol: \u001b[m²Ä¤TÁû¤ô²y\r\n\u001b[K\u001b[23;5Hcarol:\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r2-sent",
    "keys": "hi\r",
-   "bytes": "\u001b[?2026h\u001b[2;8H\u001b[1;33;44m[carol]\u001b[m \u001b[36m bob \u001b[4;72H\u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[2;8H\u001b[1;33;44m[carol]\u001b[m \u001b[36m bob \u001b[4;72H\u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r2-exit",
@@ -61,22 +61,22 @@
   {
    "name": "r3-open",
    "keys": "\u0012",
-   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m °T®§¹ï¸Ü \u001b[0;30;47m carol                                                               \u001b[2;2H\u001b[m¥þ³¡  \u001b[1;33;44m[carol]\u001b[2;16H\u001b[0;36m bob   alice \r\n\u001b[1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\u001b[4;72H\u001b[1;37mhi\u001b[30m 09:06\r\u001b[13;1H\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¥ácarol:\u001b[24;2H\u001b[34;46m°T®§¹ï¸Ü \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m ²á¤Ñ°T®§ \u001b[0;30;47m tester ¡÷ carol                                                     \u001b[2;2H\u001b[m¥þ³¡  \u001b[1;33;44m[carol]\u001b[2;16H\u001b[0;36m bob   alice \r\n\u001b[1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\u001b[4;72H\u001b[1;37mhi\u001b[30m 09:06\r\u001b[13;1H\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¶Çµ¹carol:\u001b[24;2H\u001b[34;46m²á¤Ñ°T®§ \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r3-bob",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47mbob  \u001b[2;8H\u001b[0;36m carol  \u001b[1;33;44m[bob]\u001b[3;7H\u001b[0;1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\u001b[23;3Hbob:\u001b[K\u001b[23;8H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47mbob  \u001b[2;8H\u001b[0;36m carol  \u001b[1;33;44m[bob]\u001b[3;7H\u001b[0;1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\u001b[23;5Hbob:\u001b[K\u001b[23;10H\u001b[?2026l"
   },
   {
    "name": "r3-alice",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47malice\b\n\u001b[0;36m bob  \u001b[1;33;44m[alice]\u001b[3;7H\u001b[0;1;33malice: \u001b[m²Ä¤@Áû¤ô²y\r\n\u001b[K\u001b[23;3Halice:\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47malice\u001b[2;16H\u001b[0;36m bob  \u001b[1;33;44m[alice]\u001b[3;7H\u001b[0;1;33malice: \u001b[m²Ä¤@Áû¤ô²y\r\n\u001b[K\u001b[23;5Halice:\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r3-sent",
    "keys": "hi\r",
-   "bytes": "\u001b[?2026h\u001b[2;8H\u001b[1;33;44m[alice]\u001b[2;17H\u001b[0;36mcarol \u001b[m \u001b[36m bob \u001b[4;72H\u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[2;8H\u001b[1;33;44m[alice]\u001b[2;17H\u001b[0;36mcarol \u001b[m \u001b[36m bob \u001b[4;72H\u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r3-exit",
@@ -86,12 +86,12 @@
   {
    "name": "r4-open",
    "keys": "\u0012",
-   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m °T®§¹ï¸Ü \u001b[0;30;47m alice                                                               \u001b[2;2H\u001b[m¥þ³¡  \u001b[1;33;44m[alice]\u001b[2;16H\u001b[0;36m carol   bob \r\n\u001b[1;30m09:06 \u001b[33malice: \u001b[m²Ä¤@Áû¤ô²y\u001b[4;72H\u001b[1;37mhi\u001b[30m 09:06\r\u001b[13;1H\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¥áalice:\u001b[24;2H\u001b[34;46m°T®§¹ï¸Ü \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m ²á¤Ñ°T®§ \u001b[0;30;47m tester ¡÷ alice                                                     \u001b[2;2H\u001b[m¥þ³¡  \u001b[1;33;44m[alice]\u001b[2;16H\u001b[0;36m carol   bob \r\n\u001b[1;30m09:06 \u001b[33malice: \u001b[m²Ä¤@Áû¤ô²y\u001b[4;72H\u001b[1;37mhi\u001b[30m 09:06\r\u001b[13;1H\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¶Çµ¹alice:\u001b[24;2H\u001b[34;46m²á¤Ñ°T®§ \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r4-carol",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47mcarol\u001b[2;8H\u001b[0;36m alice  \u001b[1;33;44m[carol]\u001b[3;7H\u001b[0;1;33mcarol\u001b[3;16H\u001b[m¤T\u001b[23;3Hcarol\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47mcarol\u001b[2;8H\u001b[0;36m alice  \u001b[1;33;44m[carol]\u001b[3;7H\u001b[0;1;33mcarol\u001b[3;16H\u001b[m¤T\u001b[23;5Hcarol\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r4-exit",
@@ -101,22 +101,22 @@
   {
    "name": "r5-open",
    "keys": "\u0012",
-   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m °T®§¹ï¸Ü \u001b[0;30;47m carol                                                               \u001b[2;2H\u001b[m¥þ³¡  \u001b[36m alice  \u001b[1;33;44m[carol]\u001b[2;24H\u001b[0;36m bob \r\n\u001b[1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\u001b[4;72H\u001b[1;37mhi\u001b[30m 09:06\r\u001b[13;1H\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¥ácarol:\u001b[24;2H\u001b[34;46m°T®§¹ï¸Ü \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m ²á¤Ñ°T®§ \u001b[0;30;47m tester ¡÷ carol                                                     \u001b[2;2H\u001b[m¥þ³¡  \u001b[36m alice  \u001b[1;33;44m[carol]\u001b[2;24H\u001b[0;36m bob \r\n\u001b[1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\u001b[4;72H\u001b[1;37mhi\u001b[30m 09:06\r\u001b[13;1H\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¶Çµ¹carol:\u001b[24;2H\u001b[34;46m²á¤Ñ°T®§ \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r5-bob",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47mbob  \b\n\u001b[0;36m carol  \u001b[1;33;44m[bob]\u001b[3;7H\u001b[0;1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\u001b[23;3Hbob:\u001b[K\u001b[23;8H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47mbob  \u001b[2;16H\u001b[0;36m carol  \u001b[1;33;44m[bob]\u001b[3;7H\u001b[0;1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\u001b[23;5Hbob:\u001b[K\u001b[23;10H\u001b[?2026l"
   },
   {
    "name": "r5-all",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47m¥þ³¡°T®§ (3 ¦ì¹ï¶H)\r\n\u001b[1;33;44m[¥þ³¡]\u001b[2;24H\u001b[0;36m bob \u001b[3;7H\u001b[1;33malice: \u001b[m²Ä¤@Áû¤ô²y\r\n\u001b[1;30m09:06 \u001b[33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\r\n\u001b[1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\u001b[6;65H\u001b[36m¡÷bob: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[7;63H\u001b[0;36m¡÷carol: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[8;63H\u001b[0;36m¡÷alice: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[23;3H\u001b[malice:\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47m¥þ³¡ (3 ¦ì¹ï¶H)\r\n\u001b[1;33;44m[¥þ³¡]\u001b[2;24H\u001b[0;36m bob \u001b[3;7H\u001b[1;33malice: \u001b[m²Ä¤@Áû¤ô²y\r\n\u001b[1;30m09:06 \u001b[33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\r\n\u001b[1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\u001b[6;65H\u001b[36m¡÷bob: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[7;63H\u001b[0;36m¡÷carol: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[8;63H\u001b[0;36m¡÷alice: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[23;5H\u001b[malice:\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r5-sent",
    "keys": "hi\r",
-   "bytes": "\u001b[9;63H\u001b[36m¡÷alice: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;10H"
+   "bytes": "\u001b[9;63H\u001b[36m¡÷alice: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;12H"
   },
   {
    "name": "r5-exit",
@@ -126,52 +126,52 @@
   {
    "name": "r6-open",
    "keys": "\u0012",
-   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m °T®§¹ï¸Ü \u001b[0;30;47m ¥þ³¡°T®§ (3 ¦ì¹ï¶H)                                                 \r\n\u001b[1;33;44m[¥þ³¡]\u001b[2;8H\u001b[0;36m alice   carol   bob \r\n\u001b[1;30m09:06 \u001b[33malice: \u001b[m²Ä¤@Áû¤ô²y\r\n\u001b[1;30m09:06 \u001b[33mbob: \u001b[m²Ä¤GÁû¤ô²y\r\n\u001b[1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\u001b[6;65H\u001b[36m¡÷bob: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[7;63H\u001b[0;36m¡÷carol: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[8;63H\u001b[0;36m¡÷alice: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[9;63H\u001b[0;36m¡÷alice: \u001b[0;1;37mhi\u001b[30m 09:06\r\n\n\n\n\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¥áalice:\u001b[24;2H\u001b[34;46m°T®§¹ï¸Ü \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[H\u001b[1;37;46m ²á¤Ñ°T®§ \u001b[0;30;47m tester ¡÷ ¥þ³¡ (3 ¦ì¹ï¶H)                                           \r\n\u001b[1;33;44m[¥þ³¡]\u001b[2;8H\u001b[0;36m alice   carol   bob \r\n\u001b[1;30m09:06 \u001b[33malice: \u001b[m²Ä¤@Áû¤ô²y\r\n\u001b[1;30m09:06 \u001b[33mbob: \u001b[m²Ä¤GÁû¤ô²y\r\n\u001b[1;30m09:06 \u001b[33mcarol: \u001b[m²Ä¤TÁû¤ô²y\u001b[6;65H\u001b[36m¡÷bob: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[7;63H\u001b[0;36m¡÷carol: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[8;63H\u001b[0;36m¡÷alice: \u001b[0;1;37mhi\u001b[30m 09:06\u001b[9;63H\u001b[0;36m¡÷alice: \u001b[0;1;37mhi\u001b[30m 09:06\r\n\n\n\n\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\n¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w¢w  ^Z »¡©ú ^C Â÷¶}\r\n¶Çµ¹alice:\u001b[24;2H\u001b[34;46m²á¤Ñ°T®§ \u001b[30;47m \u001b[31m(Tab/S-Tab)\u001b[30m¤Á´«¹ï¶H \u001b[31m(PgUp/PgDn)\u001b[30m¦^ÅU \u001b[31m(^Z)\u001b[30m»¡©ú \u001b[24;65H\u001b[31m(^C/ªÅ¦æ)\u001b[30mÂ÷¶} \u001b[m\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r6-alice",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47malice              \r\n\u001b[m ¥þ³¡  \u001b[1;33;44m[alice]\r\n\n\u001b[m                     \u001b[4;72H\u001b[1;37mhi\u001b[30m 09:06\r\n\u001b[m                       \u001b[5;72H\u001b[1;37mhi\u001b[30m 09:06\r\n\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47malice          \r\n\u001b[m ¥þ³¡  \u001b[1;33;44m[alice]\r\n\n\u001b[m                     \u001b[4;72H\u001b[1;37mhi\u001b[30m 09:06\r\n\u001b[m                       \u001b[5;72H\u001b[1;37mhi\u001b[30m 09:06\r\n\u001b[m\u001b[K\n\u001b[K\n\u001b[K\n\u001b[K\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r6-carol",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47mcarol\u001b[2;8H\u001b[0;36m alice  \u001b[1;33;44m[carol]\u001b[3;7H\u001b[0;1;33mcarol\u001b[3;16H\u001b[m¤T\r\n\n\u001b[K\u001b[23;3Hcarol\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47mcarol\u001b[2;8H\u001b[0;36m alice  \u001b[1;33;44m[carol]\u001b[3;7H\u001b[0;1;33mcarol\u001b[3;16H\u001b[m¤T\r\n\n\u001b[K\u001b[23;5Hcarol\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r6-bob",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47mbob  \b\n\u001b[0;36m carol  \u001b[1;33;44m[bob]\u001b[3;7H\u001b[0;1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\u001b[23;3Hbob:\u001b[K\u001b[23;8H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47mbob  \u001b[2;16H\u001b[0;36m carol  \u001b[1;33;44m[bob]\u001b[3;7H\u001b[0;1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\u001b[23;5Hbob:\u001b[K\u001b[23;10H\u001b[?2026l"
   },
   {
    "name": "r6-sent",
    "keys": "hi\r",
-   "bytes": "\u001b[?2026h\u001b[2;8H\u001b[1;33;44m[bob]\u001b[m  \u001b[36malice \u001b[m  \u001b[36mcarol \u001b[5;72H\u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;8H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[2;8H\u001b[1;33;44m[bob]\u001b[m  \u001b[36malice \u001b[m  \u001b[36mcarol \u001b[5;72H\u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;10H\u001b[?2026l"
   },
   {
    "name": "r7-alice",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47malice\u001b[2;8H\u001b[0;36m bob  \u001b[1;33;44m[alice]\u001b[3;7H\u001b[0;1;33malice: \u001b[m²Ä¤@Áû¤ô²y\u001b[23;3Halice:\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47malice\u001b[2;8H\u001b[0;36m bob  \u001b[1;33;44m[alice]\u001b[3;7H\u001b[0;1;33malice: \u001b[m²Ä¤@Áû¤ô²y\u001b[23;5Halice:\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r7-carol",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47mcarol\b\b\b\n\u001b[0;36m alice  \u001b[1;33;44m[carol]\u001b[3;7H\u001b[0;1;33mcarol\u001b[3;16H\u001b[m¤T\r\n\n\u001b[K\u001b[23;3Hcarol\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47mcarol\u001b[2;14H\u001b[0;36m alice  \u001b[1;33;44m[carol]\u001b[3;7H\u001b[0;1;33mcarol\u001b[3;16H\u001b[m¤T\r\n\n\u001b[K\u001b[23;5Hcarol\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r7-sent",
    "keys": "hi\r",
-   "bytes": "\u001b[?2026h\u001b[2;8H\u001b[1;33;44m[carol]\u001b[m \u001b[36m bob   alice \u001b[5;72H\u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[2;8H\u001b[1;33;44m[carol]\u001b[m \u001b[36m bob   alice \u001b[5;72H\u001b[0;1;37mhi\u001b[30m 09:06\u001b[m\u001b[23;12H\u001b[?2026l"
   },
   {
    "name": "r8-bob",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47mbob  \u001b[2;8H\u001b[0;36m carol  \u001b[1;33;44m[bob]\u001b[3;7H\u001b[0;1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\u001b[23;3Hbob:\u001b[K\u001b[23;8H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47mbob  \u001b[2;8H\u001b[0;36m carol  \u001b[1;33;44m[bob]\u001b[3;7H\u001b[0;1;33mbob: \u001b[m²Ä¤GÁû¤ô²y\u001b[K\u001b[23;5Hbob:\u001b[K\u001b[23;10H\u001b[?2026l"
   },
   {
    "name": "r8-alice",
    "keys": "\t",
-   "bytes": "\u001b[?2026h\u001b[1;12H\u001b[30;47malice\b\n\u001b[0;36m bob  \u001b[1;33;44m[alice]\u001b[3;7H\u001b[0;1;33malice: \u001b[m²Ä¤@Áû¤ô²y\u001b[23;3Halice:\u001b[23;10H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[1;22H\u001b[30;47malice\u001b[2;16H\u001b[0;36m bob  \u001b[1;33;44m[alice]\u001b[3;7H\u001b[0;1;33malice: \u001b[m²Ä¤@Áû¤ô²y\u001b[23;5Halice:\u001b[23;12H\u001b[?2026l"
   }
  ]
 }

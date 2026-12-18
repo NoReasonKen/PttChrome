@@ -312,6 +312,7 @@ export const SCENES = [
     // 一對一模式（UF_PAGER_OFO，wmsg.c#ofo_my_write）：^R 開「↑反擊對象↓」名單，
     // 預設選最新一位，每按一下 ^R 換下一位（ofo_switch_user(1)）。d5d1a743 起沒有這個模式：
     // ^R 開統一的聊天視窗、停在最新一位的分頁，換對象改用 Tab（write_ui_switch_tab）。
+    // 6116f8a2 把它以 UF_CHAT_OFO 加回來，driver 的 wmsg:ofo 會設這個旗標。
     file: 'waterball_ofo',
     entry: 'wmsg:ofo',
     rows: 24,

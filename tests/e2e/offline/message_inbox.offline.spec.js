@@ -18,6 +18,8 @@ const chatRepliesFx = require('../../unit/fixtures/ptt_src_screens/waterball_cha
 const chatFullFx = require('../../unit/fixtures/ptt_src_screens/waterball_chat_full.json');
 const legacyOfoFx = require('../../unit/fixtures/ptt_src_screens_legacy/waterball_ofo.json');
 const legacyDefaultFx = require('../../unit/fixtures/ptt_src_screens_legacy/waterball_default.json');
+const legacyChatRepliesFx = require('../../unit/fixtures/ptt_src_screens_legacy/waterball_chat_replies.json');
+const legacyChatFullFx = require('../../unit/fixtures/ptt_src_screens_legacy/waterball_chat_full.json');
 
 // 文字轉 Big5 位元組（同 helpers/main_menu.js 的做法：查 app 已載入的表）。
 async function feedBig5(page, text) {
@@ -178,52 +180,73 @@ test.describe('通知', () => {
     await expectReplyEnds(page, { 0: '訊息傳過去', 4: '>bob' }, '\x12\x12\x12');
   });
 
-  // Since d5d1a743 (chat.c#chat_ui_write): one window, the prompt `丟<id>: ` on
-  // row 23 naming whom a line goes to, Tab to the next tab.
-  test('chat window: an earlier sender is one Tab from the newest', async ({ page }) => {
-    await playScene(page, chatRepliesFx, 'menu');
-    await tapReply(page, 'bob');
-    await expectReplyEnds(page, { 0: '訊息對話  bob', 22: '丟bob:' }, '\x12\t');
-  });
+  // Since d5d1a743 (chat.c#chat_ui_write): one window, the prompt on row 23
+  // naming whom a line goes to, Tab to the next tab. Since pttbbs 4c674d34 the
+  // window is captioned 聊天訊息, its header `聊天訊息  <me> → <peer>` and its
+  // prompt `傳給<id>:`; before it, 訊息對話 `<peer>` and `丟<id>: `. Production PTT
+  // may still draw the older window, so every reply runs on both.
+  const chatWindows = [
+    {
+      name: 'chat window',
+      replies: chatRepliesFx,
+      full: chatFullFx,
+      header: (peer) => `聊天訊息  tester → ${peer}`,
+      prompt: (id) => `傳給${id}:`,
+    },
+    {
+      name: 'older PTT (before 4c674d34), chat window',
+      replies: legacyChatRepliesFx,
+      full: legacyChatFullFx,
+      header: (peer) => `訊息對話  ${peer}`,
+      prompt: (id) => `丟${id}:`,
+    },
+  ];
+  for (const { name, replies, full, header, prompt } of chatWindows) {
+    test(`${name}: an earlier sender is one Tab from the newest`, async ({ page }) => {
+      await playScene(page, replies, 'menu');
+      await tapReply(page, 'bob');
+      await expectReplyEnds(page, { 0: header('bob'), 22: prompt('bob') }, '\x12\t');
+    });
 
-  test('chat window: a second reply after writing to the first opens on the unread tab and goes past [全部]', async ({ page }) => {
-    await playScene(page, chatRepliesFx, 'menu');
-    await tapReply(page, 'bob');
-    await waitScreenSettled(page, { 22: '丟bob:' });
-    // The reader writes to bob and leaves the window with an empty line.
-    await page.keyboard.type('hi');
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
-    await waitScreenSettled(page, { 0: '主功能表' });
-    await tapReply(page, 'carol');
-    await expectReplyEnds(page, { 0: '訊息對話  carol', 22: '丟carol:' }, '\x12\thi\r\r\x12\t\t\t');
-  });
+    test(`${name}: a second reply after writing to the first opens on the unread tab and goes past [全部]`, async ({ page }) => {
+      await playScene(page, replies, 'menu');
+      await tapReply(page, 'bob');
+      await waitScreenSettled(page, { 22: prompt('bob') });
+      // The reader writes to bob and leaves the window with an empty line.
+      await page.keyboard.type('hi');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      await waitScreenSettled(page, { 0: '主功能表' });
+      await tapReply(page, 'carol');
+      await expectReplyEnds(page, { 0: header('carol'), 22: prompt('carol') }, '\x12\thi\r\r\x12\t\t\t');
+    });
 
-  test('chat window: the newest sender, the window opening on the tab written last', async ({ page }) => {
-    await playScene(page, chatRepliesFx, 'r3-exit');
-    await tapReply(page, 'carol');
-    await expectReplyEnds(page, { 0: '訊息對話  carol', 22: '丟carol:' }, '\x12\t');
-  });
+    test(`${name}: the newest sender, the window opening on the tab written last`, async ({ page }) => {
+      await playScene(page, replies, 'r3-exit');
+      await tapReply(page, 'carol');
+      await expectReplyEnds(page, { 0: header('carol'), 22: prompt('carol') }, '\x12\t');
+    });
 
-  test('chat window: opening on [全部] whose prompt names the sender, ^R only', async ({ page }) => {
-    await playScene(page, chatRepliesFx, 'r5-exit');
-    await tapReply(page, 'alice');
-    await expectReplyEnds(page, { 1: '[全部]', 22: '丟alice:' }, '\x12');
-  });
+    test(`${name}: opening on [全部] whose prompt names the sender, ^R only`, async ({ page }) => {
+      await playScene(page, replies, 'r5-exit');
+      await tapReply(page, 'alice');
+      await expectReplyEnds(page, { 1: '[全部]', 22: prompt('alice') }, '\x12');
+    });
 
-  // On the newest incoming sender's tab a ^R redraws nothing (write_ui_peek_key).
-  test('chat window still open on the newest sender after writing: Tab to another', async ({ page }) => {
-    await playScene(page, chatRepliesFx, 'r7-sent');
-    await tapReply(page, 'alice');
-    await expectReplyEnds(page, { 0: '訊息對話  alice', 22: '丟alice:' }, '\t\t');
-  });
+    // On the newest incoming sender's tab a ^R redraws nothing (write_ui_peek_key).
+    test(`${name} still open on the newest sender after writing: Tab to another`, async ({ page }) => {
+      await playScene(page, replies, 'r7-sent');
+      await tapReply(page, 'alice');
+      await expectReplyEnds(page, { 0: header('alice'), 22: prompt('alice') }, '\t\t');
+    });
 
-  test('chat window: a sender pushed out of its 16 tabs gets one round of Tabs, then the reply stops', async ({ page }) => {
-    const senders = ['alice', 'bob', 'carol', ...Array.from({ length: 14 }, (_, i) => `peer${String(i + 1).padStart(2, '0')}`)];
-    await playScene(page, chatFullFx, 'menu', senders);
-    await tapReply(page, 'alice');
-    await expectReplyEnds(page, { 0: '訊息對話  peer14', 22: '丟peer14:' }, '\x12' + '\t'.repeat(17));
-  });
+    test(`${name}: a sender pushed out of its 16 tabs gets one round of Tabs, then the reply stops`, async ({ page }) => {
+      const senders = ['alice', 'bob', 'carol', ...Array.from({ length: 14 }, (_, i) => `peer${String(i + 1).padStart(2, '0')}`)];
+      await playScene(page, full, 'menu', senders);
+      await tapReply(page, 'alice');
+      await expectReplyEnds(page, { 0: header('peer14'), 22: prompt('peer14') }, '\x12' + '\t'.repeat(17));
+    });
+  }
 
   // 新信提示走 screenSettled（App 的 TermBuf 接線），不是 onData 的位元組掃描。
   test('標題列出現「你有新信件」→ 收一則新信提示，不送鍵', async ({ page }) => {

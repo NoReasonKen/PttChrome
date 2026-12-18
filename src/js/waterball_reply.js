@@ -11,10 +11,13 @@
 //     （my_write_get_input 的 watermode > 0 分支）。
 //
 // Since pttbbs d5d1a743 neither exists: ^R opens one full-screen chat window
-// (mbbsd/chat.c#chat_ui_write). Row 0 is the 訊息對話 header (vs_draw_hdr2), row 1
+// (mbbsd/chat.c#chat_ui_write). Row 0 is the header (vs_draw_hdr2), row 1
 // the tabs ([全部] then one per sender, newest first), the second-to-last row the
 // prompt `丟<id>: ` naming whom a sent line goes to (write_ui_prompt), and the
-// last row the 訊息對話 footer. The window opens on the newest unread sender's
+// last row the footer. Header and footer both start with the caption 訊息對話.
+// Since pttbbs 4c674d34 (talk merged into chat messages) the caption is 聊天訊息,
+// the header reads `聊天訊息 <me> → <peer>` and the prompt is `傳給<id>:`; production
+// PTT may still run the old version, so both are recognized. The window opens on the newest unread sender's
 // tab, or on the tab last written to when nothing is unread, so even the newest
 // sender is checked. Tab moves to the next tab and always redraws; a second ^R on
 // a sender's tab redraws nothing, so the window is switched with Tab.
@@ -32,8 +35,10 @@ const OFO_LIST_MARK = '↑反擊對象↓';
 const PANEL_MARK = '訊─息─回─顧';
 const PANEL_FIRST_ROW = 3;
 // chat.c#CHAT_CAP_WRITE (header and footer caption) and PROMPT_STD "丟%s:" + " ".
-const CHAT_CAPTION = '訊息對話';
-const CHAT_PROMPT_RE = /^丟(\S+?): /;
+// Header and footer caption: 訊息對話 (before 4c674d34), 聊天訊息 (after).
+const CHAT_CAPTIONS = ['訊息對話', '聊天訊息'];
+// The prompt naming the target: `丟<id>: ` (before 4c674d34), `傳給<id>:` (after).
+const CHAT_PROMPT_RE = /^(?:丟|傳給)(\S+?):(?:\s|$)/;
 // 一對一模式名單最多 5 人、一般模式回顧最多 7 則；多給一輪就收手。
 export const MAX_SWITCH_STEPS = 8;
 // The chat window keeps at most CHAT_MAX_PEERS = 16 senders plus [全部].
@@ -71,7 +76,7 @@ export function classifyReplyScreen(rows) {
 function classifyChatWindow(rows) {
   const last = rows.length - 1;
   if (last < 2) return undefined;
-  const isCaption = (row) => (row || '').trimStart().startsWith(CHAT_CAPTION);
+  const isCaption = (row) => CHAT_CAPTIONS.some((c) => (row || '').trimStart().startsWith(c));
   if (!isCaption(rows[0]) || !isCaption(rows[last])) return undefined;
   const m = CHAT_PROMPT_RE.exec(rows[last - 1] || '');
   return m ? { mode: 'chat', selected: m[1], panel: false } : null;

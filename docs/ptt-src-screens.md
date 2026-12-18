@@ -25,7 +25,9 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 - 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs a9cb22a6；之前的場景自 babcbce9 起逐位元組未變）；nightly 換成 upstream HEAD 產的。
 - **Screens upstream no longer draws** stay covered from `tests/unit/fixtures/ptt_src_screens_legacy/`: frozen
   snapshots that `generate.sh` and the nightly never rewrite, read by the same `ptt_src_screens.test.js`. They hold
-  the waterball reply prompt, 訊息回顧 panel and one-to-one list from before d5d1a743, because PTT's production
+  the waterball reply prompt, 訊息回顧 panel and one-to-one list from before d5d1a743, and the chat window captioned
+  訊息對話 with the `丟<id>: ` prompt from before 4c674d34 (`waterball_chat_replies`, `waterball_chat_full`; the unit
+  test and `message_inbox.offline.spec.js` replay them as well as the current ones), because PTT's production
   server may still draw them. When upstream replaces a screen the app must still read on PTT, copy the old fixture
   there before regenerating, and keep its assertions under a describe naming the upstream commit that replaced it.
 - **輸出可重現**：driver 定義自己的 `time()`（執行檔的符號蓋過 libc），時間釘在 `FIXED_NOW`；同一份
@@ -80,7 +82,7 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 | `menu_search` | `menu`／24 | `s` | 主功能表的 s ⇒ 選看板 prompt（board） |
 | `mark_read_prompt` | `read:Test`／24 | `v` | 文章列表 v 的「設定所有文章 …」prompt（`markReadPromptShown`）；是輸入欄 ⇒ 逃生送 ^C |
 | `goodbye` | `menu`／24 | `G⏎` `y⏎` | 一鍵登出：主功能表不送逃生鍵、確認 prompt（`isGoodbyeConfirm`）、停留時間是 pressanykey（`isAnyKeyPause`） |
-| `waterball_default` | `wmsg:default`／24 | ^R ^G ^R ×3 | `classifyReplyScreen` on the chat window (d5d1a743): the first ^R opens carol's tab (prompt `丟carol: ` on row 22), ^G moves to [全部], and each ^R there picks an older message, the prompt following carol → bob → alice; `nextReplyStep`. The old 訊息傳過去 prompt and 訊息回顧 panel are kept in `fixtures/ptt_src_screens_legacy/` (see above) |
+| `waterball_default` | `wmsg:default`／24 | ^R ^G ^R ×3 | `classifyReplyScreen` on the chat window (d5d1a743): the first ^R opens carol's tab (prompt `傳給carol:` on row 22, `丟carol: ` before 4c674d34), ^G moves to [全部], and each ^R there picks an older message, the prompt following carol → bob → alice; `nextReplyStep`. The old 訊息傳過去 prompt and 訊息回顧 panel are kept in `fixtures/ptt_src_screens_legacy/` (see above) |
 | `waterball_ofo` | `wmsg:ofo`／24 | ^R Tab ×2 | `classifyReplyScreen`: Tab moves to the next sender's tab, the prompt following carol → bob → alice; the main menu frame is not a reply screen. Upstream has had no one-to-one mode since d5d1a743 (the entry draws the same window); the old 「↑反擊對象↓」 list is kept in `fixtures/ptt_src_screens_legacy/` |
 | `waterball_chat_replies` | `wmsg:default`／24 | eight replies (`chatReply`): ^R or, with the window open, Tab; Tab per tab; `hi⏎` writes; ⏎ on an empty line leaves | Replies tapped in the inbox (`MessageInbox.reply`, `scenePlayer`): the window opens on the newest unread tab, else on the tab left last, or on [全部] (its prompt names the tab first in line); writing moves that tab first; Tab goes past [全部]; with the window still open no ^R is sent; a frame settling twice gets one key. The same frames drive the offline e2e (`message_inbox.offline.spec.js`) |
 | `waterball_chat_full` | `wmsg:default`／24（場景 seed：14 more senders） | ^R Tab ×17 | The window keeps 16 senders (`CHAT_MAX_PEERS`): the oldest (alice) has no tab, so a reply to her stops after one round; bob, the oldest kept, is 15 Tabs on though the tab row no longer shows him |
