@@ -278,7 +278,7 @@ describe("upstream pttbbs 產的說明選單（文章列表的 h）", () => {
     expect(byLabel["閱讀"].keys).toContain("Enter");
     expect(byLabel["回應"].keys).toEqual(["y", "Y"]);
     expect(byLabel["進板"].keys).toEqual(["b", "B"]);
-    expect(byLabel["丟水球"].keys).toEqual(["w", "W"]);
+    expect(byLabel["傳送訊息"].keys).toEqual(["w", "W"]);
   });
 
   test("在說明選單按 ⏎ 不會被當成進板而 arm", () => {
@@ -505,9 +505,10 @@ describe("pttbbs before d5d1a743: the one-to-one waterball list", () => {
 });
 
 // Since d5d1a743 ^R opens one full-screen chat window (chat.c#chat_ui_write):
-// row 0 the 訊息對話 header, row 1 the tabs ([全部] then one per sender, newest
-// first), the prompt `丟<id>: ` on the second-to-last row naming the reply
-// target, and the 訊息對話 footer. These screens are the committed fixtures
+// row 0 the header (聊天訊息 <me> → <peer> since 4c674d34, 訊息對話 before), row 1
+// the tabs ([全部] then one per sender, newest first), the prompt (`傳給<id>:`
+// since 4c674d34, `丟<id>: ` before) on the second-to-last row naming the reply
+// target, and the footer. These screens are the committed fixtures
 // (upstream HEAD); the old prompt and list keep their snapshots above.
 describe("upstream pttbbs's waterball chat window (^R in the default scene)", () => {
   const step = (name) => classifyReplyScreen(screenAt(waterballDefaultFx, name).rowTexts);

@@ -11,10 +11,10 @@
 //   menu:newmail 同上，但有新信（ALERT_NEW_MAIL）
 //   mail         the mailbox (m_read()): seed M rows are mails in tester's mailbox, U rows
 //                other existing users; Ctrl-P and y run upstream's m_send / mailbox_reply
-//   wmsg:<模式>  先收下 seed 的 W 列水球（chat_on_write_deliver），再進主功能表；之後送 ^R 就是
+//   wmsg:<模式>  先收下 seed 的 W 列水球（chat_on_msg_deliver），再進主功能表；之後送 ^R 就是
 //                upstream 的回水球畫面（chat.c#chat_ui_write）。模式 default＝一般水球、ofo＝
-//                一對一（UF_WMSG_OFO；upstream d5d1a743 起只剩統一的聊天視窗、沒有這個旗標，
-//                兩個模式畫面相同）。
+//                一對一（UF_CHAT_OFO；d5d1a743 移除、6116f8a2 加回，
+//                舊版沒有這個旗標時兩個模式畫面相同）。
 // seed 檔（Big5，tab 分隔）：
 //   B <brdname> <class> <desc> <板主 ID，多位用 />[ <flags>] 開一個看板（之後的 A／N 屬於它）；
 //                                                          flags: r=BRD_NOREPLY (replies closed)
@@ -93,10 +93,10 @@ int __wrap_ipc_check_reconnect(void)
 }
 
 // A waterball written in the chat window goes to ipc.svc
-// (common/bbs/message.c#write_message_full → ipc_wmsg_send). generate.sh links
-// with --wrap=ipc_wmsg_send and the driver answers as a service that delivered
+// (common/bbs/message.c#write_message_full → ipc_chatmsg_send). generate.sh links
+// with --wrap=ipc_chatmsg_send and the driver answers as a service that delivered
 // it, so the window records the line and moves its sender's tab first, as on PTT.
-int __wrap_ipc_wmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
+int __wrap_ipc_chatmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
                          uint32_t flags, const char *from_userid, pid_t from_pid,
                          int from_uslot, int msgmode, const char *text)
 {
@@ -183,8 +183,8 @@ static char wb_text[MAX_WB][76];
 static int wb_count = 0;
 
 // 寄件人各佔一個 SHM->uinfo（在線）。PTT 的水球由 ipc.svc 送到收件人的連線，mbbsd 收到時
-// 呼叫 chat.c#chat_on_write_deliver（ptt/pttbbs dc1e813e 起 SHM 的 msgs[] 不再使用）；driver
-// 沒有 ipc.svc，照 IPC 封包（ipc_wmsg_t）的欄位直接交給它。
+// 呼叫 chat.c#chat_on_msg_deliver（ptt/pttbbs dc1e813e 起 SHM 的 msgs[] 不再使用）；driver
+// 沒有 ipc.svc，照 IPC 封包（ipc_chatmsg_t）的欄位直接交給它。
 static void inject_waterballs(void)
 {
     int users = 0;
@@ -198,9 +198,9 @@ static void inject_waterballs(void)
             userinfo_t *u = &SHM->uinfo[slot];
             STRLCPY(u->userid, wb_from[i]);
             u->pid = 10000 + slot;
-            u->wmsg = WMSG_ON;
+            u->chatmsg = CHATMSG_ON;
         }
-        ipc_wmsg_t w;
+        ipc_chatmsg_t w;
         memset(&w, 0, sizeof(w));
         STRLCPY(w.from_userid, wb_from[i]);
         STRLCPY(w.to_userid, currutmp->userid);
@@ -210,7 +210,7 @@ static void inject_waterballs(void)
         w.timestamp = FIXED_NOW;
         STRLCPY(w.text, wb_text[i]);
         w.to_pid = 0; // every session of tester: the driver is the only one
-        if (!chat_on_write_deliver(&w))
+        if (!chat_on_msg_deliver(&w))
             die("deliver waterball");
     }
 }
@@ -507,21 +507,25 @@ int main(int argc, char *argv[])
         pwcuser.userlevel |= PERM_READMAIL;
         register_mail_users();
         currutmp->uid = usernum;
+        // Upstream keeps the new-mail alert per session (mail.c#alerts_get) and
+        // derives it from unread mail in the mailbox on first use; the seeded
+        // mails must not turn the title bar into 「你有新信件」 (only menu:newmail does).
+        alerts_clear(ALERT_NEW_MAIL);
         m_read();
     } else if (strcmp(entry, "menu") == 0) {
         main_menu();
     } else if (strcmp(entry, "menu:newmail") == 0) {
         // 有新信：menu.c#redraw_title 看 ISNEWMAIL 把標題列中段換成「你有新信件」。
-        currutmp->alerts |= ALERT_NEW_MAIL;
+        alerts_add(ALERT_NEW_MAIL);
         main_menu();
     } else if (strncmp(entry, "wmsg:", 5) == 0) {
         if (strcmp(entry + 5, "ofo") == 0) {
-#ifdef UF_WMSG_OFO
-            pwcuser.uflag |= UF_WMSG_OFO;
+#ifdef UF_CHAT_OFO
+            pwcuser.uflag |= UF_CHAT_OFO;
 #endif
         } else if (strcmp(entry + 5, "default") != 0)
             die("wmsg mode");
-        currutmp->wmsg = WMSG_ON;
+        currutmp->chatmsg = CHATMSG_ON;
         // chat.c's ^R key hook opens the reply window only once login is done.
         is_login_ready = 1;
         inject_waterballs();
