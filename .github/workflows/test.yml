@@ -547,7 +547,8 @@ jobs:
           profile: pixel_6
           avd-name: pttchrome_e2e
           emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: node scripts/run-android-e2e.mjs --no-boot --group=${{ matrix.group }}
+          # Keep the test's exit status, then bound the emulator shutdown (see the script's comment).
+          script: node scripts/run-android-e2e.mjs --no-boot --group=${{ matrix.group }}; rc=$?; sh scripts/stop-android-emulator.sh; exit $rc
 
       - name: Runner resources report
         if: always()
