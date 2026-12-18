@@ -4692,7 +4692,22 @@ ListSession.prototype = {
     // that number is not held, _userListFollowedNum).
     this._selectedNum = r.num;
     if (!r.id || this._userListFollowDir() === 0 || Date.now() - r.at > PENDING_VIEWPORT_MAX_MS)
-      this._userListResync = null;
+      this._endUserListFollow();
+  },
+
+  // The selection stops following its user (noteUserListPage). When no row
+  // held has the number it rests on (the list got shorter than that number,
+  // or the wait ran out), it moves to the row nearest that number: the new
+  // last user when the last ones logged off, never the first row held.
+  _endUserListFollow: function() {
+    const num = this._userListFollowedNum();
+    this._userListResync = null;
+    if (num == null) return;
+    let nearest = null;
+    for (const n of this._termBuf.listLineNums || []) {
+      if (n != null && (nearest == null || Math.abs(n - num) < Math.abs(nearest - num))) nearest = n;
+    }
+    if (nearest != null) this._selectedNum = nearest;
   },
 
   // The number the user-list selection rests on while it follows a user
@@ -4845,6 +4860,9 @@ ListSession.prototype = {
       if (up) self._edgeUp = true;
       else self._edgeDown = true;
       self._chainState = null;
+      // The user-list selection followed a number past this edge: no read
+      // brings it, so it ends on the row nearest it (noteUserListPage).
+      if (self._userListResync && self._userListFollowDir() === 0) self._endUserListFollow();
       self._setLoading(false); // an edge-waiting user has their answer
       // A confirmed bottom edge un-gates the pinned tail (windowVisibleSequence)
       // — repaint so 置底文 appear, exactly like native's last page.

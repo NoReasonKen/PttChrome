@@ -1179,6 +1179,23 @@ describe("a user-list selection following a number it does not hold", () => {
     s._userListResync.num = 45;
     expect(s.getListView().cursorAbs).toBe(4);
   });
+  test("a number past the list's known end: the selection ends on the nearest row, not the first", () => {
+    const { s } = following();
+    s._selectedNum = 60;
+    s._userListResync.num = 60;
+    s._edgeDown = true;
+    s.noteUserListPage(false, null);
+    expect(s._userListResync).toBeNull();
+    expect(s._selectedNum).toBe(59);
+    expect(s.getListView().cursorAbs).toBe(18);
+  });
+  test("a follow that runs out ends on the row nearest the number", () => {
+    const { s } = following();
+    s._userListResync.at = Date.now() - 60000;
+    s.noteUserListPage(false, null);
+    expect(s._userListResync).toBeNull();
+    expect(s._selectedNum).toBe(41);
+  });
   test("another list still shows the nearest row when its selection is not held", () => {
     const { s } = demandSession({ numStart: 41, count: 19 });
     s._selectedNum = 10;

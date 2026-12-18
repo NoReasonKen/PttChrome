@@ -131,6 +131,25 @@ test.describe('the user list follows PTT\'s snapshot', () => {
     expect(marked).toEqual([10]);
   });
 
+  test('a selected last user who logged off leaves the selection on the new last user', async ({ page }) => {
+    await enterAndFill(page, 60);
+    await ptt.sendKey(page, 'End');
+    await idle(page);
+    expect((await cards(page)).filter((c) => c.mark).map((c) => c.id)).toEqual(['user060']);
+    // Number 60 no longer exists: the list is two users shorter.
+    await logOff(page, 'user010');
+    await logOff(page, 'user060');
+    // `q` asks PTT for user060, who is no longer online: PTT draws its list
+    // again, from the new snapshot.
+    await ptt.sendKey(page, 'q');
+    await page.waitForFunction(() => window.__app.userQuery.phase === 'idle');
+    await userListActive(page);
+    await expect.poll(() => loaded(page)).toBeGreaterThanOrEqual(58);
+    await idle(page);
+    await expectPttRows(page);
+    expect((await cards(page)).filter((c) => c.mark || c.lit).map((c) => c.num)).toEqual([58]);
+  });
+
   test('while the list is read again toward the selected number, no other user is selected or queried', async ({ page }) => {
     await enterAndFill(page, 60);
     await ptt.sendKey(page, 'Home');
