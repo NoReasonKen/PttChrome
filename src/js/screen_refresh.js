@@ -12,7 +12,9 @@
 //             先存 crs_ln、getkeep 還原 ⇒ 游標原地；不經 Read() ⇒ 不出進板畫面。
 //   看板列表：/⏎（空白／原關鍵字）⇒ board.c#board_cmd_search_keyword：brdnum=-1 ＋ reload
 //             ⇒ 未讀旗標（check_newpost 只在載入時算）與人氣一起重算，ctx->curr 保留。
-//             熱門看板不收 /（vmsg「熱門看板模式下不支援…」）⇒ 第二步的 ⏎ 正好關掉訊息，明講不支援。
+//             即時熱門看板不收 /（vmsg「熱門看板模式下不支援…」）⇒ 第二步的 ⏎ 關掉訊息，
+//             接著離開再從進來的那一列重新進入（#411，list_refresh.js 的 reenter）。
+// The key sequences live in list_refresh.js.
 //   文章：    aid_navigation.refresh()（取 AID → s<板>⏎ → #AID⏎ → ⏎，還原閱讀位置）。
 //   首頁儀表板（主功能表上的面板畫著時）：重抓我的最愛（home_dashboard.fetchFavorites：
 //             Ctrl+Z f → 讀頁 → q）。面板收起後的原生主功能表不接。
@@ -27,12 +29,8 @@ import { boardListContextKind, classifyBoardListScreen } from './board_list_pars
 import { OWNER_ARTICLE_LIST } from './list_render_owner';
 import { parseBoardKey, boardNameFromKey, isMailListTitleRow, isUserListTitleRow } from './screen_titles';
 import { footerCaption } from './screen_captions';
-import {
-  isSearchPromptFrame,
-  searchGateFacts,
-  submitSerializedSteps
-} from './article_search';
-import { landedOnBoard, SLOW_STEP_BUDGET } from './aid_navigation';
+import { searchGateFacts, submitSerializedSteps } from './article_search';
+import { HOT_BOARDS_PARENT, listRefreshSteps } from './list_refresh';
 import { serializedOpHint } from './serialized_op_gate';
 import { readValuesWithDefault } from './pref_storage';
 import { HINT_ERROR } from './status_hint';
@@ -46,9 +44,6 @@ export const DEFAULT_REFRESH_MIN_INTERVAL_SEC = 5;
 // 新版 caption 分得出來（read.c#i_read_caption）；舊版一律「文章選讀」分不出來，
 // 那種畫面重整會回到完整列表（docs 記為已知限制）。
 const LEAVES_ON_S = ['系列文章', '文摘列表'];
-
-export const BOARD_KEYWORD_PROMPT = '請輸入看板中文關鍵字';
-const HOT_BOARD_REJECT = '熱門看板模式下不支援';
 
 // 這一幀能重整成什麼。純函式（facts 同 article_search.searchGateFacts）。
 //   opts.articleBoard：目前文章的看板（term_view._articleBoard）
@@ -119,81 +114,6 @@ export function refreshCooldownLeftMs(lastAt, now, minSec) {
   if (!lastAt || !(sec > 0)) return 0;
   const left = lastAt + sec * 1000 - now;
   return left > 0 ? left : 0;
-}
-
-// 文章列表：s → 等 CompleteBoard prompt → 板名⏎ → 等落回同板的乾淨列表。
-// 分兩步的理由同 article_search.buildSearchSteps：s 沒被接受時，板名的每個字母都會
-// 落回列表變成指令。第二步是進板（enter_board 讀 .DIR），預算同 AID 跳文的進板那一步。
-export function buildArticleListRefreshSteps(board, cb) {
-  const c = cb || {};
-  const boardLower = String(board).toLowerCase();
-  return [
-    {
-      keys: 's',
-      kind: 'refresh-open',
-      expect: function(snapshot, facts) {
-        return isSearchPromptFrame('board', facts || {});
-      },
-      onFail: c.onFail
-    },
-    {
-      keys: board + '\r',
-      kind: 'refresh-submit',
-      ...SLOW_STEP_BUDGET,
-      expect: function(snapshot, facts) {
-        return landedOnBoard(facts, boardLower);
-      },
-      onDone: c.onDone,
-      onFail: c.onFail
-    }
-  ];
-}
-
-export function isBoardKeywordPromptFrame(facts) {
-  const rowTexts = (facts && facts.rowTexts) || [];
-  const rows = (facts && facts.rows) || rowTexts.length;
-  return (
-    facts.curY === rows - 2 &&
-    (rowTexts[rows - 2] || '').indexOf(BOARD_KEYWORD_PROMPT) === 0
-  );
-}
-
-// 看板列表：/ → 等關鍵字 prompt（或熱門看板的拒絕訊息）→ ⏎。
-// ⏎ 對兩種畫面都對：prompt 上是「用原關鍵字送出」＝ reload；拒絕訊息上是
-// pressanykey 的那一鍵。cb.onDone(hot) 的 hot ＝熱門看板（沒有重整到）。
-export function buildBoardListRefreshSteps(cb) {
-  const c = cb || {};
-  let hot = false;
-  return [
-    {
-      keys: '/',
-      kind: 'refresh-open',
-      expect: function(snapshot, facts) {
-        const f = facts || {};
-        if (isBoardKeywordPromptFrame(f)) return true;
-        const rowTexts = f.rowTexts || [];
-        for (let r = 0; r < rowTexts.length; ++r) {
-          if ((rowTexts[r] || '').indexOf(HOT_BOARD_REJECT) >= 0) {
-            hot = true;
-            return true;
-          }
-        }
-        return false;
-      },
-      onFail: c.onFail
-    },
-    {
-      keys: '\r',
-      kind: 'refresh-submit',
-      expect: function(snapshot, facts) {
-        return !!classifyBoardListScreen(facts || {});
-      },
-      onDone: function() {
-        if (c.onDone) c.onDone(hot);
-      },
-      onFail: c.onFail
-    }
-  ];
 }
 
 export function refreshTargetOf(core) {
@@ -375,11 +295,41 @@ ScreenRefresh.prototype = {
       this._hint('指令處理中，請稍候再重新整理');
       return false;
     }
+    return this._refreshList(target, this._listPlan(target));
+  },
+
+  // What refreshing the list `target` runs (list_refresh.js#listRefreshSteps).
+  _listPlan: function(target) {
+    const core = this._core;
+    if (target.kind === 'article-list') return { list: 'article', board: target.board };
+    const bs = core.boardListSession;
+    return {
+      list: 'board',
+      strategy: 'inPlace',
+      // What 即時熱門看板 shows as once entered again, should PTT refuse to
+      // reload it in place (#411).
+      variant: classifyBoardListScreen(searchGateFacts(core))?.variant ?? null,
+      park: bs?.readingPosition?.()?.cursorNum ?? null,
+      facts: () => searchGateFacts(core)
+    };
+  },
+
+  // A pull on a board list held after its reenter failed (#411): the reenter
+  // runs again from where PTT is (BoardListSession#retry).
+  _retryReenter: function(plan) {
+    return this._refreshList({ kind: 'board-list' }, { ...plan, strategy: 'reenter' }, { noSync: true });
+  },
+
+  _refreshList: function(target, plan, opts) {
+    const core = this._core;
+    const self = this;
     // 閱讀紀錄（決策表 'list-refresh'／'board-list-refresh'）：游標本來就原地
     // （getkeep／ctx->curr），視野也要回到原處，而不是 PTT 的 20 列分頁。
     // An article list keeps the reader's viewport, not PTT's page around the
     // selection (#279): the list session says where PTT's cursor is parked so
     // that the landing holds it, and the bookmark verifies against that row.
+    // A board list entered again is parked on the reader's row
+    // (list_refresh.js#refreshParkTarget).
     const rr = recordFor(core);
     const ls = target.kind === 'article-list' ? core.listSession : null;
     const list = ls && ls.refreshPosition ? ls.refreshPosition() : null;
@@ -387,36 +337,41 @@ ScreenRefresh.prototype = {
       target.kind === 'article-list' ? 'list-refresh' : 'board-list-refresh',
       list ? { list: list, listOwner: ls } : undefined
     );
-    const fail = function() {
-      rr.end(bm, 'fail');
-      self._hint('重新整理失敗', 0, HINT_ERROR);
-    };
-    const steps =
-      target.kind === 'article-list'
-        ? buildArticleListRefreshSteps(target.board, {
-            onDone: function() {
-              rr.end(bm, 'done');
-              self._hint('已重新整理', 1200);
-            },
-            onFail: fail
-          })
-        : buildBoardListRefreshSteps({
-            onDone: function(hot) {
-              rr.end(bm, 'done');
-              if (hot) self._hint('熱門看板不支援重新整理（PTT 限制）');
-              else self._hint('已重新整理', 1200);
-            },
-            onFail: fail
-          });
+    const bs = core.boardListSession;
+    if (plan.list === 'board') {
+      // From the leave on, PTT no longer shows the reader's list: a failure
+      // holds it with this retry (BoardListSession#leavingForRefresh).
+      plan.onLeave = function() {
+        bs?.leavingForRefresh?.({
+          parentVariant: HOT_BOARDS_PARENT,
+          retry: function() {
+            return self._retryReenter(plan);
+          }
+        });
+      };
+    }
+    const steps = listRefreshSteps(plan, {
+      onDone: function(outcome) {
+        rr.end(bm, 'done');
+        if (outcome === 'reentered') bs?.reentered?.();
+        self._hint('已重新整理', 1200);
+      },
+      onFail: function() {
+        rr.end(bm, 'fail');
+        self._hint('重新整理失敗', 0, HINT_ERROR);
+      }
+    });
     // 列表好讀／看板列表接管中走凍結交易、落地即回（resumeOnLanding）：兩條的最後一步
     // 都從 prompt 送出（CompleteBoard／關鍵字 prompt），落點是重畫完的列表。少了它就是
     // 「切原生 → prompt 畫給使用者看 → 空等靜置探針 → 切回」，畫面翻面兩次。
+    // The reenter's last step parks the cursor on the list entered again.
     if (
       submitSerializedSteps(core, steps, {
         kind: 'refresh',
         flag: 'refreshInFlight',
         resumeOnLanding: true,
-        parkCursor: list ? list.cursorNum : undefined
+        parkCursor: list ? list.cursorNum : undefined,
+        noSync: !!(opts && opts.noSync)
       })
     )
       return true;

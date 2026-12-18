@@ -196,6 +196,8 @@ const changePttList = (page, depth, { add = [], remove = [], rename = {}, insert
         }
         return send(bytes);
       };
+      // 即時熱門看板 loads anew on each entry (phone_ptt.js#enterHot).
+      ptt.onEnterHot = () => reload(ptt.state.stack.length);
     }
     (ptt.pending[depth] = ptt.pending[depth] || []).push(change);
   }, { depth, change: { add, remove, rename, insertAt } });
