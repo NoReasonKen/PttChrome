@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# 同一個 PR 更新（新 push、update-branch）時取消還在跑的舊 run：舊 run 佔著 runner slot，
+# 新 run 會在後面排 15 分鐘以上。群組只含 PR 編號，不影響其他 PR 與 deploy.yml。
+concurrency:
+  group: pr-test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   test:
     uses: ./.github/workflows/test.yml
