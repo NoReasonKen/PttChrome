@@ -12,6 +12,7 @@ const ptt = require('../helpers/ptt');
 const { bootThreadBoard, listActive, watchScreen, stopWatching } = require('../helpers/thread_jump');
 const { revealArticleDrawer } = require('../helpers/article_gestures');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
+const { startTrace, attachTrace } = require('../helpers/debug_trace');
 
 const MAIN = '.main:not([data-stack-layer])';
 const NOT_FOLLOWED = /PTT 沒有跟著|PTT did not follow/;
@@ -71,10 +72,16 @@ const holdReplies = page => page.evaluate(() => {
   const gate = window.__replyGate = { held: [], open: false };
   app.onData = data => {
     if (gate.open) deliver(data);
-    else gate.held.push(data);
+    else {
+      gate.held.push(data);
+      window.__traceAdd?.('frame.held', { held: gate.held.length });
+    }
   };
   gate.release = () => {
-    if (gate.held.length) deliver(gate.held.shift());
+    if (gate.held.length) {
+      deliver(gate.held.shift());
+      window.__traceAdd?.('frame.released', { held: gate.held.length });
+    }
   };
   gate.openAll = () => {
     gate.open = true;
@@ -114,10 +121,13 @@ const MOMENTS = {
   'while the veil fades': { fading: true }
 };
 
+test.afterEach(({ page }, testInfo) => attachTrace(page, testInfo));
+
 async function openThenBack(page, list, moment, back) {
   await list.read(page);
   await idle(page);
   await recordHints(page);
+  await startTrace(page);
   await holdReplies(page);
   // The pull's open (pull_next_article: a release past the threshold).
   expect(await page.evaluate(() => window.__app.nextArticle.openFromPull())).toBe(true);

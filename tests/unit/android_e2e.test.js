@@ -418,7 +418,7 @@ describe("test.yml: Android e2e groups", () => {
   test("one matrix cell per group, each running its group straight through the runner", () => {
     const groups = /group: \[([^\]]*)\]/.exec(body)[1].split(",").map((g) => g.trim());
     expect(groups.sort()).toEqual(Object.keys(ANDROID_E2E_GROUPS).sort());
-    expect(body).toMatch(/script: node scripts\/run-android-e2e\.mjs --no-boot --group=\$\{\{ matrix\.group \}\}\s*$/m);
+    expect(body).toMatch(/script: node scripts\/run-android-e2e\.mjs --no-boot --group=\$\{\{ matrix\.group \}\}; rc=\$\?; sh scripts\/stop-android-emulator\.sh; exit \$rc\s*$/m);
     expect(body).not.toMatch(/continue-on-error/);
     expect(body).not.toMatch(/e2e\.exit|\|\| true/);
   });

@@ -15,35 +15,52 @@ async function bootGestureArticle(page, options = {}) {
   });
 }
 
-async function beginArticleTouch(page, point) {
+// Steps of the virtual clock (see `virtualClock` below): a phone's touchscreen
+// reports about every 16 ms.
+const VIRTUAL_STEP_S = 0.016;
+// Longer than the fling window (ARTICLE_FLING_WINDOW_MS), so a held release is no fling.
+const VIRTUAL_HOLD_S = 0.13;
+
+// `virtualClock: true` stamps every touch event with its own time (start, then
+// +16 ms per move), which Chrome takes as the pointer event's `timeStamp`. The
+// gesture classifier (a long press after 450 ms without 16 px, the fling
+// window) reads that time, so with it the harness's own latency (CDP round
+// trips, frame waits, reads between moves) cannot turn a slow test run into a
+// long press. Without it the events carry the real time, as before.
+async function beginArticleTouch(page, point, { virtualClock = false } = {}) {
   const session = await cdp(page);
   const points = point => [{ id: 0, x: point.x, y: point.y }];
-  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(point) });
+  let now = Date.now() / 1000;
+  const stamp = (advance = VIRTUAL_STEP_S) => (virtualClock ? { timestamp: (now += advance) } : {});
+  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(point), ...(virtualClock ? { timestamp: now } : {}) });
   return {
     async move(point) {
-      await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(point) });
+      await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(point), ...stamp() });
       await nextFrames(page);
     },
     async release({ cancel = false, pause = true } = {}) {
       // Hold still past the velocity window to test distance without a fling.
-      if (pause) await page.evaluate(async () => {
+      let hold = {};
+      if (pause && virtualClock) hold = stamp(VIRTUAL_HOLD_S);
+      else if (pause) await page.evaluate(async () => {
         const start = performance.now();
         while (performance.now() - start < 130) await new Promise(requestAnimationFrame);
       });
-      await session.send('Input.dispatchTouchEvent', { type: cancel ? 'touchCancel' : 'touchEnd', touchPoints: [] });
+      await session.send('Input.dispatchTouchEvent', { type: cancel ? 'touchCancel' : 'touchEnd', touchPoints: [], ...(virtualClock && !pause ? stamp() : hold) });
       await nextFrames(page);
     },
     async second(point) {
       await session.send('Input.dispatchTouchEvent', {
         type: 'touchStart',
-        touchPoints: [{ id: 0, ...point }, { id: 1, x: point.x + 30, y: point.y + 30 }]
+        touchPoints: [{ id: 0, ...point }, { id: 1, x: point.x + 30, y: point.y + 30 }],
+        ...stamp()
       });
       await nextFrames(page);
     }
   };
 }
 
-async function revealArticleDrawer(page) {
+async function revealArticleDrawer(page, { virtualClock = false } = {}) {
   const width = page.viewportSize().width;
   const main = await waitRectStable(page, '.main');
   let y = main.top + Math.min(100, main.height / 2);
@@ -55,7 +72,7 @@ async function revealArticleDrawer(page) {
     return r && r.height ? r.top : null;
   });
   if (cardTop != null && y > cardTop - 8) y = Math.max(main.top + 16, cardTop - 16);
-  const contact = await beginArticleTouch(page, { x: width - 24, y });
+  const contact = await beginArticleTouch(page, { x: width - 24, y }, { virtualClock });
   await contact.move({ x: width - 40, y });
   await contact.move({ x: 12, y });
   await contact.release();
