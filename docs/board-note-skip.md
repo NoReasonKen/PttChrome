@@ -70,6 +70,9 @@ A board with a running poll asks its poll question right after its notes
 [不再詢問]. The skip never answers it: `boardNoteDecision` returns `poll` and
 the skip hands the question to the poll prompt (`src/js/board_poll_page.js`),
 which shows it as the new board page's content in place of the loading state.
+It spans the window's full width, and the terminal under it stays the loading
+page until PTT draws the article list, so neither its edges nor a right swipe
+uncover PTT's own screen.
 Each choice (投票 / 不要再問 / 晚點再說) is sent only after the prompt sees PTT still
 asking the same question; Back, a right swipe, ←, Esc and q mean 晚點再說. A
 backtick the home batch typed into the question's field is cleared by the

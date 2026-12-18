@@ -43,6 +43,8 @@ import { isBrowserClipboardEvent } from './term_keyboard';
 import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
 
 const SOURCE = 'boardPoll';
+// The terminal's class while it is the loading page under the prompt.
+const UNDER_CLASS = 'boardPollUnder';
 const HINT_MS = 3000;
 // The keys meaning 晚點再說: the leave keys, and PTT's own [N] and Enter.
 const LATER_KEYS = ['ArrowLeft', 'Escape', 'q', 'Enter', 'n', 'N'];
@@ -201,7 +203,17 @@ export class BoardPoll {
       this._root = null;
       return false;
     }
+    this._holdLoading(true);
     return true;
+  }
+
+  // The new board's page under the prompt is still loading: PTT draws its
+  // article list only after the answer, so the terminal shows none of PTT's
+  // screens there (a swipe on the prompt uncovers it, and the vote's page
+  // leaves over it). Over the article list (`b`) the held list stays.
+  _holdLoading(on) {
+    const main = this.core.view?.mainDisplay;
+    if (main && !this._held) main.classList.toggle(UNDER_CLASS, on);
   }
 
   _fill() {
@@ -256,7 +268,9 @@ export class BoardPoll {
     const shell = this._shell;
     this._shell = null;
     this._root = null;
-    if (shell) shell.close(false);
+    if (!shell) return;
+    this._holdLoading(false);
+    shell.close(false);
   }
 
   // ---- Choices ----

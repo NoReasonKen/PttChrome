@@ -13,8 +13,9 @@
 const { test, expect } = require('@playwright/test');
 const {
   bootPhonePtt, boardCard, tapCard, tapAt, androidBack, pttWhere, pttPolls, quiet, holdPtt, releasePtt,
-  readerSees, appBar
+  readerSees, appBar, swipeBack
 } = require('../helpers/phone_ptt');
+const { installPaintedFrameProbe } = require('../helpers/layout');
 
 const SIZE = 30;
 const ROWS = ['Polled', 'Other', 'Noted', 'Polls'];
@@ -74,6 +75,39 @@ async function enter(page, board) {
   await tapCard(page, boardCard(page, board));
 }
 
+// From now on, while the prompt is there, what each painted frame shows at
+// the page's left edge and middle: the prompt, the new board's loading page
+// (the terminal with nothing of its own showing) or something the terminal
+// draws (PTT's screen, or a list it still holds).
+async function sampleBeneath(page) {
+  await installPaintedFrameProbe(page);
+  await page.evaluate(() => {
+    window.__beneath = [];
+    const sample = () => {
+      if (!document.querySelector('.boardPollPage')) return;
+      const main = window.__app.view.mainDisplay;
+      const y = window.innerHeight / 2;
+      for (const x of [2, document.documentElement.clientWidth / 2]) {
+        const hit = document.elementFromPoint(x, y);
+        window.__beneath.push(!hit ? 'none' : hit.closest('.boardPollPage') ? 'prompt'
+          : hit === main ? 'loading' : main.contains(hit) ? 'terminal' : 'other');
+      }
+    };
+    window.__paintedFrame.add(sample);
+  });
+}
+
+// A swipe right on the prompt means 晚點再說: as it follows the finger and
+// until PTT draws the article list, the new board's loading page shows
+// beneath it, never anything the terminal draws.
+async function swipeShowsLoading(page, board) {
+  await sampleBeneath(page);
+  await swipeBack(page);
+  await articleList(page, board);
+  const seen = await page.evaluate(() => window.__beneath);
+  expect([...new Set(seen.filter(w => w !== 'prompt'))], 'only the loading page shows beneath').toEqual(['loading']);
+}
+
 test('晚點再說 goes on to the article list, and Back from it shows the board list at once', async ({ page }) => {
   await bootPhonePtt(page, WORLD);
   await enter(page, 'Polled');
@@ -83,6 +117,15 @@ test('晚點再說 goes on to the article list, and Back from it shows the board
   await expect(choice(page, 'skip')).toBeVisible();
   await tapAt(page, choice(page, 'later'));
   await articleList(page, 'Polled');
+  expect((await pttPolls(page)).answers).toEqual([{ board: 'Polled', answer: '' }]);
+  await backShowsBoardList(page);
+});
+
+test('a swipe right on the prompt: the new board\'s loading page shows beneath it until the article list', async ({ page }) => {
+  await bootPhonePtt(page, WORLD);
+  await enter(page, 'Polled');
+  await promptShows(page, 'Polled');
+  await swipeShowsLoading(page, 'Polled');
   expect((await pttPolls(page)).answers).toEqual([{ board: 'Polled', answer: '' }]);
   await backShowsBoardList(page);
 });
@@ -380,6 +423,15 @@ test.describe('from the home dashboard', () => {
     await promptCovers(page);
     await staysAsked(page);
     await laterThenBackHome(page);
+  });
+
+  test('a 好讀我的最愛 button, then a swipe right on the prompt: the loading page shows beneath, not PTT\'s screen', async ({ page }) => {
+    await bootPhonePtt(page, HOME_WORLD);
+    await tapAt(page, page.locator('#homeDashboard [data-home-board="Polled"]'));
+    await promptShows(page, 'Polled');
+    await swipeShowsLoading(page, 'Polled');
+    await androidBack(page);
+    await expect(page.locator('#homeDashboard [data-home-board="Polled"]')).toBeVisible({ timeout: 1500 });
   });
 
   test('the dashboard\'s search: the prompt covers the page, and 晚點再說 then Back shows the dashboard', async ({ page }) => {
