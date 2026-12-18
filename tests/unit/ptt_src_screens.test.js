@@ -9,8 +9,8 @@
 // Checked-in snapshots come from pttbbs a9cb22a6 (earlier scenes unchanged since babcbce9);
 // the nightly workflow replaces them with screens generated from upstream HEAD.
 // fixtures/ptt_src_screens_legacy keeps screens upstream no longer draws (the
-// waterball reply prompt and one-to-one list before d5d1a743); generate.sh and the
-// nightly leave them alone.
+// waterball reply prompt and one-to-one list before d5d1a743, the 訊息對話 chat
+// window before 4c674d34); generate.sh and the nightly leave them alone.
 import { screenAt, scenePlayer } from "./helpers/src_screens";
 import { classifyListScreen } from "../../src/js/list_session";
 import { boardEntryArms, boardNoteDecision } from "../../src/js/board_note_skip";
@@ -45,6 +45,8 @@ import waterballDefaultFx from "./fixtures/ptt_src_screens/waterball_default.jso
 import waterballOfoFx from "./fixtures/ptt_src_screens/waterball_ofo.json";
 import legacyWaterballDefaultFx from "./fixtures/ptt_src_screens_legacy/waterball_default.json";
 import legacyWaterballOfoFx from "./fixtures/ptt_src_screens_legacy/waterball_ofo.json";
+import legacyChatRepliesFx from "./fixtures/ptt_src_screens_legacy/waterball_chat_replies.json";
+import legacyChatFullFx from "./fixtures/ptt_src_screens_legacy/waterball_chat_full.json";
 import mainMenuNewMailFx from "./fixtures/ptt_src_screens/main_menu_newmail.json";
 import pushFx from "./fixtures/ptt_src_screens/push.json";
 import { classifyReplyScreen, nextReplyStep } from "../../src/js/waterball_reply";
@@ -783,6 +785,37 @@ describe("replying from the inbox on PTT before d5d1a743 (legacy frames)", () =>
     expect(ptt.sent).toEqual([R, R]);
     ptt.settle();
     expect([ptt.sent, ptt.frame, watching()]).toEqual([[R, R, R], "ofo-3", 0]);
+  });
+});
+
+// Between d5d1a743 and 4c674d34 the same window was captioned 訊息對話 with a
+// `訊息對話  <peer>` header and the prompt `丟<id>: `; production PTT may still
+// draw it (frozen frames in fixtures/ptt_src_screens_legacy).
+describe("replying from the inbox on PTT before 4c674d34 (the 訊息對話 chat window, legacy frames)", () => {
+  test("the window and its prompt are recognized", () => {
+    const rows = screenAt(legacyChatRepliesFx, "r1-open").rowTexts;
+    expect(rows[0].trim().startsWith("訊息對話")).toBe(true);
+    expect(rows[22].startsWith("丟carol: ")).toBe(true);
+    expect(promptOf(legacyChatRepliesFx, "r1-open")).toEqual({ mode: "chat", selected: "carol", panel: false });
+    expect(promptOf(legacyChatRepliesFx, "r2-all").selected).toBe("bob");
+    expect(promptOf(legacyChatRepliesFx, "r1-exit")).toBe(null);
+  });
+
+  test("an earlier sender: ^R, one Tab; a second reply Tabs past [全部]", () => {
+    const { ptt, tap, watching } = tapReply(legacyChatRepliesFx, "menu", "bob");
+    ptt.settle();
+    expect([ptt.sent, ptt.frame]).toEqual([[R, TAB], "r1-bob"]);
+    ptt.type("hi\r");
+    ptt.type("\r");
+    tap("carol");
+    ptt.settle();
+    expect([ptt.sent, ptt.frame, watching()]).toEqual([[R, TAB, R, TAB, TAB, TAB], "r2-carol", 0]);
+  });
+
+  test("alice pushed out of the 16 tabs: once around the 17 tabs, then the reply stops", () => {
+    const { ptt, watching } = tapReply(legacyChatFullFx, "menu", "alice", { senders: FULL_SENDERS });
+    ptt.settle();
+    expect([ptt.sent, ptt.frame, watching()]).toEqual([[R, ...Array(17).fill(TAB)], "tab-17", 0]);
   });
 });
 
