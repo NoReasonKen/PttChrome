@@ -2041,9 +2041,10 @@ ListSession.prototype = {
   },
 
   // The held row the selection rests on (cells, as PTT painted it), or null:
-  // nothing held or selected, or a pinned row is selected.
+  // nothing held or selected, a pinned row is selected, or the user-list
+  // selection follows a user not found yet (_userListFollowedNum).
   selectedListRow: function() {
-    if (this._selectedNum == null) return null;
+    if (this._selectedNum == null || this._userListFollowedNum() != null) return null;
     const idx = (this._termBuf.listLineNums || []).indexOf(this._selectedNum);
     return idx < 0 ? null : (this._termBuf.listLines || [])[idx] || null;
   },
@@ -4458,7 +4459,7 @@ ListSession.prototype = {
     // guard with _seed), then the upward background fill takes over (the demand
     // chain's onDone falls back to _maybeFill). A user list whose selection
     // reads its number with one jump does that first (_userListFollowJump).
-    if (this._userListFollowJump() == null) this._demandDownIfWindowShort();
+    if (this._userListFollowJump() == null && this._userListSeekDir() === 0) this._demandDownIfWindowShort();
     this._maybeFill();
   },
 
@@ -4533,6 +4534,13 @@ ListSession.prototype = {
     const followJump = this._userListFollowJump();
     if (followJump != null) {
       if (this._queue.idle) this._enqueueUserListFollowJump(followJump);
+      return;
+    }
+    // PTT's page at that number did not list the user: read on page by page
+    // toward PTT's new page (_userListSeekDir).
+    const seek = this._userListSeekDir();
+    if (seek !== 0) {
+      if (this._queue.idle) this._enqueuePrefetch(seek < 0, 'fill');
       return;
     }
     // 往上補把待還原的錨帶進來之後，下方可能還不夠捲到它（見 _demandDownIfWindowShort）。
@@ -4696,7 +4704,7 @@ ListSession.prototype = {
       // own the queue, and its end reads more pages only when it was a prefetch.
       setTimeout(() => {
         if (this.state !== 'active') return;
-        if (this._userListFollowJump() == null) this._demandDownIfWindowShort();
+        if (this._userListFollowJump() == null && this._userListSeekDir() === 0) this._demandDownIfWindowShort();
         this._maybeFill();
       }, 0);
     }
@@ -4721,7 +4729,8 @@ ListSession.prototype = {
     // Not listed yet: the number it had (getListView highlights no card while
     // that number is not held, _userListFollowedNum).
     this._selectedNum = r.num;
-    if (!r.id || this._userListFollowDir() === 0 || Date.now() - r.at > PENDING_VIEWPORT_MAX_MS)
+    if (!r.id || (this._userListFollowDir() === 0 && this._userListSeekDir() === 0) ||
+        Date.now() - r.at > PENDING_VIEWPORT_MAX_MS)
       this._endUserListFollow();
     // The page paired with the read in flight would read on from this page;
     // the jump to the number replaces it (_userListFollowJump).
@@ -4744,14 +4753,16 @@ ListSession.prototype = {
   },
 
   // The number the user-list selection rests on while it follows a user
-  // (noteUserListPage) and no row held has that number, else null. Until then
-  // no card is the selection: none is highlighted (getListView), a query asks
-  // for nobody (selectedListRow) and the first ↑/↓ lands next to the number
-  // (_moveSelection).
+  // (noteUserListPage) and no row held has that number, or the row there is
+  // another user and the list still reads on toward them (_userListSeekDir),
+  // else null. Until then no card is the selection: none is highlighted
+  // (getListView), a query asks for nobody (selectedListRow) and the first
+  // ↑/↓ lands next to the number (_moveSelection).
   _userListFollowedNum: function() {
     const r = this._userListResync;
     if (!r || r.num == null || r.num !== this._selectedNum) return null;
-    return (this._termBuf.listLineNums || []).indexOf(r.num) < 0 ? r.num : null;
+    const held = (this._termBuf.listLineNums || []).indexOf(r.num) >= 0;
+    return !held || this._userListSeekDir() !== 0 ? r.num : null;
   },
 
   // The first position in `seq` numbered past `num` (seq.length when none
@@ -4783,12 +4794,17 @@ ListSession.prototype = {
   // (_userListFollowJump). PTT's page there joins the rows held, which keep
   // only the rows around it (term_view's prune pivots on the selection), and
   // the selection moves to the user if the page lists them
-  // (noteUserListPage). The follow ends with this page: a page that lists
-  // the number and not the user leaves the selection on the number, and a
-  // jump PTT parks on its last user before the number is the list's end,
-  // where the selection moves to that user (_endUserListFollow).
+  // (noteUserListPage). A page that lists the number and not the user: the
+  // user moved toward PTT's new page, and the list reads on page by page
+  // toward it, as the follow read before the jump (_userListSeekDir). A jump
+  // PTT parks on its last user before the number is the list's end, where
+  // the selection moves to that user (_endUserListFollow).
   _enqueueUserListFollowJump: function(num) {
     this._breakChain();
+    // The rows held are PTT's new page: read back toward its edge nearest the
+    // number, the pages the read before the jump would have crossed.
+    const dir = this._userListFollowDir();
+    this._userListResync.seek = { dir: -dir, until: bufferEdgeNum(this._termBuf.listLineNums || [], dir) };
     const self = this;
     this._enqueue({
       keys: String(num) + '\r',
@@ -4807,9 +4823,10 @@ ListSession.prototype = {
       onDone: function(r) {
         self._serverNum = r.landed;
         if (r.landed < num && r.last) self._edgeDown = true;
-        self._endUserListFollow();
+        const seeking = self._userListSeekDir() !== 0;
+        if (!seeking) self._endUserListFollow();
         self._forceRedraw();
-        self._demandDownIfWindowShort();
+        if (!seeking) self._demandDownIfWindowShort();
         self._maybeFill();
       },
       onFail: function() {
@@ -4818,6 +4835,22 @@ ListSession.prototype = {
         self._forceRedraw();
       }
     });
+  },
+
+  // After the jump to the followed number found another user there
+  // (_enqueueUserListFollowJump): the way to read on toward PTT's new page,
+  // -1 up or 1 down, while the rows held do not reach it yet; 0 otherwise,
+  // or at the list's edge that way.
+  _userListSeekDir: function() {
+    const r = this._userListResync;
+    if (!r || !r.seek || r.seek.until == null) return 0;
+    const nums = this._termBuf.listLineNums || [];
+    if (nums.indexOf(r.num) < 0) return 0;
+    const dir = r.seek.dir;
+    const edge = bufferEdgeNum(nums, dir);
+    if (dir > 0) return edge + 1 < r.seek.until && !this._edgeDown && !this._stallDown ? 1 : 0;
+    if (dir < 0) return edge - 1 > r.seek.until && !this._edgeUp && !this._stallUp ? -1 : 0;
+    return 0;
   },
 
   // While the selection follows a user (noteUserListPage) whose number is not
@@ -6528,7 +6561,7 @@ ListSession.prototype = {
     let next;
     switch (op) {
       case 'up':
-        if (followed != null) next = Math.max(this._userListPastPos(seq, followed) - 1, 0);
+        if (followed != null) next = Math.max(this._userListPastPos(seq, followed - 1) - 1, 0);
         else if (cursor <= 0) {
           // read.c KEY_UP 在第一列 wrap 到 last_line（板尾）——板尾未確認就得先問。
           if (!this._edgeDown) return this._requestEnd();

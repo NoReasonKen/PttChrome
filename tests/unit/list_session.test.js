@@ -1206,6 +1206,21 @@ describe("a user-list selection following a number it does not hold", () => {
 
 // PTT's user-list page around its cursor (#441): numbers `first`..`last` on
 // rows 3 on, the cursor parked on number `cursor`.
+const userId = (n) => `user${String(n).padStart(3, "0")}`;
+// A user-list row: the number, then the user ID from column 10.
+const userRow = (n, id) => [...(String(n).padStart(6) + "    " + id).padEnd(80)].map((ch) => ({ ch, isLeadByte: false }));
+// PTT's rows first..last join (or, with `replace`, replace) the rows held, as
+// term_view's accumulation and prune leave them; idAt(n) is PTT's user at n.
+function holdUsers(termBuf, first, last, idAt, replace = false) {
+  const nums = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+  if (replace) {
+    termBuf.listLineNums.splice(0, termBuf.listLineNums.length);
+    termBuf.listLines.splice(0, termBuf.listLines.length);
+  }
+  termBuf.listLineNums.push(...nums);
+  termBuf.listLines.push(...nums.map((n) => userRow(n, idAt(n))));
+}
+
 function userListFacts(first, last, cursor) {
   const nums = new Array(24).fill(null);
   for (let n = first; n <= last; ++n) nums[3 + n - first] = n;
@@ -1252,7 +1267,7 @@ describe("a user list read back after a new snapshot", () => {
   const following = (num, topNum) => {
     const env = userList(41, 19);
     env.s._selectedNum = num;
-    env.s._userListResync = { id: "user", num, at: Date.now() };
+    env.s._userListResync = { id: userId(num), num, at: Date.now() };
     env.s._pendingViewport = { topNum, topPinnedKey: null, scrollFrac: 0, adopted: true, at: Date.now() };
     return env;
   };
@@ -1277,13 +1292,56 @@ describe("a user list read back after a new snapshot", () => {
     s._maybeFill();
     const jump = enqueued[0];
     // The landing page replaced the rows held (term_view's prune).
-    termBuf.listLineNums.splice(0, termBuf.listLineNums.length, ...Array.from({ length: 19 }, (_, i) => i + 1));
+    holdUsers(termBuf, 1, 19, userId, true);
+    s.noteUserListPage(false, null);
     const r = jump.expect(null, userListFacts(1, 19, 10));
     expect(r).toBeTruthy();
     jump.onDone(r);
     expect(s._userListResync).toBeNull();
     expect(s._selectedNum).toBe(10);
     expect(s._edgeDown).toBe(false);
+  });
+
+  // Two users logged in above user019 (PTT's new page 41-59 held): PTT's
+  // page at 19 lists another user there.
+  const twoAbove = (n) => (n <= 2 ? `newcomer${n}` : userId(n - 2));
+  const pushedPast = (idAt = twoAbove) => {
+    const env = following(19, 11);
+    env.s._maybeFill();
+    const jump = env.enqueued[0];
+    holdUsers(env.termBuf, 1, 19, idAt, true);
+    env.s.noteUserListPage(false, null);
+    jump.onDone(jump.expect(null, userListFacts(1, 19, 19)));
+    return env;
+  };
+
+  test("PTT's page at the number lists another user: the list reads on toward PTT's new page, no card the selection", () => {
+    const { s, enqueued } = pushedPast();
+    expect(s._userListResync).not.toBeNull();
+    expect(s._selectedNum).toBe(19);
+    expect(s.getListView().cursorAbs).toBe(-1);
+    expect(s.selectedListRow()).toBeNull();
+    expect(enqueued.slice(1).map((c) => c.kind)).toEqual(["prefetch-anchor-down", "prefetch-down"]);
+  });
+
+  test("the next page lists the user: the selection moves to them at their new number", () => {
+    const { s, termBuf } = pushedPast();
+    holdUsers(termBuf, 20, 38, twoAbove);
+    s.noteUserListPage(false, null);
+    expect(s._userListResync).toBeNull();
+    expect(s._selectedNum).toBe(21);
+  });
+
+  test("the pages up to PTT's new page do not list the user: the selection stays on the number", () => {
+    const { s, termBuf } = pushedPast((n) => `other${n}`);
+    holdUsers(termBuf, 20, 38, (n) => `other${n}`);
+    s.noteUserListPage(false, null);
+    expect(s._userListResync).not.toBeNull();
+    holdUsers(termBuf, 39, 40, (n) => `other${n}`);
+    s.noteUserListPage(false, null);
+    expect(s._userListResync).toBeNull();
+    expect(s._selectedNum).toBe(19);
+    expect(s.selectedListRow()).not.toBeNull();
   });
 
   test("PTT clamps the jump to its last user: the selection ends there and the list's end is known", () => {
