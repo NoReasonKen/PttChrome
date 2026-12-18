@@ -86,7 +86,54 @@ const offlineSpecGroups = [
       { project: "offline", spec: "tests/e2e/offline/aid_jump.offline.spec.js" },
     ],
   },
+  {
+    name: "message inbox",
+    files: new Set(["src/js/message_inbox.js", "src/js/waterball_reply.js"]),
+    prefixes: [],
+    specs: [{ project: "offline", spec: "tests/e2e/offline/message_inbox.offline.spec.js" }],
+  },
 ];
+
+const offlineSpecDirectory = "tests/e2e/offline/";
+const scriptExtension = /\.(?:[cm]?js|jsx?|ts)$/;
+const relativeLiteral = /(['"`])(\.{1,2}\/[^'"`\n$]+)\1/g;
+
+// Repo paths named by relative string literals in `source` (require, import, readFileSync, path.join parts).
+function relativeReferences(file, source) {
+  return [...source.matchAll(relativeLiteral)].map(match => path.posix.join(path.posix.dirname(file), match[2]));
+}
+
+// Ordinary offline specs that read a staged data file (not a script) directly or through one helper.
+// `read(repoPath)` returns a file's text or null; `specs` lists tests/e2e/offline/*.offline.spec.js paths.
+export function fixtureOfflineSpecs(staged, specs, read) {
+  const data = staged.filter(file => file.startsWith("tests/") && !scriptExtension.test(file));
+  if (!data.length) return [];
+  const hits = ref => data.includes(ref);
+  const helperText = new Map();
+  const readHelper = ref => {
+    for (const candidate of [ref, `${ref}.js`, `${ref}/index.js`]) {
+      if (!candidate.startsWith("tests/e2e/helpers/") || !scriptExtension.test(candidate)) continue;
+      if (!helperText.has(candidate)) helperText.set(candidate, read(candidate));
+      if (helperText.get(candidate) != null) return [candidate, helperText.get(candidate)];
+    }
+    return null;
+  };
+  const selected = [];
+  for (const spec of specs) {
+    const source = read(spec);
+    if (source == null) continue;
+    const refs = relativeReferences(spec, source);
+    const viaHelper = refs.some(ref => {
+      const helper = readHelper(ref);
+      return helper && relativeReferences(helper[0], helper[1]).some(hits);
+    });
+    if (refs.some(hits) || viaHelper) {
+      const mobile = path.posix.basename(spec).startsWith("mobile_");
+      selected.push({ project: mobile ? "offline-mobile" : "offline", spec });
+    }
+  }
+  return selected;
+}
 
 export function assertOfflineSpecs(root, selections) {
   if (!Array.isArray(selections)) throw new Error("Offline specs must be a list of project/spec selections.");
@@ -118,7 +165,14 @@ const groupMatches = (group, file) => group.files.has(file) || group.prefixes.so
 export function requiredOfflineSpecs(root) {
   const changed = stagedFiles(root);
   const matches = group => changed.some(file => groupMatches(group, file));
-  return offlineSpecGroups.filter(matches).flatMap(group => group.specs).map(selection => ({ ...selection }));
+  const grouped = offlineSpecGroups.filter(matches).flatMap(group => group.specs).map(selection => ({ ...selection }));
+  const specDirectory = path.join(root, offlineSpecDirectory);
+  const specs = fs.existsSync(specDirectory)
+    ? fs.readdirSync(specDirectory).filter(name => name.endsWith(".offline.spec.js")).sort().map(name => offlineSpecDirectory + name)
+    : [];
+  const read = file => { try { return fs.readFileSync(path.join(root, file), "utf8"); } catch { return null; } };
+  const all = [...grouped, ...fixtureOfflineSpecs(changed, specs, read)];
+  return [...new Map(all.map(selection => [`${selection.project}:${selection.spec}`, selection])).values()];
 }
 
 // Staged src/js files that no offlineSpecGroups entry covers (they select no offline spec).
