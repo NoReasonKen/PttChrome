@@ -366,7 +366,8 @@ jobs:
           profile: pixel_6
           avd-name: pttchrome_e2e
           emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: node scripts/run-android-e2e.mjs --no-boot --group=${{ matrix.group }} --repeat-each="$ANDROID_REPEAT" ${GREP:+--grep "$GREP" --pass-with-no-tests}
+          # Keep the test's exit status, then bound the emulator shutdown (same as test.yml).
+          script: node scripts/run-android-e2e.mjs --no-boot --group=${{ matrix.group }} --repeat-each="$ANDROID_REPEAT" ${GREP:+--grep "$GREP" --pass-with-no-tests}; rc=$?; sh scripts/stop-android-emulator.sh; exit $rc
       - name: Upload failure artifacts
         if: failure()
         uses: actions/upload-artifact@v7

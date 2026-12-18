@@ -4,7 +4,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { assertChecks, assertOfflineSpecs, parseOptions, receiptPath, requiredOfflineSpecs,
-  runOfflineSpec, selectOfflineSpecs, snapshot, validate, verifyReceipt } from "../../scripts/verify-commit.mjs";
+  runOfflineSpec, selectOfflineSpecs, snapshot, uncoveredSources, uncoveredSourceWarning, validate, verifyReceipt } from "../../scripts/verify-commit.mjs";
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 let root;
@@ -363,4 +363,23 @@ test("commit validation requests a fresh server while ordinary Playwright use re
     delete require.cache[configPath];
     vi.unstubAllEnvs();
   }
+});
+
+describe("offline spec group coverage warning", () => {
+  it("lists staged src/js files that no group covers", () => {
+    expect(uncoveredSources(["src/js/page_route.js", "src/js/zz_unlisted_module.js", "README.md", "src/css/other.css"]))
+      .toEqual(["src/js/zz_unlisted_module.js"]);
+    expect(uncoveredSourceWarning(["src/js/zz_unlisted_module.js"]))
+      .toContain("No offline spec group covers: src/js/zz_unlisted_module.js");
+  });
+
+  it("stays quiet when every staged source is covered or none is staged", () => {
+    expect(uncoveredSourceWarning(["src/js/page_route.js", "docs/local-validation.md"])).toBe("");
+    expect(uncoveredSourceWarning([])).toBe("");
+  });
+
+  it.each(["page_route", "twin_rows", "list_session", "held_list", "aid_navigation", "next_article"])(
+    "covers core module %s by at least one group", name => {
+      expect(uncoveredSources([`src/js/${name}.js`])).toEqual([]);
+    });
 });

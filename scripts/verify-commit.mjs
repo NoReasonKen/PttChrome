@@ -112,10 +112,25 @@ export function assertOfflineSpecs(root, selections) {
   }
 }
 
+const stagedFiles = root => git(root, "diff", "--cached", "--name-only", "-z").split("\0").filter(Boolean);
+const groupMatches = (group, file) => group.files.has(file) || group.prefixes.some(prefix => file.startsWith(prefix));
+
 export function requiredOfflineSpecs(root) {
-  const changed = git(root, "diff", "--cached", "--name-only", "-z").split("\0");
-  const matches = group => changed.some(file => group.files.has(file) || group.prefixes.some(prefix => file.startsWith(prefix)));
+  const changed = stagedFiles(root);
+  const matches = group => changed.some(file => groupMatches(group, file));
   return offlineSpecGroups.filter(matches).flatMap(group => group.specs).map(selection => ({ ...selection }));
+}
+
+// Staged src/js files that no offlineSpecGroups entry covers (they select no offline spec).
+export function uncoveredSources(files, groups = offlineSpecGroups) {
+  return files.filter(file => file.startsWith("src/js/") && !groups.some(group => groupMatches(group, file)));
+}
+
+export function uncoveredSourceWarning(files, groups = offlineSpecGroups) {
+  const uncovered = uncoveredSources(files, groups);
+  return uncovered.length
+    ? `No offline spec group covers: ${uncovered.join(", ")} - consider --offline-spec or adding a group to offlineSpecGroups`
+    : "";
 }
 
 export function selectOfflineSpecs(root, requested = []) {
@@ -218,6 +233,8 @@ export function validate(root, checks, run = args => execute(root, args), option
   fs.rmSync(destination, { force: true });
   run(["lint-staged"]);
   const before = snapshot(root);
+  const warning = uncoveredSourceWarning(stagedFiles(root));
+  if (warning) console.warn(`Warning: ${warning}`);
   if (offlineSpecs.length) console.log(`Offline specs: ${offlineSpecs.map(selection => `${selection.project}:${selection.spec}`).join(", ")}`);
   run(["test:unit"]);
   for (const check of checks) run([check]);

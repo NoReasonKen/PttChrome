@@ -32,7 +32,10 @@ recording, triage, and measurement projects are rejected.
 Staged changes to certain shared sources automatically add the offline specs
 that depend on them. The source-to-spec table lives in `verify-commit.mjs`
 (`offlineSpecGroups`); extend it alongside changes to shared entry points and
-their consumers. Current groups:
+their consumers. When a staged `src/js/` file matches no group, `verify:commit`
+prints a `No offline spec group covers: ...` warning (it does not fail or change
+the selection): add `--offline-spec` for the specs it affects, or add a group.
+Current groups:
 
 - the floating-tools host or renderer: the desktop recording and lights-on
   specs, and the mobile recording-on-home and floating-tools specs;
