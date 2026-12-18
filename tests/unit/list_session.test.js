@@ -1204,6 +1204,101 @@ describe("a user-list selection following a number it does not hold", () => {
   });
 });
 
+// PTT's user-list page around its cursor (#441): numbers `first`..`last` on
+// rows 3 on, the cursor parked on number `cursor`.
+function userListFacts(first, last, cursor) {
+  const nums = new Array(24).fill(null);
+  for (let n = first; n <= last; ++n) nums[3 + n - first] = n;
+  return { kind: "clean-list", nums, cursorRowNum: cursor, curY: 3 + cursor - first, curX: 0, rows: 24 };
+}
+
+// The user list read back after PTT's new snapshot (#441): no wait when PTT
+// clamps a jump to its new last user, and one number jump to the number the
+// selection follows.
+describe("a user list read back after a new snapshot", () => {
+  const userList = (numStart, count) => {
+    const env = demandSession({ numStart, count });
+    env.s._boardName = USER_LIST_KEY;
+    return env;
+  };
+  const demandDown = (env) => {
+    env.s._topNum = 50;
+    env.s._selectedNum = 50;
+    env.s._maybeDemand(1);
+    expect(env.enqueued.map((c) => c.kind)).toEqual(["prefetch-anchor-down", "prefetch-down"]);
+    return env.enqueued[0];
+  };
+
+  test("a jump PTT clamped to its new last user is the list's end at once", () => {
+    const env = userList(41, 20);
+    const anchor = demandDown(env);
+    const r = anchor.expect(null, userListFacts(41, 59, 59));
+    expect(r).toEqual({ clamped: true, landed: 59 });
+    anchor.onDone(r);
+    expect(env.s._edgeDown).toBe(true);
+    expect(env.queue.pendingKindFlushed).toBe("prefetch");
+  });
+
+  test("short of the number but not on PTT's last row, or on an article list: still the ordinary check", () => {
+    const anchor = demandDown(userList(41, 20));
+    expect(anchor.expect(null, { ...userListFacts(41, 59, 55) })).toBe(false);
+    const article = demandSession({ numStart: 41, count: 20 });
+    article.s._topNum = 50;
+    article.s._selectedNum = 50;
+    article.s._maybeDemand(1);
+    expect(article.enqueued[0].expect(null, userListFacts(41, 59, 59))).toBe(false);
+  });
+
+  const following = (num, topNum) => {
+    const env = userList(41, 19);
+    env.s._selectedNum = num;
+    env.s._userListResync = { id: "user", num, at: Date.now() };
+    env.s._pendingViewport = { topNum, topPinnedKey: null, scrollFrac: 0, adopted: true, at: Date.now() };
+    return env;
+  };
+
+  test("the reader saw the selection: one number jump to it", () => {
+    const { s, enqueued } = following(10, 3);
+    s._maybeFill();
+    expect(enqueued.map((c) => [c.kind, c.keys])).toEqual([["prefetch-follow", "10\r"]]);
+    expect(enqueued[0].fullRepaint).toBe(true);
+  });
+
+  test("the reader looks elsewhere: the list reads on page by page and the view stays", () => {
+    const { s, enqueued } = following(10, 45);
+    s._pendingViewport = null;
+    s._topNum = 45;
+    s._maybeFill();
+    expect(enqueued[0].kind).toBe("prefetch-anchor-up");
+  });
+
+  test("the jump lands on the number: the follow ends there", () => {
+    const { s, enqueued, termBuf } = following(10, 3);
+    s._maybeFill();
+    const jump = enqueued[0];
+    // The landing page replaced the rows held (term_view's prune).
+    termBuf.listLineNums.splice(0, termBuf.listLineNums.length, ...Array.from({ length: 19 }, (_, i) => i + 1));
+    const r = jump.expect(null, userListFacts(1, 19, 10));
+    expect(r).toBeTruthy();
+    jump.onDone(r);
+    expect(s._userListResync).toBeNull();
+    expect(s._selectedNum).toBe(10);
+    expect(s._edgeDown).toBe(false);
+  });
+
+  test("PTT clamps the jump to its last user: the selection ends there and the list's end is known", () => {
+    const { s, enqueued } = following(62, 55);
+    s._maybeFill();
+    const jump = enqueued[0];
+    expect(jump.keys).toBe("62\r");
+    const r = jump.expect(null, userListFacts(41, 59, 59));
+    jump.onDone(r);
+    expect(s._userListResync).toBeNull();
+    expect(s._selectedNum).toBe(59);
+    expect(s._edgeDown).toBe(true);
+  });
+});
+
 // Leaving the list for a menu ends only the list session's own commands
 // (#325): the mailbox jump's space over PTT's notice, queued by the run that
 // passed the list, still goes out and is answered.

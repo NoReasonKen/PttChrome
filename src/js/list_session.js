@@ -1051,6 +1051,13 @@ const CMD_HARD_MS = 1200; // absolute cap from send (never re-armed)
 // Background prefetch legs: slightly wider (they hold nothing hostage) but
 // still far under the queue's 10s default.
 const PREFETCH_HARD_MS = 1500;
+
+// The number on the last numbered row of PTT's list page (facts.nums), or
+// null: the row PTT parks a jump past its last row on.
+function lastPageNum(facts) {
+  for (let r = facts.rows - 2; r >= 3; --r) if (facts.nums && facts.nums[r] != null) return facts.nums[r];
+  return null;
+}
 // native-key / native-paste deliberately keep a LONG window: they do not freeze
 // anything (the native mirror is already on screen) and their only job is to
 // hold functionMode's settle absorption until their own response lands. Cutting
@@ -3245,7 +3252,7 @@ ListSession.prototype = {
     const kind = this._queue.inFlightKind;
     if (kind === 'prefetch-up' || kind === 'prefetch-anchor-up') return -1;
     if (kind === 'prefetch-down' || kind === 'prefetch-anchor-down') return 1;
-    if (kind === 'jump-end' || kind === 'jump-home' || kind === 'jump-number') return 0;
+    if (kind === 'jump-end' || kind === 'jump-home' || kind === 'jump-number' || kind === 'prefetch-follow') return 0;
     return null;
   },
 
@@ -4449,8 +4456,9 @@ ListSession.prototype = {
     // server frame) — the window would render blank rows until the user
     // happens to press a key. Fill the visible window downward FIRST (shared
     // guard with _seed), then the upward background fill takes over (the demand
-    // chain's onDone falls back to _maybeFill).
-    this._demandDownIfWindowShort();
+    // chain's onDone falls back to _maybeFill). A user list whose selection
+    // reads its number with one jump does that first (_userListFollowJump).
+    if (this._userListFollowJump() == null) this._demandDownIfWindowShort();
     this._maybeFill();
   },
 
@@ -4519,6 +4527,14 @@ ListSession.prototype = {
       return;
     }
     if (this.state !== 'active') return;
+    // The user-list selection follows a number the reader saw
+    // (_userListFollowJump): one jump reads PTT's page there, before
+    // anything else is read.
+    const followJump = this._userListFollowJump();
+    if (followJump != null) {
+      if (this._queue.idle) this._enqueueUserListFollowJump(followJump);
+      return;
+    }
     // 往上補把待還原的錨帶進來之後，下方可能還不夠捲到它（見 _demandDownIfWindowShort）。
     if (this._pendingViewport && this._queue.idle) this._demandDownIfWindowShort();
     // The selection follows a user whose number is not held yet
@@ -4680,7 +4696,7 @@ ListSession.prototype = {
       // own the queue, and its end reads more pages only when it was a prefetch.
       setTimeout(() => {
         if (this.state !== 'active') return;
-        this._demandDownIfWindowShort();
+        if (this._userListFollowJump() == null) this._demandDownIfWindowShort();
         this._maybeFill();
       }, 0);
     }
@@ -4707,6 +4723,9 @@ ListSession.prototype = {
     this._selectedNum = r.num;
     if (!r.id || this._userListFollowDir() === 0 || Date.now() - r.at > PENDING_VIEWPORT_MAX_MS)
       this._endUserListFollow();
+    // The page paired with the read in flight would read on from this page;
+    // the jump to the number replaces it (_userListFollowJump).
+    else if (resynced && this._userListFollowJump() != null) this._queue.flushPendingKind('prefetch');
   },
 
   // The selection stops following its user (noteUserListPage). When no row
@@ -4743,6 +4762,62 @@ ListSession.prototype = {
     let pos = 0;
     while (pos < seq.length && !(nums[seq[pos]] > num)) pos++;
     return pos;
+  },
+
+  // The number the user-list selection follows (noteUserListPage) when the
+  // reader saw it as PTT's new page replaced the rows: the reader's top row
+  // (the view still to restore, else the view now) is at most a page above
+  // it. The list reads PTT's page at that number with one jump
+  // (_enqueueUserListFollowJump), however far it is from the rows held.
+  // Else null: the reader looks elsewhere, and the list reads on page by
+  // page toward the number (_maybeFill), keeping the rows around their view.
+  _userListFollowJump: function() {
+    if (this._userListFollowDir() === 0) return null;
+    const num = this._userListResync.num;
+    const top = this._pendingViewport ? this._pendingViewport.topNum : this._topNum;
+    if (top == null || num < top || num >= top + this._bodyRows()) return null;
+    return num;
+  },
+
+  // One number jump to the number the user-list selection follows
+  // (_userListFollowJump). PTT's page there joins the rows held, which keep
+  // only the rows around it (term_view's prune pivots on the selection), and
+  // the selection moves to the user if the page lists them
+  // (noteUserListPage). The follow ends with this page: a page that lists
+  // the number and not the user leaves the selection on the number, and a
+  // jump PTT parks on its last user before the number is the list's end,
+  // where the selection moves to that user (_endUserListFollow).
+  _enqueueUserListFollowJump: function(num) {
+    this._breakChain();
+    const self = this;
+    this._enqueue({
+      keys: String(num) + '\r',
+      kind: 'prefetch-follow',
+      expect: function(snap, facts) {
+        // Jump-landing park fingerprint, as the prefetch anchor's.
+        if (facts.cursorRowNum == null || facts.curY < 3 || facts.curY > facts.rows - 2 || facts.curX > 1)
+          return false;
+        return { landed: facts.cursorRowNum, last: facts.cursorRowNum === lastPageNum(facts) };
+      },
+      // 跳號腿一律 fullRepaint（詳見 _enqueueCursorSyncJump）.
+      fullRepaint: true,
+      timeoutMs: CMD_PROBE_AFTER_MS,
+      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
+      hardTimeoutMs: PREFETCH_HARD_MS,
+      onDone: function(r) {
+        self._serverNum = r.landed;
+        if (r.landed < num && r.last) self._edgeDown = true;
+        self._endUserListFollow();
+        self._forceRedraw();
+        self._demandDownIfWindowShort();
+        self._maybeFill();
+      },
+      onFail: function() {
+        self._serverNum = null;
+        self._endUserListFollow();
+        self._forceRedraw();
+      }
+    });
   },
 
   // While the selection follows a user (noteUserListPage) whose number is not
@@ -4893,18 +4968,28 @@ ListSession.prototype = {
       return;
     }
     if (!chained) {
+      const users = this.isUserList();
       this._enqueue({
         keys: String(base) + '\r',
         kind: up ? 'prefetch-anchor-up' : 'prefetch-anchor-down',
         expect: function(snap, facts) {
           // Jump-landing park fingerprint (protocol §4 ✚: bottom row stays
           // empty → never clean-list; a \f redraw would not change that, §6).
-          return (
-            facts.cursorRowNum === base &&
-            facts.curY >= 3 &&
-            facts.curY <= facts.rows - 2 &&
-            facts.curX <= 1
-          );
+          if (facts.curY < 3 || facts.curY > facts.rows - 2 || facts.curX > 1) return false;
+          if (facts.cursorRowNum === base) return true;
+          // The user list got shorter than the row asked for (#441): PTT
+          // parks the jump on its new last user, the list's end, known at
+          // once instead of after the probe's wait. Only the user list: an
+          // article list renumbered under the jump is not at its end.
+          if (
+            users &&
+            !up &&
+            facts.cursorRowNum != null &&
+            facts.cursorRowNum < base &&
+            facts.cursorRowNum === lastPageNum(facts)
+          )
+            return { clamped: true, landed: facts.cursorRowNum };
+          return false;
         },
         // 跳號腿一律 fullRepaint（詳見 _enqueueCursorSyncJump）.
         fullRepaint: true,
@@ -4915,8 +5000,18 @@ ListSession.prototype = {
         timeoutMs: CMD_PROBE_AFTER_MS,
         probeTimeoutMs: CMD_PROBE_WINDOW_MS,
         hardTimeoutMs: PREFETCH_HARD_MS,
-        onDone: function() {
+        onDone: function(r) {
+          if (r && r.clamped) {
+            self._serverNum = r.landed;
+            markEdge();
+            self._queue.flushPendingKind('prefetch');
+            self._maybeFill();
+            return;
+          }
           self._serverNum = base;
+          // A user list's new snapshot dropped the paired page
+          // (noteUserListPage): the list reads on from here.
+          if (users && self._queue.idle) self._maybeFill();
         },
         // Anchor failed (article deleted / weird screen): drop the queued page
         // command too — paging from an unknown position is exactly the bug.
