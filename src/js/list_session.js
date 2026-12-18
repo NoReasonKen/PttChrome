@@ -4688,11 +4688,32 @@ ListSession.prototype = {
       this._userListResync = null;
       return;
     }
-    // Not listed yet: the number it had (getListView shows the nearest row
-    // while that number is not held).
+    // Not listed yet: the number it had (getListView highlights no card while
+    // that number is not held, _userListFollowedNum).
     this._selectedNum = r.num;
     if (!r.id || this._userListFollowDir() === 0 || Date.now() - r.at > PENDING_VIEWPORT_MAX_MS)
       this._userListResync = null;
+  },
+
+  // The number the user-list selection rests on while it follows a user
+  // (noteUserListPage) and no row held has that number, else null. Until then
+  // no card is the selection: none is highlighted (getListView), a query asks
+  // for nobody (selectedListRow) and the first ↑/↓ lands next to the number
+  // (_moveSelection).
+  _userListFollowedNum: function() {
+    const r = this._userListResync;
+    if (!r || r.num == null || r.num !== this._selectedNum) return null;
+    return (this._termBuf.listLineNums || []).indexOf(r.num) < 0 ? r.num : null;
+  },
+
+  // The first position in `seq` numbered past `num` (seq.length when none
+  // is). With no card the selection (_userListFollowedNum), ↓ lands there
+  // and ↑ just before it: next to the number followed.
+  _userListPastPos: function(seq, num) {
+    const nums = this._termBuf.listLineNums || [];
+    let pos = 0;
+    while (pos < seq.length && !(nums[seq[pos]] > num)) pos++;
+    return pos;
   },
 
   // While the selection follows a user (noteUserListPage) whose number is not
@@ -6051,6 +6072,10 @@ ListSession.prototype = {
   getListView: function() {
     const seq = this._sequence();
     if (!seq.length) return null;
+    // The user list reads on toward the number its selection follows
+    // (noteUserListPage): no card held is that user, so none is highlighted,
+    // and the selection stays on the number (a query asks for nobody).
+    if (this._userListFollowedNum() != null) return { seq: seq, cursorAbs: -1, cursorPos: -1 };
     const cursor = this._cursorPos(seq);
     // 每幀把游標寫回內容錨（snap 之後可能換了一列）。捲動錨**不在這裡寫**：它
     // 的真相源是 DOM 的 scrollTop，由 captureScrollAnchor 在重繪前擷取。
@@ -6364,6 +6389,7 @@ ListSession.prototype = {
   //     PgUp 若先瞬移回游標再翻一頁會很怪，而游標可見時與 read.c 語意一致。
   // serverOp 的判準一字未改（read.c:842-880 的邊界條件）。
   _moveSelection: function(op, opts) {
+    const followed = this._userListFollowedNum();
     this._userListResync = null;
     this._userListReturn = null;
     const seq = this._sequence();
@@ -6375,14 +6401,16 @@ ListSession.prototype = {
     let next;
     switch (op) {
       case 'up':
-        if (cursor <= 0) {
+        if (followed != null) next = Math.max(this._userListPastPos(seq, followed) - 1, 0);
+        else if (cursor <= 0) {
           // read.c KEY_UP 在第一列 wrap 到 last_line（板尾）——板尾未確認就得先問。
           if (!this._edgeDown) return this._requestEnd();
           next = len - 1;
         } else next = cursor - 1;
         break;
       case 'down':
-        next = Math.min(cursor + 1, len - 1); // read.c KEY_DOWN：到底不 wrap
+        if (followed != null) next = Math.min(this._userListPastPos(seq, followed), len - 1);
+        else next = Math.min(cursor + 1, len - 1); // read.c KEY_DOWN：到底不 wrap
         break;
       case 'pgup':
         next = Math.max(0, top - this._pageRows());

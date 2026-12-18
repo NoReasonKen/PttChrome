@@ -49,6 +49,12 @@ async function readingStops(page) {
     return same;
   }, { intervals: [1000], timeout: 20000 }).toBe(true);
 }
+const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
+// The user `id` logs off: PTT's next page no longer lists them.
+const logOff = (page, id) => page.evaluate((id) => {
+  const { users } = window.__userListServer;
+  users.splice(users.findIndex((u) => u.id === id), 1);
+}, id);
 // Every fourth user is hidden from the reader.
 const everyFourth = (count) => Array.from({ length: Math.floor(count / 4) }, (_, i) => 4 * (i + 1));
 
@@ -108,11 +114,11 @@ test.describe('the user list follows PTT\'s snapshot', () => {
     await ptt.sendKey(page, 'Home');
     await idle(page);
     for (let i = 0; i < 9; i++) await ptt.sendKey(page, 'ArrowDown');
+    // The arrows can read on below the rows held: PTT answers that from the
+    // list as it is before user010 logs off (the next test answers it after).
+    await idle(page);
     expect((await cards(page)).filter((c) => c.mark).map((c) => c.id)).toEqual(['user010']);
-    await page.evaluate(() => {
-      const { users } = window.__userListServer;
-      users.splice(users.findIndex((u) => u.id === 'user010'), 1);
-    });
+    await logOff(page, 'user010');
     // `q` asks PTT for user010, who is no longer online: PTT draws its list
     // again, from the new snapshot.
     await ptt.sendKey(page, 'q');
@@ -123,6 +129,42 @@ test.describe('the user list follows PTT\'s snapshot', () => {
     await expectPttRows(page);
     const marked = (await cards(page)).filter((c) => c.mark).map((c) => c.num);
     expect(marked).toEqual([10]);
+  });
+
+  test('while the list is read again toward the selected number, no other user is selected or queried', async ({ page }) => {
+    await enterAndFill(page, 60);
+    await ptt.sendKey(page, 'Home');
+    await idle(page);
+    // PTT answers the reading the arrows start only after user010 logged off:
+    // its page is from the new snapshot and lists users 41-59, so the rows
+    // held are dropped and the list is read again up toward number 10.
+    await page.evaluate(() => { window.__userListServer.state.held = []; });
+    for (let i = 0; i < 9; i++) await ptt.sendKey(page, 'ArrowDown');
+    expect((await cards(page)).filter((c) => c.mark).map((c) => c.id)).toEqual(['user010']);
+    await expect.poll(() => page.evaluate(() => window.__userListServer.state.held.length)).toBeGreaterThan(0);
+    await logOff(page, 'user010');
+    await page.evaluate(() => window.__userListServer.release());
+    // The moment the rows are replaced, PTT's next answers are kept back.
+    await page.waitForFunction(() => {
+      const replaced = !(window.__app.buf.listLineNums || []).includes(10);
+      if (replaced) window.__userListServer.state.held = window.__userListServer.state.held || [];
+      return replaced;
+    });
+    const shown = await cards(page);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.filter((c) => c.mark || c.lit)).toEqual([]);
+    const sent = await sentCount(page);
+    await ptt.sendKey(page, 'q');
+    await expect(page.locator('.ListHint')).toHaveText(await text(page, 'userQuery_gone'));
+    expect(await page.evaluate(() => window.__app.userQuery.phase)).toBe('idle');
+    expect(await page.evaluate((from) => window.__userListSent.slice(from).filter((keys) => keys.includes('Q')), sent)).toEqual([]);
+    // Once number 10 is read again, the selection is on it.
+    await page.evaluate(() => window.__userListServer.release());
+    await expect.poll(() => loaded(page)).toBeGreaterThanOrEqual(59);
+    await idle(page);
+    await expectPttRows(page);
+    expect((await cards(page)).filter((c) => c.mark).map((c) => c.num)).toEqual([10]);
+    expect(await page.evaluate(() => window.__userListServer.state.surface)).toBe('list');
   });
 });
 

@@ -28,7 +28,7 @@ import {
 import { LIST_HEADER_ROWS } from "../../src/js/list_window";
 import { recordFor } from "../../src/js/reading_record";
 import { recordSearchResults } from "../../src/js/search_results_context";
-import { MAIL_LIST_KEY } from "../../src/js/screen_titles";
+import { MAIL_LIST_KEY, USER_LIST_KEY } from "../../src/js/screen_titles";
 import { LIST_CARD_ROWS } from "../../src/js/mobile_layout";
 
 
@@ -1133,6 +1133,59 @@ function demandSession({ numStart = 100, count = 60, rowText = null } = {}) {
   s._boardName = "C_Chat";
   return { s, enqueued, queue, nums, loading, banners, termBuf, offsets };
 }
+
+// The user list read again from PTT's new snapshot (#432): the rows held are
+// PTT's page 41-59, and the selection follows number 10, which none of them
+// has yet. No card is selected meanwhile: none is highlighted, the selection
+// stays on 10 (a query asks for nobody), and ↑/↓ land next to it.
+describe("a user-list selection following a number it does not hold", () => {
+  const following = () => {
+    const env = demandSession({ numStart: 41, count: 19 });
+    env.s._boardName = USER_LIST_KEY;
+    env.s._selectedNum = 10;
+    env.s._userListResync = { id: "user010", num: 10, at: Date.now() };
+    return env;
+  };
+  test("no card is highlighted and the selection stays on the number", () => {
+    const { s } = following();
+    const view = s.getListView();
+    expect(view.seq.length).toBe(19);
+    expect(view.cursorAbs).toBe(-1);
+    expect(s._selectedNum).toBe(10);
+    expect(s.selectedListRow()).toBeNull();
+  });
+  test("↓ and ↑ land on the card nearest the number", () => {
+    for (const op of ["down", "up"]) {
+      const { s } = following();
+      s._moveSelection(op);
+      expect(s._selectedNum).toBe(41);
+      expect(s.getListView().cursorAbs).toBe(0);
+    }
+  });
+  test("a number past the rows held: ↓ and ↑ land on the last card", () => {
+    const moved = (op) => {
+      const { s } = following();
+      s._selectedNum = 70;
+      s._userListResync.num = 70;
+      s._moveSelection(op);
+      return s._selectedNum;
+    };
+    expect(moved("down")).toBe(59);
+    expect(moved("up")).toBe(59);
+  });
+  test("once the number is held, the card with it is highlighted", () => {
+    const { s } = following();
+    s._selectedNum = 45;
+    s._userListResync.num = 45;
+    expect(s.getListView().cursorAbs).toBe(4);
+  });
+  test("another list still shows the nearest row when its selection is not held", () => {
+    const { s } = demandSession({ numStart: 41, count: 19 });
+    s._selectedNum = 10;
+    expect(s.getListView().cursorAbs).toBe(0);
+    expect(s._selectedNum).toBe(41);
+  });
+});
 
 // Leaving the list for a menu ends only the list session's own commands
 // (#325): the mailbox jump's space over PTT's notice, queued by the run that
