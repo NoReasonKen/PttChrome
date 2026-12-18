@@ -425,7 +425,8 @@ export const App = function() {
       functionMode: this.buf.easyReadingFunctionMode,
       healInFlight: this.buf.easyReadingHealInFlight
     })) this.view.clearArticleContext();
-    this._refreshScreenContext();
+    // A board list keeps its controls through its refresh by leaving it (#411).
+    if (!this.boardListSession?.hidesFrames?.()) this._refreshScreenContext();
     this._busyEvent({ type: 'settled' });
   });
   // 首頁儀表板收起／出現不一定伴隨 settle（打字收起是 keydown）：工具列的「重整」跟著它。
@@ -1040,6 +1041,11 @@ App.prototype.onScreenContextChange = function(fn) {
   }
   fn(this._screenContext);
   return () => this._screenContextListeners.delete(fn);
+};
+
+// A session whose hidden frames have ended asks for the context again.
+App.prototype.refreshScreenContext = function() {
+  this._refreshScreenContext();
 };
 
 // 只在手機模式算（桌機沒有工具列，不白掃 24 列）。有變才通知。

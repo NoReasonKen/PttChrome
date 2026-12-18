@@ -7,7 +7,9 @@
 //
 // - Board lists (board.c#choose_board, psb.c#psb_main): 原生我的最愛 with its
 //   目錄 folders ('fav'), a class's 看板列表 with its group boards Σ
-//   ('class'), the 分類看板 root ('classroot') and 熱門看板 ('hot'). A page is
+//   ('class'), the 分類看板 root ('classroot') and 即時熱門看板 ('hot', from
+//   the class root's row 「--> 即時熱門看板 <--」 or as the list a test starts
+//   on; reordered on each entry). A page is
 //   the terminal's rows less four (less eight on the class root, whose rows
 //   start under seven rows of art). Enter on a folder, a group or a class
 //   root row opens another board list; Enter on a board opens its article
@@ -357,6 +359,20 @@ function pttModel(opts) {
       [list.rows[i], list.rows[i + 1]] = [list.rows[i + 1], list.rows[i]];
     }
   };
+  // 即時熱門看板 from the class root's row for it (board.c#board_enter_group
+  // on the BRD_TOP group): PTT loads it anew on each entry, its order by
+  // readers online changed since the last, and starts on its first row
+  // (`*cx->num = 0`); ← goes back to the class root, its cursor on that row.
+  // Its boards are `lists[<that row>]`, kept in `state.hot` between entries.
+  const HOT_LINK = '即時熱門看板';
+  const enterHot = row => {
+    if (!state.hot) state.hot = { kind: 'hot', rows: [...(opts.lists[row] || [])], cursor: 1, counts: false };
+    else reorder(state.hot);
+    state.hot.cursor = 1;
+    state.stack.push(state.hot);
+    // A change a test made to it meanwhile shows now (board_journeys.js#changePttList).
+    window.__phonePtt.onEnterHot?.();
+  };
   const LEFT = '\x1b[D';
   const RIGHT = '\x1b[C';
   // bbs.c#Read: the board's notes (a pause screen) or its poll question
@@ -436,6 +452,7 @@ function pttModel(opts) {
     else if (token === '\r' || token === RIGHT || token === 'r') {
       const row = list.rows[list.cursor - 1];
       if (row === '------') return;
+      if (list.kind === 'classroot' && row.includes(HOT_LINK)) return enterHot(row);
       if (list.kind === 'classroot' || opensList(row)) {
         const title = list.kind === 'classroot' ? row : row.slice(row.indexOf(':') + 1);
         const rows = opts.lists[title] || ['In' + title.replace(/\W/g, '').slice(0, 8), 'TestBoard'];

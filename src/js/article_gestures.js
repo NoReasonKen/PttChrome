@@ -821,7 +821,8 @@ export class ArticleGestures {
   // list header, which pageState takes for a menu.
   _showsList() {
     const core = this.core;
-    return core.buf.pageState === 2 || (core.buf.pageState === 1 && !!core.boardListSession?.showsClassRoot?.());
+    return core.buf.pageState === 2 || (core.buf.pageState === 1 && !!core.boardListSession?.showsClassRoot?.()) ||
+      !!core.boardListSession?.leavesHeldToParent?.();
   }
 
   _leaveable(level) {
@@ -843,12 +844,14 @@ export class ArticleGestures {
       ls?.state === 'active' && ls._renderMode === 'buffer' && !serializedOpHint(core));
   }
 
-  // A smooth-scrolling board list showing its cards, idle.
+  // A smooth-scrolling board list showing its cards, idle, or 即時熱門看板
+  // held after its refresh left it for 分類看板 (#411), which Back reveals.
   _boardListLeaveable() {
     const core = this.core;
     const bs = core.boardListSession;
+    const shown = (bs?.state === 'active' && bs._renderMode === 'buffer') || !!bs?.leavesHeldToParent?.();
     return !!(core.mobile && core.conn?.isConnected && core.buf.listRenderOwner === OWNER_BOARD_LIST &&
-      bs?.state === 'active' && bs._renderMode === 'buffer' && !serializedOpHint(core));
+      shown && !serializedOpHint(core));
   }
 
   _removeExit() {
