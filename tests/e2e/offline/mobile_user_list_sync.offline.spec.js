@@ -124,7 +124,12 @@ test.describe('the user list follows PTT\'s snapshot', () => {
     await ptt.sendKey(page, 'q');
     await page.waitForFunction(() => window.__app.userQuery.phase === 'idle');
     await userListActive(page);
-    await expect.poll(() => loaded(page)).toBeGreaterThanOrEqual(59);
+    // The old rows are dropped (number 60 is gone), and the list reads PTT's
+    // pages from number 10 down to PTT's new page: none lists user010.
+    await page.waitForFunction(() => {
+      const nums = window.__app.buf.listLineNums;
+      return !nums.includes(60) && nums.includes(10) && window.__app.listSession._userListResync == null;
+    });
     await idle(page);
     await expectPttRows(page);
     const marked = (await cards(page)).filter((c) => c.mark).map((c) => c.num);
@@ -179,12 +184,125 @@ test.describe('the user list follows PTT\'s snapshot', () => {
     expect(await page.evaluate((from) => window.__userListSent.slice(from).filter((keys) => keys.includes('Q')), sent)).toEqual([]);
     // Once number 10 is read again, the selection is on it.
     await page.evaluate(() => window.__userListServer.release());
-    await expect.poll(() => loaded(page)).toBeGreaterThanOrEqual(59);
+    await page.waitForFunction(() => window.__app.buf.listLineNums.includes(10));
     await idle(page);
     await expectPttRows(page);
     expect((await cards(page)).filter((c) => c.mark).map((c) => c.num)).toEqual([10]);
     expect(await page.evaluate(() => window.__userListServer.state.surface)).toBe('list');
   });
+});
+
+// Watch the window in which no card is highlighted while the list reads on
+// toward the number `num` its selection follows: from the moment PTT's new
+// page replaced the rows held (none has `num`) until the selection is on a
+// card again, sampled every 5 ms. followWindow() gives its length and the
+// keys sent to PTT from the watch on (PTT's next answer is the window's).
+const watchFollow = (page, num) => page.evaluate((num) => {
+  const w = window.__followWindow = { ms: null, sent: null };
+  let start = null;
+  const from = window.__userListSent.length;
+  const timer = setInterval(() => {
+    const ls = window.__app.listSession;
+    if (start == null) {
+      if ((window.__app.buf.listLineNums || []).includes(num)) return;
+      start = performance.now();
+    }
+    const card = document.querySelector('.main:not([data-stack-layer]) .listCard:has(.listCardBody.cursorBrighten)');
+    const shown = card ? +card.querySelector('.listCardNum').textContent.trim() : null;
+    if (shown == null || shown !== ls._selectedNum || ls._userListFollowedNum() != null) return;
+    clearInterval(timer);
+    w.ms = performance.now() - start;
+    w.sent = window.__userListSent.slice(from);
+  }, 5);
+}, num);
+const followWindow = async (page, testInfo) => {
+  await page.waitForFunction(() => window.__followWindow.ms != null);
+  const w = await page.evaluate(() => window.__followWindow);
+  const note = `${Math.round(w.ms)} ms, sent ${JSON.stringify(w.sent)}`;
+  testInfo.annotations.push({ type: 'no highlight', description: note });
+  console.log(`no highlight [${testInfo.title}]: ${note}`);
+  return w;
+};
+const pageKeys = (sent) => sent.filter((keys) => keys.includes('\x1b[5~') || keys.includes('\x1b[6~'));
+
+// The reader sees the selected card when PTT's new page replaces the rows:
+// the list reads back to its number with one number jump, however far PTT's
+// page is from it (#441), at the fake PTT's 40 ms per answer. user005 logged
+// off, and PTT's page at number 10 lists user010 at 9.
+test.describe('the list reads back to the selected number at once', () => {
+  test('from PTT\'s page two pages below it', async ({ page }, testInfo) => {
+    await enterAndFill(page, 60);
+    await ptt.sendKey(page, 'Home');
+    await idle(page);
+    // The arrows read on below the rows held; PTT answers after user005
+    // logged off, from its new snapshot: users 41-59, the cursor clamped to
+    // its new last user.
+    await page.evaluate(() => { window.__userListServer.state.held = []; });
+    for (let i = 0; i < 9; i++) await ptt.sendKey(page, 'ArrowDown');
+    await expect.poll(() => page.evaluate(() => window.__userListServer.state.held.length)).toBeGreaterThan(0);
+    await logOff(page, 'user005');
+    await watchFollow(page, 10);
+    await page.evaluate(() => window.__userListServer.release());
+    const w = await followWindow(page, testInfo);
+    expect(pageKeys(w.sent)).toEqual([]);
+    expect(w.sent.map((keys) => keys.replace(/\f/g, ''))).toEqual(['10\r']);
+    await idle(page);
+    await expectPttRows(page);
+    expect((await cards(page)).filter((c) => c.mark || c.lit).map((c) => [c.num, c.id])).toEqual([[9, 'user010']]);
+  });
+
+  test('from PTT\'s page several pages below it', async ({ page }, testInfo) => {
+    await bootUserList(page, { count: 140 });
+    await sendRaw(page, '\x1au');
+    await userListActive(page);
+    for (let i = 0; i < 9; i++) await ptt.sendKey(page, 'ArrowDown');
+    await idle(page);
+    // The reader scrolls down to the last user and back to the selected
+    // one: PTT's cursor stays where the list read its last page.
+    const body = main(page).locator('.listBodyView');
+    await expect.poll(async () => {
+      await body.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await idle(page);
+      return loaded(page);
+    }).toBe(140);
+    await main(page).locator('.listCard[data-user-id="user010"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await idle(page);
+    expect((await cards(page)).filter((c) => c.mark).map((c) => c.id)).toEqual(['user010']);
+    expect(await page.evaluate(() => window.__userListServer.state.cursor)).toBeGreaterThan(120);
+    // user005 logs off, and PTT draws its page at its cursor again without a
+    // key (as after the help screen, whose keys leave PTT's cursor where it
+    // was): its new snapshot lists users 121-139, six pages below number 10.
+    await logOff(page, 'user005');
+    await watchFollow(page, 10);
+    await page.evaluate(() => window.__app.onData(window.__userListServer.frame()));
+    const w = await followWindow(page, testInfo);
+    expect(pageKeys(w.sent)).toEqual([]);
+    expect(w.sent.map((keys) => keys.replace(/\f/g, ''))).toEqual(['10\r']);
+    await idle(page);
+    await expectPttRows(page);
+    expect((await cards(page)).filter((c) => c.mark || c.lit).map((c) => [c.num, c.id])).toEqual([[9, 'user010']]);
+  });
+});
+
+// Two users logged in above the selected user019 and pushed them to 21: PTT's
+// page at number 19 lists another user there, and the list reads on page by
+// page toward PTT's new page until it finds user019.
+test('the selected user pushed past the page at their number is found on the next page', async ({ page }, testInfo) => {
+  await enterAndFill(page, 60);
+  await ptt.sendKey(page, 'Home');
+  await idle(page);
+  await page.evaluate(() => { window.__userListServer.state.held = []; });
+  for (let i = 0; i < 18; i++) await ptt.sendKey(page, 'ArrowDown');
+  await expect.poll(() => page.evaluate(() => window.__userListServer.state.held.length)).toBeGreaterThan(0);
+  await twoLogIn(page);
+  await watchFollow(page, 19);
+  await page.evaluate(() => window.__userListServer.release());
+  const w = await followWindow(page, testInfo);
+  expect(w.sent.map((keys) => keys.replace(/\f/g, ''))[0]).toBe('19\r');
+  await idle(page);
+  await expectPttRows(page);
+  const lit = (await cards(page)).filter((c) => c.mark || c.lit);
+  expect(lit.map((c) => [c.num, c.id])).toEqual([[21, 'user019']]);
 });
 
 test.describe('the selected card', () => {
