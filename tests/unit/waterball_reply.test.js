@@ -60,6 +60,14 @@ describe("classifyReplyScreen", () => {
     expect(classifyReplyScreen(chatWindow("bbb", 40))).toEqual({ mode: "chat", selected: "bbb", panel: false });
   });
 
+  test("chat window since pttbbs 4c674d34: 聊天訊息 caption, `<me> → <peer>` header, `傳給<id>:` prompt", () => {
+    const rows = chatWindow("bbb");
+    rows[0] = " 聊天訊息 tester → bbb";
+    rows[rows.length - 2] = "傳給bbb:";
+    rows[rows.length - 1] = " 聊天訊息 (Tab/S-Tab)切換對象 (PgUp/PgDn)回顧 (^Z)說明 (^C/空行)離開 ";
+    expect(classifyReplyScreen(rows)).toEqual({ mode: "chat", selected: "bbb", panel: false });
+  });
+
   test.each([
     ["chat window without the 訊息對話 header", ["作者 someone", ...chatWindow("aaa").slice(1)]],
     ["chat window without the 訊息對話 footer", [...chatWindow("aaa").slice(0, 23), "請按任意鍵繼續"]],
