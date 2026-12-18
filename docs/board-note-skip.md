@@ -41,7 +41,7 @@ multi-page notice and an interactive movie that ignores the backtick.
 | 末列含「動畫播放中」「暫停播放動畫」 | 送 `q`（唯一不可遮罩的鍵；暫停畫面的任意鍵＝繼續播） |
 | clean-list／row 0 是 主選單・看板列表・我的最愛・分類看板・精華文章 標題 | landed ⇒ 解除。**不可用 kind 'menu'**：它也吃「底列是主選單 footer」，而 do_select 只清 row 0/1 ⇒ 板名回顯幀會被誤判落地（live 實錄） |
 | 末列「請按任意鍵繼續」（不含 vmsg 的「[按任意鍵繼續]」） | 送空白 |
-| row 0 「本看板正在進行以下投票」 ∧ 游標列是 poll.c 的投票問題 prompt（`board_poll.pollQuestion`） | 不送鍵，交給投票問題（`BoardPoll.ask`，#416），解除 |
+| row 0 「本看板正在進行以下投票」 ∧ 游標列是 poll.c 的投票問題 prompt（`board_poll.pollQuestion`） | 送 Ctrl-C（晚點再說，`POLL_DECLINE`，#416）；落地後提示「這個看板正在進行投票」 |
 | kind article（pmore footer） | 送 ← |
 | kind prompt ∧ 末列空白 ∧ row0 無《板名》（PMORE_AUTO_EXIT 多頁） | 送 ← |
 | 其他（半繪、進板失敗 vmsg） | wait；`ARM_MS`=8s 後解除 |
@@ -67,19 +67,23 @@ multi-page notice and an interactive movie that ignores the backtick.
 A board with a running poll asks its poll question right after its notes
 (`bbs.c#Read` → `poll.c#b_notes_poll`), once per board entered in a row
 (`bnote_lastbid`), while one of its polls is neither voted in nor marked
-[不再詢問]. The skip never answers it: `boardNoteDecision` returns `poll` and
-the skip hands the question to the poll prompt (`src/js/board_poll_page.js`),
-which shows it as the new board page's content in place of the loading state.
-It spans the window's full width, and the terminal under it stays the loading
-page until PTT draws the article list, so neither its edges nor a right swipe
-uncover PTT's own screen.
-Each choice (投票 / 不要再問 / 晚點再說) is sent only after the prompt sees PTT still
-asking the same question; Back, a right swipe, ←, Esc and q mean 晚點再說. A
-backtick the home batch typed into the question's field is cleared by the
-Ctrl-Y in front of every answer. `b` (進板畫面) is followed by the same question
-(`bbs.c#b_notes`); the board entry screen's page hands it to the prompt over
-the article list. The facts and the vote's screens are in
-`docs/pttbbs-screen-protocol.md`, "The poll question on board entry".
-Coverage: `board_poll.test.js`, `board_note_skip.test.js` and
-`mobile_board_poll.offline.spec.js` (the controlled PTT of
+[不再詢問]. Easy reading declines it for the reader, as it skips the notes
+(the owner's decision, 2026-12-18): `boardNoteDecision` judges it a skip of
+shape `poll` whose key is 晚點再說, Ctrl-C (`board_poll.js#POLL_DECLINE`),
+sent only on the question `pollQuestion` recognises. Ctrl-C ends PTT's field
+empty whatever it holds (the home batch's backtick), for one poll or several,
+and records nothing: the board asks again on the next entry. The reader sees
+the board's article list open as on any board, and once it lands the list's
+hint says 「這個看板正在進行投票（關閉好讀模式後可在 PTT 投票）」
+(`boardPoll_running`); voting stays on PTT's own screens with easy reading off.
+`b` (進板畫面) is followed by the same question (`bbs.c#b_notes`): the board
+entry screen's page declines it on its way back (`board_notes.js` `decide`),
+or at once when PTT answers `b` with the question (`entryMessage`, a short
+entry screen), and the article list comes back with the same hint. Entries the
+app routes itself (a page route's Back, a jump by article code, reconnect)
+answer entry screens on their own and do not decline it yet (#430).
+The prompt that let the reader answer and vote is dormant:
+[board-poll-prompt.md](board-poll-prompt.md).
+Coverage: `board_poll.test.js`, `board_note_skip.test.js`, `board_notes.test.js`
+and `mobile_board_poll.offline.spec.js` (the controlled PTT of
 `tests/e2e/helpers/phone_ptt.js`; no live recording).

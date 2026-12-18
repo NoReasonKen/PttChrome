@@ -1711,9 +1711,7 @@ TermView.prototype = {
         key: keyName.length > 1 ? keyName : 'char', ctrl: ctrl, alt: alt,
         outcome: keyPage === this.bbscore.userQuery ? 'userQueryPage'
           : keyPage === this.bbscore.articleMovie ? 'articleMoviePage'
-            : keyPage === this.bbscore.pollResults ? 'pollResultsPage'
-              : keyPage === this.bbscore.boardPoll ? 'boardPollPage'
-                : keyPage === this.bbscore.pollVote ? 'pollVotePage' : 'boardNotesPage'
+            : keyPage === this.bbscore.pollResults ? 'pollResultsPage' : 'boardNotesPage'
       });
       return;
     }

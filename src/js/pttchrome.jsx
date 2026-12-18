@@ -38,7 +38,6 @@ import { PostInfo } from './post_info';
 import { BoardInfo } from './board_info';
 import { BoardNotes } from './board_notes';
 import { PollResults } from './poll_results';
-import { BoardPoll, PollVote } from './board_poll_page';
 import { ArticleMovie } from './article_movie';
 import { inputPage } from './input_page';
 import { WhereAmI } from './whereami';
@@ -290,10 +289,6 @@ export const App = function() {
   // An article's animation on the same kind of page, over the article (#300,
   // article_movie.js).
   this.articleMovie = new ArticleMovie(this);
-  // PTT's poll question on board entry as a prompt, and a vote on the page of
-  // PTT's own screen (#416, board_poll_page.js).
-  this.boardPoll = new BoardPoll(this);
-  this.pollVote = new PollVote(this);
   this.whereAmI = new WhereAmI(this);
   // 搜尋彈窗送出的兩步在途（article_search.submitSearch 寫、serialized_op_gate 讀）。
   this.searchInFlight = false;
@@ -757,8 +752,6 @@ App.prototype.onClose = function() {
   this.boardNotes?.reset();
   this.pollResults?.reset();
   this.articleMovie?.reset();
-  this.pollVote?.reset();
-  this.boardPoll?.reset();
   this.whereAmI?.reset();
   // 長推文的探路成果同理：錨點是這條連線的列表游標（pttbbs getkeep），斷線就失效。
   // 不丟掉的話，重連後按下「送出」會拿舊錨點去比對新畫面。

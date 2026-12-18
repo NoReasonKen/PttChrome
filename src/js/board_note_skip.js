@@ -26,15 +26,16 @@
 //    pressanykey，直接 i_read。互動式動畫會遮罩按鍵（mf_movieMaskedInput），但
 //    `q`／Ctrl-C 永遠不可遮罩（pmore.c:3871-3887）⇒ 動畫一律送 `q`。
 //    播完才按（自然結束 retval 0）就是 pressanykey，同樣吃掉一鍵 ⇒ 兩種競態都無害。
-// 5. A board with a running poll asks its poll question in place of that
-//    pressanykey (poll.c#b_notes_poll, #416; board_poll.js). It is the
-//    reader's question: the skip never answers it but hands it to the poll
-//    prompt (board_poll_page.js), and the entry is over for the skip.
 // 4. 非動畫的公告：一頁以內 pmore 畫完就自動離開 → pressanykey（vtuikit.c:445，
 //    任何真按鍵；Ctrl-L 不算，所以用空白）。多頁的 PMORE_AUTO_EXIT 不畫 footer
 //    prompt（末列空白、游標停末列，classifyListScreen 判 'prompt'）；有 footer 的
 //    形狀判 'article'。兩者送 ←（離開 pmore，接著 pressanykey 再收一鍵）——
 //    與 aid_navigation._enqueueEnterBoardDismiss 同一組事實（live 驗過）。
+// 5. A board with a running poll asks its poll question in place of the
+//    notes' pressanykey (poll.c#b_notes_poll, #416; board_poll.js). Easy reading
+//    declines it for the reader, as it skips the notes: 晚點再說 (Ctrl-C,
+//    POLL_DECLINE), sent only on the question recognised, after which PTT
+//    draws the article list; landing, a hint says the board runs a poll.
 //
 // ---- 為什麼要 arm（不能光看畫面）----
 // pressanykey／pmore／動畫在 PTT 到處都有（站內信、說明、文章本身的動畫）。只有
@@ -64,7 +65,8 @@ import {
 } from './screen_titles';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { parseHelpMenuScreen } from './help_menu';
-import { pollQuestion } from './board_poll';
+import { pollQuestion, POLL_DECLINE } from './board_poll';
+import { i18n } from './i18n';
 
 export const KEY_LEFT = '\x1b[D';
 export const KEY_ANY = ' ';
@@ -143,9 +145,8 @@ export function boardEntryArms(rowTexts, bytes) {
 // boardName }（kind／boardName 是 classifyListScreen 的輸出，list_session 的
 // facts 本來就帶；缺的話這裡補算）。回：
 //   { action: 'landed' }                已到文章列表／看板列表／選單 ⇒ 解除
-//   { action: 'skip', key, shape }      進板畫面 ⇒ 送 key
-//   { action: 'poll', poll }            PTT's poll question (board_poll.js):
-//                                       the reader's to answer, never a skip
+//   { action: 'skip', key, shape }      進板畫面 ⇒ 送 key；shape 'poll' is PTT's
+//                                       poll question, declined (POLL_DECLINE)
 //   { action: 'wait' }                  認不出（半繪、vmsg 錯誤訊息…）⇒ 不動
 export function boardNoteDecision(facts) {
   const f = facts || {};
@@ -177,8 +178,8 @@ export function boardNoteDecision(facts) {
     classifyBoardListScreen(f)
   )
     return { action: 'landed' };
-  const poll = pollQuestion({ rowTexts: rowTexts, curY: f.curY });
-  if (poll) return { action: 'poll', poll: poll };
+  if (pollQuestion({ rowTexts: rowTexts, curY: f.curY }))
+    return { action: 'skip', key: POLL_DECLINE, shape: 'poll' };
   if (PRESS_ANY_KEY_RE.test(last))
     return { action: 'skip', key: KEY_ANY, shape: 'pause' };
   if (kind === 'article')
@@ -188,6 +189,15 @@ export function boardNoteDecision(facts) {
   if (kind === 'prompt' && !last.trim() && boardName == null)
     return { action: 'skip', key: KEY_LEFT, shape: 'pager' };
   return { action: 'wait' };
+}
+
+// How long the hint that a board runs a poll shows.
+export const POLL_HINT_MS = 4000;
+
+// The board's poll question was declined for the reader (#416): the list's
+// hint says the board runs a poll, to be voted in natively.
+export function pollHint(view) {
+  view?.flashListHint?.(i18n('boardPoll_running'), POLL_HINT_MS);
 }
 
 export function BoardNoteSkip(core, view, termBuf, queue) {
@@ -201,6 +211,8 @@ export function BoardNoteSkip(core, view, termBuf, queue) {
   this.busy = false;
   this._armedAt = 0;
   this._rounds = 0;
+  // This entry declined PTT's poll question: landing says the board runs one.
+  this._polled = false;
   // queue 的 onSend 立起、noteSent 消費：分辨「這串 bytes 是我們送的」。
   this._ownSend = false;
   if (termBuf && termBuf.addEventListener)
@@ -267,6 +279,7 @@ BoardNoteSkip.prototype = {
     this._sawResponse = false;
     this._armedAt = Date.now();
     this._rounds = 0;
+    this._polled = false;
     this._log('arm', {});
   },
 
@@ -283,6 +296,9 @@ BoardNoteSkip.prototype = {
     this._ownSend = false;
     this._log('disarm', { reason: reason });
     this._view.navigationEnded?.();
+    const polled = this._polled;
+    this._polled = false;
+    if (polled && reason === 'landed') pollHint(this._view);
   },
 
   _onScreenSettled: function() {
@@ -314,17 +330,6 @@ BoardNoteSkip.prototype = {
     });
     if (d.action === 'landed') this._disarm('landed');
     else if (d.action === 'skip') this._enqueueSkip(d);
-    else if (d.action === 'poll') this._handPoll(d.poll);
-  },
-
-  // PTT asks its poll question (#416): the poll prompt takes it over before
-  // the skip lets the screen go, so PTT's question is never drawn natively
-  // meanwhile; without the prompt it is.
-  _handPoll: function(poll) {
-    const owner = this._core && this._core.boardPoll;
-    this._log('poll', { polls: poll.polls.length });
-    if (owner) owner.ask(poll);
-    this._disarm('poll');
   },
 
   _enqueueSkip: function(d) {
@@ -335,6 +340,7 @@ BoardNoteSkip.prototype = {
     }
     this._rounds += 1;
     this.busy = true;
+    if (d.shape === 'poll') this._polled = true;
     this._log('skip', { shape: d.shape, round: this._rounds });
     this._queue.enqueue({
       keys: d.key,
@@ -352,17 +358,12 @@ BoardNoteSkip.prototype = {
       expect: function(snapshot, facts) {
         const next = boardNoteDecision(facts);
         if (next.action === 'landed') return { landed: true };
-        if (next.action === 'poll') return { poll: next.poll };
         // 送鍵之前排進來的舊動畫幀還會 settle：不算回應，等 fullRepaint 的整幀。
         if (next.action === 'skip' && next.shape !== 'movie') return { again: next };
         return false;
       },
       onDone: function(result) {
         if (!self.busy) return;
-        if (result.poll) {
-          self._handPoll(result.poll);
-          return;
-        }
         if (result.again) {
           self.busy = false;
           self._enqueueSkip(result.again);
@@ -383,5 +384,6 @@ BoardNoteSkip.prototype = {
     this.busy = false;
     this._ownSend = false;
     this._rounds = 0;
+    this._polled = false;
   }
 };

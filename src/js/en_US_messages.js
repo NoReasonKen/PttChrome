@@ -208,6 +208,11 @@ export const en_US = {
   "postInfo_title": {
     "message": "Article information"
   },
+  "boardPoll_running": {
+    "message": "This board is running a poll (turn off easy reading to vote on PTT)"
+  },
+  // The boardPoll_ strings below (but boardPoll_running), pollComment_ and
+  // pollVote_ belong to the dormant poll prompt (docs/board-poll-prompt.md).
   "boardPoll_title": {
     "message": "Board poll"
   },

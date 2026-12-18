@@ -1,3 +1,8 @@
+// DORMANT (#416, docs/board-poll-prompt.md): nothing outside
+// src/js/board_poll_prompt/ imports this module, and the app declines PTT's
+// poll question on its own instead (board_note_skip.js). Turning it on needs
+// the wiring in ./wiring.diff and the unfinished work the doc lists.
+//
 // PTT's poll question on entering a board, as an easy-reading prompt (#416).
 //
 // Entering a board whose moderators run a poll, PTT asks after the board's
@@ -27,20 +32,21 @@
 // takes the keys first and keeps the wire: it is listed with the pages of
 // PTT's own screen (input_page.js) and answers as they do (holding, active,
 // busy, pageShown, appBar, ownsInput, takeKey, refuseText).
-import { i18n } from './i18n';
-import { HINT_ERROR } from './status_hint';
-import { reportBug } from './bug_event';
-import { OverListPage } from './over_list_page';
-import { ScreenPage, STEP_BUDGET, screenFacts, screenPageKeyBytes } from './screen_page';
-import { boardNoteDecision } from './board_note_skip';
+import { i18n } from '../i18n';
+import { HINT_ERROR } from '../status_hint';
+import { reportBug } from '../bug_event';
+import { OverListPage } from '../over_list_page';
+import { ScreenPage, STEP_BUDGET, screenFacts, screenPageKeyBytes } from '../screen_page';
+import { boardNoteDecision } from '../board_note_skip';
+import { pollQuestion } from '../board_poll';
 import {
-  pollAnswerKeys, pollQuestion, pollVoteDecision, samePoll, voteBanner, votablePolls, voteScreen, commentKeys,
+  pollAnswerKeys, pollVoteDecision, samePoll, voteBanner, votablePolls, voteScreen, commentKeys,
   KEY_ANY, KEY_LEFT, ANSWER_NO, ANSWER_YES, COMMENT_ROWS, KEY_SEND_COMMENT
-} from './board_poll';
-import { u2b } from './string_util';
-import { keyEventPredatesModalClose } from './modal_key_gate';
-import { isBrowserClipboardEvent } from './term_keyboard';
-import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
+} from './poll_vote';
+import { u2b } from '../string_util';
+import { keyEventPredatesModalClose } from '../modal_key_gate';
+import { isBrowserClipboardEvent } from '../term_keyboard';
+import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from '../unsupported_hint';
 
 const SOURCE = 'boardPoll';
 // The terminal's class while it is the loading page under the prompt.

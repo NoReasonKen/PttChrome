@@ -261,6 +261,53 @@ describe("the board entry screen (#292)", () => {
     expect(serializedOpHint(core)).toBe(null);
   });
 
+  // PTT asks its poll question after the entry screen (bbs.c#b_notes, #416):
+  // the way back declines it (晚點再說, Ctrl-C) once it is seen, and the list
+  // comes back with the hint that the board runs a poll.
+  const running = () => i18n("boardPoll_running");
+  const POLL = CLEAR + "本看板正在進行以下投票：" + at(2) + "(1) 板規修訂意見調查" +
+    at(ROWS - 2) + "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : " + at(ROWS - 2, 50);
+
+  test("the poll question on the way back: declined with Ctrl-C, then the list and the hint", async () => {
+    const { core, ls, notes, feed, hints } = shown(NONE);
+    expect(notes.takeKey(key("x"))).toBe(true);
+    const step = ls.continueUserQuery.mock.calls[0][0];
+    expect(step).toMatchObject({ keys: " " });
+    feed(POLL);
+    step.onDone(step.expect());
+    expect(ls.continueUserQuery).toHaveBeenCalledTimes(2);
+    const decline = ls.continueUserQuery.mock.calls[1][0];
+    expect(decline).toMatchObject({ keys: "\x03", kind: "board-notes-leave" });
+    feed(LIST);
+    ls.held = true;
+    decline.onDone(decline.expect());
+    await flush();
+    expect(notes.phase).toBe("idle");
+    expect(ls.resumeAfterHelp).toHaveBeenCalledWith(true);
+    expect(core.readingRecord.end).toHaveBeenCalledWith({ feature: "board-notes" }, "done");
+    expect(hints.map(([text]) => text)).toEqual([running()]);
+  });
+
+  test("the poll question answering `b` at once: declined, no page, the list back with the hint", async () => {
+    const { core, ls, notes, feed, hints } = liveCore();
+    expect(notes.start()).toBe(true);
+    const step = ls.beginScreenPage.mock.calls[0][0][0];
+    feed(POLL);
+    const answer = step.expect();
+    expect(answer).toEqual({ message: { key: "\x03", hint: running() } });
+    step.onDone(answer);
+    expect(pageEl()).toBeNull();
+    const decline = ls.continueUserQuery.mock.calls[0][0];
+    expect(decline).toMatchObject({ keys: "\x03", kind: "board-notes-leave" });
+    feed(LIST);
+    ls.held = true;
+    decline.onDone(decline.expect());
+    await flush();
+    expect(notes.phase).toBe("idle");
+    expect(ls.resumeAfterHelp).toHaveBeenCalledWith(true);
+    expect(hints.map(([text]) => text)).toEqual([running()]);
+  });
+
   test("a movie: every settled frame is drawn again, keys reach PTT raw, q stops it, then one key for pressanykey", async () => {
     const { core, ls, notes, feed, hints } = shown(movie(1));
     expect(renderedText(lastRender())).toContain("動畫第 1 幀");
@@ -519,49 +566,6 @@ describe("the board entry screen (#292)", () => {
     notes.reset();
     expect(core.readingRecord.end).toHaveBeenCalledTimes(1);
   });
-
-  // PTT asks its poll question after the entry screen (bbs.c#b_notes, #416):
-  // the poll prompt takes it over the held list, and gives the list back.
-  const POLL = CLEAR + "本看板正在進行以下投票：" + at(2) + "(1) 板規修訂意見調查" +
-    at(ROWS - 2) + "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : " + at(ROWS - 2, 50);
-
-  test("the poll question after `b` goes to the poll prompt over the held list", () => {
-    const t = liveCore();
-    const held = [];
-    t.core.boardPoll = { askOverList: vi.fn((poll, h, slide) => (held.push([poll, h, slide]), true)) };
-    expect(t.notes.start()).toBe(true);
-    const step = t.ls.beginScreenPage.mock.calls[0][0][0];
-    t.feed(POLL);
-    const answer = step.expect();
-    expect(answer).toEqual({ handOff: true });
-    step.onDone(answer);
-    expect(held).toHaveLength(1);
-    expect(held[0][0].polls).toEqual([{ num: 1, title: "板規修訂意見調查", status: null }]);
-    expect(held[0][2]).toBe(true);
-    // The page is gone without giving the list back, and sent nothing.
-    expect(t.notes.phase).toBe("idle");
-    expect(t.modals.has("boardNotes")).toBe(false);
-    expect(t.ls.resumeAfterHelp).not.toHaveBeenCalled();
-    expect(t.ls.continueUserQuery).not.toHaveBeenCalled();
-    expect(t.core.readingRecord.end).not.toHaveBeenCalled();
-    // The prompt gives it back once PTT draws the list.
-    held[0][1].back("done");
-    expect(t.ls.resumeAfterHelp).toHaveBeenCalledWith(true);
-    expect(t.core.readingRecord.end).toHaveBeenCalledTimes(1);
-    expect(t.core.view.navigationEnded).toHaveBeenCalled();
-  });
-
-  test("the poll question after the entry screen shown: handed over in its place", () => {
-    const t = shown(PLAIN);
-    const held = [];
-    t.core.boardPoll = { askOverList: vi.fn((poll, h, slide) => (held.push([poll, h, slide]), true)) };
-    t.feed(POLL);
-    expect(held).toHaveLength(1);
-    expect(held[0][2]).toBe(false);
-    expect(t.notes.phase).toBe("idle");
-    expect(pageEl()).toBe(null);
-  });
-
 });
 
 // The list session's quiet probe reads the screen as it is, settled or not.

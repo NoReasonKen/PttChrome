@@ -115,10 +115,7 @@
   background: linear-gradient(var(--mobile-chrome-background), var(--mobile-chrome-background)), black;
 }
 
-/* A page being opened shows only the loading state until PTT answers (#36),
-   and so does the new board's page under its poll question until PTT draws
-   its article list (#416): a swipe on the question uncovers no PTT screen. */
-.stackEntryLoading > *,
-.boardPollUnder > * {
+/* A page being opened shows only the loading state until PTT answers (#36). */
+.stackEntryLoading > * {
   visibility: hidden;
 }

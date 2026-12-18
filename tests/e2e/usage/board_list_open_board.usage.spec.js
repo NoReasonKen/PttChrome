@@ -17,13 +17,9 @@
 // The reader-visible invariants (helpers/reader_invariants.js) hold
 // throughout.
 const { test, expect } = require('./fixtures');
-const {
-  bootPhonePtt, boardCard, readerSees, androidBack, watchFor, watched, pttWhere, pttPolls, tapCardPart, tapAt,
-  listRests, quiet
-} = require('../helpers/phone_ptt');
-const { BOUNDS, LATENCY_MS } = require('./journey');
-const { openBoard, expectArticleList, leaving, backToList } = require('./article_journeys');
-const { choicesShown, readerHasRowMatching } = require('./page_predicates');
+const { bootPhonePtt, boardCard, androidBack, pttWhere, pttPolls, quiet } = require('../helpers/phone_ptt');
+const { LATENCY_MS } = require('./journey');
+const { openBoard, leaving, backToList } = require('./article_journeys');
 
 const LARGE = 3000;
 const SMALL = 30;
@@ -51,50 +47,20 @@ for (const c of CASES) {
   });
 }
 
-// The prompt's 投票, 不要再問 and 晚點再說, in the app's language.
-const pollChoices = page => Promise.all(['boardPoll_vote', 'boardPoll_skip', 'boardPoll_later']
-  .map(key => page.evaluate(k => window.__i18n(k), key)));
 
 // PTT asks its poll question when the reader enters a board with a running
 // poll (poll.c#b_notes_poll). The owner's decision (#416): easy reading
-// presents it as a prompt with its three choices, within the open bound,
-// never a blank loading page; 晚點再說 goes on to the article list, and Back
-// from it shows the board list at once.
-test('a board with a running poll: PTT\'s poll question shows as a prompt, 晚點再說 opens the article list, and Back', async ({ page }) => {
+// declines it for the reader (晚點再說), so the board opens as any board,
+// its article list within the open bound and no question shown, and the
+// list's hint says the board runs a poll; Back shows the board list at once.
+test('a board with a running poll: its article list opens as any board\'s, the hint says it runs a poll, and Back', async ({ page }) => {
   await bootPhonePtt(page, WORLD);
   const left = await leaving(page);
-  const choice = label => page.locator('button, [role="button"], [data-key]').filter({ hasText: label }).first();
-  const [, , LATER] = await pollChoices(page);
-  await watchFor(page, 'prompt', choicesShown, { arg: await pollChoices(page), max: BOUNDS.OPEN_MS + 1000 });
-  await tapCardPart(page, boardCard(page, 'Polled'), '.listCardBoard');
-  const ms = await watched(page, 'prompt');
-  expect(ms, `the poll question shows with its three choices within ${BOUNDS.OPEN_MS} ms`).toBeLessThanOrEqual(BOUNDS.OPEN_MS);
-  expect((await pttWhere(page)).surface, 'PTT is still asking').toBe('poll');
-
-  await watchFor(page, 'articles', readerHasRowMatching, { arg: `Polled topic ${SMALL}(?!\\d)`, max: BOUNDS.OPEN_MS + 5000 });
-  await tapAt(page, choice(LATER));
-  await expectArticleList(page, 'Polled', SMALL);
-  expect(await pttWhere(page), 'PTT took 晚點再說 and shows the article list').toMatchObject({ surface: 'articleList', board: 'Polled' });
-  expect((await readerSees(page)).blank).toBe(false);
-  await listRests(page);
-  await backToList(page, left, androidBack);
-  await quiet(page);
-});
-
-// Back on the poll question is 晚點再說 (#416): the board's article list
-// shows, PTT having taken the answer, and nothing is voted.
-test('a board with a running poll: Back on the poll question means 晚點再說 and opens the article list', async ({ page }) => {
-  await bootPhonePtt(page, WORLD);
-  const left = await leaving(page);
-  await watchFor(page, 'prompt', choicesShown, { arg: await pollChoices(page), max: BOUNDS.OPEN_MS + 1000 });
-  await tapCardPart(page, boardCard(page, 'Polled'), '.listCardTitleText');
-  expect(await watched(page, 'prompt'), `the poll question shows within ${BOUNDS.OPEN_MS} ms`).toBeLessThanOrEqual(BOUNDS.OPEN_MS);
-  await watchFor(page, 'articles', readerHasRowMatching, { arg: `Polled topic ${SMALL}(?!\\d)`, max: BOUNDS.OPEN_MS + 5000 });
-  await androidBack(page);
-  await expectArticleList(page, 'Polled', SMALL);
-  expect(await pttWhere(page), 'PTT took 晚點再說 and shows the article list').toMatchObject({ surface: 'articleList', board: 'Polled' });
-  expect((await pttPolls(page)).answers, 'one answer, empty (晚點再說)').toEqual([{ board: 'Polled', answer: '' }]);
-  await listRests(page);
+  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+  await openBoard(page, boardCard(page, 'Polled'), 'Polled', SMALL, '.listCardBoard');
+  await expect(page.locator('.ListHint'), 'the hint says the board runs a poll').toHaveText(running);
+  expect(await pttWhere(page), 'PTT is on the board\'s article list').toMatchObject({ surface: 'articleList', board: 'Polled' });
+  expect((await pttPolls(page)).answers, 'PTT was answered 晚點再說, nothing voted').toEqual([{ board: 'Polled', answer: '' }]);
   await backToList(page, left, androidBack);
   await quiet(page);
 });

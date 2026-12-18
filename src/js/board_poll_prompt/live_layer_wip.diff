@@ -1,0 +1,809 @@
+diff --git a/docs/article-swipe-drawer-spec.md b/docs/article-swipe-drawer-spec.md
+index 796ba16c..277286ac 100644
+--- a/docs/article-swipe-drawer-spec.md
++++ b/docs/article-swipe-drawer-spec.md
+@@ -32,7 +32,7 @@ Each easy-reading page takes part in the page stack and the gestures as follows.
+ | Easy-reading mail ([#196](https://github.com/NoReasonKen/PttChrome/issues/196)) | Exits the mail | Nothing: a mail has no drawer, since the article shortcuts (push, thread, author) do not apply to it | The mail list it was opened from, with the mail shown read | Nothing | The mail list |
+ | Easy-reading online user list, both views ([#199](https://github.com/NoReasonKen/PttChrome/issues/199)) | Goes back | Nothing | The home dashboard it was opened from, also on `e` and `E` | The user query page ([#199](https://github.com/NoReasonKen/PttChrome/issues/199)), opened over the list | The home dashboard's 線上使用者 entrance, once PTT shows the list. Switching between all users and friends (`f`) stays in place: the same page, no slide, the dashboard still below |
+ | User query page ([#199](https://github.com/NoReasonKen/PttChrome/issues/199)) | Leaves the page (one key for PTT's 請按任意鍵繼續) | Nothing: the page has no drawer | The online user list or the easy-reading article list ([#254](https://github.com/NoReasonKen/PttChrome/issues/254)) it was opened from, at once, with the same card selected; the list is held through PTT's sleep and repaint | Nothing | The online user list (a card tap or 查詢網友), or an article list (Ctrl-Q or 查詢作者), once PTT shows the query screen |
+-| Poll prompt: PTT's poll question on entering a board with a running poll, or after 進板畫面 ([#416](https://github.com/NoReasonKen/PttChrome/issues/416)) | Means 晚點再說 | Nothing | Nothing of its own: it is the new board page's content, in place of the loading state (no extra layer). Back, ←, Esc, q and a right swipe answer 晚點再說 (a swipe uncovers the board page's loading state, never PTT's screen), and the board's article list takes the page; Back from that list reveals the board list or home dashboard it was entered from at once. After 進板畫面 it is over the article list, which shows again once PTT draws it | The vote's page, over it until PTT draws the article list | Never: it takes the place of the board page sliding in, or slides in over the article list after 進板畫面 |
++| Poll prompt: PTT's poll question on entering a board with a running poll, or after 進板畫面 ([#416](https://github.com/NoReasonKen/PttChrome/issues/416)) | Goes back: the board page is left, and PTT is answered 晚點再說 before its article list's Back | Nothing | It is the new board page's content, in place of the loading state (no extra layer): Back, ←, Esc, q and a right swipe, the prompt and its App Bar moving with the finger, reveal the home dashboard or board list it was entered from at once, live; entering the board again asks again. PTT having moved off the question, the article list's Back is sent when PTT shows that list, and nothing otherwise. After 進板畫面 it is over the article list: Back and a swipe of the prompt alone mean 晚點再說, and the list shows again once PTT draws it | The vote's page, over it until PTT draws the article list | Never: it takes the place of the board page sliding in, or slides in over the article list after 進板畫面 |
+ | The vote's page ([#416](https://github.com/NoReasonKen/PttChrome/issues/416)) | Leaves the vote: before the ballot is cast, it is cancelled (← on the poll's text, `0` on the ballot) | Nothing | The board's article list, once PTT draws it, with the vote's result as a hint. On the comment question (the ballot chosen, cast whatever the answer) Back opens a pop-up, 確定返回 (no comment: the vote is cast) or 回去留言 | Nothing | The poll prompt's 投票 |
+ | Home dashboard | Nothing | Nothing | Nothing: it is the bottom page | Boards opened from it ([#31](https://github.com/NoReasonKen/PttChrome/issues/31)), the mail list and the online user list | Never |
+ 
+diff --git a/docs/board-note-skip.md b/docs/board-note-skip.md
+index db367cb9..283151bf 100644
+--- a/docs/board-note-skip.md
++++ b/docs/board-note-skip.md
+@@ -69,12 +69,15 @@ A board with a running poll asks its poll question right after its notes
+ (`bnote_lastbid`), while one of its polls is neither voted in nor marked
+ [不再詢問]. The skip never answers it: `boardNoteDecision` returns `poll` and
+ the skip hands the question to the poll prompt (`src/js/board_poll_page.js`),
+-which shows it as the new board page's content in place of the loading state.
+-It spans the window's full width, and the terminal under it stays the loading
+-page until PTT draws the article list, so neither its edges nor a right swipe
+-uncover PTT's own screen.
++which shows it, full width, as the new board page's content in place of the
++loading state. That page is stacked over the page it was opened from (the home
++dashboard, or the board list naming the board): the prompt and its App Bar
++slide with a right swipe over that page, and Back, the swipe, ←, Esc and q
++reveal it at once, while PTT is answered 晚點再說 and then led back from the
++article list it draws, as the article list's Back is
++(`article_gestures.js#_sendPollBack`).
+ Each choice (投票 / 不要再問 / 晚點再說) is sent only after the prompt sees PTT still
+-asking the same question; Back, a right swipe, ←, Esc and q mean 晚點再說. A
++asking the same question; the buttons and Enter / n go on to the article list. A
+ backtick the home batch typed into the question's field is cleared by the
+ Ctrl-Y in front of every answer. `b` (進板畫面) is followed by the same question
+ (`bbs.c#b_notes`); the board entry screen's page hands it to the prompt over
+diff --git a/src/css/article_gestures.css b/src/css/article_gestures.css
+index 4f91e47f..7ce3d8f0 100644
+--- a/src/css/article_gestures.css
++++ b/src/css/article_gestures.css
+@@ -115,10 +115,7 @@
+   background: linear-gradient(var(--mobile-chrome-background), var(--mobile-chrome-background)), black;
+ }
+ 
+-/* A page being opened shows only the loading state until PTT answers (#36),
+-   and so does the new board's page under its poll question until PTT draws
+-   its article list (#416): a swipe on the question uncovers no PTT screen. */
+-.stackEntryLoading > *,
+-.boardPollUnder > * {
++/* A page being opened shows only the loading state until PTT answers (#36). */
++.stackEntryLoading > * {
+   visibility: hidden;
+ }
+diff --git a/src/js/article_gestures.js b/src/js/article_gestures.js
+index 196c77d3..ab1fcf9c 100644
+--- a/src/js/article_gestures.js
++++ b/src/js/article_gestures.js
+@@ -140,8 +140,10 @@ export class ArticleGestures {
+       mobileToolbarContext(core).mail);
+   }
+ 
+-  // The kind of page a contact starting now would swipe, or null.
++  // The kind of page a contact starting now would swipe, or null. The poll
++  // prompt is the new board's page, an article list's (_pollLeaveable).
+   _swipeLevel() {
++    if (this._pollLeaveable()) return PAGE.ARTICLE_LIST;
+     return this.available() || this.mailSwipeable() || this._heldLeaveable() ? PAGE.ARTICLE : this.listSwipeLevel();
+   }
+ 
+@@ -155,6 +157,35 @@ export class ArticleGestures {
+     return !!below && this.stack.revealable() === below.layer;
+   }
+ 
++  // PTT's poll question shows as the new board's page (#416,
++  // board_poll_page.js#leavesAsPage), stacked over the page it was opened
++  // from: Back and a swipe right leave it as any page, the prompt moving with
++  // the page, and PTT is answered 晚點再說 before its list's Back
++  // (_sendPollBack).
++  _pollLeaveable() {
++    const core = this.core;
++    return !!(core.mobile && easyReadingOn(readValuesWithDefault()) && core.boardPoll?.leavesAsPage?.() &&
++      this.stack.revealable());
++  }
++
++  // The poll question was shown as the new board's page: it stacks over the
++  // page it was opened from. Returns whether it did.
++  boardQuestionShown() {
++    return this.stack.enterBoardQuestion();
++  }
++
++  // Back on the poll question's page (board_poll_page.js#backFromPage): it
++  // slides away over the page it was opened from. Returns whether it did.
++  leaveBoardQuestion() {
++    if (this.sendingBack || this.stack.handingOff || this.entry || this.track || this.exitUnderlay || this.root) return false;
++    if (!this._pollLeaveable() || this._otherModalOpen(true)) return false;
++    this.exitLevel = PAGE.ARTICLE_LIST;
++    this.exitPoll = true;
++    this._ensureExit();
++    this._settleExit(true);
++    return true;
++  }
++
+   // The next article opens (next_article.js#opening) over an article opened
+   // from the list layer below it, which a Back leaves for that layer.
+   _openingLeaveable() {
+@@ -185,7 +216,8 @@ export class ArticleGestures {
+       return;
+     }
+     const leaving = this.track?.level || (this.exitUnderlay && this.exitLevel);
+-    const lost = this.exitHeld || this.track?.held ? !this.core.articleHold?.layerBelow()
++    const lost = this.exitPoll || this.track?.poll ? !this._pollLeaveable()
++      : this.exitHeld || this.track?.held ? !this.core.articleHold?.layerBelow()
+       : leaving && leaving !== PAGE.ARTICLE ? !this._leaveable(leaving) :
+         !available || (this.identity && identity !== this.identity);
+     if (lost) this.close(true);
+@@ -212,7 +244,8 @@ export class ArticleGestures {
+       return;
+     }
+     const level = this._swipeLevel();
+-    if (!event.isPrimary || !level || this._otherModalOpen() || this.exitSettling) return;
++    const poll = level === PAGE.ARTICLE_LIST && this._pollLeaveable();
++    if (!event.isPrimary || !level || this._otherModalOpen(poll) || this.exitSettling) return;
+     if (this.settling) {
+       if (!this.opened || !this.root) return;
+       // A fresh contact is intentional input, unlike the opening drag's release.
+@@ -221,7 +254,8 @@ export class ArticleGestures {
+     const target = event.target;
+     // A held article shows on its hold's cover, over the real screen.
+     const held = level === PAGE.ARTICLE && !this.opened && this._heldLeaveable();
+-    const surface = held ? this.core.articleHold.cover?.el : this.core.view.mainDisplay;
++    // The poll prompt shows over the real screen, as the page's content.
++    const surface = held ? this.core.articleHold.cover?.el : poll ? this.core.boardPoll.pageEl : this.core.view.mainDisplay;
+     if (!this.opened && (!surface?.contains(target) || target.closest(EXCLUDED))) return;
+     if (!this.opened && (this.core.mobileSelectMode || !window.getSelection().isCollapsed)) return;
+     const width = window.innerWidth;
+@@ -229,14 +263,15 @@ export class ArticleGestures {
+       id: event.pointerId,
+       level,
+       held,
+-      touched: held ? surface : null,
++      poll,
++      touched: held || poll ? surface : null,
+       gesture: new ArticleHorizontalGesture({
+         width, opened: this.opened, allowExit: true, allowOpen: level === PAGE.ARTICLE && this.available(), x: event.clientX, y: event.clientY, t: event.timeStamp
+       })
+     };
+-    // The cover is outside the real screen, whose native scrolling the
+-    // swipe stops (_setNativeTouchMove).
+-    if (held) surface.addEventListener('touchmove', this._nativeTouchMove, { capture: true, passive: false });
++    // The cover and the prompt are outside the real screen, whose native
++    // scrolling the swipe stops (_setNativeTouchMove).
++    if (held || poll) surface.addEventListener('touchmove', this._nativeTouchMove, { capture: true, passive: false });
+   }
+ 
+   // A page revealed during a handoff is the page (#119): a swipe right on it
+@@ -277,7 +312,7 @@ export class ArticleGestures {
+     const track = this.track;
+     if (!track || event.pointerId !== track.id) return;
+     const left = track.layer ? this.stack.shownLayer() !== track.layer : this._swipeLevel() !== track.level;
+-    if (left || this._otherModalOpen()) return this._cancel();
++    if (left || this._otherModalOpen(!!track.poll)) return this._cancel();
+     const previousAxis = track.gesture.axis;
+     const snapshot = track.gesture.move(event.clientX, event.clientY, event.timeStamp);
+     this.diag.move(event, track, previousAxis);
+@@ -296,6 +331,7 @@ export class ArticleGestures {
+         if (snapshot.operation === 'exit') {
+           this.exitLevel = track.level;
+           this.exitHeld = !!track.held;
++          this.exitPoll = !!track.poll;
+           this._ensureExit();
+           this.exitDistance = snapshot.distance;
+           if (!this.frame) this.frame = requestAnimationFrame(() => {
+@@ -408,9 +444,10 @@ export class ArticleGestures {
+     exit.release();
+   }
+ 
+-  // Another modal owns input; an open drawer or exit underlay is our own.
+-  _otherModalOpen() {
+-    const own = this.root || this.exitUnderlay ? 1 : 0;
++  // Another modal owns input; an open drawer or exit underlay is our own, and
++  // so is the poll prompt's when `poll`: it is the page being left.
++  _otherModalOpen(poll = false) {
++    const own = (this.root || this.exitUnderlay ? 1 : 0) + (poll ? 1 : 0);
+     return (this.core.modalShown && !own) || this.core._openModals?.size > own;
+   }
+ 
+@@ -675,6 +712,12 @@ export class ArticleGestures {
+       this.exitSurfaces.push(...veil);
+       this.exitVeil = veil.length > 0;
+     }
++    // The poll prompt slides with the board page it is the content of.
++    if (this.exitPoll) {
++      const prompt = raiseSurfaces([this.core.boardPoll?.pageEl]);
++      for (const { node } of prompt) node.style.zIndex = '153';
++      this.exitSurfaces.push(...prompt);
++    }
+     freezeScroll(this.core.view.mainDisplay);
+     this.core.setModalOpen(MODAL_SOURCE, true);
+   }
+@@ -712,7 +755,7 @@ export class ArticleGestures {
+   _afterSlide(commit, identity, fromSwipe) {
+     const backsDuringSlide = this.backsDuringSlide || 0;
+     this.backsDuringSlide = null;
+-    const valid = commit && (this.exitHeld ? !!this.core.articleHold?.layerBelow()
++    const valid = commit && (this.exitPoll ? this._pollLeaveable() : this.exitHeld ? !!this.core.articleHold?.layerBelow()
+       : this._leaveable(this.exitLevel) && identity === this.identity);
+     if (valid) {
+       // The WebView starts its fling after release, even when horizontal
+@@ -734,7 +777,8 @@ export class ArticleGestures {
+   _handoff(backsDuringSlide) {
+     const sent = this.stack.begin({
+       level: this.exitLevel,
+-      send: (jumpBack, revealed) => this._sendBack(this.exitLevel, jumpBack, revealed),
++      send: (jumpBack, revealed) => this.exitPoll ? this._sendPollBack(jumpBack, revealed)
++        : this._sendBack(this.exitLevel, jumpBack, revealed),
+       cancel: () => this._settleExit(false),
+       ...this._handoffParts()
+     });
+@@ -784,6 +828,13 @@ export class ArticleGestures {
+     return sent;
+   }
+ 
++  // Back from the poll question's page (#416): PTT is answered 晚點再說 first,
++  // after the same-question check, and is sent its article list's Back once
++  // it shows that list (board_poll_page.js#leaveForBack).
++  _sendPollBack(jumpBack, revealed) {
++    return !!this.core.boardPoll?.leaveForBack(() => this._sendBack(PAGE.ARTICLE_LIST, jumpBack, revealed));
++  }
++
+   // Back from the held article to the list layer below it: the hold lifts
+   // with no key sent when PTT shows that list (article_hold.js#listBelow).
+   // PTT's box over that list closes with its one key
+@@ -857,6 +908,7 @@ export class ArticleGestures {
+   _removeExit() {
+     this._dropLayerExit();
+     this.exitHeld = false;
++    this.exitPoll = false;
+     this.exitVeil = false;
+     this.exitHeldOnList = false;
+     this.exitHeldBox = null;
+diff --git a/src/js/board_poll_page.js b/src/js/board_poll_page.js
+index bc5f3519..81bc15d6 100644
+--- a/src/js/board_poll_page.js
++++ b/src/js/board_poll_page.js
+@@ -43,11 +43,12 @@ import { isBrowserClipboardEvent } from './term_keyboard';
+ import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
+ 
+ const SOURCE = 'boardPoll';
+-// The terminal's class while it is the loading page under the prompt.
+-const UNDER_CLASS = 'boardPollUnder';
+ const HINT_MS = 3000;
+ // The keys meaning 晚點再說: the leave keys, and PTT's own [N] and Enter.
+-const LATER_KEYS = ['ArrowLeft', 'Escape', 'q', 'Enter', 'n', 'N'];
++// PTT's 晚點再說 answers, and its leave keys, which are Back on the new board's
++// page (backFromPage).
++const LATER_KEYS = ['Enter', 'n', 'N'];
++const LEAVE_KEYS = ['ArrowLeft', 'Escape', 'q'];
+ const SCREEN_NAME = '投票';
+ 
+ // PTT has left the board entry for a page (the article list, or a board list
+@@ -68,6 +69,9 @@ export class BoardPoll {
+     this._shell = null;
+     this._root = null;
+     this._moved = false;
++    // The prompt is the new board's page, stacked over the page it was
++    // opened from (leavesAsPage).
++    this._stacked = false;
+     // Over the article list (`b`): what gives the held list back.
+     this._held = null;
+   }
+@@ -172,11 +176,46 @@ export class BoardPoll {
+       core._refreshScreenContext?.();
+       return;
+     }
+-    // PTT's answer to the entry is the prompt.
++    // PTT's answer to the entry is the prompt. It is the new board's page,
++    // stacked over the page it was opened from: Back reveals that page.
++    if (!this._held) this._stacked = !!core.articleGestures?.boardQuestionShown?.();
+     entry?.answered();
+     core._refreshScreenContext?.();
+   }
+ 
++  // The prompt is the new board's page, which Back leaves like any stacked
++  // page (article_gestures.js#leaveBoardQuestion): its element moves with the
++  // page as the page left shows beneath.
++  get pageEl() {
++    return this._shell ? this._shell.el : null;
++  }
++
++  leavesAsPage() {
++    return this.phase === 'shown' && this._stacked && !this._held && !!this._shell;
++  }
++
++  // Back from the new board's page has revealed the page it was opened from:
++  // PTT is answered 晚點再說 first, when it still asks the question shown,
++  // and `then()` sends the article list's Back once PTT shows that list.
++  // When PTT shows the list already, `then()` runs now; on any other screen
++  // nothing is sent. Returns whether the Back is on its way.
++  leaveForBack(then) {
++    if (!this.leavesAsPage()) return false;
++    const facts = screenFacts(this.core.buf);
++    if (!samePoll(pollQuestion(facts), this.question)) {
++      const isList = this._landed(facts);
++      reportBug(this.core, SOURCE, 'questionMoved', { choice: 'back', landed: isList });
++      if (!isList) return false;
++      this._end(null);
++      return !!then();
++    }
++    this._log('choose', { choice: 'back', num: null });
++    // The page slid away with the board page.
++    this._closePage();
++    this._answer(pollAnswerKeys('later', this.question), then);
++    return true;
++  }
++
+   // ---- The page ----
+ 
+   _openPage(slide) {
+@@ -186,7 +225,9 @@ export class BoardPoll {
+       className: 'screenPage boardPollPage',
+       label: i18n('boardPoll_title'),
+       onKey: (e) => this._key(e),
+-      canSwipe: () => this.phase === 'shown',
++      // Over the article list (`b`) a swipe gives the list back; as the new
++      // board's page the page swipe leaves it (leavesAsPage).
++      canSwipe: () => this.phase === 'shown' && !!this._held,
+       onSwipeLeave: () => this.choose('later'),
+       // The new board's page: nothing of PTT's screen shows beside it.
+       wide: true
+@@ -203,19 +244,9 @@ export class BoardPoll {
+       this._root = null;
+       return false;
+     }
+-    this._holdLoading(true);
+     return true;
+   }
+ 
+-  // The new board's page under the prompt is still loading: PTT draws its
+-  // article list only after the answer, so the terminal shows none of PTT's
+-  // screens there (a swipe on the prompt uncovers it, and the vote's page
+-  // leaves over it). Over the article list (`b`) the held list stays.
+-  _holdLoading(on) {
+-    const main = this.core.view?.mainDisplay;
+-    if (main && !this._held) main.classList.toggle(UNDER_CLASS, on);
+-  }
+-
+   _fill() {
+     const root = this._root;
+     const q = this.question;
+@@ -268,9 +299,7 @@ export class BoardPoll {
+     const shell = this._shell;
+     this._shell = null;
+     this._root = null;
+-    if (!shell) return;
+-    this._holdLoading(false);
+-    shell.close(false);
++    if (shell) shell.close(false);
+   }
+ 
+   // ---- Choices ----
+@@ -308,8 +337,9 @@ export class BoardPoll {
+     return true;
+   }
+ 
+-  // 不要再問 or 晚點再說: PTT's key, then its article list.
+-  _answer(keys) {
++  // 不要再問 or 晚點再說: PTT's key, then its article list. `then`: Back from
++  // the page (leaveForBack), run once PTT shows the list.
++  _answer(keys, then = null) {
+     const core = this.core;
+     this.phase = 'answering';
+     this._setDisabled(true);
+@@ -318,7 +348,7 @@ export class BoardPoll {
+     const fail = (reason) => {
+       if (done) return;
+       done = true;
+-      this._answerFailed(reason);
++      this._answerFailed(reason, then);
+     };
+     const step = {
+       keys,
+@@ -328,7 +358,9 @@ export class BoardPoll {
+       onDone: () => {
+         if (done) return;
+         done = true;
+-        if (this.phase === 'answering') this._end(null);
++        if (this.phase !== 'answering') return;
++        this._end(null);
++        then?.();
+       },
+       onFail: (reason) => fail(reason),
+       onFlushed: () => fail('flushed')
+@@ -339,10 +371,16 @@ export class BoardPoll {
+ 
+   // No article list came in time. When PTT drew it after all, it shows;
+   // otherwise the prompt stays with the hint.
+-  _answerFailed(reason) {
++  _answerFailed(reason, then) {
+     if (this.phase !== 'answering') return;
+-    if (this._landed()) return this._end(null);
+-    reportBug(this.core, SOURCE, 'answerFailed', { reason });
++    if (this._landed()) {
++      this._end(null);
++      return void then?.();
++    }
++    reportBug(this.core, SOURCE, 'answerFailed', { reason, back: !!then });
++    // Back has revealed the page left: it stays as the page PTT did not
++    // follow back to, with its message (the stack's handoff).
++    if (then) return this._release();
+     this.phase = 'shown';
+     this._setDisabled(false);
+     this.core._refreshScreenContext?.();
+@@ -389,6 +427,7 @@ export class BoardPoll {
+   _release() {
+     const core = this.core;
+     this.phase = 'idle';
++    this._stacked = false;
+     this.question = null;
+     this._entry = null;
+     this._moved = false;
+@@ -398,13 +437,21 @@ export class BoardPoll {
+     core.setModalOpen?.(SOURCE, false);
+   }
+ 
+-  // The system Back: 晚點再說 while the prompt shows; meanwhile PTT is
+-  // mid-answer.
++  // The system Back: Back from the new board's page while the prompt shows
++  // (backFromPage); meanwhile PTT is mid-answer.
+   _systemBack() {
+-    if (this.phase === 'shown') this.choose('later');
++    if (this.phase === 'shown') this.backFromPage();
+     else if (this.holding) this._hint(this.busyHint);
+   }
+ 
++  // Back (the system Back, ←, Esc, q): the new board's page slides away and
++  // the page it was opened from shows at once. Over the article list (`b`),
++  // or with no page below, it is 晚點再說 and the article list shows.
++  backFromPage() {
++    if (this.leavesAsPage() && this.core.articleGestures?.leaveBoardQuestion?.()) return true;
++    return this.choose('later');
++  }
++
+   // The connection closed (App.onClose).
+   reset() {
+     if (this.phase === 'idle') return;
+@@ -441,13 +488,14 @@ export class BoardPoll {
+   }
+ 
+   // PTT's own keys for the question: y (one poll) or a poll's number (several)
+-  // votes, s skips, and n, Enter and the leave keys are 晚點再說.
++  // votes, s skips, n and Enter are 晚點再說, and the leave keys are Back.
+   takeKey(e, synthetic) {
+     if (!this.ownsInput()) return false;
+     if (!synthetic && keyEventPredatesModalClose(e.timeStamp, this.core.anyModalClosedAt)) return false;
+     if (e.metaKey || (!synthetic && isBrowserClipboardEvent(e))) return false;
+     if (!e.ctrlKey && !e.altKey) {
+       const key = e.key;
++      if (LEAVE_KEYS.includes(key)) return this.backFromPage();
+       if (LATER_KEYS.includes(key)) return this.choose('later');
+       if (key === 's' || key === 'S') return this.choose('skip');
+       if (!this.question.multi && (key === 'y' || key === 'Y')) return this.choose('vote');
+diff --git a/src/js/navigation_stack.js b/src/js/navigation_stack.js
+index 04d69a8d..e68214b9 100644
+--- a/src/js/navigation_stack.js
++++ b/src/js/navigation_stack.js
+@@ -625,6 +625,19 @@ export class NavigationStack {
+       pending => pending.kind === PAGE.BOARD_LIST || !!pending.opensList);
+   }
+ 
++  // The new board's page shows PTT's poll question before its article list
++  // (board_poll_page.js, #416): the board is entered over the page it was
++  // opened from (the dashboard or a board list naming it), as its list would
++  // be, so Back from the question reveals that page. Its list, shown later,
++  // is the same page. Returns whether it is stacked.
++  enterBoardQuestion() {
++    const pending = this.pending;
++    if (!pending?.board || pending.anyBoard || pending.opensList ||
++        (pending.kind !== PAGE.HOME && pending.kind !== PAGE.BOARD_LIST)) return false;
++    this._enter({ kind: PAGE.ARTICLE_LIST, board: pending.board, results: false }, entered => entered === pending);
++    return !!this.revealable();
++  }
++
+   _articlePage() {
+     const board = articleBoard(this.core);
+     // The article's code when PTT proved it (its page address, #353). A gem
+diff --git a/src/js/stack_handoff.js b/src/js/stack_handoff.js
+index 167bc25c..9408a2a9 100644
+--- a/src/js/stack_handoff.js
++++ b/src/js/stack_handoff.js
+@@ -813,6 +813,9 @@ export class Handoff {
+       this.detoured = true;
+       return;
+     }
++    // Back from the poll question's page (#416): PTT takes 晚點再說 and draws
++    // the board's list before the list's Back is sent.
++    if (core.boardPoll?.holding) return;
+     const pageState = core.buf.pageState;
+     if (this.jumpBack && (core.aidNavigation?.active || core.listRoute?.active)) return;
+     if (!this.target) {
+diff --git a/tests/e2e/offline/mobile_board_poll.offline.spec.js b/tests/e2e/offline/mobile_board_poll.offline.spec.js
+index 232f3b29..7723084f 100644
+--- a/tests/e2e/offline/mobile_board_poll.offline.spec.js
++++ b/tests/e2e/offline/mobile_board_poll.offline.spec.js
+@@ -13,9 +13,8 @@
+ const { test, expect } = require('@playwright/test');
+ const {
+   bootPhonePtt, boardCard, tapCard, tapAt, androidBack, pttWhere, pttPolls, quiet, holdPtt, releasePtt,
+-  readerSees, appBar, swipeBack
++  readerSees, appBar
+ } = require('../helpers/phone_ptt');
+-const { installPaintedFrameProbe } = require('../helpers/layout');
+ 
+ const SIZE = 30;
+ const ROWS = ['Polled', 'Other', 'Noted', 'Polls'];
+@@ -75,37 +74,66 @@ async function enter(page, board) {
+   await tapCard(page, boardCard(page, board));
+ }
+ 
+-// From now on, while the prompt is there, what each painted frame shows at
+-// the page's left edge and middle: the prompt, the new board's loading page
+-// (the terminal with nothing of its own showing) or something the terminal
+-// draws (PTT's screen, or a list it still holds).
+-async function sampleBeneath(page) {
+-  await installPaintedFrameProbe(page);
+-  await page.evaluate(() => {
+-    window.__beneath = [];
+-    const sample = () => {
+-      if (!document.querySelector('.boardPollPage')) return;
+-      const main = window.__app.view.mainDisplay;
+-      const y = window.innerHeight / 2;
+-      for (const x of [2, document.documentElement.clientWidth / 2]) {
+-        const hit = document.elementFromPoint(x, y);
+-        window.__beneath.push(!hit ? 'none' : hit.closest('.boardPollPage') ? 'prompt'
+-          : hit === main ? 'loading' : main.contains(hit) ? 'terminal' : 'other');
+-      }
++// The prompt is the new board's page, stacked over the page it was opened
++// from (CONCEPTS.md, "Every page change stacks"). A finger on it drags the
++// whole page right, App Bar included, to `x` and holds it there: what shows
++// in the strip it uncovers is the page it was opened from, live (`layer`:
++// its data-stack-layer), under that page's own App Bar title.
++async function dragPage(page, x) {
++  const session = await page.context().newCDPSession(page);
++  const bar = await page.locator('#mobileAppBar').boundingBox();
++  const y = bar.y + bar.height + 40;
++  const at = px => [{ id: 0, x: px, y }];
++  const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
++  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(20) });
++  for (let i = 1; i <= 8; i++) {
++    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(20 + ((x - 20) * i) / 8) });
++    await frames();
++  }
++  await frames();
++  const seen = await page.evaluate(({ y }) => {
++    const bar = document.getElementById('mobileAppBar').getBoundingClientRect();
++    const prompt = document.querySelector('.boardPollPage')?.getBoundingClientRect();
++    const main = window.__app.view.mainDisplay;
++    const hit = document.elementFromPoint(10, y);
++    const layer = hit?.closest('[data-stack-layer]');
++    return {
++      barLeft: Math.round(bar.left),
++      promptLeft: prompt ? Math.round(prompt.left) : null,
++      beneath: layer ? layer.getAttribute('data-stack-layer') : hit && main.contains(hit) ? 'terminal' : String(hit?.className || hit?.id || 'none'),
++      beneathTitle: document.querySelector('.stackUnderlay .stackUnderlayTitle .mobileAppBarTitle')?.textContent ?? null
+     };
+-    window.__paintedFrame.add(sample);
+-  });
++  }, { y });
++  const lift = async (back = false) => {
++    if (back) {
++      for (let i = 1; i <= 4; i++) {
++        await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(x - ((x - 20) * i) / 4) });
++        await frames();
++      }
++    }
++    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
++  };
++  return { seen, lift };
+ }
+ 
+-// A swipe right on the prompt means 晚點再說: as it follows the finger and
+-// until PTT draws the article list, the new board's loading page shows
+-// beneath it, never anything the terminal draws.
+-async function swipeShowsLoading(page, board) {
+-  await sampleBeneath(page);
+-  await swipeBack(page);
+-  await articleList(page, board);
+-  const seen = await page.evaluate(() => window.__beneath);
+-  expect([...new Set(seen.filter(w => w !== 'prompt'))], 'only the loading page shows beneath').toEqual(['loading']);
++// Mid-swipe, the page with its App Bar follows the finger, and the page it
++// was opened from (`layer`, under its App Bar `title`) shows in the strip.
++function expectPageDragged(seen, layer, title) {
++  expect(seen.barLeft, 'the App Bar moves with the page').toBeGreaterThan(100);
++  expect(seen.promptLeft, 'the prompt moves with the page').toBe(seen.barLeft);
++  expect(seen.beneath, 'the page it was opened from shows beneath, live').toBe(layer);
++  expect(seen.beneathTitle, 'under that page\'s App Bar').toBe(title);
++}
++
++// Back from the prompt: the page it was opened from shows at once (`shown`
++// visible within the reveal), and behind it PTT took 晚點再說 and went back
++// there, nothing else answered.
++async function backRevealed(page, shown, surface) {
++  await expect(page.locator(shown).first()).toBeVisible({ timeout: 1000 });
++  await expect(page.locator(PROMPT)).toHaveCount(0);
++  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe(surface);
++  await quiet(page);
++  expect((await pttPolls(page)).answers, 'PTT was answered 晚點再說').toEqual([{ board: 'Polled', answer: '' }]);
+ }
+ 
+ test('晚點再說 goes on to the article list, and Back from it shows the board list at once', async ({ page }) => {
+@@ -121,29 +149,53 @@ test('晚點再說 goes on to the article list, and Back from it shows the board
+   await backShowsBoardList(page);
+ });
+ 
+-test('a swipe right on the prompt: the new board\'s loading page shows beneath it until the article list', async ({ page }) => {
+-  await bootPhonePtt(page, WORLD);
+-  await enter(page, 'Polled');
+-  await promptShows(page, 'Polled');
+-  await swipeShowsLoading(page, 'Polled');
+-  expect((await pttPolls(page)).answers).toEqual([{ board: 'Polled', answer: '' }]);
+-  await backShowsBoardList(page);
+-});
++test.describe('Back on the prompt, as the new board\'s page', () => {
++  test.use({ viewport: { width: 411, height: 840 } });
++  const BOARDS = '[data-stack-layer="boardList"], .main:not([data-stack-layer]) .listBodyView';
+ 
+-test('Back on the poll question means 晚點再說; PTT asks again on the next entry', async ({ page }) => {
+-  await bootPhonePtt(page, WORLD);
+-  await enter(page, 'Polled');
+-  await promptShows(page, 'Polled');
+-  await androidBack(page);
+-  await articleList(page, 'Polled');
+-  expect((await pttPolls(page)).answers).toEqual([{ board: 'Polled', answer: '' }]);
+-  await backShowsBoardList(page);
+-  // PTT asks once per board entered in a row: another board between.
+-  await enter(page, 'Other');
+-  await articleList(page, 'Other');
+-  await backShowsBoardList(page);
+-  await enter(page, 'Polled');
+-  await promptShows(page, 'Polled', 1);
++  test('a swipe right drags the page with its App Bar over the board list, and lifting reveals it', async ({ page }) => {
++    await bootPhonePtt(page, WORLD);
++    const title = (await appBar(page)).title;
++    await enter(page, 'Polled');
++    await promptShows(page, 'Polled');
++    const { seen, lift } = await dragPage(page, 220);
++    expectPageDragged(seen, 'boardList', title);
++    await lift();
++    await backRevealed(page, BOARDS, 'boardList');
++    expect((await readerSees(page)).rows.some(r => r.includes('Other')), 'the board list shows').toBe(true);
++  });
++
++  test('a swipe dragged back snaps the prompt back, and nothing is sent', async ({ page }) => {
++    await bootPhonePtt(page, WORLD);
++    await enter(page, 'Polled');
++    await promptShows(page, 'Polled');
++    const { seen, lift } = await dragPage(page, 150);
++    expect(seen.beneath).toBe('boardList');
++    await lift(true);
++    await expect.poll(() => page.locator(PROMPT).evaluate(el => Math.round(el.getBoundingClientRect().left)), { timeout: 3000 }).toBe(0);
++    await expect.poll(async () => (await appBar(page)).title).toBe(await text(page, 'boardPoll_title'));
++    expect((await pttPolls(page)).answers, 'nothing is sent').toEqual([]);
++    expect(await pttWhere(page)).toMatchObject({ surface: 'poll' });
++  });
++
++  test('the system Back and q reveal the board list at once', async ({ page }) => {
++    await bootPhonePtt(page, WORLD);
++    await enter(page, 'Polled');
++    await promptShows(page, 'Polled');
++    await androidBack(page);
++    await backRevealed(page, BOARDS, 'boardList');
++    // PTT asks once per board entered in a row: another board between.
++    await enter(page, 'Other');
++    await articleList(page, 'Other');
++    await backShowsBoardList(page);
++    await enter(page, 'Polled');
++    await promptShows(page, 'Polled', 1);
++    await page.keyboard.press('q');
++    await expect(page.locator(BOARDS).first()).toBeVisible({ timeout: 1000 });
++    await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('boardList');
++    await quiet(page);
++    expect((await pttPolls(page)).answers).toEqual([{ board: 'Polled', answer: '' }, { board: 'Polled', answer: '' }]);
++  });
+ });
+ 
+ test('不要再問 goes on to the article list, and PTT does not ask again', async ({ page }) => {
+@@ -162,15 +214,6 @@ test('不要再問 goes on to the article list, and PTT does not ask again', asy
+   expect((await pttPolls(page)).answers, 'asked once').toHaveLength(1);
+ });
+ 
+-test('the keyboard: q means 晚點再說', async ({ page }) => {
+-  await bootPhonePtt(page, WORLD);
+-  await enter(page, 'Polled');
+-  await promptShows(page, 'Polled');
+-  await page.keyboard.press('q');
+-  await articleList(page, 'Polled');
+-  expect((await pttPolls(page)).answers).toEqual([{ board: 'Polled', answer: '' }]);
+-});
+-
+ test('several polls: each title with its mark, one 投票 per open poll', async ({ page }) => {
+   await bootPhonePtt(page, WORLD);
+   await enter(page, 'Polls');
+@@ -406,6 +449,17 @@ test.describe('from the home dashboard', () => {
+     expect(await page.evaluate(() => window.__hints), 'no failure is reported').toEqual([]);
+   }
+ 
++  // The dashboard's search, Polled typed and sent.
++  async function searchPolled(page) {
++    await tapAt(page, page.locator('[data-key="__search"]'));
++    const input = page.locator('input[name="searchKeyword"]');
++    await input.waitFor();
++    await expect.poll(() => input.evaluate(el => el.getAnimations({ subtree: false }).length + (el.closest('[class]')?.getAnimations?.().length || 0))).toBe(0);
++    await tapAt(page, input);
++    await page.keyboard.type('Polled');
++    await page.keyboard.press('Enter');
++  }
++
+   async function laterThenBackHome(page) {
+     await choice(page, 'later').click();
+     await articleList(page, 'Polled');
+@@ -425,25 +479,32 @@ test.describe('from the home dashboard', () => {
+     await laterThenBackHome(page);
+   });
+ 
+-  test('a 好讀我的最愛 button, then a swipe right on the prompt: the loading page shows beneath, not PTT\'s screen', async ({ page }) => {
+-    await bootPhonePtt(page, HOME_WORLD);
+-    await tapAt(page, page.locator('#homeDashboard [data-home-board="Polled"]'));
+-    await promptShows(page, 'Polled');
+-    await swipeShowsLoading(page, 'Polled');
+-    await androidBack(page);
+-    await expect(page.locator('#homeDashboard [data-home-board="Polled"]')).toBeVisible({ timeout: 1500 });
+-  });
++  // Each entrance from the dashboard: a swipe right on the prompt drags the
++  // board page with its App Bar over the dashboard, and lifting reveals it.
++  for (const [name, open] of [
++    ['a 好讀我的最愛 button', page => tapAt(page, page.locator('#homeDashboard [data-home-board="Polled"]'))],
++    ['a 最近看板 button', page => tapAt(page, page.locator('#homeDashboard [data-home-recent="Polled"]'))],
++    ['the dashboard\'s search', searchPolled]
++  ]) {
++    test(`${name}, then a swipe right on the prompt: the dashboard shows beneath and is revealed`, async ({ page }) => {
++      await page.addInitScript(() => localStorage.setItem('pttchrome.homeRecentBoards.v1', JSON.stringify(['Polled'])));
++      await bootPhonePtt(page, HOME_WORLD);
++      const title = (await appBar(page)).title;
++      await watchHints(page);
++      await open(page);
++      await promptShows(page, 'Polled');
++      const { seen, lift } = await dragPage(page, 220);
++      expectPageDragged(seen, 'home', title);
++      await lift();
++      await backRevealed(page, '#homeDashboard [data-home-board="Polled"]', 'menu');
++      expect(await page.evaluate(() => window.__hints), 'no failure is reported').toEqual([]);
++    });
++  }
+ 
+   test('the dashboard\'s search: the prompt covers the page, and 晚點再說 then Back shows the dashboard', async ({ page }) => {
+     await bootPhonePtt(page, HOME_WORLD);
+     await watchHints(page);
+-    await tapAt(page, page.locator('[data-key="__search"]'));
+-    const input = page.locator('input[name="searchKeyword"]');
+-    await input.waitFor();
+-    await expect.poll(() => input.evaluate(el => el.getAnimations({ subtree: false }).length + (el.closest('[class]')?.getAnimations?.().length || 0))).toBe(0);
+-    await tapAt(page, input);
+-    await page.keyboard.type('Polled');
+-    await page.keyboard.press('Enter');
++    await searchPolled(page);
+     await promptShows(page, 'Polled');
+     await promptCovers(page);
+     await staysAsked(page);
+diff --git a/tests/e2e/usage/board_list_open_board.usage.spec.js b/tests/e2e/usage/board_list_open_board.usage.spec.js
+index f8d966d0..1ef28ab9 100644
+--- a/tests/e2e/usage/board_list_open_board.usage.spec.js
++++ b/tests/e2e/usage/board_list_open_board.usage.spec.js
+@@ -81,20 +81,26 @@ test('a board with a running poll: PTT\'s poll question shows as a prompt, 晚
+   await quiet(page);
+ });
+ 
+-// Back on the poll question is 晚點再說 (#416): the board's article list
+-// shows, PTT having taken the answer, and nothing is voted.
+-test('a board with a running poll: Back on the poll question means 晚點再說 and opens the article list', async ({ page }) => {
++// Back on the poll question (#416): the prompt is the new board's page, so
++// Back shows the board list at once, as the reader left it (CONCEPTS.md
++// "Every page change stacks"); behind it PTT is answered 晚點再說 and goes
++// back to the board list, nothing voted. Entering the board again asks again.
++test('a board with a running poll: Back on the poll question shows the board list at once, and the board asks again', async ({ page }) => {
+   await bootPhonePtt(page, WORLD);
+   const left = await leaving(page);
+-  await watchFor(page, 'prompt', choicesShown, { arg: await pollChoices(page), max: BOUNDS.OPEN_MS + 1000 });
++  const shown = await pollChoices(page);
++  await watchFor(page, 'prompt', choicesShown, { arg: shown, max: BOUNDS.OPEN_MS + 1000 });
+   await tapCardPart(page, boardCard(page, 'Polled'), '.listCardTitleText');
+   expect(await watched(page, 'prompt'), `the poll question shows within ${BOUNDS.OPEN_MS} ms`).toBeLessThanOrEqual(BOUNDS.OPEN_MS);
+-  await watchFor(page, 'articles', readerHasRowMatching, { arg: `Polled topic ${SMALL}(?!\\d)`, max: BOUNDS.OPEN_MS + 5000 });
+-  await androidBack(page);
+-  await expectArticleList(page, 'Polled', SMALL);
+-  expect(await pttWhere(page), 'PTT took 晚點再說 and shows the article list').toMatchObject({ surface: 'articleList', board: 'Polled' });
++  await backToList(page, left, androidBack);
++  await expect.poll(async () => (await pttWhere(page)).surface, 'PTT went back to the board list').toBe('boardList');
+   expect((await pttPolls(page)).answers, 'one answer, empty (晚點再說)').toEqual([{ board: 'Polled', answer: '' }]);
+-  await listRests(page);
++  await quiet(page);
++  // PTT asks once per board entered in a row: another board between.
++  await openBoard(page, boardCard(page, 'Small'), 'Small', SMALL, '.listCardBoard');
+   await backToList(page, left, androidBack);
++  await watchFor(page, 'again', choicesShown, { arg: shown, max: BOUNDS.OPEN_MS + 1000 });
++  await tapCardPart(page, boardCard(page, 'Polled'), '.listCardBoard');
++  expect(await watched(page, 'again'), 'the board asks again').toBeLessThanOrEqual(BOUNDS.OPEN_MS);
+   await quiet(page);
+ });

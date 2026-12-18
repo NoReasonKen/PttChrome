@@ -701,10 +701,7 @@ export function submitSearch(core, kind, text, cb) {
         return classified.boardName?.toLowerCase() === text.toLowerCase();
       // Release this command before the note owner queues its verified keys.
       // Keeping it in flight until the final list would deadlock that owner.
-      // PTT's poll question is the entry's answer too: the poll prompt owns
-      // it (board_note_skip.js, #416).
-      const note = boardNoteDecision({ ...landing, ...classified }).action;
-      return note === 'skip' || note === 'poll';
+      return boardNoteDecision({ ...landing, ...classified }).action === 'skip';
     }
   }] : buildSearchSteps(kind, text, readAid ? { ...callbacks, onAid: readAid } : callbacks);
   if (!built || !core) return false;

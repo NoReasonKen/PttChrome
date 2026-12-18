@@ -14,8 +14,9 @@
 //                      ends PTT waits in pressanykey
 //   none               「本看板尚無進板畫面。」 at (4,20), then pressanykey
 // After that key PTT draws the article list again, unless the board runs a
-// poll: then PTT asks its poll question instead (b_notes_poll), which the poll
-// prompt takes over the list (board_poll_page.js askOverList, #416).
+// poll: then PTT asks its poll question instead (b_notes_poll), which the way
+// back declines (晚點再說, board_note_skip.js) with the hint that the board
+// runs a poll (#416).
 //
 // Easy reading presents it on the page of PTT's own screen (screen_page.js,
 // shared with the article's animation, #300) over the list, as the user query
@@ -37,7 +38,9 @@
 // A failure is said with a hint and holds the page: PTT's screen is never left
 // to a guess. `b` asked for while another operation runs is refused with a
 // hint and sends nothing.
+import { i18n } from './i18n';
 import { boardNoteDecision } from './board_note_skip';
+import { pollQuestion, POLL_DECLINE } from './board_poll';
 import { LIST_UNDER, ScreenPage } from './screen_page';
 
 // The board entry screen's kind of page (screen_page.js).
@@ -62,11 +65,13 @@ export const BOARD_NOTES = Object.freeze({
     return !(typeof core.activeListSession === 'function' && core.activeListSession() !== ls);
   },
   subtitle: (core) => core.listSession.boardNotesBoard(),
-  decide: boardNoteDecision,
-  // PTT asks its poll question after the screen (bbs.c#b_notes, #416): the
-  // poll prompt takes it over the list.
-  handsOff: (d) => d.action === 'poll',
-  handOff: (core, d, held, slide) => !!core.boardPoll?.askOverList(d.poll, held, slide)
+  // A short entry screen gives way to the poll question at once: PTT answers
+  // `b` with the question, which is declined, and the list comes back.
+  entryMessage: (facts) => (pollQuestion(facts) ? { key: POLL_DECLINE, hint: i18n('boardPoll_running') } : null),
+  decide: (facts) => {
+    const d = boardNoteDecision(facts);
+    return d.shape === 'poll' ? { ...d, hint: i18n('boardPoll_running') } : d;
+  }
 });
 
 export class BoardNotes extends ScreenPage {

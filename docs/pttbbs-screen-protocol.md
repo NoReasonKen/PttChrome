@@ -519,8 +519,9 @@ pressanykey, and the next key on the list).
 ### The poll question on board entry (#416)
 
 Source-only, upstream `ptt/pttbbs` main (`mbbsd/bbs.c`, `mbbsd/poll.c`, `mbbsd/vtuikit.c`);
-no live recording. Client: `src/js/board_poll.js` (the facts), `src/js/board_poll_page.js`
-(the prompt and the vote's page).
+no live recording. Client: `src/js/board_poll.js` (the question and its decline),
+`src/js/board_note_skip.js` and `src/js/board_notes.js` (sending it). The vote's screens below
+are for the dormant poll prompt (`src/js/board_poll_prompt/`, `docs/board-poll-prompt.md`).
 
 - When. `Read()` shows the notes with `more(notes, NA)`, then calls `b_notes_poll()`; it asks
   only when the board has notes, once per board entered in a row (`bnote_lastbid`, as the notes
@@ -554,14 +555,14 @@ no live recording. Client: `src/js/board_poll.js` (the facts), `src/js/board_pol
   otherwise asks 「確定要送出嗎? (Y/S)送出 [N/E]繼續編輯 (Q/A)放棄: 」. The ballot is cast
   whatever the comment answer. The result is written at `b_lines-1` (已完成投票！,
   重複投票! 不予計票。, 抱歉，此投票已結束。, or the system error) before pressanykey, then the list.
-- Client rules. No answer is ever sent for the reader. Every answer starts with Ctrl-Y (a
-  backtick the home batch typed ahead sits in the field) and is sent only after the prompt sees
-  PTT still asking the same polls with the same marks. The notice is not a banner: the
-  vote's page shows it, and a tap or a key goes on. The code check shows on the vote's page
-  with its link; the code the reader types goes to PTT. The vote's way back sends a space on
-  the notice, ← on the poll's text, an empty code on the code check (three end the vote), `0`
-  on the ballot and a space on pressanykey, each after PTT answered the one before; on the comment question nothing is sent until the reader answers on the comment
-  page (`n`, or `y`, the comment's lines with Enter between them, Ctrl-X and `y`).
+- Client rules. Easy reading declines the question for the reader with 晚點再說: Ctrl-C
+  (`POLL_DECLINE`), which ends the field empty whatever it holds (a backtick the home batch
+  typed ahead), for one poll or several, and records nothing, so PTT asks again on the next
+  entry. It is sent only on the question recognised (heading, polls, PTT's prompt on the
+  cursor's row), by the board entry skip after the reader's entry key, or on 進板畫面's way
+  back (`b`, also when PTT answers `b` with the question at once). Then the article list is
+  drawn, and the list's hint says the board runs a poll. Voting is left to PTT's own screens,
+  with easy reading off.
 
 ### An article's animation (`p` in the pager, #300)
 

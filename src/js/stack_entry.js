@@ -8,13 +8,6 @@ import { createUnderlay, holdSurfaces, releaseSurfaces, paintSurfaces, slideDura
 // The loading state's owner while a page slides in.
 const LOADING_OWNER = 'stackEntry';
 
-// A board's entry notice is still navigation data while its skip owner
-// handles it, and PTT's poll question is the poll prompt's until it shows
-// (board_poll_page.js, #416), which then answers the entry itself.
-function entryHeld(core) {
-  return !!(core.boardNoteSkip?.active || core.boardPoll?.holding);
-}
-
 export class StackEntry {
   // `from` is the captured page the entry is opened from: its kind, live layer
   // and title. `onEnd` runs once the motion is over.
@@ -28,8 +21,6 @@ export class StackEntry {
     this.arrived = false;
     this.dropped = null;
     this.timer = this.frame = null;
-    this.ended = false;
-    this._onArrive = null;
     this.underlay = createUnderlay(core, from.layer, from.title, from.appBar);
     this.underlay.setAttribute('data-stack-entry-underlay', '');
     this.surfaces = holdSurfaces(core);
@@ -41,16 +32,17 @@ export class StackEntry {
     // Commit the start position, so the slide starts from it.
     this.surfaces[0].node.getBoundingClientRect();
     this._slide(0);
-    // Keep loading until the actual destination is presented (entryHeld).
+    // A board's entry notice is still navigation data while its skip owner
+    // handles it. Keep loading until the actual destination is presented.
     // Other articles, pauses and editors are PTT's answer.
     this.settled = () => {
-      if ([3, 5, 6].includes(core.buf.pageState) && !entryHeld(core)) this.answered();
+      if ([3, 5, 6].includes(core.buf.pageState) && !core.boardNoteSkip?.active) this.answered();
     };
     core.buf.addEventListener('screenSettled', this.settled);
     // An unknown outcome retains the normal fallback, but it must not uncover
     // a notice another bounded navigation owner is still handling.
     const timeout = () => {
-      if (this.loading && entryHeld(core)) {
+      if (this.loading && core.boardNoteSkip?.active) {
         this.bound = setTimeout(timeout, HANDOFF_REACH_POLL_MS);
         return;
       }
@@ -86,22 +78,7 @@ export class StackEntry {
     if (this.state === 'answered') this.end();
   }
 
-  // `fn` runs once the new page is in place (or the motion is over without
-  // it): a page answering the entry over it (the poll prompt) shows there.
-  whenArrived(fn) {
-    if (this.arrived || this.ended) return void fn();
-    this._onArrive = fn;
-  }
-
-  _arrive() {
-    const fn = this._onArrive;
-    this._onArrive = null;
-    if (fn) fn();
-  }
-
   end() {
-    if (this.ended) return;
-    this.ended = true;
     clearTimeout(this.timer);
     clearTimeout(this.bound);
     cancelAnimationFrame(this.frame);
@@ -114,7 +91,6 @@ export class StackEntry {
     if (!this.dropped && this.layer.prepare) this.layer.prepare();
     else this.layer.hide();
     this.dropped?.destroy();
-    this._arrive();
     this.onEnd(this);
   }
 
@@ -130,8 +106,6 @@ export class StackEntry {
     paintSurfaces(this.surfaces, distance);
     this.timer = setTimeout(() => {
       this.arrived = true;
-      if (this.loading) this._arrive();
-      if (this.ended) return;
       if (this.state === 'answered') this.end();
       else if (this.state === 'failed') this._endOut(distance);
     }, duration);

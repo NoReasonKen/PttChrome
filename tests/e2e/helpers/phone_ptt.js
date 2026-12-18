@@ -62,7 +62,8 @@
 //   three wrong codes end the vote with a vmsg), the ballot (A/B choose, 1 casts,
 //   0 cancels: 記得再來投喔!! and a pause), the comment question (y opens the
 //   editor: Enter starts a line, Ctrl-X asks to send, y sends), then 已完成投票！
-//   and a pause, then the article list. `pttPolls` reads the answers and
+//   and a pause, then the article list. `pttPolls` reads the answers, the
+//   keys the question took (each control key, escape sequence or character) and
 //   votes PTT took. `b` (進板畫面) on such a board's article list asks the
 //   question again (bbs.c#b_notes).
 //
@@ -455,7 +456,7 @@ function pttModel(opts) {
   const pollsOf = {};
   for (const name of opts.polls) pollsOf[name] = [{ title: name + ' 板規修訂意見調查', status: null }];
   for (const [name, set] of Object.entries(opts.pollSets)) pollsOf[name] = set.map(p => ({ title: p.title, status: p.status || null }));
-  Object.assign(state, { pollLastBid: null, pollAnswers: [], pollVotes: [], voting: null });
+  Object.assign(state, { pollLastBid: null, pollAnswers: [], pollKeys: [], pollVotes: [], voting: null });
   const asksPoll = name => !!pollsOf[name]?.some(p => !p.status) && state.pollLastBid !== name;
   const listPrompt = () => state.surface === 'boardPrompt' && state.promptFrom === 'articleList';
   const frame = () => encode('') + (
@@ -514,6 +515,7 @@ function pttModel(opts) {
   // getdata on the poll question (LCECHO, three characters): Ctrl-Y clears,
   // Ctrl-C ends it empty, Enter answers (poll.c#b_notes_poll, #poll_choose).
   const onPoll = token => {
+    state.pollKeys.push(token);
     if (token.startsWith('\x1b')) return;
     for (const ch of token) {
       if (ch === '\x19') state.typed = '';
@@ -977,7 +979,7 @@ const pttWhere = page => page.evaluate(() => {
 // each vote cast ({ board, poll, choices, comment }).
 const pttPolls = page => page.evaluate(() => {
   const s = window.__phonePtt.state;
-  return { answers: s.pollAnswers, votes: s.pollVotes };
+  return { answers: s.pollAnswers, keys: s.pollKeys, votes: s.pollVotes };
 });
 
 // ---- Holding PTT's answers ---------------------------------------------------

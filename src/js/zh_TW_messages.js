@@ -224,6 +224,11 @@
   "postInfo_title": {
     "message": "文章資訊"
   },
+  "boardPoll_running": {
+    "message": "這個看板正在進行投票（關閉好讀模式後可在 PTT 投票）"
+  },
+  // The boardPoll_ strings below (but boardPoll_running), pollComment_ and
+  // pollVote_ belong to the dormant poll prompt (docs/board-poll-prompt.md).
   "boardPoll_title": {
     "message": "看板投票"
   },

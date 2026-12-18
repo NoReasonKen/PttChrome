@@ -1,0 +1,546 @@
+diff --git a/src/css/article_gestures.css b/src/css/article_gestures.css
+index 7ce3d8f0..4f91e47f 100644
+--- a/src/css/article_gestures.css
++++ b/src/css/article_gestures.css
+@@ -115,7 +115,10 @@
+   background: linear-gradient(var(--mobile-chrome-background), var(--mobile-chrome-background)), black;
+ }
+ 
+-/* A page being opened shows only the loading state until PTT answers (#36). */
+-.stackEntryLoading > * {
++/* A page being opened shows only the loading state until PTT answers (#36),
++   and so does the new board's page under its poll question until PTT draws
++   its article list (#416): a swipe on the question uncovers no PTT screen. */
++.stackEntryLoading > *,
++.boardPollUnder > * {
+   visibility: hidden;
+ }
+diff --git a/src/js/article_search.js b/src/js/article_search.js
+index ae919f38..fa37b584 100644
+--- a/src/js/article_search.js
++++ b/src/js/article_search.js
+@@ -701,7 +701,10 @@ export function submitSearch(core, kind, text, cb) {
+         return classified.boardName?.toLowerCase() === text.toLowerCase();
+       // Release this command before the note owner queues its verified keys.
+       // Keeping it in flight until the final list would deadlock that owner.
+-      return boardNoteDecision({ ...landing, ...classified }).action === 'skip';
++      // PTT's poll question is the entry's answer too: the poll prompt owns
++      // it (board_note_skip.js, #416).
++      const note = boardNoteDecision({ ...landing, ...classified }).action;
++      return note === 'skip' || note === 'poll';
+     }
+   }] : buildSearchSteps(kind, text, readAid ? { ...callbacks, onAid: readAid } : callbacks);
+   if (!built || !core) return false;
+diff --git a/src/js/board_note_skip.js b/src/js/board_note_skip.js
+index 35f4ca47..8c325e19 100644
+--- a/src/js/board_note_skip.js
++++ b/src/js/board_note_skip.js
+@@ -26,6 +26,10 @@
+ //    pressanykey，直接 i_read。互動式動畫會遮罩按鍵（mf_movieMaskedInput），但
+ //    `q`／Ctrl-C 永遠不可遮罩（pmore.c:3871-3887）⇒ 動畫一律送 `q`。
+ //    播完才按（自然結束 retval 0）就是 pressanykey，同樣吃掉一鍵 ⇒ 兩種競態都無害。
++// 5. A board with a running poll asks its poll question in place of that
++//    pressanykey (poll.c#b_notes_poll, #416; board_poll.js). It is the
++//    reader's question: the skip never answers it but hands it to the poll
++//    prompt (board_poll_page.js), and the entry is over for the skip.
+ // 4. 非動畫的公告：一頁以內 pmore 畫完就自動離開 → pressanykey（vtuikit.c:445，
+ //    任何真按鍵；Ctrl-L 不算，所以用空白）。多頁的 PMORE_AUTO_EXIT 不畫 footer
+ //    prompt（末列空白、游標停末列，classifyListScreen 判 'prompt'）；有 footer 的
+@@ -60,6 +64,7 @@ import {
+ } from './screen_titles';
+ import { easyReadingOn, readValuesWithDefault } from './pref_storage';
+ import { parseHelpMenuScreen } from './help_menu';
++import { pollQuestion } from './board_poll';
+ 
+ export const KEY_LEFT = '\x1b[D';
+ export const KEY_ANY = ' ';
+@@ -139,6 +144,8 @@ export function boardEntryArms(rowTexts, bytes) {
+ // facts 本來就帶；缺的話這裡補算）。回：
+ //   { action: 'landed' }                已到文章列表／看板列表／選單 ⇒ 解除
+ //   { action: 'skip', key, shape }      進板畫面 ⇒ 送 key
++//   { action: 'poll', poll }            PTT's poll question (board_poll.js):
++//                                       the reader's to answer, never a skip
+ //   { action: 'wait' }                  認不出（半繪、vmsg 錯誤訊息…）⇒ 不動
+ export function boardNoteDecision(facts) {
+   const f = facts || {};
+@@ -170,6 +177,8 @@ export function boardNoteDecision(facts) {
+     classifyBoardListScreen(f)
+   )
+     return { action: 'landed' };
++  const poll = pollQuestion({ rowTexts: rowTexts, curY: f.curY });
++  if (poll) return { action: 'poll', poll: poll };
+   if (PRESS_ANY_KEY_RE.test(last))
+     return { action: 'skip', key: KEY_ANY, shape: 'pause' };
+   if (kind === 'article')
+@@ -305,6 +314,17 @@ BoardNoteSkip.prototype = {
+     });
+     if (d.action === 'landed') this._disarm('landed');
+     else if (d.action === 'skip') this._enqueueSkip(d);
++    else if (d.action === 'poll') this._handPoll(d.poll);
++  },
++
++  // PTT asks its poll question (#416): the poll prompt takes it over before
++  // the skip lets the screen go, so PTT's question is never drawn natively
++  // meanwhile; without the prompt it is.
++  _handPoll: function(poll) {
++    const owner = this._core && this._core.boardPoll;
++    this._log('poll', { polls: poll.polls.length });
++    if (owner) owner.ask(poll);
++    this._disarm('poll');
+   },
+ 
+   _enqueueSkip: function(d) {
+@@ -332,12 +352,17 @@ BoardNoteSkip.prototype = {
+       expect: function(snapshot, facts) {
+         const next = boardNoteDecision(facts);
+         if (next.action === 'landed') return { landed: true };
++        if (next.action === 'poll') return { poll: next.poll };
+         // 送鍵之前排進來的舊動畫幀還會 settle：不算回應，等 fullRepaint 的整幀。
+         if (next.action === 'skip' && next.shape !== 'movie') return { again: next };
+         return false;
+       },
+       onDone: function(result) {
+         if (!self.busy) return;
++        if (result.poll) {
++          self._handPoll(result.poll);
++          return;
++        }
+         if (result.again) {
+           self.busy = false;
+           self._enqueueSkip(result.again);
+diff --git a/src/js/board_notes.js b/src/js/board_notes.js
+index 01ed22ad..4a48139f 100644
+--- a/src/js/board_notes.js
++++ b/src/js/board_notes.js
+@@ -13,7 +13,9 @@
+ //                      as its choices but q and Ctrl-C always stop it; when it
+ //                      ends PTT waits in pressanykey
+ //   none               「本看板尚無進板畫面。」 at (4,20), then pressanykey
+-// After that key PTT draws the article list again.
++// After that key PTT draws the article list again, unless the board runs a
++// poll: then PTT asks its poll question instead (b_notes_poll), which the poll
++// prompt takes over the list (board_poll_page.js askOverList, #416).
+ //
+ // Easy reading presents it on the page of PTT's own screen (screen_page.js,
+ // shared with the article's animation, #300) over the list, as the user query
+@@ -60,7 +62,11 @@ export const BOARD_NOTES = Object.freeze({
+     return !(typeof core.activeListSession === 'function' && core.activeListSession() !== ls);
+   },
+   subtitle: (core) => core.listSession.boardNotesBoard(),
+-  decide: boardNoteDecision
++  decide: boardNoteDecision,
++  // PTT asks its poll question after the screen (bbs.c#b_notes, #416): the
++  // poll prompt takes it over the list.
++  handsOff: (d) => d.action === 'poll',
++  handOff: (core, d, held, slide) => !!core.boardPoll?.askOverList(d.poll, held, slide)
+ });
+ 
+ export class BoardNotes extends ScreenPage {
+diff --git a/src/js/input_page.js b/src/js/input_page.js
+index 15811ee3..4515f238 100644
+--- a/src/js/input_page.js
++++ b/src/js/input_page.js
+@@ -12,10 +12,12 @@ export function inputPage(core) {
+   return null;
+ }
+ 
+-// The pages of PTT's own screen on the core, one per kind (screen_page.js).
+-// Those that ask them all (term_view, the toolbar, the list session, the
+-// serialized-operation gate) go through here.
+-const SCREEN_PAGES = ['boardNotes', 'pollResults', 'articleMovie'];
++// The pages of PTT's own screen on the core, one per kind (screen_page.js),
++// and the poll prompt (board_poll_page.js, #416), which holds PTT's poll
++// question as they hold their screens and answers as they do. Those that ask
++// them all (term_view, the toolbar, the list session, the serialized-operation
++// gate) go through here.
++const SCREEN_PAGES = ['boardNotes', 'pollResults', 'articleMovie', 'boardPoll', 'pollVote'];
+ 
+ export function screenPages(core) {
+   return core ? SCREEN_PAGES.map((name) => core[name]).filter(Boolean) : [];
+diff --git a/src/js/over_list_page.js b/src/js/over_list_page.js
+index f4182683..56481458 100644
+--- a/src/js/over_list_page.js
++++ b/src/js/over_list_page.js
+@@ -29,8 +29,13 @@ export class OverListPage {
+   // onKey(e): every keydown on window while the page is open.
+   // canSwipe(): whether a swipe may leave the page now.
+   // onSwipeLeave(): a swipe right left the page.
+-  constructor(view, { marker, className, label, onKey, canSwipe, onSwipeLeave }) {
++  // wide: the page spans the window's full width, not the terminal's area:
++  //   a page that is the new board's page itself (the poll question, #416)
++  //   leaves no strip of PTT's own screen beside it, and it is placed
++  //   without measuring the terminal, which may still be sliding in.
++  constructor(view, { marker, className, label, onKey, canSwipe, onSwipeLeave, wide = false }) {
+     this.view = view;
++    this._wide = wide;
+     this._marker = marker;
+     this._onKeyHandler = onKey;
+     this._canSwipe = canSwipe;
+@@ -47,9 +52,11 @@ export class OverListPage {
+   }
+ 
+   // Slide the page in over the list. `onPlaced` runs after every placement
+-  // (the open, a window resize), once the page's width is set. Returns
+-  // whether it opened: the list's area must be on the page.
+-  open(onPlaced) {
++  // (the open, a window resize), once the page's width is set. `slide`
++  // false: the page is there at once (it takes the place of a page that
++  // slid in already). Returns whether it opened: the list's area must be on
++  // the page.
++  open(onPlaced, { slide = true } = {}) {
+     const main = this.view && this.view.mainDisplay;
+     if (!main || !main.parentNode) return false;
+     const page = this.el;
+@@ -59,7 +66,7 @@ export class OverListPage {
+     this._bindSwipe(page);
+     main.parentNode.appendChild(page);
+     if (this._onPlaced) this._onPlaced();
+-    const ms = slideDuration();
++    const ms = slide ? slideDuration() : 0;
+     if (ms) {
+       page.style.translate = '100% 0';
+       page.getBoundingClientRect();
+@@ -102,6 +109,7 @@ export class OverListPage {
+   // keypad opening and closing, the soft keyboard, a resize) as the other
+   // overlays do, and never measures a layout the keypad had shifted.
+   place() {
++    if (this._wide) return void Object.assign(this.el.style, { left: '0px', width: '100%' });
+     const main = this.view && this.view.mainDisplay;
+     if (!main) return;
+     const r = main.getBoundingClientRect();
+diff --git a/src/js/preview_targets.js b/src/js/preview_targets.js
+index 3ee6a87e..77b6010d 100644
+--- a/src/js/preview_targets.js
++++ b/src/js/preview_targets.js
+@@ -43,7 +43,11 @@ export function isPreviewTarget(el) {
+ // 依據「系統／瀏覽器的原生行為不准模擬，一律接入使用」（docs/mouse.md「手勢與瀏覽器返回」）：智慧鏡頭沒有
+ // 任何網頁可呼叫的 API，唯一入口就是原生選單 ⇒ 只能拆掉自己擋原生的那道牆
+ // （ContextMenu/index.jsx 開頭那個無條件的 preventDefault）。
+-export const NATIVE_MENU_SELECTOR = 'img.easyReadingImg';
++//
++// A text field of the app's own pages over the list (the vote's comment box,
++// #416, `textarea.nativeMenuField`) takes the browser's editing menu (paste,
++// select all) the same way: a long press there is the field's.
++export const NATIVE_MENU_SELECTOR = 'img.easyReadingImg, textarea.nativeMenuField';
+ 
+ // e.target 是否落在內嵌預覽圖上（含其後代——<img> 沒有後代，但寫法保持一致）。
+ export function isNativeMenuTarget(el) {
+diff --git a/src/js/pttchrome.jsx b/src/js/pttchrome.jsx
+index d68973be..5c5cbaa4 100644
+--- a/src/js/pttchrome.jsx
++++ b/src/js/pttchrome.jsx
+@@ -38,6 +38,7 @@ import { PostInfo } from './post_info';
+ import { BoardInfo } from './board_info';
+ import { BoardNotes } from './board_notes';
+ import { PollResults } from './poll_results';
++import { BoardPoll, PollVote } from './board_poll_page';
+ import { ArticleMovie } from './article_movie';
+ import { inputPage } from './input_page';
+ import { WhereAmI } from './whereami';
+@@ -289,6 +290,10 @@ export const App = function() {
+   // An article's animation on the same kind of page, over the article (#300,
+   // article_movie.js).
+   this.articleMovie = new ArticleMovie(this);
++  // PTT's poll question on board entry as a prompt, and a vote on the page of
++  // PTT's own screen (#416, board_poll_page.js).
++  this.boardPoll = new BoardPoll(this);
++  this.pollVote = new PollVote(this);
+   this.whereAmI = new WhereAmI(this);
+   // 搜尋彈窗送出的兩步在途（article_search.submitSearch 寫、serialized_op_gate 讀）。
+   this.searchInFlight = false;
+@@ -752,6 +757,8 @@ App.prototype.onClose = function() {
+   this.boardNotes?.reset();
+   this.pollResults?.reset();
+   this.articleMovie?.reset();
++  this.pollVote?.reset();
++  this.boardPoll?.reset();
+   this.whereAmI?.reset();
+   // 長推文的探路成果同理：錨點是這條連線的列表游標（pttbbs getkeep），斷線就失效。
+   // 不丟掉的話，重連後按下「送出」會拿舊錨點去比對新畫面。
+diff --git a/src/js/screen_page.js b/src/js/screen_page.js
+index 8ad7038a..f0b0a335 100644
+--- a/src/js/screen_page.js
++++ b/src/js/screen_page.js
+@@ -41,13 +41,26 @@
+ //                     controller being idle and nothing else on the wire)
+ //   subtitle(core)    the App Bar's subtitle while the page shows
+ //   decide(facts)     what PTT's screen waits for: { action: 'skip', key,
+-//                     shape: 'movie'|'pause'|'pager'|'input' } or not 'skip'
++//                     shape: 'movie'|'pause'|'pager'|'input', hint } or not
++//                     'skip'; a hint met on the way back is said over what
++//                     is held
+ //   entryMessage(facts)  optional: { key, hint } when PTT answers the asking
+ //                     key with a banner that is no page (a message waiting
+ //                     for a key): the key is sent and what is held comes back
+ //                     with the hint
+ //   shownHint(d)      optional: the i18n key of a hint when the page first
+ //                     shows the screen judged `d`
++//   handsOff(d)       optional: whether the screen judged `d` is another
++//                     page's (the poll question after the board entry screen,
++//                     #416)
++//   handOff(core, d, held, slide)  that page takes the screen and what is
++//                     held; held.back(outcome) gives it back once PTT shows
++//                     it, held.drop() when the connection closed. Returns
++//                     whether it took it
++//   maxRounds         optional: the most keys on the way back (default the
++//                     board note skip's MAX_ROUNDS)
++//   wide              optional: the page spans the window's full width (the
++//                     vote's page, the new board's page itself, #416)
+ //
+ // A strategy for what is held underneath:
+ //   begin(core, kind)      the reading record's bookmark; anything to do first
+@@ -222,9 +235,10 @@ export class ScreenPage {
+     return i18n(this.kind.words.failed);
+   }
+ 
+-  // Ask PTT for the screen. Returns whether the key was sent; when not, a hint
++  // Ask PTT for the screen: the kind's keys, or `keys` (the vote's answer to
++  // PTT's poll question). Returns whether they were sent; when not, a hint
+   // says why.
+-  start() {
++  start(keys) {
+     const core = this.core;
+     const kind = this.kind;
+     const busy = serializedOpHint(core);
+@@ -247,7 +261,7 @@ export class ScreenPage {
+     core.setModalOpen?.(kind.source, true);
+     core._refreshScreenContext?.();
+     const sent = kind.under.send(core, {
+-      keys: kind.keys,
++      keys: keys || kind.keys,
+       kind: kind.step,
+       // No Ctrl-L behind the key: a playing movie waits for input to stop, and
+       // whether Ctrl-L ends that wait is not settled (protocol doc).
+@@ -259,14 +273,16 @@ export class ScreenPage {
+         if (message) return { message };
+         if (kind.under.entryBack && this._back()) return { back: true };
+         if (this._lost()) return { lost: true };
+-        return this._decision().action === 'skip' ? { page: true } : false;
++        const d = this._decision();
++        if (this._handsOff(d)) return { handOff: true };
++        return d.action === 'skip' ? { page: true } : false;
+       },
+       onDone: (answer) => {
+         if (this.phase !== 'asking') return;
+         if (answer.back) queueMicrotask(() => this._backHome('fail', this._failed(), HINT_ERROR));
+         else if (answer.lost) this._lostHome();
+         else if (answer.message) this._answerMessage(answer.message);
+-        else this._firstShow();
++        else if (!(answer.handOff && this._handOff(this._decision()))) this._firstShow();
+       },
+       onFail: () => this._askFailed()
+     });
+@@ -336,9 +352,44 @@ export class ScreenPage {
+       return;
+     }
+     if (this._lost()) return void this._lostHome();
++    if (this._handOff(this._decision())) return;
+     this._draw();
+   }
+ 
++  _handsOff(d) {
++    return !!(this.kind.handsOff && this.kind.handsOff(d));
++  }
++
++  // PTT's screen is another page's (the poll question after the board entry
++  // screen): that page takes it, and what is held with it, and this page goes
++  // without giving it back. Returns whether it was handed off.
++  _handOff(d) {
++    if (!this._handsOff(d)) return false;
++    const core = this.core;
++    const kind = this.kind;
++    const bm = this._bookmark;
++    const held = {
++      back: (outcome) => {
++        kind.under.takeBack(core, () => recordFor(core).end(bm, outcome));
++        core.view?.navigationEnded?.();
++        core._refreshScreenContext?.();
++      },
++      drop: () => {
++        if (bm) kind.under.drop(core, bm);
++        core.view?.navigationEnded?.();
++        core._refreshScreenContext?.();
++      }
++    };
++    // The prompt slides in when this page never showed; otherwise it takes
++    // this page's place.
++    if (!kind.handOff(core, d, held, this.phase === 'asking')) return false;
++    this._closePage(false);
++    this._bookmark = null;
++    this._release();
++    core._refreshScreenContext?.();
++    return true;
++  }
++
+   // PTT shows what is held by itself while the page shows (a movie ended, a
+   // key stopped it): that takes its frame back under the page, which keeps its
+   // last frame until the reader leaves it.
+@@ -362,7 +413,8 @@ export class ScreenPage {
+       label: i18n(kind.words.title),
+       onKey: (e) => this._key(e),
+       canSwipe: () => this.pageShown,
+-      onSwipeLeave: () => this.dismiss()
++      onSwipeLeave: () => this.dismiss(),
++      wide: !!kind.wide
+     });
+     const root = document.createElement('div');
+     root.className = 'main screenPageScreen';
+@@ -494,6 +546,7 @@ export class ScreenPage {
+         if (this._back()) return { back: true };
+         if (this._lost()) return { lost: true };
+         const next = this._decision();
++        if (this._handsOff(next)) return { handOff: true };
+         // A movie frame drawn before the key that stops a movie arrived is no
+         // answer; after any other key (a prompt's) a movie is PTT's answer.
+         if (next.action === 'skip' && (next.shape !== 'movie' || d.shape !== 'movie')) return { again: next };
+@@ -503,8 +556,14 @@ export class ScreenPage {
+         if (this.phase !== 'leaving') return;
+         if (answer.back) queueMicrotask(() => this._backHome('done', this._doneHint));
+         else if (answer.lost) this._lostHome();
+-        else if (round >= MAX_ROUNDS) this._leaveFailed();
+-        else this._leaveStep(answer.again, round + 1);
++        else if (answer.handOff) {
++          if (!this._handOff(this._decision())) this._leaveFailed();
++        } else if (round >= (this.kind.maxRounds || MAX_ROUNDS)) this._leaveFailed();
++        else {
++          // A screen on the way that says how it went (a vote's result).
++          if (answer.again.hint) this._doneHint = answer.again.hint;
++          this._leaveStep(answer.again, round + 1);
++        }
+       },
+       onFail: () => this._leaveFailed()
+     });
+diff --git a/src/js/serialized_op_gate.js b/src/js/serialized_op_gate.js
+index b5a8abd3..dabac833 100644
+--- a/src/js/serialized_op_gate.js
++++ b/src/js/serialized_op_gate.js
+@@ -52,6 +52,9 @@ export function serializedOpHint(core) {
+   if (core.pollResults?.busy) return i18n('pollResults_busy');
+   // An article's animation (article_movie.js, #300): `p`, its page, the way back.
+   if (core.articleMovie?.busy) return i18n('articleMovie_busy');
++  // PTT's poll question on board entry and a vote (board_poll_page.js, #416).
++  if (core.boardPoll?.busy) return i18n('boardPoll_busy');
++  if (core.pollVote?.busy) return i18n('pollVote_busy');
+   // Where the board is (whereami.js, #293): PTT's screen and the way back.
+   if (core.whereAmI?.busy) return i18n('whereAmI_busy');
+   // 搜尋彈窗送出的兩步（搜尋鍵 → 等 prompt → 關鍵字），見 article_search.js。
+diff --git a/src/js/stack_entry.js b/src/js/stack_entry.js
+index 0438184d..0e0ff14d 100644
+--- a/src/js/stack_entry.js
++++ b/src/js/stack_entry.js
+@@ -8,6 +8,13 @@ import { createUnderlay, holdSurfaces, releaseSurfaces, paintSurfaces, slideDura
+ // The loading state's owner while a page slides in.
+ const LOADING_OWNER = 'stackEntry';
+ 
++// A board's entry notice is still navigation data while its skip owner
++// handles it, and PTT's poll question is the poll prompt's until it shows
++// (board_poll_page.js, #416), which then answers the entry itself.
++function entryHeld(core) {
++  return !!(core.boardNoteSkip?.active || core.boardPoll?.holding);
++}
++
+ export class StackEntry {
+   // `from` is the captured page the entry is opened from: its kind, live layer
+   // and title. `onEnd` runs once the motion is over.
+@@ -21,6 +28,8 @@ export class StackEntry {
+     this.arrived = false;
+     this.dropped = null;
+     this.timer = this.frame = null;
++    this.ended = false;
++    this._onArrive = null;
+     this.underlay = createUnderlay(core, from.layer, from.title, from.appBar);
+     this.underlay.setAttribute('data-stack-entry-underlay', '');
+     this.surfaces = holdSurfaces(core);
+@@ -32,17 +41,16 @@ export class StackEntry {
+     // Commit the start position, so the slide starts from it.
+     this.surfaces[0].node.getBoundingClientRect();
+     this._slide(0);
+-    // A board's entry notice is still navigation data while its skip owner
+-    // handles it. Keep loading until the actual destination is presented.
++    // Keep loading until the actual destination is presented (entryHeld).
+     // Other articles, pauses and editors are PTT's answer.
+     this.settled = () => {
+-      if ([3, 5, 6].includes(core.buf.pageState) && !core.boardNoteSkip?.active) this.answered();
++      if ([3, 5, 6].includes(core.buf.pageState) && !entryHeld(core)) this.answered();
+     };
+     core.buf.addEventListener('screenSettled', this.settled);
+     // An unknown outcome retains the normal fallback, but it must not uncover
+     // a notice another bounded navigation owner is still handling.
+     const timeout = () => {
+-      if (this.loading && core.boardNoteSkip?.active) {
++      if (this.loading && entryHeld(core)) {
+         this.bound = setTimeout(timeout, HANDOFF_REACH_POLL_MS);
+         return;
+       }
+@@ -78,7 +86,22 @@ export class StackEntry {
+     if (this.state === 'answered') this.end();
+   }
+ 
++  // `fn` runs once the new page is in place (or the motion is over without
++  // it): a page answering the entry over it (the poll prompt) shows there.
++  whenArrived(fn) {
++    if (this.arrived || this.ended) return void fn();
++    this._onArrive = fn;
++  }
++
++  _arrive() {
++    const fn = this._onArrive;
++    this._onArrive = null;
++    if (fn) fn();
++  }
++
+   end() {
++    if (this.ended) return;
++    this.ended = true;
+     clearTimeout(this.timer);
+     clearTimeout(this.bound);
+     cancelAnimationFrame(this.frame);
+@@ -91,6 +114,7 @@ export class StackEntry {
+     if (!this.dropped && this.layer.prepare) this.layer.prepare();
+     else this.layer.hide();
+     this.dropped?.destroy();
++    this._arrive();
+     this.onEnd(this);
+   }
+ 
+@@ -106,6 +130,8 @@ export class StackEntry {
+     paintSurfaces(this.surfaces, distance);
+     this.timer = setTimeout(() => {
+       this.arrived = true;
++      if (this.loading) this._arrive();
++      if (this.ended) return;
+       if (this.state === 'answered') this.end();
+       else if (this.state === 'failed') this._endOut(distance);
+     }, duration);
+diff --git a/src/js/term_view.js b/src/js/term_view.js
+index eeeb2795..ec4c1319 100644
+--- a/src/js/term_view.js
++++ b/src/js/term_view.js
+@@ -1711,7 +1711,9 @@ TermView.prototype = {
+         key: keyName.length > 1 ? keyName : 'char', ctrl: ctrl, alt: alt,
+         outcome: keyPage === this.bbscore.userQuery ? 'userQueryPage'
+           : keyPage === this.bbscore.articleMovie ? 'articleMoviePage'
+-            : keyPage === this.bbscore.pollResults ? 'pollResultsPage' : 'boardNotesPage'
++            : keyPage === this.bbscore.pollResults ? 'pollResultsPage'
++              : keyPage === this.bbscore.boardPoll ? 'boardPollPage'
++                : keyPage === this.bbscore.pollVote ? 'pollVotePage' : 'boardNotesPage'
+       });
+       return;
+     }
+diff --git a/tests/unit/preview_targets.test.js b/tests/unit/preview_targets.test.js
+index bcee061b..84605ea7 100644
+--- a/tests/unit/preview_targets.test.js
++++ b/tests/unit/preview_targets.test.js
+@@ -25,6 +25,12 @@ describe("isNativeMenuTarget（放行瀏覽器原生選單）", () => {
+     ).toBe(true);
+   });
+ 
++  test("an app page's text field (the vote's comment box, #416) ⇒ 命中; other fields do not", () => {
++    expect(isNativeMenuTarget(make('<textarea class="pollCommentText nativeMenuField"></textarea>'))).toBe(true);
++    expect(isNativeMenuTarget(make("<textarea></textarea>"))).toBe(false);
++    expect(isNativeMenuTarget(make('<input id="t">'))).toBe(false);
++  });
++
+   test("佔位盒本身（圖片左右的留白）⇒ 不命中", () => {
+     const slot = make('<div class="inlinePreviewSlot"></div>');
+     expect(isNativeMenuTarget(slot)).toBe(false);
