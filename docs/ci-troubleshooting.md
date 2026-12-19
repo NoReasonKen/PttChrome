@@ -20,7 +20,7 @@ possible secret representation.
 
 - **nightly `PTT Source Screens`（`.github/workflows/ptt-src-screens.yml`）**：每天用 upstream pttbbs HEAD 的原始碼產生畫面
   （`tools/ptt-src-screens/`，不架站）餵給本專案的解析器。紅了開／續寫 issue「PTT 原始碼畫面檢查失敗」（label `ptt-src-screens`，
-  新開會觸發 routine；去重與連鎖防護同 flaky hunt）。`generate` job 紅＝upstream build／driver 壞了（環境），`check` job 紅＝解析器判錯。
+  新開會觸發 routine；去重與連鎖防護同 flaky hunt）。`generate` job 紅＝upstream 改了 driver 用到的 API：修 `tools/ptt-src-screens/driver.c`（與 `generate.sh`），再依 `docs/ptt-src-screens.md` 的 "Screens upstream no longer draws" 重新產生，重產前先把 app 在 PTT 上仍須讀懂的畫面的舊 fixture 複製到 `tests/unit/fixtures/ptt_src_screens_legacy/`；`check` job 紅＝解析器判錯。
   全綠但畫面與 repo 的 fixture 不同 ⇒ 低優先 issue「PTT 原始碼畫面有變動」（不接 routine，更新 fixture 即可）。
   只有 PR 觸發的 run 算進 `yarn ci:status`（schedule／dispatch 的 run 與 flaky hunt 同為 `isSideRun`，連結論都不進）；
   有 paths 過濾 ⇒ 不可加進 required checks。完整說明見 `docs/ptt-src-screens.md`。
