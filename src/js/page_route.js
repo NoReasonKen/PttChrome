@@ -59,6 +59,7 @@
 // lives here, below; the routes still in aid_navigation.js share them. The
 // digest's steps have a section of their own at the end of PageRoute.
 import { noteBoardEntry } from './board_identity';
+import { pollQuestion, POLL_DECLINE } from './board_poll';
 import { parsePagerFooterContext, parseStatusRow } from './string_util';
 import {
   MAIN_MENU,
@@ -170,6 +171,9 @@ export function landedOnBoardList(facts, boardLower) {
 // on an input field, and 主功能表 in row 0 means the jump never left it.
 export function boardEntryScreen(facts) {
   if (!facts) return false;
+  // PTT's poll question (#430) comes where the pressanykey would: a route
+  // declines it (entryDismissKey), and ← would land in its vote field.
+  if (pollQuestion(facts)) return true;
   const rowTexts = facts.rowTexts || [];
   const rows = facts.rows || rowTexts.length;
   const last = rowTexts[rows - 1] || '';
@@ -187,6 +191,7 @@ export function boardEntryScreen(facts) {
 // the target board's clean list ({ landed }); a 進板畫面 or a pressanykey tail is
 // a known intermediate ({ dismiss }); everything else keeps waiting.
 export function menuBoardLanding(facts, boardLower) {
+  if (pollQuestion(facts)) return { dismiss: true, poll: true };
   if (landedOnBoard(facts, boardLower)) return { landed: true };
   const lastRow = facts.rowTexts[facts.rows - 1] || '';
   if (PRESS_ANY_KEY_RE.test(lastRow)) return { dismiss: true };
@@ -207,6 +212,21 @@ export function menuBoardLanding(facts, boardLower) {
   // move the highlight onto G)oodbye. Keep waiting → probe → visible miss.
   if (facts.kind === 'prompt' && !isMainMenuRow(facts.rowTexts[0] || '')) return { dismiss: true };
   return false;
+}
+
+// The jump from inside an article: the 進板畫面 (or the poll question) it
+// meets before the list, as { dismiss, poll? }; false for anything else.
+export function entryDismiss(facts) {
+  if (!boardEntryScreen(facts)) return false;
+  return pollQuestion(facts) ? { dismiss: true, poll: true } : { dismiss: true };
+}
+
+// The key that answers the entry screen `entry` (an { dismiss, poll? } result
+// of menuBoardLanding or entryDismiss): 晚點再說 for PTT's poll question,
+// nothing is voted or recorded; ← for the 進板畫面, which leaves the pager and
+// satisfies its pressanykey.
+export function entryDismissKey(entry) {
+  return entry && entry.poll ? POLL_DECLINE : KEY_LEFT;
 }
 
 // Did `#<aid>\r` land? Shared by aid_navigation and long_push_session: both send
@@ -402,7 +422,7 @@ PageRoute.prototype = {
   },
 
   _arrive: function(run) {
-    this._end(run, { arrived: true, address: run.address, landing: run.landing });
+    this._end(run, { arrived: true, address: run.address, landing: run.landing, ...(run.declinedPoll ? { declinedPoll: true } : {}) });
   },
 
   _start: function(run) {
@@ -513,10 +533,10 @@ PageRoute.prototype = {
         slow: true,
         expect: viaMenu
           ? facts => menuBoardLanding(facts, boardLower)
-          : facts => landedOnBoardList(facts, boardLower) || (boardEntryScreen(facts) ? { dismiss: true } : false)
+          : facts => landedOnBoardList(facts, boardLower) || entryDismiss(facts)
       },
       result => {
-        if (result.dismiss) this._dismissEntry(run, 0);
+        if (result.dismiss) this._dismissEntry(run, 0, result);
         else this._onBoard(run, !!result.sub);
       },
       (reason, facts) => {
@@ -529,16 +549,17 @@ PageRoute.prototype = {
 
   // The board's entry screen (bbs.c#Read: its notes, then pressanykey) on
   // this session's first entry: ← leaves the pager and the pressanykey.
-  _dismissEntry: function(run, round) {
+  _dismissEntry: function(run, round, entry) {
     const boardLower = run.boardLower;
+    if (entry.poll) run.declinedPoll = true;
     this._send(
       run,
       'board-entry',
-      { keys: KEY_LEFT, kind: 'aid-board-enter', expect: facts => menuBoardLanding(facts, boardLower) },
+      { keys: entryDismissKey(entry), kind: 'aid-board-enter', expect: facts => menuBoardLanding(facts, boardLower) },
       result => {
         if (result.landed) this._onBoard(run, false);
         else if (round + 1 >= MAX_ENTER_DISMISS) this._fail(run, 'miss');
-        else this._dismissEntry(run, round + 1);
+        else this._dismissEntry(run, round + 1, result);
       }
     );
   },

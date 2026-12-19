@@ -717,7 +717,14 @@ ReconnectResume.prototype = {
       if (core.connectState !== 1 || !core.navigationStack?.keptOffline?.()) return;
       if (core.autoLogin && core.autoLogin.stop) core.autoLogin.stop();
       this._diag('reconnectedKept', {});
-      core.navigationStack?.reconnected?.();
+      // The route that brings PTT to the kept page starts inside this call:
+      // it is the reconnect's own (aidNavigation.reconnectRoute).
+      core.aidNavigation?.reconnectRoute?.(true);
+      try {
+        core.navigationStack?.reconnected?.();
+      } finally {
+        core.aidNavigation?.reconnectRoute?.(false);
+      }
       return;
     }
     if (!this._pending) return;
