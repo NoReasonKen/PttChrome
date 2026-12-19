@@ -1840,3 +1840,90 @@ describe("分類看板根（#229）", () => {
     expect(facts.brd.variant).toBe("classroot");
   });
 });
+
+// A Back while the board's page loads (#450, open_owner.js): the open stops
+// sending its own keys, says nothing over the list the Back revealed, and
+// tells the stack where PTT ended.
+describe("an open the reader left while the board's page loaded", () => {
+  const opening = ({ serverNum = 40 } = {}) => {
+    const h = makeSession();
+    seedBuffer(h.termBuf, 1, 60);
+    Object.assign(h.s, {
+      state: "active", _variant: "fav", _renderMode: "buffer", _topNum: 21, _scrollFrac: 9,
+      _selectedNum: 40, _serverNum: serverNum, _edgeUp: true, _edgeDown: true,
+    });
+    h.owners = [];
+    h.presented = [];
+    h.dropped = 0;
+    h.core.articleGestures = {
+      captureBoardListLayer: (name, namesBoard, owner) => h.owners.push(owner),
+      dropPendingLayer: () => h.dropped++,
+      pagePresented: (kind, opts) => h.presented.push([kind, !!(opts && opts.another)]),
+    };
+    h.s.state = "opening";
+    h.s._beginOpen();
+    h.owner = h.owners[0];
+    h.cmd = (kind) => h.enqueued.find((c) => c.kind === BRD_CMD_PREFIX + kind);
+    return h;
+  };
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  test("left before PTT's cursor reached the row: no Enter, and the list is PTT's page again", () => {
+    const h = opening({ serverNum: 12 });
+    expect(h.owner.kind).toBe(PAGE.ARTICLE_LIST);
+    expect(h.owner.abandon()).toBe(true);
+    expect(h.owner.result).toBe(null);
+    h.cmd("open-sync-jump").onDone();
+    expect(h.cmd("open-board")).toBeUndefined();
+    expect(h.owner.result).toEqual({ on: "left" });
+    h.owner.resumeLeft();
+    expect(h.s.state).toBe("active");
+    expect(h.s._renderMode).toBe("buffer");
+    expect(h.s._topNum).toBe(21);
+    expect(h.presented).toEqual([[PAGE.BOARD_LIST, false]]);
+    vi.advanceTimersByTime(10000);
+    expect(h.hints).toEqual([]);
+  });
+
+  test("left after the Enter: no timeout over the list, and the landing suspends as any", () => {
+    const h = opening();
+    const enter = h.cmd("open-board");
+    enter.onSend();
+    expect(h.owner.abandon()).toBe(true);
+    vi.advanceTimersByTime(10000);
+    expect(h.hints).toEqual([]);
+    expect(h.s.state).toBe("opening");
+    expect(h.owner.result).toBe(null);
+    enter.expect(null, { ctx: "article-list" });
+    enter.onDone();
+    expect(h.s.state).toBe("suspended");
+  });
+
+  test("a failure after the Back settles the open failed, with no message and the layer kept", () => {
+    const h = opening();
+    const enter = h.cmd("open-board");
+    enter.onSend();
+    h.owner.abandon();
+    enter.onFail("timeout");
+    expect(h.owner.result).toEqual({ on: "failed" });
+    expect(h.hints).toEqual([]);
+    expect(h.dropped).toBe(0);
+  });
+
+  test("a cursor move that fails after the Back settles the open failed", () => {
+    const h = opening({ serverNum: 12 });
+    h.owner.abandon();
+    h.cmd("open-sync-jump").onFail();
+    expect(h.owner.result).toEqual({ on: "failed" });
+    expect(h.cmd("open-board")).toBeUndefined();
+    expect(h.hints).toEqual([]);
+  });
+
+  test("without a Back, a stuck open still fails with its message", () => {
+    const h = opening();
+    vi.advanceTimersByTime(3000);
+    expect(h.hints.some((m) => m.includes("指令逾時"))).toBe(true);
+  });
+});
