@@ -32,6 +32,13 @@ const boardList = (over = {}) =>
 const results = () =>
   facts("clean-list", { boardName: "Test", curY: 4 }, { 0: "【板主:someone】     系列《Test》", 23: " 系列文章  (y)回應 (←)離開 " });
 const entryScreen = () => facts("article", {}, { 3: "看板公告", 23: "                    請按任意鍵繼續" });
+const pollQuestion = () =>
+  facts("prompt", { curX: 48, curY: 22 }, {
+    0: "本看板正在進行以下投票：",
+    2: "(1) Test 板規修訂意見調查",
+    22: "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : "
+  });
+const CTRL_C = "\x03";
 const codeLanded = () =>
   facts("transient", { boardName: "Test", curY: 10, cursorRowNum: 101 },
     { 0: LIST_TITLE, 10: ">  101 + 1/01 someone    □ the target", 23: "" });
@@ -122,6 +129,34 @@ describe("PageRoute.bring: an article", () => {
     const { results } = bring(port, ARTICLE);
     expect(port.sent).toEqual([LEFT, LEFT, "sTest\r", LEFT, "#1gIeu-3A\r", "\r"]);
     expect(results[0].arrived).toBe(true);
+  });
+
+  // #430: PTT's poll question is declined with Ctrl-C (晚點再說), never ←.
+  it("declines the poll question after the notes, then goes on to the article", () => {
+    const port = recordedPttPort({
+      screen: mainMenu(),
+      answers: { "sTest\r": entryScreen(), [LEFT]: pollQuestion(), [CTRL_C]: boardList(), "#1gIeu-3A\r": codeLanded(), "\r": opened() }
+    });
+    const { results } = bring(port, ARTICLE);
+    expect(port.sent).toEqual(["sTest\r", LEFT, CTRL_C, "#1gIeu-3A\r", "\r"]);
+    expect(results[0]).toMatchObject({ arrived: true, declinedPoll: true });
+  });
+
+  it("declines the poll question the jump from an article meets", () => {
+    const port = recordedPttPort({
+      screen: reading(),
+      answers: { "sTest\r": pollQuestion(), [CTRL_C]: boardList(), "#1gIeu-3A\r": codeLanded(), "\r": opened() }
+    });
+    const { results } = bring(port, ARTICLE);
+    expect(port.sent).toEqual(["sTest\r", CTRL_C, "#1gIeu-3A\r", "\r"]);
+    expect(results[0]).toMatchObject({ arrived: true, declinedPoll: true });
+  });
+
+  it("ends on the list after declining, and says so", () => {
+    const port = recordedPttPort({ screen: mainMenu(), answers: { "sTest\r": pollQuestion(), [CTRL_C]: boardList() } });
+    const { results } = bring(port, articleListAddress("Test"));
+    expect(port.sent).toEqual(["sTest\r", CTRL_C]);
+    expect(results[0]).toMatchObject({ arrived: true, declinedPoll: true });
   });
 
   it("leaves search results for the full list before the article code", () => {

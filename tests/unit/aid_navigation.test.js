@@ -3278,3 +3278,58 @@ describe("boardEntryScreen", () => {
     expect(boardEntryScreen(null)).toBe(false);
   });
 });
+
+// The hint that a board runs a poll (#430): shown where a Back route ends on
+// the board's list, not on the reconnect's own route.
+describe("the poll hint on a route that ends on the board's list", () => {
+  const QUESTION = facts("prompt", {
+    curX: 48,
+    curY: 22,
+    rowTexts: Object.assign(new Array(24).fill(""), {
+      0: "本看板正在進行以下投票：",
+      2: "(1) C_Chat 板規修訂意見調查",
+      22: "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : "
+    })
+  });
+  const CLEAN_LIST = facts("clean-list", {
+    boardName: "C_Chat",
+    curY: 20,
+    cursorRowNum: 200,
+    pageState: 2,
+    rowTexts: Object.assign(new Array(24).fill(""), {
+      0: "【板主:someone】     看板《C_Chat》",
+      20: "   200 + 1/01 someone    □ the newest",
+      23: " 文章選讀  (y)回應 "
+    })
+  });
+  const bringToList = (h) => {
+    h.core.conn = { isConnected: true };
+    h.nav.startBring({ kind: "articleList", board: "C_Chat", anchor: null }, vi.fn());
+    settle(h.queue, QUESTION);
+    expect(h.sent.filter(k => k.startsWith("\x03"))).toHaveLength(1);
+    settle(h.queue, CLEAN_LIST);
+  };
+  const POLL_HINT = () => i18n("boardPoll_running");
+
+  test("a Back route shows it", () => {
+    const h = makeHarness({ screenRows: MAIN_MENU_SCREEN });
+    bringToList(h);
+    expect(h.hints).toContain(POLL_HINT());
+  });
+
+  test("the reconnect's own route does not", () => {
+    const h = makeHarness({ screenRows: MAIN_MENU_SCREEN });
+    h.nav.reconnectRoute(true);
+    bringToList(h);
+    h.nav.reconnectRoute(false);
+    expect(h.hints).not.toContain(POLL_HINT());
+  });
+
+  test("a reconnect that starts no route does not silence the Back route after it", () => {
+    const h = makeHarness({ screenRows: MAIN_MENU_SCREEN });
+    h.nav.reconnectRoute(true);
+    h.nav.reconnectRoute(false);
+    bringToList(h);
+    expect(h.hints).toContain(POLL_HINT());
+  });
+});

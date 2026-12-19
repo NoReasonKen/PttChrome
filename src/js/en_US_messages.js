@@ -211,6 +211,10 @@ export const en_US = {
   "boardPoll_running": {
     "message": "This board is running a poll (turn off easy reading to vote on PTT)"
   },
+  // The same notice with easy reading off, where PTT's own screens are already in use.
+  "boardPoll_runningNative": {
+    "message": "This board is running a poll"
+  },
   // The boardPoll_ strings below (but boardPoll_running), pollComment_ and
   // pollVote_ belong to the dormant poll prompt (docs/board-poll-prompt.md).
   "boardPoll_title": {

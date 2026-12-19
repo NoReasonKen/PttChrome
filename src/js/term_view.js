@@ -2669,9 +2669,27 @@ TermView.prototype = {
     el.textContent = msg;
     el.style.opacity = '1';
     if (this._listHintTimer) clearTimeout(this._listHintTimer);
+    // A hint shown now replaces one still waiting its turn (flashListHintNext).
+    if (this._nextHintTimer) clearTimeout(this._nextHintTimer);
+    this._nextHintTimer = null;
+    this._listHintUntil = Date.now() + (ms || 1800);
     this._listHintTimer = setTimeout(function() {
       el.style.opacity = '0';
     }, ms || 1800);
+  },
+
+  // The same hint, shown once the one on screen has had its time, never
+  // cutting it short (a route's own hint, then the notice that follows it).
+  // With none on screen it shows at once.
+  flashListHintNext: function(msg, ms, level) {
+    var wait = (this._listHintUntil || 0) - Date.now();
+    if (wait <= 0) return this.flashListHint(msg, ms, level);
+    if (this._nextHintTimer) clearTimeout(this._nextHintTimer);
+    var self = this;
+    this._nextHintTimer = setTimeout(function() {
+      self._nextHintTimer = null;
+      self.flashListHint(msg, ms, level);
+    }, wait);
   },
 
   // Reusable list "loading" indicator (v5/M4, contract #4): shown while a

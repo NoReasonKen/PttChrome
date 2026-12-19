@@ -56,6 +56,7 @@ import {
   tryOpenSearchModal
 } from './article_search';
 import { serializedOpHint } from './serialized_op_gate';
+import { boardEntryScreen } from './page_route';
 import { isAltRemapEvent, isBrowserClipboardEvent, keyEventToBytes } from './term_keyboard';
 import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
@@ -651,7 +652,13 @@ HomeDashboard.prototype = {
     // Help asked from home: the dashboard is the page under the help menu sheet
     // for the whole visit, and stays up until the hold ends (#191). A recovery
     // leaving from home after its countdown keeps it up the same way (#188).
-    const held = this._state.visible && ((!home && this._helpHeld()) || this._recoveryHeld());
+    // A route the app drives from home meets the board's own entry screen (its
+    // notes, its poll question) before the list. The view keeps the page it
+    // showed instead of drawing that frame, so hiding the dashboard would
+    // uncover the stale main menu: the dashboard stays until the list comes.
+    const entryHeld = this._state.visible && !home && !!this._core.aidNavigation?.active &&
+      boardEntryScreen(this._facts());
+    const held = this._state.visible && ((!home && this._helpHeld()) || this._recoveryHeld() || entryHeld);
     if (!home || transit) {
       this._clearAutoTimer();
       if (!held) this._set({ visible: false });

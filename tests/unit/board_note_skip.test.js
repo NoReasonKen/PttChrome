@@ -10,6 +10,7 @@ import {
   BoardNoteSkip,
   boardEntryArms,
   boardNoteDecision,
+  pollHint,
   isBoardEntryKey,
   ARM_MS,
   KEY_LEFT,
@@ -495,5 +496,29 @@ describe("the poll question", () => {
     h.settle(POLL);
     expect(h.sent).toEqual(["\r", "y"]);
     expect(hints).toEqual([]);
+  });
+});
+
+describe("pollHint text", () => {
+  const stubPref = on => vi.stubGlobal("window", {
+    localStorage: { getItem: () => JSON.stringify({ values: { enableEasyReading: on } }) },
+  });
+  const shown = () => {
+    const view = { flashListHint: vi.fn() };
+    pollHint(view);
+    return view.flashListHint.mock.calls[0][0];
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("easy reading on: says how to vote on PTT", () => {
+    stubPref(true);
+    expect(shown()).toBe(i18n("boardPoll_running"));
+  });
+
+  test("easy reading off: only says the board runs a poll", () => {
+    stubPref(false);
+    expect(shown()).toBe(i18n("boardPoll_runningNative"));
+    expect(i18n("boardPoll_runningNative")).not.toBe(i18n("boardPoll_running"));
+    expect(i18n("boardPoll_runningNative")).toBeTruthy();
   });
 });

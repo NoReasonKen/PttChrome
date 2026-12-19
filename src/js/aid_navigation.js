@@ -81,6 +81,7 @@ import { ADDRESS, articleAddress, articleListAddress } from './page_address';
 import { rowIdentity } from './row_identity';
 import { reportBug } from './bug_event';
 import { i18n } from './i18n';
+import { pollHint } from './board_note_skip';
 // The landing judgements of the route's steps live in the route module
 // (page_route.js); the other routes here and their callers share them.
 import {
@@ -97,6 +98,8 @@ import {
   aidSearchLanded,
   boardEntryScreen,
   codeSearchRefused,
+  entryDismiss,
+  entryDismissKey,
   isMainMenuRow,
   isSubListTitle,
   landedOnBoard,
@@ -336,6 +339,8 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   this._termBuf = termBuf;
   this._queue = queue;
   this._history = history || new NavHistory();
+  // A route started now is the reconnect's own: see reconnectRoute.
+  this._reconnectRoute = false;
   // True while the key sequence is in flight — input entry points check this
   // (term_view.onKeyDown / App.onMouse_click / wheel) and swallow everything.
   this.active = false;
@@ -437,6 +442,10 @@ AidNavigation.prototype = {
     this._history.abort();
     this._updateBackButton();
     failed('AID 跳文失敗：');
+    // A missing article leaves the reader on the board's list: the poll the
+    // route declined on the way is told after the failure notice.
+    if (extra.missed && this._pollDeclined && !overArticle && !quiet && !this._quietEnd)
+      pollHint(this._view);
     this._endRun({ ok: false, error: msg, ...extra });
   },
 
@@ -496,6 +505,15 @@ AidNavigation.prototype = {
     if (this._picking) return;
     this._history.invalidate();
     this._updateBackButton();
+  },
+
+  // The reconnect brings PTT to the page kept over the disconnect: a route
+  // started while `on` is the reconnect's own. PTT asks its poll question
+  // again on each new connection, so such a route says nothing of it (#430);
+  // a Back after it does. The window is the one call that starts the route,
+  // so no flag outlives a reconnect that starts none.
+  reconnectRoute: function(on) {
+    this._reconnectRoute = !!on;
   },
 
   // Disconnect: the session (and pttbbs's per-board getkeep cursors) is gone.
@@ -1085,11 +1103,12 @@ AidNavigation.prototype = {
     this._onRunEnd = onEnd || null;
     this._resuming = { quiet: true, failLabel: '回到這一頁失敗：' };
     this._takeOver({ fromIdle: true });
-    this._core.pageRoute.bring(address, result => this._bringEnded(address, result));
+    const reconnectRoute = this._reconnectRoute;
+    this._core.pageRoute.bring(address, result => this._bringEnded(address, result, reconnectRoute));
     return true;
   },
 
-  _bringEnded: function(address, result) {
+  _bringEnded: function(address, result, reconnectRoute) {
     if (!result.arrived) {
       // A route cut by a disconnect holds nothing: the caller keeps its page
       // and brings PTT there again after the reconnect (#348). App.onClose
@@ -1107,6 +1126,9 @@ AidNavigation.prototype = {
     else this.active = false;
     recordFor(this._core).releaseExternal();
     this._updateBackButton();
+    // The route ended on the board's list, having declined its poll question
+    // (#430): the list says the board runs one. An article says nothing.
+    if (address.kind === ADDRESS.ARTICLE_LIST && result.declinedPoll && !reconnectRoute) pollHint(this._view);
     this._endRun({ ok: true });
   },
 
@@ -1296,6 +1318,7 @@ AidNavigation.prototype = {
       this._updateBackButton();
       const board = '已回到 ' + address.board + ' 看板';
       this._hint(revealed ? board : board + '，游標停在原文章（按 Enter 開啟）', 6000);
+      if (result.declinedPoll) pollHint(this._view);
       this._endRun({ ok: true });
       return;
     }
@@ -1604,6 +1627,7 @@ AidNavigation.prototype = {
   // Shared entry for every run: lock input, put the REAL native screen on
   // screen, then pick the fast (in-article s) or slow (escape preamble) path.
   _begin: function(run) {
+    this._pollDeclined = false;
     this._takeOver({ keepsListing: run.target.kind === 'num' && !run.target.subList });
 
     // Already where the escape preamble would have taken us. Skipping it is not
@@ -2008,10 +2032,12 @@ AidNavigation.prototype = {
   // Dismiss the 進板畫面 that ReadSelect() → Read() shows on this session's first
   // entry to a board (mbbsd/bbs.c:4482-4492: more(notes) then pressanykey()).
   // ← leaves the pmore pager AND satisfies pressanykey, so one key handles both.
-  _enqueueEnterBoardDismiss: function(run, round) {
+  // `entry` is the screen this round answers: ← for the 進板畫面, 晚點再說 for
+  // PTT's poll question (#430, entryDismissKey).
+  _enqueueEnterBoardDismiss: function(run, round, entry) {
     const self = this;
     this._queue.enqueue({
-      keys: KEY_LEFT,
+      keys: entryDismissKey(entry),
       kind: 'aid-board-enter',
       fullRepaint: true,
       onFlushed: function() {
@@ -2038,6 +2064,10 @@ AidNavigation.prototype = {
   },
 
   _onBoardLanding: function(run, result, round) {
+    if (result.poll) {
+      run.declinedPoll = true;
+      this._pollDeclined = true;
+    }
     if (result.landed) {
       this._enqueueMiddle(run);
       return;
@@ -2046,7 +2076,7 @@ AidNavigation.prototype = {
       this._fail('進板畫面未關閉（' + run.target.board + '）');
       return;
     }
-    this._enqueueEnterBoardDismiss(run, round + 1);
+    this._enqueueEnterBoardDismiss(run, round + 1, result);
   },
 
   // The board is now open on its clean list: pick the step that parks the
@@ -2094,6 +2124,9 @@ AidNavigation.prototype = {
     this._history.invalidate();
     this._updateBackButton();
     if (!this._quietEnd) this._hint('已進入 ' + run.target.board + ' 看板', 1200);
+    // The board's list is where the run ends and its poll question was
+    // declined on the way (#430): the list says the board runs one.
+    if (run.declinedPoll) pollHint(this._view);
     this._endRun({ ok: true });
   },
 
@@ -2242,7 +2275,7 @@ AidNavigation.prototype = {
             if (landed) return landed;
             // Not while the Q box's key is still ahead of us: its pressanykey
             // is on screen until the space in this same write dismisses it.
-            return !dismissFirst && boardEntryScreen(facts) ? { dismiss: true } : false;
+            return !dismissFirst && entryDismiss(facts);
           },
       onDone: function(result) {
         if (viaMenu || result.dismiss) {

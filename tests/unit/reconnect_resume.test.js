@@ -324,6 +324,40 @@ describe("ReconnectResume（何時出發）", () => {
     expect(plan.bookmark.list).toBeNull();
   });
 
+  // The page shown stays over a disconnect (#348): the stack brings PTT back
+  // behind it, and the route that starts inside reconnected() is the reconnect's own.
+  describe("kept page: reconnect route flag", () => {
+    const keptHarness = (reconnected) => {
+      const h = harness();
+      const order = [];
+      h.core.aidNavigation.reconnectRoute = vi.fn((on) => order.push(["route", on]));
+      h.core.navigationStack = {
+        keptOffline: () => true,
+        reconnected: vi.fn(() => {
+          order.push(["reconnected"]);
+          reconnected();
+        })
+      };
+      h.settle(MAIN_MENU);
+      h.rr.capture(false);
+      return { h, order };
+    };
+
+    test("reconnected() runs between reconnectRoute(true) and reconnectRoute(false)", () => {
+      const { h, order } = keptHarness(() => {});
+      h.settle(MAIN_MENU);
+      expect(order).toEqual([["route", true], ["reconnected"], ["route", false]]);
+    });
+
+    test("reconnectRoute(false) still runs when reconnected() throws", () => {
+      const { h, order } = keptHarness(() => {
+        throw new Error("boom");
+      });
+      expect(() => h.settle(MAIN_MENU)).toThrow("boom");
+      expect(order).toEqual([["route", true], ["reconnected"], ["route", false]]);
+    });
+  });
+
   test("在主功能表斷線 ⇒ 沒有東西可回", () => {
     const h = harness({ pageState: 0 });
     h.core.listSession.readingPosition = () => null;
