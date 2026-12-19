@@ -890,6 +890,62 @@ describe("HomeDashboard：何時出現", () => {
     expect(home.state.visible).toBe(true);
   });
 
+  // A route the app drives from home meets the board's entry screen (notes,
+  // poll question) before the list; the view keeps the old page, so the
+  // dashboard must stay instead of uncovering the stale main menu (#430).
+  describe("a board entry screen during a route", () => {
+    const entryFrame = (last, row0 = "") => {
+      const rowTexts = Array.from({ length: ROWS }, () => "");
+      rowTexts[0] = row0;
+      rowTexts[ROWS - 1] = last;
+      return { rowTexts, rows: ROWS, curX: 0, curY: 5 };
+    };
+    const NOTES = () => entryFrame("                    [請按任意鍵繼續]", "看板進板畫面");
+    const POLL = () => {
+      const f = entryFrame("", "本看板正在進行以下投票：");
+      f.rowTexts[2] = "(1) Android 板規修訂意見調查";
+      f.rowTexts[22] = "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ";
+      f.curX = 48;
+      f.curY = 22;
+      return f;
+    };
+
+    test.each([
+      ["notes (pressanykey)", NOTES],
+      ["poll question", POLL],
+    ])("stays visible on the %s while a route is active", (_name, frame) => {
+      const { core, home, show } = makeCore();
+      show(mainMenu());
+      expect(home.state.visible).toBe(true);
+      core.aidNavigation = { active: true };
+      show(frame());
+      expect(home.state.visible).toBe(true);
+    });
+
+    test("hides on the article list even while a route is active", () => {
+      const { core, home, show } = makeCore();
+      show(mainMenu());
+      expect(home.state.visible).toBe(true);
+      core.aidNavigation = { active: true };
+      show(NOTES());
+      expect(home.state.visible).toBe(true);
+      show(ARTICLE_LIST());
+      expect(home.state.visible).toBe(false);
+    });
+
+    test.each([
+      ["notes (pressanykey)", NOTES],
+      ["poll question", POLL],
+    ])("hides on the %s when no route is active", (_name, frame) => {
+      const { core, home, show } = makeCore();
+      show(mainMenu());
+      expect(home.state.visible).toBe(true);
+      core.aidNavigation = { active: false };
+      show(frame());
+      expect(home.state.visible).toBe(false);
+    });
+  });
+
   test("新信提示跟著標題列", () => {
     const { home, show } = makeCore();
     show(mainMenu({ mail: true }));
