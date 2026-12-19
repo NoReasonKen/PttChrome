@@ -41,7 +41,9 @@
 //                     controller being idle and nothing else on the wire)
 //   subtitle(core)    the App Bar's subtitle while the page shows
 //   decide(facts)     what PTT's screen waits for: { action: 'skip', key,
-//                     shape: 'movie'|'pause'|'pager'|'input' } or not 'skip'
+//                     shape: 'movie'|'pause'|'pager'|'input'|'poll', hint }
+//                     or not 'skip'; a hint met on the way back is said
+//                     over what is held (the board's poll declined, #416)
 //   entryMessage(facts)  optional: { key, hint } when PTT answers the asking
 //                     key with a banner that is no page (a message waiting
 //                     for a key): the key is sent and what is held comes back
@@ -486,6 +488,9 @@ export class ScreenPage {
   // One key of the way back: the one PTT's screen waits for, judged anew
   // after each answer, until PTT shows what is held.
   _leaveStep(d, round) {
+    // A screen on the way that has something to say (the board's poll
+    // declined, #416) says it over what is held.
+    if (d.hint) this._doneHint = d.hint;
     const sent = this.kind.under.continue(this.core, {
       keys: d.key,
       kind: this.kind.step + '-leave',

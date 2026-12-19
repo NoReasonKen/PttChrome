@@ -208,6 +208,92 @@ export const en_US = {
   "postInfo_title": {
     "message": "Article information"
   },
+  "boardPoll_running": {
+    "message": "This board is running a poll (turn off easy reading to vote on PTT)"
+  },
+  // The boardPoll_ strings below (but boardPoll_running), pollComment_ and
+  // pollVote_ belong to the dormant poll prompt (docs/board-poll-prompt.md).
+  "boardPoll_title": {
+    "message": "Board poll"
+  },
+  "boardPoll_heading": {
+    "message": "This board is running these polls"
+  },
+  "boardPoll_questionOne": {
+    "message": "Vote now?"
+  },
+  "boardPoll_questionMany": {
+    "message": "Choose a poll to vote in"
+  },
+  "boardPoll_vote": {
+    "message": "Vote"
+  },
+  "boardPoll_skip": {
+    "message": "Don't ask again"
+  },
+  "boardPoll_later": {
+    "message": "Later"
+  },
+  "boardPoll_voted": {
+    "message": "[voted]"
+  },
+  "boardPoll_skipped": {
+    "message": "[not asked again]"
+  },
+  "boardPoll_busy": {
+    "message": "Answering the poll question, please wait…"
+  },
+  "boardPoll_failed": {
+    "message": "PTT did not take that answer; choose again"
+  },
+  "boardPoll_moved": {
+    "message": "PTT no longer asks this poll question; nothing was sent"
+  },
+  "pollComment_title": {
+    "message": "Comment on the vote"
+  },
+  "pollComment_question": {
+    "message": "Any comment on this vote?"
+  },
+  "pollComment_note": {
+    "message": "Your choice is made: the vote is cast whether or not you comment. Up to three lines."
+  },
+  "pollComment_send": {
+    "message": "Send comment"
+  },
+  "pollComment_none": {
+    "message": "No comment"
+  },
+  "pollComment_backTitle": {
+    "message": "This vote can no longer be cancelled"
+  },
+  "pollComment_backText": {
+    "message": "Your choice is made: going back casts the vote without a comment."
+  },
+  "pollComment_leave": {
+    "message": "Go back"
+  },
+  "pollComment_stay": {
+    "message": "Back to the comment"
+  },
+  "pollComment_tooLong": {
+    "message": "A comment has at most three lines; shorten it before sending"
+  },
+  "pollVote_title": {
+    "message": "Vote"
+  },
+  "pollVote_unavailable": {
+    "message": "Votes start from a board's poll question"
+  },
+  "pollVote_failed": {
+    "message": "The vote screen did not answer; try again"
+  },
+  "pollVote_busy": {
+    "message": "Voting, please wait…"
+  },
+  "pollVote_wait": {
+    "message": "The vote screen is waiting for your answer; answer it before leaving"
+  },
   "boardNotes_title": {
     "message": "Board entry screen"
   },

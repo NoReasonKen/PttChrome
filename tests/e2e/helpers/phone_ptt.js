@@ -46,10 +46,26 @@
 //   completing it the way name.c does: Space lists the boards it could be),
 //   Enter there, or `s<board>` Enter in one send, enters the board, and ← on
 //   its article list comes back to the menu.
-// - A board with a running poll (`polls`): entering it shows PTT's poll
-//   question (poll.c#b_notes_poll, after bbs.c#Read's notes) instead of the
-//   pause screen; Enter, n or Ctrl-C (晚點再說) and s (不要再問) go on to the
-//   article list. Voting (y) is not modelled: no journey votes.
+// - A board with a running poll (`polls`, or several polls in `pollSets`):
+//   entering it shows PTT's poll question (poll.c#b_notes_poll, after
+//   bbs.c#Read's notes; after a long note's pager with `pollNotes`) instead
+//   of the pause screen, once per board entered in a row (bnote_lastbid) and
+//   while a poll is neither voted in nor skipped. Ctrl-Y clears its field;
+//   Enter, n or Ctrl-C (晚點再說) and s (不要再問, marking every open poll
+//   [不再詢問]) go on to the article list; y, or a poll's number when there
+//   are several, votes (poll.c#poll_svc_vote_one): a banner instead when
+//   `voteErrors` names the board or the poll is voted in, otherwise the
+//   notice of what the vote records and makes public (poll_logconf_print's
+//   vmsg 詳閱完畢後請按任意鍵繼續, any key goes on), the poll's text in the
+//   pager (← leaves it), with `voteCaptcha` on that board the code check
+//   (captcha.c#remote_captcha: 請輸入驗證碼 on row 5, `VOTE_CODE` passes,
+//   three wrong codes end the vote with a vmsg), the ballot (A/B choose, 1 casts,
+//   0 cancels: 記得再來投喔!! and a pause), the comment question (y opens the
+//   editor: Enter starts a line, Ctrl-X asks to send, y sends), then 已完成投票！
+//   and a pause, then the article list. `pttPolls` reads the answers, the
+//   keys the question took (each control key, escape sequence or character) and
+//   votes PTT took. `b` (進板畫面) on such a board's article list asks the
+//   question again (bbs.c#b_notes).
 //
 // Everything is invented: names, notes, totals, authors, titles.
 // Nothing here reads the app's internal state to decide what the reader sees;
@@ -87,6 +103,17 @@ function pttModel(opts) {
     return c < 128 ? ch : String.fromCharCode(window.lib.u2bArray[2 * c], window.lib.u2bArray[2 * c + 1]);
   }).join('');
   const width = s => [...s].reduce((w, ch) => w + (ch.charCodeAt(0) < 0x80 ? 1 : 2), 0);
+  // Big5 bytes as typed (one character per byte) back to text.
+  const decode = bytes => {
+    let text = '';
+    for (let i = 0; i < bytes.length; i++) {
+      const c = bytes.charCodeAt(i);
+      if (c < 0x80 || i + 1 === bytes.length) { text += bytes[i]; continue; }
+      const pos = c << 8 | bytes.charCodeAt(++i);
+      text += String.fromCharCode(window.lib.b2uArray[2 * pos] << 8 | window.lib.b2uArray[2 * pos + 1]);
+    }
+    return text;
+  };
   const pad = (s, n) => s + ' '.repeat(Math.max(0, n - width(s)));
   const at = (row, col) => '\x1b[' + row + ';' + (col || 1) + 'H';
   const REV = '\x1b[7m';
@@ -281,14 +308,99 @@ function pttModel(opts) {
     return d + at(rowsNow(), 1);
   };
   // The board's poll question (poll.c#poll_list then b_notes_poll's getdata on
-  // b_lines - 1, the row above the last).
+  // b_lines - 1, the row above the last; poll_choose's prompt for several).
   const POLL_PROMPT = '現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ';
+  const POLLS_PROMPT = '請輸入要投的項目，(s)不要再問，或是 [N]離開。 ';
+  const POLL_MARK = { voted: ' [已投票]', skipped: ' [不再詢問]' };
   const pollFrame = name => {
+    const set = pollsOf[name];
+    const prompt = set.length > 1 ? POLLS_PROMPT : POLL_PROMPT;
     let d = '\x1b[H\x1b[2J';
     d += at(1) + '本看板正在進行以下投票：';
-    d += at(3) + '(1) ' + name + ' 板規修訂意見調查';
-    d += at(rowsNow() - 1) + POLL_PROMPT + state.typed;
-    return d + at(rowsNow() - 1, width(POLL_PROMPT) + state.typed.length + 1);
+    set.forEach((p, i) => { d += at(3 + i) + `(${i + 1}) ${p.title}${POLL_MARK[p.status] || ''}`; });
+    d += at(rowsNow() - 1) + prompt + state.typed;
+    return d + at(rowsNow() - 1, width(prompt) + width(state.typed) + 1);
+  };
+  // A long note (pmore with PMORE_AUTO_EXIT): no footer, the cursor on the
+  // blank last row.
+  const notePagerFrame = name => {
+    let d = '\x1b[H\x1b[2J';
+    for (let r = 1; r < rowsNow(); r++) d += at(r) + `          ${name} 板規 第 ${r} 條`;
+    return d + at(rowsNow(), 1);
+  };
+  // The vote's screens (poll.c#poll_svc_vote_one, #poll_select; vtuikit.c's
+  // vans, vtextarea and pressanykey).
+  const VOTE_OPTIONS = ['同意', '不同意'];
+  const BALLOT_FIELD = '輸入您的選擇: ';
+  const VOTE_CODE = 'code1234';
+  const COMMENT_QUESTION = '您對這次投票有什麼寶貴的意見嗎？(y/N)[N]: ';
+  const COMMENT_CONFIRM = '確定要送出嗎? (Y/S)送出 [N/E]繼續編輯 (Q/A)放棄: ';
+  const PAUSE = ' ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ 請按任意鍵繼續 ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄';
+  const ballotRows = () => {
+    const v = state.voting;
+    const rows = {
+      0: '【投票箱】',
+      1: '投票方式：確定好您的選擇後，輸入其代碼(A, B, C...)即可。',
+      2: '此次投票你可以投 1 票。按 0 取消投票, 1 完成投票, > 下一頁, < 上一頁',
+      3: '此次投票將結束於：12/31/2026 23:59:59 Thu ',
+      [rowsNow() - 4]: BALLOT_FIELD + v.echo,
+      [rowsNow() - 2]: `你還可以投 ${String(1 - v.chosen.length).padStart(2)} 票   [ 目前所在頁數  1 / 共  1 頁 (可輸入 '<' '>' 換頁) ]`
+    };
+    VOTE_OPTIONS.forEach((o, i) => {
+      const c = String.fromCharCode(65 + i);
+      rows[5 + i] = `${v.chosen.includes(c) ? '*' : ' '}${c}) ${o}`;
+    });
+    return rows;
+  };
+  const voteFrame = () => {
+    const v = state.voting;
+    const last = rowsNow() - 1;
+    switch (state.surface) {
+      case 'voteBanner':
+        return screen({ 0: '本看板正在進行以下投票：', [last]: ' ◆ ' + v.message + ' '.repeat(20) + '[按任意鍵繼續]' }, [rowsNow(), 1], []);
+      case 'voteNotice':
+        return screen({
+          10: ' 請詳細閱讀本次投票將記錄並公開之資訊，若不同意請取消投票。 ',
+          11: ' 若您完成投票即代表您同意將您本次投票的以下資訊公開。 ',
+          18: '     本次投票將 不會 記錄並公開您的 帳號 (ID)',
+          19: '     本次投票將 不會 記錄並公開您的 IP 位址',
+          20: '     本次投票將 不會 記錄並公開您的 投票的時間',
+          21: '     本次投票將 不會 記錄並公開您的 投下的選項',
+          [last]: ' ◆ 詳閱完畢後請按任意鍵繼續' + ' '.repeat(36) + '[按任意鍵繼續]  '
+        }, [rowsNow(), 80], []);
+      case 'voteCaptcha': {
+        const rows = {
+          0: '【取得驗證碼】', 2: '請先至以下連結取得認證碼:',
+          3: 'https://www.ptt.cc/captcha?handle=TestHandle0000000000000000000000', 5: '請輸入驗證碼: ' + (v.code || '')
+        };
+        if (v.tries < 3) rows[6] = `驗證碼錯誤, 您還有 ${v.tries} 次機會.`;
+        return screen(rows, [6, width('請輸入驗證碼: ' + (v.code || '')) + 1], []);
+      }
+      case 'voteBody':
+        return screen({
+          0: '投票主題：' + v.poll.title, 2: '請在投票箱選擇同意或不同意。',
+          [last]: '  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 01~03 行  (y)回應(X%)推文(h)說明(←)離開 '
+        }, [rowsNow(), 80], []);
+      case 'ballot':
+        return screen(ballotRows(), [rowsNow() - 3, width(BALLOT_FIELD + v.echo) + 1], [0]);
+      case 'voteCancelled':
+        return screen({ ...ballotRows(), [rowsNow() - 4]: BALLOT_FIELD + '0記得再來投喔!!', [last]: PAUSE }, [rowsNow(), 1], [0]);
+      case 'voteComment':
+        return screen({ ...ballotRows(), [last]: COMMENT_QUESTION + v.typed }, [rowsNow(), width(COMMENT_QUESTION + v.typed) + 1], [0]);
+      case 'voteEditor': case 'voteConfirm': {
+        const lines = decode(v.comment).split('\n');
+        const rows = { ...ballotRows(), [last - 4]: '請問您對這次投票有什麼寶貴的意見？(最多三行) (Enter換行, ^Y刪行, ^X送出)' };
+        lines.forEach((t, i) => { rows[last - 3 + i] = '  ' + t; });
+        if (state.surface === 'voteEditor') {
+          rows[last] = ' 投票意見 ';
+          return screen(rows, [rowsNow() - 3 + lines.length - 1, 3 + width(lines[lines.length - 1])], [0]);
+        }
+        rows[last] = COMMENT_CONFIRM + v.typed;
+        return screen(rows, [rowsNow(), width(COMMENT_CONFIRM + v.typed) + 1], [0]);
+      }
+      default:
+        return screen({ ...ballotRows(), [last - 1]: '已完成投票！', [last]: PAUSE }, [rowsNow(), 1], [0]);
+    }
   };
   // The main menu (menu.c#domenu, as helpers/main_menu.js draws it): title,
   // the banner art, the items from FIRST_ITEM_ROW, the status bar.
@@ -338,11 +450,21 @@ function pttModel(opts) {
     state.board = boardOf(opts.board);
     state.surface = 'articleList';
   }
+  // Each board's polls (poll.c#poll_list): one for a board in `polls`, or
+  // `pollSets`; their marks change as the reader answers. pollLastBid is
+  // bbs.c's bnote_lastbid: the board last entered asks nothing.
+  const pollsOf = {};
+  for (const name of opts.polls) pollsOf[name] = [{ title: name + ' 板規修訂意見調查', status: null }];
+  for (const [name, set] of Object.entries(opts.pollSets)) pollsOf[name] = set.map(p => ({ title: p.title, status: p.status || null }));
+  Object.assign(state, { pollLastBid: null, pollAnswers: [], pollKeys: [], pollVotes: [], voting: null });
+  const asksPoll = name => !!pollsOf[name]?.some(p => !p.status) && state.pollLastBid !== name;
   const listPrompt = () => state.surface === 'boardPrompt' && state.promptFrom === 'articleList';
   const frame = () => encode('') + (
     listPrompt() ? articleListFrame() + encode(boardPromptFrame())
       : state.surface === 'menu' || state.surface === 'boardPrompt' ? encode(menuFrame())
       : state.surface === 'poll' ? encode(pollFrame(state.board.name))
+      : state.surface === 'notePager' ? encode(notePagerFrame(state.board.name))
+      : VOTE_SURFACES.includes(state.surface) ? voteFrame()
       : state.surface === 'note' ? encode(noteFrame(state.board.name))
       : state.board && ['articleList', 'article', 'listInfo', 'query', 'markReadPrompt', 'searchPrompt', 'listBox'].includes(state.surface) ? articleListFrame()
       : encode(boardListFrame(top()) + (state.surface === 'keyword'
@@ -386,7 +508,110 @@ function pttModel(opts) {
     }
     state.boardFrom = from;
     state.typed = '';
-    state.surface = opts.polls.includes(name) ? 'poll' : opts.notes.includes(name) ? 'note' : 'articleList';
+    state.surface = asksPoll(name) ? (opts.pollNotes.includes(name) ? 'notePager' : 'poll')
+      : opts.notes.includes(name) ? 'note' : 'articleList';
+    state.pollLastBid = name;
+  };
+  // getdata on the poll question (LCECHO, three characters): Ctrl-Y clears,
+  // Ctrl-C ends it empty, Enter answers (poll.c#b_notes_poll, #poll_choose).
+  const onPoll = token => {
+    state.pollKeys.push(token);
+    if (token.startsWith('\x1b')) return;
+    for (const ch of token) {
+      if (ch === '\x19') state.typed = '';
+      else if (ch === '\x03' || ch === '\r') {
+        const answer = ch === '\r' ? state.typed : '';
+        state.typed = '';
+        return answerPoll(answer);
+      } else if (ch === '\b' || ch === '\x7f') state.typed = state.typed.slice(0, -1);
+      else if (state.typed.length < 3) state.typed += ch.toLowerCase();
+    }
+  };
+  const answerPoll = answer => {
+    const set = pollsOf[state.board.name];
+    state.pollAnswers.push({ board: state.board.name, answer });
+    const n = parseInt(answer, 10);
+    const k = answer[0] === 's' ? -1
+      : set.length === 1 ? (answer[0] === 'y' || n === 1 ? 1 : 0)
+      : (n >= 1 && n <= set.length ? n : 0);
+    if (k < 0) set.forEach(p => { if (!p.status) p.status = 'skipped'; });
+    if (k > 0) return startVote(set[k - 1]);
+    state.surface = 'articleList';
+  };
+  const VOTE_SURFACES = ['voteBanner', 'voteNotice', 'voteCaptcha', 'voteBody', 'ballot', 'voteCancelled', 'voteComment', 'voteEditor', 'voteConfirm', 'voteDone'];
+  const startVote = poll => {
+    const message = poll.status === 'voted' ? '此次投票，你已投過了！' : opts.voteErrors[state.board.name];
+    state.voting = { poll, chosen: [], typed: '', echo: '', comment: '', message, tries: 3 };
+    state.surface = message ? 'voteBanner' : 'voteNotice';
+  };
+  const castVote = () => {
+    const v = state.voting;
+    v.poll.status = 'voted';
+    state.pollVotes.push({ board: state.board.name, poll: v.poll.title, choices: [...v.chosen], comment: decode(v.comment).replace(/\s+$/, '') });
+    state.surface = 'voteDone';
+  };
+  // One key on a vote's screen; typed text goes one character at a time, as
+  // PTT reads it.
+  const onVote = token => {
+    const v = state.voting;
+    const pause = () => { state.surface = 'articleList'; state.voting = null; };
+    if (['voteBanner', 'voteCancelled', 'voteDone'].includes(state.surface)) return pause();
+    if (state.surface === 'voteNotice') return void (state.surface = 'voteBody');
+    if (state.surface === 'voteBody') {
+      if ([LEFT, 'q', ' ', '\r', RIGHT].includes(token))
+        state.surface = opts.voteCaptcha.includes(state.board.name) ? 'voteCaptcha' : 'ballot';
+      return;
+    }
+    if (state.surface === 'voteCaptcha') {
+      if (token.startsWith('\x1b')) return;
+      for (const ch of token) {
+        if (state.surface !== 'voteCaptcha') return;
+        if (ch === '\x03') { v.code = ''; v.entered = true; }
+        else if (ch !== '\r') { if ((v.code || '').length < 8 && ch >= ' ') v.code = (v.code || '') + ch; continue; }
+        const ok = (v.code || '') === VOTE_CODE;
+        v.code = '';
+        if (ok) state.surface = 'ballot';
+        else if (--v.tries <= 0) { v.message = '驗證碼輸入錯誤次數太多, 請重新操作!'; state.surface = 'voteBanner'; }
+      }
+      return;
+    }
+    if (token.startsWith('\x1b')) return;
+    for (const ch of token) {
+      if (state.surface === 'ballot') {
+        if (ch === '\x19') v.typed = '';
+        else if (ch === '\r') {
+          const c = (v.typed[0] || '').toUpperCase();
+          v.echo = v.typed;
+          v.typed = '';
+          if (c === '0' || (!c && !v.chosen.length)) state.surface = 'voteCancelled';
+          else if (c === '1' && v.chosen.length) state.surface = 'voteComment';
+          else if (c >= 'A' && c < String.fromCharCode(65 + VOTE_OPTIONS.length))
+            v.chosen = v.chosen.includes(c) ? v.chosen.filter(x => x !== c) : v.chosen.length < 1 ? [...v.chosen, c] : v.chosen;
+        } else if (v.typed.length < 3) v.typed += ch;
+        v.echo = state.surface === 'ballot' ? v.typed : v.echo;
+      } else if (state.surface === 'voteComment') {
+        if (ch === '\r') {
+          const a = v.typed.toLowerCase();
+          v.typed = '';
+          if (a === 'y') state.surface = 'voteEditor';
+          else castVote();
+        } else if (v.typed.length < 2) v.typed += ch;
+      } else if (state.surface === 'voteEditor') {
+        if (ch === '\x18') {
+          if (v.comment.trim()) state.surface = 'voteConfirm';
+          else { v.comment = ''; castVote(); }
+        } else if (ch === '\r') { if (v.comment.split('\n').length < 3) v.comment += '\n'; }
+        else if (ch >= ' ') v.comment += ch;
+      } else if (state.surface === 'voteConfirm') {
+        if (ch === '\r') {
+          const a = v.typed.toLowerCase();
+          v.typed = '';
+          if (a === 'y' || a === 's') castVote();
+          else if (a === 'q' || a === 'a') { v.comment = ''; castVote(); }
+          else state.surface = 'voteEditor';
+        } else if (v.typed.length < 2) v.typed += ch;
+      } else if (['voteDone', 'voteCancelled'].includes(state.surface)) return pause();
+    }
   };
   const onMenu = token => {
     if (state.za) {
@@ -406,7 +631,7 @@ function pttModel(opts) {
   // board named anywhere in this world.
   const directory = () => [...new Set([
     ...(opts.home?.favorites || []), ...(opts.rows || []), ...Object.values(opts.lists || {}).flat(),
-    ...Object.keys(opts.boards || {}), ...opts.notes, ...opts.polls, ...Object.keys(boards)
+    ...Object.keys(opts.boards || {}), ...opts.notes, ...opts.polls, ...Object.keys(opts.pollSets), ...Object.keys(boards)
   ])].filter(n => /^[A-Za-z0-9_-]+$/.test(n)).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   const matching = prefix => directory().filter(n => n.toLowerCase().startsWith(prefix.toLowerCase()));
   // name.c#complete_cb_peek: a letter no board name continues with is
@@ -494,6 +719,13 @@ function pttModel(opts) {
     const articles = listOf(board);
     const last = articles.length;
     if (/^s\w+\r$/.test(token)) return reselect(token, articles[board.cursor - 1]);
+    // bbs.c#b_notes: the board's notes, then its poll question while a poll
+    // is open (b_notes_poll asks whatever board was entered last).
+    if (token === 'b' && pollsOf[board.name]?.some(p => !p.status)) {
+      state.typed = '';
+      state.surface = opts.pollNotes.includes(board.name) ? 'notePager' : 'poll';
+      return;
+    }
     if (token === 's') return askBoard('articleList');
     if (/^#[\w-]{8}\r$/.test(token)) {
       const at = articles.findIndex(a => aidOf(board, a) === token.slice(1, 9));
@@ -534,16 +766,11 @@ function pttModel(opts) {
       case 'menu': onMenu(token); return;
       case 'boardPrompt': onBoardPrompt(token); return;
       case 'note': state.surface = 'articleList'; return;
-      case 'poll': {
-        // getdata(LCECHO): typed letters echo; Enter answers, an empty answer
-        // being N (晚點再說); Ctrl-C ends the input as N too.
-        if (token === '\x03') token = '\r';
-        if (token.startsWith('\x1b')) return;
-        if (!token.endsWith('\r')) return void (state.typed += token.toLowerCase());
-        state.typed = '';
-        state.surface = 'articleList';
-        return;
-      }
+      case 'poll': onPoll(token); return;
+      // pmore with PMORE_AUTO_EXIT: ← leaves it, and the poll is asked.
+      case 'notePager': if (token === LEFT || token === 'q') state.surface = 'poll'; return;
+      case 'voteBanner': case 'voteNotice': case 'voteCaptcha': case 'voteBody': case 'ballot': case 'voteCancelled':
+      case 'voteComment': case 'voteEditor': case 'voteConfirm': case 'voteDone': onVote(token); return;
       case 'listInfo': case 'query': state.surface = 'articleList'; return;
       case 'article':
         if (state.info) state.info = false;
@@ -695,7 +922,8 @@ const readerSees = page => page.evaluate(() => window.__readerSees());
 // - `latency`: PTT's answer time in ms.
 async function bootPhonePtt(page, {
   kind = 'class', rows = ['TestBoard'], lists = {}, cursor = 1, counts = false,
-  board = null, boards = {}, boardSize = 30, notes = [], polls = [], home = null, latency = 30
+  board = null, boards = {}, boardSize = 30, notes = [], polls = [], home = null, latency = 30,
+  pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = []
 } = {}) {
   await usePhone(page);
   // The dashboard reads 原生我的最愛 itself once it shows (Ctrl-Z f).
@@ -707,7 +935,7 @@ async function bootPhonePtt(page, {
     status: MAIN_MENU.status, right: MAIN_MENU.right, firstRow: FIRST_ITEM_ROW
   };
   await page.evaluate(pttModel, {
-    kind, rows, lists, cursor, counts, board, boards, boardSize, notes, polls,
+    kind, rows, lists, cursor, counts, board, boards, boardSize, notes, polls, pollSets, pollNotes, voteErrors, voteCaptcha,
     home: home && { favorites: home.favorites, menu }, latency
   });
   await (home ? homeQuiet(page, home.favorites.length) : board ? articleListQuiet(page) : boardListQuiet(page));
@@ -745,6 +973,13 @@ const pttRows = page => page.evaluate(() => window.__phonePtt.rows());
 const pttWhere = page => page.evaluate(() => {
   const s = window.__phonePtt.state;
   return { surface: s.surface, board: s.board?.name ?? null, depth: s.stack.length };
+});
+
+// What PTT took on its poll questions: each answer typed ({ board, answer }),
+// each vote cast ({ board, poll, choices, comment }).
+const pttPolls = page => page.evaluate(() => {
+  const s = window.__phonePtt.state;
+  return { answers: s.pollAnswers, keys: s.pollKeys, votes: s.pollVotes };
 });
 
 // ---- Holding PTT's answers ---------------------------------------------------
@@ -1146,7 +1381,7 @@ async function swipeBack(page) {
 
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
-  bootPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere,
+  bootPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls,
   holdPtt, releasePtt, heldAnswers, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack,

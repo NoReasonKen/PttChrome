@@ -516,6 +516,54 @@ from the code; without it the movie surely keeps playing), and every key of the 
 for PTT's answer to the one before (a `q` typed ahead after a movie ended would land on
 pressanykey, and the next key on the list).
 
+### The poll question on board entry (#416)
+
+Source-only, upstream `ptt/pttbbs` main (`mbbsd/bbs.c`, `mbbsd/poll.c`, `mbbsd/vtuikit.c`);
+no live recording. Client: `src/js/board_poll.js` (the question and its decline),
+`src/js/board_note_skip.js` and `src/js/board_notes.js` (sending it). The vote's screens below
+are for the dormant poll prompt (`src/js/board_poll_prompt/`, `docs/board-poll-prompt.md`).
+
+- When. `Read()` shows the notes with `more(notes, NA)`, then calls `b_notes_poll()`; it asks
+  only when the board has notes, once per board entered in a row (`bnote_lastbid`, as the notes
+  themselves), and while a poll is open that the reader has neither voted in nor skipped. A
+  question asked skips the notes' pressanykey. `b_notes` (`b`) calls it after the notes too,
+  whatever board was entered last, and returns FULLUPDATE (the list) after it.
+- The question. `poll_list` clears the screen, writes 「本看板正在進行以下投票：」 on row 0 and
+  then one row per poll from row 2, `(n) <title>` with ` [已投票]` or ` [不再詢問]` behind it.
+  One poll: `getdata(b_lines-1, "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ", LCECHO)`;
+  `y` or `1` votes, `s` marks every open poll 不再詢問, anything else (Enter, `n`, empty) is
+  later. Several polls: `poll_choose` asks 「請輸入要投的項目，(s)不要再問，或是 [N]離開。 」,
+  a poll's number votes in it. Both are `getdata` fields: Ctrl-Y clears what is typed, Ctrl-C
+  ends the field empty (later). After the answer the article list is drawn.
+- The vote (`poll_svc_vote_one`). Instead of voting PTT may write a vmsg banner
+  (` ◆ … [按任意鍵繼續]`: voted already, cancelled or invalid, not eligible, the system busy,
+  a private poll) and go to the list on any key. Otherwise, in order: a notice of what the
+  vote records and makes public (`poll_logconf_print`: 「請詳細閱讀本次投票將記錄並公開之資訊，
+  若不同意請取消投票。」 on row 10, the four 本次投票將 會/不會 記錄並公開您的 … rows from row
+  18, then `vmsg("詳閱完畢後請按任意鍵繼續")`: a ` ◆ … [按任意鍵繼續]` row like the banners
+  above, but any key goes on to the vote, not to the list); the poll's text in pmore with its
+  footer (← leaves it); on a build with `USE_VOTE_CAPTCHA` (PTT itself, seen on a large board)
+  the code check (`remote_captcha`: 【取得驗證碼】, 「請先至以下連結取得認證碼:」 and the link on
+  row 3, `getdata(5, 0, "請輸入驗證碼: ")`; a wrong or empty code asks again with
+  「驗證碼錯誤, 您還有 N 次機會.」 on row 6, the third ends the vote with
+  `vmsg("驗證碼輸入錯誤次數太多, 請重新操作!")`, nothing cast); then 【投票箱】 and the ballot, `getdata(t_lines-4, "輸入您的選擇: ")`:
+  a letter toggles a choice, `1` casts, `0` (or Enter with nothing chosen) cancels with
+  「記得再來投喔!!」 and pressanykey. Casting asks
+  `vans("您對這次投票有什麼寶貴的意見嗎？(y/N)[N]: ")` (a field: a key and Enter); `y` opens
+  `vtextarea` (prompt 「請問您對這次投票有什麼寶貴的意見？(最多三行) (Enter換行, ^Y刪行, ^X送出)」,
+  caption 「 投票意見 」, three rows): Enter starts a line, Ctrl-X sends blank text at once and
+  otherwise asks 「確定要送出嗎? (Y/S)送出 [N/E]繼續編輯 (Q/A)放棄: 」. The ballot is cast
+  whatever the comment answer. The result is written at `b_lines-1` (已完成投票！,
+  重複投票! 不予計票。, 抱歉，此投票已結束。, or the system error) before pressanykey, then the list.
+- Client rules. Easy reading declines the question for the reader with 晚點再說: Ctrl-C
+  (`POLL_DECLINE`), which ends the field empty whatever it holds (a backtick the home batch
+  typed ahead), for one poll or several, and records nothing, so PTT asks again on the next
+  entry. It is sent only on the question recognised (heading, polls, PTT's prompt on the
+  cursor's row), by the board entry skip after the reader's entry key, or on 進板畫面's way
+  back (`b`, also when PTT answers `b` with the question at once). Then the article list is
+  drawn, and the list's hint says the board runs a poll. Voting is left to PTT's own screens,
+  with easy reading off.
+
 ### An article's animation (`p` in the pager, #300)
 
 `p` and `P` in pmore's pager (`pmore_cmds[]`: 「播放動畫」, `pmore_cmd_movie`; a mail is read by

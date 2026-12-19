@@ -261,6 +261,53 @@ describe("the board entry screen (#292)", () => {
     expect(serializedOpHint(core)).toBe(null);
   });
 
+  // PTT asks its poll question after the entry screen (bbs.c#b_notes, #416):
+  // the way back declines it (晚點再說, Ctrl-C) once it is seen, and the list
+  // comes back with the hint that the board runs a poll.
+  const running = () => i18n("boardPoll_running");
+  const POLL = CLEAR + "本看板正在進行以下投票：" + at(2) + "(1) 板規修訂意見調查" +
+    at(ROWS - 2) + "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : " + at(ROWS - 2, 50);
+
+  test("the poll question on the way back: declined with Ctrl-C, then the list and the hint", async () => {
+    const { core, ls, notes, feed, hints } = shown(NONE);
+    expect(notes.takeKey(key("x"))).toBe(true);
+    const step = ls.continueUserQuery.mock.calls[0][0];
+    expect(step).toMatchObject({ keys: " " });
+    feed(POLL);
+    step.onDone(step.expect());
+    expect(ls.continueUserQuery).toHaveBeenCalledTimes(2);
+    const decline = ls.continueUserQuery.mock.calls[1][0];
+    expect(decline).toMatchObject({ keys: "\x03", kind: "board-notes-leave" });
+    feed(LIST);
+    ls.held = true;
+    decline.onDone(decline.expect());
+    await flush();
+    expect(notes.phase).toBe("idle");
+    expect(ls.resumeAfterHelp).toHaveBeenCalledWith(true);
+    expect(core.readingRecord.end).toHaveBeenCalledWith({ feature: "board-notes" }, "done");
+    expect(hints.map(([text]) => text)).toEqual([running()]);
+  });
+
+  test("the poll question answering `b` at once: declined, no page, the list back with the hint", async () => {
+    const { core, ls, notes, feed, hints } = liveCore();
+    expect(notes.start()).toBe(true);
+    const step = ls.beginScreenPage.mock.calls[0][0][0];
+    feed(POLL);
+    const answer = step.expect();
+    expect(answer).toEqual({ message: { key: "\x03", hint: running() } });
+    step.onDone(answer);
+    expect(pageEl()).toBeNull();
+    const decline = ls.continueUserQuery.mock.calls[0][0];
+    expect(decline).toMatchObject({ keys: "\x03", kind: "board-notes-leave" });
+    feed(LIST);
+    ls.held = true;
+    decline.onDone(decline.expect());
+    await flush();
+    expect(notes.phase).toBe("idle");
+    expect(ls.resumeAfterHelp).toHaveBeenCalledWith(true);
+    expect(hints.map(([text]) => text)).toEqual([running()]);
+  });
+
   test("a movie: every settled frame is drawn again, keys reach PTT raw, q stops it, then one key for pressanykey", async () => {
     const { core, ls, notes, feed, hints } = shown(movie(1));
     expect(renderedText(lastRender())).toContain("動畫第 1 幀");

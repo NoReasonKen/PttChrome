@@ -14,6 +14,8 @@ import {
   ARM_MS,
   KEY_LEFT,
 } from "../../src/js/board_note_skip";
+import { POLL_DECLINE } from "../../src/js/board_poll";
+import { i18n, setupI18n } from "../../src/js/i18n";
 import { classifyListScreen } from "../../src/js/list_session";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 
@@ -396,5 +398,102 @@ describe("停手條件", () => {
     const machine = h.sent.filter((s) => s !== "\r");
     expect(machine.length).toBeLessThanOrEqual(4);
     expect(h.skip.busy).toBe(false);
+  });
+});
+
+// PTT's poll question (#416): easy reading declines it for the reader, as it
+// skips the notes: 晚點再說 (Ctrl-C) on the question recognised, then the
+// article list, with the hint that the board runs a poll.
+describe("the poll question", () => {
+  let RUNNING;
+  beforeAll(() => {
+    setupI18n();
+    RUNNING = i18n("boardPoll_running");
+    expect(RUNNING).toBeTruthy();
+  });
+  const POLL = screen(
+    {
+      0: "本看板正在進行以下投票：",
+      2: "(1) Android 板規修訂意見調查",
+      22: "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ",
+    },
+    { curX: 48, curY: 22 }
+  );
+  const POLLS = screen(
+    {
+      0: "本看板正在進行以下投票：",
+      2: "(1) 板主選舉",
+      3: "(2) 板規修訂 [已投票]",
+      22: "請輸入要投的項目，(s)不要再問，或是 [N]離開。 ",
+    },
+    { curX: 44, curY: 22 }
+  );
+  // The home dashboard's backtick, typed in the field before the question.
+  const POLL_TYPED = screen({ ...POLL.rows, 22: "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : `" }, { curX: 49, curY: 22 });
+
+  function withHints(h) {
+    const hints = [];
+    h.skip._view = { flashListHint: (text) => hints.push(text) };
+    return hints;
+  }
+
+  test.each([
+    ["one poll", POLL],
+    ["several polls", POLLS],
+    ["a key already in the field", POLL_TYPED],
+  ])("decided as a skip by 晚點再說 (Ctrl-C): %s", (_, s) => {
+    const d = boardNoteDecision({ rowTexts: s.rows, rows: ROWS, curX: s.curX, curY: s.curY });
+    expect(d).toEqual({ action: "skip", key: POLL_DECLINE, shape: "poll" });
+    expect(POLL_DECLINE).toBe("\x03");
+  });
+
+  test("a screen like it but not PTT's question is no skip", () => {
+    const rows = POLL.rows.slice();
+    rows[22] = "現在可以投票嗎？";
+    expect(boardNoteDecision({ rowTexts: rows, rows: ROWS, curX: 0, curY: 22 }).action).toBe("wait");
+  });
+
+  test("on entry: declined, the article list, then the hint", () => {
+    const h = makeHarness(BOARD_LIST);
+    const hints = withHints(h);
+    h.userSend("\r");
+    h.settle(POLL);
+    expect(h.sent).toEqual(["\r", "\x03\f"]);
+    expect(h.skip.active).toBe(true);
+    expect(hints).toEqual([]);
+    h.settle(ARTICLE_LIST);
+    expect(h.skip.active).toBe(false);
+    expect(hints).toEqual([RUNNING]);
+  });
+
+  test("after a note the skip dismissed: declined from the skip's answer", () => {
+    const h = makeHarness(BOARD_LIST);
+    const hints = withHints(h);
+    h.userSend("\r");
+    h.settle(AUTOEXIT_PAGER);
+    h.settle(POLL);
+    expect(h.sent).toEqual(["\r", KEY_LEFT + "\f", "\x03\f"]);
+    h.settle(ARTICLE_LIST);
+    expect(h.skip.active).toBe(false);
+    expect(hints).toHaveLength(1);
+  });
+
+  test("an entry with no poll says nothing, nor does the next one after a poll", () => {
+    const h = makeHarness(BOARD_LIST);
+    const hints = withHints(h);
+    h.userSend("\r");
+    h.settle(PAUSE);
+    h.settle(ARTICLE_LIST);
+    expect(hints).toEqual([]);
+  });
+
+  test("the reader's own key on the question: nothing is sent for it, no hint", () => {
+    const h = makeHarness(BOARD_LIST);
+    const hints = withHints(h);
+    h.userSend("\r");
+    h.userSend("y");
+    h.settle(POLL);
+    expect(h.sent).toEqual(["\r", "y"]);
+    expect(hints).toEqual([]);
   });
 });
