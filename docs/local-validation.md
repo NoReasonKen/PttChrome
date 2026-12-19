@@ -54,6 +54,29 @@ tests. It does not replace other relevant regression or adverse-image coverage.
 A change touching several groups requires all of their specs, and overlapping
 automatic and explicit selections run once.
 
+## New or changed offline specs
+
+A spec that passes once on an idle machine can still fail on a loaded CI
+runner. Every top-level `tests/e2e/offline/*.offline.spec.js` file that the
+staged diff adds, changes, copies or renames is therefore stressed before it
+can be committed: it runs pinned to CPU 0 with `taskset` (the pin that
+`PIN=0` and the local stress script use), 4 workers, `--repeat-each=3` and no
+retries, with a 20-minute limit per file. Any failed repeat or timeout fails
+validation and saves no receipt. The stress run replaces that file's single
+run when a group or `--offline-spec` also selects it.
+
+Only the touched spec files are stressed, not specs that depend on a touched
+helper, fixture or source. At most 5 files are stressed, in path order; any
+further touched spec runs once and is listed as over the cap. The plan prints
+before tests, with the reason for each file (`added`, `changed`, `copied` or
+`renamed in the staged diff`). Outside Linux the run is unpinned and the plan
+says so. There is no opt-out flag.
+
+The receipt records stressed files in both `offlineSpecs` and
+`stressedSpecs` (with repeats, workers and CPU). The commit hook recomputes
+the touched specs and rejects a receipt that lacks one of their runs or
+stress runs.
+
 The validation run holds the shared queue through unit, build, and each offline
 file. Only the held local queue grants the linked-worktree override. Each file
 uses this checkout's Playwright CLI and existing worker policy, requires a new
