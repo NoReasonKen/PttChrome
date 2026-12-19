@@ -1,0 +1,181 @@
+// A board with a running poll, entered by a route the app runs itself (#430):
+// an article-code jump (from the main menu, from inside an article), the
+// route a Back or a reconnect runs, and a board entry. PTT asks its poll
+// question there; the app answers 晚點再說 (Ctrl-C) once and the route goes on
+// to where it was going, as on a board without a poll. Never ←, which would
+// land in the vote field. The hint that the board runs a poll shows only
+// where the route ends on the board's article list: not in an article, and
+// not on a reconnect's resume.
+//
+// PTT is the controlled PTT of helpers/phone_ptt.js; no live PTT.
+const { test, expect } = require('@playwright/test');
+const {
+  bootPhonePtt, reconnectPhonePtt, cardWith, tapCard, tapAt, pttWhere, pttPolls, quiet, readerSees, homeSees, androidBack, appBar
+} = require('../helpers/phone_ptt');
+
+const SIZE = 30;
+const WORLD = { home: { favorites: ['Polled', 'Other'] }, boardSize: SIZE, polls: ['Polled'], latency: 30 };
+const HOME_BUTTON = board => `#homeDashboard [data-home-board="${board}"]`;
+
+test.use({ viewport: { width: 411, height: 840 } });
+
+async function boot(page) {
+  await bootPhonePtt(page, WORLD);
+  await page.evaluate(() => {
+    window.__hints = [];
+    const flash = window.__app.view.flashListHint.bind(window.__app.view);
+    window.__app.view.flashListHint = (t, ...rest) => { window.__hints.push(t); return flash(t, ...rest); };
+    window.__questionShown = false;
+    const look = () => {
+      if (document.body.innerText.includes('本看板正在進行以下投票')) window.__questionShown = true;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+}
+
+const hints = page => page.evaluate(() => window.__hints);
+const clearHints = page => page.evaluate(() => { window.__hints.length = 0; });
+const pollHints = async page => {
+  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+  return (await hints(page)).filter(h => h === running).length;
+};
+const routeIdle = page => expect.poll(() => page.evaluate(() => !window.__app.aidNavigation.active && window.__app.commandQueue.idle), { timeout: 15000 }).toBe(true);
+
+// From now on PTT took the question's answer `times` times: Ctrl-C, no other
+// key (nothing typed into the field but the home batch's backtick), nothing
+// voted, and the reader never saw the question.
+async function declined(page, board, times) {
+  const polls = await pttPolls(page);
+  expect(polls.answers, 'PTT took 晚點再說').toEqual(Array(times).fill({ board, answer: '' }));
+  expect(polls.keys.filter(k => k !== '`'), 'the key sent on the question is one Ctrl-C each').toEqual(Array(times).fill('\x03'));
+  expect(polls.votes, 'nothing voted').toEqual([]);
+  expect(await page.evaluate(() => window.__questionShown), 'the question never showed').toBe(false);
+  const failed = (await hints(page)).filter(h => /失敗|failed|沒有跟著|did not follow/i.test(h));
+  expect(failed, 'no failure message').toEqual([]);
+}
+
+async function pttOn(page, surface, board) {
+  await expect.poll(async () => { const w = await pttWhere(page); return [w.surface, w.board]; }, { timeout: 15000 }).toEqual([surface, board]);
+}
+
+async function openLatest(page, board) {
+  await expect.poll(async () => (await readerSees(page)).rows.some(r => r.includes(`${board} topic ${SIZE}`)), { timeout: 10000 }).toBe(true);
+  await tapCard(page, cardWith(page, `${board} topic ${SIZE}`));
+  await pttOn(page, 'article', board);
+  await quiet(page);
+}
+
+const aidOfArticle = (page, board, n) => page.evaluate(([board, n]) => {
+  const p = window.__phonePtt;
+  return p.aidOf(p.boardOf(board), p.boardOf(board).articles[n - 1]);
+}, [board, n]);
+
+// A route no screen of the app starts (the agent's board entry, a deep link
+// from the main menu) runs from the dashboard here, so the main menu it
+// passes is painted on the grid, which the guard reports. The route is what
+// these tests check, so the guard is off while it runs.
+const guardOff = page => page.evaluate(() => { window.__nativeGridGuard.loggedIn = false; });
+const guardOn = page => page.evaluate(() => { window.__nativeGridGuard.loggedIn = true; window.__nativeGridGuard.reset(); });
+
+async function startOnDashboard(page) {
+  await boot(page);
+  await expect.poll(async () => (await homeSees(page))?.boards).toEqual(['Polled', 'Other']);
+}
+
+test('a board entry run from the main menu ends on the list with the hint, one Ctrl-C', async ({ page }) => {
+  await startOnDashboard(page);
+  await guardOff(page);
+  await page.evaluate(() => { window.__done = null; window.__app.aidNavigation.startBoard('Polled', {}, r => { window.__done = r; }); });
+  await expect.poll(() => page.evaluate(() => window.__done)).toEqual({ ok: true });
+  await pttOn(page, 'articleList', 'Polled');
+  await expect.poll(() => pollHints(page)).toBe(1);
+  await declined(page, 'Polled', 1);
+  await guardOn(page);
+});
+
+test('Back from an article of another board brings PTT to the board\'s list: the hint, one Ctrl-C', async ({ page }) => {
+  await startOnDashboard(page);
+  await tapAt(page, page.locator(HOME_BUTTON('Polled')));
+  await pttOn(page, 'articleList', 'Polled');
+  await quiet(page);
+  await clearHints(page);
+  const aid = await aidOfArticle(page, 'Other', 7);
+  await page.locator('[data-key="__more"]').tap();
+  await page.locator('[data-key="__aidJump"]').tap();
+  const input = page.locator('input[name="aidCode"]');
+  await input.fill(`Other #${aid}`);
+  await input.press('Enter');
+  await pttOn(page, 'article', 'Other');
+  await routeIdle(page);
+  await quiet(page);
+  await androidBack(page);
+  await pttOn(page, 'articleList', 'Polled');
+  await routeIdle(page);
+  await quiet(page);
+  expect((await appBar(page)).title, 'the App Bar names the board').toBe('Polled');
+  await expect.poll(() => pollHints(page)).toBe(1);
+  // The first entry (the reader's tap) and the Back's route each answered once.
+  await declined(page, 'Polled', 2);
+});
+
+test('an article-code jump from the main menu lands in the article, no hint', async ({ page }) => {
+  await startOnDashboard(page);
+  const aid = await aidOfArticle(page, 'Polled', 7);
+  await guardOff(page);
+  const started = await page.evaluate(([aid]) => window.__app.aidNavigation.startExternal(aid, 'Polled'), [aid]);
+  expect(started).toBe(true);
+  await pttOn(page, 'article', 'Polled');
+  await routeIdle(page);
+  await quiet(page);
+  expect(await pollHints(page), 'no hint in an article').toBe(0);
+  await declined(page, 'Polled', 1);
+  await guardOn(page);
+});
+
+test('an article-code jump from inside an article lands in the article, no hint', async ({ page }) => {
+  await startOnDashboard(page);
+  await tapAt(page, page.locator(HOME_BUTTON('Other')));
+  await openLatest(page, 'Other');
+  const aid = await aidOfArticle(page, 'Polled', 7);
+  await page.locator('[data-key="__more"]').tap();
+  await page.locator('[data-key="__aidJump"]').tap();
+  const input = page.locator('input[name="aidCode"]');
+  await input.fill(`Polled #${aid}`);
+  await input.press('Enter');
+  await pttOn(page, 'article', 'Polled');
+  await routeIdle(page);
+  await quiet(page);
+  expect(await pollHints(page), 'no hint in an article').toBe(0);
+  await declined(page, 'Polled', 1);
+});
+
+test('a reconnect resuming on the board\'s list: declined, the list again, no hint', async ({ page }) => {
+  await startOnDashboard(page);
+  await tapAt(page, page.locator(HOME_BUTTON('Polled')));
+  await pttOn(page, 'articleList', 'Polled');
+  await expect.poll(() => pollHints(page)).toBe(1);
+  await quiet(page);
+  await clearHints(page);
+  await page.evaluate(() => { window.__phonePtt.state.pollAnswers.length = 0; window.__phonePtt.state.pollKeys.length = 0; });
+  await reconnectPhonePtt(page);
+  await pttOn(page, 'articleList', 'Polled');
+  await routeIdle(page);
+  await quiet(page);
+  expect(await pollHints(page), 'no hint on a resume').toBe(0);
+  await declined(page, 'Polled', 1);
+});
+
+test('a reconnect resuming on an article of the board: declined, the article again, no hint', async ({ page }) => {
+  await startOnDashboard(page);
+  await tapAt(page, page.locator(HOME_BUTTON('Polled')));
+  await openLatest(page, 'Polled');
+  await clearHints(page);
+  await page.evaluate(() => { window.__phonePtt.state.pollAnswers.length = 0; window.__phonePtt.state.pollKeys.length = 0; });
+  await reconnectPhonePtt(page);
+  await pttOn(page, 'article', 'Polled');
+  await routeIdle(page);
+  await quiet(page);
+  expect(await pollHints(page), 'no hint on a resume').toBe(0);
+  await declined(page, 'Polled', 1);
+});

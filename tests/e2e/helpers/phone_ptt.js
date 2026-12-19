@@ -72,7 +72,7 @@
 // app state is read only to wait until PTT and the app are quiet.
 const { expect } = require('@playwright/test');
 const ptt = require('./ptt');
-const { bootOffline } = require('./replay');
+const { bootOffline, waitConnected } = require('./replay');
 const { touchDrag, cdp, nextFrames } = require('./real_input');
 const { installPaintedFrameProbe } = require('./layout');
 const { MAIN_MENU, ART, FIRST_ITEM_ROW } = require('./main_menu');
@@ -814,6 +814,15 @@ function pttModel(opts) {
   };
   window.__phonePtt = {
     state, boards, boardOf, aidOf,
+    // A new connection after a login: PTT is on the main menu, nothing opened,
+    // and it asks each poll question again (bnote_lastbid is per connection).
+    newSession: () => {
+      Object.assign(state, {
+        stack: [], surface: 'menu', board: null, boardFrom: 'boardList', open: null, typed: '', info: false,
+        hold: false, held: [], listing: null, promptFrom: 'menu', pollLastBid: null
+      });
+      app.onData(frame());
+    },
     // PTT's list the reader is on, as it stands now: the innermost board
     // list's rows, or the open board's articles.
     rows: () => (state.board && (listPrompt() || !['boardList', 'menu', 'boardPrompt'].includes(state.surface)) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
@@ -974,6 +983,15 @@ const pttWhere = page => page.evaluate(() => {
   const s = window.__phonePtt.state;
   return { surface: s.surface, board: s.board?.name ?? null, depth: s.stack.length };
 });
+
+// The connection drops, the reader taps Reconnect, and PTT is on the main
+// menu of a new session (`home` worlds).
+async function reconnectPhonePtt(page) {
+  await page.evaluate(() => window.__stubWS.close());
+  await page.locator('#reactAlert button', { hasText: 'Reconnect' }).tap();
+  await waitConnected(page);
+  await page.evaluate(() => window.__phonePtt.newSession());
+}
 
 // What PTT took on its poll questions: each answer typed ({ board, answer }),
 // each vote cast ({ board, poll, choices, comment }).
@@ -1381,7 +1399,7 @@ async function swipeBack(page) {
 
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
-  bootPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls,
+  bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls,
   holdPtt, releasePtt, heldAnswers, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack,

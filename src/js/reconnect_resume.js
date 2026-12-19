@@ -523,7 +523,11 @@ ReconnectResume.prototype = {
   _onFrame: function() {
     // PTT's login screens are stacked over the kept page until its main menu
     // (#348), from its first frame.
-    if (this._kept && this._core.connectState === 1 && this._atMainMenu()) this._core.navigationStack?.loginEnded?.();
+    if (this._kept && this._core.connectState === 1 && this._atMainMenu()) {
+      this._core.navigationStack?.loginEnded?.();
+      // The route that brings PTT to the kept page is the reconnect's own.
+      this._core.aidNavigation?.noteLoginEnded?.();
+    }
     if (this.holding || !this._pending || this._pending.fromOpen || this._core.connectState !== 1) return;
     if (!this._atMainMenu() || !enabled()) return;
     this._hold('arrival', RECOVERY_ARRIVAL_HOLD_MS);
