@@ -36,13 +36,18 @@ async function watchHints(page) {
   });
 }
 
+// The board's article list as the reader sees it, PTT on it.
+async function listShown(page, board) {
+  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('articleList');
+  await expect.poll(async () => (await readerSees(page)).rows.some(r => r.includes(`${board} topic ${SIZE}`)), { timeout: 10000 }).toBe(true);
+}
+
 // The board's article list, PTT on it, with the hint that the board runs a
 // poll; PTT took 晚點再說 (Ctrl-C) on the question `times` times and nothing
 // else (the home batch's backtick, typed ahead into its field, aside), and
 // easy reading never showed the question.
 async function declinedToList(page, board, times = 1) {
-  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('articleList');
-  await expect.poll(async () => (await readerSees(page)).rows.some(r => r.includes(`${board} topic ${SIZE}`)), { timeout: 10000 }).toBe(true);
+  await listShown(page, board);
   expect((await appBar(page)).title, 'the App Bar names the board').toBe(board);
   const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
   await expect.poll(() => page.evaluate(() => window.__hints), 'the hint says the board runs a poll').toEqual(Array(times).fill(running));
@@ -116,8 +121,10 @@ test('entering again: PTT asks again, and it is declined again', async ({ page }
   await declinedToList(page, 'Polled');
   await backReveals(page, boardListShown(page), 'boardList');
   // PTT asks once per board entered in a row: another board between.
+  // Back from its article list once the reader sees it, as from Polled's.
   await tapCard(page, boardCard(page, 'Other'));
-  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 10000 }).toBe('articleList');
+  await listShown(page, 'Other');
+  await quiet(page);
   await backReveals(page, boardListShown(page), 'boardList');
   await tapCard(page, boardCard(page, 'Polled'));
   await declinedToList(page, 'Polled', 2);
