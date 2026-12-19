@@ -5,10 +5,13 @@ name: Update PR branches
 # auto-merge enabled (update-branch API: server-side merge, never resolves conflicts; a conflicting
 # PR gets one comment and is left alone). Logic: scripts/update-pr-branches.mjs.
 #
-# Needs repository secret PR_UPDATE_TOKEN (fine-grained PAT, this repo only, Contents: write and
-# Pull requests: write). A push made with GITHUB_TOKEN does not trigger workflow runs, so CI would
-# never start on the updated branch and auto-merge would wait forever. Without the secret the job
-# logs a notice and succeeds without touching any PR.
+# Needs Actions secrets AUTOMERGE_APP_CLIENT_ID and AUTOMERGE_APP_PRIVATE_KEY (the GitHub App that
+# dependabot-auto-merge.yml also uses; permissions Contents: write, Pull requests: write and
+# Workflows: write, installed on this repo; Workflows is needed when dev's new commits change
+# .github/workflows/). The App installation token is used because a push made with GITHUB_TOKEN
+# does not trigger workflow runs, so CI would never start on the updated branch and auto-merge
+# would wait forever. Without either secret the mint step is skipped and the job logs a notice
+# and succeeds untouched.
 on:
   push:
     branches: [dev]
@@ -26,13 +29,22 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      APP_CLIENT_ID: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
+      APP_PRIVATE_KEY: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Mint GitHub App token
+        id: app-token
+        if: env.APP_CLIENT_ID != '' && env.APP_PRIVATE_KEY != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
       - name: Update behind PR branches
         env:
-          PR_UPDATE_TOKEN: ${{ secrets.PR_UPDATE_TOKEN }}
-          GH_TOKEN: ${{ secrets.PR_UPDATE_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/update-pr-branches.mjs

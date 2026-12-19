@@ -7,7 +7,7 @@
 // never resolves conflicts. On a conflict nothing is pushed: the PR gets one marker comment.
 //
 // Usage: node scripts/update-pr-branches.mjs [--dry-run] [--repo owner/name]
-// Environment: PR_UPDATE_TOKEN (preferred) or GH_TOKEN. Without a token the script prints a
+// Environment: GH_TOKEN (the workflow passes a GitHub App installation token). Without a token the script prints a
 // notice and exits 0. --dry-run makes read-only calls and prints what it would do.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,11 @@ export function skipReason(pr, { repo, base = BASE_BRANCH } = {}) {
   // head.repo.fork is true for every PR here (this repo is itself a fork): compare names instead.
   if (!pr.head?.repo || pr.head.repo.full_name !== repo) return 'from a fork';
   return null;
+}
+
+// GitHub refuses an App push that touches .github/workflows/ without the Workflows permission.
+export function isWorkflowPermissionError(message) {
+  return /workflows?`? permission/i.test(message || '');
 }
 
 // update-branch answers 422 with a "merge conflict" message when dev cannot merge cleanly.
@@ -61,14 +66,14 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const dryRun = argv.includes('--dry-run');
   const repoIdx = argv.indexOf('--repo');
   const repo = repoIdx >= 0 ? argv[repoIdx + 1] : env.GITHUB_REPOSITORY;
-  const token = env.PR_UPDATE_TOKEN || (dryRun ? env.GH_TOKEN : '');
+  const token = env.GH_TOKEN;
   if (!token && !dryRun) {
-    console.log('::notice title=PR branch update skipped::Repository secret PR_UPDATE_TOKEN is not set. ' +
-      'Without it a pushed update would not trigger CI, so no PR branch was updated. See docs/ci-troubleshooting.md.');
+    console.log('::notice title=PR branch update skipped::Actions secrets AUTOMERGE_APP_CLIENT_ID / AUTOMERGE_APP_PRIVATE_KEY are not both set. ' +
+      'Without the App token a pushed update would not trigger CI, so no PR branch was updated. See docs/ci-troubleshooting.md.');
     return 0;
   }
   if (!repo) throw new Error('repository unknown: pass --repo owner/name or set GITHUB_REPOSITORY');
-  const opts = { token: env.PR_UPDATE_TOKEN || undefined };
+  const opts = {};
   const verb = (text) => (dryRun ? `[dry-run] would ${text}` : text);
 
   const prs = ghJson(['--paginate', '--slurp', `repos/${repo}/pulls?state=open&base=${BASE_BRANCH}&per_page=100`], opts).flat();
@@ -88,6 +93,11 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         console.log(`${tag}: update-branch accepted`);
       } catch (e) {
         const text = errorText(e);
+        if (isWorkflowPermissionError(text)) {
+          failures++;
+          console.log(`::warning title=PR ${tag} not updated::dev changed .github/workflows/ and the GitHub App lacks the Workflows: write permission; add it to the App.`);
+          continue;
+        }
         if (!isConflictError(text)) throw e;
         console.log(`${tag}: conflicts with ${BASE_BRANCH}; nothing pushed`);
         const comments = ghJson(['--paginate', '--slurp', `repos/${repo}/issues/${pr.number}/comments?per_page=100`], opts).flat();

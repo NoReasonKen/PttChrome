@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { skipReason, isConflictError, conflictComment, CONFLICT_MARKER } from '../../scripts/update-pr-branches.mjs';
+import { skipReason, isConflictError, isWorkflowPermissionError, conflictComment, CONFLICT_MARKER } from '../../scripts/update-pr-branches.mjs';
 
 const repo = 'o/r';
 const pr = (over = {}) => ({
@@ -19,6 +19,10 @@ describe('update-pr-branches', () => {
   it('recognises a merge conflict error only', () => {
     expect(isConflictError('gh: merge conflict between base and head (HTTP 422)')).toBe(true);
     expect(isConflictError('expected head sha didn’t match (HTTP 422)')).toBe(false);
+  });
+  it('recognises the missing Workflows permission refusal', () => {
+    expect(isWorkflowPermissionError('refusing to allow a GitHub App to create or update workflow `.github/workflows/x.yml` without `workflows` permission')).toBe(true);
+    expect(isWorkflowPermissionError('merge conflict between base and head')).toBe(false);
   });
   it('conflict comment carries the dedup marker', () => expect(conflictComment()).toContain(CONFLICT_MARKER));
 });
