@@ -40,7 +40,7 @@ import { knownBoardEntryKeys, boardNoteDecision } from './board_note_skip';
 import { classifyListScreen } from './list_session';
 import { serializedOpHint } from './serialized_op_gate';
 import { parseVmsgText } from './push_screen';
-import { KEY_DISMISS } from './screen_dismiss';
+import { KEY_ABORT, KEY_DISMISS } from './screen_dismiss';
 import { footerCaption } from './screen_captions';
 import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
@@ -505,8 +505,7 @@ BoardSearchHold.prototype = {
     if (core.aidNavigation && core.aidNavigation.active) return true;
     if (core.buf && core.buf.listRenderMode === 'buffer') return true;
     // Back at the main menu: the home dashboard covers it again.
-    const facts = searchGateFacts(core);
-    return !!facts && rowHasTitle(facts.rowTexts[0] || '', MAIN_MENU) && !isSearchPromptFrame('board', facts);
+    return isBackAtMainMenu(searchGateFacts(core));
   },
 
   _endLanding: function() {
@@ -583,6 +582,9 @@ function searchConditionLimitNotice(facts, board) {
 // its prompt exit. Restoration follows the article-search and board-search policies.
 export function submitSearch(core, kind, text, cb) {
   const c = cb || {};
+  // A board open the reader can leave while its page loads (#452,
+  // open_owner.js): the OpenOwner the caller gave the board's loading page.
+  const open = kind === 'board' ? c.open || null : null;
   // A gem directory (the board's digest, #325) takes one search, gem.c's
   // title search, which moves the selection to the match.
   const ls = core?.listSession;
@@ -682,6 +684,9 @@ export function submitSearch(core, kind, text, cb) {
     onFail: function(a, b) {
       core.navigationStack?.searchEnded(searchPage, false);
       end('fail');
+      // Left meanwhile (#452): the revealed page says PTT did not follow;
+      // the open's own notice would show over it.
+      if (open?.abandoned) return void open.settle('failed');
       if (c.onFail) c.onFail(a, b);
     }
   };
@@ -705,6 +710,7 @@ export function submitSearch(core, kind, text, cb) {
     }
   }] : buildSearchSteps(kind, text, readAid ? { ...callbacks, onAid: readAid } : callbacks);
   if (!built || !core) return false;
+  if (open) leaveableBoardOpen(core, open, built, !batch, end);
   // A board whose title row hides its name is known by the entry (#361).
   if (kind === 'board') noteBoardEntry(text);
   // The native prompt distinguishes a new search from an added condition even
@@ -790,6 +796,58 @@ export function submitSearch(core, kind, text, cb) {
   core.navigationStack?.searchEnded(searchPage, false);
   bm = null;
   return false;
+}
+
+// A board open's side of a Back while the board's page loads (#452): `open`
+// is the OpenOwner of that page (open_owner.js), `built` the open's steps,
+// `typed` whether they type the name into PTT's prompt (the batched entry
+// sends everything at once). The open stops sending choices of its own once
+// the reader has left: a typed name not sent yet is replaced by the prompt's
+// cancel key, sent only once the step before has shown PTT's prompt
+// (KEY_ABORT, which namecomplete takes as no board), and the open is left
+// when PTT shows the main menu again. A step PTT fails or another owner
+// drops leaves PTT's screen unknown: the open failed, and no key is guessed.
+// Keys already sent run their course, with the board entry's checked
+// answers; the board's article list, once presented, settles the open
+// (article_gestures.js#pagePresented). `end(outcome)` ends the reading
+// record's bookmark.
+function leaveableBoardOpen(core, open, built, typed, end) {
+  const failed = () => {
+    if (!open.abandoned) return;
+    end('fail');
+    open.settle('failed');
+  };
+  built.forEach(step => {
+    const onFail = step.onFail;
+    step.onFail = onFail || failed;
+    const onFlushed = step.onFlushed;
+    step.onFlushed = function() {
+      if (onFlushed) onFlushed();
+      failed();
+    };
+  });
+  if (!typed) return;
+  const submit = built[built.length - 1];
+  const keys = submit.keys;
+  const onDone = submit.onDone;
+  let cancelled = false;
+  submit.keys = () => {
+    cancelled = open.abandoned;
+    // PTT redraws the main menu after the cancel, as after the search
+    // sheet's own (board_search_bridge.js).
+    if (cancelled) submit.fullRepaint = true;
+    return cancelled ? KEY_ABORT : keys;
+  };
+  submit.onDone = function(a, b) {
+    if (!cancelled) return onDone && onDone(a, b);
+    end('cancel');
+    open.settle(isBackAtMainMenu(searchGateFacts(core)) ? 'left' : 'failed');
+  };
+}
+
+// PTT shows the main menu, its board prompt gone.
+export function isBackAtMainMenu(facts) {
+  return !!facts && rowHasTitle(facts.rowTexts[0] || '', MAIN_MENU) && !isSearchPromptFrame('board', facts);
 }
 
 // What the list on screen is: whether a search is in force (`select`), and the

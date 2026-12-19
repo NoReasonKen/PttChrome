@@ -20,6 +20,8 @@ import {
   BOARD_SEARCH_LANDING_MS,
   submitSearch,
 } from "../../src/js/article_search";
+import { OpenOwner } from "../../src/js/open_owner";
+import { PAGE } from "../../src/js/page_stack";
 
 const ROWS = 24;
 const PROMPT = "請輸入看板名稱(按空白鍵自動搜尋): ";
@@ -536,18 +538,16 @@ describe("BoardSearchBridge at home: the dashboard is the board's lower page (#2
     expect(t.gestures.enterHomeLayer).not.toHaveBeenCalled();
   });
 
-  test("a submit enters the board over the copy only once PTT's prompt is gone, and the hold hands the page over", async () => {
+  test("a submit enters the board over the copy at once, as a dashboard button does, and the hold hands the page over", async () => {
     const t = homeSetup();
     await t.settle(promptFrame("", null));
     t.bridge.query("C_Chat");
     await t.settle(promptFrame("C_Chat", [["C_Chat"]]));
     t.bridge.submit("c_chat");
-    // The prompt is still up: the copy stays pending, the hold keeps the page.
-    expect(t.gestures.enterHomeLayer).not.toHaveBeenCalled();
+    // The board PTT lists for the name, as an open a Back may leave (#452).
+    expect(t.gestures.enterHomeLayer).toHaveBeenCalledWith(t.copy, "C_Chat", expect.any(OpenOwner));
     expect(t.held()).toBe(true);
     await t.settle(listFrame());
-    // The board PTT's Enter opens, named as PTT lists it.
-    expect(t.gestures.enterHomeLayer).toHaveBeenCalledWith(t.copy, "C_Chat");
     // The entry holds the screen from here; the hold does not wait for the list.
     expect(t.held()).toBe(false);
     expect(t.gestures.dropHomeLayer).not.toHaveBeenCalled();
@@ -558,8 +558,7 @@ describe("BoardSearchBridge at home: the dashboard is the board's lower page (#2
     const t = homeSetup();
     await t.settle(promptFrame("", null));
     t.bridge.submit("Test");
-    await t.settle(listFrame());
-    expect(t.gestures.enterHomeLayer).toHaveBeenCalledWith(t.copy, "Test");
+    expect(t.gestures.enterHomeLayer).toHaveBeenCalledWith(t.copy, "Test", expect.any(OpenOwner));
   });
 
   test("a name PTT refused opens no board: the copy is dropped and the hold lands as before", async () => {
@@ -593,15 +592,15 @@ describe("BoardSearchBridge at home: the dashboard is the board's lower page (#2
     expect(t.gestures.dropHomeLayer).toHaveBeenCalledTimes(1);
   });
 
-  test("a submit lost on the way drops the copy", async () => {
+  test("a submit lost on the way slides the board back out over the copy", async () => {
     const t = homeSetup();
     await t.settle(promptFrame("", null));
     const onFail = vi.fn();
     t.bridge.submit("Test", { onFail });
     t.queue.flush();
     expect(onFail).toHaveBeenCalled();
+    expect(t.gestures.enterHomeLayer).toHaveBeenCalledTimes(1);
     expect(t.gestures.dropHomeLayer).toHaveBeenCalledTimes(1);
-    expect(t.gestures.enterHomeLayer).not.toHaveBeenCalled();
   });
 
   test("away from home nothing is copied or dropped", async () => {
@@ -610,6 +609,139 @@ describe("BoardSearchBridge at home: the dashboard is the board's lower page (#2
     t.bridge.cancel();
     await t.settle(homeFrame());
     expect(t.gestures.dropHomeLayer).not.toHaveBeenCalled();
+  });
+});
+
+// A Back while the board chosen in the sheet loads leaves its open (#452):
+// a name not sent yet is cancelled on PTT's prompt; a name sent runs its
+// course.
+describe("BoardSearchBridge at home: a Back while the board chosen loads (#452)", () => {
+  function leaveSetup() {
+    const copy = { kind: "home" };
+    const t = holdSetup({
+      setupCore: (core) => {
+        core.articleGestures = {
+          holdHomeLayer: vi.fn(() => copy),
+          enterHomeLayer: vi.fn(() => true),
+          dropHomeLayer: vi.fn(),
+        };
+      },
+    });
+    const open = () => t.core.articleGestures.enterHomeLayer.mock.calls[0][2];
+    return { ...t, copy, open };
+  }
+
+  test("a Back before the name went out cancels PTT's prompt, and the open is left at the main menu", async () => {
+    const t = leaveSetup();
+    await t.settle(promptFrame("", null));
+    t.bridge.query("Test");
+    const cb = { onDone: vi.fn(), onFail: vi.fn() };
+    t.bridge.submit("Test", cb);
+    expect(t.open().abandon()).toBe(true);
+    // PTT answers the query: the prompt is up, the name is not sent.
+    await t.settle(promptFrame("Test", [["Test"]]));
+    expect(t.sent[t.sent.length - 1]).toBe("\x03\f");
+    expect(t.sent.some((k) => k.includes("Test\r"))).toBe(false);
+    await t.settle(homeFrame());
+    expect(t.open().result).toEqual({ on: "left" });
+    expect(t.held()).toBe(false);
+    expect(t.core.searchInFlight).toBe(false);
+    expect(cb.onDone).not.toHaveBeenCalled();
+    expect(cb.onFail).not.toHaveBeenCalled();
+  });
+
+  test("a cancel PTT answers with another screen fails the open", async () => {
+    const t = leaveSetup();
+    await t.settle(promptFrame("", null));
+    t.bridge.query("Test");
+    t.bridge.submit("Test");
+    t.open().abandon();
+    await t.settle(promptFrame("Test", [["Test"]]));
+    await t.settle(listFrame());
+    expect(t.open().result).toEqual({ on: "failed" });
+  });
+
+  test("a Back after the name went out lets PTT open the board", async () => {
+    const t = leaveSetup();
+    await t.settle(promptFrame("", null));
+    const onDone = vi.fn();
+    t.bridge.submit("Test", { onDone });
+    expect(t.sent[t.sent.length - 1]).toMatch(/Test\r$/);
+    t.open().abandon();
+    await t.settle(listFrame());
+    expect(onDone).toHaveBeenCalledTimes(1);
+    // Settled once easy reading presents the board's list (article_gestures).
+    expect(t.open().pending).toBe(true);
+    expect(t.held()).toBe(false);
+  });
+
+  test("a submit lost after a Back fails the open, with no notice of its own", async () => {
+    const t = leaveSetup();
+    await t.settle(promptFrame("", null));
+    const onFail = vi.fn();
+    t.bridge.submit("Test", { onFail });
+    t.open().abandon();
+    t.queue.flush();
+    expect(t.open().result).toEqual({ on: "failed" });
+    expect(onFail).not.toHaveBeenCalled();
+    expect(t.core.articleGestures.dropHomeLayer).not.toHaveBeenCalled();
+  });
+});
+
+describe("submitSearch for a board from home: a Back while the board loads (#452)", () => {
+  const open = () => new OpenOwner(PAGE.ARTICLE_LIST);
+
+  test("a Back before PTT's prompt showed cancels the prompt instead of typing the name", async () => {
+    const t = holdSetup({ noBridge: true });
+    const o = open();
+    const onDone = vi.fn();
+    submitSearch(t.core, "board", "Test", { open: o, onDone });
+    o.abandon();
+    await t.settle(promptFrame("", null));
+    expect(t.sent).toEqual(["s\f", "\x03\f"]);
+    await t.settle(homeFrame());
+    expect(o.result).toEqual({ on: "left" });
+    expect(onDone).not.toHaveBeenCalled();
+    expect(t.core.searchInFlight).toBe(false);
+    vi.advanceTimersByTime(20000);
+    expect(t.held()).toBe(false);
+  });
+
+  test("a cancel PTT answers with another screen fails the open", async () => {
+    const t = holdSetup({ noBridge: true });
+    const o = open();
+    submitSearch(t.core, "board", "Test", { open: o });
+    o.abandon();
+    await t.settle(promptFrame("", null));
+    await t.settle(listFrame());
+    expect(o.result).toEqual({ on: "failed" });
+  });
+
+  test("a Back after the name went out lets PTT open the board", async () => {
+    const t = holdSetup({ noBridge: true });
+    const o = open();
+    const onDone = vi.fn();
+    submitSearch(t.core, "board", "Test", { open: o, onDone });
+    await t.settle(promptFrame("", null));
+    expect(t.sent[1]).toBe("Test\r");
+    o.abandon();
+    await t.settle(listFrame());
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(o.pending).toBe(true);
+  });
+
+  test("a prompt that never opens after a Back fails the open, with no notice of its own", async () => {
+    const t = holdSetup({ noBridge: true });
+    const o = open();
+    const onFail = vi.fn();
+    submitSearch(t.core, "board", "Test", { open: o, onFail });
+    o.abandon();
+    vi.advanceTimersByTime(3000);
+    await t.settle(homeFrame());
+    vi.advanceTimersByTime(20000);
+    expect(o.result).toEqual({ on: "failed" });
+    expect(onFail).not.toHaveBeenCalled();
+    expect(t.core.searchInFlight).toBe(false);
   });
 });
 

@@ -33,6 +33,7 @@ import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { HINT_ERROR } from "../../src/js/status_hint";
 import { pinHistoryEntries, unpinHistoryEntries, moveHistoryEntries } from "../../src/js/history_entries";
 import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from "../../src/js/unsupported_hint";
+import { PAGE } from "../../src/js/page_stack";
 
 const ROWS = 24;
 const ZA_FAV = "\x1af";
@@ -540,6 +541,17 @@ describe("HomeDashboard recent-board management", () => {
     expect(home.state.recents).toEqual(["C_Chat"]);
     expect(JSON.parse(stored.get(HOME_RECENT_KEY))).toEqual({ pinned: [], recent: [{ text: "C_Chat", uses: 1 }] });
     expect(enqueued).toHaveLength(0);
+  });
+
+  test("the board of an open left by Back is no visit to it (#452)", () => {
+    const { core, home, show } = makeCore();
+    core.articleGestures = { leavesOpen: () => true };
+    show(ARTICLE_LIST());
+    expect(home.state.recents).toEqual([]);
+    core.articleGestures.leavesOpen = () => false;
+    show(mainMenu());
+    show(ARTICLE_LIST());
+    expect(home.state.recents).toEqual(["C_Chat"]);
   });
 
   test("same-board background settles do not restore a deleted current visit", () => {
@@ -1194,6 +1206,23 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
     expect(home.openBoard('C_Chat')).toBe(true);
     expect(enqueued).toHaveLength(1);
     expect(enqueued[0].keys).toBe('sC_Chat\r`');
+  });
+
+  // A Back while the board's page loads leaves the open (#452).
+  test("a board opens as an open a Back may leave, which the dashboard resumes when PTT never left it", () => {
+    const { core, home, enqueued, show } = makeCore();
+    core.connectedUrl = { easyReadingSupported: true };
+    core.articleGestures = { captureHomeLayer: vi.fn(), pagePresented: vi.fn() };
+    show(mainMenu());
+    expect(home.openBoard("C_Chat")).toBe(true);
+    const [board, open] = core.articleGestures.captureHomeLayer.mock.calls[0];
+    expect(board).toBe("C_Chat");
+    expect(open.kind).toBe(PAGE.ARTICLE_LIST);
+    expect(enqueued).toHaveLength(1);
+    // Left before PTT took a key: the dashboard is the page shown again.
+    home.rootElement = () => ({});
+    open.resumeLeft();
+    expect(core.articleGestures.pagePresented).toHaveBeenCalledWith(PAGE.HOME);
   });
 
   test("點看板 ＝ 搜尋彈窗同一條 s<板>⏎", () => {

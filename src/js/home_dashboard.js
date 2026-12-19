@@ -62,6 +62,7 @@ import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { recordFor } from './reading_record';
 import { HINT_ERROR } from './status_hint';
 import { PAGE } from './page_stack';
+import { OpenOwner } from './open_owner';
 import {
   HISTORY_RECENT_LIMIT,
   historyOrder,
@@ -617,7 +618,9 @@ HomeDashboard.prototype = {
     ends[0] = row0;
     ends[rows - 1] = buf.getRowText(rows - 1, 0, buf.cols);
     const board = articleListBoard(ends, rows);
-    if (board) {
+    // A board whose open the reader left by Back (#452): PTT passes its
+    // article list on the way back, which is no visit to it.
+    if (board && !this._core.articleGestures?.leavesOpen?.()) {
       // A redraw or background fill belongs to the current visit, even if its
       // history entry was deleted meanwhile. Reading an article keeps it too.
       const key = board.toLowerCase();
@@ -881,10 +884,16 @@ HomeDashboard.prototype = {
       this._hint(busy);
       return false;
     }
-    // The dashboard stays alive under the board's article list (#31).
-    core.articleGestures?.captureHomeLayer(name);
+    // The dashboard stays alive under the board's article list (#31). A Back
+    // while the board's page loads leaves the open (#452, open_owner.js): the
+    // entry's keys go out at once, so PTT is brought back from the board it
+    // opens, or the open fails; a typed name not sent yet is cancelled on
+    // PTT's prompt (submitSearch), and PTT is on the main menu again.
+    const open = new OpenOwner(PAGE.ARTICLE_LIST, { onResumeLeft: () => this.resumeLeft() });
+    core.articleGestures?.captureHomeLayer(name, open);
     const sent = submitSearch(core, 'board', name, {
       knownBoard: true,
+      open,
       onFail: () => {
         core.articleGestures?.dropPendingLayer();
         this._hint('開不了看板 ' + name + '（已停在原生畫面）', 0, HINT_ERROR);
@@ -895,6 +904,14 @@ HomeDashboard.prototype = {
       this._hint(serializedOpHint(core) || '指令處理中，請稍候再試');
     }
     return sent;
+  },
+
+  // A board open the reader left never reached PTT (#452, open_owner.js
+  // `resumeLeft`): PTT shows the main menu again, and the dashboard over it
+  // is the page revealed, presented for that page to hand over to.
+  resumeLeft: function() {
+    this._onSettled();
+    if (this.rootElement()) this._core.articleGestures?.pagePresented(PAGE.HOME);
   },
 
   // 開信箱（#196，有沒有新信都在）：Ctrl+Z m（ZA 的信箱，PERM_READMAIL）。落地＝PTT

@@ -95,6 +95,10 @@ async function submitBoard(page, name) {
 
 test.describe('手機：看板搜尋留住原畫面 (#190)', () => {
   test('searching a board from home lands on the board with no native frame, every frame', async ({ page }) => {
+    // Booting at home with every frame sampled is slow on one pinned CPU:
+    // the first of the stress repeats exceeds the default 60 s, the source
+    // before #452 alike.
+    test.setTimeout(120000);
     await bootHome(page);
     await watchFrames(page);
     await page.locator('[data-key="__search"]').tap();
@@ -111,12 +115,14 @@ test.describe('手機：看板搜尋留住原畫面 (#190)', () => {
     const firstList = frames.findIndex((f) => f.cards && f.shown);
     expect(frames.slice(0, firstList).filter((f) => !f.dashboard)).toEqual([]);
     // The board slides in over the dashboard's copy, its lower page (#224),
-    // and that entry holds the screen once the hold handed it over.
-    expect(frames.some((f) => f.entry && !f.holding)).toBe(true);
+    // as the reader submits it (#452), loading until PTT has answered.
+    expect(frames.slice(0, firstList).some((f) => f.entry === 'loading')).toBe(true);
   });
 
   for (const key of ['s', 'S']) {
     test(`typed search key ${key} at home keeps the dashboard until the board, every frame`, async ({ page }) => {
+      // As above.
+      test.setTimeout(120000);
       await bootHome(page);
       await watchFrames(page);
       await ptt.sendKey(page, key);

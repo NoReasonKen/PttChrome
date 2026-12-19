@@ -22,12 +22,16 @@
 import {
   BOARD_PROMPT,
   isSearchPromptFrame,
+  isBackAtMainMenu,
   searchGateFacts,
   beginInFlight,
   endInFlight,
   beginBoardSearchHold
 } from './article_search';
 import { recordFor } from './reading_record';
+import { OpenOwner } from './open_owner';
+import { PAGE } from './page_stack';
+import { KEY_ABORT } from './screen_dismiss';
 
 // IDLEN（include/pttstruct.h）：看板名稱最長 12 字元。
 export const BOARD_NAME_MAX = 12;
@@ -159,9 +163,14 @@ export function BoardSearchBridge(core, onUpdate, opts) {
   this._bookmark = core ? recordFor(core).begin('board-search') : null;
   // At home the dashboard becomes the chosen board's lower page, as for a
   // card (#224): it is copied before PTT's prompt replaces the main menu
-  // under it, and the board slides in over it once the prompt is gone.
+  // under it, and the board slides in over it once the reader submits it.
   const gestures = core && core.articleGestures;
   this._homeLayer = gestures && gestures.holdHomeLayer ? gestures.holdHomeLayer() : null;
+  // The board chosen at home: its page's open, which a Back while it loads
+  // leaves (#452, open_owner.js), and the dashboard copy it slid in over.
+  this._leavable = null;
+  this._entered = null;
+  this._enteredHolds = false;
   // The page under the sheet stays on screen while this bridge owns PTT's
   // prompt (#190; docs/article-search.md).
   this._hold = core ? beginBoardSearchHold(core) : null;
@@ -190,6 +199,9 @@ BoardSearchBridge.prototype = {
     this._closed = true;
     this._final = { type: 'submit', text: sanitizeBoardQuery(text), cb: cb || {} };
     beginInFlight(this._core);
+    // The board chosen at home slides in over the dashboard now, as from a
+    // dashboard button, while PTT's prompt takes the name.
+    this._enterHome(this._final.text);
     this._pump();
     return true;
   },
@@ -275,7 +287,7 @@ BoardSearchBridge.prototype = {
       endInFlight(this._core);
       // prompt 從沒開出來＝PTT 不接受 `s`（同 submitSearch 第一步的 onFail）；
       // 開出來之後才丟失＝送出途中被別的擁有者 flush。兩者都不重送。
-      if (fin.cb.onFail) fin.cb.onFail(wasOpened ? 'lost' : 'no-prompt');
+      if (!this._settleFailed(this._leavable) && fin.cb.onFail) fin.cb.onFail(wasOpened ? 'lost' : 'no-prompt');
     }
     this._emit();
   },
@@ -348,12 +360,24 @@ BoardSearchBridge.prototype = {
     if (!queue) return this._lost();
     this._busy = true;
     const isSubmit = fin.type === 'submit';
+    const open = isSubmit ? this._leavable : null;
+    // A Back left the board's page before its name went out (#452): the
+    // prompt's cancel key instead, on the prompt the last answer showed.
+    let left = false;
     const cmd = {
       keys: '',
       kind: isSubmit ? 'search-board-submit' : 'search-board-cancel',
       // submit 同 submitSearch 的第二步：Enter 之後不加 \f（進板畫面自己會整幀重畫）。
       fullRepaint: !isSubmit,
       onSend: function() {
+        left = !!open && open.abandoned;
+        if (left) {
+          // No key on a screen that is not the prompt: the step times out
+          // and the open has failed.
+          cmd.keys = parseBoardPromptFrame(searchGateFacts(self._core)) ? KEY_ABORT : '';
+          cmd.fullRepaint = !!cmd.keys;
+          return;
+        }
         cmd.keys = isSubmit ? self._clearKeys() + fin.text + '\r' : '\x03';
       },
       expect: function(snapshot, facts) {
@@ -363,11 +387,17 @@ BoardSearchBridge.prototype = {
         self._finish();
         const hold = self._hold;
         self._hold = null;
+        if (left) {
+          self._endRecord('cancel');
+          if (hold) hold.release();
+          open.settle(isBackAtMainMenu(searchGateFacts(self._core)) ? 'left' : 'failed');
+          return;
+        }
         if (isSubmit) {
-          // The board slides in over the dashboard copied at home: from here
+          // The board slid in over the dashboard copied at home: from here
           // that entry keeps PTT's frames off screen, so the hold hands the
           // page over to it instead of both holding it.
-          const entered = self._enterHome(fin.text);
+          const entered = !!self._enteredHolds;
           self._endRecord('done');
           if (fin.cb.onDone) fin.cb.onDone(result);
           if (!hold) return;
@@ -391,15 +421,29 @@ BoardSearchBridge.prototype = {
         self._finish();
         self._release();
         self._endRecord('fail');
+        if (self._settleFailed(open)) return;
         if (fin.cb.onFail) fin.cb.onFail();
       },
       onFlushed: function() {
         self._finish();
         self._release();
+        if (self._settleFailed(open)) return;
         if (fin.cb.onFail) fin.cb.onFail('lost');
       }
     };
     queue.enqueue(cmd);
+  },
+
+  // The submit failed. Left by a Back meanwhile (#452): PTT's screen is not
+  // known, the revealed dashboard says PTT did not follow, and the search's
+  // own notice stays away; returns true. Otherwise the board's page slides
+  // back out over the dashboard.
+  _settleFailed: function(open) {
+    if (open && open.abandoned) return open.settle('failed') || true;
+    const held = this._entered;
+    this._entered = null;
+    if (held) this._core.articleGestures.dropHomeLayer(held);
+    return false;
   },
 
   _finish: function() {
@@ -421,17 +465,30 @@ BoardSearchBridge.prototype = {
     return text;
   },
 
-  // The board was chosen: it slides in over the dashboard copied at home.
-  // Returns whether that entry holds the screen now.
+  // The board was chosen: it slides in over the dashboard copied at home,
+  // as an open a Back may leave while it loads (#452). Returns whether that
+  // entry holds the screen now.
   _enterHome: function(text) {
     const held = this._homeLayer;
     this._homeLayer = null;
     if (!held) return false;
     const gestures = this._core.articleGestures;
     const board = this._chosenBoard(text);
-    if (board) return gestures.enterHomeLayer(held, board);
-    gestures.dropHomeLayer(held);
-    return false;
+    if (!board) {
+      gestures.dropHomeLayer(held);
+      return false;
+    }
+    const core = this._core;
+    const open = new OpenOwner(PAGE.ARTICLE_LIST, {
+      onResumeLeft: () => core.homeDashboard && core.homeDashboard.resumeLeft && core.homeDashboard.resumeLeft()
+    });
+    const entered = gestures.enterHomeLayer(held, board, open);
+    // The copy is the board's lower page from here, whether or not its entry
+    // could start (another page still sliding).
+    this._entered = held;
+    this._enteredHolds = entered;
+    if (entered) this._leavable = open;
+    return entered;
   },
 
   // The search ended without a board: the dashboard copy goes.
