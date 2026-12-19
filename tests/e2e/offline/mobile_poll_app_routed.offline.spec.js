@@ -141,17 +141,12 @@ test('Back from an article of another board brings PTT to the board\'s list: the
 test('a deep link to an article of the board, from the main menu: lands in the article, no hint', async ({ page }) => {
   await startOnDashboard(page);
   const aid = await aidOfArticle(page, 'Polled', 7);
-  // Known easy-reading gap, not fixed here: PTT's answer to the jump takes an
-  // extra round trip (the question), and the main menu is painted on the grid
-  // meanwhile. Without a poll the same jump is quick enough not to paint it.
-  await guardOff(page);
   await page.evaluate(([aid]) => { window.location.hash = '#Polled/' + aid; }, [aid]);
   await pttOn(page, 'article', 'Polled');
   await routeIdle(page);
   await quiet(page);
   expect(await pollHints(page), 'no hint in an article').toBe(0);
   await declined(page, 'Polled', 1);
-  await guardOn(page);
 });
 
 test('an article-code jump from inside an article lands in the article, no hint', async ({ page }) => {
