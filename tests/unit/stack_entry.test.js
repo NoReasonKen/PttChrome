@@ -55,3 +55,22 @@ test('an unowned unknown response retains the normal entry timeout', () => {
   expect(entry.loading).toBe(false);
   expect(mounted.ended).toBe(true);
 });
+
+test('a Back while loading takes the entry over: its blank surfaces and underlay, with no end of its own', () => {
+  const { entry, main, core } = openBoard();
+  const listener = core.buf.addEventListener.mock.calls[0][1];
+  const { underlay, surfaces } = entry.yield();
+  expect(underlay.isConnected).toBe(true);
+  expect(underlay.hasAttribute('data-stack-entry-underlay')).toBe(false);
+  expect(surfaces.map(s => s.node)).toContain(main);
+  expect(main.classList.contains('stackEntryLoading')).toBe(true);
+  expect(core.buf.removeEventListener).toHaveBeenCalledWith('screenSettled', listener);
+  expect(core.view.setListLoading).toHaveBeenLastCalledWith(false, 'stackEntry');
+  expect(entry.loading).toBe(false);
+  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS * 2);
+  core.boardNoteSkip.active = false;
+  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS);
+  expect(mounted.ended).toBe(false);
+  mounted.ended = true;
+  underlay.remove();
+});

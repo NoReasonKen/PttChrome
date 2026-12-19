@@ -95,6 +95,9 @@ const offlineSpecGroups = [
 ];
 
 const offlineSpecDirectory = "tests/e2e/offline/";
+const selectionKey = selection => `${selection.project}:${selection.spec}`;
+const uniqueSelections = selections => [...new Map(selections.map(selection => [selectionKey(selection), selection])).values()];
+const offlineProject = spec => path.posix.basename(spec).startsWith("mobile_") ? "offline-mobile" : "offline";
 const scriptExtension = /\.(?:[cm]?js|jsx?|ts)$/;
 const relativeLiteral = /(['"`])(\.{1,2}\/[^'"`\n$]+)\1/g;
 
@@ -127,10 +130,7 @@ export function fixtureOfflineSpecs(staged, specs, read) {
       const helper = readHelper(ref);
       return helper && relativeReferences(helper[0], helper[1]).some(hits);
     });
-    if (refs.some(hits) || viaHelper) {
-      const mobile = path.posix.basename(spec).startsWith("mobile_");
-      selected.push({ project: mobile ? "offline-mobile" : "offline", spec });
-    }
+    if (refs.some(hits) || viaHelper) selected.push({ project: offlineProject(spec), spec });
   }
   return selected;
 }
@@ -172,7 +172,55 @@ export function requiredOfflineSpecs(root) {
     : [];
   const read = file => { try { return fs.readFileSync(path.join(root, file), "utf8"); } catch { return null; } };
   const all = [...grouped, ...fixtureOfflineSpecs(changed, specs, read)];
-  return [...new Map(all.map(selection => [`${selection.project}:${selection.spec}`, selection])).values()];
+  return uniqueSelections(all);
+}
+
+// A new or changed offline spec runs pinned to one core, as on a loaded CI runner, a few times
+// without retries before it can be committed: the same pin, workers and retries that
+// scripts/stress-spec.local.sh and the queue's PIN=0 use (taskset -c <cpu>).
+// Only the touched spec files are stressed, not specs that depend on a touched helper.
+export const specStress = { cpu: "0", workers: 4, repeatEach: 3, maxSpecs: 5, timeoutMinutes: 20 };
+const topLevelOfflineSpec = /^tests\/e2e\/offline\/[a-zA-Z0-9_.-]+\.offline\.spec\.js$/;
+const changeKinds = { A: "added", C: "copied", M: "changed", R: "renamed" };
+
+// `entries` are { status, file } pairs from the staged diff (A, C, M or R, the new path).
+// Returns the specs to stress (sorted, at most `maxSpecs`) and the touched specs over the cap.
+export function stressPlan(entries, maxSpecs = specStress.maxSpecs) {
+  const touched = new Map();
+  for (const { status, file } of entries) {
+    const kind = changeKinds[status[0]];
+    if (kind && topLevelOfflineSpec.test(file)) touched.set(file, kind);
+  }
+  const specs = [...touched.keys()].sort().map(spec => ({ project: offlineProject(spec), spec, reason: touched.get(spec) }));
+  return { stressed: specs.slice(0, maxSpecs), overCap: specs.slice(maxSpecs) };
+}
+
+function stagedChanges(root) {
+  const fields = git(root, "diff", "--cached", "--name-status", "--diff-filter=ACMR", "-z").split("\0");
+  const entries = [];
+  for (let index = 0; index < fields.length - 1;) {
+    const status = fields[index++];
+    if (!status) continue;
+    if (/^[RC]/.test(status)) index++; // skip the old path of a rename or copy
+    entries.push({ status, file: fields[index++] });
+  }
+  return entries;
+}
+
+export const stressedOfflineSpecs = root => stressPlan(stagedChanges(root));
+const stressCpu = () => (process.platform === "linux" ? specStress.cpu : null);
+
+export function stressPlanMessage(plan, cpu = stressCpu()) {
+  if (!plan.stressed.length) return "";
+  const pin = cpu === null ? "unpinned: CPU pinning needs Linux taskset" : `pinned to CPU ${cpu}`;
+  const lines = [`Stress (new or changed offline spec; ${pin}, ${specStress.workers} workers, ` +
+    `${specStress.repeatEach} repeats, no retries):`];
+  for (const selection of plan.stressed) lines.push(`  ${selectionKey(selection)} - ${selection.reason} in the staged diff`);
+  if (plan.overCap.length) {
+    lines.push(`Not stressed (over the ${specStress.maxSpecs}-spec cap; each runs once):`);
+    for (const selection of plan.overCap) lines.push(`  ${selectionKey(selection)} - ${selection.reason} in the staged diff`);
+  }
+  return lines.join("\n");
 }
 
 // Staged src/js files that no offlineSpecGroups entry covers (they select no offline spec).
@@ -191,7 +239,7 @@ export function selectOfflineSpecs(root, requested = []) {
   assertOfflineSpecs(root, requested);
   const selected = [...requiredOfflineSpecs(root), ...requested];
   assertOfflineSpecs(root, selected);
-  return [...new Map(selected.map(selection => [`${selection.project}:${selection.spec}`, selection])).values()];
+  return uniqueSelections(selected);
 }
 
 export function parseOptions(args) {
@@ -245,35 +293,56 @@ export function verifyReceipt(root) {
   assertChecks(root, receipt.checks);
   const offlineSpecs = receipt.offlineSpecs === undefined ? [] : receipt.offlineSpecs;
   assertOfflineSpecs(root, offlineSpecs);
-  const completed = new Set(offlineSpecs.map(selection => `${selection.project}:${selection.spec}`));
-  if (requiredOfflineSpecs(root).some(selection => !completed.has(`${selection.project}:${selection.spec}`))) {
+  const stressedSpecs = receipt.stressedSpecs === undefined ? [] : receipt.stressedSpecs;
+  assertOfflineSpecs(root, stressedSpecs);
+  const completed = new Set(offlineSpecs.map(selectionKey));
+  const stressed = new Set(stressedSpecs.filter(selection => selection.repeatEach >= specStress.repeatEach).map(selectionKey));
+  const plan = stressedOfflineSpecs(root);
+  if ([...requiredOfflineSpecs(root), ...plan.stressed, ...plan.overCap].some(selection => !completed.has(selectionKey(selection)))) {
     throw new Error(`Validation receipt lacks required offline coverage. ${instruction}`);
+  }
+  if (plan.stressed.some(selection => !stressed.has(selectionKey(selection)))) {
+    throw new Error(`Validation receipt lacks the stress run of a new or changed offline spec. ${instruction}`);
   }
   return receipt;
 }
 
-export function runOfflineSpec(root, selection, spawn = spawnSync, environment = process.env) {
+// `stress` ({ cpu, workers, repeatEach, timeoutMinutes }) repeats the spec pinned to `cpu` (null: unpinned).
+export function runOfflineSpec(root, selection, spawn = spawnSync, environment = process.env, stress = null) {
   assertOfflineSpecs(root, [selection]);
   const env = { ...environment, PTT_E2E_FRESH_SERVER: "1" };
   // Only the real shared queue authorizes a linked checkout to use port 8080.
   if (queueScript(root) && env.WHEN_IDLE_HELD === "1") env.ALLOW_WORKTREE_E2E = "1";
-  const invoke = args => {
-    const result = spawn(process.execPath, args, { cwd: root, env, stdio: "inherit" });
+  const invoke = (args, pinned = null, timeout = undefined) => {
+    const [command, commandArgs] = pinned === null ? [process.execPath, args] : ["taskset", ["-c", pinned, process.execPath, ...args]];
+    const result = spawn(command, commandArgs, { cwd: root, env, stdio: "inherit", timeout, killSignal: "SIGTERM" });
+    if (result.error?.code === "ETIMEDOUT") {
+      throw new Error(`Offline stress run of ${selection.spec} exceeded ${stress.timeoutMinutes} minutes.`);
+    }
+    if (result.error?.code === "ENOENT" && command === "taskset") {
+      throw new Error("taskset (util-linux) is required to pin the offline stress run to one CPU.");
+    }
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`Offline validation command failed (exit ${result.status ?? "unknown"}).`);
   };
   const cleanup = () => invoke([path.join(root, "scripts", "kill-dev-server.js"), "--own"]);
   // Playwright treats positional file filters as regexes, so escape the exact path.
   const file = path.resolve(root, selection.spec).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const args = [path.join(root, "node_modules", "@playwright", "test", "cli.js"),
+    "test", `^${file}$`, `--project=${selection.project}`, "--retries=0"];
+  if (stress) args.push(`--workers=${stress.workers}`, `--repeat-each=${stress.repeatEach}`);
   cleanup();
   try {
-    invoke([path.join(root, "node_modules", "@playwright", "test", "cli.js"),
-      "test", `^${file}$`, `--project=${selection.project}`, "--retries=0"]);
+    if (stress) invoke(args, stress.cpu, stress.timeoutMinutes * 60 * 1000);
+    else invoke(args);
   } finally { cleanup(); }
 }
 
 function execute(root, args) {
   if (args[0] === "offline-spec") return runOfflineSpec(root, { project: args[1], spec: args[2] });
+  if (args[0] === "stress-spec") {
+    return runOfflineSpec(root, { project: args[1], spec: args[2] }, spawnSync, process.env, { ...specStress, cpu: stressCpu() });
+  }
   const result = spawnSync("yarn", args, { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`yarn ${args.join(" ")} failed; no validation receipt was saved.`);
@@ -281,7 +350,13 @@ function execute(root, args) {
 
 export function validate(root, checks, run = args => execute(root, args), options = {}) {
   assertChecks(root, checks);
-  const offlineSpecs = selectOfflineSpecs(root, options.offlineSpecs);
+  const plan = stressedOfflineSpecs(root);
+  const touchedOverCap = plan.overCap.map(({ project, spec }) => ({ project, spec }));
+  assertOfflineSpecs(root, [...plan.stressed, ...touchedOverCap]);
+  const stressedKeys = new Set(plan.stressed.map(selectionKey));
+  // A stressed spec's repeats replace its single run; a touched spec over the cap still runs once.
+  const onceSpecs = uniqueSelections([...selectOfflineSpecs(root, options.offlineSpecs), ...touchedOverCap])
+    .filter(selection => !stressedKeys.has(selectionKey(selection)));
   snapshot(root);
   const destination = receiptPath(root);
   fs.rmSync(destination, { force: true });
@@ -289,15 +364,22 @@ export function validate(root, checks, run = args => execute(root, args), option
   const before = snapshot(root);
   const warning = uncoveredSourceWarning(stagedFiles(root));
   if (warning) console.warn(`Warning: ${warning}`);
-  if (offlineSpecs.length) console.log(`Offline specs: ${offlineSpecs.map(selection => `${selection.project}:${selection.spec}`).join(", ")}`);
+  if (onceSpecs.length) console.log(`Offline specs: ${onceSpecs.map(selectionKey).join(", ")}`);
+  const stressMessage = stressPlanMessage(plan);
+  if (stressMessage) console.log(stressMessage);
   run(["test:unit"]);
   for (const check of checks) run([check]);
-  for (const selection of offlineSpecs) run(["offline-spec", selection.project, selection.spec]);
+  for (const selection of onceSpecs) run(["offline-spec", selection.project, selection.spec]);
+  for (const selection of plan.stressed) run(["stress-spec", selection.project, selection.spec]);
+  const offlineSpecs = [...onceSpecs, ...plan.stressed.map(({ project, spec }) => ({ project, spec }))];
+  const stressedSpecs = plan.stressed.map(({ project, spec }) =>
+    ({ project, spec, repeatEach: specStress.repeatEach, workers: specStress.workers, cpu: stressCpu() }));
   const after = snapshot(root);
   if (before.head !== after.head || before.tree !== after.tree) {
     throw new Error(`Content changed during validation; no receipt was saved. ${instruction}`);
   }
-  const receipt = { schemaVersion: 1, ...after, unitPassed: true, checks, offlineSpecs, completedAt: new Date().toISOString() };
+  const receipt = { schemaVersion: 1, ...after, unitPassed: true, checks, offlineSpecs, stressedSpecs,
+    completedAt: new Date().toISOString() };
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const temporary = `${destination}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, JSON.stringify(receipt, null, 2) + "\n");

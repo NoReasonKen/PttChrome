@@ -625,6 +625,18 @@ export class NavigationStack {
       pending => pending.kind === PAGE.BOARD_LIST || !!pending.opensList);
   }
 
+  // A Back left the page opened from the shown page before PTT showed it
+  // (#450): that page stacks over the captured one as a page of `kind`, so
+  // the Back reveals the captured page as from any page opened from it; PTT
+  // follows once the open settles (open_owner.js). Returns whether it stacked.
+  enterAbandoned(kind) {
+    const pending = this.pending;
+    if (!pending?.layer) return false;
+    const board = pending.board;
+    this._enter({ kind, board, ...(kind === PAGE.BOARD_LIST && { folder: board }) }, captured => captured === pending);
+    return true;
+  }
+
   _articlePage() {
     const board = articleBoard(this.core);
     // The article's code when PTT proved it (its page address, #353). A gem

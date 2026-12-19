@@ -4,7 +4,8 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { assertChecks, fixtureOfflineSpecs, assertOfflineSpecs, parseOptions, receiptPath, requiredOfflineSpecs,
-  runOfflineSpec, selectOfflineSpecs, snapshot, uncoveredSources, uncoveredSourceWarning, validate, verifyReceipt } from "../../scripts/verify-commit.mjs";
+  runOfflineSpec, selectOfflineSpecs, snapshot, specStress, stressedOfflineSpecs, stressPlan, stressPlanMessage,
+  uncoveredSources, uncoveredSourceWarning, validate, verifyReceipt } from "../../scripts/verify-commit.mjs";
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 let root;
@@ -25,9 +26,19 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+// Offline specs are committed, as existing specs are: a staged spec would also be stressed.
+// `stageSpec` stages a new or changed one instead.
 function addFixture(file) {
   fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
   fs.writeFileSync(path.join(root, file), "fixture\n");
+  git(root, "add", file);
+  if (file.endsWith(".offline.spec.js")) git(root, "commit", "-qm", "Existing spec", "--", file);
+  return file;
+}
+
+function stageSpec(file, content = "changed\n") {
+  fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+  fs.writeFileSync(path.join(root, file), content);
   git(root, "add", file);
   return file;
 }
@@ -426,5 +437,124 @@ describe("fixture-reading offline specs", () => {
 
   it("maps message_inbox.js and waterball_reply.js to the message inbox spec", () => {
     expect(uncoveredSources(["src/js/message_inbox.js", "src/js/waterball_reply.js"])).toEqual([]);
+  });
+});
+
+describe("stress runs of new or changed offline specs", () => {
+  const spec = name => `tests/e2e/offline/${name}.offline.spec.js`;
+  const poll = { project: "offline-mobile", spec: spec("mobile_board_poll") };
+
+  it("selects added, changed and renamed top-level offline specs with the reason", () => {
+    const plan = stressPlan([
+      { status: "M", file: spec("lights_on") },
+      { status: "A", file: spec("mobile_board_poll") },
+      { status: "R087", file: spec("renamed") },
+      { status: "M", file: "tests/e2e/helpers/fixtures.js" },
+      { status: "A", file: "tests/e2e/offline/nested/x.offline.spec.js" },
+      { status: "A", file: "tests/e2e/core.spec.js" },
+      { status: "D", file: spec("deleted") },
+    ]);
+    expect(plan).toEqual({
+      stressed: [
+        { project: "offline", spec: spec("lights_on"), reason: "changed" },
+        { ...poll, reason: "added" },
+        { project: "offline", spec: spec("renamed"), reason: "renamed" },
+      ],
+      overCap: [],
+    });
+  });
+
+  it("stresses at most the cap and leaves the rest to one plain run", () => {
+    const entries = ["a", "b", "c", "d", "e", "f", "g"].map(name => ({ status: "M", file: spec(name) }));
+    const plan = stressPlan(entries, 5);
+    expect(plan.stressed.map(selection => selection.spec)).toEqual(["a", "b", "c", "d", "e"].map(spec));
+    expect(plan.overCap.map(selection => selection.spec)).toEqual(["f", "g"].map(spec));
+    const message = stressPlanMessage(plan, "0");
+    expect(message).toContain("pinned to CPU 0, 4 workers, 3 repeats, no retries");
+    expect(message).toContain(`offline:${spec("a")} - changed in the staged diff`);
+    expect(message).toContain(`Not stressed (over the ${specStress.maxSpecs}-spec cap; each runs once):`);
+    expect(stressPlanMessage({ stressed: [], overCap: [] })).toBe("");
+  });
+
+  it("reads the staged diff: renames by their new path, deletions and unstaged edits ignored", () => {
+    addFixture(lights.spec);
+    addFixture(spec("old_name"));
+    addFixture(spec("gone"));
+    git(root, "mv", spec("old_name"), spec("new_name"));
+    git(root, "rm", "-q", spec("gone"));
+    stageSpec(poll.spec);
+    fs.writeFileSync(path.join(root, lights.spec), "unstaged edit\n");
+    expect(stressedOfflineSpecs(root).stressed).toEqual([
+      { ...poll, reason: "added" },
+      { project: "offline", spec: spec("new_name"), reason: "renamed" },
+    ]);
+  });
+
+  it("runs a staged spec pinned and repeated in place of its single run and records it", () => {
+    addFixture(lights.spec);
+    stageSpec(lights.spec);
+    stageSpec(poll.spec);
+    const calls = [];
+    validate(root, ["build"], args => calls.push(args), { offlineSpecs: [lights] });
+    expect(calls).toEqual([["lint-staged"], ["test:unit"], ["build"],
+      ["stress-spec", lights.project, lights.spec], ["stress-spec", poll.project, poll.spec]]);
+    const receipt = verifyReceipt(root);
+    expect(receipt.offlineSpecs).toEqual([lights, poll]);
+    expect(receipt.stressedSpecs.map(({ project, spec: file, repeatEach, workers }) => ({ project, spec: file, repeatEach, workers })))
+      .toEqual([lights, poll].map(selection => ({ ...selection, repeatEach: 3, workers: 4 })));
+    for (const stressedSpecs of [[receipt.stressedSpecs[0]], undefined, receipt.stressedSpecs.map(entry => ({ ...entry, repeatEach: 1 }))]) {
+      fs.writeFileSync(receiptPath(root), JSON.stringify({ ...receipt, stressedSpecs }));
+      expect(() => verifyReceipt(root)).toThrow("lacks the stress run");
+    }
+    fs.writeFileSync(receiptPath(root), JSON.stringify({ ...receipt, offlineSpecs: [lights] }));
+    expect(() => verifyReceipt(root)).toThrow("lacks required offline coverage");
+  });
+
+  it("a failing stress run saves no receipt", () => {
+    validate(root, [], () => {});
+    stageSpec(poll.spec);
+    expect(() => validate(root, [], args => {
+      if (args[0] === "stress-spec") throw new Error("Offline validation command failed (exit 1).");
+    })).toThrow("exit 1");
+    expect(fs.existsSync(receiptPath(root))).toBe(false);
+  });
+
+  it("touched specs over the cap still run once and are required in the receipt", () => {
+    const names = ["a", "b", "c", "d", "e", "f"];
+    for (const name of names) stageSpec(spec(name));
+    const calls = [];
+    validate(root, [], args => calls.push(args));
+    expect(calls.filter(args => args[0] === "stress-spec")).toHaveLength(specStress.maxSpecs);
+    expect(calls.filter(args => args[0] === "offline-spec")).toEqual([["offline-spec", "offline", spec("f")]]);
+    const receipt = verifyReceipt(root);
+    fs.writeFileSync(receiptPath(root), JSON.stringify({ ...receipt, offlineSpecs: receipt.offlineSpecs.slice(1) }));
+    expect(() => verifyReceipt(root)).toThrow("lacks required offline coverage");
+  });
+
+  it("the stress runner pins the Playwright CLI with taskset, repeats without retries and bounds the time", () => {
+    addFixture(poll.spec);
+    const stress = { ...specStress, cpu: "0" };
+    const spawn = vi.fn(() => ({ status: 0 }));
+    runOfflineSpec(root, poll, spawn, {}, stress);
+    const [before, testRun, after] = spawn.mock.calls;
+    expect(before[0]).toBe(process.execPath);
+    expect(after[0]).toBe(process.execPath);
+    expect(testRun[0]).toBe("taskset");
+    expect(testRun[1].slice(0, 4)).toEqual(["-c", "0", process.execPath,
+      path.join(root, "node_modules", "@playwright", "test", "cli.js")]);
+    expect(testRun[1]).toEqual(expect.arrayContaining(["--project=offline-mobile", "--retries=0", "--workers=4", "--repeat-each=3"]));
+    expect(testRun[2].timeout).toBe(20 * 60 * 1000);
+    expect(testRun[2].env.PTT_E2E_FRESH_SERVER).toBe("1");
+
+    spawn.mockClear();
+    runOfflineSpec(root, poll, spawn, {}, { ...stress, cpu: null });
+    expect(spawn.mock.calls[1][0]).toBe(process.execPath);
+    expect(spawn.mock.calls[1][1]).toContain("--repeat-each=3");
+
+    for (const [code, message] of [["ETIMEDOUT", "exceeded 20 minutes"], ["ENOENT", "taskset (util-linux) is required"]]) {
+      const failing = vi.fn((command) => (command === "taskset" ? { error: Object.assign(new Error(code), { code }) } : { status: 0 }));
+      expect(() => runOfflineSpec(root, poll, failing, {}, stress)).toThrow(message);
+      expect(failing).toHaveBeenCalledTimes(3);
+    }
   });
 });

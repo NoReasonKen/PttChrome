@@ -303,7 +303,9 @@ BoardNoteSkip.prototype = {
     this._view.navigationEnded?.();
     const polled = this._polled;
     this._polled = false;
-    if (polled && reason === 'landed') pollHint(this._view);
+    // Not over the page a Back revealed while the board opened (#450): the
+    // reader left this board.
+    if (polled && reason === 'landed' && !this._core?.articleGestures?.leavesOpen?.()) pollHint(this._view);
   },
 
   _onScreenSettled: function() {
