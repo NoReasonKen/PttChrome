@@ -87,6 +87,24 @@ const offlineSpecGroups = [
     ],
   },
   {
+    // The dashboard judges each screen a route from home passes (a board's notes, its poll
+    // question, its list) and the view's held grid under it.
+    name: "home dashboard over routes",
+    files: new Set(["src/js/home_dashboard.js"]),
+    prefixes: [],
+    specs: [
+      { project: "offline", spec: "tests/e2e/offline/home_dashboard.offline.spec.js" },
+      ...mobileSpecs(["mobile_board_entry_cover", "mobile_home_dashboard", "mobile_poll_app_routed"]),
+    ],
+  },
+  {
+    // A route's hint, then the poll hint queued after it (flashListHintNext).
+    name: "hint queue",
+    files: new Set(["src/js/term_view.js"]),
+    prefixes: [],
+    specs: mobileSpecs(["mobile_poll_app_routed"]),
+  },
+  {
     name: "message inbox",
     files: new Set(["src/js/message_inbox.js", "src/js/waterball_reply.js"]),
     prefixes: [],

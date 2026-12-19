@@ -256,6 +256,31 @@ test.each(["page_route", "twin_rows"])(
   },
 );
 
+const homeOverRoutes = [
+  { project: "offline", spec: "tests/e2e/offline/home_dashboard.offline.spec.js" },
+  ...["mobile_board_entry_cover", "mobile_home_dashboard", "mobile_poll_app_routed"].map(name => ({
+    project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+  })),
+];
+const pollSpec = homeOverRoutes[3];
+
+test("src/js/home_dashboard.js selects exactly the home dashboard over routes specs", () => {
+  for (const { spec } of homeOverRoutes) addFixture(spec);
+  addFixture("src/js/home_dashboard.js");
+  expect(requiredOfflineSpecs(root)).toEqual(homeOverRoutes);
+  validate(root, [], () => {});
+  expect(verifyReceipt(root).offlineSpecs).toEqual(homeOverRoutes);
+});
+
+test("src/js/term_view.js selects the floating tools specs and the poll hint spec once", () => {
+  addToolFixtures();
+  addFixture(pollSpec.spec);
+  addFixture("src/js/term_view.js");
+  const required = requiredOfflineSpecs(root);
+  expect(required).toHaveLength(5);
+  expect(required).toEqual(expect.arrayContaining([lights, pollSpec]));
+});
+
 test("a change touching two source groups requires both without duplicates", () => {
   for (const { spec } of [...stackSearch, ...heldList, ...mobileKeyboard]) addFixture(spec);
   addFixture("src/js/navigation_stack.js");
@@ -389,7 +414,7 @@ describe("offline spec group coverage warning", () => {
     expect(uncoveredSourceWarning([])).toBe("");
   });
 
-  it.each(["page_route", "twin_rows", "list_session", "held_list", "aid_navigation", "next_article"])(
+  it.each(["page_route", "twin_rows", "list_session", "held_list", "aid_navigation", "next_article", "home_dashboard"])(
     "covers core module %s by at least one group", name => {
       expect(uncoveredSources([`src/js/${name}.js`])).toEqual([]);
     });

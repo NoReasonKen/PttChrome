@@ -2678,27 +2678,42 @@ TermView.prototype = {
     el.textContent = msg;
     el.style.opacity = '1';
     if (this._listHintTimer) clearTimeout(this._listHintTimer);
-    // A hint shown now replaces one still waiting its turn (flashListHintNext).
-    if (this._nextHintTimer) clearTimeout(this._nextHintTimer);
-    this._nextHintTimer = null;
     this._listHintUntil = Date.now() + (ms || 1800);
     this._listHintTimer = setTimeout(function() {
       el.style.opacity = '0';
     }, ms || 1800);
+    // Hints waiting their turn (flashListHintNext) follow this one.
+    if (this._nextHints && this._nextHints.length) this._scheduleNextHint();
   },
 
   // The same hint, shown once the one on screen has had its time, never
   // cutting it short (a route's own hint, then the notice that follows it).
-  // With none on screen it shows at once.
+  // With none on screen it shows at once. A hint flashed meanwhile shows
+  // first and this one still follows it; hints waiting together follow in
+  // the order they came, the same text once.
   flashListHintNext: function(msg, ms, level) {
-    var wait = (this._listHintUntil || 0) - Date.now();
-    if (wait <= 0) return this.flashListHint(msg, ms, level);
+    if (!shouldShowHint(level, this.showStatusHints)) return;
+    var queue = this._nextHints || (this._nextHints = []);
+    if (!queue.length && (this._listHintUntil || 0) <= Date.now()) return this.flashListHint(msg, ms, level);
+    if (queue.some(function(h) { return h.msg === msg; })) return;
+    queue.push({ msg: msg, ms: ms, level: level });
+    this._scheduleNextHint();
+  },
+
+  // The first waiting hint shows when the one on screen has had its time.
+  _scheduleNextHint: function() {
     if (this._nextHintTimer) clearTimeout(this._nextHintTimer);
+    this._nextHintTimer = null;
+    if (!this._nextHints || !this._nextHints.length) return;
     var self = this;
     this._nextHintTimer = setTimeout(function() {
       self._nextHintTimer = null;
-      self.flashListHint(msg, ms, level);
-    }, wait);
+      // One the status-hint switch hides now is passed over for the next.
+      var next;
+      do next = self._nextHints.shift();
+      while (next && !shouldShowHint(next.level, self.showStatusHints));
+      if (next) self.flashListHint(next.msg, next.ms, next.level);
+    }, Math.max(0, (this._listHintUntil || 0) - Date.now()));
   },
 
   // Reusable list "loading" indicator (v5/M4, contract #4): shown while a
