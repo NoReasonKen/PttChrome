@@ -439,23 +439,26 @@ export class ArticleGestures {
     this._beginEntry();
   }
 
-  captureHomeLayer(board) {
+  // `owner`: the open's OpenOwner, which a Back while the board's page loads
+  // stops (#452).
+  captureHomeLayer(board, owner = null) {
     this.stack.captureHome(board);
-    this._beginEntry();
+    this._beginEntry(owner);
   }
 
   // The home search sheet opens over the dashboard (#224): the dashboard is
   // copied as the pending lower page, and nothing slides until a board is
-  // chosen and PTT's prompt is gone (enterHomeLayer). Returns the copy, or null.
+  // chosen (enterHomeLayer). Returns the copy, or null.
   holdHomeLayer() {
     return this.stack.holdHome();
   }
 
   // `board` was chosen from the copy `held`: the board slides in over it.
-  // Returns whether that entry now holds the screen.
-  enterHomeLayer(held, board) {
+  // Returns whether that entry now holds the screen. `owner`: as for
+  // captureHomeLayer.
+  enterHomeLayer(held, board, owner = null) {
     if (!this.stack.nameHome(held, board)) return false;
-    this._beginEntry();
+    this._beginEntry(owner);
     return !!this.entry;
   }
 

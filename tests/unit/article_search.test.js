@@ -30,6 +30,8 @@ import { recordSearchResults, readSearchResultsContext } from "../../src/js/sear
 import { TermBuf } from "../../src/js/term_buf";
 import { AnsiParser } from "../../src/js/ansi_parser";
 import { u2b } from "../../src/js/string_util";
+import { OpenOwner } from "../../src/js/open_owner";
+import { PAGE } from "../../src/js/page_stack";
 
 beforeAll(() => {
   loadBig5Tables();
@@ -518,6 +520,70 @@ describe("submitSearch（原生：共用 CommandQueue）", () => {
     expect(readSearchResultsContext(core).filters).toEqual([
       { kind: 'title', value: 'topic' }, { kind: 'author', value: 'alice' }
     ]);
+  });
+
+  // A Back while the board's page loads leaves the open (#452): the batch is
+  // on the wire already, so PTT's answer to it settles the open.
+  describe("a known-board batch the reader left by Back (#452)", () => {
+    const leftOpen = () => {
+      const open = new OpenOwner(PAGE.ARTICLE_LIST);
+      expect(open.abandon()).toBe(true);
+      return open;
+    };
+
+    test("an answer never recognized fails the open, with no notice of its own and no key guessed", () => {
+      const { core, queue, sent } = nativeCore();
+      atMain(core);
+      const onFail = vi.fn();
+      const open = new OpenOwner(PAGE.ARTICLE_LIST);
+      submitSearch(core, 'board', 'Test', { knownBoard: true, open, onFail });
+      open.abandon();
+      queue._timedOut(queue._inFlight);
+      queue.onSettle(null, mainMenu());
+      expect(open.result).toEqual({ on: 'failed' });
+      expect(onFail).not.toHaveBeenCalled();
+      expect(sent).toEqual(['sTest\r`\f', '\f']);
+      expect(core.searchInFlight).toBe(false);
+    });
+
+    test("a batch another owner drops fails the open", () => {
+      const { core, queue } = nativeCore();
+      atMain(core);
+      const open = leftOpen();
+      const onFail = vi.fn();
+      submitSearch(core, 'board', 'Test', { knownBoard: true, open, onFail });
+      queue.flush();
+      expect(open.result).toEqual({ on: 'failed' });
+      expect(onFail).not.toHaveBeenCalled();
+      expect(core.searchInFlight).toBe(false);
+    });
+
+    test("the board's answer leaves the open to the page that presents it", () => {
+      const { core, queue } = nativeCore();
+      atMain(core);
+      const open = leftOpen();
+      const onDone = vi.fn();
+      submitSearch(core, 'board', 'Test', { knownBoard: true, open, onDone });
+      const target = articleList({ row0Reversed: true, row2Reversed: true });
+      target.rowTexts[2] = '  編號    日 期 作  者       文  章  標  題';
+      target.rowTexts[5] = '  101  1  9/01 reader       □ [Talk] Test';
+      queue.onSettle(null, target);
+      expect(onDone).toHaveBeenCalledTimes(1);
+      // Settled by article_gestures once easy reading presents the list.
+      expect(open.pending).toBe(true);
+    });
+
+    test("an open no Back left still says it failed", () => {
+      const { core, queue } = nativeCore();
+      atMain(core);
+      const open = new OpenOwner(PAGE.ARTICLE_LIST);
+      const onFail = vi.fn();
+      submitSearch(core, 'board', 'Test', { knownBoard: true, open, onFail });
+      queue._timedOut(queue._inFlight);
+      queue.onSettle(null, mainMenu());
+      expect(onFail).toHaveBeenCalledTimes(1);
+      expect(open.result).toBe(null);
+    });
   });
 
   test("prompt 出現後才送關鍵字", () => {
