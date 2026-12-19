@@ -23,8 +23,9 @@ async function boot(page) {
   await bootPhonePtt(page, WORLD);
   await page.evaluate(() => {
     window.__hints = [];
+    window.__hintLog = [];
     const flash = window.__app.view.flashListHint.bind(window.__app.view);
-    window.__app.view.flashListHint = (t, ...rest) => { window.__hints.push(t); return flash(t, ...rest); };
+    window.__app.view.flashListHint = (t, ...rest) => { window.__hints.push(t); window.__hintLog.push({ t, at: performance.now(), ms: rest[0] }); return flash(t, ...rest); };
     window.__questionShown = false;
     const look = () => {
       if (document.body.innerText.includes('本看板正在進行以下投票')) window.__questionShown = true;
@@ -35,7 +36,23 @@ async function boot(page) {
 }
 
 const hints = page => page.evaluate(() => window.__hints);
-const clearHints = page => page.evaluate(() => { window.__hints.length = 0; });
+const clearHints = page => page.evaluate(() => { window.__hints.length = 0; window.__hintLog.length = 0; });
+// The route's own hint, then the poll hint after it, each for its time: the
+// poll hint never cuts the route's short.
+async function routeHintThenPollHint(page, routeHint, routeMs) {
+  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+  await expect.poll(() => page.evaluate(() => window.__hintLog.length), { timeout: 15000 }).toBeGreaterThan(0);
+  await expect.poll(async () => (await page.evaluate(() => window.__hintLog)).some(h => h.t === running), { timeout: 15000 }).toBe(true);
+  const log = await page.evaluate(() => window.__hintLog);
+  const own = log.findIndex(h => h.t.startsWith(routeHint));
+  const poll = log.findIndex(h => h.t === running);
+  expect(own, 'the route\'s own hint shows first').toBeGreaterThanOrEqual(0);
+  expect(poll, 'then the poll hint').toBeGreaterThan(own);
+  expect(log[poll].at - log[own].at, 'the poll hint waits out the route\'s hint').toBeGreaterThanOrEqual(routeMs - 100);
+  expect(log[poll].ms, 'and shows about 4 s').toBe(4000);
+  expect(log.filter(h => h.t === running), 'once').toHaveLength(1);
+}
+
 const pollHints = async page => {
   const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
   return (await hints(page)).filter(h => h === running).length;
@@ -71,10 +88,10 @@ const aidOfArticle = (page, board, n) => page.evaluate(([board, n]) => {
   return p.aidOf(p.boardOf(board), p.boardOf(board).articles[n - 1]);
 }, [board, n]);
 
-// A route no screen of the app starts (the agent's board entry, a deep link
-// from the main menu) runs from the dashboard here, so the main menu it
-// passes is painted on the grid, which the guard reports. The route is what
-// these tests check, so the guard is off while it runs.
+// The agent tool's board entry (agent_tools.js, aidNavigation.startBoard) runs
+// from the dashboard here, so the main menu it passes is painted on the grid,
+// which the guard reports. The route is what the test checks, so the guard is
+// off while it runs.
 const guardOff = page => page.evaluate(() => { window.__nativeGridGuard.loggedIn = false; });
 const guardOn = page => page.evaluate(() => { window.__nativeGridGuard.loggedIn = true; window.__nativeGridGuard.reset(); });
 
@@ -83,13 +100,13 @@ async function startOnDashboard(page) {
   await expect.poll(async () => (await homeSees(page))?.boards).toEqual(['Polled', 'Other']);
 }
 
-test('a board entry run from the main menu ends on the list with the hint, one Ctrl-C', async ({ page }) => {
+test('the agent tool\'s board entry (nothing in the app screens starts it) ends on the list with the hint, one Ctrl-C', async ({ page }) => {
   await startOnDashboard(page);
   await guardOff(page);
   await page.evaluate(() => { window.__done = null; window.__app.aidNavigation.startBoard('Polled', {}, r => { window.__done = r; }); });
   await expect.poll(() => page.evaluate(() => window.__done)).toEqual({ ok: true });
   await pttOn(page, 'articleList', 'Polled');
-  await expect.poll(() => pollHints(page)).toBe(1);
+  await routeHintThenPollHint(page, '已進入 Polled', 1200);
   await declined(page, 'Polled', 1);
   await guardOn(page);
 });
@@ -114,17 +131,21 @@ test('Back from an article of another board brings PTT to the board\'s list: the
   await routeIdle(page);
   await quiet(page);
   expect((await appBar(page)).title, 'the App Bar names the board').toBe('Polled');
-  await expect.poll(() => pollHints(page)).toBe(1);
+  await routeHintThenPollHint(page, '已回到 Polled', 6000);
   // The first entry (the reader's tap) and the Back's route each answered once.
   await declined(page, 'Polled', 2);
 });
 
-test('an article-code jump from the main menu lands in the article, no hint', async ({ page }) => {
+// The deep link a cold start or an open tab receives (deep_link_controller):
+// the page's hash names the board and the article.
+test('a deep link to an article of the board, from the main menu: lands in the article, no hint', async ({ page }) => {
   await startOnDashboard(page);
   const aid = await aidOfArticle(page, 'Polled', 7);
+  // Known easy-reading gap, not fixed here: PTT's answer to the jump takes an
+  // extra round trip (the question), and the main menu is painted on the grid
+  // meanwhile. Without a poll the same jump is quick enough not to paint it.
   await guardOff(page);
-  const started = await page.evaluate(([aid]) => window.__app.aidNavigation.startExternal(aid, 'Polled'), [aid]);
-  expect(started).toBe(true);
+  await page.evaluate(([aid]) => { window.location.hash = '#Polled/' + aid; }, [aid]);
   await pttOn(page, 'article', 'Polled');
   await routeIdle(page);
   await quiet(page);

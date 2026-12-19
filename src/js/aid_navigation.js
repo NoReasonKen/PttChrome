@@ -339,7 +339,7 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   this._termBuf = termBuf;
   this._queue = queue;
   this._history = history || new NavHistory();
-  // PTT's login just ended with pages kept: see noteLoginEnded.
+  // A route started now is the reconnect's own: see reconnectRoute.
   this._reconnectRoute = false;
   // True while the key sequence is in flight — input entry points check this
   // (term_view.onKeyDown / App.onMouse_click / wheel) and swallow everything.
@@ -503,17 +503,17 @@ AidNavigation.prototype = {
     this._updateBackButton();
   },
 
-  // PTT's login ended with pages kept over the disconnect: the next route is
-  // the reconnect's own, bringing PTT to the page shown. PTT asks its poll
-  // question again on each new connection, so such a route says nothing of
-  // it (#430); the Back that follows does.
-  noteLoginEnded: function() {
-    this._reconnectRoute = true;
+  // The reconnect brings PTT to the page kept over the disconnect: a route
+  // started while `on` is the reconnect's own. PTT asks its poll question
+  // again on each new connection, so such a route says nothing of it (#430);
+  // a Back after it does. The window is the one call that starts the route,
+  // so no flag outlives a reconnect that starts none.
+  reconnectRoute: function(on) {
+    this._reconnectRoute = !!on;
   },
 
   // Disconnect: the session (and pttbbs's per-board getkeep cursors) is gone.
   reset: function() {
-    this._reconnectRoute = false;
     this._finishJumpPresentation(this._picking?.presentation, { ok: false });
     this._picking = null;
     this._finishJumpPresentation(this._jumpPresentation, { ok: false });
@@ -1064,7 +1064,6 @@ AidNavigation.prototype = {
   // these hints, which speak of a disconnect, show.
   startResume: function(plan, onEnd) {
     if (this.active || !plan || !plan.board || !this._core.pageRoute) return false;
-    this._reconnectRoute = false;
     // A gem page (#325) resumes by its digest address.
     const address = plan.kind === 'digest'
       ? plan.address?.kind === ADDRESS.DIGEST ? plan.address : null
@@ -1101,7 +1100,6 @@ AidNavigation.prototype = {
     this._resuming = { quiet: true, failLabel: '回到這一頁失敗：' };
     this._takeOver({ fromIdle: true });
     const reconnectRoute = this._reconnectRoute;
-    this._reconnectRoute = false;
     this._core.pageRoute.bring(address, result => this._bringEnded(address, result, reconnectRoute));
     return true;
   },
@@ -1625,7 +1623,6 @@ AidNavigation.prototype = {
   // Shared entry for every run: lock input, put the REAL native screen on
   // screen, then pick the fast (in-article s) or slow (escape preamble) path.
   _begin: function(run) {
-    this._reconnectRoute = false;
     this._takeOver({ keepsListing: run.target.kind === 'num' && !run.target.subList });
 
     // Already where the escape preamble would have taken us. Skipping it is not

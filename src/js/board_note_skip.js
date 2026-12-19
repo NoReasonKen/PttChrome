@@ -197,7 +197,9 @@ export const POLL_HINT_MS = 4000;
 // The board's poll question was declined for the reader (#416): the list's
 // hint says the board runs a poll, to be voted in natively.
 export function pollHint(view) {
-  view?.flashListHint?.(i18n('boardPoll_running'), POLL_HINT_MS);
+  // After the hint the route ends with, not over it.
+  const flash = view?.flashListHintNext || view?.flashListHint;
+  flash?.call(view, i18n('boardPoll_running'), POLL_HINT_MS);
 }
 
 export function BoardNoteSkip(core, view, termBuf, queue) {
