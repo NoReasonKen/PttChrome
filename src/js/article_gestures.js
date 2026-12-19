@@ -53,6 +53,9 @@ export class ArticleGestures {
     this.backsDuringSlide = null;
     // The next article's veil slides with a held article's exit (#361).
     this.exitVeil = false;
+    // The open a Back left while its page loaded (#450, open_owner.js), from
+    // that Back until the page revealed takes over; null otherwise.
+    this.exitOwner = null;
     // The terminal's content, hidden while the login screens leave (#348).
     this.blankTerminal = null;
     // PTT's last login screen that sat still, as drawn ({ lines, forceWidth,
@@ -185,7 +188,9 @@ export class ArticleGestures {
       return;
     }
     const leaving = this.track?.level || (this.exitUnderlay && this.exitLevel);
-    const lost = this.exitHeld || this.track?.held ? !this.core.articleHold?.layerBelow()
+    // An open left while loading (#450) is left whatever PTT draws meanwhile.
+    const lost = this.exitOwner ? false
+      : this.exitHeld || this.track?.held ? !this.core.articleHold?.layerBelow()
       : leaving && leaving !== PAGE.ARTICLE ? !this._leaveable(leaving) :
         !available || (this.identity && identity !== this.identity);
     if (lost) this.close(true);
@@ -465,9 +470,11 @@ export class ArticleGestures {
     this._beginEntry();
   }
 
-  captureBoardListLayer(board, namesBoard = true) {
+  // `owner`: the open's OpenOwner, which a Back while the board's page loads
+  // stops (#450).
+  captureBoardListLayer(board, namesBoard = true, owner = null) {
     this.stack.captureBoardList(board, namesBoard);
-    this._beginEntry();
+    this._beginEntry(owner);
   }
 
   // An article shortcut search keeps its source article alive under the
@@ -509,13 +516,14 @@ export class ArticleGestures {
   }
 
   // Opening an entry from the shown page slides the new page in over it (#36).
-  _beginEntry() {
+  // `owner`: the open's OpenOwner, if a Back may leave it while loading.
+  _beginEntry(owner = null) {
     this.entry?.end();
     const from = this.stack.pending;
     if (!from?.layer || this.exitUnderlay || this.stack.handingOff) return;
     this.entry = new StackEntry(this.core, from, entry => {
       if (this.entry === entry) this.entry = null;
-    });
+    }, { owner });
   }
 
   leaveGoneArticle() {
@@ -573,6 +581,9 @@ export class ArticleGestures {
   // A session presented a real page: an article list, a board list or the
   // home dashboard. `another`: a board list other than the one shown before.
   pagePresented(kind, { another = false } = {}) {
+    // The page of an open a Back left (#450): PTT is there now, and is brought
+    // back from it; the page left stays revealed.
+    if (this._abandonedPresented(kind, another)) return;
     if (kind === PAGE.ARTICLE_LIST && this.landMailbox()) return;
     // The digest or a gem directory (#325), which PTT has already answered,
     // slides in over the list it was opened from and stacks on it.
@@ -642,7 +653,9 @@ export class ArticleGestures {
   // the open stops and holds the article (next_article.js#abandon), and its
   // veil slides away with it. Returns whether it left.
   leaveHeld() {
-    if (this.sendingBack || this.stack.handingOff || this.entry || this.track || this.exitUnderlay || this.root) return false;
+    if (this.sendingBack || this.stack.handingOff || this.track || this.exitUnderlay || this.root) return false;
+    // A page still loading over the page it was opened from (#450).
+    if (this.entry) return !!this.entry.loading && !!this.entry.owner && !this._otherModalOpen() && this._leaveEntry();
     const opening = this._openingLeaveable();
     if (!(opening || this._heldLeaveable()) || this._otherModalOpen()) return false;
     const next = this.core.nextArticle;
@@ -658,14 +671,48 @@ export class ArticleGestures {
     return true;
   }
 
-  _ensureExit(shown = null) {
+  // Leaves the page still loading (#450): its open stops
+  // (OpenOwner#abandon), and the page, still blank, slides back out from
+  // where it is, over the page it was opened from, which stacks under it as
+  // under any opened page. PTT follows once the open settles (_sendAfterOpen).
+  _leaveEntry() {
+    const entry = this.entry;
+    const owner = entry.owner;
+    if (!this.stack.pending?.layer || !owner.abandon()) return false;
+    this.entry = null;
+    const adopted = entry.yield();
+    this.stack.enterAbandoned(owner.kind);
+    this.exitOwner = owner;
+    this.exitLevel = owner.kind;
+    this._ensureExit(null, adopted);
+    this._settleExit(true);
+    return true;
+  }
+
+  // Whether an open stopped by a Back has PTT where the session presenting
+  // `kind` is: the opened page, which settles that open (_leaveEntry).
+  _abandonedPresented(kind, another) {
+    const owner = this.exitOwner;
+    if (!owner?.pending) return false;
+    if (kind === PAGE.BOARD_LIST ? !another : kind !== PAGE.ARTICLE_LIST) return false;
+    return owner.opened(kind);
+  }
+
+  // Whether a Back left an open whose page PTT may still show (#450): hints
+  // of that page stay quiet over the page revealed.
+  leavesOpen() {
+    return !!this.exitOwner;
+  }
+
+  // `adopted`: the underlay and surfaces of a loading entry left (_leaveEntry).
+  _ensureExit(shown = null, adopted = null) {
     if (this.exitUnderlay) return;
     const layer = shown ? shown.layer : this.stack.revealable();
-    this.exitUnderlay = shown ? createUnderlay(this.core, layer, shown.title, shown.appBar)
+    this.exitUnderlay = adopted ? adopted.underlay : shown ? createUnderlay(this.core, layer, shown.title, shown.appBar)
       : createUnderlay(this.core, layer, this.stack.title, this.stack.appBar);
     this.exitUnderlay.setAttribute('data-article-exit-underlay', '');
     this.exitUnderlay.dataset.preview = layer ? 'layer' : 'fallback';
-    this.exitSurfaces = holdSurfaces(this.core);
+    this.exitSurfaces = adopted ? adopted.surfaces : holdSurfaces(this.core);
     // The held article's cover slides with the page it covers, and so does
     // the next article's veil over them (#361), still on top.
     if (this.exitHeld) {
@@ -712,8 +759,9 @@ export class ArticleGestures {
   _afterSlide(commit, identity, fromSwipe) {
     const backsDuringSlide = this.backsDuringSlide || 0;
     this.backsDuringSlide = null;
-    const valid = commit && (this.exitHeld ? !!this.core.articleHold?.layerBelow()
-      : this._leaveable(this.exitLevel) && identity === this.identity);
+    const valid = commit && (this.exitOwner ? !!this.core.conn?.isConnected
+      : this.exitHeld ? !!this.core.articleHold?.layerBelow()
+        : this._leaveable(this.exitLevel) && identity === this.identity);
     if (valid) {
       // The WebView starts its fling after release, even when horizontal
       // scrolling was filtered out. Stop it as the lower page opens to
@@ -732,13 +780,40 @@ export class ArticleGestures {
   // until the real list is presented (#20, #28). `backsDuringSlide` made during the
   // slide reveal further once the handoff is under way (#125).
   _handoff(backsDuringSlide) {
+    const owner = this.exitOwner;
     const sent = this.stack.begin({
       level: this.exitLevel,
-      send: (jumpBack, revealed) => this._sendBack(this.exitLevel, jumpBack, revealed),
+      send: owner ? () => this._deferBack(owner)
+        : (jumpBack, revealed) => this._sendBack(this.exitLevel, jumpBack, revealed),
       cancel: () => this._settleExit(false),
       ...this._handoffParts()
     });
     for (let i = 0; sent && i < backsDuringSlide; i++) this.stack.backDuringHandoff();
+  }
+
+  // The Back from an open left while loading (#450) waits for that open to
+  // settle; the revealed page is live meanwhile (Handoff#deferSend).
+  _deferBack(owner) {
+    const h = this.stack.handoff;
+    h.deferSend();
+    owner.whenAbandonSettled(result => setTimeout(() => this._sendAfterOpen(h, owner, result)));
+    return true;
+  }
+
+  // The open left has settled: PTT never left the page revealed, which its
+  // session takes back; or PTT shows the opened page, which PTT's own Back
+  // leaves as any Back from it; or nothing is known, and no key is guessed.
+  _sendAfterOpen(h, owner, result) {
+    if (this.stack.handoff !== h || !h.deferred || h.stalled) return;
+    if (result.on === 'failed') return h.openFailed();
+    if (result.on === 'opened') {
+      this.exitLevel = h.level = result.kind;
+      return h.sendReady(() => this._sendBack(result.kind));
+    }
+    h.sendReady(() => {
+      owner.resumeLeft();
+      return true;
+    });
   }
 
   // What every handoff shares: PTT's Back for a later Back, the reveal under
@@ -856,6 +931,7 @@ export class ArticleGestures {
 
   _removeExit() {
     this._dropLayerExit();
+    this.exitOwner = null;
     this.exitHeld = false;
     this.exitVeil = false;
     this.exitHeldOnList = false;
@@ -874,6 +950,8 @@ export class ArticleGestures {
     this._dropFrozenLogin();
     this._loginCovers(false);
     this._loginBar(false);
+    // A page left while loading (#450) was blank as it slid away.
+    for (const { node } of this.exitSurfaces) node.classList.remove('stackEntryLoading');
     releaseSurfaces(this.exitSurfaces);
     this._blankTerminal(false);
     this.exitUnderlay.remove();
@@ -1043,7 +1121,7 @@ export class ArticleGestures {
   // width when it is shown (fitViewport). A handoff keeps its swipes and
   // drawer.
   _resize() {
-    if (!this.stack.handingOff && (this.track || this.exitUnderlay)) this.close(true);
+    if (!this.stack.handingOff && !this.exitOwner && (this.track || this.exitUnderlay)) this.close(true);
     else if (this.root) {
       this._geometry();
       this._paint(this.opened ? window.innerWidth * DRAWER_WIDTH : 0);

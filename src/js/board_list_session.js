@@ -34,6 +34,7 @@ import {
   boardListFetchVerdict,
   isBoardListSeparatorRow,
   isBoardListBlockedRow,
+  isBoardListFolderRow,
   parseBoardListName,
   classRootRowName,
   boardMarkReadTargetOfText,
@@ -81,6 +82,7 @@ import { HINT_ERROR } from './status_hint';
 import { reportBug } from './bug_event';
 import { recordFor, boardListRecordMatches } from './reading_record';
 import { PAGE } from './page_stack';
+import { OpenOwner } from './open_owner';
 import { reachStep, stepStop } from './serialized_step';
 
 // 待還原捲動錨（_pendingViewport）的壽命與往回補頁的上限（同 list_session）。
@@ -1864,7 +1866,8 @@ BoardListSession.prototype = {
   _revealedParentPage: function() {
     const stack = this._core.navigationStack;
     const h = stack?.handoff;
-    return h && (h.level === PAGE.BOARD_LIST || h.jumpBack) && stack.showsLayerOf(PAGE.BOARD_LIST)
+    // A Back waiting for an open it left (#450) has sent nothing yet.
+    return h && !h.deferred && (h.level === PAGE.BOARD_LIST || h.jumpBack) && stack.showsLayerOf(PAGE.BOARD_LIST)
       ? stack.shownLayer()?.listPage?.session : null;
   },
 
@@ -2238,8 +2241,11 @@ BoardListSession.prototype = {
   _armFrozenWatchdog: function() {
     const self = this;
     if (this._frozenWatchdog) clearTimeout(this._frozenWatchdog);
+    this._frozenWatchdog = null;
+    if (this._openLeft()) return;
     this._frozenWatchdog = setTimeout(function() {
       self._frozenWatchdog = null;
+      if (self._openLeft()) return;
       if (self._renderMode === 'frozen' || self.state === 'opening')
         self._fail('指令逾時');
     }, FROZEN_WATCHDOG_MS);
@@ -2289,9 +2295,9 @@ BoardListSession.prototype = {
         self._serverNum = num;
         onSynced();
       },
-      onFail: function() {
+      onFail: function(reason) {
         self._serverNum = null;
-        onFail();
+        onFail(reason);
       }
     });
   },
@@ -2309,24 +2315,75 @@ BoardListSession.prototype = {
     if (isBoardListBlockedRow(text)) return this._abortOpen('這個看板目前無法進入');
     this._openedAnother = false;
     this._openFrom = { counts: !!this._newflag, num: num };
+    // A Back while the board's page loads stops the open (#450, open_owner.js).
+    // A folder, a class group or a class root row opens another board list,
+    // which the open names once a list presents it.
+    const opensList = this._variant === 'classroot' || isBoardListFolderRow(text);
+    const open = this._open = new OpenOwner(opensList ? PAGE.BOARD_LIST : PAGE.ARTICLE_LIST, {
+      onAbandon: () => this._abandonOpen(open),
+      onResumeLeft: () => this._resumeLeft(open)
+    });
     // This board list stays alive under the board's article list (#31).
     // A class root row names no board: whichever board it opens stacks (#229).
-    this._core.articleGestures?.captureBoardListLayer(rowName(text, this._variant), this._variant !== 'classroot');
+    this._core.articleGestures?.captureBoardListLayer(rowName(text, this._variant), this._variant !== 'classroot', open);
     // A board whose title row hides its name is known by the entry (#361).
     if (this._variant !== 'classroot') noteBoardEntry(rowName(text, this._variant));
     this._freezeForTransaction();
     const self = this;
     const send = function() {
+      open.syncing = false;
+      // Left before PTT's cursor reached the row: PTT never left this list.
+      if (open.abandoned) return open.settle('left');
       self._enqueueLandingKey('\r', 'open-board', '進入看板逾時', {
-        enteringBoard: true
+        enteringBoard: true, open: open
       });
     };
     if (this._cursorOnSelection()) send();
-    else this._enqueueCursorSyncJump('open-sync-jump', send, function() {
-      // The board never opens: its article list slides back out.
-      self._core.articleGestures?.dropPendingLayer();
-      self._fail('進入看板逾時');
-    });
+    else {
+      open.syncing = true;
+      this._enqueueCursorSyncJump('open-sync-jump', send, function(reason) {
+        open.syncing = false;
+        // Left meanwhile. PTT slow to answer the cursor move is still on this
+        // list: a number and Enter only move its cursor there. Another screen
+        // in answer leaves where PTT is unknown.
+        if (open.abandoned) return open.settle(reason === 'timeout' ? 'left' : 'failed');
+        // The board never opens: its article list slides back out.
+        self._core.articleGestures?.dropPendingLayer();
+        self._fail('進入看板逾時');
+      });
+    }
+  },
+
+  // A Back left the board's page while it loaded (#450): no Enter goes out
+  // any more and the open's watchdog stops, so nothing flashes over the list
+  // revealed. An Enter already sent lands as any (_suspend, or the list it
+  // opened), and the stack brings PTT back from there. With no Enter sent,
+  // PTT is still on this list once its cursor move, if any, is answered.
+  _abandonOpen: function(open) {
+    if (this._frozenWatchdog) clearTimeout(this._frozenWatchdog);
+    this._frozenWatchdog = null;
+    if (open.entered) return;
+    this._queue.flushPendingKind(BRD_CMD_PREFIX + 'open-board');
+    if (!open.syncing) open.settle('left');
+  },
+
+  // The open left never reached PTT (#450): this list is PTT's page still,
+  // shown as it was, and presented for the page revealed to hand over to.
+  _resumeLeft: function(open) {
+    if (this._open !== open || this.state !== 'opening') return;
+    this._open = null;
+    this.state = 'active';
+    this._renderMode = 'buffer';
+    this._setLoading(false);
+    this._view.hideCursor();
+    this._forceRedraw();
+    this._presented();
+  },
+
+  // An open the reader left is still settling: nothing of it is a failure
+  // the reader is told of.
+  _openLeft: function() {
+    return !!this._open?.abandoned && this.state === 'opening';
   },
 
   _abortOpen: function(msg) {
@@ -2373,9 +2430,11 @@ BoardListSession.prototype = {
     const self = this;
     let landedCtx = null;
     let landed = null;
+    const open = opts?.open;
     this._queue.enqueue({
       keys: keys,
       kind: BRD_CMD_PREFIX + kind,
+      onSend: open ? function() { open.entered = true; } : undefined,
       expect: function(snap, facts) {
         landedCtx = facts ? facts.ctx : null;
         landed = facts || null;
@@ -2405,6 +2464,9 @@ BoardListSession.prototype = {
         self._openedAnother = !!(opts && opts.enteringBoard) && landedCtx !== 'menu';
       },
       onFail: function() {
+        // Left meanwhile (#450): the stack keeps the list revealed and says
+        // PTT did not follow; nothing flashes here.
+        if (open?.abandoned) return open.settle('failed');
         if (opts && opts.enteringBoard) self._core.articleGestures?.dropPendingLayer();
         self._fail(failMsg);
       }

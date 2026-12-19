@@ -10,12 +10,14 @@ const LOADING_OWNER = 'stackEntry';
 
 export class StackEntry {
   // `from` is the captured page the entry is opened from: its kind, live layer
-  // and title. `onEnd` runs once the motion is over.
-  constructor(core, from, onEnd) {
+  // and title. `onEnd` runs once the motion is over. `owner`: the open's
+  // OpenOwner (open_owner.js), which a Back while loading stops (#450).
+  constructor(core, from, onEnd, { owner = null } = {}) {
     this.core = core;
     this.from = from.kind;
     this.layer = from.layer;
     this.onEnd = onEnd;
+    this.owner = owner;
     // 'loading' until PTT answers ('answered') or the open fails ('failed').
     this.state = 'loading';
     this.arrived = false;
@@ -76,6 +78,22 @@ export class StackEntry {
   // Input for a page PTT has answered ends its slide in place.
   land() {
     if (this.state === 'answered') this.end();
+  }
+
+  // A Back while loading (#450): the page still blank slides back out from
+  // wherever it is, as the page left by that Back. The entry stops here, with
+  // no frame of its own, and hands over the surfaces it holds (still blank)
+  // and its underlay, which shows the page it was opened from; the caller
+  // releases them. `onEnd` does not run.
+  yield() {
+    clearTimeout(this.timer);
+    clearTimeout(this.bound);
+    cancelAnimationFrame(this.frame);
+    this.core.buf.removeEventListener('screenSettled', this.settled);
+    this.state = 'yielded';
+    this.core.view.setListLoading?.(false, LOADING_OWNER);
+    this.underlay.removeAttribute('data-stack-entry-underlay');
+    return { underlay: this.underlay, surfaces: this.surfaces };
   }
 
   end() {

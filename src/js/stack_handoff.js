@@ -113,6 +113,45 @@ export class Handoff {
     // did not follow, or search backtracking found its source gone. PTT's
     // real page takes over.
     this.final = false;
+    // The Back waits for an open the reader left to settle (deferSend, #450):
+    // PTT's screens meanwhile are that open's, not an answer.
+    this.deferred = false;
+  }
+
+  // The Back is sent later (#450): the page left was still opening, and PTT
+  // is brought back once that open settles (open_owner.js). The revealed
+  // layer is live meanwhile; PTT's screens answer nothing, and a silence of
+  // HANDOFF_TIMEOUT_MS stalls the layer. Call from the `send` given to start.
+  deferSend() {
+    this.deferred = true;
+    this.mark('deferred');
+  }
+
+  // The deferred Back can go now: `send()` sends it, or returns false while
+  // another operation owns the line, and is tried again within the handoff
+  // bound, which counts from now. From its own task, as a later Back's.
+  sendReady(send) {
+    if (this.ended || this.stalled || !this.deferred) return;
+    this.deferred = false;
+    this.sentAt = performance.now();
+    this.mark('ready');
+    const attempt = () => {
+      this.followTimer = null;
+      if (this.ended || this.stalled) return;
+      if (send()) return this.mark('sent', { level: this.level, target: this.target });
+      if (performance.now() - this.sentAt >= HANDOFF_TIMEOUT_MS) return this.end('timeout');
+      this.followTimer = setTimeout(attempt, HANDOFF_REACH_POLL_MS);
+    };
+    this.followTimer = setTimeout(attempt);
+    this.step();
+  }
+
+  // The open the deferred Back waited for failed: PTT's screen is not known,
+  // and no key is guessed. The layer stays as one PTT did not follow.
+  openFailed() {
+    if (this.ended || this.stalled || !this.deferred) return;
+    this.deferred = false;
+    this.end('unexpected');
   }
 
   // A debug recording keeps each handoff's timeline (#24): the send, each
@@ -769,7 +808,7 @@ export class Handoff {
   // article reopened by search backtracking.
   pagePresented(kind) {
     const core = this.core;
-    if (this.stalled || this.followTimer != null || this.presentedAt != null) return;
+    if (this.deferred || this.stalled || this.followTimer != null || this.presentedAt != null) return;
     // Search backtracking stopped on the board list instead of the article.
     if (this.target === PAGE.ARTICLE && kind === PAGE.ARTICLE_LIST) return this.end('unexpected');
     if (this.target && kind !== this.target) {
@@ -806,6 +845,12 @@ export class Handoff {
     const core = this.core;
     // The preceding answer can still settle before the next Back is sent.
     if (this.ended || this.stalled || this.followTimer != null || this.presentedAt != null) return;
+    // PTT is still settling the open left (deferSend): each screen it shows
+    // restarts the silence bound.
+    if (this.deferred) {
+      this.sentAt = performance.now();
+      return this.step();
+    }
     // A pause PTT answered Back with, or the answer to the key dismissing it
     // (#189, back_pause_hold.js): the revealed page stays while PTT goes on to
     // the list. PTT left the route the stack describes on the way.

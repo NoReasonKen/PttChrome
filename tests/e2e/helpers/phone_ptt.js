@@ -997,6 +997,27 @@ async function releasePtt(page, { thenHold = false } = {}) {
     s.hold = thenHold;
   }, thenHold);
 }
+// From the first send after which PTT is where `when` says, PTT's answers are
+// held: that send's answer and every later one, until releasePtt. `when` is
+// plain data, every given field to match once PTT's state has taken the send:
+// `surface` (as pttWhere), `depth` (board lists open), `sent` (a RegExp's source
+// text the send's bytes match). Resolves once installed; `heldAnswers` tells when the
+// first answer is held.
+async function holdFrom(page, when) {
+  const { surface, depth, sent } = when;
+  await page.evaluate(({ surface, depth, sent }) => {
+    const send = window.__stubWSSent;
+    window.__stubWSSent = bytes => {
+      send(bytes);
+      const s = window.__phonePtt.state;
+      if (surface != null && s.surface !== surface) return;
+      if (depth != null && s.stack.length !== depth) return;
+      if (sent != null && !new RegExp(sent).test(bytes)) return;
+      s.hold = true;
+      window.__stubWSSent = send;
+    };
+  }, { surface, depth, sent });
+}
 const heldAnswers = page => page.evaluate(() => window.__phonePtt.state.held.length);
 const sentCount = page => page.evaluate(() => window.__phonePtt.state.sent.length);
 const sentSince = (page, from) => page.evaluate(from => window.__phonePtt.state.sent.slice(from)
@@ -1382,7 +1403,7 @@ async function swipeBack(page) {
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
   bootPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls,
-  holdPtt, releasePtt, heldAnswers, sentCount, sentSince, quiet,
+  holdPtt, releasePtt, holdFrom, heldAnswers, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack,
   watchFor, watched, expectContiguous,
