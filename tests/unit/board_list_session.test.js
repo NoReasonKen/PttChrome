@@ -1912,12 +1912,25 @@ describe("an open the reader left while the board's page loaded", () => {
     expect(h.dropped).toBe(0);
   });
 
-  test("a cursor move that fails after the Back settles the open failed", () => {
+  test("a cursor move answered with another screen after the Back settles the open failed", () => {
     const h = opening({ serverNum: 12 });
     h.owner.abandon();
-    h.cmd("open-sync-jump").onFail();
+    h.cmd("open-sync-jump").onFail("miss", {});
     expect(h.owner.result).toEqual({ on: "failed" });
     expect(h.cmd("open-board")).toBeUndefined();
+    expect(h.hints).toEqual([]);
+  });
+
+  // PTT slow to answer the cursor move: no key that leaves the list went out,
+  // so PTT is still on it, and the list the Back revealed is PTT's page again.
+  test("a cursor move PTT has not answered when the queue gives up still leaves PTT on the list", () => {
+    const h = opening({ serverNum: 12 });
+    h.owner.abandon();
+    h.cmd("open-sync-jump").onFail("timeout");
+    expect(h.owner.result).toEqual({ on: "left" });
+    expect(h.cmd("open-board")).toBeUndefined();
+    h.owner.resumeLeft();
+    expect(h.s.state).toBe("active");
     expect(h.hints).toEqual([]);
   });
 

@@ -2295,9 +2295,9 @@ BoardListSession.prototype = {
         self._serverNum = num;
         onSynced();
       },
-      onFail: function() {
+      onFail: function(reason) {
         self._serverNum = null;
-        onFail();
+        onFail(reason);
       }
     });
   },
@@ -2341,10 +2341,12 @@ BoardListSession.prototype = {
     if (this._cursorOnSelection()) send();
     else {
       open.syncing = true;
-      this._enqueueCursorSyncJump('open-sync-jump', send, function() {
+      this._enqueueCursorSyncJump('open-sync-jump', send, function(reason) {
         open.syncing = false;
-        // Left meanwhile: where PTT is, is not known.
-        if (open.abandoned) return open.settle('failed');
+        // Left meanwhile. PTT slow to answer the cursor move is still on this
+        // list: a number and Enter only move its cursor there. Another screen
+        // in answer leaves where PTT is unknown.
+        if (open.abandoned) return open.settle(reason === 'timeout' ? 'left' : 'failed');
         // The board never opens: its article list slides back out.
         self._core.articleGestures?.dropPendingLayer();
         self._fail('進入看板逾時');

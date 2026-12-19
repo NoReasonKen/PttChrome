@@ -16,7 +16,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const {
   bootPhonePtt, boardCard, cardWith, tapCard, pttWhere, holdFrom, releasePtt, heldAnswers, sentCount, sentSince,
-  quiet, readerSees, topRow, shownRows, watchFor, watched, BOARD_LAYER
+  quiet, readerSees, topRow, shownRows, watchFor, watched, androidBack, BOARD_LAYER
 } = require('../helpers/phone_ptt');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 
@@ -32,7 +32,7 @@ const NOT_FOLLOWED = /PTT 沒有跟著|PTT did not follow/;
 const LEFT = '\x1b[D';
 
 const BACKS = {
-  'Android Back': page => page.goBack(),
+  'Android Back': page => androidBack(page),
   'the Android host Back': page => page.evaluate(() => window.pttHostBack()),
   'a Back key': page => ptt.sendKey(page, 'ArrowLeft')
 };
@@ -107,8 +107,9 @@ for (const [name, back] of Object.entries(BACKS)) {
       await tapCard(page, card);
       await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
       const before = await sentCount(page);
-      await watchFor(page, 'revealed', seesBoards, { arg: CLASS_ROWS, max: 5000 });
       await watchArticles(page);
+      // Timed from just before the Back, as the reader would.
+      await watchFor(page, 'revealed', seesBoards, { arg: CLASS_ROWS, max: 5000 });
       await back(page);
       expect(await watched(page, 'revealed'), 'the board list shows within a second').toBeLessThan(1000);
       // PTT is still held: nothing more went out, the Enter least of all.
@@ -157,8 +158,11 @@ test('two Backs while a board opens show the board list below, and PTT follows t
   await tapCard(page, boardCard(page, 'InGroup'));
   await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
   await watchFor(page, 'deeper', seesBoards, { arg: CLASS_ROWS, max: 5000 });
-  await page.goBack();
-  await page.goBack();
+  // As the Android shell does: a Back goes to the page's history only while
+  // the history guard's entry is there; page.goBack() issued before the guard
+  // has restored it after the first Back does nothing.
+  await androidBack(page);
+  await androidBack(page);
   expect(await watched(page, 'deeper'), 'the class list shows within a second').toBeLessThan(1000);
   await releasePtt(page);
   await settledOnBoardList(page, 1, CLASS_ROWS);
@@ -171,7 +175,7 @@ test('a tap on the board list a Back showed while a board opened opens that boar
   await holdFrom(page, { surface: 'articleList' });
   await tapCard(page, boardCard(page, 'Other'));
   await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
-  await page.goBack();
+  await androidBack(page);
   const layerCard = page.locator(`${BOARD_LAYER} .listCard[data-list-board="Noted"]`).first();
   await expect(layerCard).toBeVisible();
   // Once the slide has ended, as for any Back (mobile_stack_board_reveal):
@@ -189,10 +193,10 @@ test('PTT silent after the Enter: the board list stays, says PTT did not follow,
   await holdFrom(page, { surface: 'articleList' });
   await tapCard(page, boardCard(page, 'InGroup'));
   await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
-  await page.goBack();
+  await androidBack(page);
   await expect.poll(() => page.evaluate(seesBoards, GROUP_ROWS)).toBe(true);
   await expect.poll(async () => (await recordedHints(page)).some(h => NOT_FOLLOWED.test(h)), { timeout: 15000 }).toBe(true);
   await watchFor(page, 'deeper', seesBoards, { arg: CLASS_ROWS, max: 5000 });
-  await page.goBack();
+  await androidBack(page);
   expect(await watched(page, 'deeper'), 'the class list shows within a second').toBeLessThan(1000);
 });
