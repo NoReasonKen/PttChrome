@@ -1,0 +1,38 @@
+name: Update PR branches
+
+# dev requires PRs to be up to date, so a PR with auto-merge armed stalls whenever dev advances.
+# On each push to dev, merge dev into every open, non-draft, same-repo PR that targets dev and has
+# auto-merge enabled (update-branch API: server-side merge, never resolves conflicts; a conflicting
+# PR gets one comment and is left alone). Logic: scripts/update-pr-branches.mjs.
+#
+# Needs repository secret PR_UPDATE_TOKEN (fine-grained PAT, this repo only, Contents: write and
+# Pull requests: write). A push made with GITHUB_TOKEN does not trigger workflow runs, so CI would
+# never start on the updated branch and auto-merge would wait forever. Without the secret the job
+# logs a notice and succeeds without touching any PR.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Queue overlapping dev pushes instead of cancelling: each run reads the then-current PR list.
+concurrency:
+  group: update-pr-branches
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Update behind PR branches
+        env:
+          PR_UPDATE_TOKEN: ${{ secrets.PR_UPDATE_TOKEN }}
+          GH_TOKEN: ${{ secrets.PR_UPDATE_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/update-pr-branches.mjs
