@@ -9,6 +9,7 @@
 //
 // PTT is the controlled PTT of helpers/phone_ptt.js; no live PTT.
 const { test, expect } = require('@playwright/test');
+const ptt = require('../helpers/ptt');
 const {
   bootPhonePtt, reconnectPhonePtt, cardWith, tapCard, tapAt, pttWhere, pttPolls, quiet, readerSees, homeSees, androidBack, appBar
 } = require('../helpers/phone_ptt');
@@ -62,12 +63,13 @@ const routeIdle = page => expect.poll(() => page.evaluate(() => !window.__app.ai
 // From now on PTT took the question's answer `times` times: Ctrl-C, no other
 // key (nothing typed into the field but the home batch's backtick), nothing
 // voted, and the reader never saw the question.
-async function declined(page, board, times, { failureExpected = false } = {}) {
+async function declined(page, board, times, { failureExpected = false, native = false } = {}) {
   const polls = await pttPolls(page);
   expect(polls.answers, 'PTT took 晚點再說').toEqual(Array(times).fill({ board, answer: '' }));
   expect(polls.keys.filter(k => k !== '`'), 'the key sent on the question is one Ctrl-C each').toEqual(Array(times).fill('\x03'));
   expect(polls.votes, 'nothing voted').toEqual([]);
-  expect(await page.evaluate(() => window.__questionShown), 'the question never showed').toBe(false);
+  // With easy reading off the grid is the reader's screen, so the question does paint there.
+  if (!native) expect(await page.evaluate(() => window.__questionShown), 'the question never showed').toBe(false);
   if (failureExpected) return;
   const failed = (await hints(page)).filter(h => /失敗|failed|沒有跟著|did not follow/i.test(h));
   expect(failed, 'no failure message').toEqual([]);
@@ -110,6 +112,26 @@ test('the agent tool\'s board entry (nothing in the app screens starts it) ends 
   await routeHintThenPollHint(page, '已進入 Polled', 1200);
   await declined(page, 'Polled', 1);
   await guardOn(page);
+});
+
+// With easy reading off the reader is on PTT's own screens already: the hint
+// is the short text, without the advice on how to vote. The same board entry,
+// after the preference is turned off.
+test('the board entry with easy reading off: one Ctrl-C, the short poll hint only', async ({ page }) => {
+  await startOnDashboard(page);
+  await ptt.applyPrefs(page, { enableEasyReading: false });
+  // Native screens are expected with easy reading off: the guard does not apply.
+  await guardOff(page);
+  await page.evaluate(() => { window.__done = null; window.__app.aidNavigation.startBoard('Polled', {}, r => { window.__done = r; }); });
+  await expect.poll(() => page.evaluate(() => window.__done)).toEqual({ ok: true });
+  await pttOn(page, 'articleList', 'Polled');
+  const [short, long] = await page.evaluate(() => [window.__i18n('boardPoll_runningNative'), window.__i18n('boardPoll_running')]);
+  expect(short).not.toBe(long);
+  await expect.poll(async () => (await hints(page)).includes(short), { timeout: 15000 }).toBe(true);
+  await routeIdle(page);
+  const poll = (await hints(page)).filter(h => h === short || h === long);
+  expect(poll, 'the short text once, never the long one').toEqual([short]);
+  await declined(page, 'Polled', 1, { native: true });
 });
 
 test('Back from an article of another board brings PTT to the board\'s list: the hint, one Ctrl-C', async ({ page }) => {
@@ -169,6 +191,30 @@ test('a deep link to an article that is not there: the failure notice, then the 
   expect(log[poll].at - log[notice].at, 'the poll hint waits out the notice').toBeGreaterThanOrEqual(log[notice].ms - 100);
   expect(log.filter(h => h.t === running), 'once').toHaveLength(1);
   await declined(page, 'Polled', 1, { failureExpected: true });
+});
+
+// The same missing article with easy reading off (the phone's native mode):
+// the failure notice, then the short poll hint, never the long one.
+test('a deep link to an article that is not there, easy reading off: the failure notice, then the short poll hint', async ({ page }) => {
+  await startOnDashboard(page);
+  await ptt.applyPrefs(page, { enableEasyReading: false });
+  const aid = await aidOfArticle(page, 'Polled', 7);
+  const missing = aid.slice(0, 7) + (aid[7] === 'A' ? 'B' : 'A');
+  await page.evaluate(([aid]) => { window.location.hash = '#Polled/' + aid; }, [missing]);
+  await pttOn(page, 'listBox', 'Polled');
+  await routeIdle(page);
+  const [short, long] = await page.evaluate(() => [window.__i18n('boardPoll_runningNative'), window.__i18n('boardPoll_running')]);
+  expect(short).not.toBe(long);
+  await expect.poll(async () => (await page.evaluate(() => window.__hintLog)).some(h => h.t === short), { timeout: 15000 }).toBe(true);
+  const log = await page.evaluate(() => window.__hintLog);
+  const notice = log.findIndex(h => h.t.includes('找不到文章'));
+  const poll = log.findIndex(h => h.t === short);
+  expect(notice, 'the failure notice shows first').toBeGreaterThanOrEqual(0);
+  expect(poll, 'then the short poll hint').toBeGreaterThan(notice);
+  expect(log[poll].at - log[notice].at, 'the poll hint waits out the notice').toBeGreaterThanOrEqual(log[notice].ms - 100);
+  expect(log.filter(h => h.t === short), 'once').toHaveLength(1);
+  expect(log.filter(h => h.t === long), 'never the long text').toHaveLength(0);
+  await declined(page, 'Polled', 1, { failureExpected: true, native: true });
 });
 
 test('an article-code jump from inside an article lands in the article, no hint', async ({ page }) => {
