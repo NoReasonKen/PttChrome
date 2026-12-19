@@ -442,6 +442,10 @@ AidNavigation.prototype = {
     this._history.abort();
     this._updateBackButton();
     failed('AID 跳文失敗：');
+    // A missing article leaves the reader on the board's list: the poll the
+    // route declined on the way is told after the failure notice.
+    if (extra.missed && this._pollDeclined && !overArticle && !quiet && !this._quietEnd)
+      pollHint(this._view);
     this._endRun({ ok: false, error: msg, ...extra });
   },
 
@@ -1623,6 +1627,7 @@ AidNavigation.prototype = {
   // Shared entry for every run: lock input, put the REAL native screen on
   // screen, then pick the fast (in-article s) or slow (escape preamble) path.
   _begin: function(run) {
+    this._pollDeclined = false;
     this._takeOver({ keepsListing: run.target.kind === 'num' && !run.target.subList });
 
     // Already where the escape preamble would have taken us. Skipping it is not
@@ -2059,7 +2064,10 @@ AidNavigation.prototype = {
   },
 
   _onBoardLanding: function(run, result, round) {
-    if (result.poll) run.declinedPoll = true;
+    if (result.poll) {
+      run.declinedPoll = true;
+      this._pollDeclined = true;
+    }
     if (result.landed) {
       this._enqueueMiddle(run);
       return;

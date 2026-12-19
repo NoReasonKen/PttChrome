@@ -199,7 +199,10 @@ export const POLL_HINT_MS = 4000;
 export function pollHint(view) {
   // After the hint the route ends with, not over it.
   const flash = view?.flashListHintNext || view?.flashListHint;
-  flash?.call(view, i18n('boardPoll_running'), POLL_HINT_MS);
+  // With easy reading off the reader is on PTT's own screens already: no
+  // advice on how to vote there.
+  const key = easyReadingOn(readValuesWithDefault()) ? 'boardPoll_running' : 'boardPoll_runningNative';
+  flash?.call(view, i18n(key), POLL_HINT_MS);
 }
 
 export function BoardNoteSkip(core, view, termBuf, queue) {

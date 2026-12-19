@@ -62,12 +62,13 @@ const routeIdle = page => expect.poll(() => page.evaluate(() => !window.__app.ai
 // From now on PTT took the question's answer `times` times: Ctrl-C, no other
 // key (nothing typed into the field but the home batch's backtick), nothing
 // voted, and the reader never saw the question.
-async function declined(page, board, times) {
+async function declined(page, board, times, { failureExpected = false } = {}) {
   const polls = await pttPolls(page);
   expect(polls.answers, 'PTT took 晚點再說').toEqual(Array(times).fill({ board, answer: '' }));
   expect(polls.keys.filter(k => k !== '`'), 'the key sent on the question is one Ctrl-C each').toEqual(Array(times).fill('\x03'));
   expect(polls.votes, 'nothing voted').toEqual([]);
   expect(await page.evaluate(() => window.__questionShown), 'the question never showed').toBe(false);
+  if (failureExpected) return;
   const failed = (await hints(page)).filter(h => /失敗|failed|沒有跟著|did not follow/i.test(h));
   expect(failed, 'no failure message').toEqual([]);
 }
@@ -147,6 +148,27 @@ test('a deep link to an article of the board, from the main menu: lands in the a
   await quiet(page);
   expect(await pollHints(page), 'no hint in an article').toBe(0);
   await declined(page, 'Polled', 1);
+});
+
+// The article is gone: the route stops on the board's list (PTT's own message
+// box over it, the notice says so) and the poll hint follows the failure notice.
+test('a deep link to an article that is not there: the failure notice, then the poll hint', async ({ page }) => {
+  await startOnDashboard(page);
+  const aid = await aidOfArticle(page, 'Polled', 7);
+  const missing = aid.slice(0, 7) + (aid[7] === 'A' ? 'B' : 'A');
+  await page.evaluate(([aid]) => { window.location.hash = '#Polled/' + aid; }, [missing]);
+  await pttOn(page, 'listBox', 'Polled');
+  await routeIdle(page);
+  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+  await expect.poll(async () => (await page.evaluate(() => window.__hintLog)).some(h => h.t === running), { timeout: 15000 }).toBe(true);
+  const log = await page.evaluate(() => window.__hintLog);
+  const notice = log.findIndex(h => h.t.includes('找不到文章'));
+  const poll = log.findIndex(h => h.t === running);
+  expect(notice, 'the failure notice shows first').toBeGreaterThanOrEqual(0);
+  expect(poll, 'then the poll hint').toBeGreaterThan(notice);
+  expect(log[poll].at - log[notice].at, 'the poll hint waits out the notice').toBeGreaterThanOrEqual(log[notice].ms - 100);
+  expect(log.filter(h => h.t === running), 'once').toHaveLength(1);
+  await declined(page, 'Polled', 1, { failureExpected: true });
 });
 
 test('an article-code jump from inside an article lands in the article, no hint', async ({ page }) => {
