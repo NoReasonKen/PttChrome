@@ -2238,6 +2238,15 @@ TermView.prototype = {
     });
   },
 
+  // Whether the grid on screen is an old frame app-driven navigation keeps:
+  // it holds PTT's grid frames back (the held branch of redraw), so nothing
+  // PTT sends now replaces that frame until a page (the list's window, an
+  // article) is drawn or the navigation ends. A cover over the grid (the home
+  // dashboard) lifted now would uncover it.
+  showsHeldGrid: function() {
+    return !!this._gridRender && this._wantSurface !== 'list' && this._navigationHeld();
+  },
+
   // Whether app-driven navigation runs (see the held branch of redraw).
   _navigationHeld: function() {
     var app = this.bbscore;
