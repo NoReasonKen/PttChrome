@@ -134,14 +134,19 @@ int __wrap_svc_connect(const char *sock_path)
     return sv[0];
 }
 
-// The passwd file lives at an absolute BBSHOME path the driver cannot write, and
-// upstream exits when it is missing. The mail entry keeps the few accounts it
-// needs in a table and answers passwd_query/passwd_load_user (generate.sh wraps
-// both; passwd_load_user calls passwd_query inside passwd.o, which a wrap cannot
-// reach, so it is wrapped too).
-#define MAX_PW 32
-static userec_t pw_table[MAX_PW]; // indexed by uid - 1, like the passwd file
-static int pw_count = 0;      // highest uid with a record
+// The account records live in person.svc (ptt/pttbbs a99d0180; before it, the
+// .PASSWDS file at an absolute BBSHOME path the driver cannot write). The mail
+// entry keeps the few records it needs in a table by person ID and answers
+// passwd_query/passwd_load_user as person.svc would (generate.sh wraps both;
+// passwd_load_user calls passwd_query inside passwd.o, which a wrap cannot reach,
+// so it is wrapped too).
+#ifndef PERM_ACCEPTED
+#define PERM_ACCEPTED PERM_LOGINOK // renamed in ptt/pttbbs e3463855
+#endif
+#define OTHER_LEVEL (PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | PERM_ACCEPTED | PERM_READMAIL)
+#define MAX_PW 32 // accounts: moderators, tester and the U rows
+static userec_t pw_table[MAX_PW]; // indexed by person ID - 1
+static int pw_count = 0;      // highest person ID with a record
 
 int __wrap_passwd_query(int num, userec_t *buf)
 {
@@ -182,8 +187,9 @@ static char wb_from[MAX_WB][IDLEN + 1];
 static char wb_text[MAX_WB][76];
 static int wb_count = 0;
 
-// 寄件人各佔一個 SHM->uinfo（在線）。PTT 的水球由 ipc.svc 送到收件人的連線，mbbsd 收到時
-// 呼叫 chat.c#chat_on_msg_deliver（ptt/pttbbs dc1e813e 起 SHM 的 msgs[] 不再使用）；driver
+// 寄件人各佔一個 UTMP->uinfo（在線；ptt/pttbbs 78c16c9b 起不在 SHM）。PTT 的水球由 ipc.svc
+// 送到收件人的連線，mbbsd 收到時呼叫 chat.c#chat_on_msg_deliver（ptt/pttbbs dc1e813e 起
+// SHM 的 msgs[] 不再使用）；driver
 // 沒有 ipc.svc，照 IPC 封包（ipc_chatmsg_t）的欄位直接交給它。
 static void inject_waterballs(void)
 {
@@ -191,11 +197,11 @@ static void inject_waterballs(void)
     for (int i = 0; i < wb_count; i++) {
         int slot = 0;
         for (int u = 1; u <= users; u++)
-            if (strcmp(SHM->uinfo[u].userid, wb_from[i]) == 0)
+            if (strcmp(UTMP->uinfo[u].userid, wb_from[i]) == 0)
                 slot = u;
         if (!slot) {
             slot = ++users;
-            userinfo_t *u = &SHM->uinfo[slot];
+            userinfo_t *u = &UTMP->uinfo[slot];
             STRLCPY(u->userid, wb_from[i]);
             u->pid = 10000 + slot;
             u->chatmsg = CHATMSG_ON;
@@ -204,7 +210,7 @@ static void inject_waterballs(void)
         memset(&w, 0, sizeof(w));
         STRLCPY(w.from_userid, wb_from[i]);
         STRLCPY(w.to_userid, currutmp->userid);
-        w.from_pid = SHM->uinfo[slot].pid;
+        w.from_pid = UTMP->uinfo[slot].pid;
         w.from_uslot = slot;
         w.msgmode = MSGMODE_WRITE;
         w.timestamp = FIXED_NOW;
@@ -215,25 +221,57 @@ static void inject_waterballs(void)
     }
 }
 
-// 板主是 bh->moderators 裡的 uid（1 起算），顯示時照 common/bbs/cache.c#board_format_moderators
-// 從 SHM->userid 查名字：同一個 ID 只登記一次，種子的 "a/b" 依序成為第 1、2 位板主。
-static int users = 0;
+// Accounts live in person.svc since ptt/pttbbs a99d0180, and everyone finds
+// them by userid or person ID in its read-only person SHM (person_shm.h;
+// searchuser, getuserid and board moderators all go through it). The driver
+// makes a person SHM of its own with upstream's writer (person_shm_make/put)
+// under a name of this process, maps it as a reader, and unlinks the name at
+// once: the mappings stay, and nothing is left behind however the driver ends
+// (capture.mjs may SIGKILL it).
+static uint32_t persons = 0; // the highest person ID given
+
+static void make_person_shm(void)
+{
+    char name[64];
+    snprintf(name, sizeof(name), "/ptt-src-screens.%d", (int)getpid());
+    person_shm_set_name(name);
+    if (person_shm_make(MAX_PW) < 0)
+        die("person_shm_make");
+    person_shm_set_ready(1);
+    if (!person_shm_ready())
+        die("person_shm map");
+    bbs_shm_unlink(name);
+}
+
+// The person ID of userid, given the next one when it has no account yet.
+static uint32_t person_of(const char *userid, unsigned int level)
+{
+    uint32_t id = person_find(userid, NULL);
+    if (id)
+        return id;
+    if (persons >= MAX_PW)
+        die("too many accounts");
+    person_shm_entry_t e;
+    memset(&e, 0, sizeof(e));
+    e.person_id = ++persons;
+    e.published = 1000000;
+    e.bbs_userlevel = level;
+    STRLCPY(e.userid, userid);
+    if (person_shm_put(&e) < 0)
+        die("person_shm_put");
+    return e.person_id;
+}
+
+// 板主是 bh->moderators 裡的 user_t（PERSON_TAG | person ID，upstream 的 user_set_person），
+// 顯示時照 common/bbs/cache.c#board_format_moderators 從 person SHM 查名字：
+// 同一個 ID 只登記一次，種子的 "a/b" 依序成為第 1、2 位板主。
 static void seed_moderators(boardheader_t *bh, const char *list)
 {
     char buf[IDLEN * MAX_BMs + MAX_BMs];
     STRLCPY(buf, list);
     int m = 0;
-    for (char *id = strtok(buf, "/"); id && m < MAX_BMs; id = strtok(NULL, "/")) {
-        int uid = 0;
-        for (int u = 1; u <= users; u++)
-            if (strcmp(SHM->userid[u - 1], id) == 0)
-                uid = u;
-        if (!uid) {
-            uid = ++users;
-            strlcpy(SHM->userid[uid - 1], id, IDLEN + 1);
-        }
-        bh->moderators[m++].unum = uid;
-    }
+    for (char *id = strtok(buf, "/"); id && m < MAX_BMs; id = strtok(NULL, "/"))
+        user_set_person(&bh->moderators[m++], person_of(id, OTHER_LEVEL));
 }
 
 // Mail entry: accounts that exist (U rows) and the mails of tester's mailbox (M rows).
@@ -418,22 +456,24 @@ static void seed(const char *path)
 }
 
 // Registers the accounts of the mail entry (tester first, then the U rows) the way
-// upstream finds them: SHM->userid plus the user hash, and a passwd record each.
+// upstream finds them: an entry in the person SHM, and a record each.
 static void register_mail_users(void)
 {
-    memset(SHM->hash_head, 0xff, sizeof(SHM->hash_head));
-    memset(SHM->next_in_hash, 0xff, sizeof(SHM->next_in_hash));
     for (int i = -1; i < mail_user_count; i++) {
         const char *id = i < 0 ? "tester" : mail_users[i];
-        if (users >= MAX_PW) die("too many accounts");
-        int uid = ++users;
-        if (i < 0) usernum = uid;
-        add_to_uhash(uid - 1, id);
-        userec_t *u = &pw_table[uid - 1];
-        pw_count = uid;
+        unsigned int level = i < 0 ? pwcuser.userlevel : OTHER_LEVEL;
+        uint32_t person = person_of(id, level);
+        if (i < 0) {
+            usernum = person;
+            pwcuser.person_id = person;
+        }
+        userec_t *u = &pw_table[person - 1];
+        if ((int)person > pw_count)
+            pw_count = person;
         memset(u, 0, sizeof(*u));
+        u->person_id = person;
         STRLCPY(u->userid, id);
-        u->userlevel = i < 0 ? pwcuser.userlevel : PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | PERM_LOGINOK | PERM_READMAIL;
+        u->userlevel = level;
         u->firstlogin = 1000000;
         u->numlogindays = 1000;
         u->lastlogin = FIXED_NOW;
@@ -458,11 +498,19 @@ int main(int argc, char *argv[])
     SHM->loaded = 1;
     SHM->Ptouchtime = 1;
     bcache = SHM->bcache;
+    // The sessions online have their own SHM since ptt/pttbbs 78c16c9b
+    // (utmp_shm.h, made by utmp.svc); a calloc'd one stands in, as for SHM.
+    UTMP = calloc(1, sizeof(utmp_shm_t));
+    if (!UTMP) die("calloc utmp");
+    UTMP->version = UTMP_SHM_VERSION;
+    UTMP->size = sizeof(utmp_shm_t);
+    UTMP->ready = 1;
+    make_person_shm();
 
-    currutmp = &SHM->uinfo[0];
+    currutmp = &UTMP->uinfo[0];
     STRLCPY(pwcuser.userid, "tester");
     STRLCPY(currutmp->userid, "tester");
-    pwcuser.userlevel = PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | PERM_LOGINOK;
+    pwcuser.userlevel = PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | PERM_ACCEPTED;
     currutmp->pid = getpid();
     now = FIXED_NOW;
     login_start_time = FIXED_NOW;
@@ -490,7 +538,7 @@ int main(int argc, char *argv[])
         // (bbs.c#do_reply → mail.c#mail_reply finds the author's account).
         if (mail_user_count) {
             register_mail_users();
-            currutmp->uid = usernum;
+            currutmp->person_id = usernum;
         }
         if (enter_board(entry + 5) < 0) die("enter_board");
         Read();
@@ -506,7 +554,7 @@ int main(int argc, char *argv[])
         // m_read needs PERM_READMAIL; only this entry gets it, so no other screen changes.
         pwcuser.userlevel |= PERM_READMAIL;
         register_mail_users();
-        currutmp->uid = usernum;
+        currutmp->person_id = usernum;
         // Upstream keeps the new-mail alert per session (mail.c#alerts_get) and
         // derives it from unread mail in the mailbox on first use; the seeded
         // mails must not turn the title bar into 「你有新信件」 (only menu:newmail does).
