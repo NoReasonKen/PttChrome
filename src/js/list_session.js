@@ -114,6 +114,7 @@ import {
   isBoardListCommandKind
 } from './list_render_owner';
 import { PAGE } from './page_stack';
+import { OpenOwner } from './open_owner';
 import { searchKeyOpensSheet } from './article_search';
 import { selectedUserId } from './user_list';
 import { queryUser, promptUserQuery, queryAuthor } from './user_query';
@@ -1168,6 +1169,9 @@ export function ListSession(core, view, termBuf, queue) {
   // Article number WE opened (set in _beginOpen). Unlike _selectedNum this is
   // never a stale echo of a cursor that moved natively — see currentAnchor.
   this._openedNum = null;
+  // The OpenOwner of the article open a Back may leave while its page loads
+  // (#453, _leavableOpen), or null.
+  this._open = null;
   this._selectedPinnedKey = null; // pinned-row selection (title key)
   this._topNum = null; // 捲動錨：視口頂端那一列的文章編號
   // 視口頂端是置底列（無編號）時的錨。與 _topNum 互斥，同 _selectedPinnedKey。
@@ -3829,6 +3833,8 @@ ListSession.prototype = {
         self._core.listResize.fail();
         return;
       }
+      // An open a Back left settles by itself (#453).
+      if (self._open?.pending && self.state === 'opening') return;
       if (self._renderMode === 'frozen' || self.state === 'opening')
         self._fail('指令逾時');
     }, ms);
@@ -5137,8 +5143,6 @@ ListSession.prototype = {
   _beginOpen: function() {
     const num = this._selectedNum;
     if (num == null) return;
-    this._core.articleGestures?.captureListLayer();
-    this._cancelScroll(); // 同 _freezeForTransaction
     // Active last-read teaching: opening this article sets the server's
     // currtitle to its subject (bbs.c:2424) — capture it now so the return
     // frame needn't be relied on (partial frames may show no styled row).
@@ -5170,6 +5174,11 @@ ListSession.prototype = {
             around: heldTwinContext(this._termBuf.listLines, this._termBuf.listLineNums, lrIdx)
           })
         : null;
+    // A Back while the article's page loads leaves a located open (#453,
+    // open_owner.js): no Enter goes out after it.
+    const leavable = target ? this._leavableOpen() : (this._open = null);
+    this._core.articleGestures?.captureListLayer(leavable);
+    this._cancelScroll(); // 同 _freezeForTransaction
     let dirLanded = null;
     let landed = null;
     // The article WE are opening, by the number the list shows — the only
@@ -5190,7 +5199,7 @@ ListSession.prototype = {
     this._expediteBackground();
     const self = this;
     this._locatedOpen = null;
-    if (target) return this._openLocated(target, rowContext, lrSubject);
+    if (target) return this._openLocated(target, rowContext, lrSubject, leavable);
     this._enqueue({
       keys: String(num) + '\r',
       kind: 'open-jump',
@@ -5271,11 +5280,15 @@ ListSession.prototype = {
   _beginOpenPinned: function() {
     this._cancelScroll(); // 同 _beginOpen
     const key = this._selectedPinnedKey;
+    this._open = null;
     if (!this._canPinnedCursorSync()) {
       this._openFailed();
       return;
     }
-    this._core.articleGestures?.captureListLayer();
+    // A Back while the article's page loads stops the open before its Enter
+    // (#453, open_owner.js).
+    const leavable = this._leavableOpen();
+    this._core.articleGestures?.captureListLayer(leavable);
     this._renderMode = 'frozen';
     this._setLoading(true);
     this._armFrozenWatchdog();
@@ -5297,13 +5310,27 @@ ListSession.prototype = {
         break;
       }
     }
-    const fail = function() {
+    // Left by a Back meanwhile: PTT slow to answer a cursor move is still on
+    // this list; PTT slow to answer the Enter may still open the article
+    // (waitsForArticle); any other answer leaves its screen unknown.
+    const fail = function(reason) {
+      if (leavable.pending) {
+        if (waitsForArticle(leavable, reason === 'timeout')) return;
+        return self._endLeftOpen(leavable, !leavable.entered && reason === 'timeout');
+      }
       self._openFailed();
     };
     const enqueueEnter = function() {
+      // Left before PTT's cursor reached the row: no Enter, PTT is on this
+      // list, its cursor on the pinned row.
+      if (leavable.abandoned) return self._endLeftOpen(leavable, true);
+      leavable.enterQueued = true;
       self._enqueue({
         keys: '\r',
         kind: 'open-enter',
+        onSend: function() {
+          leavable.entered = true;
+        },
         expect: function(snap, facts) {
           return facts.kind === 'article';
         },
@@ -5346,8 +5373,8 @@ ListSession.prototype = {
     this._serverNum = null;
     let parkY = -1;
     let targetY = -1;
-    const fail = function() {
-      onFail();
+    const fail = function(reason) {
+      onFail(reason);
     };
     const synced = function() {
       onSynced();
@@ -5435,14 +5462,21 @@ ListSession.prototype = {
   // Opens the article row `target` (openLocateTarget) where PTT lists it now:
   // located by its row identity and confirmed on PTT's screen, then Enter
   // (expect: article), sent at once after the confirmation.
-  _openLocated: function(target, rowContext, lrSubject) {
+  // `leavable`: the open's OpenOwner (#453): once a Back has left the
+  // article's page, the Enter does not go out (locate's act guard `when`).
+  _openLocated: function(target, rowContext, lrSubject, leavable = null) {
     const self = this;
     const enter = {
       keys: '\r',
       kind: 'open-enter',
       // No fullRepaint: entering an article always repaints by itself.
       fullRepaint: false,
-      expect: facts => facts.kind === 'article'
+      expect: facts => facts.kind === 'article',
+      when: () => {
+        if (leavable?.abandoned) return false;
+        if (leavable) leavable.entered = true;
+        return true;
+      }
     };
     // A newer open supersedes this run, which then ends: it speaks for the
     // open that started it only.
@@ -5451,14 +5485,68 @@ ListSession.prototype = {
       if (self._locatedOpen !== open) return;
       self._locatedOpen = null;
       self._frozenStepBudgetMs = 0;
+      // Left by a Back and opened all the same: the article, once bound,
+      // settles the open (article_gestures.js#bindListLayer).
       if (result.arrived) {
         self._view.adoptListRowContext(rowContext);
         self.noteLastRead(lrSubject);
         return;
       }
+      if (leavable?.pending) {
+        if (waitsForArticle(leavable, result.reason === NOT_ARRIVED.TIMEOUT)) return;
+        return self._endLeftOpen(leavable, leftOnList(leavable, result));
+      }
       self._openNotLocated(result);
     });
     if (!started) this._openFailed();
+  },
+
+  // An open of the selected article that a Back may leave while the
+  // article's page loads (#453, open_owner.js).
+  _leavableOpen: function() {
+    const open = (this._open = new OpenOwner(PAGE.ARTICLE, {
+      onAbandon: () => this._abandonOpen(open),
+      onResumeLeft: () => this._resumeLeft(open)
+    }));
+    return open;
+  },
+
+  // A Back left the article's page while it loaded (#453): the frozen
+  // list's watchdog stops, so nothing flashes over the list revealed. A
+  // located open's Enter is refused by locate's act guard, which ends the
+  // run; a pinned row's Enter queued but not sent yet is dropped, PTT's
+  // cursor on that row. An Enter already sent lands as any: the article,
+  // once bound, settles the open, and PTT is brought back from it.
+  _abandonOpen: function(open) {
+    if (this._frozenWatchdog) clearTimeout(this._frozenWatchdog);
+    this._frozenWatchdog = null;
+    if (!open.enterQueued || open.entered) return;
+    this._queue.flushPendingKind('open-enter');
+    this._endLeftOpen(open, true);
+  },
+
+  // An open the reader left has ended short of the article: `left`, PTT is
+  // still on this list (no Enter went out), which takes it back on
+  // resumeLeft; otherwise PTT's screen is not known: the list waits, failed,
+  // for a refresh, with no notice of its own (the list revealed says PTT did
+  // not follow, and the stack logs the event).
+  _endLeftOpen: function(open, left) {
+    if (!left && this.state === 'opening') this._fail('開啟文章失敗', { silent: true });
+    open.settle(left ? 'left' : 'failed');
+  },
+
+  // The open left never reached PTT (#453): this list is PTT's page still,
+  // every row and the selection as the reader left them, PTT's cursor
+  // unknown (it may rest on the row), presented for the page revealed to
+  // hand over to.
+  _resumeLeft: function(open) {
+    if (this._open !== open || this.state !== 'opening') return;
+    this._open = null;
+    this._locatedOpen = null;
+    this._frozenStepBudgetMs = 0;
+    this.state = 'active';
+    this._resumeInPlace(null, { preserveSelection: true });
+    this._presented();
   },
 
   // The tapped article was not opened (#362). Before Enter went out nothing
@@ -5541,6 +5629,8 @@ ListSession.prototype = {
   _openFailed: function() {
     // The article already took over, or the list was left: nothing to fail.
     if (this.state === 'suspended' || this.state === 'idle') return;
+    // Left by a Back meanwhile (#453): the list revealed says PTT did not follow.
+    if (this._open?.pending) return this._endLeftOpen(this._open, false);
     this._core.articleGestures?.dropPendingLayer();
     this._fail('開啟文章失敗');
   },
@@ -5635,10 +5725,12 @@ ListSession.prototype = {
   // position with a message, the event is logged as a bug, and nothing more is
   // sent to PTT until pull-to-refresh retries (retry). `opts.message` replaces
   // the default message.
+  // `opts.silent`: no notice and no bug of its own (an open a Back left,
+  // whose revealed layer tells).
   _fail: function(reason, opts) {
     if (this.failed()) return;
     this._leaveHandoff = null;
-    reportBug(this._core, 'articleList', reason, {
+    if (!opts?.silent) reportBug(this._core, 'articleList', reason, {
       state: this.state,
       inFlight: this._queue.inFlightKind || null
     });
@@ -5670,7 +5762,7 @@ ListSession.prototype = {
     this._setLoading(false);
     this._view.hideCursor();
     this._forceRedraw();
-    if (this._view.flashListHint) this._view.flashListHint(message, 4000, HINT_ERROR);
+    if (this._view.flashListHint && !opts?.silent) this._view.flashListHint(message, 4000, HINT_ERROR);
   },
 
   // The page is held after a failed check, waiting for pull-to-refresh.
@@ -6920,6 +7012,26 @@ export function articleIdentity(text) {
   const author = parseListAuthor(text);
   const title = parseListTitle(text);
   return author && title ? author + '|' + title : null;
+}
+
+// Whether PTT is still on the list after a located open the reader left
+// (#453) ended short of the article: no Enter went out, and the run stopped
+// on the list (the act refused, the row gone, refused or ambiguous with
+// PTT's box closed) or PTT never answered its last cursor move. Any other
+// end (another screen, a newer route, a lost connection) leaves PTT's screen
+// unknown.
+const LEFT_ON_LIST = [NOT_ARRIVED.GONE, NOT_ARRIVED.REFUSED, NOT_ARRIVED.AMBIGUOUS, NOT_ARRIVED.TIMEOUT];
+function leftOnList(open, result) {
+  return !open.entered && (result.stoppedAt === 'act' || LEFT_ON_LIST.includes(result.reason));
+}
+
+// Whether an open the reader left (#453) still waits for its article: the
+// Enter went out and PTT has not answered it in the step's time, which only
+// a reader waiting on the page bounds. PTT may still open the article (then
+// bound, the open settles `opened`); the stack's silence bound says PTT did
+// not follow if it never does.
+function waitsForArticle(open, timedOut) {
+  return open.entered && timedOut;
 }
 
 // What PageRoute.locate looks for when the reader opens an article row

@@ -558,7 +558,7 @@ export class NavigationStack {
 
   // Stack the captured page under the page just entered when it is where that
   // page came from; otherwise the entry starts a new base.
-  _enter(page, opensFrom) {
+  _enter(page, opensFrom, { abandoned = false } = {}) {
     const pending = this.pending;
     this.pending = null;
     if (!pending || !opensFrom(pending)) {
@@ -601,7 +601,9 @@ export class NavigationStack {
     // PTT's selection in an article list starts on the article opened from it.
     pending.follows = page.id;
     pending.time = null;
-    if (pending.kind === PAGE.ARTICLE_LIST && page.kind === PAGE.ARTICLE && !pending.jumpBack) pending.layer?.opened?.();
+    // An article a Back left while it loaded (#453, enterAbandoned) was not
+    // read: its row stays as it was.
+    if (pending.kind === PAGE.ARTICLE_LIST && page.kind === PAGE.ARTICLE && !abandoned && !pending.jumpBack) pending.layer?.opened?.();
     this.captured[depth] = pending;
     this.stack = pushPage(this.stack, page, { fromBelow: true });
   }
@@ -633,7 +635,7 @@ export class NavigationStack {
     const pending = this.pending;
     if (!pending?.layer) return false;
     const board = pending.board;
-    this._enter({ kind, board, ...(kind === PAGE.BOARD_LIST && { folder: board }) }, captured => captured === pending);
+    this._enter({ kind, board, ...(kind === PAGE.BOARD_LIST && { folder: board }) }, captured => captured === pending, { abandoned: true });
     return true;
   }
 

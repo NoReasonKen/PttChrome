@@ -434,9 +434,11 @@ export class ArticleGestures {
 
   // A session opens an entry from the shown page, enters it, or abandons the
   // open: the shown page is kept, bound or dropped as the lower page.
-  captureListLayer() {
+  // `owner`: the article open's OpenOwner, which a Back while the article's
+  // page loads stops (#453).
+  captureListLayer(owner = null) {
     this.stack.captureList();
-    this._beginEntry();
+    this._beginEntry(owner);
   }
 
   // `owner`: the open's OpenOwner, which a Back while the board's page loads
@@ -509,6 +511,9 @@ export class ArticleGestures {
   }
 
   bindListLayer() {
+    // The article of an open a Back left (#453): PTT is there now, and is
+    // brought back from it, under the list revealed; nothing is entered.
+    if (this._abandonedPresented(PAGE.ARTICLE) || this.leavesOpen()) return;
     this.stack.enterArticle();
     this.entry?.answered();
   }
@@ -697,8 +702,10 @@ export class ArticleGestures {
   _abandonedPresented(kind, another) {
     const owner = this.exitOwner;
     if (!owner?.pending) return false;
-    if (kind === PAGE.BOARD_LIST ? !another : kind !== PAGE.ARTICLE_LIST) return false;
-    return owner.opened(kind);
+    // An article open (#453) is settled by its article only.
+    const opened = owner.kind === PAGE.ARTICLE ? kind === PAGE.ARTICLE
+      : kind === PAGE.BOARD_LIST ? another : kind === PAGE.ARTICLE_LIST;
+    return opened && owner.opened(kind);
   }
 
   // Whether a Back left an open whose page PTT may still show (#450): hints
@@ -811,6 +818,7 @@ export class ArticleGestures {
     if (result.on === 'failed') return h.openFailed();
     if (result.on === 'opened') {
       this.exitLevel = h.level = result.kind;
+      if (result.kind === PAGE.ARTICLE) h.leavesArticle();
       return h.sendReady(() => this._sendBack(result.kind));
     }
     h.sendReady(() => {
