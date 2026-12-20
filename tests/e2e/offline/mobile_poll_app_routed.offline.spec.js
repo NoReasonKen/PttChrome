@@ -135,6 +135,10 @@ test('the board entry with easy reading off: one Ctrl-C, the short poll hint onl
 });
 
 test('Back from an article of another board brings PTT to the board\'s list: the hint, one Ctrl-C', async ({ page }) => {
+  // Two routes after the boot, then the poll hint waits out the route's 6 s
+  // hint: about 18 s past a boot that takes up to 40 s on a loaded one-core
+  // runner, past the default 60 s.
+  test.setTimeout(90000);
   await startOnDashboard(page);
   await tapAt(page, page.locator(HOME_BUTTON('Polled')));
   await pttOn(page, 'articleList', 'Polled');

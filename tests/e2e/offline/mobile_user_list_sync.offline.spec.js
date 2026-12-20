@@ -224,6 +224,11 @@ const followWindow = async (page, testInfo) => {
   return w;
 };
 const pageKeys = (sent) => sent.filter((keys) => keys.includes('\x1b[5~') || keys.includes('\x1b[6~'));
+// The keys of `sent` that move PTT, without the repaint (Ctrl+L) each one
+// asks for. A bare Ctrl+L is the app asking PTT to redraw when its answer is
+// 250 ms late (command_queue.js, the probe): the answers the test holds back
+// can make it so, around the moment they are let go, and it moves nothing.
+const followKeys = (sent) => sent.filter((keys) => keys !== '\f').map((keys) => keys.replace(/\f/g, ''));
 
 // The reader sees the selected card when PTT's new page replaces the rows:
 // the list reads back to its number with one number jump, however far PTT's
@@ -245,7 +250,7 @@ test.describe('the list reads back to the selected number at once', () => {
     await page.evaluate(() => window.__userListServer.release());
     const w = await followWindow(page, testInfo);
     expect(pageKeys(w.sent)).toEqual([]);
-    expect(w.sent.map((keys) => keys.replace(/\f/g, ''))).toEqual(['10\r']);
+    expect(followKeys(w.sent)).toEqual(['10\r']);
     await idle(page);
     await expectPttRows(page);
     expect((await cards(page)).filter((c) => c.mark || c.lit).map((c) => [c.num, c.id])).toEqual([[9, 'user010']]);
@@ -277,7 +282,7 @@ test.describe('the list reads back to the selected number at once', () => {
     await page.evaluate(() => window.__app.onData(window.__userListServer.frame()));
     const w = await followWindow(page, testInfo);
     expect(pageKeys(w.sent)).toEqual([]);
-    expect(w.sent.map((keys) => keys.replace(/\f/g, ''))).toEqual(['10\r']);
+    expect(followKeys(w.sent)).toEqual(['10\r']);
     await idle(page);
     await expectPttRows(page);
     expect((await cards(page)).filter((c) => c.mark || c.lit).map((c) => [c.num, c.id])).toEqual([[9, 'user010']]);
@@ -298,7 +303,7 @@ test('the selected user pushed past the page at their number is found on the nex
   await watchFollow(page, 19);
   await page.evaluate(() => window.__userListServer.release());
   const w = await followWindow(page, testInfo);
-  expect(w.sent.map((keys) => keys.replace(/\f/g, ''))[0]).toBe('19\r');
+  expect(followKeys(w.sent)[0]).toBe('19\r');
   await idle(page);
   await expectPttRows(page);
   const lit = (await cards(page)).filter((c) => c.mark || c.lit);

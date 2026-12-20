@@ -110,3 +110,34 @@ test('a deep link to a board with an entry note, from the home dashboard: the ma
   
 });
 
+// While the route holds the dashboard on the board's notes, the dashboard
+// looks at the screen again every 250 ms. That look can land after PTT's list
+// has arrived but before the list is drawn (the screen settles 50 ms later, more
+// on a loaded phone): the route still holds the page, so the dashboard stays
+// over the old main menu until the list is drawn, never uncovering that menu.
+test('a deep link to a board with an entry note: the dashboard looks again before the list is drawn and stays', async ({ page }) => {
+  await startOnDashboard(page);
+  const aid = await aidOfArticle(page, 'Polled', 7);
+  await page.evaluate(() => {
+    const ptt = window.__phonePtt.state;
+    const app = window.__app;
+    const onData = app.onData;
+    window.__homeBeforeSettle = null;
+    app.onData = function() {
+      const result = onData.apply(this, arguments);
+      if (ptt.surface === 'articleList' && ptt.board?.name === 'Polled') {
+        app.onData = onData;
+        // The dashboard's recheck lands now, before the list's frame settles.
+        app.homeDashboard.recheck();
+        window.__homeBeforeSettle = app.homeDashboard.state.visible;
+      }
+      return result;
+    };
+  });
+  await page.evaluate(([aid]) => { window.location.hash = '#Polled/' + aid; }, [aid]);
+  await expect.poll(() => page.evaluate(() => window.__homeBeforeSettle)).not.toBeNull();
+  expect(await page.evaluate(() => window.__homeBeforeSettle), 'the dashboard still covers the old main menu').toBe(true);
+  await pttOn(page, 'article', 'Polled');
+  await routeIdle(page);
+  await quiet(page);
+});
