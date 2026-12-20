@@ -654,7 +654,7 @@ export function TermView() {
   this._keyboard = new TermKeyboard(
     this.checkLeftDB.bind(this),
     this.checkCurDB.bind(this),
-    this._send.bind(this));
+    this._sendTypedKey.bind(this));
 
   // 最後一次 Alt remap 送鍵的時戳（見 keydown listener 與 altRemapRecently）。
   this._altRemapAt = 0;
@@ -811,6 +811,15 @@ TermView.prototype = {
       return;
     if (this.conn)
       this.conn.sendUserKey(data);
+  },
+
+  // The keyboard's own sends (TermKeyboard): a key for PTT made after the
+  // reader closed the connection alert reconnects instead of reaching the
+  // closed connection (#469). Machine sends never come this way.
+  _sendTypedKey: function(data) {
+    if (this.bbscore && this.bbscore.reconnectForReader && this.bbscore.reconnectForReader())
+      return;
+    this._send(data);
   },
 
   // `conv: true` ＝ payload 是 Unicode 文字而不是 byte，接手方必須自己轉 Big5
@@ -1663,6 +1672,10 @@ TermView.prototype = {
     // byte the same thing this native route does.
     if (isPasting)
       text = normalizePasteText(text, this.lineWrap);
+    // Text for PTT after the reader closed the connection alert reconnects
+    // instead (#469).
+    if (this.bbscore.reconnectForReader && this.bbscore.reconnectForReader())
+      return;
     this._convSend(text);
   },
 
