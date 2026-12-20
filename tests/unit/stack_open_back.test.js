@@ -174,7 +174,7 @@ test('a failed open stalls the layer: no key is guessed', () => withTimers(() =>
 function articleSetup() {
   const h = setup();
   const marked = [];
-  const list = { ...fakeLayer('articles'), opened: () => marked.push('read') };
+  const list = { ...fakeLayer('articles'), opened: () => marked.push('read'), notOpened: () => marked.push('not opened') };
   h.stack.stack = { pages: [{ kind: PAGE.HOME, board: 'Class', layer: true }, { kind: PAGE.ARTICLE_LIST, board: 'Topics' }] };
   h.stack.captured = [{ kind: PAGE.HOME, board: 'Class', layer: h.home }];
   h.stack.pending = { kind: PAGE.ARTICLE_LIST, board: 'Topics', layer: list };
@@ -196,7 +196,19 @@ test('an article left while it loads stacks over its list, whose row is not mark
   expect(h.stack.enterAbandoned(PAGE.ARTICLE)).toBe(true);
   expect(h.stack.revealable()).toBe(h.articles);
   expect(h.stack.stack.pages.map(p => p.kind)).toEqual([PAGE.HOME, PAGE.ARTICLE_LIST, PAGE.ARTICLE]);
-  expect(h.marked).toEqual([]);
+  expect(h.marked).toEqual(['not opened']);
+});
+
+test('the article PTT opens after the Back is not a page reached: the stack keeps the page left and the row unread', () => {
+  const h = articleSetup();
+  expect(h.stack.enterAbandoned(PAGE.ARTICLE)).toBe(true);
+  h.core.articleGestures = { leavesOpen: () => true };
+  h.core.easyReading = { _articleKey: 'M.1.A.ABC' };
+  Object.assign(h.core.view, { _articleBoard: 'Topics', _articleAuthor: 'bob', _articleTitle: '[Talk] Two', _articleTime: null });
+  h.core.buf.pageState = 3;
+  h.stack.update();
+  expect(h.stack.stack.pages.map(p => [p.kind, p.id])).toEqual([[PAGE.HOME, undefined], [PAGE.ARTICLE_LIST, undefined], [PAGE.ARTICLE, undefined]]);
+  expect(h.marked).toEqual(['not opened']);
 });
 
 test('once the article left opened, its screens are no answer to the Back from it', () => withTimers(() => {

@@ -98,16 +98,18 @@ async function settledOnList(page) {
 // the top row's place.
 const leaving = async page => ({ sees: (await readerSees(page)).rows, rows: await shownRows(page), top: await topRow(page) });
 
-// `read`: the title of an article PTT opened all the same, whose row PTT now
-// shows read (no unread mark): PTT's own mark, the one change PTT made.
-async function expectListAsLeft(page, left, read = null) {
-  const unmark = row => (read && row.includes(read + ' ') ? row.replace(/ \+(\d+\/\d+)$/, ' $1') : row);
-  const sees = left.sees.map(unmark);
-  await expect.poll(() => page.evaluate(seesRows, sees), 'the rows the reader left').toBe(true);
+// The list a Back revealed stays as the reader left it, even when PTT
+// opened the article all the same (the Enter already sent): its row keeps
+// its unread mark until the reader refreshes (CONCEPTS.md, "A page changes
+// only when the reader refreshes").
+async function expectListAsLeft(page, left) {
+  await expect.poll(() => page.evaluate(seesRows, left.sees), 'the rows the reader left').toBe(true);
   expect(await shownRows(page), 'the rows loaded').toEqual(left.rows);
-  const top = await topRow(page);
-  expect({ ...top, text: unmark(top.text) }, 'at the same place').toEqual({ ...left.top, text: unmark(left.top.text) });
+  expect(await topRow(page), 'at the same place').toEqual(left.top);
 }
+
+// The reader's pull to refresh (its entry point).
+const pull = page => page.evaluate(() => window.__app.screenRefresh.refresh('pull'));
 
 // Each open: how the list is reached, the card tapped, and the moments of
 // the open: the send from which PTT's answers are held, and whether the
@@ -156,7 +158,7 @@ for (const [openName, o] of Object.entries(OPENS)) {
           expect(sent.filter(k => k === ENTER || k === LEFT), 'no Enter, no Back').toEqual([]);
         }
         expect(await page.evaluate(() => window.__phonePtt.rows()), 'PTT is on the same list').toEqual(pttRowsBefore);
-        await expectListAsLeft(page, left, m.entered ? o.card : null);
+        await expectListAsLeft(page, left);
         expect((await recordedHints(page)).filter(h => FORBIDDEN.test(h))).toEqual([]);
       });
     }
@@ -170,11 +172,36 @@ test('a Back as the article arrives shows the list at once, and PTT follows', as
   await holdFrom(page, { surface: 'article' });
   await tapCard(page, cardWith(page, topic(25)));
   await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+  // Whether the Back left the article's page while it loaded, or came once
+  // the article showed (then an ordinary Back from an article read).
+  await page.evaluate(() => {
+    const stack = window.__app.navigationStack;
+    const enter = stack.enterAbandoned.bind(stack);
+    stack.enterAbandoned = kind => (window.__leftLoading = true, enter(kind));
+  });
   await releasePtt(page);
   await androidBack(page);
   await settledOnList(page);
-  await expectListAsLeft(page, left, topic(25));
+  if (await page.evaluate(() => !!window.__leftLoading)) await expectListAsLeft(page, left);
+  else await expectListAsLeft(page, { ...left, sees: left.sees.map(r => (r.includes(topic(25) + ' ') ? r.replace(/ \+(\d+\/\d+)$/, ' $1') : r)) });
   expect((await recordedHints(page)).filter(h => FORBIDDEN.test(h))).toEqual([]);
+});
+
+test('after a Back from an article PTT opened all the same, a refresh shows the article read, as PTT lists it', async ({ page }) => {
+  await bootOnList(page);
+  const unread = row => / \+\d+\/\d+$/.test(row);
+  const row25 = async () => (await readerSees(page)).rows.find(r => r.includes(topic(25) + ' '));
+  expect(unread(await row25()), 'unread before').toBe(true);
+  await holdFrom(page, { surface: 'article' });
+  await tapCard(page, cardWith(page, topic(25)));
+  await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+  await expect.poll(async () => (await readerSees(page)).blank).toBe(true);
+  await androidBack(page);
+  await releasePtt(page);
+  await settledOnList(page);
+  expect(unread(await row25()), 'unread until the reader refreshes').toBe(true);
+  await pull(page);
+  await expect.poll(async () => unread(await row25()), 'read, as PTT lists it').toBe(false);
 });
 
 // Held after the Enter, the open cannot settle before the tap: the tap is

@@ -5339,7 +5339,8 @@ ListSession.prototype = {
         hardTimeoutMs: CMD_HARD_MS,
         onDone: function() {
           self._view.adoptListRowContext(rowContext);
-          self.noteLastRead(lrSubject);
+          // Left by a Back: not read, no change shown until a refresh (#453).
+          if (!leavable.abandoned) self.noteLastRead(lrSubject);
         },
         onFail: fail
       });
@@ -5486,10 +5487,11 @@ ListSession.prototype = {
       self._locatedOpen = null;
       self._frozenStepBudgetMs = 0;
       // Left by a Back and opened all the same: the article, once bound,
-      // settles the open (article_gestures.js#bindListLayer).
+      // settles the open (article_gestures.js#bindListLayer); the reader did
+      // not read it, and the list shows no change of it until a refresh.
       if (result.arrived) {
         self._view.adoptListRowContext(rowContext);
-        self.noteLastRead(lrSubject);
+        if (!leavable?.abandoned) self.noteLastRead(lrSubject);
         return;
       }
       if (leavable?.pending) {
