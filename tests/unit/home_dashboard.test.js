@@ -408,6 +408,9 @@ function makeCore(start = mainMenu()) {
     view: {
       flashListHint: (m, ms, level) => hints.push({ m, level }),
       navigationEnded: vi.fn(),
+      // term_view.showsHeldGrid: the grid on screen is an old frame app-driven
+      // navigation keeps while it holds PTT's newer ones back.
+      showsHeldGrid: () => false,
     },
     commandQueue: {
       enqueue: (cmd) => enqueued.push(cmd),
@@ -903,9 +906,10 @@ describe("HomeDashboard：何時出現", () => {
   });
 
   // A route the app drives from home meets the board's entry screen (notes,
-  // poll question) before the list; the view keeps the old page, so the
-  // dashboard must stay instead of uncovering the stale main menu (#430).
-  describe("a board entry screen during a route", () => {
+  // poll question) and its list before the list is drawn; the view keeps the
+  // old main menu on the grid all the while, so the dashboard must stay
+  // instead of uncovering it (#430).
+  describe("a board's screens during a route", () => {
     const entryFrame = (last, row0 = "") => {
       const rowTexts = Array.from({ length: ROWS }, () => "");
       rowTexts[0] = row0;
@@ -930,18 +934,40 @@ describe("HomeDashboard：何時出現", () => {
       show(mainMenu());
       expect(home.state.visible).toBe(true);
       core.aidNavigation = { active: true };
+      core.view.showsHeldGrid = () => true;
       show(frame());
       expect(home.state.visible).toBe(true);
     });
 
-    test("hides on the article list even while a route is active", () => {
+    test("hides on the article list once the list is drawn while a route is active", () => {
       const { core, home, show } = makeCore();
       show(mainMenu());
       expect(home.state.visible).toBe(true);
       core.aidNavigation = { active: true };
+      core.view.showsHeldGrid = () => true;
       show(NOTES());
       expect(home.state.visible).toBe(true);
+      core.view.showsHeldGrid = () => false;
       show(ARTICLE_LIST());
+      expect(home.state.visible).toBe(false);
+    });
+
+    // PTT's list can arrive in two parts: its first part is no list the app
+    // can draw yet, so the old main menu stays on the grid.
+    test("stays visible on the article list not drawn yet, and hides once it is drawn", () => {
+      const { core, home, show } = makeCore();
+      show(mainMenu());
+      expect(home.state.visible).toBe(true);
+      core.aidNavigation = { active: true };
+      let held = true;
+      core.view.showsHeldGrid = () => held;
+      show(NOTES());
+      show(ARTICLE_LIST());
+      expect(home.state.visible).toBe(true);
+      vi.advanceTimersByTime(HOME_TRANSIT_RECHECK_MS);
+      expect(home.state.visible).toBe(true);
+      held = false;
+      vi.advanceTimersByTime(HOME_TRANSIT_RECHECK_MS);
       expect(home.state.visible).toBe(false);
     });
 
