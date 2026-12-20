@@ -82,7 +82,7 @@ export function startAidJump(core, text) {
   // Another board: the navigation the command palette and deep links use
   // (it opens the article there, and keeps its own way back).
   if (target.board && !sameBoard(target.board, here))
-    return !!core.deepLinkController?.request({ board: target.board, aid: target.aid });
+    return !!core.deepLinkController?.request({ board: target.board, aid: target.aid }, { source: 'app' });
   const board = here;
   const origin = core.listSession.selectionOrigin?.();
   const started = core.aidNavigation.selectArticle(board, target.aid, (result) => {
@@ -108,7 +108,7 @@ export function startArticleAidJump(core, board, text) {
     return false;
   }
   if (target.board && !sameBoard(target.board, board))
-    return !!core.deepLinkController?.request({ board: target.board, aid: target.aid });
+    return !!core.deepLinkController?.request({ board: target.board, aid: target.aid }, { source: 'app' });
   const code = '#' + target.aid;
   const started = core.aidNavigation.jumpFromArticle(board, target.aid, (result) => {
     // A run that failed otherwise has held the article with its own message.

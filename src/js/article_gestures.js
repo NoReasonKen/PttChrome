@@ -1184,6 +1184,19 @@ export class ArticleGestures {
     return this.stack.keepUnrouted(left, { present: this._presentKept(PAGE.ARTICLE_LIST), notice, ...this._handoffParts() });
   }
 
+  // A jump by code from `left`, the page shown, found no such article
+  // (#461): it stays shown in its own place, and PTT, on `board`'s list, is
+  // brought back to it by `origin` as a Back from that list would bring it
+  // (NavigationStack.keepMissed). Returns whether it stays.
+  keepMissed(left, board, origin) {
+    if (!left || this.exitUnderlay || this.track || this.sendingBack) return false;
+    return this.stack.keepMissed(left, board, origin, {
+      present: this._presentKept(PAGE.ARTICLE_LIST),
+      send: (jumpBack, revealed) => this._sendBack(PAGE.ARTICLE_LIST, jumpBack, revealed),
+      ...this._handoffParts()
+    });
+  }
+
   // Shows a kept page of kind `level` in place of the page shown, which has
   // slid away under it at once.
   _presentKept(level) {

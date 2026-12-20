@@ -80,7 +80,7 @@ const offlineSpecGroups = [
     specs: [
       ...mobileSpecs([
         "mobile_next_article", "mobile_next_article_back", "mobile_next_article_after_aid_jump",
-        "mobile_article_aid_jump", "mobile_article_open_locate", "mobile_gem_digest",
+        "mobile_article_aid_jump", "mobile_article_open_locate", "mobile_gem_digest", "mobile_aid_miss_box",
       ]),
       { project: "offline", spec: "tests/e2e/offline/next_article.offline.spec.js" },
       { project: "offline", spec: "tests/e2e/offline/aid_jump.offline.spec.js" },

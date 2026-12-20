@@ -286,6 +286,7 @@ export class NavigationStack {
   // route back to it. Without that route the capture is discarded.
   jumpLanded(captured, origin, beforeEnter) {
     if (!captured || this.pending !== captured) return;
+    if (captured.missedOn) return this._jumpMissedLanded(captured, origin, beforeEnter);
     // A gem item (#325) shows the post it copies under that post's own key:
     // the post its 到原文 opens is another page all the same.
     if (!origin || (origin.kind !== 'gem' && this._articlePage().id === captured.id)) return this.dropPending();
@@ -293,6 +294,67 @@ export class NavigationStack {
     beforeEnter?.();
     this.update();
     return true;
+  }
+
+  // The jump by code from `captured` found no such article (#461): PTT closed
+  // its message box and shows `board`'s article list, which list easy
+  // reading presents. The list stacks over `captured` once the jump ends
+  // (jumpLanded), with the verified route back to it.
+  jumpMissed(captured, board) {
+    if (captured && this.pending === captured && board) captured.missedOn = board;
+  }
+
+  _jumpMissedLanded(captured, origin, beforeEnter) {
+    const board = listBoard(this.core);
+    if (!origin || this.core.buf.pageState !== 2 || !sameBoard(board, captured.missedOn)) return this.dropPending();
+    captured.jumpBack = origin;
+    // A list left for another list read none of its rows: the row it shows
+    // selected stays as the reader saw it.
+    captured.layer?.notOpened?.();
+    beforeEnter?.();
+    this._enter({ ...this._listShown(board), jumped: true }, pending => pending === captured);
+    return true;
+  }
+
+  // The jump by code the reader made from `captured`, the page shown, found
+  // no such article (#461): PTT closed its message box and shows `board`'s
+  // article list, which the reader is not shown. The page stays shown in its
+  // own place, as if Back had revealed it from that list (keepCurrent), and
+  // `send(jumpBack, revealed)` brings PTT back to it by `origin`, the jump's
+  // verified route back, under begin's handoff: what the reader does
+  // meanwhile runs once PTT is back, and a route PTT does not follow leaves
+  // the page as one PTT did not follow, with its message and pull to retry.
+  // The other options are begin's. Returns whether the page stays.
+  keepMissed(captured, board, origin, { present, send, follow, reveal, finish, hint, cover }) {
+    const core = this.core;
+    if (!captured?.layer || this.pending !== captured || this.handoff || !origin || !board) return false;
+    captured.jumpBack = origin;
+    // A page left for a jump read none of its rows.
+    captured.layer.notOpened?.();
+    // The list PTT shows: a stand-in that goes when the handoff ends.
+    this._enter({ kind: PAGE.ARTICLE_LIST, board, jumped: true, kept: true }, pending => pending === captured);
+    const revealed = this._revealIn(this.stack);
+    if (!revealed) {
+      this._discard();
+      return false;
+    }
+    present(revealed.layer, revealed.title, revealed.appBar);
+    const h = this.handoff = new Handoff(core, revealed, {
+      level: PAGE.ARTICLE_LIST, board: revealedListBoard(revealed) || origin.board, left: board,
+      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
+    });
+    let sent = false;
+    try {
+      sent = h.start(() => send(h.jumpBack, !!h.layer));
+    } finally {
+      if (!sent) {
+        if (this.handoff === h) this.handoff = null;
+        finish();
+        this._discard();
+      }
+    }
+    if (sent) core.commentBar?.refresh();
+    return sent;
   }
 
   // The inbox's new-mail item opens the mailbox from the shown page (#325):

@@ -64,7 +64,7 @@ describe('startAidJump', () => {
   it('sends another board through the deep-link navigation', () => {
     const core = coreWith();
     startAidJump(core, '#1AbCdEfG (Gossiping)');
-    expect(core.deepLinkController.request).toHaveBeenCalledWith({ board: 'Gossiping', aid: '1AbCdEfG' });
+    expect(core.deepLinkController.request).toHaveBeenCalledWith({ board: 'Gossiping', aid: '1AbCdEfG' }, { source: 'app' });
     expect(core.aidNavigation.selectArticle).not.toHaveBeenCalled();
   });
   it('says a miss and a failure, and nothing when it works', () => {
@@ -127,7 +127,7 @@ describe('the jump by code from an article', () => {
   it('sends a code of another board through the deep-link navigation, as the list does', () => {
     const core = articleCore();
     startAidJump(core, 'https://www.ptt.cc/bbs/Gossiping/M.1783270974.A.0CA.html');
-    expect(core.deepLinkController.request).toHaveBeenCalledWith({ board: 'Gossiping', aid: '1gIeu-3A' });
+    expect(core.deepLinkController.request).toHaveBeenCalledWith({ board: 'Gossiping', aid: '1gIeu-3A' }, { source: 'app' });
     expect(core.aidNavigation.jumpFromArticle).not.toHaveBeenCalled();
   });
   it('a miss brought back to the article says so; a landing says nothing', () => {
@@ -150,7 +150,7 @@ describe('the jump by code from an article', () => {
   it('a link to another board pasted over the list takes the deep-link navigation', () => {
     const core = coreWith();
     startAidJump(core, 'https://www.ptt.cc/bbs/Gossiping/M.1783270974.A.0CA.html');
-    expect(core.deepLinkController.request).toHaveBeenCalledWith({ board: 'Gossiping', aid: '1gIeu-3A' });
+    expect(core.deepLinkController.request).toHaveBeenCalledWith({ board: 'Gossiping', aid: '1gIeu-3A' }, { source: 'app' });
     expect(core.aidNavigation.selectArticle).not.toHaveBeenCalled();
   });
 });

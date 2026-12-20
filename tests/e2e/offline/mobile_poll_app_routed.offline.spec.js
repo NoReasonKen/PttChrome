@@ -176,14 +176,15 @@ test('a deep link to an article of the board, from the main menu: lands in the a
   await declined(page, 'Polled', 1);
 });
 
-// The article is gone: the route stops on the board's list (PTT's own message
-// box over it, the notice says so) and the poll hint follows the failure notice.
+// The article is gone: the route closes PTT's message box and stops on the
+// board's list, shown as easy reading (#461), and the poll hint follows the
+// failure notice.
 test('a deep link to an article that is not there: the failure notice, then the poll hint', async ({ page }) => {
   await startOnDashboard(page);
   const aid = await aidOfArticle(page, 'Polled', 7);
   const missing = aid.slice(0, 7) + (aid[7] === 'A' ? 'B' : 'A');
   await page.evaluate(([aid]) => { window.location.hash = '#Polled/' + aid; }, [missing]);
-  await pttOn(page, 'listBox', 'Polled');
+  await pttOn(page, 'articleList', 'Polled');
   await routeIdle(page);
   const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
   await expect.poll(async () => (await page.evaluate(() => window.__hintLog)).some(h => h.t === running), { timeout: 15000 }).toBe(true);
@@ -198,7 +199,8 @@ test('a deep link to an article that is not there: the failure notice, then the 
 });
 
 // The same missing article with easy reading off (the phone's native mode):
-// the failure notice, then the short poll hint, never the long one.
+// PTT's box stays as PTT shows it, the failure notice, then the short poll
+// hint, never the long one.
 test('a deep link to an article that is not there, easy reading off: the failure notice, then the short poll hint', async ({ page }) => {
   await startOnDashboard(page);
   await ptt.applyPrefs(page, { enableEasyReading: false });

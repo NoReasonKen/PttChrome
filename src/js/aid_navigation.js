@@ -82,6 +82,7 @@ import { rowIdentity } from './row_identity';
 import { reportBug } from './bug_event';
 import { i18n } from './i18n';
 import { pollHint } from './board_note_skip';
+import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 // The landing judgements of the route's steps live in the route module
 // (page_route.js); the other routes here and their callers share them.
 import {
@@ -368,6 +369,11 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   this._jumpPresentation = null;
   // The run in flight reports its end to its caller alone (selectArticle's quiet).
   this._quietEnd = false;
+  // The walk back under a page a missing article left in place (#461):
+  // `_missedBack` while it starts, `_quietBack` while it runs. 'polled': the
+  // jump told of a declined poll, so the walk back tells of none.
+  this._missedBack = false;
+  this._quietBack = false;
   // The openRow run whose row PageRoute.locate looks for now, or null.
   this._locating = null;
   // The reader left the page the run in flight opens an article for
@@ -597,6 +603,9 @@ AidNavigation.prototype = {
     run.listOpened = listOpened && !(opts && opts.gem);
     run.gem = !!(opts && opts.gem);
     run.bookmark = bm;
+    // A link handed to the app (deep_link_controller), not a jump the reader
+    // made from the page shown.
+    run.link = !!(opts && opts.link);
     if (opts && opts.returnOnMiss) {
       run.returnOnMiss = true;
       // The article left, when its URL line or an earlier jump names it; else
@@ -830,7 +839,9 @@ AidNavigation.prototype = {
   //     anchor.
   //   - Q is skipped: there is no article to ask about.
   // Returns whether the run was started (false = busy / bad arguments).
-  startExternal: function(aid, board, onEnd) {
+  // `opts.link` false: the reader made the jump from the page shown (a list's
+  // jump by code to another board), not a link handed to the app.
+  startExternal: function(aid, board, onEnd, opts) {
     if (this.active) return false;
     if (!aid || !board) return false;
     this._onRunEnd = onEnd || null;
@@ -846,6 +857,7 @@ AidNavigation.prototype = {
     const run = makeRun({ board: board, kind: 'aid', aid: aid }, 'forward');
     run.originLineIndex = null;
     run.external = true;
+    run.link = !(opts && opts.link === false);
     this._begin(run);
     return true;
   },
@@ -1227,17 +1239,29 @@ AidNavigation.prototype = {
     if (!presentation) return;
     const { left, covered } = presentation;
     const core = this._core;
+    // A jump that stopped on its board's list (#461, _missedOnList) presents
+    // that list: it stacks over the page left as an article found does.
+    const landed = result.ok || !!result.listed;
     if (left) {
-      // Keep a layer only when this jump committed its own verified origin. A
-      // gem item's is its route (#325), which knows no code of its own.
-      const kind = left.kind === PAGE.ARTICLE ? 'aid' : 'board';
-      const gem = left.kind === PAGE.ARTICLE && origin?.kind === 'gem';
-      const matches = result.ok && (origin?.kind === kind || gem) && sameBoard(left.board, origin.board) &&
-        (gem || !left.post || left.post.aid === origin.aid);
-      if (matches && kind === 'aid') core.navigationStack.notePost(left, origin);
-      core.articleGestures.landJump(left, matches ? origin : null);
+      // Keep a layer only when this jump committed its own verified origin.
+      const back = landed ? this._routeBackTo(left, origin) : null;
+      core.articleGestures.landJump(left, back);
     }
-    if (covered) core.articleHold.done(ARTICLE_JUMP_SOURCE, result.ok && origin ? { uncover: true } : undefined);
+    // A missing article's page left is shown again as a layer (_stayOnMiss).
+    if (covered) core.articleHold.done(ARTICLE_JUMP_SOURCE, result.listed || result.stayed || (result.ok && origin) ? { uncover: true } : undefined);
+  },
+
+  // The jump's `origin` when it is the route back to the page `left`, else
+  // null. A gem item's is its route (#325), which knows no code of its own;
+  // an article's names its post, which the page left then keeps.
+  _routeBackTo: function(left, origin) {
+    const article = left.kind === PAGE.ARTICLE;
+    const gem = article && origin?.kind === 'gem';
+    const matches = (origin?.kind === (article ? 'aid' : 'board') || gem) && sameBoard(left.board, origin.board) &&
+      (gem || !left.post || left.post.aid === origin.aid);
+    if (!matches) return null;
+    if (article) this._core.navigationStack.notePost(left, origin);
+    return origin;
   },
 
   _endRun: function(result, origin) {
@@ -1246,6 +1270,7 @@ AidNavigation.prototype = {
     this._onRunEnd = null;
     this._jumpPresentation = null;
     this._quietEnd = false;
+    this._quietBack = false;
     this._abandoned = false;
     this._switching = false;
     this._searching = null;
@@ -1279,7 +1304,10 @@ AidNavigation.prototype = {
       return false;
     }
     this._onRunEnd = onEnd || null;
-    this._hint('返回 ' + anchor.label + '…', PROGRESS_HINT_MS);
+    // The walk back under a page a missing article left in place (#461,
+    // _stayOnMiss) says nothing: the page is already shown.
+    this._quietBack = this._missedBack;
+    if (!this._quietBack) this._hint('返回 ' + anchor.label + '…', PROGRESS_HINT_MS);
     const revealed = !!(opts && opts.revealed);
     this._takeOver({});
     this._core.pageRoute.bring(address, result => this._backEnded(anchor, address, revealed, result));
@@ -1289,6 +1317,7 @@ AidNavigation.prototype = {
   _backEnded: function(anchor, address, revealed, result) {
     const rr = recordFor(this._core);
     if (address.kind === ADDRESS.DIGEST) return this._backToDigestEnded(address, revealed, result);
+    if (this._quietBack && !result.arrived) return this._quietBackMissed(address, result);
     if (result.arrived && address.kind === PAGE.ARTICLE) {
       this._landOnArticle(address, result.landing);
       // Only here — with the article really open — does the stack move.
@@ -1303,7 +1332,7 @@ AidNavigation.prototype = {
         if (!revealed) rr.end({ feature: 'aid-back' }, 'done', { only: 'article', article: entry });
         rr.noteBehindList(entry.list || null);
       }
-      this._hint('已返回 ' + (entry ? entry.label : ''), 1200);
+      if (!this._quietBack) this._hint('已返回 ' + (entry ? entry.label : ''), 1200);
       rr.releaseExternal();
       this._endRun({ ok: true });
       return;
@@ -1317,8 +1346,8 @@ AidNavigation.prototype = {
       this._restoreListOf(entry, revealed);
       this._updateBackButton();
       const board = '已回到 ' + address.board + ' 看板';
-      this._hint(revealed ? board : board + '，游標停在原文章（按 Enter 開啟）', 6000);
-      if (result.declinedPoll) pollHint(this._view);
+      if (!this._quietBack) this._hint(revealed ? board : board + '，游標停在原文章（按 Enter 開啟）', 6000);
+      if (result.declinedPoll && this._quietBack !== 'polled') pollHint(this._view);
       this._endRun({ ok: true });
       return;
     }
@@ -1338,6 +1367,18 @@ AidNavigation.prototype = {
       return;
     }
     this._fail(routeFailure(result, address), result.stoppedAt === 'article-code' ? { missed: false } : undefined);
+  },
+
+  // The quiet walk back (_stayOnMiss) did not bring PTT to the page shown:
+  // the page stays as one PTT did not follow, with the stack's message and
+  // pull to retry (NavigationStack.routeMissed), and nothing else is said. A
+  // route a disconnect cut leaves the page to the reconnect, as any Back's.
+  _quietBackMissed: function(address, result) {
+    const msg = routeFailure(result, address);
+    this._quietEnd = true;
+    if (result.reason !== 'disconnected' && this._core.conn?.isConnected !== false)
+      this._core.navigationStack?.routeMissed?.();
+    this._fail(msg, { stays: true });
   },
 
   // Back to a gem page (#325): a directory or an item, by its digest address.
@@ -2422,6 +2463,10 @@ AidNavigation.prototype = {
         if (reason === 'miss' && run.forList && self._dismissMissBox(run, facts)) return;
         if (reason === 'miss' && run.returnOnMiss && run.dir !== 'return' && run.originAid &&
             self._dismissMissBox(run, facts, function() { self._returnToOrigin(run); })) return;
+        // Any other jump by code (a deep link, a jump to another board) ends
+        // on the board's list as easy reading (#461).
+        if (reason === 'miss' && self._missEndsOnList(run) &&
+            self._dismissMissBox(run, facts, function() { self._missedOnList(run); })) return;
         self._fail(
           reason === 'miss' ? '找不到文章 #' + aid : 'AID 搜尋逾時',
           { missed: reason === 'miss' }
@@ -2467,6 +2512,91 @@ AidNavigation.prototype = {
         end(false);
       }
     });
+    return true;
+  },
+
+  // A jump by code whose article is not there closes PTT's box (#461) and ends
+  // on the board's list or the page it was made from, when easy reading
+  // presents them: every page is easy reading's then, and
+  // PTT's position is known once its box is closed. With easy reading off the
+  // reader is on PTT's own screens, which keep the box as PTT shows it.
+  // Refreshing an article, the way back to one, reconnect's route, an open of
+  // a list row, a run the reader already left, and the runs that select an
+  // article for a caller end as they always have.
+  _missEndsOnList: function(run) {
+    return run.dir === 'forward' && !run.target.listOnly && !this._refreshing && !this._resuming &&
+      !this._switching && !this._abandoned && easyReadingOn(readValuesWithDefault());
+  },
+
+  // PTT closed its "no such article" box and shows the board's list (#461). A
+  // jump the reader made from a list or an article stays on that page
+  // (_stayOnMiss); any other, such as a link handed to the app, ends on the
+  // board's list. The list session presents it at once (landed), the
+  // failure notice says the article is not there and, on a board whose poll
+  // question was declined on the way, the poll hint follows it (#430). The
+  // list stacks over the page the jump left (NavigationStack.jumpMissed: an
+  // article or a list, with the jump's own route back to it), or over the
+  // home dashboard the jump started from, which a Back reveals as from any
+  // board opened there. A page with neither (a board list) keeps no layer.
+  _missedOnList: function(run) {
+    const core = this._core;
+    const board = run.target.board;
+    const msg = '找不到文章 #' + run.target.aid;
+    const origin = this._history.pendingOrigin();
+    const left = this._jumpPresentation?.left;
+    this.active = false;
+    this.opHint = null;
+    this._overArticle = false;
+    // The desktop's return pill offers no way back from a list: the route back
+    // lives on the page's live layer.
+    this._history.abort();
+    if (!run.link && left && this._stayOnMiss(run, left, origin, msg)) return;
+    if (left) core.navigationStack?.jumpMissed?.(left, board);
+    else if (core.homeDashboard?.state?.visible) core.articleGestures?.captureHomeLayer?.(board);
+    recordFor(core).releaseExternal({ landed: true });
+    this._updateBackButton();
+    if (!this._quietEnd) {
+      this._hint('AID 跳文失敗：' + msg, 0, HINT_ERROR);
+      if (this._pollDeclined) pollHint(this._view);
+    }
+    this._endRun({ ok: false, error: msg, missed: true, landed: true, listed: true }, origin);
+  },
+
+  // The jump the reader made from the page shown, a list or an article, found
+  // no such article (#461): the page stays, with the failure notice and the
+  // poll hint after it, and PTT is walked back to it by the jump's verified
+  // route back (`origin`), as a Back from the board's list would walk it
+  // (ArticleGestures.keepMissed): the page stays usable meanwhile, and what
+  // the reader does runs once PTT is back. That walk back is a run of its
+  // own, which says nothing (_quietBack). Returns whether the page stays; a
+  // page that cannot be kept ends the jump on the board's list, as a link's.
+  _stayOnMiss: function(run, left, origin, msg) {
+    const core = this._core;
+    const stack = core.navigationStack;
+    if (!core.articleGestures?.keepMissed || stack?.pending !== left || stack.handingOff) return false;
+    const back = this._routeBackTo(left, origin);
+    if (!back) return false;
+    const told = !this._quietEnd;
+    const poll = told && this._pollDeclined;
+    const presentation = this._jumpPresentation;
+    this._jumpPresentation = { covered: presentation.covered };
+    this._endRun({ ok: false, error: msg, missed: true, stayed: true });
+    this._missedBack = poll ? 'polled' : true;
+    let kept = false;
+    try {
+      kept = !!core.articleGestures.keepMissed(left, run.target.board, back);
+    } finally {
+      this._missedBack = false;
+    }
+    if (!kept) {
+      // The board's list then, with no page under it.
+      recordFor(core).releaseExternal({ landed: true });
+      this._updateBackButton();
+    }
+    if (told) {
+      this._hint('AID 跳文失敗：' + msg, 0, HINT_ERROR);
+      if (poll) pollHint(this._view);
+    }
     return true;
   },
 
