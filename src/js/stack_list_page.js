@@ -77,6 +77,9 @@ export class KeptListPage {
     this.unsure = new Set();
     this.lastRead = null;
     this.followed = null;
+    // The article opened from the selected row was left before it was read
+    // (#453, notOpened).
+    this.selectedUnread = false;
   }
 
   get bodyStart() {
@@ -171,8 +174,15 @@ export class KeptListPage {
   // as this page now shows it: the one it shows selected, and each that PTT's
   // selection followed or that was found by its identity.
   readRows() {
-    const rows = [this.selectedRow(), ...this.read].filter(row => row >= 0);
+    const rows = [this.selectedUnread ? -1 : this.selectedRow(), ...this.read].filter(row => row >= 0);
     return [...new Set(rows)].map(row => this.frame.lines[row]);
+  }
+
+  // A Back left the article opened from the selected row while it loaded
+  // (#453): it was not read, and its row stays as the reader saw it, even
+  // when PTT opened it all the same, until the reader refreshes.
+  notOpened() {
+    this.selectedUnread = true;
   }
 
   // The rows (TermChar[]) an article read may be, which none tells apart.

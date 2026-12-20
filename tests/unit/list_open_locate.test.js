@@ -67,10 +67,16 @@ function makeSession({ boardName = "Test", selectMode = true, offset = 0, route 
   const located = [];
   const adopted = [];
   const dropped = [];
+  const owners = [];
+  const presented = [];
   const core = {
     conn: { isConnected: true, send() {} },
     debugRecorder: { log: (tag, info) => tag === BUG_TAG && bugs.push(info) },
-    articleGestures: { captureListLayer() {}, dropPendingLayer: () => dropped.push(true) }
+    articleGestures: {
+      captureListLayer: (owner) => owners.push(owner),
+      dropPendingLayer: () => dropped.push(true),
+      pagePresented: (kind) => presented.push(kind)
+    }
   };
   if (route)
     core.pageRoute = {
@@ -133,7 +139,7 @@ function makeSession({ boardName = "Test", selectMode = true, offset = 0, route 
   s._edgeDown = true;
   s._selectedNum = 115;
   s._topNum = 115;
-  return { s, enqueued, hints, bugs, located, adopted, dropped };
+  return { s, enqueued, hints, bugs, located, adopted, dropped, owners, presented };
 }
 
 // The body row of result `num` (115 is the first).
@@ -279,5 +285,143 @@ describe("ListSession.readsListRows while the tapped row is located", () => {
     const { s } = makeSession();
     s._queue.inFlightKind = kind;
     expect(s.readsListRows()).toBe(null);
+  });
+});
+
+// A Back while the tapped article's page loads (#453, open_owner.js): the
+// open stops before its Enter (locate's act guard `when`) and says where PTT
+// ended: on this list still ('left'), on the article ('opened', settled by
+// article_gestures once the article is bound), or unknown ('failed').
+describe("ListSession: a Back leaves a located open while the article's page loads", () => {
+  // The tapped row's open, its OpenOwner, and its locate run.
+  const opened = (opts) => {
+    const h = makeSession(opts);
+    h.s._view.setListLoading = () => {};
+    tap(h.s, 118);
+    const owner = h.owners[0];
+    const { target, onEnd } = h.located[0] || {};
+    return { ...h, owner, target, onEnd };
+  };
+  const results = (owner) => {
+    const seen = [];
+    owner.whenAbandonSettled((r) => seen.push(r));
+    return seen;
+  };
+
+  test("the article's page is an open a Back can leave, of an article", () => {
+    const { owner } = opened();
+    expect(owner).toBeTruthy();
+    expect(owner.kind).toBe("article");
+  });
+
+  test("left before the row is confirmed: no Enter goes out, PTT is on the list, which presents itself as it was", () => {
+    const { s, owner, target, onEnd, hints, bugs, dropped, presented } = opened();
+    expect(owner.abandon()).toBe(true);
+    const seen = results(owner);
+    expect(seen).toEqual([]);
+    expect(target.act.when()).toBe(false);
+    onEnd({ arrived: false, reason: "superseded", stoppedAt: "act" });
+    expect(seen).toEqual([{ on: "left" }]);
+    expect(s.state).toBe("opening");
+    owner.resumeLeft();
+    expect(s.state).toBe("active");
+    expect(s._renderMode).toBe("buffer");
+    expect(s._selectedNum).toBe(118);
+    // PTT's cursor may rest on the row now: it is not known.
+    expect(s._serverNum).toBe(null);
+    expect(presented).toEqual(["articleList"]);
+    expect(dropped).toEqual([]);
+    expect(hints).toEqual([]);
+    expect(bugs).toEqual([]);
+  });
+
+  test.each([
+    ["gone", "scan"],
+    ["refused", "article-code"],
+    ["ambiguous", "scan"],
+    // PTT slow to answer a cursor move is still on the list.
+    ["timeout", "jump"]
+  ])("left, and the run ends %s before the Enter: PTT is on the list", (reason, stoppedAt) => {
+    const { owner, onEnd, hints } = opened();
+    owner.abandon();
+    const seen = results(owner);
+    onEnd({ arrived: false, reason, stoppedAt });
+    expect(seen).toEqual([{ on: "left" }]);
+    expect(hints).toEqual([]);
+  });
+
+  test.each([
+    ["unexpected", "jump"],
+    ["disconnected", "verify"],
+    ["superseded", "scan"]
+  ])("left, and the run ends %s: PTT's screen is not known, the open failed, and nothing shows over the list revealed", (reason, stoppedAt) => {
+    const { s, owner, onEnd, hints, bugs, dropped } = opened();
+    owner.abandon();
+    const seen = results(owner);
+    onEnd({ arrived: false, reason, stoppedAt });
+    expect(seen).toEqual([{ on: "failed" }]);
+    expect(s.failed()).toBe(true);
+    expect(dropped).toEqual([]);
+    expect(hints).toEqual([]);
+    expect(bugs).toEqual([]);
+  });
+
+  test("left after the Enter went out: the article arriving settles nothing here (it is bound first)", () => {
+    const { owner, target, onEnd, adopted, hints } = opened();
+    expect(target.act.when()).toBe(true);
+    owner.abandon();
+    const seen = results(owner);
+    onEnd({ arrived: true, num: 122, pinned: false, acted: true });
+    expect(seen).toEqual([]);
+    expect(adopted).toHaveLength(1);
+    expect(hints).toEqual([]);
+  });
+
+  test("left after the Enter went out, which PTT has not answered in the step's time: the open waits for the article", () => {
+    const { s, owner, target, onEnd, hints } = opened();
+    target.act.when();
+    owner.abandon();
+    const seen = results(owner);
+    onEnd({ arrived: false, reason: "timeout", stoppedAt: "act" });
+    expect(seen).toEqual([]);
+    expect(s.state).toBe("opening");
+    expect(hints).toEqual([]);
+  });
+
+  test("left after the Enter went out, which PTT answered with another screen: the open failed", () => {
+    const { s, owner, target, onEnd, hints } = opened();
+    target.act.when();
+    owner.abandon();
+    const seen = results(owner);
+    onEnd({ arrived: false, reason: "unexpected", stoppedAt: "act" });
+    expect(seen).toEqual([{ on: "failed" }]);
+    expect(s.failed()).toBe(true);
+    expect(hints).toEqual([]);
+  });
+
+  test("not left: a run that ends without the article tells as before", () => {
+    const { s, owner, onEnd, hints } = opened();
+    onEnd({ arrived: false, reason: "gone", stoppedAt: "scan" });
+    expect(owner.result).toBe(null);
+    expect(s.state).toBe("active");
+    expect(hints).toEqual([{ m: i18n("stack_articleGone"), level: undefined }]);
+  });
+
+  test("the frozen list's watchdog says nothing once the open is left", () => {
+    vi.useFakeTimers();
+    try {
+      const { s, owner, hints } = opened();
+      owner.abandon();
+      vi.advanceTimersByTime(20000);
+      expect(s.state).toBe("opening");
+      expect(hints).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("the mailbox's open by number is no open a Back leaves", () => {
+    const { owners } = opened({ boardName: MAIL_LIST_KEY, selectMode: false });
+    expect(owners).toEqual([null]);
   });
 });
