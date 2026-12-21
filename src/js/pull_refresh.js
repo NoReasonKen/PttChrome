@@ -109,8 +109,9 @@ export function installPullRefresh(core, doc) {
     const target = refresh && refresh.target();
     if (!target) return;
     // A Back's handoff holds the modal gate; a list it revealed can still be
-    // pulled to refresh (#124).
-    if (core.modalShown && target.kind !== 'revealed') return;
+    // pulled to refresh (#124), and so can a page kept over a disconnect once
+    // the connection alert was closed, to reconnect (#469).
+    if (core.modalShown && target.kind !== 'revealed' && target.kind !== 'reconnect') return;
     const sp = scrollParentOf(e.target);
     if (sp && sp.scrollTop > 0) return;
     // A list whose rows above are still being read is not at its top (#278).

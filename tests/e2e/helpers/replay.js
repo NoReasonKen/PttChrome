@@ -95,6 +95,9 @@ function isBbsSocketUrl(raw) {
 // opts.neverOpenExceptHost='<host>'：同 neverOpen，但该 host 的 /bbs socket 照常开。
 //   模拟「直连被 Origin 白名单挡、经 proxy 却连得上」（连线失败诊断的 origin 分支，
 //   见 src/js/connection_probe.js）。
+// window.__stubWSNeverOpen = true at run time: connections made from then on
+//   fail as with neverOpen (the network switched off after the boot); false
+//   lets them open again.
 // opts.newMail：PTT's 你有新信件 notice on every list and menu title row
 //   (helpers/offline_new_mail.js). Defaults to the adverse condition of the
 //   project or env OFFLINE_NEW_MAIL.
@@ -146,7 +149,9 @@ async function installReplay(page, opts = {}) {
         window.__stubWS = this;
         // 异步 fire open，让 App.onConnect 在事件回圈里跑（与原生 WS 行为一致）。
         setTimeout(() => {
-          if (neverOpen && !(openHost && new URL(String(url)).host === openHost)) {
+          // window.__stubWSNeverOpen: the network goes off mid-test, so every
+          // connection from then on fails as neverOpen's does (#469).
+          if ((neverOpen || window.__stubWSNeverOpen) && !(openHost && new URL(String(url)).host === openHost)) {
             this.readyState = 3; // CLOSED
             this._emit('error', {});
             this._emit('close', {});
