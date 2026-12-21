@@ -146,6 +146,12 @@ export class Handoff {
     this.step();
   }
 
+  // The open the deferred Back waited for opened an article (#453), which
+  // its Back leaves: that article's screens are no answer.
+  leavesArticle() {
+    this.identity = openArticleKey(this.core);
+  }
+
   // The open the deferred Back waited for failed: PTT's screen is not known,
   // and no key is guessed. The layer stays as one PTT did not follow.
   openFailed() {

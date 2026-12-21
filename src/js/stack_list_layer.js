@@ -178,6 +178,12 @@ export class StackListLayer extends ScreenCopyLayer {
     if (this.screen && this.listPage.noteRead(article)) this._showPage();
   }
 
+  // The article opened from this list was left while it loaded (#453): its
+  // row stays as the reader saw it.
+  notOpened() {
+    this.listPage.notOpened();
+  }
+
   // The article opened from this list was entered: it reads as read.
   opened() {
     const row = this.screen ? this.listPage.selectedRow() : -1;

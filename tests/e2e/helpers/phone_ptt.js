@@ -188,6 +188,9 @@ function pttModel(opts) {
       return { id: n, author: AUTHORS[n % AUTHORS.length], title: `[閒聊] ${name} topic ${n}`, date: `${1 + (n % 12)}/${String(1 + (n % 28)).padStart(2, '0')}`, mark: '+' };
     };
     for (let i = 0; i < size; i++) board.articles.push(board.make());
+    // ★ rows (置底文, bbs.c#readdoent): listed after the newest article, with
+    // no number.
+    board.pinned = (opts.boards?.[name]?.pinned || []).map(title => ({ ...board.make(), title, pinned: true }));
     boards[name] = board;
     return board;
   };
@@ -203,7 +206,7 @@ function pttModel(opts) {
   // article. `board.cursor` is a place on it.
   const searching = board => board.words.length > 0;
   const listOf = board => (searching(board)
-    ? board.articles.filter(a => board.words.every(w => a.title.toLowerCase().includes(w))) : board.articles);
+    ? board.articles.filter(a => board.words.every(w => a.title.toLowerCase().includes(w))) : [...board.articles, ...board.pinned]);
   // Leave the results for the full list, the cursor on `article`.
   const leaveSearch = (board, article) => {
     board.words = [];
@@ -213,7 +216,7 @@ function pttModel(opts) {
     .padEnd(60) + ' 01/05 10:30';
   const READ = { '+': ' ', '~': ' ', M: 'm' };
   const listRow = (a, num, selected) => {
-    const text = `${String(num).padStart(7)} ${a.tagged ? 'D' : a.mark}${'  '}${a.date.padStart(5)} ${a.author.padEnd(13)}□ ${a.title}`;
+    const text = `${a.pinned ? '    ★ ' : String(num).padStart(7)} ${a.tagged ? 'D' : a.mark}${'  '}${a.date.padStart(5)} ${a.author.padEnd(13)}□ ${a.title}`;
     return selected ? '>' + text.slice(1) : text;
   };
   const screen = (rows, cursorAt, inverse) => {
@@ -718,6 +721,8 @@ function pttModel(opts) {
     const board = state.board;
     const articles = listOf(board);
     const last = articles.length;
+    // A number jump reaches numbered rows only.
+    const numbered = articles.filter(a => !a.pinned).length;
     if (/^s\w+\r$/.test(token)) return reselect(token, articles[board.cursor - 1]);
     // bbs.c#b_notes: the board's notes, then its poll question while a poll
     // is open (b_notes_poll asks whatever board was entered last).
@@ -737,7 +742,7 @@ function pttModel(opts) {
     }
     if (token === '/') { state.typed = ''; state.surface = 'searchPrompt'; return; }
     if ((token === LEFT || token === 'q') && searching(board)) return leaveSearch(board, articles[board.cursor - 1]);
-    if (/^\d+\r$/.test(token)) board.cursor = Math.min(Math.max(1, parseInt(token, 10)), last);
+    if (/^\d+\r$/.test(token)) board.cursor = Math.min(Math.max(1, parseInt(token, 10)), numbered);
     else if (token === 'Q') state.surface = 'listInfo';
     else if (token === '\x11') { state.surface = 'query'; state.queryUser = articles[board.cursor - 1].author; }
     else if (token === 'v') state.surface = 'markReadPrompt';
@@ -923,7 +928,8 @@ const readerSees = page => page.evaluate(() => window.__readerSees());
 //   row opens, by its title or name; one not given holds two boards.
 // - `board`: start on this board's article list instead.
 // - `boards`: per board `{ size }`, its number of articles (default
-//   `boardSize`, 30). `notes`: boards that show an entry note first.
+//   `boardSize`, 30), and `pinned`, the titles of its ★ rows (置底文), listed
+//   after its newest article. `notes`: boards that show an entry note first.
 // - `polls`: boards that ask PTT's poll question on entry.
 // - `home`: `{ favorites }`, start on the main menu with the home dashboard
 //   over it, which reads 原生我的最愛 (these board names) the way it does on

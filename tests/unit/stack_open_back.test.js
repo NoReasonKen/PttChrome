@@ -169,6 +169,72 @@ test('a failed open stalls the layer: no key is guessed', () => withTimers(() =>
   expect(sends).toEqual(['deferred']);
 }));
 
+// An article opened from an article list (#453): the list captured as the
+// article's page loads.
+function articleSetup() {
+  const h = setup();
+  const marked = [];
+  const list = { ...fakeLayer('articles'), opened: () => marked.push('read'), notOpened: () => marked.push('not opened') };
+  h.stack.stack = { pages: [{ kind: PAGE.HOME, board: 'Class', layer: true }, { kind: PAGE.ARTICLE_LIST, board: 'Topics' }] };
+  h.stack.captured = [{ kind: PAGE.HOME, board: 'Class', layer: h.home }];
+  h.stack.pending = { kind: PAGE.ARTICLE_LIST, board: 'Topics', layer: list };
+  return { ...h, articles: list, marked };
+}
+
+function leaveArticle({ stack }, sends) {
+  expect(stack.enterAbandoned(PAGE.ARTICLE)).toBe(true);
+  stack.begin({
+    level: PAGE.ARTICLE,
+    send: () => { stack.handoff.deferSend(); sends.push('deferred'); return true; },
+    follow: () => true, reveal: () => {},
+    finish: () => sends.push('finish'), cancel: () => sends.push('cancel')
+  });
+}
+
+test('an article left while it loads stacks over its list, whose row is not marked read', () => {
+  const h = articleSetup();
+  expect(h.stack.enterAbandoned(PAGE.ARTICLE)).toBe(true);
+  expect(h.stack.revealable()).toBe(h.articles);
+  expect(h.stack.stack.pages.map(p => p.kind)).toEqual([PAGE.HOME, PAGE.ARTICLE_LIST, PAGE.ARTICLE]);
+  expect(h.marked).toEqual(['not opened']);
+});
+
+test('the article PTT opens after the Back is not a page reached: the stack keeps the page left and the row unread', () => {
+  const h = articleSetup();
+  expect(h.stack.enterAbandoned(PAGE.ARTICLE)).toBe(true);
+  h.core.articleGestures = { leavesOpen: () => true };
+  h.core.easyReading = { _articleKey: 'M.1.A.ABC' };
+  Object.assign(h.core.view, { _articleBoard: 'Topics', _articleAuthor: 'bob', _articleTitle: '[Talk] Two', _articleTime: null });
+  h.core.buf.pageState = 3;
+  h.stack.update();
+  expect(h.stack.stack.pages.map(p => [p.kind, p.id])).toEqual([[PAGE.HOME, undefined], [PAGE.ARTICLE_LIST, undefined], [PAGE.ARTICLE, undefined]]);
+  expect(h.marked).toEqual(['not opened']);
+});
+
+test('once the article left opened, its screens are no answer to the Back from it', () => withTimers(() => {
+  const h = articleSetup();
+  const sends = [];
+  leaveArticle(h, sends);
+  // The Enter already sent: PTT opens the article after all.
+  h.core.easyReading = { _articleKey: 'M.1.A.ABC' };
+  h.core.view._articleBoard = 'Topics';
+  h.core.buf.pageState = 3;
+  h.stack.handoff.leavesArticle();
+  h.stack.handoff.sendReady(() => { sends.push('back'); return true; });
+  vi.advanceTimersByTime(0);
+  settle(h.core);
+  expect(h.stack.handingOff).toBe(true);
+  expect(bugs(h.logs)).toEqual([]);
+  h.core.buf.pageState = 2;
+  h.core.listSession = { state: 'active', _boardName: 'Topics' };
+  settle(h.core);
+  h.stack.pagePresented(PAGE.ARTICLE_LIST);
+  vi.advanceTimersByTime(HANDOFF_IDLE_MS + 10);
+  expect(sends).toEqual(['deferred', 'back', 'finish']);
+  expect(h.stack.stack.pages.map(p => p.kind)).toEqual([PAGE.HOME, PAGE.ARTICLE_LIST]);
+  expect(bugs(h.logs)).toEqual([]);
+}));
+
 describe('OpenOwner', () => {
   test('abandons once, and only an open still under way', () => {
     const stopped = [];

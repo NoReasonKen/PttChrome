@@ -22,7 +22,7 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 ```
 
 - 不架站、不登入、不需要 logind／Go 服務。`generate.sh` exit 2＝build／driver／場景問題（不是解析器壞）。
-- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs a9cb22a6；之前的場景自 babcbce9 起逐位元組未變）；nightly 換成 upstream HEAD 產的。
+- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs b892e59，0dbedfef 重產逐位元組相同；之前的場景自 babcbce9 起逐位元組未變）；nightly 換成 upstream HEAD 產的。
 - **Screens upstream no longer draws** stay covered from `tests/unit/fixtures/ptt_src_screens_legacy/`: frozen
   snapshots that `generate.sh` and the nightly never rewrite, read by the same `ptt_src_screens.test.js`. They hold
   the waterball reply prompt, 訊息回顧 panel and one-to-one list from before d5d1a743, and the chat window captioned
@@ -151,10 +151,22 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
   `0805e2e7`): the driver writes the board's user count (`人氣:42`) to `getbrt(bid)->nuser`. The notes switch is
   `boardheader_t.bnote` (`daaa9285`), not the old `bupdate` time. The driver's SHM is calloc'd, so `brt` starts
   cleared without `board_rt_init`.
-- The mail entry reads accounts through `passwd_query`, which opens the absolute `BBSHOME/.PASSWDS` and exits when it is
-  missing. generate.sh links with `--wrap=passwd_query,--wrap=passwd_load_user` and driver.c answers from its own account
-  table (`passwd_load_user` calls `passwd_query` inside `passwd.o`, which a wrap cannot reach, so it is wrapped too).
-  The user hash is initialised to -1 first (a calloc'd SHM has every chain starting at slot 0).
+- The mail entry reads account records through `passwd_query`, which asks person.svc (before `a99d0180` it opened the
+  absolute `BBSHOME/.PASSWDS` and exited when it was missing). generate.sh links with
+  `--wrap=passwd_query,--wrap=passwd_load_user` and driver.c answers from its own record table, indexed by person ID
+  (`passwd_load_user` calls `passwd_query` inside `passwd.o`, which a wrap cannot reach, so it is wrapped too).
+- Accounts and online sessions left `SHM_t` (2026-12-19/20, `a99d0180` "Keep accounts in person.svc", `78c16c9b` "Keep
+  the utmp SHM in utmp.svc"); `e3463855` renamed `PERM_LOGINOK` to `PERM_ACCEPTED`. Accounts are now named by a
+  person ID, found by userid or ID in a read-only person SHM (`person_shm.h`; `searchuser`, `getuserid` and
+  `board_format_moderators` read it), so `SHM->userid`, the user hash (`hash_head`, `add_to_uhash`) and
+  `userinfo_t.uid` are gone (`person_id` instead); board moderators are `user_t` of `PERSON_TAG | person ID`.
+  Sessions moved from `SHM->uinfo` to `UTMP->uinfo` (`utmp_shm_t`). The driver makes a person SHM of its own with
+  upstream's writer (`person_shm_set_name` to a per-process name, `person_shm_make`, `person_shm_put`,
+  `person_shm_set_ready`), maps it as a reader and unlinks the name at once, so a driver that capture.mjs kills
+  leaves nothing in `/dev/shm`; moderators are set with `user_set_person`. `UTMP` is a calloc'd `utmp_shm_t`, like
+  `SHM`. Moderators, tester and the `U` rows share one person-ID sequence (moderators first, as the old slots were).
+  driver.c falls back to `PERM_LOGINOK` when `PERM_ACCEPTED` is missing; the person and utmp SHMs have no fallback
+  to the older layout. Fixtures regenerated from `0dbedfef` stayed byte-identical.
 - mbbsd keeps read marks only in readmark.svc since `e0f8b7c8` (the `.brc3` files in home are gone). Unreachable,
   the article list first shows the pause `文章已讀資料服務無法連線，本次登入期間將暫時視同全部文章已讀` and then
   counts every post as read. generate.sh links with `--wrap=svc_connect`; driver.c answers a readmark.svc
