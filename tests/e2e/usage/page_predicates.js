@@ -36,6 +36,15 @@ const homeTopBoardIs = board => {
 // The page on top shows `text` (an article's body).
 const pageShows = text => window.__pageSees().includes(text);
 
+// The page on top does not show `text`: blank, or another page or screen.
+const pageLacks = text => !window.__pageSees().includes(text);
+
+// The connection alert is on screen.
+const alertShown = () => {
+  const alert = document.querySelector('#reactAlert .PageTopAlert');
+  return !!alert && alert.getClientRects().length > 0;
+};
+
 // The list's status hint is on screen with some text.
 const hintShown = () => {
   const h = document.querySelector('.ListHint');
@@ -51,4 +60,4 @@ const choicesShown = labels => {
   return labels.every(shown);
 };
 
-module.exports = { readerHasRow, readerTopRowIs, readerHasRowMatching, homeTopBoardIs, pageShows, hintShown, choicesShown };
+module.exports = { readerHasRow, readerTopRowIs, readerHasRowMatching, homeTopBoardIs, pageShows, pageLacks, alertShown, hintShown, choicesShown };

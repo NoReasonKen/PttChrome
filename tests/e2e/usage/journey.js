@@ -18,6 +18,11 @@ const BOUNDS = {
   // A tapped article card shows the article's body: draft D2 "N=5 秒內顯示
   // 文章本文" (draft).
   ARTICLE_MS: 5000,
+  // With the network off, an action that needs PTT, made after the reader
+  // closed the connection alert, tries to reconnect at once and the alert
+  // shows again (#469). The issue gives no number; "at once" is held to the
+  // bound Back has for it.
+  ALERT_AGAIN_MS: 1000,
   // The finger's travel the list may lag behind during a drag: the browser's
   // touch slop (about 15 CSS px before a scroll starts) plus one move step of
   // rounding at DPR 2.625.
