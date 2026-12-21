@@ -272,11 +272,13 @@ test("src/js/home_dashboard.js selects exactly the home dashboard over routes sp
   expect(verifyReceipt(root).offlineSpecs).toEqual(homeOverRoutes);
 });
 
-test("src/js/aid_navigation.js selects the missing-article spec of a jump by code", () => {
+test("src/js/aid_navigation.js selects the specs of a jump by code to a missing article and from a list", () => {
   const missBox = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_aid_miss_box.offline.spec.js" };
+  const listUnread = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_jump_list_unread.offline.spec.js" };
   addFixture(missBox.spec);
+  addFixture(listUnread.spec);
   addFixture("src/js/aid_navigation.js");
-  expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining([missBox]));
+  expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining([missBox, listUnread]));
 });
 
 test("src/js/term_view.js selects the floating tools specs and the poll hint spec once", () => {

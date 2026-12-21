@@ -801,6 +801,30 @@ describe("AidNavigation 返回", () => {
     );
   });
 
+  test("a link to an article of the board whose list shows keeps that list as a live layer, its board the route back", () => {
+    const h = withListRecord(makeHarness(), Object.assign({}, BEHIND, { board: "Gossiping" }));
+    const left = { kind: "articleList", board: "Gossiping", layer: {} };
+    h.core.navigationStack = { captureList: () => left, notePost: vi.fn() };
+    h.core.articleGestures = { landJump: vi.fn() };
+    h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+    h.nav.startExternal("1gIeu-3A", "Gossiping");
+    settle(h.queue, facts("clean-list", { boardName: "gossiping" }));
+    settle(h.queue, facts("clean-list", { boardName: "gossiping", cursorRowNum: 42, curY: 10 }));
+    settle(h.queue, facts("article"));
+    expect(h.core.articleGestures.landJump).toHaveBeenCalledWith(left, expect.objectContaining({ kind: "board", board: "Gossiping" }));
+  });
+
+  test("the same link with no live layer of the list: no way back, PTT's place in it has moved to the article", () => {
+    const h = withListRecord(makeHarness(), Object.assign({}, BEHIND, { board: "Gossiping" }));
+    h.core.navigationStack = { captureList: () => null, notePost: vi.fn() };
+    h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+    h.nav.startExternal("1gIeu-3A", "Gossiping");
+    settle(h.queue, facts("clean-list", { boardName: "gossiping" }));
+    settle(h.queue, facts("clean-list", { boardName: "gossiping", cursorRowNum: 42, curY: 10 }));
+    settle(h.queue, facts("article"));
+    expect(h.nav.canGoBack()).toBe(false);
+  });
+
   test("deep link 從主功能表帶進來（沒有列表紀錄）⇒ 照舊沒有返回", () => {
     const h = withListRecord(makeHarness(), null);
     h.termBuf.rowTexts = MAIN_MENU_SCREEN;
@@ -1563,6 +1587,20 @@ describe("startExternal（deep link）", () => {
       expect(h.core.navigationStack.jumpMissed).toHaveBeenCalledWith(left, "Android");
       expect(h.core.articleGestures.captureHomeLayer).not.toHaveBeenCalled();
       expect(h.core.articleGestures.landJump).toHaveBeenCalledWith(left, origin);
+    });
+
+    test("a link to a missing article of the board whose list shows stays on that list", () => {
+      const h = makeHarness();
+      const left = { kind: "articleList", board: "Android", layer: {} };
+      h.core.listSession.readingPosition = () => ({ kind: "list", board: "Android", mode: "plain", topNum: 1, cursorNum: 3 });
+      h.core.navigationStack = { pending: left, handingOff: false, captureList: () => left, jumpMissed: vi.fn(), notePost: vi.fn(), routeMissed: vi.fn() };
+      h.core.articleGestures = { landJump: vi.fn(), keepMissed: vi.fn(() => true) };
+      const ended = missed(h);
+      h.termBuf.rowTexts = screen({ row0: "【板主:someone】     看板《Android》" });
+      settle(h.queue, facts("clean-list", { boardName: "android" }));
+      expect(h.core.articleGestures.keepMissed).toHaveBeenCalledWith(left, "Android", expect.objectContaining({ kind: "board", board: "Android" }));
+      expect(h.core.navigationStack.jumpMissed).not.toHaveBeenCalled();
+      expect(ended).toEqual([expect.objectContaining({ ok: false, missed: true, stayed: true })]);
     });
 
     describe("a jump the reader made from the page shown stays on that page", () => {

@@ -534,3 +534,45 @@ describe('the page a jump to a missing article left stays', () => {
     expect(stack.handoff).toBeNull();
   });
 });
+
+// A jump by code opened an article from an article list (#478): the list left
+// opened nothing, so its selected row stays as it was. Only the article
+// itself shows read, when it is of the list's own board.
+describe('the article list a jump by code left', () => {
+  const ORIGIN = { kind: 'board', board: 'Test', aid: null };
+  function landed(board) {
+    const { core } = fakeCore();
+    const stack = new NavigationStack(core);
+    const layer = { notOpened: vi.fn(), noteRead: vi.fn(), follow: vi.fn() };
+    const captured = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer, jump: true };
+    stack.pending = captured;
+    stack.update = vi.fn();
+    stack._articlePage = () => ({ kind: PAGE.ARTICLE, board, id: 'a1' });
+    stack.jumpLanded(captured, ORIGIN);
+    // The article presented over the list.
+    stack.stack = { pages: [{ kind: PAGE.ARTICLE_LIST, board: 'Test' }, { kind: PAGE.ARTICLE, board, id: 'a1' }] };
+    stack.captured = [captured];
+    stack.article = { id: 'a1', author: 'someone', title: 'topic', time: null };
+    return { stack, layer };
+  }
+
+  test('its selected row was not opened', () => {
+    expect(landed('Other').layer.notOpened).toHaveBeenCalledTimes(1);
+  });
+
+  test('an article of another board changes none of its rows', () => {
+    const { stack, layer } = landed('Other');
+    stack._follow();
+    expect(layer.noteRead).not.toHaveBeenCalled();
+    expect(layer.follow).not.toHaveBeenCalled();
+  });
+
+  test('an article of its own board shows read, once; the selection is not followed', () => {
+    const { stack, layer } = landed('Test');
+    stack._follow();
+    stack._follow();
+    expect(layer.noteRead).toHaveBeenCalledTimes(1);
+    expect(layer.noteRead).toHaveBeenCalledWith(stack.article);
+    expect(layer.follow).not.toHaveBeenCalled();
+  });
+});

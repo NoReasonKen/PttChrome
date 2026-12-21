@@ -846,9 +846,13 @@ AidNavigation.prototype = {
     if (!aid || !board) return false;
     this._onRunEnd = onEnd || null;
     const bm = recordFor(this._core).begin('deep-link-jump', this._ctx());
-    const origin = externalOriginAnchor(bm, board);
+    // The list left stays as a live layer, with its board as the route back.
+    // Without one, a list of the target's own board is no origin
+    // (externalOriginAnchor): PTT's place in it moves to the article.
+    const list = externalOriginAnchor(bm);
+    const left = list && this._core.navigationStack?.captureList();
+    const origin = left ? list : externalOriginAnchor(bm, board);
     this._history.beginJump(origin, { board: board, aid: aid });
-    const left = origin && this._core.navigationStack?.captureList();
     if (left) {
       left.jump = true;
       this._jumpPresentation = { left };
@@ -2550,7 +2554,10 @@ AidNavigation.prototype = {
     // The desktop's return pill offers no way back from a list: the route back
     // lives on the page's live layer.
     this._history.abort();
-    if (!run.link && left && this._stayOnMiss(run, left, origin, msg)) return;
+    // A link while the board's own list shows ends on that list too: it is
+    // the page left.
+    const stays = !run.link || (left?.kind === PAGE.ARTICLE_LIST && sameBoard(left.board, board));
+    if (stays && left && this._stayOnMiss(run, left, origin, msg)) return;
     if (left) core.navigationStack?.jumpMissed?.(left, board);
     else if (core.homeDashboard?.state?.visible) core.articleGestures?.captureHomeLayer?.(board);
     recordFor(core).releaseExternal({ landed: true });

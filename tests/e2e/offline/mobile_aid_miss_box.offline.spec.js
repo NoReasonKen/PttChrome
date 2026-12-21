@@ -268,6 +268,28 @@ test('an article-code link in an article to a missing article of the same board 
   await pttOn(page, 'articleList', 'Plain');
 });
 
+// The board's own list is the list the link ends on: it stays as it was, and
+// one Back leaves it (#478).
+test('a link to a missing article of the board whose list shows stays on that list; one Back reveals the dashboard', async ({ page }) => {
+  await page.addInitScript(() => { window.__PTT_ANDROID__ = { version: 'test', site: 'wstelnet://localhost:8080/bbs' }; });
+  await boot(page);
+  await openFromHome(page, 'Plain');
+  const left = (await readerSees(page)).rows;
+  const aid = await missingOn(page, 'Plain');
+  await deepLink(page, 'Plain', aid);
+  await missNotice(page, aid);
+  await routeIdle(page);
+  await pttOn(page, 'articleList', 'Plain');
+  await quiet(page);
+  await staysOn(page, aid, async () => {
+    expect((await readerSees(page)).rows, 'the list left, as it was').toEqual(left);
+  });
+  expect(await page.evaluate(() => window.pttHostBack())).toBe(true);
+  await expect.poll(async () => (await homeSees(page))?.boards, { timeout: 5000 }).toEqual(['Plain', 'Other', 'Polled']);
+  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 15000 }).toBe('menu');
+  expect(await guardHits(page), 'no native frame').toBe(0);
+});
+
 // PTT never answers the search: no box is on screen to close, so no key
 // follows the search and the failure is today's, which leaves PTT's screen as
 // it is (the guard is off for it: the issue keeps that failure unchanged).

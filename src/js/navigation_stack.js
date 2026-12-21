@@ -291,6 +291,9 @@ export class NavigationStack {
     // the post its 到原文 opens is another page all the same.
     if (!origin || (origin.kind !== 'gem' && this._articlePage().id === captured.id)) return this.dropPending();
     captured.jumpBack = origin;
+    // The article was not opened from the list left (#478): the row the list
+    // shows selected stays as the reader saw it.
+    captured.layer?.notOpened?.();
     beforeEnter?.();
     this.update();
     return true;
@@ -818,7 +821,17 @@ export class NavigationStack {
     this.firstInThread = false;
     const top = this._top();
     const lower = this.captured[this.stack.pages.length - 2];
-    if (!lower || lower.jumpBack || lower.kind !== PAGE.ARTICLE_LIST || top?.kind !== PAGE.ARTICLE || this.article.id !== top.id) return;
+    if (!lower || lower.kind !== PAGE.ARTICLE_LIST || top?.kind !== PAGE.ARTICLE || this.article.id !== top.id) return;
+    if (lower.jumpBack) {
+      // A jump by code left the list (#478): PTT's selection is not followed,
+      // but an article of the list's own board shows read where the list
+      // names it.
+      if (sameBoard(lower.board, top.board) && lower.noted !== top.id) {
+        lower.layer.noteRead(this.article);
+        lower.noted = top.id;
+      }
+      return;
+    }
     const { time } = this.article;
     if (lower.follows !== top.id) {
       lower.shows = lower.shows !== false && lower.layer.follow(this.article, postedBefore(time, lower.time), first);
