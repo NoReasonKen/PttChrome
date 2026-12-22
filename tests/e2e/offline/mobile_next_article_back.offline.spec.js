@@ -9,10 +9,12 @@
 // (holdReplies), so that a Back lands between any two of them.
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
-const { bootThreadBoard, listActive, watchScreen, stopWatching } = require('../helpers/thread_jump');
+const { bootThreadBoard, listActive, watchScreen, stopWatching, sent } = require('../helpers/thread_jump');
 const { revealArticleDrawer } = require('../helpers/article_gestures');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { startTrace, attachTrace } = require('../helpers/debug_trace');
+const { touchDrag } = require('../helpers/real_input');
+const { androidBack } = require('../helpers/phone_ptt');
 
 const MAIN = '.main:not([data-stack-layer])';
 const NOT_FOLLOWED = /PTT 沒有跟著|PTT did not follow/;
@@ -56,10 +58,12 @@ const LISTS = {
   }
 };
 
+// Each Back, made from inside the page (pressBack): Android's Back goes back in
+// the page's history, a Back key is the browser's own key press.
 const BACKS = {
-  'Android Back': page => page.goBack(),
-  'the Android host Back': page => page.evaluate(() => window.pttHostBack()),
-  'a Back key': page => ptt.sendKey(page, 'ArrowLeft')
+  'Android Back': () => window.history.back(),
+  'the Android host Back': () => window.pttHostBack(),
+  'a Back key': () => window.__pressBackKey()
 };
 const ANDROID_HOST = page => page.addInitScript(() => { window.__PTT_ANDROID__ = { version: 'test', site: 'wstelnet://localhost:8080/bbs' }; });
 
@@ -88,12 +92,22 @@ const holdReplies = page => page.evaluate(() => {
     while (gate.held.length) gate.release();
   };
 });
-// PTT has answered the open's last key, or holds an answer back: the open
-// waits for it. Returns whether one is held.
-async function replyWaiting(page) {
-  await page.waitForFunction(() => window.__replyGate.held.length > 0 || !window.__app.aidNavigation.active);
-  return page.evaluate(() => window.__replyGate.held.length > 0);
-}
+// `n` of PTT's answers released, each once the open waits for it, then the Back
+// once the next one is held (or the open has ended); without `n`, the Back at
+// once. All of it is one step in the page: the open gives up on a key about a
+// second after sending it (command_queue.js), so on a loaded machine round
+// trips between the last answer and the Back would let the open fail first,
+// and the Back would leave no open at all.
+const backAfterReplies = (page, n) => page.evaluate(async n => {
+  const gate = window.__replyGate;
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  for (let released = 0; n != null; released++) {
+    while (!gate.held.length && window.__app.aidNavigation.active) await frame();
+    if (released >= n || !gate.held.length) break;
+    gate.release();
+  }
+  await window.__back();
+}, n);
 const releaseAll = page => page.evaluate(() => window.__replyGate.openAll());
 
 // The open's veil has started to fade over the new article: its end is held
@@ -124,26 +138,23 @@ const MOMENTS = {
 test.afterEach(({ page }, testInfo) => attachTrace(page, testInfo));
 
 async function openThenBack(page, list, moment, back) {
+  await page.exposeFunction('__pressBackKey', () => page.keyboard.press('ArrowLeft'));
   await list.read(page);
+  await page.evaluate(`window.__back = ${back}`);
+  await page.locator('#t').focus();
   await idle(page);
   await recordHints(page);
   await startTrace(page);
   await holdReplies(page);
+  await watchScreen(page);
   // The pull's open (pull_next_article: a release past the threshold).
   expect(await page.evaluate(() => window.__app.nextArticle.openFromPull())).toBe(true);
-  if (moment.replies != null) {
-    for (let i = 0; i < moment.replies; i++) {
-      if (!(await replyWaiting(page))) break;
-      await page.evaluate(() => window.__replyGate.release());
-    }
-    await replyWaiting(page);
-  } else {
+  if (moment.replies == null) {
     await releaseAll(page);
     if (moment.arrived) await page.waitForFunction(() => !window.__app.aidNavigation.active, null, { polling: 'raf' });
     else expect(await holdVeilFade(page)).toBe(true);
   }
-  await watchScreen(page);
-  await back(page);
+  await backAfterReplies(page, moment.replies);
   await releaseAll(page);
 }
 
@@ -179,3 +190,129 @@ for (const [listName, list] of Object.entries(LISTS)) {
     }
   });
 }
+
+// The list a Back revealed during the open takes the reader's input while PTT
+// catches up (#454, CONCEPTS.md "Every action assumes PTT has moved": PTT
+// catching up never blocks input). PTT's answers stay held from the Back on:
+// a tap on a revealed row is remembered and opens that article once PTT is
+// back on the list; a further Back shows the page below at once; a pull to
+// refresh is remembered and reads the list anew. Where PTT is when the Back
+// lands: still on the way (the open stops before its Enter, nothing more is
+// sent) or on the next article already (PTT opened it: ← brings it back).
+const LIST_LAYER = '[data-stack-layer="articleList"]:not([data-stack-parked])';
+const layerCard = (page, text) => page.locator(`${LIST_LAYER} .listCard`).filter({ hasText: text });
+const opened = page => page.evaluate(() => {
+  const { surface, open } = window.__threadServer.state;
+  return surface === 'article' ? open.num : null;
+});
+const WAITS = {
+  // A key of the open has reached PTT; its answer is held.
+  'still on its way': page => page.waitForFunction(() => window.__replyGate.held.length > 0),
+  // PTT has opened the next article; the screen it answered with is held.
+  // Judged and released in one step in the page: an answer that arrives
+  // between the two would be let through with the article.
+  'on the next article already': (page, next) => page.waitForFunction(next => {
+    const gate = window.__replyGate;
+    if (!gate.held.length) return false;
+    const { surface, open } = window.__threadServer.state;
+    if (surface === 'article' && open.num === next) return true;
+    gate.release();
+    return false;
+  }, next, { polling: 'raf' })
+};
+
+// The pull's open from `list`, PTT's answers held from its first key, and a
+// Back once PTT is where `wait` leaves it. PTT's answers stay held.
+async function backDuringOpen(page, list, wait, next) {
+  await list.read(page);
+  await idle(page);
+  await recordHints(page);
+  await startTrace(page);
+  await holdReplies(page);
+  expect(await page.evaluate(() => window.__app.nextArticle.openFromPull())).toBe(true);
+  await wait(page, next);
+  await androidBack(page);
+}
+
+// A pull from the top of the revealed list (pull-to-refresh).
+async function pullRevealed(page) {
+  const view = page.locator(`${LIST_LAYER} .listBodyView`);
+  await view.evaluate(el => { el.scrollTop = 0; });
+  const r = await view.boundingBox();
+  await touchDrag(page, { x: r.x + r.width / 2, y: r.y + 40 }, { x: r.x + r.width / 2, y: r.y + 300 });
+}
+
+for (const [where, wait] of Object.entries(WAITS)) {
+  test(`a tap on the revealed list while PTT answers a Back during the open, ${where}, opens that article once PTT is back`, async ({ page }) => {
+    const list = LISTS['the full list'];
+    await backDuringOpen(page, list, wait, 601);
+    const row = layerCard(page, '[Talk] Filler 598');
+    await expect(row).toBeVisible();
+    // PTT still holds its answers: the tap lands on the revealed list.
+    await row.locator('.listCardBody').tap({ timeout: 5000 });
+    expect(await page.evaluate(() => window.__replyGate.held.length)).toBeGreaterThan(0);
+    await releaseAll(page);
+    await expect.poll(() => opened(page), { timeout: 15000 }).toBe(598);
+    await expect(page.locator(MAIN)).toContainText('Body of article 598 by filler', { timeout: 15000 });
+    expect(await page.locator(MAIN).innerText()).not.toContain(list.next);
+    expect((await recordedHints(page)).filter(h => NOT_FOLLOWED.test(h))).toEqual([]);
+  });
+}
+
+test('a second Back while PTT answers a Back during the open shows the page below at once, and PTT follows to it', async ({ page }) => {
+  // Below the author results: the article they were searched from.
+  const list = LISTS['author search results'];
+  await backDuringOpen(page, list, WAITS['on the next article already'], 1190);
+  await expect(layerCard(page, list.row)).toBeVisible();
+  await androidBack(page);
+  // PTT still holds its answers.
+  await expect(page.locator('[data-stack-layer="article"]:not([data-stack-parked])').filter({ hasText: 'Body of article 1195 by dave' })).toBeVisible({ timeout: 5000 });
+  expect(await page.evaluate(() => window.__replyGate.held.length)).toBeGreaterThan(0);
+  await releaseAll(page);
+  await expect.poll(() => opened(page), { timeout: 15000 }).toBe(1195);
+  await expect.poll(() => page.evaluate(() => !window.__app.articleGestures.stack.handingOff && window.__app.commandQueue.idle)).toBe(true);
+  await expect(page.locator(MAIN)).toContainText('Body of article 1195 by dave');
+  expect((await recordedHints(page)).filter(h => NOT_FOLLOWED.test(h))).toEqual([]);
+});
+
+test('a pull to refresh on the revealed list while PTT answers a Back during the open reads the list anew once PTT is back', async ({ page }) => {
+  // A cold start under CI-like load takes most of the default minute.
+  test.setTimeout(90000);
+  const list = LISTS['the full list'];
+  await backDuringOpen(page, list, WAITS['on the next article already'], 601);
+  const row = layerCard(page, '[Talk] Filler 598');
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText('55');
+  // PTT's list changed behind the layer: the reader sees it only on a refresh.
+  await page.evaluate(() => { window.__threadServer.articles[598 - 1].score = 55; });
+  // Once the slide has ended, as for any Back (mobile_stack_layer_actions):
+  // the stack takes the revealed list's input from then on.
+  await expect.poll(() => page.evaluate(() => !!window.__app.navigationStack.handoff)).toBe(true);
+  await pullRevealed(page);
+  expect(await page.evaluate(() => window.__replyGate.held.length)).toBeGreaterThan(0);
+  await releaseAll(page);
+  await expect.poll(() => page.evaluate(() => !window.__app.articleGestures.stack.handingOff && window.__app.commandQueue.idle), { timeout: 15000 }).toBe(true);
+  await expect(listCards(page).filter({ hasText: '[Talk] Filler 598' })).toContainText('55', { timeout: 15000 });
+  expect(await page.locator(MAIN).innerText()).not.toContain(list.next);
+  expect((await recordedHints(page)).filter(h => NOT_FOLLOWED.test(h))).toEqual([]);
+});
+
+// PTT silent from the open's first key on: nothing shows where it is, so no
+// key is sent for the Back beyond the repaints that ask. The list stays, with
+// the message, and a pull to refresh brings PTT to it once PTT answers again.
+test('a Back during an open PTT never answers keeps the list with the message and sends no key; a pull to refresh retries', async ({ page }) => {
+  test.setTimeout(120000);
+  const list = LISTS['the full list'];
+  await backDuringOpen(page, list, WAITS['still on its way'], 601);
+  const before = (await sent(page)).length;
+  await expect(layerCard(page, list.row)).toBeVisible();
+  await expect.poll(async () => (await recordedHints(page)).some(h => NOT_FOLLOWED.test(h)), { timeout: 15000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => ({ idle: window.__app.commandQueue.idle, held: window.__app.articleHold.held })), { timeout: 15000 }).toEqual({ idle: true, held: false });
+  expect((await sent(page)).slice(before).join('').replaceAll('\f', '')).toBe('');
+  await expect(layerCard(page, list.row)).toBeVisible();
+  await releaseAll(page);
+  await pullRevealed(page);
+  await expect.poll(() => page.evaluate(() => !window.__app.articleGestures.stack.handingOff && window.__app.commandQueue.idle && !window.__app.aidNavigation.active), { timeout: 15000 }).toBe(true);
+  await listCards(page).filter({ hasText: '[Talk] Filler 598' }).locator('.listCardBody').tap();
+  await expect(page.locator(MAIN)).toContainText('Body of article 598 by filler', { timeout: 15000 });
+});

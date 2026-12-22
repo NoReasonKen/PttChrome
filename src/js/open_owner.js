@@ -13,6 +13,8 @@
 //   it, at once when it already is: `{ on: 'left' }`, PTT never left the
 //   page left (no key of the open reached it); `{ on: 'opened', kind }`, PTT
 //   shows the opened page of `kind` and its session presented it;
+//   `{ on: 'elsewhere' }`, PTT answered with another screen, which it shows
+//   (a next article's open, #454: the held article's Back goes from there);
 //   `{ on: 'failed' }`, the open failed and nothing is known of PTT's screen.
 // - `resumeLeft()` (on 'left'): the page left is PTT's real page again; its
 //   session presents it.
@@ -44,8 +46,8 @@ export class OpenOwner {
     return this.abandoned && !this.result;
   }
 
-  // PTT's place after an abandon: 'left', 'opened' (with the page's `kind`)
-  // or 'failed'. Only the first settle counts.
+  // PTT's place after an abandon: 'left', 'opened' (with the page's `kind`),
+  // 'elsewhere' or 'failed'. Only the first settle counts.
   settle(on, kind = null) {
     if (!this.pending) return false;
     this.result = { on, ...(on === 'opened' && { kind }) };

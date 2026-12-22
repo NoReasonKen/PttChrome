@@ -393,6 +393,9 @@ export class Handoff {
     const last = this.legs[this.legs.length - 1];
     if (last) Object.assign(this, last);
     this.legs = [];
+    // No deferred Back is sent any more (deferSend): a page a retry brings
+    // (resume) is an answer again.
+    this.deferred = false;
     this.stalled = true;
     this.mark('stalled', { how, target: this.target });
     reportBug(this.core, 'stackHandoff', how === 'timeout' ? 'handoffTimeout' : 'unexpectedAnswer', {

@@ -27,24 +27,24 @@ export function threadRowStep(thread) {
 // articles. This runs the results' search again on that full list, the way the
 // results were found, through the shared queue: `done(true)` once PTT shows
 // the results again. When PTT turns a filter down, the turn-down is dismissed
-// back to the full list and `done(false)` follows; a step that fails also
-// gives `done(false)`.
+// back to the full list and `done(false)` follows; a step that fails gives
+// `done(false, reason)` ('timeout' when PTT did not answer it).
 // Returns false when `context` names no search to run again.
 export function repeatSearch(core, context, done) {
   const search = validateSearchResultsContext(context);
   if (!search || !core.commandQueue) return false;
   let finished = false;
-  const finish = ok => {
+  const finish = (...result) => {
     if (finished) return;
     finished = true;
-    done(ok);
+    done(...result);
   };
   const enqueue = step => {
     if (finished) return;
     core.commandQueue.enqueue({
       ...SLOW_STEP_BUDGET,
       ...step,
-      onFail: () => finish(false),
+      onFail: reason => finish(false, reason),
       onFlushed: () => finish(false)
     });
   };

@@ -47,6 +47,8 @@ import { HINT_ERROR } from './status_hint';
 import { i18n } from './i18n';
 import { COMMENT_BAR_HEIGHT } from './comment_bar';
 import { CHUNK_CLASS } from '../render/screen_chunk';
+import { OpenOwner } from './open_owner';
+import { PAGE } from './page_stack';
 
 export const NEXT_ARTICLE_ID = 'nextArticleCard';
 export const NEXT_ARTICLE_VEIL_ID = 'nextArticleVeil';
@@ -169,9 +171,11 @@ export function NextArticle(core) {
   this._skipTimer = null;
   // A pull-to-refresh over the held article opens it again (_reopen).
   this._reopening = false;
-  // A Back made during the open (abandon): { waiting } until PTT is where
+  // A Back made during the open (abandon): its OpenOwner until PTT is where
   // the reader went, else null.
   this._abandoned = null;
+  // The list below the article as the Back found it (abandon), until then.
+  this._abandonBelow = null;
   this._nav = null; // { entry, timer }
   // The article hold's cover the card sits on after a gone row (_afterGone), or null.
   this._goneHold = null;
@@ -579,8 +583,10 @@ NextArticle.prototype = {
   // it at once, as a Back from the article itself would (CONCEPTS.md, "Every
   // page change stacks"): the article is held (article_hold.js), the veil
   // slides away with it, and the open in flight opens nothing more
-  // (aid_navigation.js#abandon). PTT is then brought to that list: an open
-  // stopped before its Enter leaves PTT on it; an article PTT opened all the
+  // (aid_navigation.js#abandon). The Back's handoff starts as the slide
+  // ends, the list live meanwhile, and defers PTT's Back until the open
+  // settles (open_owner.js, article_gestures.js#_deferBack): an open stopped
+  // before its Enter leaves PTT on the list; an article PTT opened all the
   // same is left with ← (article_hold.js#backToList); the exit's own
   // follow-up does the rest (article_gestures.js#_sendHeldBack).
 
@@ -592,16 +598,20 @@ NextArticle.prototype = {
       !!(this._nav || this._veilWait || this._wireWait || this._skipTimer || this._reopening);
   },
 
-  // The reader left the page during the open (see above). Returns whether
-  // an open was under way.
+  // The reader left the page during the open (see above). Returns the
+  // open's OpenOwner (open_owner.js), which settles once PTT is back on the
+  // list ('left'), shows another screen ('elsewhere') or does not answer
+  // ('failed'); null when no open was under way. It never settles 'opened':
+  // an article PTT opened all the same is left here, with ←.
   abandon: function() {
-    if (!this.opening) return false;
+    if (!this.opening) return null;
     const core = this._core;
     const nav = core.aidNavigation;
     const hold = core.articleHold;
     const running = !!(this._nav || this._reopening) && !!nav && nav.active;
     const landed = !!this._veilWait;
-    this._abandoned = { waiting: [] };
+    const owner = this._abandoned = new OpenOwner(PAGE.ARTICLE);
+    owner.abandon();
     clearTimeout(this._wireWait);
     this._wireWait = null;
     clearTimeout(this._skipTimer);
@@ -610,33 +620,54 @@ NextArticle.prototype = {
     this._flungAt = null;
     this._unstill(false);
     if (hold && !hold.held) hold.hold({ source: 'nextArticle', reason: 'back', bug: false, quiet: true, parked: running });
+    // The list below, read now: once the Back has revealed its layer, the
+    // handoff hides it from the hold (article_hold.js#layerBelow).
+    this._abandonBelow = hold && hold.held ? hold.layerBelow() : null;
     if (!(running && nav.abandon())) this._abandonEnded({ ok: landed });
-    return true;
+    return owner;
   },
 
   // The open the reader left has ended with `result` (aid_navigation's,
   // { ok: true } when it had landed): an article PTT opened all the same is
-  // left for the list below it; then whatever waits for PTT
-  // (whenAbandonSettled) goes on.
+  // left for the list below it; then the open settles 'left' when PTT shows
+  // that list, 'elsewhere' when it shows another screen (whenAbandonSettled).
+  // A key PTT left unanswered (aid_navigation.js#abandon: the screen shown
+  // predates it, so it tells nothing of where PTT is): one repaint shows where
+  // PTT is now, which settles it the same way, the article it may have opened
+  // included. 'failed' when PTT does not answer that or the ←: where it is
+  // stays unknown.
   _abandonEnded: function(result) {
     const self = this;
-    const hold = this._core.articleHold;
-    const settle = function() {
-      const abandoned = self._abandoned;
+    const core = this._core;
+    const hold = core.articleHold;
+    const below = this._abandonBelow;
+    const settle = function(reason) {
+      const owner = self._abandoned;
       self._abandoned = null;
-      for (const fn of abandoned ? abandoned.waiting : []) fn();
+      self._abandonBelow = null;
+      if (owner) owner.settle(reason === 'timeout' ? 'failed' : below && hold.listBelow(below) ? 'left' : 'elsewhere');
     };
-    const below = result && (result.ok || result.opened) && hold && hold.held ? hold.layerBelow() : null;
-    if (below) hold.backToList(below, settle, settle);
-    else settle();
+    const leave = () => hold.backToList(below, settle, settle);
+    if (below && result && result.unanswered && hold.held && core.commandQueue) {
+      core.commandQueue.enqueue({
+        keys: '',
+        kind: 'next-article-abandoned-probe',
+        fullRepaint: true,
+        expect: () => ({ article: core.buf.pageState === 3 }),
+        onDone: shown => (shown.article && hold.held ? leave() : settle()),
+        onFail: () => settle('timeout'),
+        onFlushed: () => settle('timeout')
+      });
+    } else if (below && result && (result.ok || result.opened) && hold.held) leave();
+    else settle(result && result.unanswered ? 'timeout' : null);
   },
 
-  // `fn()` runs once the open the reader left has ended and PTT is brought
-  // back (_abandonEnded). Returns false, keeping nothing, when none is.
+  // `fn(result)` runs once the open the reader left has ended and PTT is
+  // brought back (_abandonEnded; OpenOwner#whenAbandonSettled). Returns
+  // false, keeping nothing, when none is.
   whenAbandonSettled: function(fn) {
     if (!this._abandoned) return false;
-    this._abandoned.waiting.push(fn);
-    return true;
+    return this._abandoned.whenAbandonSettled(fn);
   },
 
   // The veil while it shows, for the exit that slides it away with the
