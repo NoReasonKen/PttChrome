@@ -212,6 +212,21 @@ describe('ArticleHold', () => {
       expect(core.articleHold.listBelow()).toBeNull();
     });
 
+    // A Back revealed the layer: its handoff hides it from the hold
+    // (NavigationStack.articleListLayer), and the list read at the Back is
+    // what PTT is compared with once the open left settles (#454).
+    test('the list read before a Back revealed it still tells whether PTT shows it, or a box over it', () => {
+      const { core, show, layer } = onLayer();
+      const below = core.articleHold.layerBelow();
+      core.navigationStack.articleListLayer = () => null;
+      show(FULL, 2);
+      expect(core.articleHold.listBelow()).toBeNull();
+      expect(core.articleHold.listBelow(below)).toEqual({ layer, board: 'Test', list: 'full' });
+      show(BOX, 2);
+      expect(core.articleHold.listBelow(below)).toBeNull();
+      expect(core.articleHold.boxBelow(below)).toEqual({ layer, board: 'Test', list: 'full' });
+    });
+
     test('the full list below is not search results PTT shows', () => {
       const { core, show } = onLayer(false);
       show({ 0: ' 【板主:none】系列《Test》', 23: ' 系列文章  (y)回應(X)推文(^X)轉錄 ' }, 2);
