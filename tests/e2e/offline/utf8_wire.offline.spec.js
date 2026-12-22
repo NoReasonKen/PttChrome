@@ -36,6 +36,15 @@ async function recvBytes(page, latin1) {
   }, latin1);
 }
 
+// Big5 is the default wire: no pref, but the same capture of what the app sends.
+async function bootBig5(page) {
+  await bootOffline(page, ptt);
+  await page.evaluate(() => {
+    window.__sent = [];
+    window.__stubWSSent = (s) => window.__sent.push(s);
+  });
+}
+
 const utf8 = (text) => String.fromCharCode(...new TextEncoder().encode(text));
 const sentText = (page) => page.evaluate(() => window.__sent.join(''));
 
@@ -67,5 +76,21 @@ test.describe('UTF-8 線路（離線）', () => {
     await imeCommit(page, '한글');
     await expect.poll(() => sentText(page)).toContain(utf8('한글'));
     expect(await sentText(page)).not.toContain('?');
+  });
+});
+
+test.describe('Big5 線路的 CPR（離線）', () => {
+  test('logind 的編碼探針不回；mbbsd 的 OSC 8 探針回 ESC[1;1R', async ({ page }) => {
+    await bootBig5(page);
+    // 逐位元組照抄 daemon/logind/logind.c#login_ctx_activate：Big5 下游標停在 col 3，
+    // 任何回報都不可帶 col 2（server 會切 UTF-8、整站亂碼）。
+    await recvBytes(page, '\r\xc4\xa1\x1b[6n');
+    await waitScreenSettled(page, {});
+    expect(await sentText(page)).not.toMatch(/\x1b\[\d+;\d+R/);
+
+    // mbbsd/term.c PROBE_OSC8（upstream 661b8651）：游標在 1;1 才答，超連結才會開。
+    await recvBytes(page, '\x1b[?7l\x1b[H\x1b]8;;\x1b\\\x1b[6n\r\x1b[K');
+    await expect.poll(() => sentText(page)).toContain('\x1b[1;1R');
+    expect((await sentText(page)).match(/\x1b\[\d+;\d+R/g)).toEqual(['\x1b[1;1R']);
   });
 });

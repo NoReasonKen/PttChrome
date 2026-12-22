@@ -22,7 +22,7 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 ```
 
 - 不架站、不登入、不需要 logind／Go 服務。`generate.sh` exit 2＝build／driver／場景問題（不是解析器壞）。
-- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs b892e59，0dbedfef 重產逐位元組相同；之前的場景自 babcbce9 起逐位元組未變）；nightly 換成 upstream HEAD 產的。
+- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs df1825bf；與 362735ed 逐位元組相同。之前的場景自 babcbce9 起，除了 661b8651 在每個場景第 0 幀加的 OSC 8 探針外逐位元組未變）；nightly 換成 upstream HEAD 產的。
 - **Screens upstream no longer draws** stay covered from `tests/unit/fixtures/ptt_src_screens_legacy/`: frozen
   snapshots that `generate.sh` and the nightly never rewrite, read by the same `ptt_src_screens.test.js`. They hold
   the waterball reply prompt, 訊息回顧 panel and one-to-one list from before d5d1a743, and the chat window captioned
@@ -99,6 +99,8 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 | `compose_quote_wide` | `read:Quote`／24（場景 seed：長行與中文寬字） | 同上，編輯器裡 ^A ↓↓ →×79、^A ↓×4 →×144 | 超過 79 欄的行：游標移過右緣讓 edit_margin 換到 72、144；寬字在右緣畫 `?`、在左緣畫 `<` |
 | `compose_reply_author` | `read:Test`／24（場景 seed：使用者 alice） | `1` ⏎ ⏎ `y` `m⏎` `y⏎` `n⏎` `answer` ^X `s⏎` `n⏎` 空白 | #324 回文只寄作者信箱：目的地答 `m⏎` 進 `mail_reply` 的 keepTitle（`【回  信】`）、quote、editor、saveMenu（`寄出 私人信件`）、keepCopy、`信件已寄出`、回到文章列表 |
 | `compose_noreply` | `read:NoReply`／24（場景 seed：`r` 旗標的看板、alice 的文章） | ⏎ `y` `n⏎` ⏎；`y` `y⏎` `y⏎` `y⏎` ^Q `y` 空白 ⏎；`y` `y⏎` `y⏎` `n⏎` `answer` ^X `s⏎` `n⏎` 空白 | #324 不開放回覆的看板：`很抱歉, 本板不開放回覆文章，要改回信給作者嗎？ [y/N]`（noReply）。探路答 `n⏎` 回列表再開文章；拿引文、寄出都答 `y⏎` 改走 `mail_reply` |
+| `article_osc8` | `read:Link`／24（場景 seed：一篇內文是超過 80 欄的 https 網址） | `ESC[1;1R⏎` | The app's answer to mbbsd's OSC 8 probe (661b8651) is the first thing sent; the URL's cells on both wrapped rows carry the whole address in `hyperlink`. Proof that upstream's own code accepts the answer `wire_charset.cursorPositionReply` gives on Big5 |
+| `article_osc8_unanswered` | `read:Link`／24（同上） | `⏎` | The same article without the answer: PTT sends no OSC 8, the cells have no `hyperlink` |
 | `compose_mail_new` | `mail`／24（場景 seed：兩封信、使用者 alice／bob） | ^P `alice` ⏎ `Hello mail` ⏎ `answer` ^X `s⏎` `n⏎` 空白 | #230 新信每一步：recipient（`【站內寄信】`＋`請輸入使用者代號:`）、title（`主題：`）、editor、saveMenu（`寄出 私人信件`）、keepCopy（`自存底稿(Y/N)？[N]`）、`信件已寄出` 提示、回到信箱列表 |
 | `compose_mail_new_abort` | `mail`／24（同上） | ^P ^C ^P `nobody⏎` 空白 | recipient 的 ^C 靜默回列表；不存在的 ID ⇒ `這裡沒有這個人啦！` 提示（refused）、回列表 |
 | `compose_mail_reply` | `mail`／24（同上） | ⏎ `y` `y⏎` `n⏎` `answer` ^X `s⏎` `y⏎` 空白 | 讀信中回信：keepTitle（`【回  信】`）、quote、editor、saveMenu、keepCopy、`信件已寄出`、回到信箱列表（自存底稿多一封） |
@@ -121,6 +123,9 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
 
 ## build 踩坑（都已寫進 generate.sh／driver.c）
 
+- OSC 8 probe (upstream `661b8651`): `term_init` ends frame 0 of every scene with `ESC[H ESC]8;;ESC\ ESC[6n \r ESC[K`.
+  mbbsd draws OSC 8 hyperlinks only once the client answers `ESC[1;1R`; the driver runs upstream's own `vkey_decode`,
+  so a scene answers by sending those bytes as its first keys (`article_osc8`), and without them PTT sends no links.
 - sample conf 要補 PTT 實跑、sample 沒開的兩項：`USE_PFTERM`（vtuikit 無條件呼叫 `grayout_rect`）、
   `USE_PMORE`（沒開時 `more()` 是 `more.c` 的 minimore，狀態列「瀏覽 P.1」不是 PTT 的 pmore 狀態列，
   文章場景會測錯東西）。
