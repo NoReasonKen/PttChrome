@@ -471,6 +471,9 @@ export class Handoff {
     const last = this.legs[this.legs.length - 1];
     if (last) Object.assign(this, last);
     this.legs = [];
+    // The deferred Back (deferSend) went with the connection: the page PTT is
+    // brought to once logged in again is an answer.
+    this.deferred = false;
     this.stalled = true;
     this.offline = true;
     this.routed = true;

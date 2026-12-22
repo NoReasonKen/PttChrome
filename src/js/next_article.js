@@ -642,10 +642,16 @@ NextArticle.prototype = {
     const hold = core.articleHold;
     const below = this._abandonBelow;
     const settle = function(reason) {
+      // This open has ended, whenever its owner settles: a later open's
+      // Back has an owner of its own.
       const owner = self._abandoned;
       self._abandoned = null;
       self._abandonBelow = null;
-      if (owner) owner.settle(reason === 'timeout' ? 'failed' : below && hold.listBelow(below) ? 'left' : 'elsewhere');
+      if (!owner) return;
+      if (reason === 'timeout') return void owner.settle('failed');
+      // The Back itself may end the open here while an answer of PTT's is
+      // still on its way into the screen (#433).
+      core.buf.whenSettled(() => owner.settle(below && hold.listBelow(below) ? 'left' : 'elsewhere'));
     };
     const leave = () => hold.backToList(below, settle, settle);
     if (below && result && result.unanswered && hold.held && core.commandQueue) {
