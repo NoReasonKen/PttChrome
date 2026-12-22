@@ -6,12 +6,14 @@
 //      ucs_width（server 依寬度算游標，錯一格整列錯位）；線路壞掉才是半形 ?。
 //   3. logind 的編碼偵測（daemon/logind/logind.c#login_ctx_activate 送
 //      `\r\xc4\xa1 ESC[6n`，login_conn_handle_terminal 只在回報欄 == 2 時切 UTF-8）：
-//      UTF-8 線路下回報 col 2；Big5 線路下維持不回應（ansi_parser_cpr.test.js）。
+//      UTF-8 線路下回報 col 2；Big5 線路只在游標為 1;1 時回（mbbsd 的 OSC 8 探針），
+//      logind 的探針（col 3）不回（ansi_parser_cpr.test.js）。
 //   4. 送出：app 產生的 Big5 位元組在線路上變成 UTF-8，且不含 0xFF（不需 IAC 加倍）。
 import {
   createUtf8Inbound,
   big5ToUtf8Wire,
   cursorPositionReport,
+  cursorPositionReply,
   normalizeWireCharset,
 } from "../../src/js/wire_charset";
 import { u2b } from "../../src/js/string_util";
@@ -25,6 +27,10 @@ import { loadBig5Tables } from "./helpers/load_big5_tables";
 const ESC = "\x1b";
 // 逐位元組照抄 logind.c#login_ctx_activate。
 const LOGIND_PROBE = "\r\xc4\xa1" + ESC + "[6n";
+// mbbsd's OSC 8 probe, byte for byte from mbbsd/term.c PROBE_OSC8 (upstream 661b8651):
+// links are on only if the answer is exactly row 1, column 1.
+const MBBSD_PROBE = ESC + "[H" + ESC + "]8;;" + ESC + "\\" + ESC + "[6n\r" + ESC + "[K";
+const MBBSD_PROBE_WITHOUT_CPR = MBBSD_PROBE.replace(ESC + "[6n", "");
 
 // UTF-8 文字 → 一字元一 byte 的線路字串（websocket.js 的格式）。
 function wire(text) {
@@ -233,5 +239,68 @@ describe("CPR 編碼偵測（UTF-8 線路）", () => {
     const { parser, reports } = makeTerm();
     parser.feed(seq);
     expect(reports).toEqual([]);
+  });
+});
+
+describe("cursorPositionReply：Big5 只答 1;1，UTF-8 答真實游標", () => {
+  function makeTerm(charset) {
+    const buf = new TermBuf(80, 24);
+    buf.setView({
+      update() {},
+      updateCursorPos() {},
+      refreshCursorVisibility() {},
+      blinkOn: false,
+      charset: "big5",
+    });
+    buf.useMouseBrowsing = false;
+    const parser = new AnsiParser(buf);
+    const sent = [];
+    // The same decision _attachConn makes for every ESC[6n.
+    parser.onCursorPositionRequest = (r, c) => {
+      const reply = cursorPositionReply(charset, r, c);
+      if (reply) sent.push(reply);
+    };
+    return { buf, parser, sent };
+  }
+  const screen = (buf) =>
+    Array.from({ length: buf.rows }, (_, r) => buf.getRowText(r, 0, buf.cols).trimEnd());
+
+  test.each([
+    ["big5", 1, 1, ESC + "[1;1R"],
+    ["big5", 1, 2, null],
+    ["big5", 1, 3, null],
+    ["big5", 2, 1, null],
+    ["big5", 24, 80, null],
+    ["utf8", 1, 1, ESC + "[1;1R"],
+    ["utf8", 1, 2, ESC + "[1;2R"],
+    ["utf8", 5, 7, ESC + "[5;7R"],
+  ])("%s 在 %i;%i 回 %j", (charset, row, col, expected) => {
+    expect(cursorPositionReply(charset, row, col)).toBe(expected);
+  });
+
+  test("Big5：logind 的探針不回（col 3）", () => {
+    const { parser, sent } = makeTerm("big5");
+    parser.feed(LOGIND_PROBE);
+    expect(sent).toEqual([]);
+  });
+
+  test("Big5：mbbsd 的探針只回一次 ESC[1;1R，畫面與沒有 6n 時相同", () => {
+    const withProbe = makeTerm("big5");
+    withProbe.parser.feed("\x1b[2J" + MBBSD_PROBE + "after");
+    expect(withProbe.sent).toEqual([ESC + "[1;1R"]);
+    const without = makeTerm("big5");
+    without.parser.feed("\x1b[2J" + MBBSD_PROBE_WITHOUT_CPR + "after");
+    expect(without.sent).toEqual([]);
+    expect(screen(withProbe.buf)).toEqual(screen(without.buf));
+    expect([withProbe.buf.cur_x, withProbe.buf.cur_y]).toEqual([without.buf.cur_x, without.buf.cur_y]);
+  });
+
+  test("UTF-8：兩種探針照舊（logind 回 col 2，mbbsd 回 1;1）", () => {
+    const logind = makeTerm("utf8");
+    logind.parser.feed(createUtf8Inbound().decode(LOGIND_PROBE));
+    expect(logind.sent).toEqual([ESC + "[1;2R"]);
+    const mbbsd = makeTerm("utf8");
+    mbbsd.parser.feed(MBBSD_PROBE);
+    expect(mbbsd.sent).toEqual([ESC + "[1;1R"]);
   });
 });

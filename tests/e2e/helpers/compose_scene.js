@@ -15,8 +15,16 @@ const frameIndex = (fx, name) => {
   return i;
 };
 // The whole screen once frame `name` is drawn: the scene's bytes from its first
-// frame (which clears the screen) up to that one.
-const screenAt = (fx, i) => fx.frames.slice(0, i + 1).map((f) => f.bytes).join('');
+// frame (which clears the screen) up to that one. The fakes redraw it within a
+// session, so it leaves out the cursor position request of mbbsd's OSC 8 probe:
+// PTT asks once, at login, and a fake that asked on each redraw would take the
+// app's answer for a key and redraw forever.
+const screenAt = (fx, i) =>
+  fx.frames
+    .slice(0, i + 1)
+    .map((f) => f.bytes)
+    .join('')
+    .replaceAll('\x1b[6n', '');
 const screenOf = (fx, name) => screenAt(fx, frameIndex(fx, name));
 // The scene's frames after `from` up to `to`, each with the keys that draw it.
 const stepsOf = (fx, from, to) => {

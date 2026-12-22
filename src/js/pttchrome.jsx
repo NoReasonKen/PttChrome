@@ -70,7 +70,7 @@ import { HINT_ERROR } from './status_hint';
 import { decideKeepAlive, KEEP_ALIVE_TIMEOUT_MS } from './keep_alive';
 import { isPushKey, pushGateFacts, shouldInterceptPushKey } from './long_push_gate';
 import { readValuesWithDefault, writeValues } from './pref_storage';
-import { WIRE_UTF8, cursorPositionReport } from './wire_charset';
+import { cursorPositionReply } from './wire_charset';
 import * as prefSync from './pref_sync';
 import { stopDebugRecording, toggleDebugRecording } from './debug_record_control';
 import { diagnoseConnectFailure, probeWebSocket, siteToWsUrl } from './connection_probe';
@@ -637,14 +637,13 @@ App.prototype._attachConn = function(conn) {
   this.conn = conn;
   this.debugRecorder?.attachConnection(conn);
   // 線路編碼：連線前讀一次（server 只在登入時決定編碼，中途改 pref 要重連才生效）。
-  // UTF-8 時回應 logind 的 CPR 編碼偵測，server 才會切過去；Big5 維持不回應。
+  // CPR：UTF-8 回報真實游標（logind 的編碼偵測要 col 2 才切 UTF-8）；Big5 只在游標
+  // 恰為 1;1 時回（mbbsd 的 OSC 8 探針），其餘不回（wire_charset.cursorPositionReply）。
   conn.setWireCharset(readValuesWithDefault().connectionEncoding);
-  this.parser.onCursorPositionRequest =
-    conn.wireCharset === WIRE_UTF8
-      ? function(row, col) {
-          if (self.conn === conn) conn.send(cursorPositionReport(row, col));
-        }
-      : null;
+  this.parser.onCursorPositionRequest = function(row, col) {
+    const reply = cursorPositionReply(conn.wireCharset, row, col);
+    if (reply && self.conn === conn) conn.send(reply);
+  };
   conn.onDataSent = function(bytes) {
     self.boardNoteSkip.noteSent(bytes);
     self.backPause.noteSent(bytes);

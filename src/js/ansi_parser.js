@@ -229,7 +229,8 @@ AnsiParser.prototype.feed = function(data) {
           term.gotoPos(term.cur_x, params[0]>0?params[0]-1:0);
           break;
         // DSR（Device Status Report）。只有 `ESC[6n`（CPR）可能回應，而且回不回
-        // 由 `onCursorPositionRequest` 的擁有者決定（App：**只在 UTF-8 線路編碼時回**）。
+        // 由 `onCursorPositionRequest` 的擁有者決定（App：wire_charset.cursorPositionReply，
+        // UTF-8 回真實游標、Big5 只在游標為 1;1 時回）。
         //
         // PTT 在連線當下送 `\r \xc4\xa1 ESC[6n`（daemon/logind/logind.c
         // #login_ctx_activate）來偵測 client 的編碼：`\xc4\xa1` 在 UTF-8 下是一個
@@ -238,7 +239,9 @@ AnsiParser.prototype.feed = function(data) {
         // `ctx.encoding` 切成 `CONV_UTF8` 並重畫登入畫面；其餘值與「完全不回應」
         // 一樣留在 Big5。
         //
-        // Big5 連線**不回應**：正確答案是「留在 Big5」，不回應零風險地達成它。
+        // Big5 連線的正確答案是「留在 Big5」：探針落在 col 3，不回就達成。mbbsd 的
+        // OSC 8 探針（term.c PROBE_OSC8：`ESC[H ESC]8;;ESC\ ESC[6n`）要 1;1 才開超連結，
+        // Big5 只回這一種，所以 Big5 的回覆不可能帶 col 2。
         // UTF-8 連線回報真實游標（wire_charset.js 保證探針落在 col 2）。
         // 守護：tests/unit/ansi_parser_cpr.test.js、tests/unit/wire_charset.test.js
         case 'n':

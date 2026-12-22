@@ -24,7 +24,7 @@
 //   - u2b 的轉不出標記 `\xFF\xFD` 與其他落單的高位元組 ⇒ `?`。UTF-8 不含 0xFF，
 //     所以轉完後的資料流不會再有 IAC 需要加倍。
 //
-// 編碼由 pref `connectionEncoding`（'big5'｜'utf8'）決定；切換時機（CPR）見
+// 編碼由 pref `connectionEncoding`（'big5'｜'utf8'）決定；切換時機（CPR）與 Big5 只答 1;1 的規則見
 // pttchrome.jsx#_attachConn、協定見 docs/pttbbs-screen-protocol.md §1.1 CPR。
 import { b2u } from './string_util';
 import {
@@ -202,4 +202,14 @@ export function big5ToUtf8Wire(bytes) {
 // Cursor Position Report 的回覆（1-based）。
 export function cursorPositionReport(row, col) {
   return '\x1b[' + row + ';' + col + 'R';
+}
+
+// What to send for an `ESC[6n` seen at (row, col), 1-based; null = stay silent.
+// UTF-8 reports the real cursor (logind's encoding probe lands in col 2).
+// Big5 answers only at row 1, column 1 (mbbsd's OSC 8 probe, `ESC[H ... ESC[6n`,
+// which turns hyperlinks on exactly for 1;1) and is silent otherwise, so no Big5
+// answer can carry column 2 and switch logind to UTF-8: its probe lands in col 3.
+export function cursorPositionReply(charset, row, col) {
+  if (charset === WIRE_UTF8) return cursorPositionReport(row, col);
+  return row === 1 && col === 1 ? cursorPositionReport(1, 1) : null;
 }
