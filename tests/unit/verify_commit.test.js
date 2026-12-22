@@ -256,6 +256,23 @@ test.each(["page_route", "twin_rows"])(
   },
 );
 
+const terminalWire = [
+  { project: "offline", spec: "tests/e2e/offline/utf8_wire.offline.spec.js" },
+  ...["mobile_compose", "mobile_mail_compose"].map(name => ({
+    project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+  })),
+];
+
+test.each(["ansi_parser", "wire_charset", "telnet"])(
+  "src/js/%s.js selects exactly the terminal wire specs", name => {
+    for (const { spec } of terminalWire) addFixture(spec);
+    addFixture(`src/js/${name}.js`);
+    expect(requiredOfflineSpecs(root)).toEqual(terminalWire);
+    validate(root, [], () => {});
+    expect(verifyReceipt(root).offlineSpecs).toEqual(terminalWire);
+  },
+);
+
 const homeOverRoutes = [
   { project: "offline", spec: "tests/e2e/offline/home_dashboard.offline.spec.js" },
   ...["mobile_board_entry_cover", "mobile_home_dashboard", "mobile_poll_app_routed"].map(name => ({
@@ -441,6 +458,18 @@ describe("fixture-reading offline specs", () => {
   it("selects nothing for an unreferenced fixture, a staged script or no staged test file", () => {
     expect(fixtureOfflineSpecs(["tests/unit/fixtures/x/zzz.json"], specs, read)).toEqual([]);
     expect(fixtureOfflineSpecs(["tests/e2e/helpers/loader.js", "src/js/a.js"], specs, read)).toEqual([]);
+  });
+
+  it("selects specs that name the directory directly holding a staged fixture, not a higher ancestor", () => {
+    const byDirectory = {
+      [specs[0]]: "require('../helpers/scene');",
+      [specs[1]]: "const dir = path.join(__dirname, '../../unit/fixtures/x/');",
+      [specs[2]]: "require('../helpers/wide');",
+      "tests/e2e/helpers/scene.js": "const DIR = path.join(__dirname, '../../unit/fixtures/x');",
+      "tests/e2e/helpers/wide.js": "path.join(__dirname, '../../unit/fixtures'); path.join(__dirname, '../../unit'); require('../..');",
+    };
+    expect(fixtureOfflineSpecs(["tests/unit/fixtures/x/one.json"], specs, file => byDirectory[file] ?? null))
+      .toEqual([{ project: "offline", spec: specs[0] }, { project: "offline-mobile", spec: specs[1] }]);
   });
 
   it("selects the real message inbox spec for a staged waterball fixture and dedupes with the table", () => {
