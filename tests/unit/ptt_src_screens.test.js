@@ -226,7 +226,7 @@ describe("upstream pttbbs's OSC 8 probe (term.c#term_init, #term_handle_cpr)", (
   test("upstream asks the probe in its first frame, and the app answers it with ESC[1;1R", () => {
     expect(articleOsc8Fx.frames[0].bytes).toContain(MBBSD_PROBE);
     // The probe sits at 1;1, where the app's Big5 answer is exactly what upstream accepts.
-    expect(cursorPositionReply("big5", 1, 1)).toBe(articleOsc8Fx.frames[1].keys.replace("\r", ""));
+    expect(articleOsc8Fx.frames[1].keys).toBe(cursorPositionReply("big5", 1, 1) + "\r");
   });
 
   test("answered: both wrapped rows carry the whole URL as their link", () => {
