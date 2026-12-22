@@ -311,8 +311,13 @@ test('a Back during an open PTT never answers keeps the list with the message an
   expect((await sent(page)).slice(before).join('').replaceAll('\f', '')).toBe('');
   await expect(layerCard(page, list.row)).toBeVisible();
   await releaseAll(page);
+  const pulled = (await sent(page)).length;
   await pullRevealed(page);
   await expect.poll(() => page.evaluate(() => !window.__app.articleGestures.stack.handingOff && window.__app.commandQueue.idle && !window.__app.aidNavigation.active), { timeout: 15000 }).toBe(true);
+  // Once PTT is on the list again the pull's own refresh reads it (`s`, then
+  // the board's name): a tap is answered with "please wait" until that is done.
+  await expect.poll(async () => (await sent(page)).slice(pulled), { timeout: 15000 }).toContain('s\f');
+  await listActive(page);
   await listCards(page).filter({ hasText: '[Talk] Filler 598' }).locator('.listCardBody').tap();
   await expect(page.locator(MAIN)).toContainText('Body of article 598 by filler', { timeout: 15000 });
 });
