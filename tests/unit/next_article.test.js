@@ -1030,9 +1030,12 @@ describe("NextArticle：開下一篇途中按返回", () => {
     t.starts[0].onEnd({ ok: false, error: "abandoned", opened: true });
     expect(t.hold.backToList).toHaveBeenCalledWith(BELOW, expect.any(Function), expect.any(Function));
     expect(after).not.toHaveBeenCalled();
+    // The article PTT shows until then is no page the reader reached.
+    expect(t.next.leaving).toBe(true);
     t.hold.onList = true;
     t.backs[0].onList();
     expect(after).toHaveBeenCalledWith({ on: "left" });
+    expect(t.next.leaving).toBe(false);
   });
 
   // The Back's handoff has hidden the list layer from the hold by then

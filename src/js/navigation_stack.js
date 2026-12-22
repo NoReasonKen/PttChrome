@@ -715,7 +715,7 @@ export class NavigationStack {
     // The screens of an open a Back left (#453, OpenOwner) are the open's, an
     // article PTT opens all the same included: no page reached, and nothing
     // read in the list revealed.
-    if (this.core.articleGestures?.leavesOpen?.()) return;
+    if (this.core.articleGestures?.leavesOpen?.() || this.core.nextArticle?.leaving) return;
     if (this.core.articleResize?.active || this.core.listResize?.active) return;
     // A list search reached an article instead of its results.
     if (this.pending?.search && this.core.buf.pageState === 3) this.dropPending();

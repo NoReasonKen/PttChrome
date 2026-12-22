@@ -227,7 +227,21 @@ test('the article PTT opens after the Back is not a page reached: the stack keep
   expect(h.marked).toEqual(['not opened']);
 });
 
-test('once the article left opened, its screens are no answer to the Back from it', () => withTimers(() => {
+test('the article a next-article open left by a Back still shows is no page reached: no row is followed', () => {
+  const h = articleSetup();
+  h.stack.enterArticle();
+  const pages = h.stack.stack.pages;
+  const marked = [...h.marked];
+  h.core.nextArticle = { leaving: true };
+  h.core.easyReading = { _articleKey: 'M.1.A.ABC' };
+  Object.assign(h.core.view, { _articleBoard: 'Topics', _articleAuthor: 'bob', _articleTitle: '[Talk] Two', _articleTime: null });
+  h.core.buf.pageState = 3;
+  h.stack.update();
+  expect(h.stack.stack.pages).toBe(pages);
+  expect(h.marked).toEqual(marked);
+});
+
+test('once the article left opened, its screens are no answer to the Back from it',() => withTimers(() => {
   const h = articleSetup();
   const sends = [];
   leaveArticle(h, sends);

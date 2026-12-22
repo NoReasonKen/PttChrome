@@ -605,6 +605,12 @@ NextArticle.prototype = {
       !!(this._nav || this._veilWait || this._wireWait || this._skipTimer || this._reopening);
   },
 
+  // Whether PTT is still being brought back from an open the reader left
+  // (abandon): the screens it shows until then are that open's.
+  get leaving() {
+    return !!this._abandoned;
+  },
+
   // The reader left the page during the open (see above). Returns the
   // open's OpenOwner (open_owner.js), which settles once PTT is back on the
   // list ('left'), shows another screen ('elsewhere') or does not answer
