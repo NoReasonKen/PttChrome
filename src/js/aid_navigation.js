@@ -370,8 +370,8 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   // The run in flight reports its end to its caller alone (selectArticle's quiet).
   this._quietEnd = false;
   // The walk back under a page a missing article left in place (#461):
-  // `_missedBack` while it starts, `_quietBack` while it runs. 'polled': the
-  // jump told of a declined poll, so the walk back tells of none.
+  // `_missedBack` while it starts, `_quietBack` while it runs: true, or
+  // the board whose declined poll the jump told of, not told again.
   this._missedBack = false;
   this._quietBack = false;
   // The openRow run whose row PageRoute.locate looks for now, or null.
@@ -451,7 +451,7 @@ AidNavigation.prototype = {
     // A missing article leaves the reader on the board's list: the poll the
     // route declined on the way is told after the failure notice.
     if (extra.missed && this._pollDeclined && !overArticle && !quiet && !this._quietEnd)
-      pollHint(this._view);
+      pollHint(this._view, this._pollDeclined);
     this._endRun({ ok: false, error: msg, ...extra });
   },
 
@@ -1144,7 +1144,7 @@ AidNavigation.prototype = {
     this._updateBackButton();
     // The route ended on the board's list, having declined its poll question
     // (#430): the list says the board runs one. An article says nothing.
-    if (address.kind === ADDRESS.ARTICLE_LIST && result.declinedPoll && !reconnectRoute) pollHint(this._view);
+    if (address.kind === ADDRESS.ARTICLE_LIST && result.declinedPoll && !reconnectRoute) pollHint(this._view, address.board);
     this._endRun({ ok: true });
   },
 
@@ -1351,7 +1351,9 @@ AidNavigation.prototype = {
       this._updateBackButton();
       const board = '已回到 ' + address.board + ' 看板';
       if (!this._quietBack) this._hint(revealed ? board : board + '，游標停在原文章（按 Enter 開啟）', 6000);
-      if (result.declinedPoll && this._quietBack !== 'polled') pollHint(this._view);
+      // A poll of the board _stayOnMiss just named is not told twice.
+      if (result.declinedPoll && !(typeof this._quietBack === 'string' && sameBoard(this._quietBack, address.board)))
+        pollHint(this._view, address.board);
       this._endRun({ ok: true });
       return;
     }
@@ -2102,17 +2104,19 @@ AidNavigation.prototype = {
   },
 
   // Shared by the via-menu board jump and its dismiss rounds (menuBoardLanding).
+  // A landing carries the board's name as PTT's list spells it.
   _boardLandingExpect: function(boardLower) {
     return function(snapshot, facts) {
-      return menuBoardLanding(facts, boardLower);
+      const result = menuBoardLanding(facts, boardLower);
+      return result.landed ? { ...result, board: facts.boardName } : result;
     };
   },
 
   _onBoardLanding: function(run, result, round) {
-    if (result.poll) {
-      run.declinedPoll = true;
-      this._pollDeclined = true;
-    }
+    // The board whose poll question was declined, for the hint (pollHint).
+    if (result.poll) run.declinedPoll = run.target.board;
+    else if (result.landed && run.declinedPoll && result.board) run.declinedPoll = result.board;
+    if (run.declinedPoll) this._pollDeclined = run.declinedPoll;
     if (result.landed) {
       this._enqueueMiddle(run);
       return;
@@ -2171,7 +2175,7 @@ AidNavigation.prototype = {
     if (!this._quietEnd) this._hint('已進入 ' + run.target.board + ' 看板', 1200);
     // The board's list is where the run ends and its poll question was
     // declined on the way (#430): the list says the board runs one.
-    if (run.declinedPoll) pollHint(this._view);
+    if (run.declinedPoll) pollHint(this._view, run.declinedPoll);
     this._endRun({ ok: true });
   },
 
@@ -2564,7 +2568,7 @@ AidNavigation.prototype = {
     this._updateBackButton();
     if (!this._quietEnd) {
       this._hint('AID 跳文失敗：' + msg, 0, HINT_ERROR);
-      if (this._pollDeclined) pollHint(this._view);
+      if (this._pollDeclined) pollHint(this._view, this._pollDeclined);
     }
     this._endRun({ ok: false, error: msg, missed: true, landed: true, listed: true }, origin);
   },
@@ -2588,7 +2592,7 @@ AidNavigation.prototype = {
     const presentation = this._jumpPresentation;
     this._jumpPresentation = { covered: presentation.covered };
     this._endRun({ ok: false, error: msg, missed: true, stayed: true });
-    this._missedBack = poll ? 'polled' : true;
+    this._missedBack = poll || true;
     let kept = false;
     try {
       kept = !!core.articleGestures.keepMissed(left, run.target.board, back);
@@ -2602,7 +2606,7 @@ AidNavigation.prototype = {
     }
     if (told) {
       this._hint('AID 跳文失敗：' + msg, 0, HINT_ERROR);
-      if (poll) pollHint(this._view);
+      if (poll) pollHint(this._view, poll);
     }
     return true;
   },

@@ -11,6 +11,7 @@ import {
   boardEntryArms,
   boardNoteDecision,
   pollHint,
+  pollHintText,
   isBoardEntryKey,
   ARM_MS,
   KEY_LEFT,
@@ -240,7 +241,7 @@ describe("純函式", () => {
     expect(boardNoteDecision(f(MOVIE_PAUSED))).toMatchObject({ action: "skip", key: "q" });
     expect(boardNoteDecision(f(PAUSE))).toMatchObject({ action: "skip", key: " " });
     expect(boardNoteDecision(f(AUTOEXIT_PAGER))).toMatchObject({ action: "skip", key: KEY_LEFT });
-    expect(boardNoteDecision(f(ARTICLE_LIST))).toEqual({ action: "landed" });
+    expect(boardNoteDecision(f(ARTICLE_LIST))).toEqual({ action: "landed", board: "Android" });
     expect(boardNoteDecision(f(BOARD_LIST))).toEqual({ action: "landed" });
     // 進板失敗的 vmsg 要留給使用者看
     expect(boardNoteDecision(f(VMSG_ERROR))).toEqual({ action: "wait" });
@@ -409,8 +410,8 @@ describe("the poll question", () => {
   let RUNNING;
   beforeAll(() => {
     setupI18n();
-    RUNNING = i18n("boardPoll_running");
-    expect(RUNNING).toBeTruthy();
+    RUNNING = pollHintText("Android");
+    expect(RUNNING).toContain("Android");
   });
   const POLL = screen(
     {
@@ -503,22 +504,29 @@ describe("pollHint text", () => {
   const stubPref = on => vi.stubGlobal("window", {
     localStorage: { getItem: () => JSON.stringify({ values: { enableEasyReading: on } }) },
   });
-  const shown = () => {
+  const shown = (board) => {
     const view = { flashListHint: vi.fn() };
-    pollHint(view);
+    pollHint(view, board);
     return view.flashListHint.mock.calls[0][0];
   };
   afterEach(() => vi.unstubAllGlobals());
 
   test("easy reading on: says how to vote on PTT", () => {
     stubPref(true);
-    expect(shown()).toBe(i18n("boardPoll_running"));
+    expect(shown("Android")).toBe(i18n("boardPoll_running").replace("{0}", "Android"));
+    expect(shown("Android")).toContain("Android");
   });
 
   test("easy reading off: only says the board runs a poll", () => {
     stubPref(false);
-    expect(shown()).toBe(i18n("boardPoll_runningNative"));
+    expect(shown("Android")).toBe(i18n("boardPoll_runningNative").replace("{0}", "Android"));
+    expect(shown("Android")).toContain("Android");
     expect(i18n("boardPoll_runningNative")).not.toBe(i18n("boardPoll_running"));
-    expect(i18n("boardPoll_runningNative")).toBeTruthy();
+  });
+
+  test("a board not known: says it of this board, with no placeholder left", () => {
+    stubPref(true);
+    expect(shown(null)).toBe(i18n("boardPoll_runningThis"));
+    expect(shown(null)).not.toContain("{0}");
   });
 });

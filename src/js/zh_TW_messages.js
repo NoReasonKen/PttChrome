@@ -225,13 +225,17 @@
     "message": "文章資訊"
   },
   "boardPoll_running": {
+    "message": "{0} 看板正在進行投票（關閉好讀模式後可在 PTT 投票）"
+  },
+  // 認不出是哪個看板時的同一則提示。
+  "boardPoll_runningThis": {
     "message": "這個看板正在進行投票（關閉好讀模式後可在 PTT 投票）"
   },
   // 好讀關閉時的同一則提示：已經在用 PTT 原生畫面，不必再說怎麼切。
   "boardPoll_runningNative": {
-    "message": "這個看板正在進行投票"
+    "message": "{0} 看板正在進行投票"
   },
-  // The boardPoll_ strings below (but boardPoll_running), pollComment_ and
+  // The boardPoll_ strings below (but boardPoll_running*), pollComment_ and
   // pollVote_ belong to the dormant poll prompt (docs/board-poll-prompt.md).
   "boardPoll_title": {
     "message": "看板投票"

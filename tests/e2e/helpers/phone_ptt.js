@@ -1006,6 +1006,17 @@ const pttPolls = page => page.evaluate(() => {
   return { answers: s.pollAnswers, keys: s.pollKeys, votes: s.pollVotes };
 });
 
+// The hint that `board` runs a poll, in the app's language: it names the
+// board. `native`: the text with easy reading off.
+const pollHintText = async (page, board, { native = false } = {}) => {
+  const text = await page.evaluate(([board, key]) => window.__i18n(key).replace('{0}', board),
+    [board, native ? 'boardPoll_runningNative' : 'boardPoll_running']);
+  expect(text, 'the poll hint names the board').toContain(board);
+  return text;
+};
+// Any board's poll hint.
+const POLL_HINT = /正在進行投票|is running a poll/;
+
 // ---- Holding PTT's answers ---------------------------------------------------
 
 async function holdPtt(page) {
@@ -1426,7 +1437,7 @@ async function swipeBack(page) {
 
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
-  bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls,
+  bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
   holdPtt, releasePtt, holdFrom, heldAnswers, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack,

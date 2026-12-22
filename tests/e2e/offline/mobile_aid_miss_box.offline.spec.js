@@ -17,19 +17,19 @@
 const { test, expect } = require('@playwright/test');
 const {
   bootPhonePtt, readerSees, pageSees, homeSees, androidBack, appBar, tapAt, tapCard, cardWith, pttWhere, quiet, holdFrom, heldAnswers,
-  releasePtt, pullToRefresh, ANY_LAYER, MAIN
+  releasePtt, pullToRefresh, pollHintText, POLL_HINT, ANY_LAYER, MAIN
 } = require('../helpers/phone_ptt');
 const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 
 const SIZE = 30;
-const WORLD = { home: { favorites: ['Plain', 'Other', 'Polled'] }, boardSize: SIZE, polls: ['Polled'], latency: 30 };
+const WORLD = { home: { favorites: ['Plain', 'Other', 'Polled', 'Voting'] }, boardSize: SIZE, polls: ['Polled', 'Voting'], latency: 30 };
 const HOME_BUTTON = board => `#homeDashboard [data-home-board="${board}"]`;
 
 test.use({ viewport: { width: 411, height: 840 } });
 
 async function boot(page) {
   await bootPhonePtt(page, WORLD);
-  await expect.poll(async () => (await homeSees(page))?.boards).toEqual(['Plain', 'Other', 'Polled']);
+  await expect.poll(async () => (await homeSees(page))?.boards).toEqual(['Plain', 'Other', 'Polled', 'Voting']);
   await page.evaluate(() => {
     window.__hintLog = [];
     const flash = window.__app.view.flashListHint.bind(window.__app.view);
@@ -109,7 +109,7 @@ test('a deep link from the home dashboard to a missing article ends on the board
   // The link opened the app before any touch: the page has no history entry
   // of its own yet, so the app shell hands the system Back to the page.
   expect(await page.evaluate(() => window.pttHostBack())).toBe(true);
-  await expect.poll(async () => (await homeSees(page))?.boards, { timeout: 5000 }).toEqual(['Plain', 'Other', 'Polled']);
+  await expect.poll(async () => (await homeSees(page))?.boards, { timeout: 5000 }).toEqual(['Plain', 'Other', 'Polled', 'Voting']);
   await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 15000 }).toBe('menu');
   await quiet(page);
   expect(await homeSees(page), 'the dashboard stays').not.toBeNull();
@@ -124,7 +124,7 @@ test('the same deep link to a board with a poll: the failure notice, then the po
   await routeIdle(page);
   await seesList(page, 'Polled');
   const notice = await missNotice(page, aid);
-  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+  const running = await pollHintText(page, 'Polled');
   await expect.poll(async () => (await hintLog(page)).some(h => h.t === running), { timeout: 15000 }).toBe(true);
   const log = await hintLog(page);
   const poll = log.findIndex(h => h.t === running);
@@ -170,7 +170,7 @@ test('an article-code jump from a board\'s list to a missing article of another 
   expect(await guardHits(page), 'no native frame').toBe(0);
 });
 
-test('the jump from a board\'s list to a missing article of a board with a poll stays on the list: the notice, then the poll hint', async ({ page }) => {
+test('the jump from a board\'s list to a missing article of a board with a poll stays on the list: the notice, then the hint that names the poll\'s board', async ({ page }) => {
   await boot(page);
   await openFromHome(page, 'Plain');
   const left = (await readerSees(page)).rows;
@@ -186,10 +186,30 @@ test('the jump from a board\'s list to a missing article of a board with a poll 
     expect((await appBar(page)).title).toBe('Plain');
   });
   const notice = await missNotice(page, aid);
-  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+  const running = await pollHintText(page, 'Polled');
   await expect.poll(async () => (await hintLog(page)).some(h => h.t === running), { timeout: 15000 }).toBe(true);
-  const poll = (await hintLog(page)).findIndex(h => h.t === running);
-  expect(poll, 'the poll hint follows the notice').toBeGreaterThan(notice);
+  const log = await hintLog(page);
+  expect(log.findIndex(h => h.t === running), 'the poll hint follows the notice').toBeGreaterThan(notice);
+  expect(log.filter(h => POLL_HINT.test(h.t)).map(h => h.t), 'the jump\'s board is the one named, once').toEqual([running]);
+  expect(await guardHits(page), 'no native frame').toBe(0);
+});
+
+// PTT asks both boards' poll questions, the jump's and, on the walk back, the
+// list's own: each board is named once, neither hint lost to the other.
+test('the same jump from the list of a board with a poll of its own: both boards are named', async ({ page }) => {
+  await boot(page);
+  await openFromHome(page, 'Voting');
+  const [voting, polled] = [await pollHintText(page, 'Voting'), await pollHintText(page, 'Polled')];
+  await expect.poll(async () => (await hintLog(page)).some(h => h.t === voting), { timeout: 15000 }).toBe(true);
+  await quiet(page);
+  await page.evaluate(() => { window.__hintLog.length = 0; });
+  const aid = await missingOn(page, 'Polled');
+  await jumpByCode(page, `Polled #${aid}`);
+  await missNotice(page, aid);
+  await pttOn(page, 'articleList', 'Voting');
+  await routeIdle(page);
+  await expect.poll(async () => (await hintLog(page)).filter(h => POLL_HINT.test(h.t)).map(h => h.t), { timeout: 15000 }).toEqual([polled, voting]);
+  await seesList(page, 'Voting');
   expect(await guardHits(page), 'no native frame').toBe(0);
 });
 
@@ -285,7 +305,7 @@ test('a link to a missing article of the board whose list shows stays on that li
     expect((await readerSees(page)).rows, 'the list left, as it was').toEqual(left);
   });
   expect(await page.evaluate(() => window.pttHostBack())).toBe(true);
-  await expect.poll(async () => (await homeSees(page))?.boards, { timeout: 5000 }).toEqual(['Plain', 'Other', 'Polled']);
+  await expect.poll(async () => (await homeSees(page))?.boards, { timeout: 5000 }).toEqual(['Plain', 'Other', 'Polled', 'Voting']);
   await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 15000 }).toBe('menu');
   expect(await guardHits(page), 'no native frame').toBe(0);
 });

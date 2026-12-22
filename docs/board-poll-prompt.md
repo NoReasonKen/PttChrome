@@ -42,7 +42,7 @@ unfinished.
 | Styles (`.boardPollScreen`, `.boardPollPage`, `.pollComment*`, the pop-up) | `src/js/board_poll_prompt/board_poll_prompt.css` (was in `src/css/main.css`) |
 | Hooks into live modules, as a diff against dev | `src/js/board_poll_prompt/wiring.diff` |
 | Unfinished work: the prompt as a stack page | `src/js/board_poll_prompt/live_layer_wip.diff` |
-| Strings | `src/js/zh_TW_messages.js`, `src/js/en_US_messages.js`: `boardPoll_*` (except `boardPoll_running`, which is live), `pollComment_*`, `pollVote_*` |
+| Strings | `src/js/zh_TW_messages.js`, `src/js/en_US_messages.js`: `boardPoll_*` (except `boardPoll_running*`, which are live), `pollComment_*`, `pollVote_*` |
 | Offline spec (not run) | `tests/e2e/dormant/mobile_board_poll_prompt.offline.dormant.js` |
 | Usage journeys (not run) | `tests/e2e/dormant/board_list_open_board_poll.usage.dormant.js` |
 | Controlled PTT: vote screens, notice, code check, comment editor, `voteErrors`, `pollNotes`, `pollSets` | `tests/e2e/helpers/phone_ptt.js` (live; the decline specs use the question part) |

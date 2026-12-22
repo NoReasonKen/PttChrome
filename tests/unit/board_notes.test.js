@@ -11,6 +11,7 @@ import { AnsiParser } from "../../src/js/ansi_parser";
 import { u2b } from "../../src/js/string_util";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import { BoardNotes, showBoardNotes } from "../../src/js/board_notes";
+import { pollHintText } from "../../src/js/board_note_skip";
 import { screenPageKeyBytes } from "../../src/js/screen_page";
 import { ListSession } from "../../src/js/list_session";
 import { inputPage } from "../../src/js/input_page";
@@ -263,8 +264,8 @@ describe("the board entry screen (#292)", () => {
 
   // PTT asks its poll question after the entry screen (bbs.c#b_notes, #416):
   // the way back declines it (晚點再說, Ctrl-C) once it is seen, and the list
-  // comes back with the hint that the board runs a poll.
-  const running = () => i18n("boardPoll_running");
+  // comes back with the hint that the board, named, runs a poll.
+  const running = () => pollHintText("C_Chat");
   const POLL = CLEAR + "本看板正在進行以下投票：" + at(2) + "(1) 板規修訂意見調查" +
     at(ROWS - 2) + "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : " + at(ROWS - 2, 50);
 

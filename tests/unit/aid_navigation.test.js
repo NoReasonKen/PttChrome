@@ -23,6 +23,7 @@ import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { recordSearchResults, readSearchResultsContext } from "../../src/js/search_results_context";
 import { digestAddress } from "../../src/js/page_address";
 import { i18n, setupI18n } from "../../src/js/i18n";
+import { pollHintText } from "../../src/js/board_note_skip";
 import { BUG_TAG } from "../../src/js/bug_event";
 import { twinContext } from "../../src/js/twin_rows";
 
@@ -1308,6 +1309,8 @@ describe("aidSearchLanded", () => {
 });
 
 describe("startExternal（deep link）", () => {
+  beforeAll(() => setupI18n());
+
   const atMainMenu = h => {
     h.termBuf.rowTexts = MAIN_MENU_SCREEN;
   };
@@ -1626,7 +1629,7 @@ describe("startExternal（deep link）", () => {
         settle(h.queue, notFound());
         vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
         settle(h.queue, notFound());
-        if (poll) h.nav._pollDeclined = true;
+        if (poll) h.nav._pollDeclined = "Android";
         h.termBuf.rowTexts = screen({ row0: "【板主:someone】     看板《Android》" });
         settle(h.queue, facts("clean-list", { boardName: "android" }));
         return ended;
@@ -1656,7 +1659,7 @@ describe("startExternal（deep link）", () => {
       test("a board whose poll question was declined on the way: the poll hint after the notice", () => {
         const h = makeHarness();
         jumpMissed(h, { poll: true });
-        expect(h.hints.slice(-2)).toEqual(["AID 跳文失敗：找不到文章 #1gIeu-3A", i18n("boardPoll_running")]);
+        expect(h.hints.slice(-2)).toEqual(["AID 跳文失敗：找不到文章 #1gIeu-3A", pollHintText("Android")]);
       });
 
       test("a walk back PTT does not follow leaves the page as one PTT did not follow, and says nothing more", () => {
@@ -1680,10 +1683,10 @@ describe("startExternal（deep link）", () => {
     test("a board whose poll question was declined on the way: the poll hint after the notice", () => {
       const h = makeHarness();
       const ended = missed(h);
-      h.nav._pollDeclined = true;
+      h.nav._pollDeclined = "Android";
       settle(h.queue, facts("clean-list", { boardName: "android" }));
       expect(ended).toHaveLength(1);
-      expect(h.hints.slice(-2)).toEqual(["AID 跳文失敗：找不到文章 #1gIeu-3A", i18n("boardPoll_running")]);
+      expect(h.hints.slice(-2)).toEqual(["AID 跳文失敗：找不到文章 #1gIeu-3A", pollHintText("Android")]);
     });
 
     test("the box still up after its key: no other key, today's failure", () => {
@@ -3501,6 +3504,7 @@ describe("boardEntryScreen", () => {
 
 // The hint that a board runs a poll (#430): shown where a Back route ends on
 // the board's list, not on the reconnect's own route.
+// The hint names the board whose question was declined.
 describe("the poll hint on a route that ends on the board's list", () => {
   const QUESTION = facts("prompt", {
     curX: 48,
@@ -3529,12 +3533,22 @@ describe("the poll hint on a route that ends on the board's list", () => {
     expect(h.sent.filter(k => k.startsWith("\x03"))).toHaveLength(1);
     settle(h.queue, CLEAN_LIST);
   };
-  const POLL_HINT = () => i18n("boardPoll_running");
+  const POLL_HINT = () => pollHintText("C_Chat");
 
   test("a Back route shows it", () => {
     const h = makeHarness({ screenRows: MAIN_MENU_SCREEN });
     bringToList(h);
     expect(h.hints).toContain(POLL_HINT());
+  });
+
+  test("a board entry names the board as PTT spells it, not as it was typed", () => {
+    const h = makeHarness({ screenRows: MAIN_MENU_SCREEN });
+    h.nav.startBoard("c_chat", {}, vi.fn());
+    settle(h.queue, QUESTION);
+    settle(h.queue, CLEAN_LIST);
+    expect(h.nav.active).toBe(false);
+    expect(POLL_HINT()).toContain("C_Chat");
+    expect(h.hints.at(-1)).toBe(POLL_HINT());
   });
 
   test("the reconnect's own route does not", () => {

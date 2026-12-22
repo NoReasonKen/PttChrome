@@ -10,7 +10,7 @@
 // PTT is the controlled PTT of helpers/phone_ptt.js; no live PTT.
 const { test, expect } = require('@playwright/test');
 const {
-  bootPhonePtt, reconnectPhonePtt, cardWith, tapCard, tapAt, pttWhere, pttPolls, quiet, readerSees, homeSees, androidBack, appBar
+  bootPhonePtt, reconnectPhonePtt, cardWith, tapCard, tapAt, pttWhere, pttPolls, pollHintText, POLL_HINT, quiet, readerSees, homeSees, androidBack, appBar
 } = require('../helpers/phone_ptt');
 
 const SIZE = 30;
@@ -39,8 +39,8 @@ const hints = page => page.evaluate(() => window.__hints);
 const clearHints = page => page.evaluate(() => { window.__hints.length = 0; window.__hintLog.length = 0; });
 // The route's own hint, then the poll hint after it, each for its time: the
 // poll hint never cuts the route's short.
-async function routeHintThenPollHint(page, routeHint, routeMs) {
-  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+async function routeHintThenPollHint(page, routeHint, routeMs, board = 'Polled') {
+  const running = await pollHintText(page, board);
   await expect.poll(() => page.evaluate(() => window.__hintLog.length), { timeout: 15000 }).toBeGreaterThan(0);
   await expect.poll(async () => (await page.evaluate(() => window.__hintLog)).some(h => h.t === running), { timeout: 15000 }).toBe(true);
   const log = await page.evaluate(() => window.__hintLog);
@@ -54,8 +54,7 @@ async function routeHintThenPollHint(page, routeHint, routeMs) {
 }
 
 const pollHints = async page => {
-  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
-  return (await hints(page)).filter(h => h === running).length;
+  return (await hints(page)).filter(h => POLL_HINT.test(h)).length;
 };
 const routeIdle = page => expect.poll(() => page.evaluate(() => !window.__app.aidNavigation.active && window.__app.commandQueue.idle), { timeout: 15000 }).toBe(true);
 

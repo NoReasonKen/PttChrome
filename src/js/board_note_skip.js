@@ -35,7 +35,7 @@
 //    notes' pressanykey (poll.c#b_notes_poll, #416; board_poll.js). Easy reading
 //    declines it for the reader, as it skips the notes: 晚點再說 (Ctrl-C,
 //    POLL_DECLINE), sent only on the question recognised, after which PTT
-//    draws the article list; landing, a hint says the board runs a poll.
+//    draws the article list; landing, a hint says that board runs a poll.
 //
 // ---- 為什麼要 arm（不能光看畫面）----
 // pressanykey／pmore／動畫在 PTT 到處都有（站內信、說明、文章本身的動畫）。只有
@@ -144,7 +144,8 @@ export function boardEntryArms(rowTexts, bytes) {
 // arm 期間的一張靜止畫面該怎麼處理。facts ＝ { rowTexts, rows, curX, curY, kind,
 // boardName }（kind／boardName 是 classifyListScreen 的輸出，list_session 的
 // facts 本來就帶；缺的話這裡補算）。回：
-//   { action: 'landed' }                已到文章列表／看板列表／選單 ⇒ 解除
+//   { action: 'landed', board? }        已到文章列表／看板列表／選單 ⇒ 解除；board is
+//                                       the article list's
 //   { action: 'skip', key, shape }      進板畫面 ⇒ 送 key；shape 'poll' is PTT's
 //                                       poll question, declined (POLL_DECLINE)
 //   { action: 'wait' }                  認不出（半繪、vmsg 錯誤訊息…）⇒ 不動
@@ -172,6 +173,7 @@ export function boardNoteDecision(facts) {
   // 落地只認 row 0 的標題，**不認 kind 'menu'**：那個分類也吃「底列是主選單 footer」
   // （parseListRow），而 do_select 只清 row 0/1 ⇒ 板名回顯那一幀（prompt 疊在主選單上）
   // 會被當成已落地、在進板畫面送達前就解除（live 2026-10-08 實錄）。
+  if (kind === 'clean-list' && boardName) return { action: 'landed', board: boardName };
   if (
     kind === 'clean-list' ||
     rowHasAnyTitle(rowTexts[0] || '', LANDED_TITLES) ||
@@ -195,14 +197,22 @@ export function boardNoteDecision(facts) {
 export const POLL_HINT_MS = 4000;
 
 // The board's poll question was declined for the reader (#416): the list's
-// hint says the board runs a poll, to be voted in natively.
-export function pollHint(view) {
+// hint says `board`, the board whose question it was, runs a poll, to be
+// voted in natively. It names that board: the reader may stay on another
+// board's page (#461).
+export function pollHint(view, board) {
   // After the hint the route ends with, not over it.
   const flash = view?.flashListHintNext || view?.flashListHint;
-  // With easy reading off the reader is on PTT's own screens already: no
-  // advice on how to vote there.
+  flash?.call(view, pollHintText(board), POLL_HINT_MS);
+}
+
+// The hint's text for `board`, named as PTT spells it where it was read from
+// PTT's screen. With easy reading off the reader is on PTT's own screens
+// already: no advice on how to vote there.
+export function pollHintText(board) {
+  if (!board) return i18n('boardPoll_runningThis');
   const key = easyReadingOn(readValuesWithDefault()) ? 'boardPoll_running' : 'boardPoll_runningNative';
-  flash?.call(view, i18n(key), POLL_HINT_MS);
+  return i18n(key).replace('{0}', board);
 }
 
 export function BoardNoteSkip(core, view, termBuf, queue) {
@@ -293,7 +303,8 @@ BoardNoteSkip.prototype = {
     if (this.armed) this._sawResponse = true;
   },
 
-  _disarm: function(reason) {
+  // `board`: the board whose article list the entry landed on.
+  _disarm: function(reason, board) {
     if (!this.armed && !this.busy) return;
     this.armed = false;
     this.busy = false;
@@ -305,7 +316,7 @@ BoardNoteSkip.prototype = {
     this._polled = false;
     // Not over the page a Back revealed while the board opened (#450): the
     // reader left this board.
-    if (polled && reason === 'landed' && !this._core?.articleGestures?.leavesOpen?.()) pollHint(this._view);
+    if (polled && reason === 'landed' && !this._core?.articleGestures?.leavesOpen?.()) pollHint(this._view, board);
   },
 
   _onScreenSettled: function() {
@@ -335,7 +346,7 @@ BoardNoteSkip.prototype = {
       row0Reversed: titleRowReversed(buf),
       row2Reversed: buf.isUnicolor ? listHeaderReversed(buf) : false
     });
-    if (d.action === 'landed') this._disarm('landed');
+    if (d.action === 'landed') this._disarm('landed', d.board);
     else if (d.action === 'skip') this._enqueueSkip(d);
   },
 
@@ -364,7 +375,7 @@ BoardNoteSkip.prototype = {
       },
       expect: function(snapshot, facts) {
         const next = boardNoteDecision(facts);
-        if (next.action === 'landed') return { landed: true };
+        if (next.action === 'landed') return { landed: true, board: next.board };
         // 送鍵之前排進來的舊動畫幀還會 settle：不算回應，等 fullRepaint 的整幀。
         if (next.action === 'skip' && next.shape !== 'movie') return { again: next };
         return false;
@@ -376,7 +387,7 @@ BoardNoteSkip.prototype = {
           self._enqueueSkip(result.again);
           return;
         }
-        self._disarm('landed');
+        self._disarm('landed', result.board);
       },
       onFail: function(reason) {
         // 停在原生畫面，使用者自己按一鍵即可；不重試（盲送可能落進文章列表）。
