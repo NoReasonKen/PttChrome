@@ -91,6 +91,22 @@ const NOREPLY_SEED = [
   ...AUTHOR_SEED,
 ];
 
+// 2026-12 (upstream 661b8651): mbbsd turns OSC 8 hyperlinks on only after the client
+// answers its probe (`ESC[H ESC]8;;ESC\ ESC[6n`, drawn with the first frame) with
+// `ESC[1;1R`. Board Link has one article whose body holds a URL longer than 80 columns,
+// so it wraps over two rows; OSC 8 carries the whole address for both. Only the two
+// article_osc8* scenes carry these rows.
+export const LONG_URL =
+  'https://example.com/a/very/long/path/that/keeps/going/and/going/until/it/wraps/over/two/rows?query=value&more=1234567890';
+const LINK_SEED = [
+  'B\tLink\t測試\t長網址測試\tsysop',
+  'A\tquinn\t10/10\t0\t\t[問題] 很長的網址',
+  `L\t${LONG_URL}`,
+  'L\tthe end',
+];
+// What the app answers the probe with (wire_charset.cursorPositionReply on Big5).
+const OSC8_ANSWER = '\x1b[1;1R';
+
 // The cursor moves compose_quote.js makes on the wide article's editor.
 const DOWN = '\x1b[B';
 const RIGHT = '\x1b[C';
@@ -731,5 +747,22 @@ export const SCENES = [
       { keys: ' ', name: 'list-after' },
     ],
   },
+  {
+    // The app's answer to mbbsd's OSC 8 probe is the first thing sent (consumed by
+    // io.c#vkey_decode, so it draws nothing and rides with the ⏎ that opens the article):
+    // the long URL's cells on both wrapped rows carry the whole address in `hyperlink`.
+    file: 'article_osc8',
+    entry: 'read:Link',
+    rows: 24,
+    seed: LINK_SEED,
+    steps: [{ name: 'list' }, { keys: `${OSC8_ANSWER}\r`, name: 'article' }],
+  },
+  {
+    // The same article when the probe goes unanswered: PTT draws the URL as plain text.
+    file: 'article_osc8_unanswered',
+    entry: 'read:Link',
+    rows: 24,
+    seed: LINK_SEED,
+    steps: [{ name: 'list' }, { keys: '\r', name: 'article' }],
+  },
 ];
-

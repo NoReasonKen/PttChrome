@@ -1,7 +1,7 @@
 // @unit-env browser
-// Cursor Position Report（`ESC[6n`）—— **Big5 線路刻意不回應**，這支測試就是那個決定的閂鎖。
-// （UTF-8 線路的回應另由 tests/unit/wire_charset.test.js 守：那是 App 掛上
-//  `parser.onCursorPositionRequest` 才會發生，parser 預設不回。）
+// Cursor Position Report（`ESC[6n`）—— parser 本身**預設不回應**（回不回由 App 掛的
+// `parser.onCursorPositionRequest` 決定：UTF-8 回真實游標、Big5 只在 1;1 時回，
+// 規則與測試在 tests/unit/wire_charset.test.js）。這支鎖 logind 的偵測串在 Big5 下的畫面效果。
 //
 // PTT 2026-09-20 公告「新指令: Cursor Position Report」，PTT1 9/27、PTT2 9/20 上線：
 //   「預期行為: App/Client 用 *[r;cR 格式回應目前游標位置, 或是忽略此指令。
@@ -21,8 +21,8 @@
 //     ⇒ **只有第二個參數 == 2** 會把 server 切成 UTF-8；其餘值與「完全不回應」
 //       一樣留在 LOGIND_INITIAL_ENCODING（0 ＝ CONV_BIG5）。
 //
-// Big5 線路的正確答案是「留在 Big5」。**不回應**零風險地達成它；而回應一旦把欄位
-// 算成 2，代價是整站變亂碼。所以這裡鎖三件事：
+// Big5 線路的正確答案是「留在 Big5」：回應一旦把欄位算成 2，代價是整站變亂碼
+// （Big5 下探針落在 col 3，App 只在 1;1 回）。所以這裡鎖三件事：
 //   1. 收到 `ESC[6n` 不當掉、不 wedge
 //   2. **零回送**
 //   3. 登入畫面那串 `\r \xc4\xa1 ESC[6n` 的畫面效果與不含 CPR 時完全相同
