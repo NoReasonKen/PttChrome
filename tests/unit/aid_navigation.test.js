@@ -24,7 +24,7 @@ import { recordSearchResults, readSearchResultsContext } from "../../src/js/sear
 import { digestAddress } from "../../src/js/page_address";
 import { i18n, setupI18n } from "../../src/js/i18n";
 import { BUG_TAG } from "../../src/js/bug_event";
-import { twinContext } from "../../src/js/twin_rows";
+import { placeOf } from "../../src/js/article_position";
 
 vi.useFakeTimers();
 
@@ -2826,6 +2826,54 @@ describe("AidNavigation.openRow: the picked row, found where PTT lists it now", 
     expect(h.nav.abandon()).toBe(false);
   });
 
+  // The next-article card and the split reader say which row of the list the
+  // reader saw they open (row.shown): that row is the article shown next
+  // once Enter goes out, unless the run fails or is left (shown_list.js).
+  describe("the row of the reader's list it opens", () => {
+    const open = (h, { titleOf } = {}) => {
+      const calls = [];
+      h.core.shownList = {
+        entering: (...args) => calls.push(["entering", ...args]),
+        notOpened: () => calls.push(["notOpened"])
+      };
+      const shown = { page: {}, num: 7 };
+      h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+      h.nav.openRow("Test", { list: "full", text: PICKED, num: 118, shown }, () => calls.push(["ended"]));
+      const landing = page({ nums: range(101, 20), cursorNum: 101, titleOf });
+      showList(h, landing);
+      settle(h.queue, listFacts(landing, null));
+      calls.length = 0;
+      return { calls, shown };
+    };
+
+    test("is told as Enter goes out, before the article can show", () => {
+      const h = makeHarness();
+      const { calls, shown } = open(h);
+      expect(calls).toEqual([]);
+      settle(h.queue, listFacts(page({ nums: range(101, 20), cursorNum: 118 }), 118));
+      expect(h.sent.at(-1)).toBe("\r");
+      expect(calls).toEqual([["entering", shown.page, 7, true]]);
+      settle(h.queue, facts("article"));
+      expect(calls.slice(1)).toEqual([["ended"]]);
+    });
+
+    test("is dropped at once when the reader leaves, and never told for a row not found", () => {
+      const h = makeHarness();
+      const { calls } = open(h);
+      settle(h.queue, listFacts(page({ nums: range(101, 20), cursorNum: 118 }), 118));
+      h.nav.abandon();
+      expect(calls.map(c => c[0])).toEqual(["entering", "notOpened"]);
+      settle(h.queue, facts("article"));
+      expect(calls.at(-1)).toEqual(["ended"]);
+
+      const g = makeHarness();
+      const gone = open(g, { titleOf: n => "[Talk] Other " + n });
+      for (let i = 0; i < 3 && g.nav.active; ++i)
+        settle(g.queue, listFacts(page({ nums: range(101, 20), titleOf: n => "[Talk] Other " + n, cursorNum: 120 }), 120));
+      expect(gone.calls.map(c => c[0])).toEqual(["notOpened", "ended"]);
+    });
+  });
+
   test("abandoned while the board is entered: nothing of the list is located, nothing more is sent", () => {
     const h = makeHarness();
     h.termBuf.rowTexts = MAIN_MENU_SCREEN;
@@ -2902,7 +2950,7 @@ describe("AidNavigation.openRow: the picked row, found where PTT lists it now", 
     const shown = range(101, 20).map(n => row(n, "dave", twice.titleOf(n)));
     h.termBuf.rowTexts = MAIN_MENU_SCREEN;
     const ends = [];
-    const around = twinContext(shown, 17);
+    const around = placeOf(shown, 17);
     expect(h.nav.openRow("Test", { list: "full", text: PICKED, num: 118, around }, r => ends.push(r))).toBe(true);
     const landing = page({ ...twice, cursorNum: 101 });
     showList(h, landing);

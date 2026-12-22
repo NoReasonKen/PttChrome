@@ -6,7 +6,7 @@
 // always in range.
 import { articleContextFromListRow, articleContextFromScreen, pageArticleNums } from './comment_parse';
 import { rowIdentity, sameRow } from './row_identity';
-import { rowsMatching } from './page_route';
+import { findOnPttPage, placeOfRow } from './article_position';
 import { parseStatusRow } from './string_util';
 import { HiddenArticleRoute } from './hidden_article_route';
 import { isBoardArticleList, isSearchResultsFrame, searchResultsLanded } from './search_results_screen';
@@ -52,8 +52,7 @@ const rowNums = facts => pageArticleNums(facts.rowTexts, facts.curY).slice(3, fa
 // The result number of the row whose row identity is `key` (row_identity.js),
 // or null when it is not on the page or not unique.
 export function findResultRow(facts, key) {
-  const found = rowsMatching(facts, key);
-  return found.length === 1 ? found[0].num : null;
+  return findOnPttPage(placeOfRow(key), facts).num ?? null;
 }
 
 // The first result number on the page, or null.
