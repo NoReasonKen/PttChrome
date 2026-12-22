@@ -110,6 +110,16 @@ const offlineSpecGroups = [
     prefixes: [],
     specs: [{ project: "offline", spec: "tests/e2e/offline/message_inbox.offline.spec.js" }],
   },
+  {
+    // Bytes to and from PTT: charset, terminal parsing and replies.
+    name: "terminal wire",
+    files: new Set(["src/js/ansi_parser.js", "src/js/wire_charset.js", "src/js/telnet.js"]),
+    prefixes: [],
+    specs: [
+      { project: "offline", spec: "tests/e2e/offline/utf8_wire.offline.spec.js" },
+      ...mobileSpecs(["mobile_compose", "mobile_mail_compose"]),
+    ],
+  },
 ];
 
 const offlineSpecDirectory = "tests/e2e/offline/";
@@ -125,11 +135,13 @@ function relativeReferences(file, source) {
 }
 
 // Ordinary offline specs that read a staged data file (not a script) directly or through one helper.
+// A reference names the file or its immediate directory (file names built at run time).
 // `read(repoPath)` returns a file's text or null; `specs` lists tests/e2e/offline/*.offline.spec.js paths.
 export function fixtureOfflineSpecs(staged, specs, read) {
   const data = staged.filter(file => file.startsWith("tests/") && !scriptExtension.test(file));
   if (!data.length) return [];
-  const hits = ref => data.includes(ref);
+  const named = new Set(data.flatMap(file => [file, path.posix.dirname(file)]));
+  const hits = ref => named.has(ref.replace(/\/+$/, ""));
   const helperText = new Map();
   const readHelper = ref => {
     for (const candidate of [ref, `${ref}.js`, `${ref}/index.js`]) {
