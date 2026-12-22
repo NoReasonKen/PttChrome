@@ -6,7 +6,8 @@
 // 這裡的每一個位元組都是 upstream 程式碼吐的。
 //
 // fixture 由 tools/ptt-src-screens/generate.sh 重產（場景表 scenes.mjs、種子 seed.tsv）。
-// Checked-in snapshots come from pttbbs a9cb22a6 (earlier scenes unchanged since babcbce9);
+// Checked-in snapshots come from pttbbs df1825bf (earlier scenes unchanged since babcbce9
+// but for the OSC 8 probe 661b8651 added to each scene's first frame);
 // the nightly workflow replaces them with screens generated from upstream HEAD.
 // fixtures/ptt_src_screens_legacy keeps screens upstream no longer draws (the
 // waterball reply prompt and one-to-one list before d5d1a743, the 訊息對話 chat
@@ -37,6 +38,10 @@ import { loadBig5Tables } from "./helpers/load_big5_tables";
 import articleListFx from "./fixtures/ptt_src_screens/article_list.json";
 import articleListTallFx from "./fixtures/ptt_src_screens/article_list_tall.json";
 import articleFx from "./fixtures/ptt_src_screens/article.json";
+import articleOsc8Fx from "./fixtures/ptt_src_screens/article_osc8.json";
+import articleOsc8UnansweredFx from "./fixtures/ptt_src_screens/article_osc8_unanswered.json";
+import { LONG_URL } from "../../tools/ptt-src-screens/scenes.mjs";
+import { cursorPositionReply } from "../../src/js/wire_charset";
 import helpMenuFx from "./fixtures/ptt_src_screens/help_menu.json";
 import boardNoteFx from "./fixtures/ptt_src_screens/board_note.json";
 import boardListFx from "./fixtures/ptt_src_screens/board_list.json";
@@ -199,6 +204,45 @@ describe("upstream pttbbs 產的文章畫面（pmore）", () => {
     expect(ctx.byline).toMatch(/^alice\b/);
     expect(ctx.byline).not.toContain("看板");
     expect(ctx.time).toMatch(/^\w{3} \w{3} +\d+ \d\d:\d\d:\d\d \d{4}$/);
+  });
+});
+
+// mbbsd draws OSC 8 hyperlinks only after the client answers its probe (term.c PROBE_OSC8,
+// upstream 661b8651) with ESC[1;1R. A URL longer than 80 columns wraps over two rows; its
+// text is printed either way, OSC 8 gives both rows the whole address.
+describe("upstream pttbbs's OSC 8 probe (term.c#term_init, #term_handle_cpr)", () => {
+  const MBBSD_PROBE = "\x1b[H\x1b]8;;\x1b\\\x1b[6n\r\x1b[K";
+  // The cells of the article that carry a link, per row.
+  function linkedRows(fx) {
+    const { buf } = screenAt(fx, "article");
+    const rows = [];
+    for (let y = 0; y < buf.rows; ++y) {
+      const cells = buf.lines[y].filter((c) => c.hyperlink);
+      if (cells.length) rows.push({ y, hrefs: new Set(cells.map((c) => c.hyperlink)), text: cells.map((c) => c.ch).join("") });
+    }
+    return rows;
+  }
+
+  test("upstream asks the probe in its first frame, and the app answers it with ESC[1;1R", () => {
+    expect(articleOsc8Fx.frames[0].bytes).toContain(MBBSD_PROBE);
+    // The probe sits at 1;1, where the app's Big5 answer is exactly what upstream accepts.
+    expect(articleOsc8Fx.frames[1].keys).toBe(cursorPositionReply("big5", 1, 1) + "\r");
+  });
+
+  test("answered: both wrapped rows carry the whole URL as their link", () => {
+    const rows = linkedRows(articleOsc8Fx);
+    expect(rows).toHaveLength(2);
+    expect(rows[1].y).toBe(rows[0].y + 1);
+    for (const r of rows) expect([...r.hrefs]).toEqual([LONG_URL]);
+    expect(rows.map((r) => r.text).join("")).toBe(LONG_URL);
+    expect(LONG_URL.length).toBeGreaterThan(80);
+  });
+
+  test("unanswered: the URL is still printed but no cell has a link", () => {
+    expect(linkedRows(articleOsc8UnansweredFx)).toEqual([]);
+    const { rowTexts } = screenAt(articleOsc8UnansweredFx, "article");
+    expect(rowTexts.join("\n")).toContain(LONG_URL.slice(0, 40));
+    expect(articleOsc8UnansweredFx.frames.map((f) => f.bytes).join("")).not.toContain("\x1b]8;;http");
   });
 });
 

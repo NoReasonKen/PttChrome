@@ -232,6 +232,7 @@ export class Handoff {
   // remembered with the progress bar showing, the last one wins, and run once
   // the real page takes over; any other end of the handoff drops it.
   remember(action) {
+    if (this.reconnects('action')) return true;
     // While PTT is being brought to the page after a reconnect (#348), the
     // action waits for it as for any Back.
     if (this.stalled && !this.routing) return this.notFollowed('action');
@@ -331,6 +332,7 @@ export class Handoff {
   // A key for PTT made on the revealed page: keys made one after another are
   // all kept, in order, and sent together once the real page takes over.
   holdKey(send) {
+    if (this.reconnects('key')) return true;
     if (this.stalled && !this.routing) return this.notFollowed('key');
     if (this.action?.sends) {
       this.action.sends.push(send);
@@ -348,6 +350,15 @@ export class Handoff {
       },
       drop: () => this.notRun()
     });
+  }
+
+  // The connection is down and the reader closed its alert (#469): an action
+  // or key for PTT made on the page kept reconnects instead. Returns whether
+  // it did; the action is consumed, never run after the login.
+  reconnects(what) {
+    if (!this.offline || !this.core.reconnectForReader?.()) return false;
+    this.diagAction('reconnecting', { what });
+    return true;
   }
 
   notRun() {
@@ -382,6 +393,9 @@ export class Handoff {
     const last = this.legs[this.legs.length - 1];
     if (last) Object.assign(this, last);
     this.legs = [];
+    // No deferred Back is sent any more (deferSend): a page a retry brings
+    // (resume) is an answer again.
+    this.deferred = false;
     this.stalled = true;
     this.mark('stalled', { how, target: this.target });
     reportBug(this.core, 'stackHandoff', how === 'timeout' ? 'handoffTimeout' : 'unexpectedAnswer', {

@@ -17,6 +17,7 @@ import { fakeListSession, heldPage } from "./helpers/shown_list_fake";
 import { parseBlacklist, parseTitleBlacklist } from "../../src/js/comment_parse";
 import { RESTORE_TABLE } from "../../src/js/reading_record";
 import { HINT_ERROR } from "../../src/js/status_hint";
+import { OpenOwner } from "../../src/js/open_owner";
 import { setupI18n, i18n } from "../../src/js/i18n";
 
 // Hints are real text (an empty one would read as "not busy").
@@ -953,8 +954,10 @@ describe("NextArticle：卡片那一列 PTT 已經沒有了 ⇒ 略過，開下�
 // ── Back during the open (#361, docs/next-article.md "Back during the open") ──
 // A Back made while the next article opens leaves for the list below at once
 // (article_gestures.js#leaveHeld): the article is held, the run in flight
-// opens nothing more (aid_navigation.js#abandon), and the exit waits for PTT
-// to be back on the list (whenAbandonSettled).
+// opens nothing more (aid_navigation.js#abandon), and the exit's Back waits
+// for the open to settle (its OpenOwner, whenAbandonSettled): 'left' when PTT
+// shows the list below, 'elsewhere' when it shows another screen, 'failed' when
+// it did not answer (#454).
 // real-input: tests/e2e/offline/mobile_next_article_back.offline.spec.js
 describe("NextArticle：開下一篇途中按返回", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -969,6 +972,9 @@ describe("NextArticle：開下一篇途中按返回", () => {
       cover: null,
       hold: vi.fn((o) => Object.assign(hold, { held: true, cover: { el: null, appendEnd: () => {} }, opts: o })),
       layerBelow: () => (hold.held ? BELOW : null),
+      // Whether PTT shows that list (article_hold.js#listBelow).
+      onList: false,
+      listBelow: vi.fn((below) => (hold.onList ? below : null)),
       backToList: vi.fn((below, onList, onFail) => backs.push({ onList, onFail })),
       recovered: vi.fn(() => Object.assign(hold, { held: false, cover: null })),
       retryWith: vi.fn(),
@@ -983,7 +989,7 @@ describe("NextArticle：開下一篇途中按返回", () => {
   test("沒在開 ⇒ 不接", () => {
     const t = backCore();
     expect(t.next.opening).toBe(false);
-    expect(t.next.abandon()).toBe(false);
+    expect(t.next.abandon()).toBe(null);
     expect(t.hold.hold).not.toHaveBeenCalled();
   });
 
@@ -992,7 +998,9 @@ describe("NextArticle：開下一篇途中按返回", () => {
     expect(t.next.open()).toBe(true);
     t.core.aidNavigation.active = true;
     expect(t.next.opening).toBe(true);
-    expect(t.next.abandon()).toBe(true);
+    const owner = t.next.abandon();
+    expect(owner).toBeInstanceOf(OpenOwner);
+    expect(owner.pending).toBe(true);
     expect(t.hold.opts).toMatchObject({ source: "nextArticle", bug: false, quiet: true, parked: true });
     expect(t.core.aidNavigation.abandon).toHaveBeenCalledTimes(1);
     expect(t.next.opening).toBe(false);
@@ -1000,8 +1008,10 @@ describe("NextArticle：開下一篇途中按返回", () => {
     expect(t.next.whenAbandonSettled(after)).toBe(true);
     const before = t.hints.length;
     t.core.aidNavigation.active = false;
+    t.hold.onList = true;
     t.starts[0].onEnd({ ok: false, error: "abandoned" });
-    expect(after).toHaveBeenCalledTimes(1);
+    expect(after).toHaveBeenCalledWith({ on: "left" });
+    expect(t.hold.listBelow).toHaveBeenCalledWith(BELOW);
     expect(t.hold.backToList).not.toHaveBeenCalled();
     expect(t.hold.recovered).not.toHaveBeenCalled();
     expect(t.hints.slice(before)).toEqual([]);
@@ -1020,8 +1030,92 @@ describe("NextArticle：開下一篇途中按返回", () => {
     t.starts[0].onEnd({ ok: false, error: "abandoned", opened: true });
     expect(t.hold.backToList).toHaveBeenCalledWith(BELOW, expect.any(Function), expect.any(Function));
     expect(after).not.toHaveBeenCalled();
+    t.hold.onList = true;
     t.backs[0].onList();
-    expect(after).toHaveBeenCalledTimes(1);
+    expect(after).toHaveBeenCalledWith({ on: "left" });
+  });
+
+  // The Back's handoff has hidden the list layer from the hold by then
+  // (article_hold.js#layerBelow): the list read at the Back is used.
+  test("Back 之後 handoff 已經把列表層藏起來 ⇒ 仍用按返回時的列表送 ← 回去", () => {
+    const t = backCore();
+    t.next.open();
+    t.core.aidNavigation.active = true;
+    t.next.abandon();
+    t.hold.layerBelow = () => null;
+    t.core.aidNavigation.active = false;
+    t.starts[0].onEnd({ ok: false, error: "abandoned", opened: true });
+    expect(t.hold.backToList).toHaveBeenCalledWith(BELOW, expect.any(Function), expect.any(Function));
+  });
+
+  test.each([
+    ["PTT 停在別的畫面", "miss", "elsewhere"],
+    ["PTT 沒回應", "timeout", "failed"],
+  ])("← 之後%s ⇒ 不算回到列表", (_, reason, on) => {
+    const t = backCore();
+    t.next.open();
+    t.core.aidNavigation.active = true;
+    const owner = t.next.abandon();
+    const after = vi.fn();
+    owner.whenAbandonSettled(after);
+    t.core.aidNavigation.active = false;
+    t.starts[0].onEnd({ ok: false, error: "abandoned", opened: true });
+    t.backs[0].onFail(reason);
+    expect(after).toHaveBeenCalledWith({ on });
+    expect(owner.pending).toBe(false);
+    expect(t.next.whenAbandonSettled(() => {})).toBe(false);
+  });
+
+  // PTT left the open's last key (its Enter) unanswered: the screen shown
+  // predates it, so one repaint asks where PTT is before anything is decided.
+  function unanswered() {
+    const t = backCore();
+    const probes = [];
+    t.core.commandQueue.enqueue = vi.fn((cmd) => probes.push(cmd));
+    t.next.open();
+    t.core.aidNavigation.active = true;
+    const owner = t.next.abandon();
+    const after = vi.fn();
+    owner.whenAbandonSettled(after);
+    t.core.aidNavigation.active = false;
+    t.hold.onList = true;
+    t.starts[0].onEnd({ ok: false, error: "已離開", unanswered: true });
+    expect(after).not.toHaveBeenCalled();
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toMatchObject({ keys: "", fullRepaint: true });
+    return { ...t, probes, after };
+  }
+
+  test("PTT 沒回應最後一鍵 ⇒ 先重畫一次看 PTT 在哪；PTT 其實開了那篇 ⇒ ← 回列表再結算", () => {
+    const t = unanswered();
+    t.hold.onList = false;
+    t.probes[0].onDone({ article: true });
+    expect(t.hold.backToList).toHaveBeenCalledWith(BELOW, expect.any(Function), expect.any(Function));
+    t.hold.onList = true;
+    t.backs[0].onList();
+    expect(t.after).toHaveBeenCalledWith({ on: "left" });
+  });
+
+  test("PTT 沒回應最後一鍵 ⇒ 重畫後 PTT 在列表上 ⇒ 不送 ←，結算 left", () => {
+    const t = unanswered();
+    t.probes[0].onDone({ article: false });
+    expect(t.hold.backToList).not.toHaveBeenCalled();
+    expect(t.after).toHaveBeenCalledWith({ on: "left" });
+  });
+
+  test("PTT 沒回應最後一鍵 ⇒ 重畫後 PTT 在別的畫面 ⇒ 不送 ←，結算 elsewhere", () => {
+    const t = unanswered();
+    t.hold.onList = false;
+    t.probes[0].onDone({ article: false });
+    expect(t.hold.backToList).not.toHaveBeenCalled();
+    expect(t.after).toHaveBeenCalledWith({ on: "elsewhere" });
+  });
+
+  test("PTT 連重畫都不回 ⇒ 畫面是舊的、不算停在列表上，結算 failed、不送 ←", () => {
+    const t = unanswered();
+    t.probes[0].onFail("timeout");
+    expect(t.hold.backToList).not.toHaveBeenCalled();
+    expect(t.after).toHaveBeenCalledWith({ on: "failed" });
   });
 
   test("略過被刪的那列、下一列還沒開 ⇒ 不再開，馬上放行", () => {
@@ -1033,7 +1127,7 @@ describe("NextArticle：開下一篇途中按返回", () => {
     t.core.aidNavigation.active = false;
     t.starts[0].onEnd({ ok: false, missed: true });
     expect(t.next.opening).toBe(true);
-    expect(t.next.abandon()).toBe(true);
+    expect(t.next.abandon()).toBeInstanceOf(OpenOwner);
     expect(t.core.aidNavigation.abandon).not.toHaveBeenCalled();
     expect(t.hold.hold).not.toHaveBeenCalled();
     expect(t.next.whenAbandonSettled(() => {})).toBe(false);
@@ -1049,7 +1143,7 @@ describe("NextArticle：開下一篇途中按返回", () => {
     t.hold.retryWith.mock.calls.at(-1)[0]();
     t.core.aidNavigation.active = true;
     expect(t.next.opening).toBe(true);
-    expect(t.next.abandon()).toBe(true);
+    expect(t.next.abandon()).toBeInstanceOf(OpenOwner);
     expect(t.core.aidNavigation.abandon).toHaveBeenCalledTimes(1);
     t.core.aidNavigation.active = false;
     t.starts[1].onEnd({ ok: false, error: "abandoned" });

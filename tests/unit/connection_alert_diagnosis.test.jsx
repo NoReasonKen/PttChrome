@@ -19,7 +19,7 @@ const deferred = () => {
 const mount = (props) =>
   render(
     <MantineProvider>
-      <ConnectionAlert onDismiss={() => {}} {...props} />
+      <ConnectionAlert onClose={() => {}} onReconnect={() => {}} {...props} />
     </MantineProvider>,
   );
 

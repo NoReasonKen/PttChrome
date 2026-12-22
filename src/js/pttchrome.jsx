@@ -70,7 +70,7 @@ import { HINT_ERROR } from './status_hint';
 import { decideKeepAlive, KEEP_ALIVE_TIMEOUT_MS } from './keep_alive';
 import { isPushKey, pushGateFacts, shouldInterceptPushKey } from './long_push_gate';
 import { readValuesWithDefault, writeValues } from './pref_storage';
-import { WIRE_UTF8, cursorPositionReport } from './wire_charset';
+import { cursorPositionReply } from './wire_charset';
 import * as prefSync from './pref_sync';
 import { stopDebugRecording, toggleDebugRecording } from './debug_record_control';
 import { diagnoseConnectFailure, probeWebSocket, siteToWsUrl } from './connection_probe';
@@ -443,6 +443,9 @@ export const App = function() {
 
   this.waterball = { userId: '', message: '' };
   this.appFocused = true;
+  // The reader closed the connection alert while disconnected (#469): see
+  // reconnectForReader.
+  this.alertClosedOffline = false;
 
   // 值須與 pref_storage.js DEFAULT_PREFS 一致（boot 走 main.jsx →
   // onValuesPrefChange 逐 key 重套，這裡只是佔位初值）。
@@ -634,14 +637,13 @@ App.prototype._attachConn = function(conn) {
   this.conn = conn;
   this.debugRecorder?.attachConnection(conn);
   // 線路編碼：連線前讀一次（server 只在登入時決定編碼，中途改 pref 要重連才生效）。
-  // UTF-8 時回應 logind 的 CPR 編碼偵測，server 才會切過去；Big5 維持不回應。
+  // CPR：UTF-8 回報真實游標（logind 的編碼偵測要 col 2 才切 UTF-8）；Big5 只在游標
+  // 恰為 1;1 時回（mbbsd 的 OSC 8 探針），其餘不回（wire_charset.cursorPositionReply）。
   conn.setWireCharset(readValuesWithDefault().connectionEncoding);
-  this.parser.onCursorPositionRequest =
-    conn.wireCharset === WIRE_UTF8
-      ? function(row, col) {
-          if (self.conn === conn) conn.send(cursorPositionReport(row, col));
-        }
-      : null;
+  this.parser.onCursorPositionRequest = function(row, col) {
+    const reply = cursorPositionReply(conn.wireCharset, row, col);
+    if (reply && self.conn === conn) conn.send(reply);
+  };
   conn.onDataSent = function(bytes) {
     self.boardNoteSkip.noteSent(bytes);
     self.backPause.noteSent(bytes);
@@ -672,6 +674,7 @@ App.prototype.onConnect = function() {
   console.info("pttchrome onConnect");
   this.debugRecorder?.log('app.onConnect');
   this.connectState = 1;
+  this.alertClosedOffline = false;
   if (this.connectedUrl) this.connectedUrl.opened = true;
   this.updateTabIcon('connect');
   this._keepAliveProbeAt = null;
@@ -789,10 +792,13 @@ App.prototype.onClose = function() {
     proxySite: proxySite,
     probe: probeWebSocket
   });
-  const onDismiss = () => {
+  // The alert shows again: an earlier close of it no longer holds (#469).
+  this.alertClosedOffline = false;
+  const onReconnect = () => {
     unmountFrom(container);
-    this.connect(this.connectedUrl.url);
+    this.reconnect();
   };
+  const onCloseAlert = () => this.closeConnectionAlert();
   const onEnableProxy = () => {
     unmountFrom(container);
     this.enableProxyAndReconnect();
@@ -802,16 +808,49 @@ App.prototype.onClose = function() {
   if (loggedOut) {
     // 正常登出：不是連線失敗，不跑診斷，只給「已登出／重新連線」。
     renderInto(container, <MantineRoot><ConnectionAlert
-      onDismiss={onDismiss} shouldYieldKeyboard={shouldYieldKeyboard} loggedOut /></MantineRoot>);
+      onClose={onCloseAlert} onReconnect={onReconnect} shouldYieldKeyboard={shouldYieldKeyboard} loggedOut /></MantineRoot>);
     this.updateTabIcon('disconnect');
     return;
   }
   // Android APK 的連線永遠是原生本機 proxy：「Origin 沒設好 → 改走 proxy」這條
   // 診斷在那裡不成立，只給單純的重連提示。
   renderInto(container, <MantineRoot><ConnectionAlert
-    onDismiss={onDismiss} shouldYieldKeyboard={shouldYieldKeyboard} diagnose={isAndroidApp() ? undefined : diagnose}
+    onClose={onCloseAlert} onReconnect={onReconnect} shouldYieldKeyboard={shouldYieldKeyboard} diagnose={isAndroidApp() ? undefined : diagnose}
     onEnableProxy={onEnableProxy} /></MantineRoot>);
   this.updateTabIcon('disconnect');
+};
+
+// Connects again to the site the connection closed on: the connection
+// alert's Reconnect, and a reader action after the alert was closed.
+App.prototype.reconnect = function() {
+  this.connect(this.connectedUrl.url);
+};
+
+// The connection alert's close button (×) only puts the alert away (#469):
+// the connection stays closed and the page on screen stays usable, its links,
+// images and text included. The reader's next action that needs PTT
+// reconnects (reconnectForReader).
+App.prototype.closeConnectionAlert = function() {
+  unmountFrom(document.getElementById('reactAlert'));
+  if (this.connectState === 2) this.alertClosedOffline = true;
+};
+
+// The reader closed the connection alert while disconnected (#469), then made
+// an action that needs an answer from PTT (a key, a tap that sends keys, a
+// refresh, a toolbar action): it reconnects as the alert's Reconnect does and
+// returns true, the action consumed. It was aimed at the closed connection and
+// is never replayed after the login. A failed reconnect shows the alert again
+// (onClose). While that reconnect is under way further actions are consumed
+// too, and no second one starts. Returns false otherwise, and the action goes
+// its usual way. Only reader input calls this: nothing the app sends on its
+// own (timers, background reads, routes, automatic login) ever reconnects.
+App.prototype.reconnectForReader = function() {
+  if (!this.alertClosedOffline) return false;
+  if (this.connectState === 2) {
+    this.debugRecorder?.log('app.reconnectForReader');
+    this.reconnect();
+  }
+  return true;
 };
 
 // 連線失敗提示的「是，開啟 Proxy 並重連」：與設定頁同一條持久化管線
@@ -1477,6 +1516,9 @@ App.prototype.onFunctionKey = function(bytes, label) {
       this.view.flashListHint(busyHint);
     return;
   }
+  // Every function key is a PTT command: after the reader closed the
+  // connection alert it reconnects instead (#469).
+  if (this.reconnectForReader()) return;
   // 底列的「(X%)推文」按鈕：與鍵盤 X 同一個判準，改開長推文輸入框。
   // 使用者以為「攔了鍵盤就會一起攔到」，但這條路根本不經過 term_view.onKeyDown
   // （元素 onClick → 這裡 → view._send），兩條必須各攔一次。
@@ -1964,8 +2006,13 @@ App.prototype.gridGeometry = function() {
 // 最後一條是重點：改版前的 case 0 也會送左方向鍵，於是在文章裡隨手點一下空白處
 // 就跳出文章。
 App.prototype.onMouse_click = function (e) {
-  if (!this.conn || !this.conn.isConnected)
+  if (!this.conn || !this.conn.isConnected) {
+    // A tap that would send PTT a key reconnects once the reader closed the
+    // connection alert (#469); other taps do nothing, as before.
+    if (this.buf.mouseAction !== ACT_NONE && this.reconnectForReader())
+      e.preventDefault();
     return;
+  }
 
   // AID navigation in flight: swallow clicks so a stray mouse-browsing action
   // can't inject keys into the serialized sequence (never silent — banner).
@@ -2724,7 +2771,8 @@ App.prototype.mouse_click = function(e) {
           // preventDefault，不讓瀏覽器預設行為對這張畫面動作。
           e.preventDefault();
           var dpos = this.clientToPos(e.clientX, e.clientY);
-          if (dismissClickAllowed({ clickRow: dpos.row, cursorRow: this.buf.cur_y }))
+          if (dismissClickAllowed({ clickRow: dpos.row, cursorRow: this.buf.cur_y }) &&
+              !this.reconnectForReader())
             this.view._send(dismiss.bytes);
           return;
         }
@@ -2741,9 +2789,11 @@ App.prototype.mouse_click = function(e) {
           this.view.flashListHint('AID 跳文中，請稍候…');
           return;
         }
+        var cardRow = menuCardTargetRow(e.target);
+        if (cardRow >= 0 && this.reconnectForReader()) return;
         this.onDisableLiveHelperModalState();
         this.noteUserAction();
-        this._sendRowEnter(menuCardTargetRow(e.target));
+        this._sendRowEnter(cardRow);
         this.setInputAreaFocus();
         return;
       }
