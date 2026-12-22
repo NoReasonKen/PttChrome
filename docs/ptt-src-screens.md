@@ -22,7 +22,7 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 ```
 
 - 不架站、不登入、不需要 logind／Go 服務。`generate.sh` exit 2＝build／driver／場景問題（不是解析器壞）。
-- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs b892e59，0dbedfef 重產逐位元組相同；之前的場景自 babcbce9 起逐位元組未變）；nightly 換成 upstream HEAD 產的。
+- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs df1825bf；與 362735ed 逐位元組相同。之前的場景自 babcbce9 起，除了 661b8651 在每個場景第 0 幀加的 OSC 8 探針外逐位元組未變）；nightly 換成 upstream HEAD 產的。
 - **Screens upstream no longer draws** stay covered from `tests/unit/fixtures/ptt_src_screens_legacy/`: frozen
   snapshots that `generate.sh` and the nightly never rewrite, read by the same `ptt_src_screens.test.js`. They hold
   the waterball reply prompt, 訊息回顧 panel and one-to-one list from before d5d1a743, and the chat window captioned

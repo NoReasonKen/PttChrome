@@ -6,7 +6,8 @@
 // 這裡的每一個位元組都是 upstream 程式碼吐的。
 //
 // fixture 由 tools/ptt-src-screens/generate.sh 重產（場景表 scenes.mjs、種子 seed.tsv）。
-// Checked-in snapshots come from pttbbs a9cb22a6 (earlier scenes unchanged since babcbce9);
+// Checked-in snapshots come from pttbbs df1825bf (earlier scenes unchanged since babcbce9
+// but for the OSC 8 probe 661b8651 added to each scene's first frame);
 // the nightly workflow replaces them with screens generated from upstream HEAD.
 // fixtures/ptt_src_screens_legacy keeps screens upstream no longer draws (the
 // waterball reply prompt and one-to-one list before d5d1a743, the 訊息對話 chat
