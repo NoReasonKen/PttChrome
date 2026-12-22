@@ -143,6 +143,7 @@ for the owner's final number; change it only with the owner. Current bounds:
 | A tapped row's page shows its rows | 3000 ms | journey draft, C2 (draft) |
 | A tapped article card shows the article's text | 5000 ms | journey draft, D2 (draft) |
 | Back shows the page left, PTT held | 1000 ms | CONCEPTS.md "Every page change stacks" (at once), 180 ms slide plus margin |
+| The connection alert again after a refresh, network off | 1000 ms | issue #469 (at once), the Back bound's value |
 | The list follows a dragging finger | within 32 px | touch slop (about 15 px) plus one move step |
 | 讀取中 after PTT's last answer | 1500 ms | docs/easy-reading-list.md fast-fail budget |
 | 讀取中 at most | 10 s | command queue default |

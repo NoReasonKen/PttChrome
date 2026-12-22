@@ -8,9 +8,12 @@ export const STACK_NOTICE_MS = 4000;
 // Input on a usable layer stays on the layer; nothing reaches the terminal.
 export const LOCAL_INPUT = ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'contextmenu', 'dblclick'];
 
-// Keep input on a usable layer from reaching the terminal.
+// Keep input on a usable layer from reaching the terminal. A link in the copy
+// still opens, as on the screen it copies: it needs no PTT, so it also works on
+// a page kept over a disconnect (#469).
 export function stopLocal(event) {
   event.stopPropagation();
+  if (event.type === 'click' && event.target.closest?.('a[href]')) return;
   if (event.type === 'click' || event.type === 'contextmenu') event.preventDefault();
 }
 

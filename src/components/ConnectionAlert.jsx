@@ -21,8 +21,12 @@ const PASSTHROUGH =
 // onEnableProxy：使用者在「改用 Proxy？」選是 ⇒ App 開 useProxy 並重連。
 // loggedOut：使用者自己按了登出（App.logout，server 正常關線）⇒ 不是連線失敗，
 // 換成藍色的「已登出」標題，只留重新連線。
+// onReconnect: the Reconnect button and Enter. onClose: the close button (×)
+// only puts the alert away; the connection stays closed until the reader does
+// something that needs PTT (App.reconnectForReader, #469).
 export const ConnectionAlert = ({
-  onDismiss,
+  onClose,
+  onReconnect,
   diagnose,
   onEnableProxy,
   loggedOut,
@@ -66,7 +70,7 @@ export const ConnectionAlert = ({
         return;
       }
       if (e.keyCode == 13) {
-        onDismiss();
+        onReconnect();
       }
       // Kills everything becase we don't want any further action performed under ConnectionAlert status
       e.preventDefault();
@@ -74,7 +78,7 @@ export const ConnectionAlert = ({
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
-  }, [onDismiss, shouldYieldKeyboard]);
+  }, [onReconnect, shouldYieldKeyboard]);
 
   return (
     <Transition mounted={mounted} transition="fade" duration={200}>
@@ -84,7 +88,7 @@ export const ConnectionAlert = ({
           color={loggedOut ? "blue" : "red"}
           className="PageTopAlert"
           withCloseButton
-          onClose={onDismiss}
+          onClose={onClose}
           title={i18n(
             loggedOut ? "alert_loggedOutHeader" : "alert_connectionHeader",
           )}
@@ -128,7 +132,7 @@ export const ConnectionAlert = ({
             </>
           )}
           <p>{i18n("alert_connectionText")}</p>
-          <Button color={loggedOut ? "blue" : "red"} onClick={onDismiss}>
+          <Button color={loggedOut ? "blue" : "red"} onClick={onReconnect}>
             {i18n("alert_connectionReconnect")}
           </Button>
         </Alert>

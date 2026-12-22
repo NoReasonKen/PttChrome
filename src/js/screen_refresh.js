@@ -159,7 +159,9 @@ ScreenRefresh.prototype = {
   // 現在這個畫面能不能重整（F5 攔不攔、工具列顯不顯示按鈕）。
   target: function() {
     const core = this._core;
-    if (!core.conn || !core.conn.isConnected) return null;
+    // Disconnected, a refresh is the reader's way back to PTT once the
+    // connection alert was closed: refresh() reconnects (#469).
+    if (!core.conn || !core.conn.isConnected) return core.alertClosedOffline ? { kind: 'reconnect' } : null;
     // A page revealed from its live layer before PTT has caught up (#124).
     if (core.navigationStack?.refreshesRevealed?.()) return { kind: 'revealed' };
     // A list held after a failed check retries (#158).
@@ -204,6 +206,12 @@ ScreenRefresh.prototype = {
   // 冷卻中／線路忙碌也回 true：使用者是要重整這個畫面，不該變成整頁重新載入。
   refresh: function(source) {
     const core = this._core;
+    // After the reader closed the connection alert, a refresh reconnects
+    // (#469); the page shown stays until the login.
+    if (core.reconnectForReader && core.reconnectForReader()) {
+      toolbarDiag(core, 'refresh', { source: source || null, outcome: 'reconnecting' });
+      return true;
+    }
     if (core.articleComparison?.adopted && core.articleComparison.afterPage(() => this.refresh(source)))
       return true;
     const target = this.target();

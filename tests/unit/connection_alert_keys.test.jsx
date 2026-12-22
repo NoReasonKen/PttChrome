@@ -14,12 +14,13 @@ import ConnectionAlert from "../../src/components/ConnectionAlert";
 import { setupI18n, i18n } from "../../src/js/i18n";
 
 
-const onDismiss = vi.fn();
+const onReconnect = vi.fn();
+const onClose = vi.fn();
 
 const mountAlert = (props = {}) =>
   render(
     <MantineProvider>
-      <ConnectionAlert onDismiss={onDismiss} {...props} />
+      <ConnectionAlert onClose={onClose} onReconnect={onReconnect} {...props} />
     </MantineProvider>,
   );
 
@@ -44,7 +45,8 @@ const mountDialogInput = () => {
 
 beforeAll(() => setupI18n());
 beforeEach(() => {
-  onDismiss.mockClear();
+  onReconnect.mockClear();
+  onClose.mockClear();
   document.body.innerHTML = "";
 });
 
@@ -60,7 +62,7 @@ describe("斷線提示：終端機按鍵照擋", () => {
     const t = mountTerminalInput();
     mountAlert();
     fireEvent.keyDown(t, { key: "Enter", keyCode: 13 });
-    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
   });
 
   test("沒有焦點（body）時的按鍵一樣被攔下", () => {
@@ -79,7 +81,7 @@ describe("斷線提示：其他 UI 的按鍵必須放行", () => {
     mountAlert({ shouldYieldKeyboard: () => true });
     expect(fireEvent.keyDown(t, { key: "Escape", keyCode: 27 })).toBe(true);
     expect(fireEvent.keyDown(t, { key: "Enter", keyCode: 13 })).toBe(true);
-    expect(onDismiss).not.toHaveBeenCalled();
+    expect(onReconnect).not.toHaveBeenCalled();
   });
 
   test("keyboard ownership is read when the key arrives without rerendering the alert", () => {
@@ -89,11 +91,11 @@ describe("斷線提示：其他 UI 的按鍵必須放行", () => {
     expect(fireEvent.keyDown(t, { key: "a", keyCode: 65 })).toBe(false);
     foregroundUiOpen = true;
     expect(fireEvent.keyDown(t, { key: "Enter", keyCode: 13 })).toBe(true);
-    expect(onDismiss).not.toHaveBeenCalled();
+    expect(onReconnect).not.toHaveBeenCalled();
     foregroundUiOpen = false;
     expect(fireEvent.keyDown(t, { key: "a", keyCode: 65 })).toBe(false);
     fireEvent.keyDown(t, { key: "Enter", keyCode: 13 });
-    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
   });
 
   test("設定對話框的輸入框仍能打字", () => {
@@ -106,7 +108,7 @@ describe("斷線提示：其他 UI 的按鍵必須放行", () => {
     const input = mountDialogInput();
     mountAlert();
     fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
-    expect(onDismiss).not.toHaveBeenCalled();
+    expect(onReconnect).not.toHaveBeenCalled();
   });
 
   test("對話框內的方向鍵／Tab（Select、分頁切換要用）也放行", () => {
@@ -128,6 +130,50 @@ describe("斷線提示：其他 UI 的按鍵必須放行", () => {
       name: i18n("alert_connectionReconnect"),
     });
     fireEvent.keyDown(btn, { key: "Enter", keyCode: 13 });
-    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
+});
+
+// #469: × only puts the alert away; Reconnect and Enter reconnect.
+describe("close button and Reconnect", () => {
+  // real-input: tests/e2e/offline/mobile_alert_close.offline.spec.js
+  test("× closes without reconnecting", async () => {
+    const { container } = mountAlert();
+    await screen.findByRole("button", {
+      name: i18n("alert_connectionReconnect"),
+    });
+    fireEvent.click(container.querySelector(".mantine-Alert-closeButton"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onReconnect).not.toHaveBeenCalled();
+  });
+
+  test("the Reconnect button reconnects and does not close only", async () => {
+    mountAlert();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: i18n("alert_connectionReconnect"),
+      }),
+    );
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test("the logged-out alert's × closes without reconnecting too", async () => {
+    const { container } = mountAlert({ loggedOut: true });
+    await screen.findByRole("button", {
+      name: i18n("alert_connectionReconnect"),
+    });
+    fireEvent.click(container.querySelector(".mantine-Alert-closeButton"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onReconnect).not.toHaveBeenCalled();
+  });
+
+  test("once unmounted, its key capture is gone", () => {
+    const t = mountTerminalInput();
+    const { unmount } = mountAlert();
+    unmount();
+    expect(fireEvent.keyDown(t, { key: "a", keyCode: 65 })).toBe(true);
+    fireEvent.keyDown(t, { key: "Enter", keyCode: 13 });
+    expect(onReconnect).not.toHaveBeenCalled();
   });
 });
