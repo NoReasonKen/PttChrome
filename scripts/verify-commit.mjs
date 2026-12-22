@@ -79,7 +79,8 @@ const offlineSpecGroups = [
     prefixes: [],
     specs: [
       ...mobileSpecs([
-        "mobile_next_article", "mobile_next_article_back", "mobile_next_article_after_aid_jump",
+        "mobile_next_article", "mobile_next_article_back", "mobile_held_article_back_late_frame",
+        "mobile_next_article_after_aid_jump",
         "mobile_article_aid_jump", "mobile_article_open_locate", "mobile_gem_digest",
       ]),
       { project: "offline", spec: "tests/e2e/offline/next_article.offline.spec.js" },

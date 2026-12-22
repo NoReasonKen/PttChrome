@@ -779,10 +779,10 @@ export class ArticleGestures {
       // input, so the next tap or long press need not stop it.
       if (fromSwipe) stopAndroidFling();
       // The held article's list, read before the handoff hides its layer
-      // from the hold (_sendHeldBack), and whether PTT shows it: an open
-      // left (exitOpen) reads PTT's screen once it settles (_sendAfterOpen).
+      // from the hold (_sendHeldBack). Whether PTT shows it is read once
+      // PTT's screen has settled (_deferHeldBack), or once the open left has
+      // (exitOpen, _sendAfterOpen).
       this.exitBelow = this.exitHeld ? this.core.articleHold?.layerBelow() || null : null;
-      if (this.exitHeld && !this.exitOpen) this._heldBackFrom(!!this.core.articleHold?.listBelow(this.exitBelow));
       this._handoff(backsDuringSlide);
     }
     else this._removeExit();
@@ -796,6 +796,7 @@ export class ArticleGestures {
     const sent = this.stack.begin({
       level: this.exitLevel,
       send: owner ? () => this._deferBack(owner)
+        : this.exitHeld ? () => this._deferHeldBack()
         : (jumpBack, revealed) => this._sendBack(this.exitLevel, jumpBack, revealed),
       cancel: () => this._settleExit(false),
       ...this._handoffParts()
@@ -811,6 +812,17 @@ export class ArticleGestures {
     const h = this.stack.handoff;
     h.deferSend();
     owner.whenAbandonSettled(result => setTimeout(() => this._sendAfterOpen(h, owner, result)));
+    return true;
+  }
+
+  // The Back from an article held over its list goes from the screen PTT shows
+  // (_heldBackFrom), read once it has settled: an answer of PTT's may still be
+  // on its way into the screen as the slide ends (#433).
+  _deferHeldBack() {
+    const h = this.stack.handoff;
+    const below = this.exitBelow;
+    h.deferSend();
+    this.core.buf.whenSettled(() => this._sendAfterOpen(h, null, { on: this.core.articleHold.listBelow(below) ? 'left' : 'elsewhere' }));
     return true;
   }
 
