@@ -20,6 +20,7 @@ const {
   bootPhonePtt, boardCard, tapCard, tapAt, androidBack, pttWhere, pttPolls, quiet, holdPtt, releasePtt,
   readerSees, appBar, swipeBack
 } = require('../helpers/phone_ptt');
+const { openSearchField } = require('../helpers/search_sheet');
 const { installPaintedFrameProbe } = require('../helpers/layout');
 
 const SIZE = 30;
@@ -442,11 +443,7 @@ test.describe('from the home dashboard', () => {
   test('the dashboard\'s search: the prompt covers the page, and 晚點再說 then Back shows the dashboard', async ({ page }) => {
     await bootPhonePtt(page, HOME_WORLD);
     await watchHints(page);
-    await tapAt(page, page.locator('[data-key="__search"]'));
-    const input = page.locator('input[name="searchKeyword"]');
-    await input.waitFor();
-    await expect.poll(() => input.evaluate(el => el.getAnimations({ subtree: false }).length + (el.closest('[class]')?.getAnimations?.().length || 0))).toBe(0);
-    await tapAt(page, input);
+    await openSearchField(page);
     await page.keyboard.type('Polled');
     await page.keyboard.press('Enter');
     await promptShows(page, 'Polled');
