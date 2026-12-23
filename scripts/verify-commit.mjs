@@ -95,7 +95,7 @@ const offlineSpecGroups = [
     prefixes: [],
     specs: mobileSpecs([
       "mobile_loading_swipe_back", "mobile_board_open_back", "mobile_list_open_back", "mobile_home_open_back",
-      "mobile_next_article_back",
+      "mobile_next_article_back", "mobile_held_article_back_late_frame",
     ]),
   },
   {

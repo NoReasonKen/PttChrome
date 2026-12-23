@@ -48,6 +48,9 @@ Current groups:
 - the list page stack and search (`list_session.js`, `navigation_stack.js`,
   `stack_handoff.js`, `article_search.js`, `article_shortcut_search.js`): the
   mobile stack, list-search and article-search specs;
+- a swipe on a loading page (`article_gestures.js`, `stack_entry.js`, `sliding_page.js`,
+  `opening_page.js`): the mobile loading-swipe spec, the Back-during-an-open specs and
+  the held article's late-frame spec;
 - the terminal wire (`ansi_parser.js`, `wire_charset.js`, `telnet.js`): the
   desktop UTF-8 wire spec and the mobile compose and mail-compose specs.
 
