@@ -5,11 +5,10 @@ const { test, expect } = require('@playwright/test');
 const { waitRectStable } = require('../helpers/layout');
 const { beginArticleTouch } = require('../helpers/article_gestures');
 const { touchDrag } = require('../helpers/real_input');
-const { MAIN, ARTICLE_CARD, bootArticleListAtCard, waitArticleOpened, sampleFrames, framesBringingBackArticle, recordKeys } = require('../helpers/stack_routes');
+const { MAIN, ARTICLE_CARD, bootArticleListAtCard, waitArticleOpened, holdBackReply, heldBack, sampleFrames, framesBringingBackArticle, recordKeys } = require('../helpers/stack_routes');
 
 const LAYER = '[data-stack-layer]:not([data-stack-parked])';
 const UNDERLAY = '[data-article-exit-underlay]';
-const BACK_DELAY_MS = 700;
 
 async function enterArticleFromList(page) {
   await bootArticleListAtCard(page);
@@ -17,17 +16,14 @@ async function enterArticleFromList(page) {
   await waitArticleOpened(page);
 }
 
-// PTT's reply to ← arrives late, so the in-between frames are observable.
-async function delayBackReply(page, delay) {
-  await page.evaluate((delay) => {
-    const send = window.__stubWSSent;
-    window.__stubWSSent = (data) => {
-      if (data.indexOf('\x1b[D') < 0) return send(data);
-      window.__backSent = performance.now();
-      setTimeout(() => send(data), delay);
-    };
-  }, delay);
-}
+// Hold PTT's reply to ← until the returned `release()`, so what the reader does
+// and sees before it cannot be overtaken by it, however slow the machine.
+const holdReply = page => holdBackReply(page, { untimed: true });
+
+// A painted frame showed the article slid all the way out, the page below
+// revealed.
+const slidOut = page => page.waitForFunction(
+  width => window.__frames.some(f => f.underlay && f.left >= width - 5), page.viewportSize().width);
 
 async function swipeOut(page) {
   const main = await waitRectStable(page, MAIN);
@@ -40,21 +36,21 @@ async function swipeOut(page) {
 
 test('with a delayed list reply, no frame between release and the swap shows the old article', async ({ page }) => {
   await enterArticleFromList(page);
-  await delayBackReply(page, BACK_DELAY_MS);
+  const answer = await holdReply(page);
   const contact = await swipeOut(page);
   await expect(page.locator(UNDERLAY)).toHaveAttribute('data-preview', 'layer');
   await sampleFrames(page);
   await contact.release();
+  await slidOut(page);
+  await answer();
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
   await expect(page.locator(`${MAIN} .listBodyView`)).toBeVisible();
   const frames = await page.evaluate(() => window.__frames);
-  const width = page.viewportSize().width;
   // Each frame shows the article sliding away over the revealed layer, or the
   // presented real list; the article never comes back.
   const bad = framesBringingBackArticle(frames);
   expect(frames.length).toBeGreaterThan(10);
   expect(bad).toEqual([]);
-  expect(frames.some(f => f.underlay && f.left >= width - 5)).toBe(true);
 });
 
 // The entry at the top of a list's view and its offset from the view's top.
@@ -64,17 +60,19 @@ const topEntry = (page, root) => page.locator(root).evaluate((el) => {
   return { author: card.dataset.listAuthor, title: card.dataset.listTitle, offset: Math.round(card.getBoundingClientRect().top - top) };
 });
 
-async function swipeOutWithSlowBack(page, delay) {
+// Swipe the article away with PTT's reply held. Returns the revealed list's
+// rect and `answer()`, which lets the reply through.
+async function swipeOutWithHeldReply(page) {
   await enterArticleFromList(page);
-  await delayBackReply(page, delay);
+  const answer = await holdReply(page);
   const contact = await swipeOut(page);
   await contact.release();
-  await expect.poll(() => page.evaluate(() => !!window.__backSent)).toBe(true);
-  return waitRectStable(page, LAYER);
+  await heldBack(page);
+  return { box: await waitRectStable(page, LAYER), answer };
 }
 
 test('the revealed list scrolls at once, and the real list takes over at the same entry and offset', async ({ page }) => {
-  const box = await swipeOutWithSlowBack(page, 1500);
+  const { box, answer } = await swipeOutWithHeldReply(page);
   const before = await topEntry(page, LAYER);
   const x = box.left + box.width / 2;
   await touchDrag(page, { x, y: box.top + box.height - 40 }, { x, y: box.top + 80 }, 10);
@@ -88,6 +86,8 @@ test('the revealed list scrolls at once, and the real list takes over at the sam
   }
   expect(scrolled).not.toEqual(before);
   expect(await page.evaluate(() => window.__app.buf.pageState)).toBe(3);
+  await expect(page.locator(UNDERLAY)).toHaveCount(1);
+  await answer();
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
   const after = await topEntry(page, MAIN);
   expect(after.author).toBe(scrolled.author);
@@ -96,11 +96,13 @@ test('the revealed list scrolls at once, and the real list takes over at the sam
 });
 
 test('a finger still down when the list becomes ready defers the swap until the reader is idle', async ({ page }) => {
-  const box = await swipeOutWithSlowBack(page, 1000);
+  const { box, answer } = await swipeOutWithHeldReply(page);
   const x = box.left + box.width / 2;
-  const contact = await beginArticleTouch(page, { x, y: box.top + box.height - 40 });
+  // Real time: the finger rests between its moves, so lifting it is no fling.
+  const contact = await beginArticleTouch(page, { x, y: box.top + box.height - 40 }, { realTime: true });
   await contact.move({ x, y: box.top + box.height - 120 });
   // The real list is presented while the finger is still down.
+  await answer();
   await page.waitForFunction(() => window.__app.buf.pageState === 2 && window.__app.listSession.state === 'active' &&
     window.__app.commandQueue.idle, null, { timeout: 10000 });
   await page.waitForTimeout(400); // sleep-ok: the swap must not happen while the finger stays down
@@ -115,17 +117,17 @@ test('without a matching lower page the article stays off screen over the dark f
   // Stand-in for any route that keeps no lower page, such as an article
   // reopened by its code.
   await page.evaluate(() => window.__app.articleGestures.stack.clear());
-  const { width } = page.viewportSize();
-  await delayBackReply(page, BACK_DELAY_MS);
+  const answer = await holdReply(page);
   const contact = await swipeOut(page);
   await expect(page.locator(UNDERLAY)).toHaveAttribute('data-preview', 'fallback');
   await sampleFrames(page);
   await contact.release();
+  await slidOut(page);
+  await answer();
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
   await expect(page.locator(`${MAIN} .listBodyView`)).toBeVisible();
   const frames = await page.evaluate(() => window.__frames);
   const bad = framesBringingBackArticle(frames);
-  expect(frames.some(f => f.underlay && f.left >= width - 5)).toBe(true);
   expect(bad).toEqual([]);
 });
 
@@ -155,11 +157,8 @@ test('a reply that never arrives keeps the revealed list with a message; the nex
 // The revealed list and the layers below stay until the reconnect (#348):
 // mobile_stack_reconnect.offline.spec.js follows them through it.
 test('a disconnect during the handoff keeps the revealed list', async ({ page }) => {
-  await enterArticleFromList(page);
-  await delayBackReply(page, 3000);
-  const contact = await swipeOut(page);
-  await contact.release();
-  await expect.poll(() => page.evaluate(() => !!window.__backSent)).toBe(true);
+  // The connection closes before PTT's reply, which never comes.
+  await swipeOutWithHeldReply(page);
   await page.evaluate(() => window.__stubWS.close());
   await page.waitForTimeout(1000); // sleep-ok: the old behavior ended the handoff within this
   await expect(page.locator(UNDERLAY)).toHaveCount(1);
@@ -214,15 +213,16 @@ const BACKS = {
 for (const [name, back] of Object.entries(BACKS)) {
   test(`${name} reveals the same list as the swipe, with no frame of the old article`, async ({ page }) => {
     await enterArticleFromList(page);
-    await delayBackReply(page, BACK_DELAY_MS);
+    const answer = await holdReply(page);
     const sentBefore = await page.evaluate(() => window.__replay.sent.length);
     await sampleFrames(page);
     await back(page);
     await expect(page.locator(UNDERLAY)).toHaveAttribute('data-preview', 'layer');
+    await slidOut(page);
+    await answer();
     await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
     await expect(page.locator(`${MAIN} .listBodyView`)).toBeVisible();
     const frames = await page.evaluate(() => window.__frames);
-    const width = page.viewportSize().width;
     // Before the key the article is shown; from the first frame that moves it,
     // it only slides away until the real list is presented.
     const start = frames.findIndex(f => f.underlay);
@@ -230,7 +230,6 @@ for (const [name, back] of Object.entries(BACKS)) {
     const moving = frames.slice(start);
     const bad = framesBringingBackArticle(moving);
     expect(bad).toEqual([]);
-    expect(moving.some(f => f.underlay && f.left >= width - 5)).toBe(true);
     const sent = await page.evaluate(n => window.__replay.sent.slice(n).join(''), sentBefore);
     expect(sent.match(/\x1b\[D/g) || []).toHaveLength(1);
   });
@@ -238,12 +237,14 @@ for (const [name, back] of Object.entries(BACKS)) {
 
 test("the toolbar offers the revealed list's actions at once, and To the end reaches the real list", async ({ page }) => {
   const END = '#mobileToolbar [data-key="__end"]';
-  const box = await swipeOutWithSlowBack(page, 600);
+  const { box, answer } = await swipeOutWithHeldReply(page);
   await recordKeys(page);
   await page.locator(END).tap();
   const x = box.left + box.width / 2;
-  const contact = await beginArticleTouch(page, { x, y: box.top + box.height - 40 });
+  // Real time: the finger rests after its move, so lifting it is no fling.
+  const contact = await beginArticleTouch(page, { x, y: box.top + box.height - 40 }, { realTime: true });
   await contact.move({ x, y: box.top + box.height - 80 });
+  await answer();
   // PTT's list has arrived, but the reader still holds the revealed copy.
   await page.waitForFunction(() => window.__app.buf.pageState === 2 && window.__app.commandQueue.idle, null, { timeout: 10000 });
   await expect(page.locator(UNDERLAY)).toHaveCount(1);

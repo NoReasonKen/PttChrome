@@ -156,7 +156,8 @@ test('vertical scrolling and taps keep working; a held contact and a tap ending 
   // swipes nothing.
   const y = await visibleCardY(page);
   let before = await sentCount(page);
-  let contact = await beginArticleTouch(page, { x: 30, y });
+  // Real time: the elapsed hold is what makes this a long press.
+  let contact = await beginArticleTouch(page, { x: 30, y }, { realTime: true });
   await page.waitForTimeout(500); // sleep-ok: holds the contact past the long-press time
   await contact.move({ x: 250, y });
   await expect(page.locator(UNDERLAY)).toHaveCount(0);
