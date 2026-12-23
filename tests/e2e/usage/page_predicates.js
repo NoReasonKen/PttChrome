@@ -51,6 +51,12 @@ const hintShown = () => {
   return !!h && h.isConnected && h.style.opacity !== '0' && h.style.display !== 'none' && h.textContent.trim().length > 0;
 };
 
+// ... and its text holds `text`.
+const hintSays = text => {
+  const h = document.querySelector('.ListHint');
+  return !!h && h.isConnected && h.style.opacity !== '0' && h.style.display !== 'none' && h.textContent.includes(text);
+};
+
 // PTT's poll question is on top as a prompt with each of its choices
 // (`labels`) as a visible button.
 const choicesShown = labels => {
@@ -60,4 +66,4 @@ const choicesShown = labels => {
   return labels.every(shown);
 };
 
-module.exports = { readerHasRow, readerTopRowIs, readerHasRowMatching, homeTopBoardIs, pageShows, pageLacks, alertShown, hintShown, choicesShown };
+module.exports = { readerHasRow, readerTopRowIs, readerHasRowMatching, homeTopBoardIs, pageShows, pageLacks, alertShown, hintShown, hintSays, choicesShown };

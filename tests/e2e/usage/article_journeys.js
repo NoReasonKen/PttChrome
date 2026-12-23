@@ -42,7 +42,8 @@ async function expectArticleList(page, board, newest) {
   const rows = await shownRows(page);
   expect(rows.every(r => r.author), 'every row is an article card').toBe(true);
   expectContiguous(rows);
-  expect(Number(rows.at(-1).num), 'the list ends at the newest article').toBe(newest);
+  // Its ★ rows (置底文), if any, follow the newest article and have no number.
+  expect(Number(rows.filter(r => r.num).at(-1).num), 'the list ends at the newest article').toBe(newest);
   return ms;
 }
 
