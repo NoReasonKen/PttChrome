@@ -15,24 +15,32 @@ async function bootGestureArticle(page, options = {}) {
   });
 }
 
-// Steps of the virtual clock (see `virtualClock` below): a phone's touchscreen
-// reports about every 16 ms.
-const VIRTUAL_STEP_S = 0.016;
+// Steps of a contact's own clock (see `beginArticleTouch`): a phone's
+// touchscreen reports about every 16 ms.
+const STEP_MS = 16;
 // Longer than the fling window (ARTICLE_FLING_WINDOW_MS), so a held release is no fling.
-const VIRTUAL_HOLD_S = 0.13;
+const HOLD_MS = 130;
 
-// `virtualClock: true` stamps every touch event with its own time (start, then
-// +16 ms per move), which Chrome takes as the pointer event's `timeStamp`. The
-// gesture classifier (a long press after 450 ms without 16 px, the fling
-// window) reads that time, so with it the harness's own latency (CDP round
-// trips, frame waits, reads between moves) cannot turn a slow test run into a
-// long press. Without it the events carry the real time, as before.
-async function beginArticleTouch(page, point, { virtualClock = false } = {}) {
+// One finger down at `point`. Each touch event is dated by the contact's own
+// clock (the start, then +16 ms per move), which Chrome takes as the event's
+// `timeStamp`. The gesture classifier (a long press after 450 ms without
+// 16 px, the fling window) and Chrome's own fling read that time, so a busy
+// machine (CDP round trips, frame waits, reads between moves) cannot turn a
+// swipe into a long press or a slow drag.
+//
+// `realTime: true` dates each event when it is sent. It is for a contact whose
+// elapsed time is what the test is about: a long press, or a finger resting
+// between moves that must not count as a quick flick.
+//
+// Under `page.clock` Playwright replaces `Event.timeStamp` with the page
+// clock's time when the event is read: there the app sees the time that really
+// passed either way, and a held release may still count as a fling.
+async function beginArticleTouch(page, point, { realTime = false } = {}) {
   const session = await cdp(page);
   const points = point => [{ id: 0, x: point.x, y: point.y }];
-  let now = Date.now() / 1000;
-  const stamp = (advance = VIRTUAL_STEP_S) => (virtualClock ? { timestamp: (now += advance) } : {});
-  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(point), ...(virtualClock ? { timestamp: now } : {}) });
+  let now = Date.now();
+  const stamp = (advance = STEP_MS) => (realTime ? {} : { timestamp: (now += advance) / 1000 });
+  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(point), ...stamp(0) });
   return {
     async move(point) {
       await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(point), ...stamp() });
@@ -40,13 +48,15 @@ async function beginArticleTouch(page, point, { virtualClock = false } = {}) {
     },
     async release({ cancel = false, pause = true } = {}) {
       // Hold still past the velocity window to test distance without a fling.
-      let hold = {};
-      if (pause && virtualClock) hold = stamp(VIRTUAL_HOLD_S);
-      else if (pause) await page.evaluate(async () => {
+      if (pause && realTime) await page.evaluate(async hold => {
         const start = performance.now();
-        while (performance.now() - start < 130) await new Promise(requestAnimationFrame);
-      });
-      await session.send('Input.dispatchTouchEvent', { type: cancel ? 'touchCancel' : 'touchEnd', touchPoints: [], ...(virtualClock && !pause ? stamp() : hold) });
+        while (performance.now() - start < hold) await new Promise(requestAnimationFrame);
+      }, HOLD_MS);
+      const end = stamp(pause ? HOLD_MS : STEP_MS);
+      // On a fast machine the contact's clock is ahead of the real one: lift the
+      // finger once that time has come, so whatever input follows is dated later.
+      if (!realTime) await new Promise(resolve => setTimeout(resolve, Math.max(0, now - Date.now())));
+      await session.send('Input.dispatchTouchEvent', { type: cancel ? 'touchCancel' : 'touchEnd', touchPoints: [], ...end });
       await nextFrames(page);
     },
     async second(point) {
@@ -60,7 +70,7 @@ async function beginArticleTouch(page, point, { virtualClock = false } = {}) {
   };
 }
 
-async function revealArticleDrawer(page, { virtualClock = false } = {}) {
+async function revealArticleDrawer(page) {
   const width = page.viewportSize().width;
   const main = await waitRectStable(page, '.main');
   let y = main.top + Math.min(100, main.height / 2);
@@ -72,7 +82,7 @@ async function revealArticleDrawer(page, { virtualClock = false } = {}) {
     return r && r.height ? r.top : null;
   });
   if (cardTop != null && y > cardTop - 8) y = Math.max(main.top + 16, cardTop - 16);
-  const contact = await beginArticleTouch(page, { x: width - 24, y }, { virtualClock });
+  const contact = await beginArticleTouch(page, { x: width - 24, y });
   await contact.move({ x: width - 40, y });
   await contact.move({ x: 12, y });
   await contact.release();
