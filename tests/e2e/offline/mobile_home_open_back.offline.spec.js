@@ -21,6 +21,7 @@ const {
   watchFor, watched, androidBack, quiet
 } = require('../helpers/phone_ptt');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
+const { openSearchField } = require('../helpers/search_sheet');
 
 const FAVORITES = ['Other', 'Plain', 'Noted'];
 const WORLD = { home: { favorites: FAVORITES }, notes: ['Noted'], boardSize: 30, latency: 30 };
@@ -43,14 +44,7 @@ const ANDROID_HOST = page => page.addInitScript(() => { window.__PTT_ANDROID__ =
 // The search sheet over the dashboard, its field focused, `name` typed. PTT's
 // prompt takes the name as it is typed (board_search_bridge.js).
 async function typeInSearchSheet(page, name) {
-  await tapAt(page, page.locator('[data-key="__search"]'));
-  const input = page.locator('input[name="searchKeyword"]');
-  await input.waitFor();
-  // The sheet has finished sliding up.
-  await expect.poll(() => input.evaluate(el => document.getAnimations()
-    .filter(a => a.playState === 'running' && a.effect?.target?.contains?.(el)).length)).toBe(0);
-  await tapAt(page, input);
-  await expect(input).toBeFocused();
+  await openSearchField(page);
   await page.keyboard.type(name);
 }
 

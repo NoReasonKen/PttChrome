@@ -294,6 +294,14 @@ export function uncoveredSourceWarning(files, groups = offlineSpecGroups) {
     : "";
 }
 
+// The owner is asked to walk on the phone only what a passing usage test walks first.
+export function usageTestWarning(files) {
+  const source = files.some(file => file.startsWith("src/js/") || file.startsWith("src/components/"));
+  return source && !files.some(file => file.startsWith("tests/e2e/usage/"))
+    ? "No usage test changed: each phone step handed to the owner needs a passing usage test (tests/e2e/usage/)."
+    : "";
+}
+
 export function selectOfflineSpecs(root, requested = []) {
   assertOfflineSpecs(root, requested);
   const selected = [...requiredOfflineSpecs(root), ...requested];
@@ -440,8 +448,10 @@ function prepareValidation(root, checks, run, options) {
   fs.rmSync(destination, { force: true });
   run(["lint-staged"]);
   const before = snapshot(root);
-  const warning = uncoveredSourceWarning(stagedFiles(root));
-  if (warning) console.warn(`Warning: ${warning}`);
+  const files = stagedFiles(root);
+  for (const warning of [uncoveredSourceWarning(files), usageTestWarning(files)]) {
+    if (warning) console.warn(`Warning: ${warning}`);
+  }
   if (onceSpecs.length) console.log(`Offline specs: ${onceSpecs.map(selectionKey).join(", ")}`);
   const stressMessage = stressPlanMessage(plan);
   if (stressMessage) console.log(stressMessage);

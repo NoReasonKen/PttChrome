@@ -233,6 +233,20 @@ async function api(p, { raw = false, method = "GET" } = {}) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The lines of each Gradle "* What went wrong:" block. The root cause (such as
+// an HTTP status from a Maven repository) closes the chain, so a long block
+// keeps its head and its end.
+function gradleCauseLines(lines) {
+  const indexes = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].includes("* What went wrong:")) continue;
+    const block = [i];
+    while (i + 1 < lines.length && !/\* (?:Try|Exception is):|BUILD FAILED|##\[/.test(lines[i + 1])) block.push(++i);
+    indexes.push(...(block.length > 24 ? [...block.slice(0, 4), ...block.slice(-20)] : block));
+  }
+  return indexes;
+}
+
 export function summarizeJobLog(text) {
   // Normalize terminal escapes first, then redact before excerpting: escapes can
   // split a token, and a private-key block can cross excerpt boundaries.
@@ -241,6 +255,13 @@ export function summarizeJobLog(text) {
   const selected = new Set();
   let contextBudget = 80;
   const failure = /##\[error\]|\b[A-Za-z]*Error:|\bFAIL\s|Test timeout of|(?:^|\s)\d+\)\s+\[|[✘×]\s|not ready in \d+ms|Emulator failed to become ready|warm-up failed/;
+  // Gradle's cause chain goes first, so that earlier generic matches cannot
+  // use up the budget before it.
+  for (const index of gradleCauseLines(lines)) {
+    if (index >= tailStart || contextBudget === 0) continue;
+    selected.add(index);
+    contextBudget--;
+  }
   for (let i = 0; i < tailStart && contextBudget > 0; i++) {
     if (!failure.test(lines[i])) continue;
     for (let j = Math.max(0, i - 2); j <= Math.min(tailStart - 1, i + 10) && contextBudget > 0; j++) {
