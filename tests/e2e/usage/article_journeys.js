@@ -74,12 +74,13 @@ async function openArticle(page, board, id, part) {
   return expectArticle(page, board, id);
 }
 
-async function expectArticle(page, board, id) {
+// `title`: what the article's header says, when not the list's title.
+async function expectArticle(page, board, id, title = articleTitle(board, id)) {
   const ms = await watched(page, 'article');
   expect(ms, `article ${id} shows its body within ${BOUNDS.ARTICLE_MS} ms of the tap`).toBeLessThanOrEqual(BOUNDS.ARTICLE_MS);
   // The App Bar's title is the article's title, its subtitle the board.
   const bar = await appBar(page);
-  expect(bar.title, 'the App Bar names the article tapped').toContain(articleTitle(board, id));
+  expect(bar.title, 'the App Bar names the article tapped').toContain(title);
   expect(bar.subtitle, 'and its board').toContain(board);
   await expect.poll(() => page.evaluate(() => window.__phonePtt.state.open?.id), 'PTT opened the article tapped').toBe(id);
   expect((await pttWhere(page)).surface).toBe('article');
@@ -92,15 +93,20 @@ const leaving = async page => ({ sees: await readerSees(page), top: await topRow
 // The reader goes back (`back`: Android's Back or the swipe) with PTT not
 // answering: the list shows again within the Back bound, the rows the reader
 // left. With `release`, PTT then answers and nothing moves.
-// `read`: the article read meanwhile, whose row the list now shows read
+// `read`: the article read meanwhile (or an array of them), whose row the
+// list now shows read
 // (GLOSSARY "Live layer": only what the reader has read since is marked on
 // the page left), its unread mark gone.
 const markedRead = (rows, id) => rows.map(r => (new RegExp(`topic ${id} ${id}`).test(r) ? r.replace(/ \+(?=\d{1,2}\/\d{2}$)/, ' ') : r));
 
 async function backToList(page, left, back, { release = true, read = null } = {}) {
   if (read != null) {
-    const rows = markedRead(left.sees.rows, read);
-    expect(rows, `the row of article ${read} is on the list left`).not.toEqual(left.sees.rows);
+    let rows = left.sees.rows;
+    for (const id of [read].flat()) {
+      const marked = markedRead(rows, id);
+      expect(marked, `the row of article ${id} is on the list left, unread`).not.toEqual(rows);
+      rows = marked;
+    }
     left = { ...left, sees: { ...left.sees, rows } };
   }
   await holdPtt(page);

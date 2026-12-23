@@ -161,25 +161,26 @@ export class StackListLayer extends ScreenCopyLayer {
   // reader opened from it selected (#123); PTT's selection is only tracked,
   // to know which rows were read and to move PTT back on Back. `up`: whether
   // it was posted before the previous one, null when unknown; `first`: it is
-  // the first article of the thread. Returns whether the list holds it.
-  follow(article, up, first = false) {
+  // the first article of the thread; `opened`: the row the app opened it from
+  // (ShownList.enteredFor), or null. Returns whether the list holds it.
+  follow(article, up, first = false, opened = null) {
     if (!this.screen) return false;
-    const row = this.listPage.follow(article, up, first);
+    const row = this.listPage.follow(article, up, first, opened);
     if (row < 0) return false;
     this._showPage();
     return true;
   }
 
   // `article` was read with PTT's selection no longer followed: it shows read
-  // when the list names it by its own identity (stack_list_page.js
-  // #identityRows). Rows it cannot be told from stay as they are, and the
-  // real list takes them from PTT rather than guess (#128).
-  noteRead(article) {
-    if (this.screen && this.listPage.noteRead(article)) this._showPage();
+  // when the list names it by its own facts. Rows it cannot be told from stay
+  // as they are, and the real list takes them from PTT rather than guess
+  // (#128). `opened`: as in follow.
+  noteRead(article, opened = null) {
+    if (this.screen && this.listPage.noteRead(article, opened)) this._showPage();
   }
 
-  // The article opened from this list was left while it loaded (#453): its
-  // row stays as the reader saw it.
+  // The article opened from this list was left while it loaded (#453), or may
+  // be another of twin articles: its row stays as the reader saw it.
   notOpened() {
     this.listPage.notOpened();
   }

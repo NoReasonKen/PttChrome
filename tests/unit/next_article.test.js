@@ -27,8 +27,11 @@ const ROWS = 24;
 
 function listRow(num, author, title, o = {}) {
   const seq = o.cursor ? ">" + String(num).padStart(6) : String(num).padStart(7);
+  // bbs.c#readdoent lists a reply as "R: " before its subject.
+  const reply = /^Re: /.test(title);
   return (
-    seq + " " + (o.type || " ") + (o.push || "  ") + " 9/01 " + author.padEnd(13).slice(0, 13) + (o.mark || "□") + " " + title
+    seq + " " + (o.type || " ") + (o.push || "  ") + " 9/01 " + author.padEnd(13).slice(0, 13) +
+    (o.mark || (reply ? "R:" : "□")) + " " + title.replace(/^Re: /, "")
   );
 }
 const PINNED_ROW = "    ★ " + " " + " " + "  " + " 9/01 " + "sysop".padEnd(13) + "□ 公告";
@@ -486,6 +489,45 @@ describe("NextArticle：點卡片換文", () => {
     expect(hints).toEqual([]);
     read("C_Chat", "bob", "[問題] 第二");
     expect(next.state).toMatchObject({ visible: true, entry: expect.objectContaining({ num: 104 }) });
+  });
+  // A row of the same author and title that was gone and skipped names the
+  // article shown as well as the row opened does.
+  test("the row opened tells where to read on, not an earlier row of the same author and title", () => {
+    const t = makeCore();
+    t.show(
+      listScreen([
+        listRow(101, "alice", "[閒聊] 第一篇", { cursor: true }),
+        listRow(102, "bob", "[閒聊] 重複發文"),
+        listRow(103, "carol", "[閒聊] 第三篇"),
+        listRow(104, "bob", "[閒聊] 重複發文"),
+        listRow(105, "dave", "[閒聊] 第五篇"),
+        PINNED_ROW,
+      ])
+    );
+    t.read("C_Chat", "carol", "[閒聊] 第三篇");
+    t.next.open();
+    expect(t.starts[0]).toMatchObject({ num: 104, shown: { num: 104 } });
+    t.starts[0].onEnd({ ok: true });
+    t.read("C_Chat", "bob", "[閒聊] 重複發文");
+    expect(t.next.state.entry.num).toBe(105);
+  });
+  // One of two adjacent twin articles is gone and nothing says which: the row
+  // after both is the next article either way.
+  test("opened as one of two adjacent twins: reads on after both; twins apart from each other give no card", () => {
+    const run = (rows) => {
+      const t = makeCore();
+      t.show(listScreen([listRow(101, "alice", "[閒聊] 第一篇", { cursor: true }), ...rows, PINNED_ROW]));
+      t.read("C_Chat", "alice", "[閒聊] 第一篇");
+      t.next.open();
+      const { page, num } = t.starts[0].shown;
+      t.core.shownList.entering(page, num, false);
+      t.starts[0].onEnd({ ok: true });
+      t.read("C_Chat", "bob", "[閒聊] 重複發文");
+      return t.next.state;
+    };
+    const twin = (n) => listRow(n, "bob", "[閒聊] 重複發文");
+    expect(run([twin(102), twin(103), listRow(104, "dave", "[閒聊] 第四篇")]).entry.num).toBe(104);
+    expect(run([twin(102), listRow(103, "dave", "[閒聊] 第四篇"), twin(104)]).visible).toBe(false);
   });
   test("失敗 ⇒ 清掉開啟中", () => {
     const { next, show, read, starts } = makeCore();
@@ -989,9 +1031,12 @@ describe("NextArticle：開下一篇途中按返回", () => {
     t.starts[0].onEnd({ ok: false, error: "abandoned", opened: true });
     expect(t.hold.backToList).toHaveBeenCalledWith(BELOW, expect.any(Function), expect.any(Function));
     expect(after).not.toHaveBeenCalled();
+    // The article PTT shows until then is no page the reader reached.
+    expect(t.next.leaving).toBe(true);
     t.hold.onList = true;
     t.backs[0].onList();
     expect(after).toHaveBeenCalledWith({ on: "left" });
+    expect(t.next.leaving).toBe(false);
   });
 
   // The Back's handoff has hidden the list layer from the hold by then

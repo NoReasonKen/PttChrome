@@ -98,7 +98,7 @@ import { parseUserListRow } from './user_list';
 import { gemItemContext, parseGemListRow } from './gem_list';
 import { gemRowMatches, titleList, LOCATE_RUN_MS, NOT_ARRIVED } from './page_route';
 import { rowIdentity } from './row_identity';
-import { twinContext } from './twin_rows';
+import { placeOf } from './article_position';
 import { markReadPromptShown } from './mark_read_prompt';
 import {
   readSearchResultsContext, recordSearchResults, clearSearchResultsContext, validateSearchResultsContext
@@ -3891,7 +3891,10 @@ ListSession.prototype = {
       landingFit: this._landingFit,
       // The list's number of an article less PTT's number of it, as the
       // last page read in showed it (term_view.listNumberOffset).
-      numberOffset: this._view.listNumberOffset?.() || 0
+      numberOffset: this._view.listNumberOffset?.() || 0,
+      // When the reader last saw it: no article posted later is on it
+      // (article_position.js#findInShownList).
+      leftAt: Date.now()
     };
   },
 
@@ -5686,9 +5689,11 @@ ListSession.prototype = {
       // No fullRepaint: entering an article always repaints by itself.
       fullRepaint: false,
       expect: facts => facts.kind === 'article',
-      when: () => {
+      when: found => {
         if (leavable?.abandoned) return false;
         if (leavable) leavable.entered = true;
+        self._core.shownList?.entering?.(null, self._openedNum, found.sure);
+        if (!found.sure) self._core.navigationStack?.openedUnsure?.();
         return true;
       }
     };
@@ -5707,6 +5712,7 @@ ListSession.prototype = {
         if (!leavable?.abandoned) self.noteLastRead(lrSubject);
         return;
       }
+      self._core.shownList?.notOpened?.();
       if (leavable?.pending) {
         if (waitsForArticle(leavable, result.reason === NOT_ARRIVED.TIMEOUT)) return;
         return self._endLeftOpen(leavable, leftOnList(leavable, result));
@@ -5783,7 +5789,7 @@ ListSession.prototype = {
       this._view.flashListHint(i18n('stack_articleGone'), 4000);
       return;
     }
-    // Twin articles nothing told apart (twin_rows.js): expected, not a bug.
+    // Twin articles nothing told apart (article_position.js): expected, not a bug.
     if (reason === NOT_ARRIVED.AMBIGUOUS) {
       this._view.flashListHint(i18n('list_articleTwins'), 4000, HINT_ERROR);
       return;
@@ -7261,8 +7267,9 @@ function waitsForArticle(open, timedOut) {
 // listNumberOffset, as parkPosition). Null when the list is no board's
 // article list (the mailbox, a gem directory, the user list: their keys name
 // no board) or the row shows no article (no author or title): the caller
-// opens those by number. `around`, when given, is the row's context in the
-// held list (heldTwinContext): what tells twin articles apart.
+// opens those by number. `around`, when given, is the row's place in the held
+// list (heldTwinContext): what tells twin articles apart, and a repost from
+// the article read.
 export function openLocateTarget({ boardKey, selectMode, titleRow, text, shownNum, offset, around }) {
   const board = boardNameFromKey(boardKey);
   const row = rowIdentity(text);
@@ -7278,13 +7285,13 @@ export function openLocateTarget({ boardKey, selectMode, titleRow, text, shownNu
   return target;
 }
 
-// The context of held row `idx` (twin_rows.js#twinContext) among the held
+// The place of held row `idx` (article_position.js#placeOf) among the held
 // list's numbered rows `lines` / `nums` (flattenListBuffer: numbered rows in
 // list order, then the pinned rows, whose number is null), or null.
 export function heldTwinContext(lines, nums, idx) {
   if (!Array.isArray(lines) || !Array.isArray(nums) || nums[idx] == null) return null;
   const pinned = nums.indexOf(null);
-  return twinContext(pinned < 0 ? lines : lines.slice(0, pinned), idx, rowToText);
+  return placeOf(pinned < 0 ? lines : lines.slice(0, pinned), idx, rowToText);
 }
 
 export function pinnedRowKey(text) {

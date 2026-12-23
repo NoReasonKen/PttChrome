@@ -21,6 +21,7 @@ import {
   NO_ROUTE_BACK
 } from './page_stack';
 import { ADDRESS } from './page_address';
+import { postedAt } from './article_position';
 import { gemTitleText } from './gem_list';
 import { StackListLayer } from './stack_list_layer';
 import { boardListRouteOf, userListRoute } from './list_route';
@@ -41,16 +42,6 @@ function countNodes(root) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL);
   while (walker.nextNode()) n++;
   return n;
-}
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-// A header's post time ("Mon Sep  1 12:00:00 2025") as a comparable number,
-// or null.
-function postedAt(time) {
-  const m = /([A-Z][a-z]{2}) +(\d{1,2}) (\d\d):(\d\d):(\d\d) (\d{4})/.exec(time || '');
-  const month = m ? MONTHS.indexOf(m[1]) : -1;
-  return month < 0 ? null : Date.UTC(+m[6], month, +m[2], +m[3], +m[4], +m[5]);
 }
 
 // Whether the article posted at `time` was posted before the one posted at
@@ -669,7 +660,7 @@ export class NavigationStack {
     // An article a Back left while it loaded (#453, enterAbandoned) was not
     // read: its row stays as it was, also once the list is live again.
     if (pending.kind === PAGE.ARTICLE_LIST && page.kind === PAGE.ARTICLE && !pending.jumpBack)
-      abandoned ? pending.layer?.notOpened?.() : pending.layer?.opened?.();
+      abandoned || pending.unsure ? pending.layer?.notOpened?.() : pending.layer?.opened?.();
     this.captured[depth] = pending;
     this.stack = pushPage(this.stack, page, { fromBelow: true });
   }
@@ -682,6 +673,12 @@ export class NavigationStack {
     const gem = !!this.core.listSession?.gemArticleShown?.();
     this._enter(page, pending => pending.kind === PAGE.ARTICLE_LIST && !!page.id &&
       (gem ? isGemListKey(pending.board) : sameBoard(pending.board, page.board)));
+  }
+
+  // The article being opened from the article list may be another of twin
+  // articles than the row tapped: the list shows no row read for it.
+  openedUnsure() {
+    if (this.pending?.kind === PAGE.ARTICLE_LIST) this.pending.unsure = true;
   }
 
   // A board list opened from a board list's row, or from the dashboard (the
@@ -783,7 +780,7 @@ export class NavigationStack {
     // The screens of an open a Back left (#453, OpenOwner) are the open's, an
     // article PTT opens all the same included: no page reached, and nothing
     // read in the list revealed.
-    if (this.core.articleGestures?.leavesOpen?.()) return;
+    if (this.core.articleGestures?.leavesOpen?.() || this.core.nextArticle?.leaving) return;
     if (this.core.articleResize?.active || this.core.listResize?.active) return;
     // A list search reached an article instead of its results.
     if (this.pending?.search && this.core.buf.pageState === 3) this.dropPending();
@@ -834,8 +831,12 @@ export class NavigationStack {
     }
     const { time } = this.article;
     if (lower.follows !== top.id) {
-      lower.shows = lower.shows !== false && lower.layer.follow(this.article, postedBefore(time, lower.time), first);
-      if (!lower.shows) lower.layer.noteRead(this.article);
+      // The row the app opened this article from (the next article): PTT's
+      // selection is on it, also when it had been lost.
+      const opened = this.core.shownList?.enteredFor?.(lower.layer.listPage?.session, this.article) || null;
+      lower.shows = (!!opened || lower.shows !== false) &&
+        lower.layer.follow(this.article, postedBefore(time, lower.time), first, opened);
+      if (!lower.shows) lower.layer.noteRead(this.article, opened);
       lower.follows = top.id;
     }
     lower.time = time;

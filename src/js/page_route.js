@@ -75,8 +75,8 @@ import {
 import { footerCaption, isArticleListFooter, isSubListFooter } from './screen_captions';
 import { isPinnedListRow, pageArticleNums } from './comment_parse';
 import { BOARD_RE, isAidc } from './aid_codec';
-import { rowIdentity, sameRow } from './row_identity';
-import { pickTwin, singleTwinRejected, twinsSeen } from './twin_rows';
+import { sameRow } from './row_identity';
+import { findOnPttPage, placeOfRow } from './article_position';
 import { gemTitleText, parseGemListRowText } from './gem_list';
 import { ADDRESS, articleAddress, articleListAddress, digestAddress, homeAddress } from './page_address';
 
@@ -822,11 +822,14 @@ function gemDirectoryOpened(facts, title, picked) {
 //                        held list subtracts the HeldList offset first)
 //              act,      optional: the caller's step { keys, kind, expect,
 //                        when }, or a chain of them, sent right after the row
-//                        is confirmed (see _locateAct); `when()`, when given,
-//                        must still hold as the step goes out
-//              around }  optional: the row's context in the list the reader
-//                        saw (twin_rows.js#twinContext), read only when PTT's
-//                        page shows two or more rows of its identity
+//                        is confirmed (see _locateAct); `when({ num, pinned,
+//                        sure })`, when given, must still hold as the step
+//                        goes out. `sure` false: PTT's row may be another of
+//                        twin articles (article_position.js#findOnPttPage)
+//              around }  optional: the row's place in the list the reader
+//                        saw (article_position.js#placeOf): it tells twin
+//                        articles apart and refuses another article of the
+//                        row's identity
 //   onEnd({ arrived: true, num, pinned, acted })   PTT's cursor is on the row:
 //                        `num` its number in PTT now (null on a pinned row),
 //                        `acted` the last act step's expect value, or null
@@ -844,19 +847,21 @@ function gemDirectoryOpened(facts, title, picked) {
 //   - otherwise lastNum⏎ with a full repaint, then the rows of that page with
 //     the row's identity: one on the cursor is confirmed, one elsewhere is
 //     jumped to and confirmed. Two or more (twin articles) are told apart by
-//     the articles around them (twin_rows.js#pickTwin, with the caller's
-//     `around`): the one picked is confirmed or jumped to the same way; when
-//     none can be picked they are ambiguous (nothing is sent on either). A
+//     the articles around them (the caller's `around`): the one picked is
+//     confirmed or jumped to the same way; when none can be picked they are
+//     ambiguous (nothing is sent on either). A
 //     page without one is followed by the neighbouring pages,
 //     lastNum ± k·(rows − 4) for k = 1, 2: a full list looks
 //     at lower numbers first (deletions lower them), search results at higher
 //     ones (articles joining the results raise them). A confirm that lands on
 //     another article (one more renumber) searches its page once more; one
 //     that lands on a twin with its twin on the page tells them apart again.
-//     A page showing one row of the identity when the reader saw twins of it
-//     is looked past when the articles around that row say it is the other
-//     twin (twin_rows.js#singleTwinRejected; the tapped one may be on the
-//     next page): the scan goes on, and ends ambiguous rather than gone.
+//     A page showing one row of the identity is looked past when the articles
+//     around it say it is another article: the other of twins the reader saw
+//     (the tapped one may be on the next page; the scan then ends ambiguous),
+//     or the article deleted and posted again (it ends gone). A page that
+//     shows the row's place empty, between the articles that stood on either
+//     side of it, ends it gone at once.
 // Never sent: # in search results (MODE_SELECT refuses it) and ← (it leaves
 // search results). Mail lists are not located: RMAIL refuses # and mail rows
 // have no row identity (#351). Nor is the digest: it is a directory of the gem
@@ -885,53 +890,6 @@ export const LOCATE_HARD_MS = 1200;
 export const LOCATE_RUN_MS = 4000;
 // Neighbouring pages looked at in each direction.
 const LOCATE_PAGES = 2;
-
-// The numbered rows of PTT's page (rows 3..rows-2) that show the article of
-// row identity `row`: [{ y, num }]. Pinned rows (no number) are left out.
-export function rowsMatching(facts, row) {
-  const rowTexts = (facts && facts.rowTexts) || [];
-  const rows = (facts && facts.rows) || rowTexts.length;
-  const nums = pageArticleNums(rowTexts, facts ? facts.curY : -1);
-  const found = [];
-  for (let y = 3; y <= rows - 2; ++y) {
-    if (nums[y] != null && sameRow(row, rowTexts[y]) === 'same') found.push({ y, num: nums[y] });
-  }
-  return found;
-}
-
-// Which of the twin articles on PTT's page (two or more rows of the identity
-// `row`, rowsMatching) is the row, told apart by the list the reader
-// saw, `around` (twin_rows.js#pickTwin): { y, num }, or null when nothing
-// tells them apart.
-function twinFound(facts, row, around) {
-  const twin = pickTwin(around, pageRowKeys(facts), rowKey(row));
-  return twin ? { y: twin.y, num: twin.num } : null;
-}
-
-// Whether PTT's one row of the identity `row` on its page is the other of
-// twin articles the reader saw (twin_rows.js#singleTwinRejected): the page is
-// then looked past as one without the row. Rows the reader saw no twin of
-// are never checked.
-function otherTwinShown(facts, row, around) {
-  const key = rowKey(row);
-  return twinsSeen(around, key) && singleTwinRejected(around, pageRowKeys(facts), key);
-}
-
-// row_identity.js's key: author|date|title.
-const rowKey = row => row.key || row.author + '|' + (row.date || '') + '|' + row.title;
-
-// PTT's numbered rows top to bottom, keyed by row identity: [{ y, num, key }].
-function pageRowKeys(facts) {
-  const rowTexts = facts.rowTexts || [];
-  const nums = pageArticleNums(rowTexts, facts.curY);
-  const page = [];
-  for (let y = 3; y <= (facts.rows || rowTexts.length) - 2; ++y) {
-    if (nums[y] == null) continue;
-    const id = rowIdentity(rowTexts[y]);
-    page.push({ y, num: nums[y], key: id ? id.key : null });
-  }
-  return page;
-}
 
 const SUB_TITLE_RE = /(系列|文摘)《[^》]*》\s*$/;
 
@@ -1031,7 +989,7 @@ function locateRun(target, onEnd) {
     code: byCode ? code : null,
     lastNum,
     act,
-    around: target.around || null,
+    place: placeOfRow(target.row, target.around),
     onEnd: onEnd || null,
     step: null,
     deadline: 0,
@@ -1039,7 +997,7 @@ function locateRun(target, onEnd) {
     probes: null,
     pages: null,
     lastProbe: null,
-    // A page showed the other of twin articles the reader saw (otherTwinShown).
+    // A page showed the other of twin articles the reader saw.
     otherTwin: false
   };
 }
@@ -1163,25 +1121,25 @@ Object.assign(PageRoute.prototype, {
   },
 
   _locateScan: function(run, facts) {
-    let found = rowsMatching(facts, run.row);
-    if (found.length > 1) {
-      const twin = twinFound(facts, run.row, run.around);
-      if (!twin) return this._locateEnd(run, NOT_ARRIVED.AMBIGUOUS);
-      found = [twin];
-    } else if (found.length === 1 && otherTwinShown(facts, run.row, run.around)) {
-      run.otherTwin = true;
-      found = [];
-    }
-    if (found.length === 1) {
-      if (found[0].y === facts.curY) return this._locateConfirmed(run, found[0].num, false);
-      return this._locateConfirm(run, found[0].num, false);
-    }
+    const at = findOnPttPage(run.place, facts);
+    if (at.found === 'unsure') return this._locateEnd(run, NOT_ARRIVED.AMBIGUOUS);
+    if (at.found === 'absent') return this._locatePast(run, facts, at);
+    if (at.y === facts.curY) return this._locateConfirmed(run, at.num, false, at.sure);
+    this._locateConfirm(run, at.num, false);
+  },
+
+  // A page without the row, or with a row of its identity that is another
+  // article (`at.elsewhere`): the scan goes on past it, unless the page shows
+  // the row's place empty (`at.gone`).
+  _locatePast: function(run, facts, at) {
+    if (at.gone) return this._locateEnd(run, NOT_ARRIVED.GONE);
+    if (at.elsewhere === 'twin') run.otherTwin = true;
     this._locateScanOn(run, facts);
   },
 
-  // A page without the row: the next neighbouring page is looked at. When
-  // none is left the row is gone, or ambiguous once a page showed the other
-  // of twin articles the reader saw (otherTwinShown).
+  // The next neighbouring page is looked at. When none is left the row is
+  // gone, or ambiguous once a page showed the other of twin articles the
+  // reader saw and none showed the row's place.
   _locateScanOn: function(run, facts) {
     // A page looked at already (a probe past the list's end lands on its
     // last page): the pages further that way are no different.
@@ -1204,44 +1162,28 @@ Object.assign(PageRoute.prototype, {
       'confirm',
       { keys: num + '\r', kind: 'locate-confirm', expect: facts => parkedOn(facts, run.boardLower, run.list) && facts },
       facts => {
-        const found = rowsMatching(facts, run.row);
-        // Twin articles on the page: the one under the cursor is confirmed
-        // only when it is the one told apart as the row.
-        if (found.length > 1) return this._locateConfirmTwin(run, facts, again);
-        // The one row shown is the other of twin articles the reader saw:
-        // the scan goes on past this page.
-        if (found.length === 1 && otherTwinShown(facts, run.row, run.around)) {
-          run.otherTwin = true;
-          return this._locateScanOn(run, facts);
+        const at = findOnPttPage(run.place, facts);
+        if (at.found === 'unsure') return this._locateEnd(run, NOT_ARRIVED.AMBIGUOUS);
+        if (at.found === 'row') {
+          if (at.y === facts.curY) return this._locateConfirmed(run, at.num, false, at.sure);
+          // PTT renumbered once more: the cursor goes there once more.
+          if (again) return this._locateEnd(run, NOT_ARRIVED.UNEXPECTED);
+          return this._locateConfirm(run, at.num, true);
         }
-        if (sameRow(run.row, (facts.rowTexts || [])[facts.curY] || '') === 'same') {
-          const nums = pageArticleNums(facts.rowTexts || [], facts.curY);
-          return this._locateConfirmed(run, nums[facts.curY] != null ? nums[facts.curY] : num, false);
-        }
-        if (again) return this._locateEnd(run, NOT_ARRIVED.UNEXPECTED);
-        // PTT renumbered once more: its page is searched once more.
-        if (!found.length) return this._locateEnd(run, NOT_ARRIVED.GONE);
-        if (found[0].y === facts.curY) return this._locateConfirmed(run, found[0].num, false);
-        this._locateConfirm(run, found[0].num, true);
+        if (at.elsewhere) return this._locatePast(run, facts, at);
+        // A cursor row whose number cannot be read still shows the article.
+        if (sameRow(run.row, (facts.rowTexts || [])[facts.curY] || '') === 'same')
+          return this._locateConfirmed(run, num, false);
+        this._locateEnd(run, again && !at.gone ? NOT_ARRIVED.UNEXPECTED : NOT_ARRIVED.GONE);
       }
     );
   },
 
-  // A confirm's page with twin articles of the row (twinFound): the
-  // twin told apart under the cursor is confirmed, one elsewhere is jumped to
-  // once more (not after a second confirm).
-  _locateConfirmTwin: function(run, facts, again) {
-    const twin = twinFound(facts, run.row, run.around);
-    if (!twin) return this._locateEnd(run, NOT_ARRIVED.AMBIGUOUS);
-    if (twin.y === facts.curY) return this._locateConfirmed(run, twin.num, false);
-    if (again) return this._locateEnd(run, NOT_ARRIVED.UNEXPECTED);
-    this._locateConfirm(run, twin.num, true);
-  },
-
   // PTT's cursor is on the row. The caller's act goes out now, from this
-  // answer's callback, at the head of the queue.
-  _locateConfirmed: function(run, num, pinned) {
-    run.found = { num, pinned };
+  // answer's callback, at the head of the queue. `sure`: findOnPttPage's; an
+  // article found by its code is always the one wanted.
+  _locateConfirmed: function(run, num, pinned, sure = true) {
+    run.found = { num, pinned, sure };
     this._locateAct(run, 0, null);
   },
 
@@ -1256,7 +1198,7 @@ Object.assign(PageRoute.prototype, {
     const step = run.act[i];
     // The caller no longer wants it (the reader left the page the open was
     // for, next_article.js#abandon): nothing more is sent.
-    if (step.when && !step.when()) return this._locateEnd(run, NOT_ARRIVED.SUPERSEDED, 'act');
+    if (step.when && !step.when(run.found)) return this._locateEnd(run, NOT_ARRIVED.SUPERSEDED, 'act');
     this._locateSend(
       run,
       'act',

@@ -525,9 +525,13 @@ On resuming, `flashListHint('操作完成，已回到好讀列表')` ("done, bac
   Every row's text, the order, the selection (staying on the article opened from this list; switching articles does not carry it along, #123) and the scroll position all equal what was seen on the layer,
   and only the articles read (the one opened, plus every article read along the way through same-thread jumps / next article, `readRows`) are changed to read by PTT's rules (`readListRow`: bbs.c#readdoent's
   type characters `+`/`~`→blank, `#`→`*`, `M`/`=`→`m`, `S`→`s`, default colour). The layer marks them itself as they are read, so a revealed layer already shows them read
-  ([#128](https://github.com/NoReasonKen/PttChrome/issues/128)): `StackListLayer.follow` tracks PTT's cursor on the layer's rows by direction, and once following is lost
-  (`noteRead`) each article read is matched by identity (`identityRows`: author and subject, then reply or not, then the header's date). One matching row is marked read;
-  several matching rows are left as they are and retaken from PTT on return (`unsureRows` → `retakeListRow`), so a read mark is never put on the wrong row.
+  ([#128](https://github.com/NoReasonKen/PttChrome/issues/128)). Which row an article read is comes from `article_position#findInShownList`, by the strongest evidence there is:
+  the row the app confirmed and pressed Enter on (next article, split reading; `ShownList.enteredFor`), whose article may show another title in its header;
+  else PTT's cursor followed on the layer's rows by direction (`StackListLayer.follow`), from the row last opened or followed;
+  else, once following is lost (`noteRead`), author, subject, reply or not, and the header's date all have to agree. One matching row is marked read;
+  several, or a single one that is a reply where the article is none or shows another date (another post of that author, or one saved just before midnight), are left as they are and retaken from PTT on return (`unsureRows` → `retakeListRow`), so a read mark is never put on the wrong row.
+  Twin articles the open could not tell apart stay unmarked and are not retaken: PTT's row of the one could not be told from the other's.
+  An article posted more than two minutes after the list was left (`leftAt`, the header's Taiwan time) is on none of its rows.
   The last-read subject colour follows the subject read last (`lastReadSubject` → `noteLastRead`), as PTT does: every row of that subject takes it, and when the subject read last is not on the list, no row does.
   「+N」 (the new-recommendation badge) is recomputed from the record made when reading finished. The article list's rows are held anyway (N6d, #359);
   term_view's `holdListRows` marks it as shown again, which the new-articles notice counts (the board list still holds only here, one hold per list, and `NavigationStack.spend` releases only the hold of the list it acts on):
