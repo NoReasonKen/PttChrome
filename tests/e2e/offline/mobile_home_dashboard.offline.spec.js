@@ -108,6 +108,10 @@ async function mainMenuFrames(page) {
 }
 
 test.describe('手機首頁儀表板（離線重放）', () => {
+  // The first four cases start on a cold dev server; on one CPU core that alone
+  // can take most of the default 60 s.
+  test.describe.configure({ timeout: 120000 });
+
   // #187: the dashboard decides on the screen's settle, after PTT's main menu
   // has arrived. Until then the main menu's frames are held: the page before
   // stays, and the dashboard covers the main menu from its first painted frame.
@@ -316,6 +320,8 @@ test.describe('手機首頁儀表板（離線重放）', () => {
       window.__stopHomeFrames = () => window.__paintedFrame.remove(sample);
       window.__paintedFrame.add(sample);
     });
+    // The character comes from the soft keyboard: #t takes text only while it is up.
+    await page.evaluate(() => window.__app.toggleSoftKeyboard());
     await page.locator('#t').focus();
     await imeCommit(page, 'h');
     await expect.poll(() => peekCapture(page)).toBe('h');
