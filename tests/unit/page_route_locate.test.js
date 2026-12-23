@@ -8,7 +8,7 @@ import { CommandQueue } from "../../src/js/command_queue";
 import { classifyListScreen } from "../../src/js/list_session";
 import { pageArticleNums } from "../../src/js/comment_parse";
 import { rowIdentity } from "../../src/js/row_identity";
-import { twinContext } from "../../src/js/twin_rows";
+import { placeOf } from "../../src/js/article_position";
 import { recordedPttPort } from "./helpers/recorded_ptt_port";
 import { screenAt } from "./helpers/src_screens";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
@@ -212,9 +212,10 @@ describe("PageRoute.locate: search results", () => {
   });
 });
 
-// Twin articles (twin_rows.js): two rows of PTT's page share every fact of
-// the tapped row's identity. The list the reader saw (target.around) tells
-// them apart by the articles around them; nothing else is sent for it.
+// Rows PTT added, removed or posted again since the reader saw the list, twin
+// articles first: two rows of PTT's page share every fact of the tapped row's
+// identity. The list the reader saw (target.around, article_position.js)
+// tells them apart by the articles around them; nothing else is sent for it.
 describe("PageRoute.locate: twin articles", () => {
   // Pages of 30 rows (a 34-row terminal), as the phone's taller screen shows.
   const SIZE = 30;
@@ -238,7 +239,7 @@ describe("PageRoute.locate: twin articles", () => {
   // The context of the twin `num` in the list the reader saw.
   const around = (articles, num) => {
     const nums = [...articles.keys()].sort((a, b) => a - b);
-    return twinContext(nums.map(n => line(articles, n, null)), nums.indexOf(num));
+    return placeOf(nums.map(n => line(articles, n, null)), nums.indexOf(num));
   };
   const enter = { keys: "\r", kind: "locate-act", expect: facts => facts.kind === "article" && "opened" };
   const ARTICLE = { kind: "article" };
@@ -320,7 +321,7 @@ describe("PageRoute.locate: twin articles", () => {
 
   // Twins the reader saw on one page; PTT's page shows only one of them: the
   // other may be on PTT's next page. The one shown is refused only when the
-  // articles around it say it is the other twin (twin_rows.js#singleTwinRejected).
+  // articles around it say it is the other twin (article_position.js#findOnPttPage).
   describe("one twin on PTT's page", () => {
     // The reader saw twins 23140 and 23155 on one page of 30.
     const was = list(23061, 23180, [23140, 23155]);
@@ -367,23 +368,34 @@ describe("PageRoute.locate: twin articles", () => {
       expect(ended).toEqual([{ arrived: true, num: 23140, pinned: false, acted: "opened" }]);
     });
 
-    it("is ambiguous, not gone, when the scan finds no twin it can open", () => {
-      // The tapped twin left the results: PTT shows only the other one.
-      const left = new Map([...was].filter(([n]) => n !== 23155).map(([n, text]) => [n < 23155 ? n : n - 1, text]));
+    const leftList = (all, num) => new Map([...all].filter(([n]) => n !== num).map(([n, text]) => [n < num ? n : n - 1, text]));
+
+    it("is gone at once when PTT's page shows its place empty, whatever the other twin does", () => {
+      const port = recordedPttPort({ screen: bigPage(was, 23180), answers: { "23155\r": bigPage(leftList(was, 23155), 23155), "\r": ARTICLE } });
+      const { ended } = locate(port, at(23155));
+      expect(port.sent).toEqual(["23155\r"]);
+      expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.GONE, stoppedAt: "jump" }]);
+    });
+
+    it("is ambiguous, not gone, when the scan finds no twin it can open and its place spans two pages", () => {
+      // The tapped twin left the results from the edge of PTT's pages: the
+      // articles on its two sides show on different pages.
+      const apart = list(23061, 23180, [23140, 23161]);
+      const left = leftList(apart, 23161);
       const port = recordedPttPort({
-        screen: bigPage(was, 23180),
+        screen: bigPage(apart, 23180),
         answers: {
-          "23155\r": bigPage(left, 23155),
+          "23161\r": bigPage(left, 23161),
           // Past the last result, PTT puts the cursor on the last one.
-          "23185\r": bigPage(left, 23179),
-          "23215\r": bigPage(left, 23179),
-          "23125\r": bigPage(left, 23125),
-          "23095\r": bigPage(left, 23095),
+          "23191\r": bigPage(left, 23179),
+          "23221\r": bigPage(left, 23179),
+          "23131\r": bigPage(left, 23131),
+          "23101\r": bigPage(left, 23101),
           "\r": ARTICLE
         }
       });
-      const { ended } = locate(port, at(23155));
-      expect(port.sent).toEqual(["23155\r", "23185\r", "23215\r", "23125\r", "23095\r"]);
+      const { ended } = locate(port, { ...at(23155), row: rowIdentity(line(apart, 23161, null)), lastNum: 23161, around: around(apart, 23161) });
+      expect(port.sent).not.toContain("\r");
       expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.AMBIGUOUS, stoppedAt: "scan" }]);
     });
 
@@ -418,6 +430,57 @@ describe("PageRoute.locate: twin articles", () => {
       expect(port.sent).toEqual(["23140\r", "23142\r", "23170\r", "23161\r", "\r"]);
       expect(ended).toEqual([{ arrived: true, num: 23161, pinned: false, acted: "opened" }]);
     });
+  });
+
+  // One article of the author, date and title in the list the reader saw, and
+  // one on PTT's page, but not the same: the tapped one was deleted and
+  // posted again, and stands after the articles that followed it.
+  describe("a row deleted and posted again", () => {
+    const once = list(23151, 23180, [23160]);
+    const target = { ...tap(23135), row: rowIdentity(line(once, 23160, null)), lastNum: 23160, around: around(once, 23160) };
+    const without = nums => {
+      const left = [...once].filter(([n]) => !nums.includes(n)).map(([, text]) => text).concat(nums.map(n => once.get(n)));
+      return new Map(left.map((text, i) => [23151 + i, text]));
+    };
+
+    it("at the end of the list is refused, and gone: its own place is empty", () => {
+      const now = without([23160]);
+      expect(now.get(23180)).toBe(TWIN);
+      const port = recordedPttPort({
+        screen: bigPage(once, 23180),
+        answers: { "23160\r": bigPage(now, 23160), "\r": ARTICLE }
+      });
+      const { ended } = locate(port, target);
+      expect(port.sent).toEqual(["23160\r"]);
+      expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.GONE, stoppedAt: "jump" }]);
+    });
+
+    it("opens a row that stayed while its two neighbours were posted again", () => {
+      const now = without([23158, 23159]);
+      expect(now.get(23158)).toBe(TWIN);
+      const port = recordedPttPort({
+        screen: bigPage(once, 23180),
+        answers: { "23160\r": bigPage(now, 23160), "23158\r": bigPage(now, 23158), "\r": ARTICLE }
+      });
+      const { ended } = locate(port, target);
+      expect(port.sent).toEqual(["23160\r", "23158\r", "\r"]);
+      expect(ended).toEqual([{ arrived: true, num: 23158, pinned: false, acted: "opened" }]);
+    });
+  });
+
+  it("tells the caller, as Enter goes out, whether the row is surely the one tapped", () => {
+    const pair = list(23151, 23180, [23158, 23159]);
+    const one = new Map([...pair].filter(([n]) => n !== 23159));
+    const run = now => {
+      const found = [];
+      const when = f => found.push(f);
+      const port = recordedPttPort({ screen: bigPage(pair, 23180), answers: { "23158\r": bigPage(now, 23158), "\r": ARTICLE } });
+      locate(port, { ...tap(23135), row: rowIdentity(line(pair, 23158, null)), lastNum: 23158, around: around(pair, 23158), act: { ...enter, when } });
+      expect(port.sent).toEqual(["23158\r", "\r"]);
+      return found;
+    };
+    expect(run(pair)).toEqual([{ num: 23158, pinned: false, sure: true }]);
+    expect(run(one)).toEqual([{ num: 23158, pinned: false, sure: false }]);
   });
 
   it("ignores a context built for another row", () => {

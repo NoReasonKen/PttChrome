@@ -154,12 +154,12 @@ const titleColor = (page, num) => page.locator(MAIN).evaluate((el, num) => {
 }, String(num));
 
 // A thread whose first replies are far above the list's rows, and whose last
-// two are on them.
+// two are on them, listed under the date their headers show.
 const OFF_AND_BACK_THREAD = [
   { num: 1, author: 'alice', title: THREAD, date: '9/01' },
   { num: 40, author: 'bob', title: 'Re: ' + THREAD, date: '9/10' },
-  { num: 590, author: 'carol', title: 'Re: ' + THREAD, date: '10/19' },
-  { num: 600, author: 'dave', title: 'Re: ' + THREAD, date: '10/20' }
+  { num: 590, author: 'carol', title: 'Re: ' + THREAD, date: '10/16' },
+  { num: 600, author: 'dave', title: 'Re: ' + THREAD, date: '10/16' }
 ];
 
 // PTT's selection leaves the layer's rows, then comes back onto them (#128):

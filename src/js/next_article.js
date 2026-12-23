@@ -36,8 +36,8 @@
 // (the list ends) or 「已到文末」 (the next row is on a list page not loaded),
 // and cannot be tapped: the feature is there, there is just nothing to open.
 
-import { findCurrentNum } from './split_reader';
-import { shownListEntries, shownListBoard, pttNumHint, shownTwinContext } from './shown_list';
+import { findInShownList } from './article_position';
+import { shownListEntries, shownListBoard, rowToOpen } from './shown_list';
 import { rowIdentity } from './row_identity';
 import { unopenableReason, listFilterOf } from './list_row_filter';
 import { serializedOpHint } from './serialized_op_gate';
@@ -92,6 +92,16 @@ export function nextEntryAfter(entries, num, filter, skipped) {
     if (skipped) skipped.push({ num: n, why: why });
   }
   return null;
+}
+
+// Twin articles of which PTT listed only one (`at`: findInShownList's answer):
+// the last one's number, so that reading on goes to the article after them,
+// whichever this one is. Null when other rows stand between them, or for any
+// other answer.
+function lastOfOneLeft(at) {
+  if (!at.oneLeft) return null;
+  const nums = at.rows.map(row => row.num);
+  return nums.every((n, i) => n === nums[0] + i) ? nums[nums.length - 1] : null;
 }
 
 // When nextEntryAfter finds none, whether the list ends after `num` (`endNum`:
@@ -304,20 +314,24 @@ NextArticle.prototype = {
       this._hide();
       return;
     }
-    const article = { board: board, author: view._articleAuthor, title: view._articleTitle };
+    const article = { author: view._articleAuthor, title: view._articleTitle, time: view._articleTime };
     // The list the article was opened from, as the reader saw it (shown_list.js).
     const shown = core.shownList;
     const page = board && buf.pageState === 3 && shown ? shown.pageFor(board) : null;
     // Noted on every article settle, not only at the end: an article read on
     // to by PTT's own keys must be known as no longer the row opened. Not
     // while the card opens one (done notes the row opened).
-    const hint = page && !this._nav ? shown.hint(page, article) : null;
-    if (!hint || !this._inEasyArticleEnd()) {
+    const evidence = page && !this._nav ? shown.evidenceFor(page, article) : null;
+    if (!evidence || !this._inEasyArticleEnd()) {
       this._hide();
       return;
     }
     const { entries, endNum } = shownListEntries(page);
-    const current = findCurrentNum(entries, article, hint.num, hint.fresh);
+    const at = findInShownList({ entries, leftAt: page.leftAt }, article, evidence);
+    const current = at.found === 'row' ? at.row.num : lastOfOneLeft(at);
+    // The row a held pull opens again (_from): the one opened, also when
+    // another of its twins may be the article.
+    const own = at.found === 'row' ? current : (evidence.opened || evidence.selected)?.num;
     if (current == null) {
       this._hide();
       return;
@@ -326,7 +340,7 @@ NextArticle.prototype = {
     const entry = nextEntryAfter(entries, current, listFilterOf(view), skipped);
     this._logPick(current, entry, skipped);
     this._page = page;
-    this._currentNum = current;
+    this._currentNum = own;
     if (!entry) {
       // 認得出這篇、卻接不下去：終點卡（不能點），讓人知道是到底了，不是功能壞了。
       const end = listEndsAfter(entries, current, endNum) ? 'last' : 'unknown';
@@ -421,13 +435,7 @@ NextArticle.prototype = {
     // where locate starts; search results number their own rows, and the full
     // list moves its numbers up as articles are deleted. A row PTT no longer
     // lists ends the run quietly: _afterGone speaks.
-    const row = {
-      list: page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(page, entry), quietGone: true,
-      // PTT may have left the results meanwhile: their search runs again.
-      search: page.search || null,
-      around: shownTwinContext(page, entry)
-    };
-    const started = nav.openRow(board, row, done);
+    const started = nav.openRow(board, { ...rowToOpen(page, entry), quietGone: true }, done);
     if (!started) {
       clearTimeout(this._nav.timer);
       this._nav = null;
@@ -554,12 +562,8 @@ NextArticle.prototype = {
     if (!entry || !rowIdentity(entry.text)) return false;
     const rr = recordFor(core);
     const bm = rr.begin('article-refresh');
-    const row = {
-      list: from.page.selectMode ? 'results' : 'full', text: entry.text, num: pttNumHint(from.page, entry), search: from.page.search || null,
-      around: shownTwinContext(from.page, entry)
-    };
     const self = this;
-    const started = nav.openRow(from.board, row, function(result) {
+    const started = nav.openRow(from.board, rowToOpen(from.page, entry), function(result) {
       self._reopening = false;
       if (self._abandoned) {
         rr.end(bm, 'cancel');
@@ -568,7 +572,10 @@ NextArticle.prototype = {
       }
       const ok = !!(result && result.ok);
       rr.end(bm, ok ? 'done' : 'fail', { article: from.article });
-      if (ok) core.articleHold?.recovered();
+      if (ok) {
+        core.shownList?.opened(from.page, from.num);
+        core.articleHold?.recovered();
+      }
     });
     if (!started) rr.end(bm, 'cancel');
     this._reopening = started;
@@ -596,6 +603,12 @@ NextArticle.prototype = {
   get opening() {
     return !this._abandoned &&
       !!(this._nav || this._veilWait || this._wireWait || this._skipTimer || this._reopening);
+  },
+
+  // Whether PTT is still being brought back from an open the reader left
+  // (abandon): the screens it shows until then are that open's.
+  get leaving() {
+    return !!this._abandoned;
   },
 
   // The reader left the page during the open (see above). Returns the
