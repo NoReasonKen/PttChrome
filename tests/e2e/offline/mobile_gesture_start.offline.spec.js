@@ -3,6 +3,7 @@ const { bootGestureArticle, beginArticleTouch, revealArticleDrawer, DRAWER, PANE
 const { waitRectStable } = require('../helpers/layout');
 const { MAIN, ARTICLE_CARD, bootArticleListAtCard, waitArticleOpened, listActive } = require('../helpers/stack_routes');
 const ptt = require('../helpers/ptt');
+const { attachJson } = require('../helpers/attach_json');
 
 async function bootSurface(page, operation) {
   if (operation === 'returned article list') {
@@ -89,7 +90,7 @@ for (const operation of ['drawer', 'article', 'returned article list']) {
           });
           samples.push({ finger: distance, surface: Math.round(await surfaceMotion(page, operation, main)) });
         }
-        await testInfo.attach('diagonal-progress', { body: JSON.stringify(samples), contentType: 'application/json' });
+        await attachJson(testInfo, 'diagonal-progress', samples);
         expect(samples).toEqual(samples.map(({ finger }) => ({ finger, surface: angle < 40 ? Math.max(0, finger - 16) : 0 })));
         await contact.release({ cancel: operation !== 'drawer' });
         if (operation === 'drawer') {

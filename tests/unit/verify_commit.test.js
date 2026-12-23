@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { assertChecks, fixtureOfflineSpecs, assertOfflineSpecs, parseOptions, receiptPath, requiredOfflineSpecs,
   runOfflineSpec, selectOfflineSpecs, snapshot, specStress, stressedOfflineSpecs, stressPlan, stressPlanMessage,
-  uncoveredSources, uncoveredSourceWarning, validate, validateOnGithub, verifyReceipt } from "../../scripts/verify-commit.mjs";
+  uncoveredSources, uncoveredSourceWarning, usageTestWarning, validate, validateOnGithub, verifyReceipt } from "../../scripts/verify-commit.mjs";
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 let root;
@@ -738,5 +738,27 @@ describe("a trial run on GitHub", () => {
 
   it("a local receipt says so", () => {
     expect(validate(root, [], () => {}).where).toBe("local");
+  });
+});
+
+describe("usage test warning", () => {
+  it.each(["src/js/page_route.js", "src/components/MobileToolbar/index.jsx"])("warns for %s without a usage test", file => {
+    expect(usageTestWarning([file])).toContain("No usage test changed");
+    expect(usageTestWarning([file, "tests/e2e/usage/home_open_board.usage.spec.js"])).toBe("");
+  });
+
+  it("stays quiet for other files", () => {
+    expect(usageTestWarning(["src/css/main.css", "scripts/ci-status.mjs"])).toBe("");
+  });
+
+  it("is printed by validation without failing it", () => {
+    addFixture("src/js/zz_new.js");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    validate(root, [], () => {});
+    expect(warn.mock.calls.join("\n")).toContain("No usage test changed");
+    expect(verifyReceipt(root).tree).toBeTruthy();
+    warn.mockRestore();
+    log.mockRestore();
   });
 });

@@ -21,7 +21,8 @@ const {
   bootPhonePtt, homeSees, tapAt, androidBack, holdPtt, releasePtt, heldAnswers, watchFor, watched, pttWhere, quiet
 } = require('../helpers/phone_ptt');
 const { touchDrag } = require('../helpers/real_input');
-const { waitScrollStable, waitRectStable } = require('../helpers/layout');
+const { waitScrollStable } = require('../helpers/layout');
+const { openSearchField } = require('../helpers/search_sheet');
 const { BOUNDS, LATENCY_MS } = require('./journey');
 const { articleRowPattern, expectArticleList } = require('./article_journeys');
 const { readerHasRowMatching, homeTopBoardIs } = require('./page_predicates');
@@ -55,13 +56,7 @@ test('the dashboard\'s search: a board typed by name opens, and Back shows the d
   const left = await homeSees(page);
   expect(left.boards.length, '好讀我的最愛 shows').toBeGreaterThan(2);
 
-  await tapAt(page, page.locator('[data-key="__search"]'));
-  const input = page.locator('input[name="searchKeyword"]');
-  // The search sheet slides up; the reader taps its field once it is there.
-  await input.waitFor();
-  await waitRectStable(page, 'input[name="searchKeyword"]');
-  await tapAt(page, input);
-  await expect(input).toBeFocused();
+  await openSearchField(page);
   await page.keyboard.type('Found');
   await watchFor(page, 'articles', readerHasRowMatching, { arg: articleRowPattern('Found', 2000), max: BOUNDS.OPEN_MS + 5000 });
   await page.keyboard.press('Enter');
