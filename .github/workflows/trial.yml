@@ -1,0 +1,95 @@
+name: Trial Run
+
+# The pre-commit trial run of yarn verify:commit when it chooses GitHub
+# (scripts/trial-run.mjs, docs/local-validation.md). It pushes the staged tree as one commit
+# to a temporary trial/** ref, whose message is the plan as JSON, waits for this run and
+# deletes the ref. A push trigger reads this file from the pushed ref.
+# The plan is data: scripts/trial-job.mjs validates it, and nothing of it is written into a
+# shell line. Guard: tests/unit/trial_run.test.js.
+on:
+  push:
+    branches: ["trial/**"]
+
+permissions:
+  contents: read
+
+# Only the latest trial of a branch matters.
+concurrency:
+  group: trial-${{ fromJSON(github.event.head_commit.message).slug }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: node scripts/playwright-version.mjs >> "$GITHUB_OUTPUT"
+      - id: plan
+        run: node scripts/trial-job.mjs plan >> "$GITHUB_OUTPUT"
+
+  # The same container and steps as test-unit in test.yml.
+  unit:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.plan.outputs.version }}-noble
+      options: --user 1001 --ipc=host
+    steps:
+      - uses: actions/checkout@v7
+      # Corepack comes before the Yarn cache: see test.yml.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: corepack enable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: yarn
+      - name: Unit tests
+        run: |
+          yarn install --immutable
+          yarn test:unit
+
+  # The other jobs of the plan: package scripts, offline specs and the stress of new specs
+  # (splitTrial in scripts/trial-run.mjs). A plan without any of them skips this job.
+  rest:
+    needs: plan
+    if: needs.plan.outputs.jobs != '[]'
+    name: ${{ matrix.job.name }}
+    runs-on: ubuntu-latest
+    # One stressed spec may take 20 minutes; runTrial itself stops waiting after 60.
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.plan.outputs.version }}-noble
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-e2e
+      # The container runs as root in a checkout that root does not own.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: yarn install --immutable
+      - name: Run this job's share of the plan
+        env:
+          JOB: ${{ toJSON(matrix.job) }}
+          # A production build refuses to start without a key. This one is never deployed,
+          # so it gets a placeholder and trial refs see no secret.
+          FIREBASE_API_KEY: trial-placeholder
+        run: node scripts/trial-job.mjs run
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trial-${{ matrix.job.name }}-attempt-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 3
