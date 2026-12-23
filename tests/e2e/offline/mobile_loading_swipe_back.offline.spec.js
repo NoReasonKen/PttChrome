@@ -285,14 +285,17 @@ for (const [name, o] of Object.entries(OPENS)) {
 const FROM_LIST = OPENS['a board opened from a board list'];
 const FROM_HOME = OPENS['a board opened from the home dashboard'];
 const POLLED = { ...WORLD, rows: [BOARD, 'Other', 'Polled'], notes: [], polls: ['Polled'] };
+const POLLED_HOME = { ...HOME, home: { favorites: ['Other', 'Plain', 'Polled'] }, polls: ['Polled'] };
 // The board's entry screen, answered by the app with its checked key.
 const ENTRY_SCREENS = {
   'its notes, opened from a board list': { ...FROM_LIST, tap: page => tapCard(page, boardCard(page, 'Noted')) },
   'its poll question, opened from a board list': {
     ...FROM_LIST, boot: page => bootPhonePtt(page, POLLED), tap: page => tapCard(page, boardCard(page, 'Polled'))
   },
-  'its notes, opened from the home dashboard': {
-    ...FROM_HOME, tap: page => tapAt(page, page.locator('#homeDashboard [data-home-board="Noted"]'))
+  // Not its notes: the dashboard's open answers those in the same send.
+  'its poll question, opened from the home dashboard': {
+    ...FROM_HOME, boot: page => bootPhonePtt(page, POLLED_HOME),
+    tap: page => tapAt(page, page.locator('#homeDashboard [data-home-board="Polled"]'))
   }
 };
 
