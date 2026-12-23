@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { routeTrial, runTrial, specWeights, splitTrial, TrialUnavailable } from "./trial-run.mjs";
 
 const instruction = "Stage the intended changes, then run yarn verify:commit --check build before committing.";
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -303,17 +304,22 @@ export function selectOfflineSpecs(root, requested = []) {
 export function parseOptions(args) {
   const checks = [];
   const offlineSpecs = [];
+  let where = "auto";
   for (let index = 0; index < args.length; index += 2) {
     const value = args[index + 1];
     if (!value) throw new Error("Use --check <package-script> or --offline-spec <project>:<spec>.");
     if (args[index] === "--check") checks.push(value);
+    else if (args[index] === "--where") {
+      if (!["local", "github", "auto"].includes(value)) throw new Error("Use --where local, github or auto.");
+      where = value;
+    }
     else if (args[index] === "--offline-spec") {
       const match = /^([^:]+):(.+)$/.exec(value);
       if (!match) throw new Error("Use --offline-spec <project>:<spec>.");
       offlineSpecs.push({ project: match[1], spec: match[2] });
     } else throw new Error("Use --check <package-script> or --offline-spec <project>:<spec>.");
   }
-  return { checks, offlineSpecs };
+  return { checks, offlineSpecs, where };
 }
 
 export function snapshot(root) {
@@ -348,6 +354,9 @@ export function verifyReceipt(root) {
       !Array.isArray(receipt.checks) || !Number.isFinite(Date.parse(receipt.completedAt))) {
     throw new Error(`Validation receipt is stale or invalid. ${instruction}`);
   }
+  if (receipt.where === "github" && !Number.isInteger(receipt.trial?.runId)) {
+    throw new Error(`Validation receipt names no GitHub run. ${instruction}`);
+  }
   assertChecks(root, receipt.checks);
   const offlineSpecs = receipt.offlineSpecs === undefined ? [] : receipt.offlineSpecs;
   assertOfflineSpecs(root, offlineSpecs);
@@ -369,6 +378,9 @@ export function verifyReceipt(root) {
 export function runOfflineSpec(root, selection, spawn = spawnSync, environment = process.env, stress = null) {
   assertOfflineSpecs(root, [selection]);
   const env = { ...environment, PTT_E2E_FRESH_SERVER: "1" };
+  // playwright.config.js and tests/e2e/global-setup.js: the dev server runs outside the pin
+  // and has the app loaded once, so the first repeats do not time a cold server.
+  if (stress) env.PTT_E2E_STRESS = "1";
   // Only the real shared queue authorizes a linked checkout to use port 8080.
   if (queueScript(root) && env.WHEN_IDLE_HELD === "1") env.ALLOW_WORKTREE_E2E = "1";
   const invoke = (args, pinned = null, timeout = undefined) => {
@@ -406,7 +418,8 @@ function execute(root, args) {
   if (result.status !== 0) throw new Error(`yarn ${args.join(" ")} failed; no validation receipt was saved.`);
 }
 
-export function validate(root, checks, run = args => execute(root, args), options = {}) {
+// What a validation runs, wherever it runs: `onceSpecs` once, `plan.stressed` repeatedly.
+function selectCoverage(root, checks, options) {
   assertChecks(root, checks);
   const plan = stressedOfflineSpecs(root);
   const touchedOverCap = plan.overCap.map(({ project, spec }) => ({ project, spec }));
@@ -415,6 +428,13 @@ export function validate(root, checks, run = args => execute(root, args), option
   // A stressed spec's repeats replace its single run; a touched spec over the cap still runs once.
   const onceSpecs = uniqueSelections([...selectOfflineSpecs(root, options.offlineSpecs), ...touchedOverCap])
     .filter(selection => !stressedKeys.has(selectionKey(selection)));
+  return { plan, onceSpecs };
+}
+
+// The steps before any test, for a local and a GitHub run alike: format the staged files,
+// fix the content under test and print the warnings and the plan.
+function prepareValidation(root, checks, run, options) {
+  const { plan, onceSpecs } = selectCoverage(root, checks, options);
   snapshot(root);
   const destination = receiptPath(root);
   fs.rmSync(destination, { force: true });
@@ -425,18 +445,54 @@ export function validate(root, checks, run = args => execute(root, args), option
   if (onceSpecs.length) console.log(`Offline specs: ${onceSpecs.map(selectionKey).join(", ")}`);
   const stressMessage = stressPlanMessage(plan);
   if (stressMessage) console.log(stressMessage);
+  return { before, plan, onceSpecs };
+}
+
+export function validate(root, checks, run = args => execute(root, args), options = {}) {
+  const prepared = prepareValidation(root, checks, run, options);
+  const { plan, onceSpecs } = prepared;
   run(["test:unit"]);
   for (const check of checks) run([check]);
   for (const selection of onceSpecs) run(["offline-spec", selection.project, selection.spec]);
   for (const selection of plan.stressed) run(["stress-spec", selection.project, selection.spec]);
+  return saveReceipt(root, checks, prepared, { where: "local" }, stressCpu());
+}
+
+// Nothing is pushed to the public repository before these pass on exactly the staged tree.
+// The tracked scan covers the task branch's unpublished commits, which the tree contains too.
+function assertPublishable(root) {
+  for (const [script, mode] of [["edit-guard", "--staged"], ["scan-credentials", "--staged"], ["scan-credentials", "--tracked"]]) {
+    const result = spawnSync(process.execPath, [path.join(root, "scripts", `${script}.mjs`), mode], { cwd: root, stdio: "inherit" });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`${script} ${mode} rejected the staged content; nothing was pushed.`);
+  }
+}
+
+const trialPlan = (root, tree, checks, { plan, onceSpecs }) => ({
+  slug: git(root, "branch", "--show-current"), tree, checks, offlineSpecs: onceSpecs,
+  stressedSpecs: plan.stressed.map(({ project, spec }) => ({ project, spec })),
+});
+
+// The same validation with the tests run by GitHub Actions.
+export async function validateOnGithub(root, checks, options = {},
+  { run = args => execute(root, args), guard = assertPublishable, trial = runTrial } = {}) {
+  const prepared = prepareValidation(root, checks, run, options);
+  guard(root);
+  const plan = trialPlan(root, prepared.before.tree, checks, prepared);
+  const { runId, url } = await trial(root, plan, splitTrial(plan, specWeights(root)));
+  return saveReceipt(root, checks, prepared, { where: "github", trial: { runId, url } }, specStress.cpu);
+}
+
+function saveReceipt(root, checks, { before, plan, onceSpecs }, origin, cpu) {
+  const destination = receiptPath(root);
   const offlineSpecs = [...onceSpecs, ...plan.stressed.map(({ project, spec }) => ({ project, spec }))];
   const stressedSpecs = plan.stressed.map(({ project, spec }) =>
-    ({ project, spec, repeatEach: specStress.repeatEach, workers: specStress.workers, cpu: stressCpu() }));
+    ({ project, spec, repeatEach: specStress.repeatEach, workers: specStress.workers, cpu }));
   const after = snapshot(root);
   if (before.head !== after.head || before.tree !== after.tree) {
     throw new Error(`Content changed during validation; no receipt was saved. ${instruction}`);
   }
-  const receipt = { schemaVersion: 1, ...after, unitPassed: true, checks, offlineSpecs, stressedSpecs,
+  const receipt = { schemaVersion: 1, ...after, unitPassed: true, checks, offlineSpecs, stressedSpecs, ...origin,
     completedAt: new Date().toISOString() };
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const temporary = `${destination}.${process.pid}.tmp`;
@@ -451,28 +507,46 @@ export function queueScript(root) {
   return candidate && fs.existsSync(candidate) ? candidate : null;
 }
 
-export function main(args = process.argv.slice(2), root = process.cwd()) {
+// Runs the validation on GitHub when that is expected to finish first (or was asked for).
+// Otherwise returns { seconds }, the expected time of the local run.
+async function tryGithub(root, checks, options, queue) {
+  const { place, seconds } = routeTrial(root, trialPlan(root, "", checks, selectCoverage(root, checks, options)), { where: options.where, queue });
+  if (place === "local") return { seconds };
+  try { return { receipt: await validateOnGithub(root, checks, options) }; }
+  catch (error) {
+    if (!(error instanceof TrialUnavailable) || options.where === "github") throw error;
+    console.log(`GitHub is unavailable (${error.message}); running locally.`);
+    return { seconds };
+  }
+}
+
+export async function main(args = process.argv.slice(2), root = process.cwd()) {
   const verifyOnly = args.length === 1 && args[0] === "--verify-only";
   const options = verifyOnly ? {} : parseOptions(args);
   const checks = options.checks || [];
+  let receipt;
   if (!verifyOnly) {
     assertChecks(root, checks);
     assertOfflineSpecs(root, options.offlineSpecs);
     const queue = process.platform !== "win32" && queueScript(root);
-    if (queue && process.env.WHEN_IDLE_HELD !== "1") {
-      const result = spawnSync("bash", [queue, process.execPath, path.resolve(process.argv[1]), ...args], {
-        cwd: root, env: { ...process.env, WAIT: process.env.WAIT || "1800" }, stdio: "inherit",
+    const held = process.env.WHEN_IDLE_HELD === "1"; // already this machine's turn
+    let seconds;
+    if (options.where === "github" || !held) ({ receipt, seconds } = await tryGithub(root, checks, options, queue));
+    if (queue && !held && !receipt) {
+      const localArgs = args.filter((arg, index) => arg !== "--where" && args[index - 1] !== "--where");
+      const result = spawnSync("bash", [queue, process.execPath, path.resolve(process.argv[1]), ...localArgs, "--where", "local"], {
+        cwd: root, env: { ...process.env, WAIT: process.env.WAIT || "1800", WHEN_IDLE_ESTIMATE: String(seconds) }, stdio: "inherit",
       });
       if (result.error) throw result.error;
       return result.status ?? 1;
     }
   }
-  const receipt = verifyOnly ? verifyReceipt(root) : validate(root, checks, undefined, options);
+  receipt ||= verifyOnly ? verifyReceipt(root) : validate(root, checks, undefined, options);
   console.log(`Validation ${verifyOnly ? "receipt accepted" : "completed"} for staged tree ${receipt.tree.slice(0, 12)}.`);
   return 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  try { process.exitCode = main(); }
+  try { process.exitCode = await main(); }
   catch (error) { console.error(error.message); process.exitCode = 1; }
 }
