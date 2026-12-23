@@ -7,7 +7,7 @@ import { HiddenArticleRoute, coverWithArticle } from '../../src/js/hidden_articl
 import { HeaderlessReopen } from '../../src/js/headerless_reopen';
 import { ScreenRefresh } from '../../src/js/screen_refresh';
 import { serializedOpHint } from '../../src/js/serialized_op_gate';
-import { mobileToolbarContext } from '../../src/js/mobile_toolbar';
+import { EMPTY_TOOLBAR_CONTEXT, mobileToolbarContext, toolbarSlots } from '../../src/js/mobile_toolbar';
 import { BUG_TAG } from '../../src/js/bug_event';
 import { HINT_ERROR } from '../../src/js/status_hint';
 import { i18n, setupI18n } from '../../src/js/i18n';
@@ -496,6 +496,19 @@ describe('Operation over the article', () => {
     expect(context.appBar).toEqual({ kind: 'article', title: 'Source' });
     expect(context.locked).toBe(true);
     expect(context.refresh).toBe(false);
+  });
+
+  // CONCEPTS "The toolbar has six fixed slots": greyed, not hidden.
+  test('the toolbar keeps the article\'s entries in their slots, greyed', () => {
+    const { core } = makeCore();
+    core._screenContext = { ...EMPTY_TOOLBAR_CONTEXT, ...core._screenContext, push: true, reply: true, refresh: true, end: true };
+    const slots = toolbarSlots(core._screenContext);
+    core.articleHold.run('longPush');
+    const context = mobileToolbarContext(core);
+    expect(toolbarSlots(context)).toEqual(slots);
+    expect(context.held).toBe(true);
+    core.articleHold.done('longPush');
+    expect(mobileToolbarContext(core).held).toBe(false);
   });
 
   test('holds nothing unless easy reading presents an article', () => {

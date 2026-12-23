@@ -19,6 +19,8 @@
 // - Back shows the list within the Back bound, PTT not answering;
 // - the board entered shows its newest articles within the open bound, though
 //   PTT shows its ★ rows only;
+// - the page's own App Bar title and toolbar entries all the way, never a
+//   title of PTT's screens in between (docs/mobile.md);
 // - never PTT's native screen.
 // The reader-visible invariants (helpers/reader_invariants.js) hold
 // throughout.
@@ -27,6 +29,7 @@ const {
   MAIN, ANY_LAYER, bootPhonePtt, tapAt, tapCardPart, cardWith, readerSees, pageSees, topRow, appBar, swipeList, listRests, scrollToEnd,
   androidBack, watchFor, watched, quiet
 } = require('../helpers/phone_ptt');
+const { recordBars, expectBarsKept } = require('../helpers/page_bars');
 const { BOUNDS, LATENCY_MS } = require('./journey');
 const { articleRowPattern, articleBodyText, expectArticleList, expectArticle, openArticle, leaving, backToList } = require('./article_journeys');
 const { readerHasRowMatching, hintSays, pageShows } = require('./page_predicates');
@@ -88,6 +91,7 @@ async function jumpByCode(page, text) {
   await page.locator('[data-key="__aidJump"]').tap();
   const input = page.locator('input[name="aidCode"]');
   await input.fill(text);
+  await recordBars(page);
   await page.getByRole('button', { name: await page.evaluate(() => window.__i18n('aidJump_confirm')), exact: true }).tap();
 }
 
@@ -104,6 +108,7 @@ for (const { name, on, typed } of JUMPS) {
     await jumpByCode(page, typed(code));
     expect(await watched(page, 'notice'), 'the notice names the code').toBeLessThan(Infinity);
     expect(await readerSees(page), 'the list as the reader left it').toMatchObject({ blank: false, rows: left.sees.rows, title: BOARD });
+    await expectBarsKept(page, 'from the jump to the notice');
     const onLayer = await page.locator(ANY_LAYER).count() > 0;
     expect(await topRow(page, onLayer ? ANY_LAYER : MAIN), 'at the same place').toEqual(left.top);
 
@@ -137,6 +142,7 @@ for (const { name, on, typed } of JUMPS) {
     await quiet(page);
     expect(await pageSees(page), 'and still once PTT is back on it').toContain(articleBodyText(star));
     expect((await appBar(page)).title, 'under its own title').toBe(title);
+    await expectBarsKept(page, 'from the jump until PTT is back on the article');
 
     // The ★ article is read now; every other row is as it was.
     const rows = left.sees.rows.map(r => (r.includes(STARS[0]) ? r.replace(/ \+(?=\d{1,2}\/\d{2}$)/, ' ') : r));

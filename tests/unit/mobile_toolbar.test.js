@@ -1,5 +1,6 @@
 // 手機底部工具列的「這個畫面能做什麼」決策表（src/js/mobile_toolbar.js）。
 import {
+  mobileToolbarContext,
   toolbarContextFromFacts,
   sameToolbarContext,
   EMPTY_TOOLBAR_CONTEXT,
@@ -304,5 +305,39 @@ describe("openToolbarCompose (reply and post open the compose page, #208)", () =
     const core = { openCompose: vi.fn(() => true) };
     for (const n of ["push", "end", "help", "userListToggle"]) expect(openToolbarCompose(core, n)).toBe(false);
     expect(core.openCompose).not.toHaveBeenCalled();
+  });
+});
+
+// PttChrome keeps the page shown while it drives PTT through a prompt, a
+// message box or another board: its bars stay the page's (docs/mobile.md).
+describe("the page's bars during a run", () => {
+  const SHOWN = {
+    ...EMPTY_TOOLBAR_CONTEXT, search: ["title"], post: true, refresh: true, end: true,
+    appBar: { kind: "list", title: "Plain", subtitle: "", time: "", byline: "" }
+  };
+  const PROMPT = { 0: " 【板主:none】看板《Other》", 23: "搜尋 AID (文章代碼): " };
+  const core = (shown, keepsPage) => ({
+    mobile: true,
+    conn: { isConnected: true },
+    buf: { rows: ROWS, cols: 80, cur_x: 20, cur_y: 23, pageState: 0, getRowText: (row) => PROMPT[row] || "" },
+    view: { keepsPage: () => keepsPage },
+    _screenContext: shown,
+  });
+
+  test("every entry keeps its slot, greyed, under the page's own title", () => {
+    const ctx = mobileToolbarContext(core(SHOWN, true));
+    expect(ctx).toMatchObject({ appBar: SHOWN.appBar, held: true, locked: true, post: true });
+    expect(toolbarSlots(ctx)).toEqual(toolbarSlots(SHOWN));
+    expect(sameToolbarContext(ctx, SHOWN)).toBe(false);
+  });
+  test("once the page is no longer kept, PTT's screen tells again", () => {
+    const ctx = mobileToolbarContext(core({ ...SHOWN, held: true, locked: true }, false));
+    expect(ctx).toMatchObject({ held: false, locked: false });
+    expect(ctx.appBar).toMatchObject({ kind: "list", title: "Other" });
+  });
+  test("a menu or no page yet has no bars of its own to keep", () => {
+    const menu = { ...SHOWN, appBar: { ...SHOWN.appBar, kind: "menu", title: "主功能表" } };
+    for (const shown of [EMPTY_TOOLBAR_CONTEXT, menu])
+      expect(mobileToolbarContext(core(shown, true)).held).toBe(false);
   });
 });

@@ -8,14 +8,16 @@
 // What the reader must see (#478; CONCEPTS.md "Every page change stacks";
 // docs/easy-reading-list.md):
 // - the article the link names, within the article bound;
+// - A's name on the App Bar until the article's title takes its place;
 // - Back shows A's list within the Back bound, PTT not answering: the rows,
 //   the place and the unread marks it had; once PTT answers, nothing moves.
 // The reader-visible invariants (helpers/reader_invariants.js) hold
 // throughout.
 const { test, expect } = require('./fixtures');
 const { bootPhonePtt, tapAt, swipeList, listRests, watchFor, quiet } = require('../helpers/phone_ptt');
+const { recordBars, expectBarsPassTo } = require('../helpers/page_bars');
 const { BOUNDS, LATENCY_MS } = require('./journey');
-const { articleRowPattern, articleBodyText, expectArticleList, expectArticle, leaving, backToList } = require('./article_journeys');
+const { articleRowPattern, articleBodyText, articleTitle, expectArticleList, expectArticle, leaving, backToList } = require('./article_journeys');
 const { readerHasRowMatching, pageShows } = require('./page_predicates');
 
 const BOARD = 'Topics';
@@ -44,8 +46,10 @@ test('a link to an older article of the board whose list shows, then Back: the l
   expect(left.sees.rows.some(r => / \+\d{1,2}\/\d{2}$/.test(r)), 'unread articles show').toBe(true);
 
   await watchFor(page, 'article', pageShows, { arg: articleBodyText(OLDER), max: BOUNDS.ARTICLE_MS + 5000 });
+  await recordBars(page);
   await linkFromAnotherApp(page, BOARD, OLDER);
   await expectArticle(page, BOARD, OLDER);
+  await expectBarsPassTo(page, articleTitle(BOARD, OLDER), 'from the link to its article');
   await quiet(page);
   await backToList(page, left, systemBack);
   await quiet(page);

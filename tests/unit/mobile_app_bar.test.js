@@ -92,6 +92,25 @@ describe("appBarFromFacts", () => {
     expect(appBarFromFacts(f, { pageState: 1 })).toMatchObject({ kind: "boards", title: "看板列表" });
   });
 
+  // A jump by code over a board's list: PTT's search prompt, then its message
+  // box, under the board's own title row.
+  test.each([
+    ["the search prompt", LIST_ROW0, "搜尋 AID (文章代碼): #1abcdefg"],
+    ["a message box", LIST_ROW0, " ◆ 找不到這個文章代碼(AID)，可能是文章已消失或是看板不對            [按任意鍵繼續]"],
+    ["a board with no moderator", "【徵求中】      閒聊 天南地北          看板《Test》", "請輸入看板名稱："],
+  ])("%s over a board's list keeps the board's name, never a menu", (_, row0, foot) => {
+    const f = frame({ 0: row0, 23: foot });
+    for (const prev of [EMPTY_APP_BAR, { kind: "menu", title: "主功能表" }, { kind: "list", title: "Test" }])
+      expect(appBarFromFacts(f, { pageState: 2, prev })).toMatchObject({ kind: "list", title: "Test" });
+  });
+  // PTT drops 看板《X》 behind a long description (vs_draw_header).
+  test("the same with no board name in the title row: the title shown before stays", () => {
+    const prev = { kind: "list", title: "NoNameTest", subtitle: "" };
+    const f = frame({ 0: "【板主:nobody】  a description too long for the name", 23: "請輸入看板名稱：" });
+    expect(appBarFromFacts(f, { pageState: 2, prev })).toBe(prev);
+    expect(appBarFromFacts(f, { pageState: 2 })).toBe(EMPTY_APP_BAR);
+  });
+
   test("認不出的畫面（prompt／編輯器／過渡幀）沿用上一個，不閃爍", () => {
     const prev = { kind: "list", title: "Test", subtitle: "" };
     expect(appBarFromFacts(frame({ 0: "請輸入看板名稱：" }), { pageState: 2, prev })).toBe(prev);

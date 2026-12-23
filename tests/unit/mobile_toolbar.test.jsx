@@ -322,6 +322,19 @@ describe("依畫面的動作（文章／信件／文章列表）", () => {
     expect(core.view.sendKeyAsUser).toHaveBeenLastCalledWith("End");
   });
 
+  test("a page kept during a run: every button stays in its slot, greyed", () => {
+    const list = { push: false, search: ["title"], post: true, refresh: true, end: true };
+    const core = makeCore({ context: list });
+    renderBar(core);
+    const buttons = () => [...document.querySelector(".mobileToolbarBar").children];
+    const keys = buttons().map((b) => b.getAttribute("data-key"));
+    act(() => core.setContext({ ...list, held: true, locked: true }));
+    expect(buttons().map((b) => b.getAttribute("data-key"))).toEqual(keys);
+    expect(buttons().every((b) => b.disabled)).toBe(true);
+    act(() => core.setContext(list));
+    expect(buttons().some((b) => b.disabled)).toBe(false);
+  });
+
   test("格位固定：重整／到底／按鍵／更多在文章、列表、主功能表都在同一格", () => {
     const core = makeCore({ context: ARTICLE });
     renderBar(core);
