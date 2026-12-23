@@ -56,8 +56,11 @@ const missingCode = (page, board) => page.evaluate(board => {
   return code.slice(0, 7) + (code[7] === 'A' ? 'B' : 'A');
 }, board);
 
-// How the notice starts; the hint shown while PTT searches names the code too.
-const notFound = code => `找不到文章 #${code}`;
+// The notice, in the app's language for a jump on the same board; the hint
+// shown while PTT searches names the code too, so the whole text is awaited.
+const notFound = (page, on, code, key) => (on === BOARD
+  ? page.evaluate(({ key, code }) => window.__i18n(key).replace('{0}', `#${code}`), { key, code })
+  : `找不到文章 #${code}`);
 
 test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => window.__nativeGridGuard.hits.length), 'PTT\'s native screen never shows').toBe(0);
@@ -97,7 +100,7 @@ for (const { name, on, typed } of JUMPS) {
     expect(left.sees.rows.some(r => / \+\d{1,2}\/\d{2}$/.test(r)), 'unread articles show').toBe(true);
 
     const code = await missingCode(page, on);
-    await watchFor(page, 'notice', hintSays, { arg: notFound(code) });
+    await watchFor(page, 'notice', hintSays, { arg: await notFound(page, on, code, 'aidJump_notFound') });
     await jumpByCode(page, typed(code));
     expect(await watched(page, 'notice'), 'the notice names the code').toBeLessThan(Infinity);
     expect(await readerSees(page), 'the list as the reader left it').toMatchObject({ blank: false, rows: left.sees.rows, title: BOARD });
@@ -127,7 +130,7 @@ for (const { name, on, typed } of JUMPS) {
     const title = (await appBar(page)).title;
 
     const code = await missingCode(page, on);
-    await watchFor(page, 'notice', hintSays, { arg: notFound(code) });
+    await watchFor(page, 'notice', hintSays, { arg: await notFound(page, on, code, 'aidJump_notFoundArticle') });
     await jumpByCode(page, typed(code));
     expect(await watched(page, 'notice'), 'the notice names the code').toBeLessThan(Infinity);
     expect(await pageSees(page), 'the article stays').toContain(articleBodyText(star));
