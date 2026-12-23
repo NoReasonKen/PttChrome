@@ -19,6 +19,10 @@ const TOUCH_MIN_PX = 44;
 
 const items = (page) => page.locator('[data-sheet="help"] [data-help-item]');
 
+// The first cases start on a cold dev server; on one CPU core that alone can take
+// most of the default 60 s.
+test.describe.configure({ timeout: 120000 });
+
 test.describe('說明選單好讀（手機 bottom sheet）', () => {
   test.beforeEach(async ({ page }) => {
     await bootOffline(page, ptt);
@@ -107,7 +111,6 @@ test.describe('說明選單從手機文章列表要求（#222）', () => {
   test.skip(!nav, '缺 cchat-list-nav cassette');
 
   test('the sheet opens at the keypress and fills in place, at one height, over the list every frame', async ({ page }) => {
-    test.setTimeout(60000);
     await bootOffline(page, ptt);
     await replayListCassette(page, nav);
     await page.waitForFunction(() => window.__app.buf.pageState === 2);
@@ -147,6 +150,8 @@ test.describe('說明選單從手機文章列表要求（#222）', () => {
       window.__paintedFrame.add(sample);
     });
     await answerHelpKey(page, 'h\f');
+    // The character comes from the soft keyboard: #t takes text only while it is up.
+    await page.evaluate(() => window.__app.toggleSoftKeyboard());
     await page.locator('#t').focus();
     await imeCommit(page, 'h');
     await expect(page.locator('[data-sheet="help"] [data-help-pending-text]')).toBeVisible();
