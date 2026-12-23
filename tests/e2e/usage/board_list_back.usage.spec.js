@@ -12,12 +12,13 @@
 // (helpers/reader_invariants.js) hold throughout.
 const { test, expect } = require('./fixtures');
 const {
-  MAIN, bootPhonePtt, readerSees, shownRows, topRow, appBar, boardCard, cardWith, tapCard,
+  bootPhonePtt, readerSees, shownRows, topRow, appBar, boardCard, cardWith, tapCard,
   swipeList, scrollTop, listRests, androidBack, holdPtt, releasePtt, heldAnswers, watchFor, watched,
   expectContiguous, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS, classList, chatGroup } = require('./journey');
 const { readerHasRow, readerTopRowIs } = require('./page_predicates');
+const { boardInView } = require('./board_journeys');
 
 const CLASS_ROWS = classList(260);
 const CHAT_ROWS = chatGroup(90);
@@ -29,20 +30,6 @@ async function scrollToMiddle(page) {
   await swipeList(page, -400);
   await listRests(page);
   expect(await scrollTop(page), 'the list has moved off its first rows').toBeGreaterThan(300);
-}
-
-// The board in the middle of what the reader sees on the list.
-async function boardInView(page) {
-  const names = await page.locator(MAIN).first().evaluate(main => {
-    const view = main.querySelector('.listBodyView');
-    const r = view.getBoundingClientRect();
-    return [...view.querySelectorAll(':scope > .listCard[data-list-board]')].filter(c => {
-      const b = c.getBoundingClientRect();
-      return b.top >= r.top && b.bottom <= r.bottom && !/[目錄Σ]/.test(c.textContent);
-    }).map(c => c.getAttribute('data-list-board'));
-  });
-  expect(names.length, 'boards show on the list').toBeGreaterThan(2);
-  return names[Math.floor(names.length / 2)];
 }
 
 // The reader taps `board` on the list they see: its article list slides in
