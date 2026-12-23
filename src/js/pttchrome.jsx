@@ -522,6 +522,11 @@ export const App = function() {
     self.view.setEdgeHintBand(null);
   }, false);
 
+  // Capture phase: #t must be editable before this key's default action.
+  window.addEventListener('keydown', function(e) {
+    self.noteTerminalKeydown(e);
+  }, true);
+
   this.inputArea.addEventListener('paste', function(e) {
     self.onDOMPaste(e);
   });
@@ -1103,6 +1108,21 @@ App.prototype._applyInputMode = function() {
   var mode = inputModeFor({ mobile: this.mobile, softKeyboard: this.softKeyboard });
   if (mode) this.inputArea.setAttribute('inputmode', mode);
   else this.inputArea.removeAttribute('inputmode');
+  // Android raises the soft keyboard on return to a window whose focused element
+  // is a text field, and WebView counts #t as one whatever its inputmode says. A
+  // read-only field is none. No page event on leaving comes early enough to
+  // change that, so #t is read-only whenever nobody types into it.
+  this.inputArea.readOnly = !!this.mobile && !this.softKeyboard && !this._hardwareKeyboard;
+};
+
+// A key reaching the read-only #t is a hardware keyboard's (the soft keyboard is
+// down), and typed characters arrive through #t's input: make it editable.
+// Accepted limit: the first key of an IME composition on a hardware keyboard
+// arrives as a plain key.
+App.prototype.noteTerminalKeydown = function(e) {
+  if (e.target !== this.inputArea || !this.inputArea.readOnly) return;
+  this._hardwareKeyboard = true;
+  this._applyInputMode();
 };
 
 // 按鍵列訂閱手機狀態 fn(mobile, softKeyboard, selectMode)；回傳取消訂閱。
@@ -1134,6 +1154,8 @@ App.prototype.toggleSoftKeyboard = function() {
   // is a modal that takes the soft keyboard's text.
   if (!this.mobile || (this.modalShown && !inputPage(this))) return this.softKeyboard;
   this.softKeyboard = !this.softKeyboard;
+  // Closing the soft keyboard must leave #t read-only again.
+  if (this.softKeyboard) this._hardwareKeyboard = false;
   this._keyboardSeen = false;
   this._applyInputMode();
   this.inputArea.blur();

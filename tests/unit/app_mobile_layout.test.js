@@ -458,3 +458,113 @@ describe('App.onWindowResize({ immediate })', () => {
     expect(src.slice(i, i + 200)).toContain('app.onWindowResize({ immediate: true })');
   });
 });
+
+// Android raises the soft keyboard when the app returns to a window whose focused
+// element is a text field, inputmode or not. A read-only field is none, so #t is
+// read-only unless the reader is typing. The real keydown listener is covered by
+// the offline spec tests/e2e/offline/mobile_toolbar.offline.spec.js.
+describe('App mobile layout: #t is read-only outside typing', () => {
+  let input;
+  let vv;
+  const makeApp = ({ mode = 'on' } = {}) => {
+    const app = Object.create(App.prototype);
+    app.mobileLayoutMode = mode;
+    app.mobile = false;
+    app.softKeyboard = false;
+    app._keyboardSeen = false;
+    app.modalShown = false;
+    app._mobileListeners = new Set();
+    app.inputArea = input;
+    app.view = { setKeyboardInset: vi.fn() };
+    app.applyMobileLayout();
+    return app;
+  };
+  const keydown = (app, target = input) => app.noteTerminalKeydown({ target });
+  const setVV = (app, height) => {
+    vv.height = height;
+    app._onVisualViewport();
+  };
+
+  beforeEach(() => {
+    input = document.createElement('input');
+    document.body.appendChild(input);
+    vv = { height: 800, offsetTop: 0, scale: 1 };
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 800 });
+    vi.stubGlobal('visualViewport', vv);
+  });
+  afterEach(() => {
+    input.remove();
+    vi.unstubAllGlobals();
+    delete document.documentElement.clientHeight;
+    document.body.classList.remove('mobile-layout');
+    document.documentElement.style.removeProperty('--vv-kb-inset');
+    document.documentElement.style.removeProperty('--term-bottom-inset');
+  });
+
+  test('mobile: read-only, and inputmode stays none', () => {
+    makeApp();
+    expect(input.readOnly).toBe(true);
+    expect(input.getAttribute('inputmode')).toBe('none');
+  });
+
+  test('keyboard button: editable while the soft keyboard is up, read-only when closed by it', () => {
+    const app = makeApp();
+    app.toggleSoftKeyboard();
+    expect(input.readOnly).toBe(false);
+    expect(document.activeElement).toBe(input);
+    app.toggleSoftKeyboard();
+    expect(input.readOnly).toBe(true);
+  });
+
+  test('keyboard dismissed by the system: read-only again', () => {
+    const app = makeApp();
+    app.toggleSoftKeyboard();
+    setVV(app, 480);
+    setVV(app, 800);
+    expect(input.readOnly).toBe(true);
+  });
+
+  test('a hardware key makes #t editable, and it stays so', () => {
+    const app = makeApp();
+    keydown(app);
+    expect(input.readOnly).toBe(false);
+    app.applyMobileLayout();
+    expect(input.readOnly).toBe(false);
+  });
+
+  test('a key on another element changes nothing', () => {
+    const app = makeApp();
+    keydown(app, document.body);
+    expect(input.readOnly).toBe(true);
+  });
+
+  test('the keyboard button clears the hardware mark', () => {
+    const app = makeApp();
+    keydown(app);
+    app.toggleSoftKeyboard();
+    app.toggleSoftKeyboard();
+    expect(input.readOnly).toBe(true);
+  });
+
+  test('keys typed on the soft keyboard do not set the mark', () => {
+    const app = makeApp();
+    app.toggleSoftKeyboard();
+    keydown(app);
+    app.toggleSoftKeyboard();
+    expect(input.readOnly).toBe(true);
+  });
+
+  test('desktop: never read-only', () => {
+    const app = makeApp({ mode: 'off' });
+    expect(input.readOnly).toBe(false);
+    keydown(app);
+    expect(input.readOnly).toBe(false);
+  });
+
+  test('leaving mobile layout makes #t editable', () => {
+    const app = makeApp();
+    app.mobileLayoutMode = 'off';
+    app.applyMobileLayout();
+    expect(input.readOnly).toBe(false);
+  });
+});

@@ -45,6 +45,10 @@ Horizontal article gestures are an easy-reading behaviour and apply only to mobi
   內同步呼叫**（user activation）。被別的方式收起（Android 返回鍵）由 `App._onVisualViewport`
   偵測：看過 inset>0 之後回到 0 ⇒ `softKeyboard` 歸零、通知工具列（`onMobileChange(fn(mobile, kb, sel, ctrl))`）。
   「看過出現」是必要條件：剛按鍵盤鈕那幾幀鍵盤還沒升起。
+- **手機模式下 `#t` 平時是 `readOnly`**（`App._applyInputMode`；⌨ 開著、或 `#t` 收到過實體鍵盤的 keydown 才可編輯）：
+  Android 回到前景時只看焦點欄位是不是文字欄（WebView 不理 `inputmode`），是就自動彈鍵盤；唯讀欄位不算。
+  離開 App 時的網頁事件（`blur`、`visibilitychange`）都來得太晚，通知不到 Android，所以平時就要維持唯讀。
+  測試：`tests/unit/app_mobile_layout.test.js`、`tests/e2e/offline/mobile_toolbar.offline.spec.js`、`tests/e2e/android/apk.android.spec.js`。
 - 底部導覽（`src/components/MobileToolbar`，掛在 ContextMenu 內，`modalOpen` 時隱藏；Material bottom navigation，icon＝`@tabler/icons-react`）：
   - Fixed at `bottom: 0`, with `padding-bottom: var(--safe-bottom)`; the phone keyboard covers it rather than moving it. Bar height is `MOBILE_TOOLBAR_PX` (48), matching `.mobileToolbarBar`.
     **常駐 ⇒ 從列數扣**：`App._applyMobileGeometry` 用 `mobile_layout.mobileRowsHeight(h, safe)`（扣 App Bar＋工具列＋safe-area）算 rows；

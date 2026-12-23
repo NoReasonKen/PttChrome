@@ -113,6 +113,29 @@ describe("裝置資訊 log 的解析", () => {
   });
 });
 
+describe("parseImeAutoShows", () => {
+  const entry = (n, type, pkg, reason) =>
+    [
+      `      #${n} ${type} - STATUS_SUCCESS - ${pkg}:c394c3ce (400ms):`,
+      "        startTime=2026-01-01 00:00:00.000 (timestamp=1) ORIGIN_SERVER",
+      `        reason=${reason} PHASE_CLIENT_ANIMATION_FINISHED_SHOW`,
+      "        requestWindowName=not set",
+    ].join("\n");
+  const dump = [
+    "  mImeTrackerService#History:",
+    entry(1, "TYPE_SHOW", androidEnv.APK_PKG, "SHOW_AUTO_EDITOR_FORWARD_NAV"),
+    entry(2, "TYPE_HIDE", androidEnv.APK_PKG, "HIDE_SOFT_INPUT"),
+    entry(3, "TYPE_SHOW", "com.example.other", "SHOW_AUTO_EDITOR_FORWARD_NAV"),
+    entry(4, "TYPE_SHOW", androidEnv.APK_PKG, "SHOW_SOFT_INPUT"),
+    entry(5, "TYPE_SHOW", androidEnv.APK_PKG, "SHOW_AUTO_EDITOR_FORWARD_NAV"),
+  ].join("\n");
+
+  test("only this package's forward-navigation shows", () => {
+    expect(androidEnv.parseImeAutoShows(dump, androidEnv.APK_PKG)).toEqual([1, 5]);
+    expect(androidEnv.parseImeAutoShows("", androidEnv.APK_PKG)).toEqual([]);
+  });
+});
+
 // APK spec 用它判「App 在前景／被丟到背景／外部瀏覽器起來了」。
 describe("parseResumedPackage：前景 App", () => {
   test("Android 14 的 topResumedActivity", () => {
