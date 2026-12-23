@@ -14,8 +14,6 @@ import { parseBlacklist, parseTitleBlacklist } from "../../src/js/comment_parse"
 import {
   listRowUnread,
   listEntryOf,
-  findCurrentNum,
-  cursorHintFresh,
   paneWidthFor,
   SplitReader,
   SPLIT_MIN_PANE_PX,
@@ -99,60 +97,6 @@ describe("listEntryOf", () => {
   });
   test("● 游標（全形，蓋掉序號欄最前面兩格）⇒ 照樣讀出編號", () => {
     expect(listEntryOf("●" + listRow(8, "bob", "y").slice(2)).num).toBe(8);
-  });
-});
-
-describe("findCurrentNum：作者＋主題，先信開文前的游標", () => {
-  const entries = [
-    listRow(1, "alice", "[閒聊] 同一串"),
-    listRow(2, "bob", "[閒聊] 同一串", { mark: "R:" }),
-    listRow(3, "alice", "[閒聊] 同一串", { mark: "R:" }),
-    listRow(4, "dave", "[閒聊] 很長很長很長很長很長很長很長很長很長很長很…"),
-  ].map(listEntryOf);
-  test("唯一符合", () => {
-    expect(findCurrentNum(entries, { author: "Bob", title: "Re: [閒聊] 同一串" }, null)).toBe(2);
-  });
-  test("多個符合 ⇒ 用游標挑；游標不在符合者裡 ⇒ 不標", () => {
-    expect(findCurrentNum(entries, { author: "alice", title: "[閒聊] 同一串" }, 3)).toBe(3);
-    expect(findCurrentNum(entries, { author: "alice", title: "[閒聊] 同一串" }, 2)).toBeNull();
-  });
-  test("列表標題被截成 … 也認得", () => {
-    expect(
-      findCurrentNum(entries, { author: "dave", title: "[閒聊] 很長很長很長很長很長很長很長很長很長很長很長很長的標題" }, null)
-    ).toBe(4);
-  });
-  test("對不上（別人寫的、沒有作者）⇒ null", () => {
-    expect(findCurrentNum(entries, { author: "eve", title: "[閒聊] 同一串" }, 1)).toBeNull();
-    expect(findCurrentNum(entries, { author: null, title: "[閒聊] 同一串" }, 1)).toBeNull();
-  });
-  // PTT 的 T（bbs.c edit_title）只改 .DIR 的標題（modify_dir_lite），文章檔頭不動 ⇒ 改過標題的
-  // 文章，列表與檔頭的主題永遠對不上。
-  test("改過標題（列表≠檔頭）：游標可信、作者對得上 ⇒ 信游標", () => {
-    const edited = { author: "bob", title: "[閒聊] 改標題前" };
-    expect(findCurrentNum(entries, edited, 2, true)).toBe(2);
-    // 游標不可信（看過列表之後已經在文章裡換過篇）⇒ 不猜。
-    expect(findCurrentNum(entries, edited, 2, false)).toBeNull();
-    expect(findCurrentNum(entries, edited, 2)).toBeNull();
-    // 游標那篇是別人寫的 ⇒ 不是它。
-    expect(findCurrentNum(entries, edited, 1, true)).toBeNull();
-  });
-});
-
-describe("cursorHintFresh：開文前的游標只對看過列表後的第一篇可信", () => {
-  test("第一篇記下來；同一篇一直可信；換成別篇（原生鍵換文，沒經過列表）⇒ 不可信", () => {
-    const list = { board: "C_Chat", mode: "plain", cursorNum: 2 };
-    const a = { board: "C_Chat", author: "bob", title: "[閒聊] 改標題前" };
-    expect(cursorHintFresh(list, a)).toBe(true);
-    expect(cursorHintFresh(list, { ...a })).toBe(true);
-    expect(cursorHintFresh(list, { board: "C_Chat", author: "alice", title: "[閒聊] 下一篇" })).toBe(false);
-    // 換回第一篇：游標記的就是它，照樣可信。
-    expect(cursorHintFresh(list, a)).toBe(true);
-  });
-  test("沒有列表、沒有作者 ⇒ 不可信（也不記）", () => {
-    expect(cursorHintFresh(null, { author: "bob", title: "x" })).toBe(false);
-    const list = { cursorNum: 2 };
-    expect(cursorHintFresh(list, { author: null, title: "x" })).toBe(false);
-    expect(cursorHintFresh(list, { board: "C_Chat", author: "bob", title: "x" })).toBe(true);
   });
 });
 
@@ -356,6 +300,24 @@ describe("SplitReader：點一篇換過去", () => {
     read("C_Chat", "alice", "[閒聊] 第一篇");
     expect(split.state).toMatchObject({ visible: true, currentNum: 101, pendingNum: null });
     expect(split.state.entries.find((e) => e.num === 101).unread).toBe(false);
+  });
+  test("a row that may be either of twin articles opens, and the pane marks neither as this article or read", () => {
+    const { core, split, show, read, starts } = makeCore();
+    show(
+      listScreen([
+        listRow(101, "alice", "[閒聊] 第一篇", { type: "+", cursor: true }),
+        listRow(102, "bob", "[閒聊] 重複發文", { type: "+" }),
+        listRow(103, "bob", "[閒聊] 重複發文", { type: "+" }),
+      ])
+    );
+    read("C_Chat", "alice", "[閒聊] 第一篇");
+    split.openNum(103);
+    const { page, num } = starts[0].row.shown;
+    core.shownList.entering(page, num, false);
+    starts[0].onEnd({ ok: true });
+    read("C_Chat", "bob", "[閒聊] 重複發文");
+    expect(split.state).toMatchObject({ visible: true, currentNum: null, pendingNum: null });
+    expect(split.state.entries.filter((e) => e.unread).map((e) => e.num)).toEqual([101, 102, 103]);
   });
   test("失敗 ⇒ 清掉開啟中，目前這篇不變", () => {
     const { split, show, read, starts } = makeCore();
