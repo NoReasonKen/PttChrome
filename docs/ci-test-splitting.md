@@ -129,6 +129,10 @@ expected to wait until CodeQL's 40-second `actions` analysis ends. Removing that
 wait would need fewer offline or Android cells, each one longer, which the shard
 measurements above argue against.
 
+A pre-commit trial run that chose GitHub ([local validation](local-validation.md))
+takes up to five more slots for a few minutes; it counts the active jobs first and
+runs locally when it would have to wait too long.
+
 ## Android emulator
 
 Every cell owns an emulator and keeps one Playwright worker:
