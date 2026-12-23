@@ -40,6 +40,9 @@
 //   (the results stay), Q shows the article's info box. `boards[name]
 //   .comments` gives an article comment rows: { [id]: [text] }, where
 //   {aid:N} stands for `#<AID of article N> (<board>)`.
+//   `.headerTitles` gives an article a header title that differs from its
+//   list title, { [id]: title } (bbs.c#edit_title, `T`, changes only the
+//   list's).
 // - The main menu (menu.c#domenu, `home`): what the home dashboard sits on.
 //   Ctrl-Z f opens 原生我的最愛 (menu.c#ZA_Select), q or ← there goes back to
 //   the menu; `s` asks for a board name (bbs.c#do_select's prompt on row 2,
@@ -182,7 +185,8 @@ function pttModel(opts) {
   const boardOf = name => {
     if (boards[name]) return boards[name];
     const size = opts.boards?.[name]?.size ?? opts.boardSize;
-    const board = { name, articles: [], cursor: size, nextId: 1, words: [], comments: opts.boards?.[name]?.comments || {} };
+    const board = { name, articles: [], cursor: size, nextId: 1, words: [], comments: opts.boards?.[name]?.comments || {},
+      headerTitles: opts.boards?.[name]?.headerTitles || {} };
     board.make = () => {
       const n = board.nextId++;
       return { id: n, author: AUTHORS[n % AUTHORS.length], title: `[閒聊] ${name} topic ${n}`, date: `${1 + (n % 12)}/${String(1 + (n % 28)).padStart(2, '0')}`, mark: '+' };
@@ -234,7 +238,7 @@ function pttModel(opts) {
       const a = state.open;
       const rows = {
         0: `作者  ${a.author} (${a.author}) 看板 ${board.name}`,
-        1: `標題  ${a.title}`,
+        1: `標題  ${board.headerTitles[a.id] ?? a.title}`,
         2: '時間  Mon Jan  5 10:00:00 2026',
         4: `Body of article ${a.id} by ${a.author}.`,
         6: urlLine(board, a),

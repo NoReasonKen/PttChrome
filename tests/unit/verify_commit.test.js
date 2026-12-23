@@ -250,13 +250,24 @@ test.each(["held_list", "row_identity", "stack_list_layer"])(
   },
 );
 
-test.each(["page_route", "twin_rows"])(
-  "src/js/%s.js selects exactly the row locating specs", name => {
-    for (const { spec } of rowLocating) addFixture(spec);
+const articlePosition = [
+  ...rowLocating,
+  ...["mobile_read_marks", "mobile_next_article"].map(name => ({
+    project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+  })),
+  { project: "offline", spec: "tests/e2e/offline/next_article.offline.spec.js" },
+];
+
+test.each([
+  ["page_route", "row locating", rowLocating],
+  ...["article_position", "twin_rows", "shown_list", "stack_list_page"].map(name => [name, "article position", articlePosition]),
+])(
+  "src/js/%s.js selects exactly the %s specs", (name, _group, expected) => {
+    for (const { spec } of expected) addFixture(spec);
     addFixture(`src/js/${name}.js`);
-    expect(requiredOfflineSpecs(root)).toEqual(rowLocating);
+    expect(requiredOfflineSpecs(root)).toEqual(expected);
     validate(root, [], () => {});
-    expect(verifyReceipt(root).offlineSpecs).toEqual(rowLocating);
+    expect(verifyReceipt(root).offlineSpecs).toEqual(expected);
   },
 );
 

@@ -66,11 +66,27 @@ const offlineSpecGroups = [
   },
   {
     name: "row locating",
-    files: new Set(["src/js/page_route.js", "src/js/twin_rows.js"]),
+    files: new Set(["src/js/page_route.js"]),
     prefixes: [],
     specs: mobileSpecs([
       "mobile_row_locate", "mobile_twin_articles", "mobile_list_held_rows", "mobile_article_open_locate",
     ]),
+  },
+  {
+    // Which row an article stands on: the row opened on PTT, the row shown read in the kept list,
+    // and the row the next article follows.
+    name: "article position",
+    files: new Set([
+      "src/js/article_position.js", "src/js/twin_rows.js", "src/js/shown_list.js", "src/js/stack_list_page.js",
+    ]),
+    prefixes: [],
+    specs: [
+      ...mobileSpecs([
+        "mobile_row_locate", "mobile_twin_articles", "mobile_list_held_rows", "mobile_article_open_locate",
+        "mobile_read_marks", "mobile_next_article",
+      ]),
+      { project: "offline", spec: "tests/e2e/offline/next_article.offline.spec.js" },
+    ],
   },
   {
     name: "next article and jump by code",
