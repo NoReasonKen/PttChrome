@@ -6,12 +6,71 @@ Stage the intended changes, then run:
 yarn verify:commit --check build
 ```
 
-The entry formats staged files, runs the full unit suite and then each selected
-package script sequentially. Repeat `--check` for relevant non-unit coverage.
-Select coverage appropriate to the change and obtain authorization for heavy
-or live work under the project's existing test policy. Live E2E and recording
-commands use their separate explicit owner-authorized flow, not this entry.
-Omit additional checks only when no non-unit coverage is relevant.
+The entry formats staged files, then runs the full unit suite, each selected
+package script and the selected offline specs: the trial run of the change, on
+this machine or on GitHub Actions ([below](#where-the-trial-run-happens)). Repeat
+`--check` for relevant non-unit coverage and select what is appropriate to the
+change. Heavy work needs no authorization; it belongs on GitHub. Only live PTT
+does: live E2E and recording commands use their separate explicit
+owner-authorized flow, not this entry. Omit additional checks only when no
+non-unit coverage is relevant.
+
+## Where the trial run happens
+
+There are two queues, the shared local one and GitHub Actions. The entry
+estimates when each would finish, prints both estimates and the choice, and takes
+the earlier one:
+
+```
+Trial run: local about 14.2 min (runs ahead: 2, 9.0 min; own 5.2 min); GitHub about 4.7 min (jobs: 3 new, 6 active).
+Running on GitHub.
+```
+
+- **Local**: what is left of the run holding the queue, plus the runs in line, plus
+  this plan's own time, with everything run in turn.
+- **GitHub**: job setup plus the longest job of this plan, plus a wait when the
+  repository's running and queued jobs with the new ones exceed the account's 20.
+
+`--where local` or `--where github` decides instead (`--where auto` is the default).
+Locally the entry runs without asking GitHub when the local queue already gave it
+the turn. When `gh`, the network or the push is unavailable, `auto` says so and runs
+locally, and `--where github` fails. `test:integration` and `test:e2e:android` need
+Docker or an emulator, so a plan with them runs locally. The measured times behind
+the estimates are `trialTiming` in `scripts/trial-run.mjs`, with their sources.
+
+Both places run the same selection and lead to the same receipt; a failure anywhere
+leaves none.
+
+### The GitHub trial
+
+`scripts/trial-run.mjs` runs exactly the staged tree without committing on the task
+branch:
+
+1. Staged files are formatted, then `scripts/edit-guard.mjs --staged` and
+   `scripts/scan-credentials.mjs` (`--staged` and `--tracked`) check them. This is a
+   public repository, so nothing is pushed before they pass. **The pushed tree is
+   public while the trial runs**, and its commit stays reachable by SHA afterwards:
+   check the staged diff for private content before starting, as before a push.
+2. The tree becomes one commit on the merge base with `origin/dev`, so unpublished
+   commits and their messages stay local. Its author is neutral and its message is the
+   plan as JSON.
+3. The commit is pushed to `trial/<branch>-<first 12 digits of the tree>`, which starts
+   `.github/workflows/trial.yml`. That workflow validates the plan with the same
+   assertions as this entry and splits it (`splitTrial`) into at most five jobs beside
+   the plan job: the unit suite, the package scripts, one to three jobs of offline
+   specs, and the stress runs of new or changed specs. Jobs do not stop each other, and
+   a job in which no test ran fails. `build` runs with a placeholder Firebase key: the
+   workflow sees no secret, and its output is discarded.
+4. The entry prints the run's URL and waits, at most 60 minutes. A failure prints each
+   failed test with its first error and the command for the logs. A receipt is saved
+   only when every job of the plan succeeded and HEAD and the staged tree are unchanged.
+5. The ref is deleted whatever happened, Ctrl-C included, and an unfinished run is
+   cancelled. A killed entry can leave a ref; the next trial of the same branch deletes
+   it, and refs of other branches are never touched. A new trial of a branch cancels
+   its older run.
+
+Edit nothing staged while a trial runs: the receipt would not match. The local queue
+stays free for other sessions meanwhile.
 
 ## Exact offline coverage
 
@@ -67,6 +126,12 @@ retries, with a 20-minute limit per file. Any failed repeat or timeout fails
 validation and saves no receipt. The stress run replaces that file's single
 run when a group or `--offline-spec` also selects it.
 
+The pin covers Playwright, its workers and the browsers, not the dev server: the
+stress is about the spec's timing, and the first tests of a file start together, so
+they would otherwise also time a cold server sharing their CPU. `PTT_E2E_STRESS=1`
+gives the server all CPUs (`playwright.config.js`) and loads the app once before the
+first test (`tests/e2e/global-setup.js`).
+
 Only the touched spec files are stressed, not specs that depend on a touched
 helper, fixture or source. At most 5 files are stressed, in path order; any
 further touched spec runs once and is listed as over the cap. The plan prints
@@ -79,25 +144,28 @@ The receipt records stressed files in both `offlineSpecs` and
 the touched specs and rejects a receipt that lacks one of their runs or
 stress runs.
 
-The validation run holds the shared queue through unit, build, and each offline
+A local run holds the shared queue through unit, build, and each offline
 file. Only the held local queue grants the linked-worktree override. Each file
 uses this checkout's Playwright CLI and existing worker policy, requires a new
 development server instead of reusing port 8080, and cleans up only this
 checkout's server. Without a local queue, the existing worktree guard still
 applies; this command does not acquire ownership of other sessions' resources.
 
-The command does not commit, push, stage unrelated files or stash work. Unstaged
+The command does not commit on the task branch, push it, stage unrelated files or
+stash work. Unstaged
 tracked changes and nonignored untracked files are blockers: stage the intended
 files and handle unrelated work deliberately before validation.
 
-When this machine's shared queue script exists, the entry waits for that queue
-automatically. Calling it from an already queued command also works. Machines
+When this machine's shared queue script exists, a local run waits for that queue
+automatically and tells it how long the run should take. Calling it from an already
+queued command also works. Machines
 without the local queue script, including cloud/Windows checkouts, execute checks
 sequentially; this entry cannot coordinate other sessions there.
 
 Successful validation writes a local receipt in this worktree's Git directory.
-The receipt records HEAD and the staged tree, and is saved only if content stays
-unchanged through validation. The pre-commit hook retains file/credential guards
+The receipt records HEAD, the staged tree and where the tests ran (`where`, and for
+GitHub the run id and URL in `trial`), and is saved only if content stays unchanged
+through validation. The pre-commit hook retains file/credential guards
 and formatting, then requires a matching receipt. It does not run a second full
 unit suite. Any later content or HEAD change invalidates the receipt and requires
 validation again. A failed check removes the old receipt instead of allowing
@@ -109,4 +177,5 @@ Older receipts without an offline list remain valid for unrelated changes.
 
 This is a workflow guard, not tamper-proof security: a person able to modify
 local Git metadata or disable Git hooks can bypass it. CI remains independent
-confirmation, and owner acceptance is still required before pushing.
+confirmation. A change with something for the owner to test needs their acceptance
+before it ships; pushing its branch and opening a draft PR needs none.
