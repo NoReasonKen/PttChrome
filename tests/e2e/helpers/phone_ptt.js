@@ -181,8 +181,9 @@ function pttModel(opts) {
   const boards = {};
   const boardOf = name => {
     if (boards[name]) return boards[name];
-    const size = opts.boards?.[name]?.size ?? opts.boardSize;
-    const board = { name, articles: [], cursor: size, nextId: 1, words: [], comments: opts.boards?.[name]?.comments || {} };
+    const { size: count, pages, kept } = opts.boards?.[name] || {};
+    const size = pages != null ? pages * articlePage() : count ?? opts.boardSize;
+    const board = { name, articles: [], cursor: 1, nextId: 1, words: [], comments: opts.boards?.[name]?.comments || {} };
     board.make = () => {
       const n = board.nextId++;
       return { id: n, author: AUTHORS[n % AUTHORS.length], title: `[閒聊] ${name} topic ${n}`, date: `${1 + (n % 12)}/${String(1 + (n % 28)).padStart(2, '0')}`, mark: '+' };
@@ -191,6 +192,11 @@ function pttModel(opts) {
     // ★ rows (置底文, bbs.c#readdoent): listed after the newest article, with
     // no number.
     board.pinned = (opts.boards?.[name]?.pinned || []).map(title => ({ ...board.make(), title, pinned: true }));
+    // Where PTT puts the cursor on entry (read.c#i_read, NEWDIRECT): the last
+    // numbered article, or the place it kept for the board (getkeep), which
+    // can be a ★ row.
+    board.entryCursor = () => Math.max(1, board.articles.length + (kept ?? 0));
+    board.cursor = board.entryCursor();
     boards[name] = board;
     return board;
   };
@@ -507,7 +513,7 @@ function pttModel(opts) {
     state.board = boardOf(name);
     if (!fresh) {
       state.board.words = [];
-      state.board.cursor = state.board.articles.length;
+      state.board.cursor = state.board.entryCursor();
     }
     state.boardFrom = from;
     state.typed = '';
@@ -742,7 +748,7 @@ function pttModel(opts) {
     }
     if (token === '/') { state.typed = ''; state.surface = 'searchPrompt'; return; }
     if ((token === LEFT || token === 'q') && searching(board)) return leaveSearch(board, articles[board.cursor - 1]);
-    if (/^\d+\r$/.test(token)) board.cursor = Math.min(Math.max(1, parseInt(token, 10)), numbered);
+    if (/^\d+\r$/.test(token)) board.cursor = Math.min(Math.max(1, parseInt(token, 10)), numbered || 1);
     else if (token === 'Q') state.surface = 'listInfo';
     else if (token === '\x11') { state.surface = 'query'; state.queryUser = articles[board.cursor - 1].author; }
     else if (token === 'v') state.surface = 'markReadPrompt';
@@ -929,7 +935,11 @@ const readerSees = page => page.evaluate(() => window.__readerSees());
 // - `board`: start on this board's article list instead.
 // - `boards`: per board `{ size }`, its number of articles (default
 //   `boardSize`, 30), and `pinned`, the titles of its ★ rows (置底文), listed
-//   after its newest article. `notes`: boards that show an entry note first.
+//   after its newest article. `pages` instead of `size`: that many full pages
+//   of articles, so the ★ rows stand alone on the last page. `kept`: where
+//   PTT kept its cursor (read.c#getkeep), counted from the newest article: 1
+//   is the first ★ row, -60 sixty articles older. `size: 0` with `pinned`: a board of ★ rows only.
+// - `notes`: boards that show an entry note first.
 // - `polls`: boards that ask PTT's poll question on entry.
 // - `home`: `{ favorites }`, start on the main menu with the home dashboard
 //   over it, which reads 原生我的最愛 (these board names) the way it does on

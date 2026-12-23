@@ -1142,6 +1142,10 @@ TermView.prototype = {
           // 刻意不做：畫面要逐像素凍在交易開始的那一刻。
           if (lsSession && this.buf.listRenderMode === 'buffer')
             lsSession.applyScrollAfterRender();
+        } else if (held) {
+          // No window yet under an app-driven navigation (a link to a ★ article:
+          // PTT's page lists no numbered row, #481): the page shown stays (#157).
+          this._heldFrame = true;
         } else {
           // No window yet (header cache / buffer still empty — engage races):
           // mirror the native screen; the next clean-list settle re-renders.

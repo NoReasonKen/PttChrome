@@ -126,7 +126,7 @@ describe('ArticleHold', () => {
     expect(core.articleHold.retry()).toBe(true);
     expect(core.articleHold.held).toBe(false);
     expect(core.easyReading.settleFunctionMode).toHaveBeenCalled();
-    expect(core.listSession.endExternalNavigation).toHaveBeenCalledWith(undefined, true);
+    expect(core.listSession.endExternalNavigation).toHaveBeenCalledWith(undefined, true, false);
     expect(core.aidNavigation.refresh).not.toHaveBeenCalled();
   });
 
@@ -383,7 +383,7 @@ describe('ArticleHold', () => {
       expect(core.screenRefresh.refresh('pull')).toBe(true);
       expect(core.articleHold.held).toBe(false);
       expect(core.easyReading.settleFunctionMode).toHaveBeenCalled();
-      expect(core.listSession.endExternalNavigation).toHaveBeenCalledWith(undefined, true);
+      expect(core.listSession.endExternalNavigation).toHaveBeenCalledWith(undefined, true, false);
       expect(core.commandQueue.enqueue).not.toHaveBeenCalled();
       expect(core.aidNavigation.refresh).not.toHaveBeenCalled();
     });

@@ -1430,6 +1430,9 @@ export const en_US = {
   "list_emptyFriends": {
     "message": "No friends online"
   },
+  "list_pageBeforeTimeout": {
+    "message": "PTT did not answer with the articles before these. Pull down to refresh and retry."
+  },
   "list_unopenable": {
     "message": "This article can't be opened (deleted, locked or blacklisted)"
   },

@@ -407,7 +407,7 @@ AidNavigation.prototype = {
     // 卡在原生鏡像直到下一次開文）。身後的列表紀錄留著，回到同一份列表時還原。
     // An abandoned run's sessions stay parked under the article held for the
     // Back (abandon): leaving the hold releases them.
-    if (!this._abandoned) recordFor(this._core).releaseExternal(extra.landed ? { landed: true } : undefined);
+    if (!this._abandoned) recordFor(this._core).releaseExternal(extra.landed ? { landed: true, unchanged: true } : undefined);
     // A run started over an easy-reading article leaves the reader on it, held
     // (#209): the frames it held still show that article. Elsewhere PTT's
     // screen is shown as it is.
@@ -2564,7 +2564,7 @@ AidNavigation.prototype = {
     if (stays && left && this._stayOnMiss(run, left, origin, msg)) return;
     if (left) core.navigationStack?.jumpMissed?.(left, board);
     else if (core.homeDashboard?.state?.visible) core.articleGestures?.captureHomeLayer?.(board);
-    recordFor(core).releaseExternal({ landed: true });
+    recordFor(core).releaseExternal({ landed: true, unchanged: true });
     this._updateBackButton();
     if (!this._quietEnd) {
       this._hint('AID 跳文失敗：' + msg, 0, HINT_ERROR);
@@ -2601,7 +2601,7 @@ AidNavigation.prototype = {
     }
     if (!kept) {
       // The board's list then, with no page under it.
-      recordFor(core).releaseExternal({ landed: true });
+      recordFor(core).releaseExternal({ landed: true, unchanged: true });
       this._updateBackButton();
     }
     if (told) {

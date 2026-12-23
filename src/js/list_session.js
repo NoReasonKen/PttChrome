@@ -441,6 +441,19 @@ export function hasNumberedEntryRow(facts) {
   return false;
 }
 
+// A list page with ★ rows (置底文) and no numbered article (#481): the last
+// page of a board whose articles end on a page boundary (read.c#i_read lists
+// the ★ rows after them), or a board with ★ rows only.
+export function pinnedRowsOnly(facts) {
+  if (!facts || facts.kind !== 'clean-list' || hasNumberedEntryRow(facts)) return false;
+  for (let r = 3; r <= (facts.rows || 0) - 2; ++r) if (isStarRow(facts.rowTexts[r])) return true;
+  return false;
+}
+
+function isStarRow(text) {
+  return !!text && text.indexOf('★') >= 0 && isPinnedListRow(text);
+}
+
 // The online user list's key table (#199; the enumeration is the contract,
 // docs/easy-reading.md 「線上使用者」). From pttbbs talk.c#userlist_cmds and
 // the global keys it falls through to:
@@ -531,9 +544,19 @@ function landOnLayer(event, stay) {
     if (event.inFlightKind || event.layerSearch === 'running') return stay;
     return event.layerSearch === 'repeatable'
       ? { next: 'suspended', actions: ['repeat-layer-search'] }
-      : { next: 'active', actions: ['drop-search-context', 'resume-buffer', 'rebuild'] };
+      : event.pinnedOnly
+        ? { next: 'functionMode', actions: ['drop-search-context', 'page-before'] }
+        : { next: 'active', actions: ['drop-search-context', 'resume-buffer', 'rebuild'] };
   }
   return { next: 'active', actions: ['resume-layer'] };
+}
+
+// PTT's page of this board holds ★ rows only (pinnedRowsOnly, #481): it says
+// nothing of the rows held, which stay as the reader left them. With none
+// held, the list starts from the page before (_askPageBefore).
+function landOnPinnedRows(event, stay) {
+  if (event.boardNameMatch && event.holdsRows) return { next: 'active', actions: ['resume-in-place'] };
+  return event.inFlightKind ? stay : { next: 'functionMode', actions: ['page-before'] };
 }
 
 // States: idle → active ⇄ functionMode; active → opening → suspended → active.
@@ -563,6 +586,8 @@ function landOnLayer(event, stay) {
 //   'failed'      a failed check holds the frozen page (#158): no list settle
 //                 or probe releases it, only pull-to-refresh (retry). A screen
 //                 that leaves the list (an article, a menu) still takes over.
+//   'page-before' the list asked PTT for the page before one of ★ rows only
+//                 (#481) and takes over from its answer (_askPageBefore).
 //   null          沒有停泊（frozen 交易借用 functionMode 吸收 settle）。
 //
 // Returns { next, actions[] } — action names are interpreted by ListSession.
@@ -587,6 +612,8 @@ export function transitionListSession(state, event) {
       ) {
         return { next: 'active', actions: ['seed', 'start-fill'] };
       }
+      if (event.type === 'settle' && event.pinnedOnly && event.engageEligible)
+        return landOnPinnedRows(event, stay);
       return stay;
     }
 
@@ -597,6 +624,8 @@ export function transitionListSession(state, event) {
             // An empty user list (invariant 17a): the rows held are gone from
             // PTT's list, so the buffer starts over empty.
             if (event.emptyList) return { next: 'active', actions: ['rebuild'] };
+            // Another board's page of ★ rows only (#481).
+            if (event.pinnedOnly && !event.boardNameMatch) return landOnPinnedRows(event, stay);
             // 無編號列（getkeep 落在板尾 ⇒ 只剩置底文的短頁，不變量 17）：這一幀
             // 帶不進任何序號，rebuild 只會把 buffer 清成無錨點的死局。板名相同就
             // 續用現有 buffer；板名不同則連舊 buffer 都不能當畫面 → 顯性降級原生。
@@ -695,12 +724,13 @@ export function transitionListSession(state, event) {
         if (event.holdReason !== 'passthrough') return stay; // N1
         if (event.inFlightKind) return stay;
         if (event.kind !== 'clean-list') return stay;
-        if (!event.hasNumberedRow && !event.emptyList) return stay; // 不變量 17／17a
+        if (!event.hasNumberedRow && !event.emptyList && !event.pinnedOnly) return stay; // 不變量 17／17a
         if (!event.engageEligible) return stay;
         // A Back revealed this list's live layer and a route left the session
         // in the native mirror: the layer is the list, PTT's draw of it only
         // moved the cursor (#358).
         if (event.keepsLayer && event.boardNameMatch) return landOnLayer(event, stay);
+        if (event.pinnedOnly) return landOnPinnedRows(event, stay);
         // _enterFunctionMode 依不變量 15 清過 _boardName ⇒ B 類實務上一律 rebuild；
         // 那是對的（原生鍵可以改寫清單內容與編號空間）。快路徑留給保住板名的
         // 凍結交易（L1 的 native-inplace 走自己的 _resumeInPlace，不經這裡）。
@@ -722,14 +752,14 @@ export function transitionListSession(state, event) {
             // 回應可能 settle 兩次，第一個 settle 內容已新、游標還停在舊位置，
             // 在它上面 resume 會採用到錯的落點（游標跳列）。
             if (event.holdReason) return stay;
-            // 無編號列的落點無法 resume/rebuild（不變量 17）：繼續鏡像原生，
-            // 使用者原生翻一頁就會拿到有序號的幀再恢復好讀。An empty user
-            // list resumes (invariant 17a).
-            if (!event.hasNumberedRow && !event.emptyList) return stay;
+            // A page with no row to read (invariant 17) is not a landing. An
+            // empty user list resumes (invariant 17a).
+            if (!event.hasNumberedRow && !event.emptyList && !event.pinnedOnly) return stay;
             // Back from search results revealed the live layer of the list
             // they were searched from (#303): PTT's answer to the leave takes
             // over from it, as after an article.
             if (event.keepsLayer && event.boardNameMatch) return landOnLayer(event, stay);
+            if (event.pinnedOnly) return landOnPinnedRows(event, stay);
             // Content-decided exit. If the landed cursor row is an article we
             // already hold AND we are on the same board, the page overwrite (in
             // redraw) is enough; otherwise rebuild from the current page
@@ -813,9 +843,8 @@ export function transitionListSession(state, event) {
             // Same rule as functionMode: landed outside the buffer (pinned
             // cursor parses null num) or board changed → rebuild（畫面本來就要
             // 換一份，那時重新錨定才是對的）。
-            // 退文落點只剩置底文時同樣不能 re-seed（不變量 17）：停在原生鏡像
-            //（_handoffArticle 已把 renderMode 設 native），等下一幀。
-            if (!event.hasNumberedRow) return stay;
+            // A page with no row to read (invariant 17) is not a landing.
+            if (!event.hasNumberedRow && !event.pinnedOnly) return stay;
             // An article's animation over the article (#300, article_movie.js):
             // a frame that looks like a list is the movie's.
             if (event.pageHeld) return stay;
@@ -823,6 +852,7 @@ export function transitionListSession(state, event) {
             // the layer's rows, selection and reading position instead of
             // merging PTT's landing page; only the article read changes.
             if (event.keepsLayer && event.boardNameMatch) return landOnLayer(event, stay);
+            if (event.pinnedOnly) return landOnPinnedRows(event, stay);
             return event.landedNumInBuffer && event.boardNameMatch
               ? { next: 'active', actions: ['resume-in-place'] }
               : { next: 'active', actions: ['resume-buffer', 'rebuild'] };
@@ -1289,6 +1319,8 @@ export function ListSession(core, view, termBuf, queue) {
   // applyScrollAfterRender 還原 —— 這是不變量 6（prepend/evict 不動視窗）的
   // 原生捲動形式。
   this._scrollFrac = 0;
+  // The list an external sequence started over (beginExternalNavigation).
+  this._externalHeld = null;
   // 這一幀的錨由 action 指定（開文落地／End/Home／re-seed），不從 DOM 擷取。
   this._anchorOverride = false;
   // 待消費的「把某一列帶進視口」：{ pos, block, behavior }，見 _scheduleReveal。
@@ -1317,10 +1349,17 @@ export function ListSession(core, view, termBuf, queue) {
 ListSession.prototype = {
   // The first frame is already recognizable, but only screenSettled may seed
   // or send keys. Let the view keep the preceding page until that takeover.
+  // So does the page before one of ★ rows only, while it is asked for (#481),
+  // also when an article left lands there with no row held.
   awaitingPresentation: function() {
-    if (this.state !== 'idle' || !this._engageEligible()) return false;
+    if (this._holdReason === 'page-before') return true;
+    if ((this.state !== 'idle' && this.state !== 'suspended') || !this._engageEligible()) return false;
     const facts = this._collectFacts(null);
-    return transitionListSession(this.state, this._settleEvent(facts, null)).next === 'active';
+    // The frame is still an answer on its way: the command it answers is off
+    // the wire once it settles.
+    const event = Object.assign(this._settleEvent(facts, null), { inFlightKind: null });
+    const { next, actions } = transitionListSession(this.state, event);
+    return this.state === 'idle' ? next !== 'idle' : actions.includes('page-before');
   },
 
   // ---- settle pipeline -----------------------------------------------------
@@ -1507,6 +1546,9 @@ ListSession.prototype = {
       withinResumeGrace: performance.now() - this._resumedAt < RESUME_GRACE_MS,
       hasNumberedRow: hasNumberedEntryRow(facts),
       emptyList: !!facts.emptyList,
+      pinnedOnly: pinnedRowsOnly(facts),
+      // MODE_SELECT lists no ★ rows: a page of them is always the full list's.
+      holdsRows: !this._selectMode && this._holdsList(),
       engageEligible: this._engageEligible(),
       keepsLayer: !!layer,
       // The layer was revealed by a Back whose handoff follows its own route
@@ -1785,6 +1827,8 @@ ListSession.prototype = {
         this._layerSearch = null;
         this._resumeFromLayer(facts, this._keptLayer(this._landingKey(facts)));
         return this._presented();
+      case 'page-before':
+        return this._askPageBefore(facts);
       // PTT left the layer's results for a list of no search the app knows.
       case 'drop-search-context':
         return clearSearchResultsContext(this._core);
@@ -1872,12 +1916,24 @@ ListSession.prototype = {
     // over (an AID run, as Back from the mailbox jump brings PTT back, #325).
     const fromMail = !(opts && opts.toBoard) &&
       (this.isMailList() || (this.returningFromExternal() && this._externalFromMail));
+    // The list the reader sees, given back when the sequence ends without
+    // having changed it (_resumeHeldList). A sequence's second start keeps it.
+    const held = this.state === 'active' && this._boardName != null
+      ? {
+          board: this._boardName,
+          selectMode: this._selectMode,
+          pos: this.readingPosition(),
+          selectedNum: this._selectedNum,
+          selectedPinnedKey: this._selectedPinnedKey
+        }
+      : this._externalHeld;
     this.state = 'functionMode';
     const board = this._boardName ?? this._layerBoard;
     // 'external'：**永不自動解除**（不變量 N1）。序列途中的 clean-list 幀很多，
     // 命令與命令之間 inFlightKind 也會是 null ⇒ 讓靜置探針看到就會把別人的序列
     // 從中間截斷（deep link 跳文、長推文）。
     this._enterFunctionMode(null, { hold: 'external' });
+    this._externalHeld = held;
     this._externalFromMail = fromMail;
     // A park that fails leaves the sequence to run from where PTT's cursor
     // is: the sequence reads its own screens, and the list then returns to
@@ -1904,7 +1960,9 @@ ListSession.prototype = {
   // 已經解除 hold ⇒ 這裡什麼都不做。
   // landed：擁有者驗證過最後一步的落地幀（文章捷徑搜尋的結果列表，#86），回應的
   // 結尾已知 ⇒ 當場量這一幀，不等 RESUME_QUIET_MS。
-  endExternalNavigation: function(notice, landed) {
+  // unchanged: the sequence changed nothing on PTT's list (a jump by code that
+  // found no article): the list the reader sees stays (_resumeHeldList).
+  endExternalNavigation: function(notice, landed, unchanged) {
     if (this.state !== 'functionMode' || this._holdReason !== 'external') return;
     // A failed external transaction must remain explained after the native
     // mirror changes back to easy reading; the generic resume hint would hide it.
@@ -1913,6 +1971,7 @@ ListSession.prototype = {
     this._diag('listSession.externalEnd', {});
     if (landed) {
       this._cancelResumeProbe();
+      if (unchanged && this._resumeHeldList()) return;
       return this._tryResumeProbe(true);
     }
     // The route ended on the list a Back revealed the layer of (#358): the
@@ -1922,6 +1981,111 @@ ListSession.prototype = {
       return this._scheduleResumeProbe(0, true);
     }
     this._scheduleResumeProbe();
+  },
+
+  // An external sequence that changed nothing on PTT's list ended on the board
+  // whose list the reader sees (#481): its rows, place and selection stay as
+  // left, whatever rows PTT's page holds now. The next action on a row finds
+  // it in PTT as always. A list revealed by a Back is its layer's instead.
+  // Returns whether the list stays.
+  _resumeHeldList: function() {
+    const held = this._externalHeld;
+    if (!held || !this._holdsList() || !this._engageEligible()) return false;
+    const facts = this._collectFacts(null);
+    if (facts.kind !== 'clean-list' || !sameBoard(facts.boardName, held.board)) return false;
+    if ((listModeOf(facts) === 'select') !== held.selectMode || this._settleEvent(facts, null).keepsLayer) return false;
+    this._externalHeld = null;
+    this._externalResumeNotice = null;
+    recordFor(this._core).takeBehindList();
+    this._returnToPlace = false;
+    this._boardName = held.board;
+    this._layerBoard = null;
+    if (held.pos) {
+      this._topNum = held.pos.topNum;
+      this._topPinnedKey = held.pos.topPinnedKey;
+      this._scrollFrac = held.pos.scrollFrac;
+    }
+    this._selectedNum = held.selectedNum;
+    this._selectedPinnedKey = held.selectedPinnedKey;
+    this.state = 'active';
+    this._resumeInPlace(facts, { preserveSelection: true });
+    this._presented();
+    this._maybeFill();
+    return true;
+  },
+
+  // PTT's page of the board `facts` shows holds ★ rows only and no row of the
+  // board is held (#481: entering it where PTT kept its cursor, a link): the
+  // list starts from the page before, asked for once (read.c: Page Up from
+  // there lists the last numbered articles). PTT's frames are held meanwhile
+  // (awaitingPresentation), so the page or the loading page shown stays. A
+  // page still without a numbered row is a board of ★ rows only: they are the
+  // whole list, as the empty user list is (invariant 17a).
+  _askPageBefore: function(facts) {
+    const board = facts.boardName;
+    this._cancelResumeProbe();
+    this._breakChain();
+    this._queue.flushPendingKind('prefetch');
+    this._holdReason = 'page-before';
+    // Another board's list was shown: it stays until this one's rows are read.
+    if (this._renderMode === 'buffer') this._renderMode = 'frozen';
+    if (this._renderMode === 'frozen') this._armFrozenWatchdog();
+    this._setLoading(true);
+    const self = this;
+    const asking = () => this.state === 'functionMode' && this._holdReason === 'page-before';
+    this._enqueue({
+      keys: '\x1b[5~',
+      kind: 'page-before',
+      // At the list's top PTT answers Page Up with nothing.
+      fullRepaint: true,
+      expect: function(snap, landed) {
+        const list = landed.kind === 'clean-list' && sameBoard(landed.boardName, board);
+        return list && (hasNumberedEntryRow(landed) || pinnedRowsOnly(landed)) ? landed : false;
+      },
+      timeoutMs: CMD_PROBE_AFTER_MS,
+      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
+      hardTimeoutMs: CMD_HARD_MS,
+      onDone: function(landed) {
+        if (asking()) self._startFromPageBefore(Object.assign({}, landed, { wholeList: !hasNumberedEntryRow(landed) }));
+      },
+      onFail: function() {
+        if (!asking()) return;
+        const now = self._collectFacts(null);
+        if (pinnedRowsOnly(now) && sameBoard(now.boardName, board)) {
+          // PTT did not answer: the rows it shows are what can be read.
+          self._startFromPageBefore(now);
+          if (self._view.flashListHint) self._view.flashListHint(i18n('list_pageBeforeTimeout'), 4000, HINT_ERROR);
+          return;
+        }
+        // PTT shows something else, which decides as any screen does.
+        self._holdReason = null;
+        self._setLoading(false);
+        self._dispatch(self._settleEvent(now, null), now);
+        if (self.state === 'functionMode' && self._holdReason == null) {
+          self._holdReason = 'passthrough';
+          self._scheduleResumeProbe();
+        }
+      },
+      onFlushed: function() {
+        if (!asking()) return;
+        self._holdReason = 'passthrough';
+        self._setLoading(false);
+        self._scheduleResumeProbe();
+      }
+    });
+  },
+
+  // The list starts where entering a board does: its newest article on the
+  // page read is selected and in view. PTT's own cursor is on the page's first
+  // row.
+  _startFromPageBefore: function(facts) {
+    const newest = lastPageNum(facts);
+    const landing = newest == null ? facts : Object.assign({}, facts, { cursorRowNum: newest });
+    this.state = 'active';
+    this._fillTarget = readValuesWithDefault().easyReadingListPrefetchCount || 0;
+    this._runAction('resume-buffer', landing);
+    this._runAction('rebuild', landing);
+    this._serverNum = facts.cursorRowNum;
   },
 
   // The help menu was left without running an item (help_menu.noteScreen): the
@@ -2678,9 +2842,8 @@ ListSession.prototype = {
     if (!lines[abs]) return null;
     const num = (this._termBuf.listLineNums || [])[abs];
     if (num != null) return { num: num, pinnedKey: null };
-    // A pinned row is reached from a numbered one (_enqueuePinnedCursorSync).
     const pinnedKey = this._pinnedKeyAt(abs);
-    if (pinnedKey == null || bufferEdgeNum(this._termBuf.listLineNums, 1) == null) return null;
+    if (pinnedKey == null) return null;
     return { num: null, pinnedKey: pinnedKey };
   },
 
@@ -2918,6 +3081,7 @@ ListSession.prototype = {
     this._frozenStepBudgetMs = 0;
     // 落地前已經被別人接走（step 的 onDone 自己降級、cleanup、pref-off）⇒ 不碰。
     if (this.state !== 'functionMode' || this._renderMode !== 'frozen') return;
+    if (pinnedRowsOnly(landed) && this._engageEligible()) return this._askPageBefore(landed);
     if (landsOnList(landed) && this._engageEligible()) {
       this.state = 'active';
       this._resumeBuffer(landed);
@@ -2948,11 +3112,23 @@ ListSession.prototype = {
   },
 
   // Whether `facts` shows the list the buffer holds: its board and numbering
-  // space, with PTT's selection on a row the buffer has.
+  // space, with PTT's selection on a row the buffer has, or its page of ★ rows
+  // only (#481).
   _showsSameList: function(facts) {
     return sameBoard(facts.boardName, this._boardName) &&
-      listModeOf(facts) === (this._selectMode ? 'select' : 'plain') && facts.cursorRowNum != null &&
-      (this._termBuf.listLineNums || []).indexOf(facts.cursorRowNum) !== -1;
+      listModeOf(facts) === (this._selectMode ? 'select' : 'plain') &&
+      (facts.cursorRowNum != null
+        ? (this._termBuf.listLineNums || []).indexOf(facts.cursorRowNum) !== -1
+        : pinnedRowsOnly(facts) && this._holdsList());
+  },
+
+  // Whether the rows held can be shown as the list: a numbered row, which the
+  // reading at both ends starts from, or a list known whole (a board of ★ rows
+  // only). ★ rows alone are not: a run that passed through the board can have
+  // left them (a link to a ★ article).
+  _holdsList: function() {
+    return bufferEdgeNum(this._termBuf.listLineNums, 1) != null ||
+      (this._edgeUp && this._edgeDown && (this._termBuf.listLines || []).length > 0);
   },
 
   _scheduleLandingJudge: function() {
@@ -2974,7 +3150,8 @@ ListSession.prototype = {
     if (performance.now() - this._lastServerActivityAt < RESUME_QUIET_MS || this._queue.inFlightKind)
       return this._scheduleLandingJudge();
     const now = this._collectFacts(null);
-    if (landsOnList(now) && this._engageEligible()) {
+    const pinnedOnly = pinnedRowsOnly(now);
+    if ((landsOnList(now) || pinnedOnly) && this._engageEligible()) {
       this._landingHold = null;
       this.state = 'active';
       if (hold.dismissed && this._showsSameList(now)) {
@@ -2985,6 +3162,9 @@ ListSession.prototype = {
         // up: neither the selection nor the scroll follows it.
         this._dropPendingViewport('same-list');
         this._resumeInPlace(now, { preserveSelection: true });
+      } else if (pinnedOnly) {
+        this.state = 'functionMode';
+        this._askPageBefore(now);
       } else {
         this._resumeBuffer(now);
         this._runAction('rebuild', now);
@@ -4368,6 +4548,7 @@ ListSession.prototype = {
     // _lastReadTitle deliberately NOT reset: pttbbs's currtitle is per-login
     // global (readdoent compares it in every board), and a title key doesn't
     // depend on the number space. The seed frame re-teaches anyway.
+    this._externalHeld = null;
     this._view.resetListAccumulation();
     this._termBuf.listLines = [];
     this._termBuf.listLineNums = [];
@@ -4440,6 +4621,7 @@ ListSession.prototype = {
       this._userListResync = this._userListReturn;
     this._userListReturn = null;
     // _lastReadTitle kept: title keys are number-space independent (see _seed).
+    this._externalHeld = null;
     this._view.resetListAccumulation();
     this._termBuf.listLines = [];
     this._termBuf.listLineNums = [];
@@ -4511,10 +4693,10 @@ ListSession.prototype = {
     }
   },
 
-  // An empty user list (#199, invariant 17a) is the whole list: both edges are
-  // known, and no page is asked for.
+  // An empty user list (#199, invariant 17a) and a board of ★ rows only (#481)
+  // are the whole list: both edges are known, and no page is asked for.
   _markEmptyListEdges: function(facts) {
-    if (!facts || !facts.emptyList) return;
+    if (!facts || !(facts.emptyList || facts.wholeList)) return;
     this._edgeUp = true;
     this._edgeDown = true;
   },
@@ -5348,13 +5530,10 @@ ListSession.prototype = {
     this._enqueuePinnedCursorSync('open-pinned', enqueueEnter, fail);
   },
 
-  // 選取是置底列、且緩衝裡有編號列可當 jump 錨 ⇒ 走得了 _enqueuePinnedCursorSync。
-  // 緩衝沒有任何編號列只發生在極端情況（測試的空緩衝）；那時呼叫端維持舊行為。
+  // Whether the selection is a ★ row held, which _enqueuePinnedCursorSync can
+  // put PTT's cursor on.
   _canPinnedCursorSync: function() {
-    return (
-      this._selectedPinnedKey != null &&
-      bufferEdgeNum(this._termBuf.listLineNums, 1) != null
-    );
+    return this._selectedPinnedKey != null && this._pinnedIndexOf(this._selectedPinnedKey) !== -1;
   },
 
   // 把 server 真游標停到選取中的★置底列（`_beginOpenPinned` 原本的 1–3 腿抽出來，
@@ -5428,7 +5607,8 @@ ListSession.prototype = {
         },
         // fullRepaint: End on a cursor that is already at the bottom answers
         // with NOTHING (live-tested, see the header). Step 1's jump makes that
-        // unlikely, not impossible — the \f removes the case entirely.
+        // unlikely, not impossible — the \f removes the case entirely. On a
+        // board of ★ rows only (#481) there is no jump, and the \f answers.
         fullRepaint: true,
         timeoutMs: CMD_PROBE_AFTER_MS,
         probeTimeoutMs: CMD_PROBE_WINDOW_MS,
@@ -5437,6 +5617,7 @@ ListSession.prototype = {
         onFail: fail
       });
     };
+    if (anchor == null) return enqueueEnd();
     this._enqueue({
       keys: String(anchor) + '\r',
       kind: kindPrefix + '-jump',
@@ -5656,6 +5837,7 @@ ListSession.prototype = {
       this._boardName = this._externalGemKey;
     this._externalFromMail = false;
     this._externalGemKey = null;
+    this._externalHeld = null;
     this._dropPendingViewport('article');
     this._holdReason = null; // context change: the article releases the hold
     this._cancelResumeProbe();
@@ -5683,6 +5865,7 @@ ListSession.prototype = {
     this._layerBoard = null;
     this._externalFromMail = false;
     this._externalGemKey = null;
+    this._externalHeld = null;
     // 閱讀紀錄凍結：下面會清掉看板身分、鏡像期間也沒有列表視口 ⇒ 之後任何人問
     // 「使用者在看哪裡」都拿這一刻的視野（reading_record.freeze）。
     const pos = this.readingPosition();
@@ -6015,6 +6198,7 @@ ListSession.prototype = {
     this._fillPages = 0;
     this._lastReadTitle = null;
     this._prunePivotOverride = undefined;
+    this._externalHeld = null;
     this._view.resetListAccumulation();
     this._termBuf.listLines = [];
     this._termBuf.listLineNums = [];

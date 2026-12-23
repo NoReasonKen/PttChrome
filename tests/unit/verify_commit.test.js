@@ -205,7 +205,7 @@ const geometrySpecs = () => ["mobile_prepared_list", "mobile_article_exit", "mob
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 const heldList = ["mobile_stack_reconnect", "mobile_list_repost_rows", "mobile_compose_post_return", "mobile_row_locate",
-  "mobile_twin_articles"].map(name => ({
+  "mobile_twin_articles", "mobile_pinned_only_page"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 const rowLocating = ["mobile_row_locate", "mobile_twin_articles", "mobile_list_held_rows", "mobile_article_open_locate"].map(name => ({
@@ -272,13 +272,15 @@ test("src/js/home_dashboard.js selects exactly the home dashboard over routes sp
   expect(verifyReceipt(root).offlineSpecs).toEqual(homeOverRoutes);
 });
 
-test("src/js/aid_navigation.js selects the specs of a jump by code to a missing article and from a list", () => {
+test("src/js/aid_navigation.js selects the specs of a jump by code to a missing article, from a list and on a page of pinned rows", () => {
   const missBox = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_aid_miss_box.offline.spec.js" };
   const listUnread = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_jump_list_unread.offline.spec.js" };
+  const pinnedOnly = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_pinned_only_page.offline.spec.js" };
   addFixture(missBox.spec);
   addFixture(listUnread.spec);
+  addFixture(pinnedOnly.spec);
   addFixture("src/js/aid_navigation.js");
-  expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining([missBox, listUnread]));
+  expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining([missBox, listUnread, pinnedOnly]));
 });
 
 test("src/js/term_view.js selects the floating tools specs and the poll hint spec once", () => {
