@@ -171,6 +171,7 @@ function makeCore() {
       },
       getRowText: (r) => frame.rowTexts[r],
       addEventListener: (name, fn) => name === "screenSettled" && settled.push(fn),
+      whenSettled: (fn) => fn(),
     },
     view: {
       _articleBoard: null,
@@ -1136,6 +1137,44 @@ describe("NextArticle：開下一篇途中按返回", () => {
     expect(t.next.whenAbandonSettled(() => {})).toBe(false);
     vi.advanceTimersByTime(1000);
     expect(t.starts).toHaveLength(1);
+  });
+
+  // PTT's rows just written are not decoded yet, and look like no list (#433).
+  test("按返回時 PTT 的重畫還沒進畫面 ⇒ 等畫面穩定才判斷 PTT 在不在列表上", () => {
+    const t = backCore();
+    t.next.open();
+    Object.assign(t.hold, { held: true, cover: { el: null, appendEnd: () => {} } });
+    t.starts[0].onEnd({ ok: false, missed: true });
+    const settles = [];
+    t.core.buf.whenSettled = (fn) => settles.push(fn);
+    const owner = t.next.abandon();
+    const after = vi.fn();
+    owner.whenAbandonSettled(after);
+    expect(after).not.toHaveBeenCalled();
+    t.hold.onList = true;
+    settles.forEach((fn) => fn());
+    expect(after).toHaveBeenCalledWith({ on: "left" });
+  });
+
+  // The connection may close first: the settle then comes late, and is the
+  // earlier Back's alone.
+  test("等畫面穩定的途中又開一篇、又按返回 ⇒ 晚到的穩定只結算前一次，不碰後一次", () => {
+    const t = backCore();
+    t.next.open();
+    Object.assign(t.hold, { held: true, cover: { el: null, appendEnd: () => {} } });
+    t.starts[0].onEnd({ ok: false, missed: true });
+    const settles = [];
+    t.core.buf.whenSettled = (fn) => settles.push(fn);
+    const first = t.next.abandon();
+    expect(first.pending).toBe(true);
+    Object.assign(t.hold, { held: false, cover: null });
+    t.next.open();
+    t.core.aidNavigation.active = true;
+    const second = t.next.abandon();
+    expect(second).toBeInstanceOf(OpenOwner);
+    settles.forEach((fn) => fn());
+    expect(first.result).toEqual({ on: "elsewhere" });
+    expect(second.pending).toBe(true);
   });
 
   test("下拉重新整理重開這篇的途中 ⇒ 叫停，不放掉 hold", () => {

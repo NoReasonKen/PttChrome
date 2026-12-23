@@ -31,7 +31,7 @@ function setup() {
   const logs = [];
   const hints = [];
   const buf = new EventTarget();
-  Object.assign(buf, { pageState: 2, listRenderOwner: null });
+  Object.assign(buf, { pageState: 2, listRenderOwner: null, whenSettled: fn => fn() });
   const core = {
     buf, conn: Object.assign(new EventTarget(), { isConnected: true }),
     view: { flashListHint: (text, ms, level) => hints.push([text, level]), setListLoading: () => {} },
@@ -137,6 +137,25 @@ test('a layer stalled by a silence while deferred ends once a retry brings PTT t
   vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS + 10);
   expect(h.stack.handoff.stalled).toBe(true);
   h.stack.handoff.resume();
+  h.stack.pagePresented(PAGE.BOARD_LIST);
+  vi.advanceTimersByTime(HANDOFF_IDLE_MS + 10);
+  expect(h.stack.handingOff).toBe(false);
+  expect(sends).toEqual(['deferred', 'finish']);
+}));
+
+// The layers stay over a disconnect (#348). The open or the screen the Back
+// waited for may still settle afterwards: nothing is sent for it.
+test('the connection closes while deferred: the late Back is not sent, and the layer ends once PTT is brought to its page', () => withTimers(() => {
+  const h = setup();
+  const sends = [];
+  leave(h, sends);
+  const handoff = h.stack.handoff;
+  handoff.awaitConnection();
+  handoff.sendReady(() => { sends.push('back'); return true; });
+  vi.advanceTimersByTime(100);
+  expect(sends).toEqual(['deferred']);
+  handoff.reconnected();
+  handoff.resume();
   h.stack.pagePresented(PAGE.BOARD_LIST);
   vi.advanceTimersByTime(HANDOFF_IDLE_MS + 10);
   expect(h.stack.handingOff).toBe(false);
@@ -327,6 +346,36 @@ describe('Back from the article a next article\'s open was left over', () => {
     vi.advanceTimersByTime(1000);
     expect(commands.map(c => c.keys)).toEqual(['']);
     expect(hold.held).toBe(false);
+  }));
+
+  // No open under way: the Back waits only for PTT's screen to settle, which
+  // may come with the login screens of the next connection (#433).
+  test('the connection closes while a held article\'s Back waits for the screen: the late settle sends nothing', () => withTimers(() => {
+    const { core, stack, articles, hints } = articleSetup();
+    stack.enterAbandoned(PAGE.ARTICLE);
+    const commands = [];
+    const settles = [];
+    Object.assign(core.buf, { rows: ROWS, cols: 80, getRowText: row => BOX[row] || '', whenSettled: fn => settles.push(fn) });
+    core.commandQueue = { enqueue: cmd => commands.push(cmd) };
+    core.noteUserAction = () => {};
+    core.setModalOpen = () => {};
+    const hold = core.articleHold = new ArticleHold(core);
+    hold.held = true;
+    const gestures = core.articleGestures = Object.assign(Object.create(ArticleGestures.prototype), {
+      core, stack, exitLevel: PAGE.ARTICLE, exitHeld: true, exitOpen: null, exitOwner: null,
+      exitBelow: { layer: articles, board: 'Topics', list: 'full' }
+    });
+    gestures._handoff(0);
+    expect(stack.handoff.deferred).toBe(true);
+    expect(settles).toHaveLength(1);
+    stack.handoff.awaitConnection();
+    hold.reset();
+    settles[0]();
+    vi.advanceTimersByTime(1000);
+    expect(commands).toEqual([]);
+    expect(hints).toEqual([]);
+    expect(stack.handoff.offline).toBe(true);
+    expect(stack.shownLayer()).toBe(articles);
   }));
 });
 

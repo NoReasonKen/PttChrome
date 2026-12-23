@@ -69,6 +69,7 @@ function setup(read = READ_ALICE) {
       },
       getRowText: (r) => frame.t[r],
       addEventListener: (name, fn) => name === "screenSettled" && (settled = fn),
+      whenSettled: (fn) => fn(),
     },
     view: { mainDisplay: main, screenRoot, chh: 20, _articleBoard: null, currentLineIndex: () => 40 },
     commandQueue: { idle: true },

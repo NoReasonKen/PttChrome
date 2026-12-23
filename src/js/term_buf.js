@@ -1137,6 +1137,19 @@ TermBuf.prototype = {
         this._settleTimer || this.inSyncUpdate);
   },
 
+  // `fn()` once the screen can be read: at once, or, while data PTT sent is
+  // still being taken in, at the settle that follows it. Until then the rows
+  // may be half written, their Big5 text undecoded and pageState still the
+  // screen's before (notify), so what they show tells nothing of where PTT is.
+  whenSettled: function(fn) {
+    if (!(this._serverActivity || this.posChanged || this._settleTimer)) return void fn();
+    const settled = () => {
+      this.removeEventListener('screenSettled', settled);
+      fn();
+    };
+    this.addEventListener('screenSettled', settled);
+  },
+
   queueUpdate: function(directupdate) {
     // BSU 期間不排重繪。注意這道閘門刻意放在 queueUpdate 而**不是** notify：
     // queueUpdate 是所有 server 寫入路徑的共同出口，而 notify() 另有本地重繪的
