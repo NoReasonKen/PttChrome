@@ -3,6 +3,7 @@ const { bootGestureArticle, beginArticleTouch: beginRealTouch, revealArticleDraw
 const { waitRectStable } = require('../helpers/layout');
 const { MAIN, ARTICLE_CARD, bootArticleListAtCard, waitArticleOpened, listActive } = require('../helpers/stack_routes');
 const ptt = require('../helpers/ptt');
+const { attachJson } = require('../helpers/attach_json');
 
 // Every contact here runs on the helper's virtual clock, so the 450 ms long-press
 // rule sees 16 ms per move however slow the harness is between moves.
@@ -93,7 +94,7 @@ for (const operation of ['drawer', 'article', 'returned article list']) {
           });
           samples.push({ finger: distance, surface: Math.round(await surfaceMotion(page, operation, main)) });
         }
-        await testInfo.attach('diagonal-progress', { body: JSON.stringify(samples), contentType: 'application/json' });
+        await attachJson(testInfo, 'diagonal-progress', samples);
         expect(samples).toEqual(samples.map(({ finger }) => ({ finger, surface: angle < 40 ? Math.max(0, finger - 16) : 0 })));
         await contact.release({ cancel: operation !== 'drawer' });
         if (operation === 'drawer') {

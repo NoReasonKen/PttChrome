@@ -43,6 +43,34 @@ test("bounds many failures and giant lines instead of printing the complete log"
   expect(result).toContain("omitted");
 });
 
+test("keeps Gradle's cause chain when earlier errors have used up the excerpt budget", () => {
+  const stamp = (line) => `2026-01-01T00:00:00.0000000Z ${line}`;
+  const log = [
+    ...Array.from({ length: 200 }, (_, i) => `Error: noise ${i}`),
+    "FAILURE: Build failed with an exception.",
+    "",
+    "* What went wrong:",
+    "Execution failed for task ':app:checkClasses'.",
+    "> Could not resolve all files for configuration ':app:runtimeClasspath'.",
+    ...Array.from({ length: 30 }, (_, i) => `   > nested cause ${i}`),
+    "      > Could not HEAD 'https://repo.example.invalid/library.jar'.",
+    "         > Received status code 429 from server: Too Many Requests",
+    "",
+    "* Try:",
+    "> Run with --stacktrace option to get the stack trace.",
+    "BUILD FAILED in 35s",
+    ...Array(80).fill("Post job cleanup."),
+  ].map(stamp).join("\n");
+  const result = summarizeJobLog(log);
+  expect(result).toContain("* What went wrong:");
+  expect(result).toContain("Execution failed for task ':app:checkClasses'.");
+  expect(result).toContain("Could not HEAD");
+  expect(result).toContain("Received status code 429 from server: Too Many Requests");
+  expect(result).not.toContain("nested cause 5\n");
+  expect(result).toContain("noise 0");
+  expect(result.split("\n").length).toBeLessThanOrEqual(160);
+});
+
 test("keeps both ends of an unusually long failure line", () => {
   const result = summarizeJobLog(`Error: request failed ${"x".repeat(4000)} received status 403`);
   expect(result.length).toBeLessThanOrEqual(180);
