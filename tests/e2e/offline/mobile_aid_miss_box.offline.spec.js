@@ -195,8 +195,8 @@ test('the jump from a board\'s list to a missing article of a board with a poll 
 });
 
 // PTT asks both boards' poll questions, the jump's and, on the walk back, the
-// list's own: each board is named once, neither hint lost to the other.
-test('the same jump from the list of a board with a poll of its own: both boards are named', async ({ page }) => {
+// list's own. The reader never left that list: only the jump's board is named.
+test('the same jump from the list of a board with a poll of its own: only the jump\'s board is named', async ({ page }) => {
   await boot(page);
   await openFromHome(page, 'Voting');
   const [voting, polled] = [await pollHintText(page, 'Voting'), await pollHintText(page, 'Polled')];
@@ -208,7 +208,10 @@ test('the same jump from the list of a board with a poll of its own: both boards
   await missNotice(page, aid);
   await pttOn(page, 'articleList', 'Voting');
   await routeIdle(page);
-  await expect.poll(async () => (await hintLog(page)).filter(h => POLL_HINT.test(h.t)).map(h => h.t), { timeout: 15000 }).toEqual([polled, voting]);
+  await quiet(page);
+  await expect.poll(async () => (await hintLog(page)).filter(h => POLL_HINT.test(h.t)).map(h => h.t), { timeout: 15000 }).toEqual([polled]);
+  // Nothing waits behind it: hints show in turn (flashListHintNext).
+  expect(await page.evaluate(() => (window.__app.view._nextHints || []).map(h => h.msg)), 'no word of the poll of the board the reader stayed on').toEqual([]);
   await seesList(page, 'Voting');
   expect(await guardHits(page), 'no native frame').toBe(0);
 });

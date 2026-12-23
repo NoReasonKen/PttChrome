@@ -81,7 +81,9 @@ screen: a jump by code to a missing article leaves the reader on the page it
 was made from (#461) while the hint names the jump's board. The name is the one
 PTT's list title spells; an entry that lands on no article list says
 「這個看板…」 (`boardPoll_runningThis`). Waiting hints with the same text, so of
-the same board, show once; two boards' hints both show. Voting stays on
+the same board, show once. When the app walks PTT back under the page the reader
+stayed on after such a jump, the poll question of that page's board is declined
+with no hint. Voting stays on
 PTT's own screens with easy reading off.
 `b` (進板畫面) is followed by the same question (`bbs.c#b_notes`): the board
 entry screen's page declines it on its way back (`board_notes.js` `decide`),

@@ -370,8 +370,7 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   // The run in flight reports its end to its caller alone (selectArticle's quiet).
   this._quietEnd = false;
   // The walk back under a page a missing article left in place (#461):
-  // `_missedBack` while it starts, `_quietBack` while it runs: true, or
-  // the board whose declined poll the jump told of, not told again.
+  // `_missedBack` while it starts, `_quietBack` while it runs.
   this._missedBack = false;
   this._quietBack = false;
   // The openRow run whose row PageRoute.locate looks for now, or null.
@@ -1351,9 +1350,9 @@ AidNavigation.prototype = {
       this._updateBackButton();
       const board = '已回到 ' + address.board + ' 看板';
       if (!this._quietBack) this._hint(revealed ? board : board + '，游標停在原文章（按 Enter 開啟）', 6000);
-      // A poll of the board _stayOnMiss just named is not told twice.
-      if (result.declinedPoll && !(typeof this._quietBack === 'string' && sameBoard(this._quietBack, address.board)))
-        pollHint(this._view, address.board);
+      // The reader never left the page a quiet walk returns PTT to, so the
+      // poll question PTT asks on its way is not told of.
+      if (result.declinedPoll && !this._quietBack) pollHint(this._view, address.board);
       this._endRun({ ok: true });
       return;
     }
@@ -2592,7 +2591,7 @@ AidNavigation.prototype = {
     const presentation = this._jumpPresentation;
     this._jumpPresentation = { covered: presentation.covered };
     this._endRun({ ok: false, error: msg, missed: true, stayed: true });
-    this._missedBack = poll || true;
+    this._missedBack = true;
     let kept = false;
     try {
       kept = !!core.articleGestures.keepMissed(left, run.target.board, back);
