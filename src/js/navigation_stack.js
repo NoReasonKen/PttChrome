@@ -1081,7 +1081,7 @@ export class NavigationStack {
     if (!shown) return null;
     const appBar = shown.appBar || EMPTY_TOOLBAR_CONTEXT.appBar;
     const h = this.handoff;
-    if (h?.layer && h.toolbar) return { ...h.toolbar, appBar, locked: false };
+    if (h?.layer && h.toolbar) return { ...h.toolbar, appBar, locked: false, held: false };
     const push = this.showsArticleLayer() && commentBarEnabled(readValuesWithDefault());
     const refresh = this.refreshesRevealed();
     return { ...EMPTY_TOOLBAR_CONTEXT, appBar, push, refresh, locked: true };

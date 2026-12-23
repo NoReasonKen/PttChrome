@@ -461,6 +461,15 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
   與 `_articleAuthor/_articleBoard` 同一個檔頭事件記；副標＝看板）；文章列表（listOwner 或 `boardListContextKind==='article-list'`；
   row 0 是 `【板主:x】` ⇒ 必須先於 menu）→ `parseBoardName`；看板列表 → row 0【X】；其他 row 0【X】（`screen_titles.parseHeaderTitle`）→ menu；
   都不是 ⇒ 沿用 prev（不閃）。
+- A board's title row (`isBoardTitleRow`: 【板主:x】 or 【徵求中】) under a prompt or a message box is that board's list, never
+  a menu.
+- **The page's bars during a run** (PR #489): while the app keeps the reader's page on screen and drives PTT elsewhere (a jump by
+  article code, a route back, a board search, an operation over an article), the App Bar and every toolbar entry stay that
+  page's, the entries greyed in their slots, until the run ends. PTT's screens in between are not the page shown.
+  `term_view.keepsPage()` (the last frame was held for a run over the page) decides; `mobile_toolbar.heldPageContext` builds
+  the context (`held`), for `ArticleHold.run` too; `term_view.navigationEnded` computes the bars again. A new kind of run
+  belongs in `term_view._runOverPage`. Guarded by `mobile_run_page_bars.offline.spec.js`, which records every state
+  (`tests/e2e/helpers/page_bars.js`), and `tests/unit/mobile_toolbar.test.js`.
 - A gem directory (a board's digest, #325, docs/easy-reading.md 「看板文摘」) is a list of its own: title 「文摘」 at the
   digest's root and a nested directory's own title (its ◆ dropped), the board as subtitle (`gemBar`). The row 0 title
   that `mailAlert` replaces with 你有新信件 comes from the stack's record of the directory opened (`opts.gemTitle`).
@@ -509,7 +518,7 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
     `tests/unit/article_hold.test.js`.
 - **Operations over the article** (#209): copying the article's link (`Q`), a long comment, a jump by article code and
   logging out drive PTT through native screens. `ArticleHold.run(source)` keeps the article on screen meanwhile (every
-  grid frame, the list on the way included, is held) with the App Bar locked; `done` lands back at the reading position,
+  grid frame, the list on the way included, is held) with its bars ("The page's bars during a run", above); `done` lands back at the reading position,
   `fail` holds the article with the cause, as above. A failed logout keeps the article with 「登出失敗：…，下拉重新整理以重試。」.
   Replying runs the same way from the compose page (#208, `docs/compose.md`). Guarded by `tests/e2e/offline/mobile_article_operations.offline.spec.js` and
   `tests/unit/article_hold.test.js`.

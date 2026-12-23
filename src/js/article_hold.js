@@ -11,7 +11,7 @@ import { refreshTargetOf } from './screen_refresh';
 import { searchGateFacts } from './article_search';
 import { atPagerStatusRow } from './long_push_gate';
 import { parsePagerFooterContext } from './string_util';
-import { EMPTY_TOOLBAR_CONTEXT } from './mobile_toolbar';
+import { EMPTY_TOOLBAR_CONTEXT, heldPageContext } from './mobile_toolbar';
 import { recordFor } from './reading_record';
 import { reportBug } from './bug_event';
 import { KEY_LEFT, PRESS_ANY_KEY_RE, boardListOnScreen, titleList } from './page_route';
@@ -65,6 +65,8 @@ export class ArticleHold {
     // A copy of the article over the reading area for an operation that opens
     // it again (run's opts.cover), or null.
     this._runCover = null;
+    // The article's toolbar context when the operation started.
+    this._runContext = null;
     // The gem directory the article held, or the one the operation runs
     // over, is a gem item of (#325), or null: taken before the list session
     // is parked, which lets the directory go.
@@ -94,6 +96,7 @@ export class ArticleHold {
     this._runGemKey = gemItemKey(core);
     if (opts && opts.cover) this._runCover = coverWithArticle(core.view);
     this.appBar = core._screenContext?.appBar || null;
+    this._runContext = core._screenContext || null;
     core._refreshScreenContext?.();
     return true;
   }
@@ -224,11 +227,11 @@ export class ArticleHold {
     if (!quiet) core.view.flashListHint?.(text || i18n(message), NOTICE_MS, HINT_ERROR);
   }
 
-  // The App Bar stays the article's: locked while an operation runs; once
-  // held, only refresh runs.
+  // The App Bar stays the article's, and while an operation runs the toolbar
+  // its own too, greyed (heldPageContext); once held, only refresh runs.
   toolbarContext() {
     if (this.running && !this.held) {
-      return { ...EMPTY_TOOLBAR_CONTEXT, appBar: this.appBar || EMPTY_TOOLBAR_CONTEXT.appBar, locked: true };
+      return heldPageContext({ ...this._runContext, appBar: this.appBar || EMPTY_TOOLBAR_CONTEXT.appBar });
     }
     if (!this.held) return null;
     return {

@@ -2,7 +2,7 @@ import { listRouter } from './list_route';
 import { contextTargetKind } from './context_menu_diag';
 import { stopAndroidFling } from './android_bridge';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
-import { mobileToolbarContext } from './mobile_toolbar';
+import { EMPTY_TOOLBAR_CONTEXT, mobileToolbarContext } from './mobile_toolbar';
 import { i18n } from './i18n';
 import { serializedOpHint } from './serialized_op_gate';
 import { ArticleHorizontalGesture, ARTICLE_TAP_SLOP } from './article_horizontal_gesture';
@@ -33,6 +33,13 @@ const EXCLUDED = 'input, textarea, select, button, [contenteditable="true"], vid
 const DRAWER_WIDTH = 0.75;
 const DRAWER_HEIGHT = 0.6;
 const DRAWER_TOP = (1 - DRAWER_HEIGHT) / 2;
+
+// What the page's toolbar offers now: nothing while a run keeps the page
+// (mobile_toolbar.js#heldPageContext greys the entries it still shows).
+function actionsNow(core) {
+  const context = mobileToolbarContext(core);
+  return context.held ? EMPTY_TOOLBAR_CONTEXT : context;
+}
 
 // Own the contact outside the portal so mounting/focus changes cannot lose it.
 // Article exit and search shortcuts extend this owner rather than add listeners.
@@ -129,7 +136,7 @@ export class ArticleGestures {
     return !!(core.mobile && easyReadingOn(readValuesWithDefault()) &&
       !serializedOpHint(core) &&
       core.conn?.isConnected && core.view.useEasyReadingMode && core.buf.startedEasyReading &&
-      !core.buf.easyReadingFunctionMode && mobileToolbarContext(core).threadNav);
+      !core.buf.easyReadingFunctionMode && actionsNow(core).threadNav);
   }
 
   // An easy-reading article list (#32) or a smooth-scrolling board list (#53)
@@ -146,7 +153,7 @@ export class ArticleGestures {
   mailSwipeable() {
     const core = this.core;
     return !!(easyReadingOn(readValuesWithDefault()) && this._articleLeaveable() &&
-      mobileToolbarContext(core).mail);
+      actionsNow(core).mail);
   }
 
   // The kind of page a contact starting now would swipe, or null.
@@ -1081,7 +1088,7 @@ export class ArticleGestures {
     if (gate) return this.diag.log('shortcutRefused', null, { action: action.key, gate });
     this.close(true);
     const run = () => {
-      if (!mobileToolbarContext(this.core).threadNav) {
+      if (!actionsNow(this.core).threadNav) {
         if (held) this.core.view.flashListHint?.(i18n('stack_actionNotRun'), STACK_NOTICE_MS);
         return;
       }

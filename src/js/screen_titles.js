@@ -91,6 +91,12 @@ export function parseBoardKey(row0Text) {
   return boardOfRow(row0Text) ?? row0Text.trim();
 }
 
+// A board's own title row (its left part, 【板主:x】 or 【徵求中】), whatever is
+// drawn under it: the list, a prompt over it or a message box.
+export function isBoardTitleRow(row0Text) {
+  return ARTICLE_LIST_TITLE_RE.test(row0Text || '');
+}
+
 // 文章列表的標題列（有《板名》，或被省略但左段是 currBM）。
 export function isArticleListTitleRow(row0Text) {
   return parseBoardKey(row0Text) != null;

@@ -886,7 +886,7 @@ export const MobileToolbar = ({
           (o.active ? " active" : "") +
           (o.extraClass || "")
         }
-        disabled={!!o.disabled}
+        disabled={!!o.disabled || !!context.held}
         aria-label={o.aria || label}
         aria-pressed={o.pressed}
         aria-expanded={o.expanded}
@@ -896,7 +896,7 @@ export const MobileToolbar = ({
             step: "click",
             key,
             outcome: "handler",
-            disabled: !!o.disabled,
+            disabled: !!o.disabled || !!context.held,
             context: toolbarContextId(context),
           });
           haptic();

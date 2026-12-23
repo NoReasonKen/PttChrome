@@ -346,6 +346,8 @@ export function TermView() {
   this.useEasyReadingMode = false;
   // A frame held back while app-driven navigation ran (redraw's held branch).
   this._heldFrame = false;
+  // Whether the last frame drawn was held: the page shown is the one before it.
+  this._frameKept = false;
 
   // List easy reading hides the PTT cursor while the buffer render owns the
   // screen (the real cursor points into the 24-row buffer, not the long list).
@@ -973,6 +975,7 @@ TermView.prototype = {
       lineChangeds[row] = false;
     }
     if (changedRows.length > 0) {
+      this._frameKept = false;
       // Single render path: BOTH modes draw through <Screen> (React owns
       // #mainContainer). The only difference is which `lines` we hand it — a single
       // fixed screen (native, or a list/menu while easy reading is on) or the
@@ -1002,7 +1005,7 @@ TermView.prototype = {
         // ends its accumulation, as the native branch does, so the next
         // article starts afresh.
         if (!this.buf.easyReadingFunctionMode) this._dropAccumulation();
-        this._heldFrame = true;
+        this._heldFrame = this._frameKept = true;
       } else if (this.useEasyReadingMode && this.buf.easyReadingFunctionMode) {
         // functionMode: mirror the native 24-row screen LIVE so any PTT prompt / menu /
         // editor triggered from inside the article (回應至選單、推文、收暫存檔、編輯器…)
@@ -1082,7 +1085,7 @@ TermView.prototype = {
           // read its rows in, and they do not reach that place yet: the screen
           // keeps the list as the reader left it, so the first frame drawn is
           // the one at the reader's place, not PTT's landing page.
-          this._heldFrame = true;
+          this._heldFrame = this._frameKept = true;
         } else if (windowLines) {
           // Deleted and blacklisted articles are rows here as on the native grid
           // (deleted shown as-is, blacklist → 通知列, #366): the same annotation rules
@@ -1145,7 +1148,7 @@ TermView.prototype = {
         } else if (held) {
           // No window yet under an app-driven navigation (a link to a ★ article:
           // PTT's page lists no numbered row, #481): the page shown stays (#157).
-          this._heldFrame = true;
+          this._heldFrame = this._frameKept = true;
         } else {
           // No window yet (header cache / buffer still empty — engage races):
           // mirror the native screen; the next clean-list settle re-renders.
@@ -1177,7 +1180,7 @@ TermView.prototype = {
           // 沒有東西可顯示時一律退回原生 24 列——與 functionMode 分支同構。
           // app 驅動的導航途中則保留畫面（見 held 分支，#157）。
           if (held) {
-            this._heldFrame = true;
+            this._heldFrame = this._frameKept = true;
           } else {
             this.hideEasyReadingOverlaysKeepPage();
             if (this.mainDisplay) this.mainDisplay.scrollTop = 0;
@@ -1223,7 +1226,7 @@ TermView.prototype = {
         this.bbscore?.boardListSession?.awaitingPresentation?.()) {
         // An idle list owner will take this recognized frame at screenSettled.
         // Until then it is data, not a brief native page before the real list.
-        this._heldFrame = true;
+        this._heldFrame = this._frameKept = true;
       } else {
         // Native screen, OR easy reading sitting on a list/menu (pageState != 3):
         // one fixed screen. Hide the easy-reading overlay rows first when on.
@@ -2258,8 +2261,20 @@ TermView.prototype = {
   navigationEnded: function() {
     var self = this;
     queueMicrotask(function() {
-      if (self._heldFrame && !self._navigationHeld()) self.redraw(false);
+      if (self._navigationHeld()) return;
+      if (self._heldFrame) self.redraw(false);
+      // The bars kept with the page (keepsPage) follow the screen again.
+      var app = self.bbscore;
+      if (app?._screenContext?.held) app._refreshScreenContext?.();
     });
+  },
+
+  // Whether the page shown is the reader's own, kept while a run over it (a
+  // jump, a route back, a board search, an operation) drives PTT: its App Bar
+  // and toolbar stay with it (mobile_toolbar.js). Holds that open a page or
+  // restore one after a reconnect are not runs over a page.
+  keepsPage: function() {
+    return this._frameKept && this._runOverPage();
   },
 
   // Whether the grid on screen is an old frame app-driven navigation keeps:
@@ -2274,16 +2289,22 @@ TermView.prototype = {
   // Whether app-driven navigation runs (see the held branch of redraw).
   _navigationHeld: function() {
     var app = this.bbscore;
-    return !!(app && ((app.aidNavigation && app.aidNavigation.active) ||
-      (app.listRoute && app.listRoute.active) ||
-      (app.articleShortcutSearch && app.articleShortcutSearch.active) ||
+    return !!(app && (this._runOverPage() ||
       (app.reconnectResume && app.reconnectResume.holding) ||
       (app.boardNoteSkip && app.boardNoteSkip.active) ||
       (app.helpMenu && app.helpMenu.holding) ||
-      (app.boardSearchHold && app.boardSearchHold.holding) ||
       (app.backPause && app.backPause.holding) ||
+      (app.homeDashboard && app.homeDashboard.holding)));
+  },
+
+  // The part of it that runs over the page the reader is on.
+  _runOverPage: function() {
+    var app = this.bbscore;
+    return !!(app && ((app.aidNavigation && app.aidNavigation.active) ||
+      (app.listRoute && app.listRoute.active) ||
+      (app.articleShortcutSearch && app.articleShortcutSearch.active) ||
+      (app.boardSearchHold && app.boardSearchHold.holding) ||
       (app.articleHold && app.articleHold.holding) ||
-      (app.homeDashboard && app.homeDashboard.holding) ||
       (app.userQuery && app.userQuery.holding) ||
       (app.postInfo && app.postInfo.holding) ||
       (app.boardInfo && app.boardInfo.holding) ||
