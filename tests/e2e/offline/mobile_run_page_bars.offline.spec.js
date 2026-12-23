@@ -30,6 +30,12 @@ test.use({ viewport: { width: 411, height: 840 } });
 
 const routeIdle = page => expect.poll(() => page.evaluate(() => !window.__app.aidNavigation.active && window.__app.commandQueue.idle), { timeout: 15000 }).toBe(true);
 const hints = page => page.evaluate(() => window.__hintLog);
+// The notice of a code PTT does not have: a jump on the board shown says it in
+// the app's language, the others in Chinese.
+const noticed = (page, code) => expect.poll(() => page.evaluate(code => {
+  const texts = ['aidJump_notFound', 'aidJump_notFoundArticle'].map(k => window.__i18n(k).replace('{0}', `#${code}`));
+  return window.__hintLog.some(t => t.includes(`找不到文章 #${code}`) || texts.includes(t));
+}, code), { timeout: 15000 }).toBe(true);
 const settled = async page => { await routeIdle(page); await quiet(page); };
 
 async function boot(page) {
@@ -108,7 +114,7 @@ for (const slow of [false, true]) {
         if (slow) await holdPtt(page);
         await jumpByCode(page, text(code));
         if (slow) await answerOneByOne(page);
-        await expect.poll(async () => (await hints(page)).some(t => /找不到/.test(t) && t.includes(`#${code}`)), { timeout: 15000 }).toBe(true);
+        await noticed(page, code);
         await settled(page);
         const states = await expectBarsKept(page, `${typed} from ${from}`);
         expect(states[0].slots).toHaveLength(6);
@@ -123,6 +129,8 @@ for (const slow of [false, true]) {
 
 for (const from of ['the list', 'an article']) {
   for (const [typed, { on, text }] of Object.entries(TYPED)) {
+    // On its own board the list moves to the row and opens nothing (below).
+    if (from === 'the list' && on === 'Plain') continue;
     test(`${typed} of an article PTT has, from ${from}: the page left keeps its title until the article shows its own`, async ({ page }) => {
       await boot(page);
       await FROM[from](page);
@@ -154,10 +162,11 @@ async function midJump(page) {
     if (await page.evaluate(() => window.__phonePtt.state.held.length)) await releasePtt(page, { thenHold: true });
     return false;
   }, { timeout: 15000, intervals: [120] }).toBe(true);
+  return code;
 }
 
 test('an entry greyed during a jump answers a tap with the busy hint, and works once the jump is over', async ({ page }) => {
-  await midJump(page);
+  const code = await midJump(page);
   for (const key of ['__end', '__keys']) {
     await page.evaluate(() => { window.__hintLog = []; });
     await tapAt(page, page.locator(`#mobileToolbar [data-key="${key}"]`));
@@ -165,7 +174,7 @@ test('an entry greyed during a jump answers a tap with the busy hint, and works 
   }
   await expect(page.locator('#mobileKeypad')).toHaveCount(0);
   await releasePtt(page);
-  await expect.poll(async () => (await hints(page)).some(t => /找不到/.test(t)), { timeout: 15000 }).toBe(true);
+  await noticed(page, code);
   await settled(page);
   await expectBarsKept(page, 'taps during the jump');
   await tapAt(page, page.locator('#mobileToolbar [data-key="__keys"]'));
@@ -178,6 +187,16 @@ test('the connection closing during a jump gives the entries back', async ({ pag
   await expect(page.locator('#reactAlert .mantine-Alert-closeButton')).toBeVisible();
   await expect.poll(async () => (await barStates(page)).at(-1).off, { timeout: 5000 }).not.toContain('__keys');
 });
+
+for (const typed of ['#code', 'Board #code']) {
+  test(`${typed} of an article of the list shown: the list moves to its row under the same bars`, async ({ page }) => {
+    await boot(page);
+    await jumpByCode(page, TYPED[typed].text(await codeOn(page, 'Plain', 6, false)));
+    await expect.poll(async () => (await readerSees(page)).rows.some(r => /Plain topic 7 /.test(r)), { timeout: 15000 }).toBe(true);
+    await settled(page);
+    await expectBarsKept(page, `${typed} on the list`);
+  });
+}
 
 test('a jump by number in the list keeps the list\'s bars', async ({ page }) => {
   await boot(page);
@@ -205,7 +224,7 @@ for (const slow of [false, true]) {
       await expect.poll(() => page.evaluate(() => window.__phonePtt.state.held.length), { timeout: 15000 }).toBeGreaterThan(0);
       await answerOneByOne(page);
     }
-    await expect.poll(async () => (await hints(page)).some(t => t.includes(`找不到文章 #${code}`)), { timeout: 15000 }).toBe(true);
+    await noticed(page, code);
     await settled(page);
     await expectBarsKept(page, 'a link');
   });
@@ -216,7 +235,7 @@ test('a link to a missing article of another board: the list left keeps its titl
   const code = await codeOn(page, 'Other', 6, true);
   await recordBars(page);
   await link(page, 'Other', code);
-  await expect.poll(async () => (await hints(page)).some(t => t.includes(`找不到文章 #${code}`)), { timeout: 15000 }).toBe(true);
+  await noticed(page, code);
   await settled(page);
   await expectBarsPassTo(page, 'Other', 'a link to another board');
 });

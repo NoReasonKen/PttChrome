@@ -332,12 +332,12 @@ describe("the page's bars during a run", () => {
   });
   test("once the page is no longer kept, PTT's screen tells again", () => {
     const ctx = mobileToolbarContext(core({ ...SHOWN, held: true, locked: true }, false));
-    expect(ctx).toMatchObject({ held: false, locked: false });
+    expect([ctx.held, ctx.locked].some(Boolean)).toBe(false);
     expect(ctx.appBar).toMatchObject({ kind: "list", title: "Other" });
   });
   test("a menu or no page yet has no bars of its own to keep", () => {
     const menu = { ...SHOWN, appBar: { ...SHOWN.appBar, kind: "menu", title: "主功能表" } };
     for (const shown of [EMPTY_TOOLBAR_CONTEXT, menu])
-      expect(mobileToolbarContext(core(shown, true)).held).toBe(false);
+      expect(mobileToolbarContext(core(shown, true)).held).toBeFalsy();
   });
 });

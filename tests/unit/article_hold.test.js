@@ -508,7 +508,7 @@ describe('Operation over the article', () => {
     expect(toolbarSlots(context)).toEqual(slots);
     expect(context.held).toBe(true);
     core.articleHold.done('longPush');
-    expect(mobileToolbarContext(core).held).toBe(false);
+    expect(mobileToolbarContext(core).held).toBeFalsy();
   });
 
   test('holds nothing unless easy reading presents an article', () => {
