@@ -179,9 +179,9 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
   Other service sockets connect as before.
 - generate.sh pins `TZ=UTC`: the status-bar clock renders in local time, so a local run in another timezone
   would rewrite every fixture with a shifted clock.
-- Local runs need a `python` executable (upstream generates `common/sys/big5.c` with it). On Ubuntu install
-  `python-is-python3`. A failed run without it leaves an incomplete generated file; run `git clean -fdx` in the
-  pttbbs checkout before retrying, otherwise linking fails with an undefined `b2u_table`.
+- Upstream generates `common/sys/big5.c` with `python`; where only `python3` exists, generate.sh supplies
+  `python` for its own run. A failed run without either leaves an incomplete generated file; run
+  `git clean -fdx` in the pttbbs checkout before retrying, otherwise linking fails with an undefined `b2u_table`.
 
 upstream 再弄壞 build（新的必要 conf、新的需要排除的物件）時 generate 會紅（exit 2）：修法補進
 generate.sh 並記在這節。

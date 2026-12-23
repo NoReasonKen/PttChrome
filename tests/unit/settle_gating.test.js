@@ -167,3 +167,44 @@ describe("有待 flush 的 server 輸出時不得 settle", () => {
     expect(buf.events).toContain("screenSettled");
   });
 });
+
+// #433: PTT's rows read between its write and the settle after it are half
+// written, or not decoded yet, and tell nothing of where PTT is.
+describe("whenSettled: reading PTT's screen", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function makeSettling() {
+    const listeners = new Set();
+    return Object.assign(makeBuf(), {
+      whenSettled: TermBuf.prototype.whenSettled,
+      addEventListener: (type, fn) => listeners.add(fn),
+      removeEventListener: (type, fn) => listeners.delete(fn),
+      dispatchEvent: ev => { if (ev.type === "screenSettled") for (const fn of [...listeners]) fn(); },
+      listeners
+    });
+  }
+
+  test("a quiet screen is read at once", () => {
+    const fn = vi.fn();
+    makeSettling().whenSettled(fn);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  test("a screen being written is read once, at the settle after it", () => {
+    const buf = makeSettling();
+    const fn = vi.fn();
+    buf._touchRows(5, 5);
+    buf.changed = true;
+    buf.queueUpdate();
+    buf.whenSettled(fn);
+    vi.advanceTimersByTime(30); // drawn, not settled
+    expect(fn).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(fn).toHaveBeenCalledTimes(1);
+    serverWrite(buf, 6);
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(buf.listeners.size).toBe(0);
+  });
+});

@@ -12,6 +12,12 @@ ROOT=$(cd "$HERE/../.." && pwd)
 P=$(cd "${1:-$ROOT/3rd_script/pttbbs}" && pwd) || exit 2
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
+# Upstream's build runs `python` (common/sys/big5.c); supply it where only python3 exists.
+if ! command -v python >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  mkdir "$OUT/bin" && ln -s "$(command -v python3)" "$OUT/bin/python" || exit 2
+  PATH="$OUT/bin:$PATH"
+  export PATH
+fi
 
 # upstream 的 sample conf 補上 PTT 實跑、sample 沒開的兩項：
 #   USE_PFTERM：vtuikit 無條件呼叫 pfterm 的 grayout_rect；
