@@ -24,5 +24,11 @@ With `--no-wait`, an incomplete CI snapshot stays pending even though the existi
 CLI returns a nonzero status; only a completed outcome or monitoring error can
 be acknowledged.
 
+A dev run whose files a PR already tested skips its `test` job
+([rules](ci-test-splitting.md#dev-pushes-that-a-pr-already-tested)). The run's conclusion
+is still that of the jobs that ran: success after the deployment, failure when `build` or
+`deploy` fails. Such a run is much shorter than a full one: compare durations only within
+one kind.
+
 Measure these intervals independently. Polling cadence alone does not establish
 how soon the controlling session receives and handles the result.

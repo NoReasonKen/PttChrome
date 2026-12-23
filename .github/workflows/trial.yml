@@ -32,7 +32,8 @@ jobs:
       - id: plan
         run: node scripts/trial-job.mjs plan >> "$GITHUB_OUTPUT"
 
-  # The same container and steps as test-unit in test.yml.
+  # The container and unit suite of test-unit in test.yml. The production build that test-unit
+  # adds is one of the plan's checks here (`--check build`), run by the `rest` job.
   unit:
     needs: plan
     runs-on: ubuntu-latest
