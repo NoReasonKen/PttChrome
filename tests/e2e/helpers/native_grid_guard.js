@@ -270,7 +270,7 @@ const ALLOWED = [
   // PTT silent past the app's key to a board's poll question: the app stops
   // waiting and uncovers that question, as it did before the swipe (#455)
   // this one test makes on it. An easy-reading gap of its own.
-  { issue: 'slow-poll-question', why: 'a poll question PTT leaves unanswered, under the finger of the one test about it',
+  { issue: '#494', why: 'a poll question PTT leaves unanswered, under the finger of the one test about it',
     match: (hit, where) => hit.title === '本看板正在進行以下投票：' &&
       where?.spec === 'offline/mobile_loading_swipe_back.offline.spec.js' &&
       where.test.startsWith("PTT slow past a board's entry screen (its poll question, opened from the home dashboard)") },
