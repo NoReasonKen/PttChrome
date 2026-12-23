@@ -19,7 +19,7 @@
 // throughout.
 const { test, expect } = require('./fixtures');
 const {
-  MAIN, ANY_LAYER, bootPhonePtt, swipeList, listRests, holdPtt, holdFrom, releasePtt, heldAnswers, watchFor, watched, tapCardPart, tapAt, quiet, topRow,
+  MAIN, ANY_LAYER, bootPhonePtt, swipeList, listRests, holdPtt, holdFrom, stopLimits, releasePtt, heldAnswers, watchFor, watched, tapCardPart, tapAt, quiet, topRow,
   readerSees, homeSees, pttWhere, swipeBack
 } = require('../helpers/phone_ptt');
 const { touchDrag } = require('../helpers/real_input');
@@ -158,6 +158,7 @@ for (const [name, o] of Object.entries(OPENS)) {
   test(`${name} swiped away while it loads, then something else tapped before PTT has caught up`, async ({ page }) => {
     const s = await o.ready(page);
     await o.hold(page);
+    await stopLimits(page);
     await o.ask(page, s);
     await expect.poll(() => heldAnswers(page), 'PTT\'s answer to the open is held').toBeGreaterThan(0);
     await pageIsIn(page, o);
@@ -182,6 +183,7 @@ for (const [name, o] of Object.entries(OPENS)) {
   test(`${name} dragged a little while it loads and let go: it opens`, async ({ page }) => {
     const s = await o.ready(page);
     await o.hold(page);
+    await stopLimits(page);
     await o.ask(page, s);
     await expect.poll(() => heldAnswers(page), 'PTT\'s answer to the open is held').toBeGreaterThan(0);
     await pageIsIn(page, o);

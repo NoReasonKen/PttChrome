@@ -10,10 +10,11 @@
 // moves only when the finger does, or lifts.
 //
 // The controlled PTT of helpers/phone_ptt.js; its answers are held from a
-// chosen key on (holdFrom), so that the swipe lands at that moment.
+// chosen key on (holdFrom), so that the swipe lands at that moment, and the
+// app's own limits wait with them (stopLimits), except where PTT is slow.
 const { test, expect } = require('@playwright/test');
 const {
-  bootPhonePtt, boardCard, cardWith, tapCard, tapAt, pttWhere, holdPtt, holdFrom, releasePtt, heldAnswers, sentCount, sentSince,
+  bootPhonePtt, boardCard, cardWith, tapCard, tapAt, pttWhere, holdPtt, holdFrom, stopLimits, releasePtt, heldAnswers, sentCount, sentSince,
   quiet, readerSees, homeSees, topRow, shownRows, watchFor, watched, androidBack, MAIN, ANY_LAYER
 } = require('../helpers/phone_ptt');
 const { beginArticleTouch } = require('../helpers/article_gestures');
@@ -160,8 +161,9 @@ async function pullPastCard(page) {
   await touchDrag(page, { x, y }, { x, y: y - 260 });
 }
 
-// The page loads, PTT's answer held.
+// The page loads, PTT's answer held. `slow`: the app's limits on it run.
 async function loading(page, o) {
+  if (!o.slow) await stopLimits(page);
   await o.open(page);
   await expect.poll(() => heldAnswers(page), 'PTT\'s answer to the open is held').toBeGreaterThan(0);
   if (o.veil) await expect(page.locator(VEIL)).toBeVisible();
@@ -305,6 +307,7 @@ for (const [name, entry] of Object.entries(ENTRY_SCREENS)) {
   test(`PTT slow past a board's entry screen (${name}), under the finger: released past half the screen, the page left shows at once`, async ({ page }) => {
     const o = {
       ...entry,
+      slow: true,
       async open(page) {
         await holdFrom(page, { surface: 'articleList' });
         await entry.tap(page);
@@ -343,6 +346,7 @@ for (const [release, share] of [['short', SHORT], ['past half the screen', PAST]
     await bootOnList(page);
     await recordHints(page);
     await holdPtt(page);
+    await stopLimits(page);
     await removeArticles(page, 25, 1);
     await tapCard(page, cardWith(page, topic(25)));
     await expect(page.locator('.main.stackEntryLoading'), 'the page loads').toBeVisible();
@@ -460,7 +464,7 @@ for (const [name, o] of [['an article', ARTICLE], ['the next article', NEXT]]) {
 }
 
 // The page's slide in, slowed until it can be stopped halfway: the finger
-// lands on the page on its way, well within the open's own time limit.
+// lands on the page on its way.
 test('a swipe begun while the page still slides in takes the page from where it is', async ({ page }) => {
   await bootOnList(page);
   const session = await cdp(page);
