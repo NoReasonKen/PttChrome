@@ -812,7 +812,9 @@ export class ArticleGestures {
   // The open under way, or the article held after one (leaveHeld).
   _leaveOpen(options) {
     // A page still loading over the page it was opened from (#450).
-    if (this.entry) return !!this.entry.loading && !!this.entry.owner && this._leaveEntry(options);
+    // One a finger holds is left the same way while no session has taken it
+    // over: PTT slow past a board's entry screen shows that screen meanwhile.
+    if (this.entry) return (this.entry.loading || this.entry.held) && !!this.entry.owner && this._leaveEntry(options);
     const opening = this._openingLeaveable();
     if (!opening && !this._heldLeaveable()) return false;
     const next = this.core.nextArticle;
