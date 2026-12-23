@@ -1335,6 +1335,8 @@ export function ListSession(core, view, termBuf, queue) {
   this._scrollAnim = null;
   // 上一次導覽操作的時刻（連發判定，見 NAV_BURST_MS）。
   this._lastNavAt = 0;
+  // Backs made while the page before is asked for (takeBackWhileWaiting).
+  this._heldBacks = 0;
   // _sequence() 的記憶化（見該函式）：null＝還沒算過。
   this._seqCache = null;
 
@@ -2027,12 +2029,13 @@ ListSession.prototype = {
     this._breakChain();
     this._queue.flushPendingKind('prefetch');
     this._holdReason = 'page-before';
+    this._heldBacks = 0;
     // Another board's list was shown: it stays until this one's rows are read.
     if (this._renderMode === 'buffer') this._renderMode = 'frozen';
     if (this._renderMode === 'frozen') this._armFrozenWatchdog();
     this._setLoading(true);
     const self = this;
-    const asking = () => this.state === 'functionMode' && this._holdReason === 'page-before';
+    const asking = () => this.waitsForPageBefore();
     this._enqueue({
       keys: '\x1b[5~',
       kind: 'page-before',
@@ -2053,8 +2056,11 @@ ListSession.prototype = {
         const now = self._collectFacts(null);
         if (pinnedRowsOnly(now) && sameBoard(now.boardName, board)) {
           // PTT did not answer: the rows it shows are what can be read.
+          // A board a Back left meanwhile (#450), or leaves now, says nothing
+          // over the page revealed.
+          const left = self._heldBacks || self._core?.articleGestures?.leavesOpen?.();
           self._startFromPageBefore(now);
-          if (self._view.flashListHint) self._view.flashListHint(i18n('list_pageBeforeTimeout'), 4000, HINT_ERROR);
+          if (!left && self._view.flashListHint) self._view.flashListHint(i18n('list_pageBeforeTimeout'), 4000, HINT_ERROR);
           return;
         }
         // PTT shows something else, which decides as any screen does.
@@ -2065,14 +2071,37 @@ ListSession.prototype = {
           self._holdReason = 'passthrough';
           self._scheduleResumeProbe();
         }
+        self._dropHeldBacks();
       },
       onFlushed: function() {
         if (!asking()) return;
         self._holdReason = 'passthrough';
         self._setLoading(false);
         self._scheduleResumeProbe();
+        self._dropHeldBacks();
       }
     });
+  },
+
+  // PTT has not answered the Page Up of _askPageBefore: no key of the
+  // reader's may go to PTT before it does (serialized_op_gate.js).
+  waitsForPageBefore: function() {
+    return this.state === 'functionMode' && this._holdReason === 'page-before';
+  },
+
+  // A Back made meanwhile, with no page under the one shown to reveal: it
+  // leaves the list once the list shows. Returns whether it was kept.
+  takeBackWhileWaiting: function() {
+    if (!this.waitsForPageBefore()) return false;
+    this._heldBacks++;
+    return true;
+  },
+
+  // The wait ended on no list: what a Back would do on PTT's screen is not
+  // known, so it is not sent, and the reader is told.
+  _dropHeldBacks: function() {
+    if (this._heldBacks && this._view.flashListHint) this._view.flashListHint(i18n('stack_actionNotRun'), 4000, HINT_ERROR);
+    this._heldBacks = 0;
   },
 
   // The list starts where entering a board does: its newest article on the
@@ -2086,6 +2115,9 @@ ListSession.prototype = {
     this._runAction('resume-buffer', landing);
     this._runAction('rebuild', landing);
     this._serverNum = facts.cursorRowNum;
+    const backs = this._heldBacks;
+    this._heldBacks = 0;
+    for (let i = 0; i < backs; i++) this._view.sendKeyAsUser('ArrowLeft');
   },
 
   // The help menu was left without running an item (help_menu.noteScreen): the

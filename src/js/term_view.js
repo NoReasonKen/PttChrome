@@ -1787,6 +1787,13 @@ TermView.prototype = {
       this._keyOutcome = 'leftHeldArticle';
       return;
     }
+    // A Back while the list asks PTT for its first page (#481) leaves that
+    // list once it shows; other keys are refused below.
+    if (isPlainBack(e) && this.bbscore.listSession?.takeBackWhileWaiting?.()) {
+      e.preventDefault();
+      this._keyOutcome = 'backHeldForList';
+      return;
+    }
     // 序列化操作（AID 跳文／長推文）在途：程式化的鍵序列擁有這條線路，使用者的鍵
     // 會與它競態（typeahead，協定 §2）。吞掉並給提示——條件與提示文字四條入口共用，
     // 見 serialized_op_gate.js。
