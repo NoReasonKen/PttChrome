@@ -1008,7 +1008,10 @@ AidNavigation.prototype = {
   // no Enter from then on and ends quietly. Stopped before its Enter, it
   // ends { ok: false } with PTT on the list or wherever its last key left
   // it; past it, { ok: false, opened: true } with the article PTT opened
-  // left as PTT shows it, not presented (the caller brings PTT back).
+  // left as PTT shows it, not presented (the caller brings PTT back). A key
+  // PTT never answered (its Enter or a step before it) ends it { ok: false,
+  // unanswered: true }: PTT is wherever that key took it, and the screen
+  // shown predates the key.
   // The caller holds the reader's page meanwhile and speaks. Returns whether
   // a run was in flight.
   abandon: function() {
@@ -2026,6 +2029,13 @@ AidNavigation.prototype = {
     });
   },
 
+  // A key of the run failed with `reason` ('timeout': PTT did not answer it).
+  // A run the reader left says so (abandon).
+  _stepFailed: function(what, reason) {
+    const unanswered = this._abandoned && reason === NOT_ARRIVED.TIMEOUT;
+    this._fail(what + '（' + reason + '）', unanswered ? { unanswered: true } : undefined);
+  },
+
   // Step 0 (only when the pager is not currstat == READING): ← until 【主功能表】.
   // One press per command so every level is confirmed by CONTENT before the next
   // key goes out — a blind burst would be typeahead-swallowed (protocol §1/§2)
@@ -2070,7 +2080,7 @@ AidNavigation.prototype = {
         self._enqueueEscape(run, step + 1, result.sig);
       },
       onFail: function(reason) {
-        self._fail('退不回主功能表（' + reason + '）');
+        self._stepFailed('退不回主功能表', reason);
       }
     });
   },
@@ -2097,7 +2107,7 @@ AidNavigation.prototype = {
         self._onBoardLanding(run, result, round);
       },
       onFail: function(reason) {
-        self._fail('進入看板 ' + run.target.board + ' 失敗（' + reason + '）');
+        self._stepFailed('進入看板 ' + run.target.board + ' 失敗', reason);
       }
     });
   },
@@ -2334,7 +2344,7 @@ AidNavigation.prototype = {
         self._enqueueMiddle(run);
       },
       onFail: function(reason) {
-        self._fail('切換看板 ' + board + ' 失敗（' + reason + '）');
+        self._stepFailed('切換看板 ' + board + ' 失敗', reason);
       }
     });
   },
@@ -2394,7 +2404,7 @@ AidNavigation.prototype = {
         self._enqueueMiddle(run);
       },
       onFail: function(reason) {
-        self._fail('離開搜尋結果失敗（' + reason + '）');
+        self._stepFailed('離開搜尋結果失敗', reason);
       }
     });
   },
@@ -2427,7 +2437,7 @@ AidNavigation.prototype = {
         else self._repeatResultsSearch(run);
       },
       onFail: function(reason) {
-        self._fail('回到搜尋結果失敗（' + reason + '）');
+        self._stepFailed('回到搜尋結果失敗', reason);
       }
     });
   },
@@ -2733,9 +2743,10 @@ AidNavigation.prototype = {
     };
     if (!search) return notRepeated('no search');
     this._searching = run;
-    const started = repeatSearch(this._core, search, ok => {
+    const started = repeatSearch(this._core, search, (ok, reason) => {
       if (this._searching !== run) return;
       this._searching = null;
+      if (!ok && this._abandoned) return this._stepFailed('已離開', reason);
       if (!ok) return notRepeated('refused');
       recordSearchResults(this._core, search);
       this._openLocated(run);
@@ -2757,8 +2768,8 @@ AidNavigation.prototype = {
     if (this._locating !== run) return;
     this._locating = null;
     if (result.arrived) return this._opened(run, rowContext);
-    if (this._abandoned) return this._fail('已離開');
     const reason = result.reason;
+    if (this._abandoned) return this._stepFailed('已離開', reason);
     const num = run.target.num;
     if (reason === NOT_ARRIVED.DISCONNECTED) {
       this._quietEnd = true;

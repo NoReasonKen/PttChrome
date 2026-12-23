@@ -1,8 +1,11 @@
-// A trace of one offline case, attached to the report only when it fails
-// (#433): the app's debug recorder (stack.handoff marks, bug events), every
-// key sent to PTT, every PTT frame held or released, and the state the
-// article gestures read at the end of the exit slide. `startTrace` installs
-// it in the page, `attachTrace` is called from an afterEach.
+// A trace of one offline case, kept only when it fails (#433): the app's debug
+// recorder (stack.handoff marks, bug events), every key sent to PTT, every PTT
+// frame held or released, and the state the article gestures read at the end
+// of the exit slide. It is a file in the test's output directory, which CI
+// uploads: of an inline attachment the CI log prints the first lines only.
+// `startTrace` installs it in the page, `attachTrace` is called from an
+// afterEach.
+const fs = require('fs');
 
 const startTrace = page => page.evaluate(() => {
   const app = window.__app;
@@ -35,7 +38,9 @@ async function attachTrace(page, testInfo) {
   const log = await page.evaluate(() => window.__trace || []).catch(() => null);
   if (!log) return;
   const lines = log.map(({ t, tag, ...rest }) => `${String(t).padStart(6)} ${tag} ${JSON.stringify(rest)}`);
-  await testInfo.attach('debug-trace.txt', { body: lines.join('\n'), contentType: 'text/plain' });
+  const path = testInfo.outputPath('debug-trace.txt');
+  fs.writeFileSync(path, lines.join('\n'));
+  await testInfo.attach('debug-trace.txt', { path, contentType: 'text/plain' });
 }
 
 module.exports = { startTrace, attachTrace };

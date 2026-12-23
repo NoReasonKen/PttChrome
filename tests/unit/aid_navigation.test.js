@@ -3076,6 +3076,44 @@ describe("AidNavigation.openRow: the picked row, found where PTT lists it now", 
     expect(h.core.listSession.endExternalNavigation).not.toHaveBeenCalled();
   });
 
+  // PTT never answered the Enter: it may show the article or the list, and the
+  // screen shown predates the Enter, so the run does not say (#454).
+  test("abandoned after Enter, PTT silent: the run says PTT left its last key unanswered", () => {
+    const h = makeHarness();
+    const ends = toFullList(h, page({ nums: range(101, 20), cursorNum: 101 }));
+    settle(h.queue, listFacts(page({ nums: range(101, 20), cursorNum: 118 }), 118));
+    expect(h.sent.at(-1)).toBe("\r");
+    h.nav.abandon();
+    vi.advanceTimersByTime(60000);
+    expect(h.nav.active).toBe(false);
+    expect(ends).toEqual([expect.objectContaining({ ok: false, unanswered: true })]);
+    expect(ends[0].opened).toBeUndefined();
+    expect(h.core.easyReading.ensureCalls).toBe(0);
+  });
+
+  // The same for each key before the Enter: the jump to the board, the ← to the
+  // results, and their search run again on the board's full list.
+  test.each([
+    ["the jump to the board", { list: "full" }, "sTest\r\f", () => {}],
+    ["← to the results", { list: "results" }, "\x1b[D\f", () => {}],
+    ["the results' search", { list: "results", search: { board: "Test", filters: [{ kind: "newPost", value: "" }] } }, "\x08", h => {
+      const plain = page({ nums: range(101, 20), cursorNum: 101 });
+      showList(h, plain);
+      settle(h.queue, listFacts(plain, 101));
+    }],
+  ])("abandoned at %s, PTT silent: the run says PTT left its last key unanswered", (_, row, key, upTo) => {
+    const h = makeHarness();
+    h.core.commandQueue = h.queue;
+    const ends = [];
+    h.nav.openRow("Test", { text: PICKED, num: 118, ...row }, r => ends.push(r));
+    upTo(h);
+    expect(h.sent.at(-1)).toBe(key);
+    h.nav.abandon();
+    vi.advanceTimersByTime(60000);
+    expect(h.nav.active).toBe(false);
+    expect(ends).toEqual([expect.objectContaining({ ok: false, unanswered: true })]);
+  });
+
   test("renumbered: four articles above it were deleted, so it is found and opened under its new number", () => {
     const h = makeHarness();
     // PTT's 118 is now another article: the picked one is 114.

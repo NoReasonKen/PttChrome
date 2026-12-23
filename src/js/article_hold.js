@@ -316,8 +316,9 @@ export class ArticleHold {
   // code from an article opened from them goes through the full list), and
   // their search runs again there once the results layer is revealed, as
   // for any Back to a results layer (list_session repeat-layer-search).
-  listBelow() {
-    const below = this.layerBelow();
+  // `below`: that list as layerBelow gave it before a Back revealed its layer
+  // (the handoff then hides the layer from layerBelow).
+  listBelow(below = this.layerBelow()) {
     if (!below || this.core.buf?.pageState !== 2) return null;
     const shown = boardListOnScreen(this.core.buf, below.board);
     return shown === below.list || (below.list === 'results' && shown === 'full') ? below : null;
@@ -326,8 +327,8 @@ export class ArticleHold {
   // A pressanykey box PTT left over the list below the held article (an open
   // from it answered with a message: vtuikit.c#vmsg over the list): that
   // list (layerBelow) when PTT shows its title row under the box, or null.
-  boxBelow() {
-    const below = this.layerBelow();
+  // `below` as for listBelow.
+  boxBelow(below = this.layerBelow()) {
     const buf = this.core.buf;
     if (!below || typeof buf?.getRowText !== 'function') return null;
     if (!PRESS_ANY_KEY_RE.test(buf.getRowText(buf.rows - 1, 0, buf.cols))) return null;

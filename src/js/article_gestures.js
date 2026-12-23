@@ -56,6 +56,12 @@ export class ArticleGestures {
     // The open a Back left while its page loaded (#450, open_owner.js), from
     // that Back until the page revealed takes over; null otherwise.
     this.exitOwner = null;
+    // The next article's open a Back left (#454, next_article.js#abandon),
+    // whose handoff defers PTT's Back as for exitOwner; null otherwise.
+    this.exitOpen = null;
+    // The list layer below a held article as the exit found it, before its
+    // handoff hides it from the hold (article_hold.js#layerBelow).
+    this.exitBelow = null;
     // The terminal's content, hidden while the login screens leave (#348).
     this.blankTerminal = null;
     // PTT's last login screen that sat still, as drawn ({ lines, forceWidth,
@@ -667,13 +673,14 @@ export class ArticleGestures {
     const opening = this._openingLeaveable();
     if (!(opening || this._heldLeaveable()) || this._otherModalOpen()) return false;
     const next = this.core.nextArticle;
-    if (opening || (this.core.articleHold?.held && next?.opening)) next.abandon();
+    const open = opening || (this.core.articleHold?.held && next?.opening) ? next.abandon() : null;
     if (!this._heldLeaveable()) {
       next?.releaseVeil?.();
       return false;
     }
     this.exitLevel = PAGE.ARTICLE;
     this.exitHeld = true;
+    this.exitOpen = open || null;
     this._ensureExit();
     this._settleExit(true);
     return true;
@@ -754,12 +761,6 @@ export class ArticleGestures {
       // The veil slid away with the page (#361).
       if (this.exitVeil) this.core.nextArticle?.releaseVeil?.();
       this.exitVeil = false;
-      // A Back during the next article's open: PTT is brought back from the
-      // open first (next_article.js#whenAbandonSettled); input still waits,
-      // and a Back meanwhile counts as one made during the slide.
-      if (commit && this.exitHeld && this.core.nextArticle?.whenAbandonSettled?.(() => {
-        if (this.exitUnderlay) this._afterSlide(commit, identity, fromSwipe);
-      })) return;
       this._afterSlide(commit, identity, fromSwipe);
     }, duration);
   }
@@ -777,10 +778,11 @@ export class ArticleGestures {
       // scrolling was filtered out. Stop it as the lower page opens to
       // input, so the next tap or long press need not stop it.
       if (fromSwipe) stopAndroidFling();
-      // Whether PTT shows the held article's list, read before the handoff
-      // hides its layer from the hold (_sendHeldBack).
-      this.exitHeldOnList = this.exitHeld && !!this.core.articleHold?.listBelow();
-      this.exitHeldBox = this.exitHeld && !this.exitHeldOnList ? this.core.articleHold?.boxBelow() : null;
+      // The held article's list, read before the handoff hides its layer
+      // from the hold (_sendHeldBack). Whether PTT shows it is read once
+      // PTT's screen has settled (_deferHeldBack), or once the open left has
+      // (exitOpen, _sendAfterOpen).
+      this.exitBelow = this.exitHeld ? this.core.articleHold?.layerBelow() || null : null;
       this._handoff(backsDuringSlide);
     }
     else this._removeExit();
@@ -790,10 +792,11 @@ export class ArticleGestures {
   // until the real list is presented (#20, #28). `backsDuringSlide` made during the
   // slide reveal further once the handoff is under way (#125).
   _handoff(backsDuringSlide) {
-    const owner = this.exitOwner;
+    const owner = this.exitOwner || this.exitOpen;
     const sent = this.stack.begin({
       level: this.exitLevel,
       send: owner ? () => this._deferBack(owner)
+        : this.exitHeld ? () => this._deferHeldBack()
         : (jumpBack, revealed) => this._sendBack(this.exitLevel, jumpBack, revealed),
       cancel: () => this._settleExit(false),
       ...this._handoffParts()
@@ -801,8 +804,10 @@ export class ArticleGestures {
     for (let i = 0; sent && i < backsDuringSlide; i++) this.stack.backDuringHandoff();
   }
 
-  // The Back from an open left while loading (#450) waits for that open to
-  // settle; the revealed page is live meanwhile (Handoff#deferSend).
+  // The Back from an open left while loading (#450), or from the article a
+  // next article's open was left over (#454), waits for that open to settle;
+  // the revealed page is live meanwhile (Handoff#deferSend): taps on it are
+  // remembered and further Backs reveal deeper.
   _deferBack(owner) {
     const h = this.stack.handoff;
     h.deferSend();
@@ -810,12 +815,35 @@ export class ArticleGestures {
     return true;
   }
 
+  // The Back from an article held over its list goes from the screen PTT shows
+  // (_heldBackFrom), read once it has settled: an answer of PTT's may still be
+  // on its way into the screen as the slide ends (#433).
+  _deferHeldBack() {
+    const h = this.stack.handoff;
+    const below = this.exitBelow;
+    h.deferSend();
+    this.core.buf.whenSettled(() => this._sendAfterOpen(h, null, { on: this.core.articleHold.listBelow(below) ? 'left' : 'elsewhere' }));
+    return true;
+  }
+
   // The open left has settled: PTT never left the page revealed, which its
   // session takes back; or PTT shows the opened page, which PTT's own Back
   // leaves as any Back from it; or nothing is known, and no key is guessed.
+  // The article held over its list (#454) has its own Back from any screen
+  // PTT has shown (_sendHeldBack): no key when PTT shows that list, the box's
+  // one key over it, else the list's page address. Its hold lifts either way,
+  // also when the layer has stalled meanwhile: the revealed list stays, and a
+  // pull to refresh brings PTT to it.
   _sendAfterOpen(h, owner, result) {
-    if (this.stack.handoff !== h || !h.deferred || h.stalled) return;
-    if (result.on === 'failed') return h.openFailed();
+    if (this.stack.handoff !== h) return;
+    const unknown = result.on === 'failed';
+    if (this.exitHeld && (h.stalled || unknown)) this.core.articleHold.leaveToList();
+    if (!h.deferred || h.stalled) return;
+    if (unknown) return h.openFailed();
+    if (this.exitHeld) {
+      this._heldBackFrom(result.on === 'left');
+      return h.sendReady(() => this._sendBack(PAGE.ARTICLE));
+    }
     if (result.on === 'opened') {
       this.exitLevel = h.level = result.kind;
       if (result.kind === PAGE.ARTICLE) h.leavesArticle();
@@ -868,6 +896,13 @@ export class ArticleGestures {
       core.setModalOpen(MODAL_SOURCE, true);
     }
     return sent;
+  }
+
+  // Where PTT is for the held article's Back (_sendHeldBack): on the list
+  // below (`onList`), else under a box over it, else elsewhere.
+  _heldBackFrom(onList) {
+    this.exitHeldOnList = onList;
+    this.exitHeldBox = onList ? null : this.core.articleHold?.boxBelow(this.exitBelow) || null;
   }
 
   // Back from the held article to the list layer below it: the hold lifts
@@ -943,6 +978,8 @@ export class ArticleGestures {
   _removeExit() {
     this._dropLayerExit();
     this.exitOwner = null;
+    this.exitOpen = null;
+    this.exitBelow = null;
     this.exitHeld = false;
     this.exitVeil = false;
     this.exitHeldOnList = false;

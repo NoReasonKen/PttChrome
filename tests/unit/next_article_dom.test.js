@@ -69,6 +69,7 @@ function setup(read = READ_ALICE) {
       },
       getRowText: (r) => frame.t[r],
       addEventListener: (name, fn) => name === "screenSettled" && (settled = fn),
+      whenSettled: (fn) => fn(),
     },
     view: { mainDisplay: main, screenRoot, chh: 20, _articleBoard: null, currentLineIndex: () => 40 },
     commandQueue: { idle: true },
@@ -373,13 +374,14 @@ test("開好了、還沒畫出來時按返回 ⇒ hold 住、送 ← 回列表�
     held: false,
     hold: vi.fn((o) => Object.assign(core.articleHold, { held: true, opts: o })),
     layerBelow: () => (core.articleHold.held ? below : null),
+    listBelow: (b) => b,
     backToList: vi.fn((b, onList) => backs.push(onList)),
   };
   document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
   core.easyReading._functionMode = true;
   starts[0].onEnd({ ok: true });
   expect(next.opening).toBe(true);
-  expect(next.abandon()).toBe(true);
+  expect(next.abandon()).toBeTruthy();
   expect(next.opening).toBe(false);
   expect(core.articleHold.opts).toMatchObject({ source: "nextArticle", bug: false, quiet: true, parked: false });
   expect(core.articleHold.backToList).toHaveBeenCalledWith(below, expect.any(Function), expect.any(Function));
@@ -393,7 +395,7 @@ test("開好了、還沒畫出來時按返回 ⇒ hold 住、送 ← 回列表�
   await nextFrame();
   expect(document.getElementById(NEXT_ARTICLE_VEIL_ID).hasAttribute("data-leaving")).toBe(false);
   backs[0]();
-  expect(after).toHaveBeenCalledTimes(1);
+  expect(after).toHaveBeenCalledWith({ on: "left" });
   expect(next.whenAbandonSettled(() => {})).toBe(false);
   next.releaseVeil();
   expect(next.veilShown()).toBeNull();

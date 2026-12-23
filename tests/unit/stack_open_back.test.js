@@ -7,6 +7,9 @@ import { NavigationStack } from '../../src/js/navigation_stack';
 import { PAGE, HANDOFF_TIMEOUT_MS, HANDOFF_IDLE_MS } from '../../src/js/page_stack';
 import { setupI18n, i18n } from '../../src/js/i18n';
 import { OpenOwner } from '../../src/js/open_owner';
+import { ArticleGestures } from '../../src/js/article_gestures';
+import { ArticleHold } from '../../src/js/article_hold';
+import { NextArticle } from '../../src/js/next_article';
 
 beforeAll(() => setupI18n());
 
@@ -28,7 +31,7 @@ function setup() {
   const logs = [];
   const hints = [];
   const buf = new EventTarget();
-  Object.assign(buf, { pageState: 2, listRenderOwner: null });
+  Object.assign(buf, { pageState: 2, listRenderOwner: null, whenSettled: fn => fn() });
   const core = {
     buf, conn: Object.assign(new EventTarget(), { isConnected: true }),
     view: { flashListHint: (text, ms, level) => hints.push([text, level]), setListLoading: () => {} },
@@ -125,6 +128,38 @@ test('once ready, the Back goes from its own task and the page revealed takes ov
   expect(h.stack.handingOff).toBe(false);
   expect(sends).toEqual(['deferred', 'back', 'finish']);
   expect(h.stack.stack.pages.map(p => p.kind)).toEqual([PAGE.HOME, PAGE.BOARD_LIST]);
+}));
+
+test('a layer stalled by a silence while deferred ends once a retry brings PTT to its page', () => withTimers(() => {
+  const h = setup();
+  const sends = [];
+  leave(h, sends);
+  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS + 10);
+  expect(h.stack.handoff.stalled).toBe(true);
+  h.stack.handoff.resume();
+  h.stack.pagePresented(PAGE.BOARD_LIST);
+  vi.advanceTimersByTime(HANDOFF_IDLE_MS + 10);
+  expect(h.stack.handingOff).toBe(false);
+  expect(sends).toEqual(['deferred', 'finish']);
+}));
+
+// The layers stay over a disconnect (#348). The open or the screen the Back
+// waited for may still settle afterwards: nothing is sent for it.
+test('the connection closes while deferred: the late Back is not sent, and the layer ends once PTT is brought to its page', () => withTimers(() => {
+  const h = setup();
+  const sends = [];
+  leave(h, sends);
+  const handoff = h.stack.handoff;
+  handoff.awaitConnection();
+  handoff.sendReady(() => { sends.push('back'); return true; });
+  vi.advanceTimersByTime(100);
+  expect(sends).toEqual(['deferred']);
+  handoff.reconnected();
+  handoff.resume();
+  h.stack.pagePresented(PAGE.BOARD_LIST);
+  vi.advanceTimersByTime(HANDOFF_IDLE_MS + 10);
+  expect(h.stack.handingOff).toBe(false);
+  expect(sends).toEqual(['deferred', 'finish']);
 }));
 
 test('a Back not sendable yet is tried again within the bound counted from ready', () => withTimers(() => {
@@ -234,6 +269,101 @@ test('once the article left opened, its screens are no answer to the Back from i
   expect(h.stack.stack.pages.map(p => p.kind)).toEqual([PAGE.HOME, PAGE.ARTICLE_LIST]);
   expect(bugs(h.logs)).toEqual([]);
 }));
+
+// The article a next article's open was left over (#454), held over its list:
+// its Back waits for that open to settle, and goes from where a fresh screen
+// shows PTT. The screen shown here is PTT's box over the list, drawn before
+// the open's last key, which PTT left unanswered.
+describe('Back from the article a next article\'s open was left over', () => {
+  const ROWS = 24;
+  const BOX = { 0: ' 【板主:none】看板《Topics》', [ROWS - 1]: ' ▄▄▄▄ 請按任意鍵繼續 ▄▄▄▄ ' };
+
+  function heldBack() {
+    const h = articleSetup();
+    const { core, stack } = h;
+    stack.enterAbandoned(PAGE.ARTICLE);
+    const commands = [];
+    Object.assign(core.buf, { rows: ROWS, cols: 80, getRowText: row => BOX[row] || '' });
+    core.commandQueue = { enqueue: cmd => commands.push(cmd) };
+    core.noteUserAction = () => {};
+    core.setModalOpen = () => {};
+    const hold = core.articleHold = new ArticleHold(core);
+    hold.held = true;
+    const below = { layer: h.articles, board: 'Topics', list: 'full' };
+    const owner = new OpenOwner(PAGE.ARTICLE);
+    owner.abandon();
+    const next = Object.assign(Object.create(NextArticle.prototype), { _core: core, _abandoned: owner, _abandonBelow: below });
+    const gestures = core.articleGestures = Object.assign(Object.create(ArticleGestures.prototype), {
+      core, stack, exitLevel: PAGE.ARTICLE, exitHeld: true, exitOpen: owner, exitOwner: null, exitBelow: below
+    });
+    gestures._handoff(0);
+    expect(stack.handoff.deferred).toBe(true);
+    next._abandonEnded({ ok: false, unanswered: true });
+    // One repaint asks where PTT is.
+    expect(commands.map(c => c.keys)).toEqual(['']);
+    return { ...h, hold, commands };
+  }
+
+  test('PTT silent: no key is sent for the box last seen, and the layer stays as one PTT did not follow', () => withTimers(() => {
+    const { stack, hold, commands, hints } = heldBack();
+    commands[0].onFail('timeout');
+    vi.advanceTimersByTime(1000);
+    expect(commands.map(c => c.keys)).toEqual(['']);
+    expect(stack.handoff.stalled).toBe(true);
+    expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttNotFollowingNoRetry')]);
+    // The article is no longer held under the list revealed.
+    expect(hold.held).toBe(false);
+  }));
+
+  test('the repaint shows PTT under that box: its one key closes it', () => withTimers(() => {
+    const { stack, hold, commands } = heldBack();
+    commands[0].onDone({ article: false });
+    vi.advanceTimersByTime(1000);
+    expect(commands.map(c => c.keys)).toEqual(['', ' ']);
+    expect(stack.handoff.stalled).toBe(false);
+    expect(hold.held).toBe(false);
+  }));
+
+  test('the layer stalled before the open settled: the article is no longer held, and no key is sent', () => withTimers(() => {
+    const { stack, hold, commands } = heldBack();
+    vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS + 10);
+    expect(stack.handoff.stalled).toBe(true);
+    commands[0].onFail('timeout');
+    vi.advanceTimersByTime(1000);
+    expect(commands.map(c => c.keys)).toEqual(['']);
+    expect(hold.held).toBe(false);
+  }));
+
+  // No open under way: the Back waits only for PTT's screen to settle, which
+  // may come with the login screens of the next connection (#433).
+  test('the connection closes while a held article\'s Back waits for the screen: the late settle sends nothing', () => withTimers(() => {
+    const { core, stack, articles, hints } = articleSetup();
+    stack.enterAbandoned(PAGE.ARTICLE);
+    const commands = [];
+    const settles = [];
+    Object.assign(core.buf, { rows: ROWS, cols: 80, getRowText: row => BOX[row] || '', whenSettled: fn => settles.push(fn) });
+    core.commandQueue = { enqueue: cmd => commands.push(cmd) };
+    core.noteUserAction = () => {};
+    core.setModalOpen = () => {};
+    const hold = core.articleHold = new ArticleHold(core);
+    hold.held = true;
+    const gestures = core.articleGestures = Object.assign(Object.create(ArticleGestures.prototype), {
+      core, stack, exitLevel: PAGE.ARTICLE, exitHeld: true, exitOpen: null, exitOwner: null,
+      exitBelow: { layer: articles, board: 'Topics', list: 'full' }
+    });
+    gestures._handoff(0);
+    expect(stack.handoff.deferred).toBe(true);
+    expect(settles).toHaveLength(1);
+    stack.handoff.awaitConnection();
+    hold.reset();
+    settles[0]();
+    vi.advanceTimersByTime(1000);
+    expect(commands).toEqual([]);
+    expect(hints).toEqual([]);
+    expect(stack.handoff.offline).toBe(true);
+    expect(stack.shownLayer()).toBe(articles);
+  }));
+});
 
 describe('OpenOwner', () => {
   test('abandons once, and only an open still under way', () => {
