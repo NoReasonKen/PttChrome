@@ -98,17 +98,21 @@ async function scrollALittle(page) {
   await listRests(page);
 }
 
-// A board (not a folder or a group) wholly on screen, near the middle of
-// what the reader sees.
+// A board wholly on screen, near the middle of what the reader sees: a row
+// PTT names as a board, so never a folder, a group or a `------` separator
+// (whose card reads as board "0": the last digit of its number).
 async function boardInView(page) {
-  const names = await page.locator(MAIN).first().evaluate(main => {
+  const shown = await page.locator(MAIN).first().evaluate(main => {
     const view = main.querySelector('.listBodyView');
     const r = view.getBoundingClientRect();
     return [...view.querySelectorAll(':scope > .listCard[data-list-board]')].filter(c => {
       const b = c.getBoundingClientRect();
-      return b.top >= r.top && b.bottom <= r.bottom && !/目錄|Σ/.test(c.textContent);
+      return b.top >= r.top && b.bottom <= r.bottom;
     }).map(c => c.getAttribute('data-list-board'));
   });
+  // PTT's own rows: a folder reads '目錄:<title>', a group 'Σ:<name>'.
+  const boards = new Set((await pttRows(page)).filter(row => row !== '------' && !/^(目錄|Σ):/.test(row)));
+  const names = shown.filter(name => boards.has(name));
   expect(names.length, 'boards show on the list').toBeGreaterThan(2);
   return names[Math.floor(names.length / 2)];
 }
