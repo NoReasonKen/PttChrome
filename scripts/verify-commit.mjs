@@ -105,6 +105,17 @@ const offlineSpecGroups = [
     ],
   },
   {
+    name: "swipe on a loading page",
+    files: new Set([
+      "src/js/stack_entry.js", "src/js/sliding_page.js", "src/js/opening_page.js", "src/js/article_gestures.js",
+    ]),
+    prefixes: [],
+    specs: mobileSpecs([
+      "mobile_loading_swipe_back", "mobile_board_open_back", "mobile_list_open_back", "mobile_home_open_back",
+      "mobile_next_article_back", "mobile_held_article_back_late_frame",
+    ]),
+  },
+  {
     // The dashboard judges each screen a route from home passes (a board's notes, its poll
     // question, its list) and the view's held grid under it.
     name: "home dashboard over routes",

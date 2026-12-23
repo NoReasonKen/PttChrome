@@ -1,6 +1,7 @@
 // What the live page layers of the stack (#25) share: a layer is revealed
 // inert while the page above slides away, and usable during the handoff.
 import { renderScreen } from './term_ui';
+import { screenBox } from './stack_motion';
 
 // How long a stack notice stays, such as a tapped entry that is gone.
 export const STACK_NOTICE_MS = 4000;
@@ -89,11 +90,7 @@ export class FrozenScreenLayer extends ScreenCopyLayer {
   constructor(view, kind, frame, area = null) {
     super(view, kind);
     this.frame = frame;
-    const main = view.mainDisplay;
-    const box = main.getBoundingClientRect();
-    // Where the real screen is drawn, apart from its slide.
-    const shift = parseFloat(getComputedStyle(main).translate) || 0;
-    const screen = { left: box.left - shift, top: box.top, right: box.right - shift, bottom: box.bottom };
+    const screen = screenBox(view.mainDisplay);
     const over = area || screen;
     this._renderOver({ left: over.left, top: over.top, width: over.right - over.left, height: over.bottom - over.top },
       frame.forceWidth, false, frame.enhance);

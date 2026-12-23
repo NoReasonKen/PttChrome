@@ -271,6 +271,21 @@ test.each([
   },
 );
 
+const loadingSwipe = ["mobile_loading_swipe_back", "mobile_board_open_back", "mobile_list_open_back", "mobile_home_open_back",
+  "mobile_next_article_back", "mobile_held_article_back_late_frame"].map(name => ({
+  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+}));
+
+test.each(["article_gestures", "stack_entry", "sliding_page", "opening_page"])(
+  "src/js/%s.js selects exactly the loading page swipe specs", name => {
+    for (const { spec } of loadingSwipe) addFixture(spec);
+    addFixture(`src/js/${name}.js`);
+    expect(requiredOfflineSpecs(root)).toEqual(loadingSwipe);
+    validate(root, [], () => {});
+    expect(verifyReceipt(root).offlineSpecs).toEqual(loadingSwipe);
+  },
+);
+
 const terminalWire = [
   { project: "offline", spec: "tests/e2e/offline/utf8_wire.offline.spec.js" },
   ...["mobile_compose", "mobile_mail_compose"].map(name => ({

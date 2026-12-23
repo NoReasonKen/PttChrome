@@ -1,18 +1,22 @@
 // Opening an entry slides the new page in over the page it is opened from
 // (#36): the real screen comes in from the right over that page's live layer
 // and shows only the loading state until PTT answers. A failed open slides it
-// back out over that page.
+// back out over that page. A finger can take the page meanwhile (#455): PTT's
+// answer, or the open's failure, then shows on the page or its notice as it
+// comes, and the motion it calls for waits for the finger to let go.
 import { HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS } from './page_stack';
-import { createUnderlay, holdSurfaces, releaseSurfaces, paintSurfaces, slideDuration, freezeScroll } from './stack_motion';
+import { SlidingPage } from './sliding_page';
+import { createUnderlay, holdSurfaces, releaseSurfaces, paintSurfaces, freezeScroll } from './stack_motion';
 
 // The loading state's owner while a page slides in.
 const LOADING_OWNER = 'stackEntry';
 
-export class StackEntry {
+export class StackEntry extends SlidingPage {
   // `from` is the captured page the entry is opened from: its kind, live layer
   // and title. `onEnd` runs once the motion is over. `owner`: the open's
   // OpenOwner (open_owner.js), which a Back while loading stops (#450).
   constructor(core, from, onEnd, { owner = null } = {}) {
+    super(holdSurfaces(core));
     this.core = core;
     this.from = from.kind;
     this.layer = from.layer;
@@ -22,10 +26,9 @@ export class StackEntry {
     this.state = 'loading';
     this.arrived = false;
     this.dropped = null;
-    this.timer = this.frame = null;
+    this.frame = null;
     this.underlay = createUnderlay(core, from.layer, from.title, from.appBar);
     this.underlay.setAttribute('data-stack-entry-underlay', '');
-    this.surfaces = holdSurfaces(core);
     // The screen still holds the page opened from, and any fling on it.
     freezeScroll(core.view.mainDisplay);
     for (const { node } of this.surfaces) node.classList.add('stackEntryLoading');
@@ -71,26 +74,41 @@ export class StackEntry {
   failed(layer) {
     this.state = 'failed';
     this.dropped = layer;
-    this.arrived = false;
-    this._slide(window.innerWidth);
+    if (!this.held) this._slide(window.innerWidth);
   }
 
   // Input for a page PTT has answered ends its slide in place.
   land() {
-    if (this.state === 'answered') this.end();
+    if (this.state === 'answered' && !this.held) this.end();
   }
 
-  // A Back while loading (#450): the page still blank slides back out from
-  // wherever it is, as the page left by that Back. The entry stops here, with
-  // no frame of its own, and hands over the surfaces it holds (still blank)
-  // and its underlay, which shows the page it was opened from; the caller
-  // releases them. `onEnd` does not run.
+  // A finger takes the page (SlidingPage#hold); null, holding nothing, when
+  // it is sliding back out after a failed open.
+  hold() {
+    if (this.state === 'failed') return null;
+    this.arrived = false;
+    return super.hold();
+  }
+
+  // The finger lets go without a Back: the page slides on to its place, or,
+  // its open failed meanwhile, back out.
+  letGo() {
+    this._slide(this.state === 'failed' ? window.innerWidth : 0);
+  }
+
+  // A Back while loading (#450), or from a page PTT answered under the finger
+  // (#455): the page slides back out from wherever it is, as the page left by
+  // that Back. The entry stops here, with no frame of its own, and hands over
+  // the surfaces it holds (blank while it loads) and its underlay, which shows
+  // the page it was opened from; the caller releases them. `onEnd` does not
+  // run.
   yield() {
     clearTimeout(this.timer);
     clearTimeout(this.bound);
     cancelAnimationFrame(this.frame);
     this.core.buf.removeEventListener('screenSettled', this.settled);
     this.state = 'yielded';
+    this.held = false;
     this.core.view.setListLoading?.(false, LOADING_OWNER);
     this.underlay.removeAttribute('data-stack-entry-underlay');
     return { underlay: this.underlay, surfaces: this.surfaces };
@@ -98,6 +116,7 @@ export class StackEntry {
 
   end() {
     clearTimeout(this.timer);
+    this.held = false;
     clearTimeout(this.bound);
     cancelAnimationFrame(this.frame);
     this.core.buf.removeEventListener('screenSettled', this.settled);
@@ -118,15 +137,12 @@ export class StackEntry {
   }
 
   _slide(distance) {
-    clearTimeout(this.timer);
-    const duration = slideDuration();
-    for (const { node } of this.surfaces) node.style.transition = `translate ${duration}ms ease-out`;
-    paintSurfaces(this.surfaces, distance);
-    this.timer = setTimeout(() => {
+    this.arrived = false;
+    this._slideTo(distance, () => {
       this.arrived = true;
       if (this.state === 'answered') this.end();
       else if (this.state === 'failed') this._endOut(distance);
-    }, duration);
+    });
   }
 
   // The page that slid out puts the real screen back in place: its frame

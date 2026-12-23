@@ -2030,6 +2030,8 @@ body.mobile-layout {
   position: fixed;
   z-index: 1000;
   overflow: hidden;
+  /* A swipe right moves it with the page (article_gestures.js, #455). */
+  touch-action: pan-y pinch-zoom;
   background: black;
   font-family: MingLiu, monospace;
   opacity: 1;

@@ -92,7 +92,7 @@ export class ArticleHold {
     this._dropRunCover();
     this.running = source;
     this._runGemKey = gemItemKey(core);
-    if (opts && opts.cover) this._runCover = coverWithArticle(core.view);
+    if (opts && opts.cover) this._runCover = this._copyArticle();
     this.appBar = core._screenContext?.appBar || null;
     core._refreshScreenContext?.();
     return true;
@@ -212,7 +212,7 @@ export class ArticleHold {
     } else {
       this.held = true;
       this.gemKey = runGemKey || gemItemKey(core);
-      this.cover = cover || coverWithArticle(core.view);
+      this.cover = cover || this._copyArticle();
       this.appBar = appBar || core._screenContext?.appBar || null;
       if (!parked) {
         core.easyReading?._enterFunctionMode();
@@ -222,6 +222,14 @@ export class ArticleHold {
       core._refreshScreenContext?.();
     }
     if (!quiet) core.view.flashListHint?.(text || i18n(message), NOTICE_MS, HINT_ERROR);
+  }
+
+  // The copy goes where the article shows: off the screen with a page a Back
+  // has left, whose list it must not cover. One a finger moves (#455) takes the
+  // copy along (opening_page.js), so that one starts from the article's place.
+  _copyArticle() {
+    const { view, articleGestures } = this.core;
+    return coverWithArticle(view, { inPlace: !!articleGestures?.opening });
   }
 
   // The App Bar stays the article's: locked while an operation runs; once

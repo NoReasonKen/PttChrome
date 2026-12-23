@@ -3,6 +3,7 @@
 // article's whole last presented frame over the article's box, scrollable at
 // its reading position, so revealing it shows the article at once.
 import { ScreenCopyLayer, setUsable, STACK_NOTICE_MS } from './stack_layer';
+import { screenBox } from './stack_motion';
 import { PAGE } from './page_stack';
 import { rowToText } from './comment_parse';
 import { i18n } from './i18n';
@@ -85,19 +86,21 @@ function reopenedTail(shown, reopened) {
 
 export class StackArticleLayer extends ScreenCopyLayer {
   // Render `view`'s current article frame as a live copy over the article's
-  // box. Returns null when the view shows no article frame.
-  static capture(view) {
+  // box, or, with `inPlace`, over the place it slid from: for a copy that
+  // then slides with it. Returns null when the view shows no article frame.
+  static capture(view, { inPlace = false } = {}) {
     const frame = view.componentScreen?.props;
     const main = view.mainDisplay;
     if (!frame?.lines || !main) return null;
-    const rect = main.getBoundingClientRect();
+    const rect = inPlace ? screenBox(main) : main.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
-    return new StackArticleLayer(view, rect, frame);
+    return new StackArticleLayer(view, rect, frame, inPlace);
   }
 
-  constructor(view, rect, frame) {
+  constructor(view, rect, frame, inPlace = false) {
     super(view, PAGE.ARTICLE);
     this.frame = frame;
+    this.inPlace = inPlace;
     const main = view.mainDisplay;
     this._hold = () => {
       this.held = true;
@@ -123,7 +126,8 @@ export class StackArticleLayer extends ScreenCopyLayer {
   // stored frame again over the article's box.
   fitViewport() {
     if (this.width === window.innerWidth) return true;
-    const rect = this.view.mainDisplay.getBoundingClientRect();
+    const main = this.view.mainDisplay;
+    const rect = this.inPlace ? screenBox(main) : main.getBoundingClientRect();
     if (!rect.width || !rect.height) return false;
     if (this.el.isConnected) this.anchor = topRow(this.el);
     this._render(rect, this.view.chh);
