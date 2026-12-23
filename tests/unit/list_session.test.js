@@ -1545,6 +1545,39 @@ describe("parking PTT's cursor for an external sequence (beginExternalNavigation
   });
 });
 
+describe("an external sequence PTT did not answer (failExternalNavigation)", () => {
+  const away = () => {
+    const h = demandSession({ numStart: 100, count: 30 });
+    h.s._engageEligible = () => true;
+    h.s._renderMode = "buffer";
+    h.s._topNum = 110;
+    h.s._selectedNum = 115;
+    return h;
+  };
+
+  test("holds the list at the reader's place and selection until a refresh", () => {
+    const { s, banners, termBuf } = away();
+    s.beginExternalNavigation();
+    expect(s.failExternalNavigation("timeout", "stays")).toBe(true);
+    expect(s.failed()).toBe(true);
+    expect(termBuf.listRenderMode).toBe("frozen");
+    expect([s._topNum, s._selectedNum]).toEqual([110, 115]);
+    expect(banners.at(-1)).toBe("stays");
+    // The sequence's own release changes nothing afterwards.
+    s.endExternalNavigation();
+    expect(s.failed()).toBe(true);
+  });
+
+  test("is refused where no list was shown", () => {
+    const { s } = away();
+    s.state = "suspended";
+    s._boardName = null;
+    s.beginExternalNavigation();
+    expect(s.failExternalNavigation("timeout", "stays")).toBe(false);
+    expect(s.failed()).toBe(false);
+  });
+});
+
 describe("prefetch anchor response ownership", () => {
   afterEach(() => vi.useRealTimers());
 

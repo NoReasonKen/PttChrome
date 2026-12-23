@@ -335,6 +335,12 @@ describe("the page's bars during a run", () => {
     expect([ctx.held, ctx.locked].some(Boolean)).toBe(false);
     expect(ctx.appBar).toMatchObject({ kind: "list", title: "Other" });
   });
+  test("a list held after a failure keeps its bars whatever PTT shows, and refresh retries", () => {
+    const failed = { ...core({ ...SHOWN, refresh: false, held: true, locked: true }, false), listSession: { failed: () => true } };
+    const ctx = mobileToolbarContext(failed);
+    expect(ctx).toMatchObject({ appBar: SHOWN.appBar, held: false, locked: false, refresh: true });
+    expect(toolbarSlots(ctx)).toEqual(toolbarSlots(SHOWN));
+  });
   test("a menu or no page yet has no bars of its own to keep", () => {
     const menu = { ...SHOWN, appBar: { ...SHOWN.appBar, kind: "menu", title: "主功能表" } };
     for (const shown of [EMPTY_TOOLBAR_CONTEXT, menu])

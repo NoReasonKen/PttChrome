@@ -239,6 +239,17 @@ function keptPageContext(core) {
   return core.view && core.view.keepsPage && core.view.keepsPage() ? heldPageContext(shown) : null;
 }
 
+// A list held after a failure (listSession.failed) stays the page shown,
+// whatever PTT shows by then, such as a message box over the board's title:
+// its bars stay with it, and refresh retries (screen_refresh 'list-retry').
+function failedListContext(core) {
+  const shown = core && core._screenContext;
+  const kind = shown && shown.appBar && shown.appBar.kind;
+  const session = kind === 'boards' ? core.boardListSession : kind === 'list' || kind === 'gem' ? core.listSession : null;
+  if (!session || !session.failed || !session.failed() || homeDashboardShown(core)) return null;
+  return { ...shown, refresh: true, locked: false, held: false };
+}
+
 export function mobileToolbarContext(core) {
   // A page revealed during a handoff, until its real page takes over.
   const revealed = core && core.navigationStack && core.navigationStack.toolbarContext();
@@ -265,7 +276,7 @@ export function mobileToolbarContext(core) {
     (core.articleShortcutSearch && core.articleShortcutSearch.toolbarContext()));
   if (covered) return covered;
   // PTT's screens on the way are not the page the reader sees.
-  const kept = keptPageContext(core);
+  const kept = keptPageContext(core) || failedListContext(core);
   if (kept) return kept;
   const facts = searchGateFacts(core);
   const view = (core && core.view) || {};

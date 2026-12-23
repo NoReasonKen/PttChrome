@@ -580,10 +580,17 @@ ReadingRecord.prototype = {
   // code that found no article), so the list the reader sees stays as it is.
   releaseExternal: function(options) {
     const core = this._core || {};
+    // failed: { reason, message }, PTT did not answer (see failExternalNavigation).
+    const failed = options?.failed;
+    if (failed && core.listSession?.failExternalNavigation?.(failed.reason, failed.message)) {
+      core.boardListSession?.endExternalNavigation?.();
+      return true;
+    }
     if (core.listSession && core.listSession.endExternalNavigation)
       core.listSession.endExternalNavigation(options?.listNotice, !!options?.landed, !!options?.unchanged);
     if (core.boardListSession && core.boardListSession.endExternalNavigation)
       core.boardListSession.endExternalNavigation();
+    return false;
   }
 };
 

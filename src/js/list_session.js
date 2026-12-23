@@ -1985,6 +1985,33 @@ ListSession.prototype = {
     this._scheduleResumeProbe();
   },
 
+  // An external sequence PTT did not answer, started over the list the reader
+  // sees: the list stays at its place with `message`, as after a failed check
+  // of its own (_fail), until pull-to-refresh reads what PTT shows. PTT's
+  // screen is unknown, so neither it nor a list rebuilt from it replaces the
+  // page (live-layers rule 4). Returns whether the list is held.
+  failExternalNavigation: function(reason, message) {
+    const held = this._externalHeld;
+    if (this.state !== 'functionMode' || this._holdReason !== 'external' || !held ||
+      !this._holdsList() || !this._engageEligible()) return false;
+    this._diag('listSession.externalEnd', { failed: true });
+    this._externalHeld = null;
+    recordFor(this._core).takeBehindList();
+    this._returnToPlace = false;
+    this._boardName = held.board;
+    this._layerBoard = null;
+    if (held.pos) {
+      this._topNum = held.pos.topNum;
+      this._topPinnedKey = held.pos.topPinnedKey;
+      this._scrollFrac = held.pos.scrollFrac;
+    }
+    this._selectedNum = held.selectedNum;
+    this._selectedPinnedKey = held.selectedPinnedKey;
+    this._renderMode = 'frozen';
+    this._fail(reason, { message });
+    return true;
+  },
+
   // An external sequence that changed nothing on PTT's list ended on the board
   // whose list the reader sees (#481): its rows, place and selection stay as
   // left, whatever rows PTT's page holds now. The next action on a row finds

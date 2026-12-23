@@ -468,7 +468,8 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
   page's, the entries greyed in their slots (a tap shows the run's busy hint), until the run ends or the connection closes. PTT's screens in between are not the page shown.
   `term_view.keepsPage()` (the last frame was held for a run over the page) decides; `mobile_toolbar.heldPageContext` builds
   the context (`held`), for `ArticleHold.run` too; `term_view.navigationEnded` computes the bars again. A new kind of run
-  belongs in `term_view._runOverPage`. Guarded by `mobile_run_page_bars.offline.spec.js`, which records every state
+  belongs in `term_view._runOverPage`. A list held after a failure (`listSession.failed`) keeps its bars too, ungreyed,
+  whatever PTT shows by then (`failedListContext`). Guarded by `mobile_run_page_bars.offline.spec.js`, which records every state
   (`tests/e2e/helpers/page_bars.js`), and `tests/unit/mobile_toolbar.test.js`.
 - A gem directory (a board's digest, #325, docs/easy-reading.md 「看板文摘」) is a list of its own: title 「文摘」 at the
   digest's root and a nested directory's own title (its ◆ dropped), the board as subtitle (`gemBar`). The row 0 title

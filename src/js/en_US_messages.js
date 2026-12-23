@@ -2087,6 +2087,9 @@ export const en_US = {
   "aidJump_notFound": {
     "message": "No article {0} here; the list stays where it was"
   },
+  "aidJump_unanswered": {
+    "message": "Could not jump to {0}; the list stays where it was. Pull to refresh to retry"
+  },
   "aidJump_failed": {
     "message": "Could not jump to {0}; the list stays where it was"
   },

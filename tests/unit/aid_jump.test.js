@@ -76,6 +76,14 @@ describe('startAidJump', () => {
     end({ ok: false, missed: true });
     expect(core.view.flashListHint.mock.calls[0][0]).toContain('#1AbCdEfG');
   });
+  it('leaves the message and the selection to a list held because PTT did not answer', () => {
+    const core = coreWith();
+    startAidJump(core, '1AbCdEfG');
+    const [, , end, opts] = core.aidNavigation.selectArticle.mock.calls[0];
+    expect(opts).toMatchObject({ forList: true, failure: expect.stringContaining('#1AbCdEfG') });
+    end({ ok: false, held: true });
+    expect(core.view.flashListHint).not.toHaveBeenCalled();
+  });
   it('starts nothing for text that is no code, or while the list cannot take it', () => {
     const core = coreWith();
     expect(startAidJump(core, 'hello')).toBe(false);

@@ -86,10 +86,11 @@ export function startAidJump(core, text) {
   const board = here;
   const origin = core.listSession.selectionOrigin?.();
   const started = core.aidNavigation.selectArticle(board, target.aid, (result) => {
-    if (result.ok) return;
+    // Held: the list told the reader itself.
+    if (result.ok || result.held) return;
     core.listSession.restoreSelection?.(origin);
     flash(core, i18n(result.missed ? 'aidJump_notFound' : 'aidJump_failed').replace('{0}', '#' + target.aid));
-  }, { forList: true });
+  }, { forList: true, failure: i18n('aidJump_unanswered').replace('{0}', '#' + target.aid) });
   if (!started) flash(core, i18n('aidJump_failed').replace('{0}', '#' + target.aid));
   return started;
 }

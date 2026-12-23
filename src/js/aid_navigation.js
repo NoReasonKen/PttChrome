@@ -369,6 +369,8 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   this._jumpPresentation = null;
   // The run in flight reports its end to its caller alone (selectArticle's quiet).
   this._quietEnd = false;
+  // What the list the run in flight started over says when PTT does not answer.
+  this._listFailure = null;
   // The walk back under a page a missing article left in place (#461):
   // `_missedBack` while it starts, `_quietBack` while it runs.
   this._missedBack = false;
@@ -406,7 +408,10 @@ AidNavigation.prototype = {
     // 卡在原生鏡像直到下一次開文）。身後的列表紀錄留著，回到同一份列表時還原。
     // An abandoned run's sessions stay parked under the article held for the
     // Back (abandon): leaving the hold releases them.
-    if (!this._abandoned) recordFor(this._core).releaseExternal(extra.landed ? { landed: true, unchanged: true } : undefined);
+    // A jump the list keeps its page for (selectArticle) holds the list with
+    // its message when PTT did not get back to it.
+    if (!this._abandoned && recordFor(this._core).releaseExternal(extra.landed ? { landed: true, unchanged: true }
+      : this._listFailure ? { failed: { reason: msg, message: this._listFailure } } : undefined)) extra.held = true;
     // A run started over an easy-reading article leaves the reader on it, held
     // (#209): the frames it held still show that article. Elsewhere PTT's
     // screen is shown as it is.
@@ -939,6 +944,8 @@ AidNavigation.prototype = {
 
   // Select a stable article identity in the full board list without opening
   // it. Search shortcuts need its native header for same-thread matching.
+  // opts.failure: what the list says when PTT does not answer; it is held
+  // then, and the end says so (`held`).
   // opts.forList: the easy-reading list's jump by code (#253). The caller
   // tells the reader how it went, so this run flashes no failure or "entered
   // the board" notice; PTT's "no such article" box (pressanykey) is closed
@@ -948,6 +955,7 @@ AidNavigation.prototype = {
     if (this.active || !board || !isAidc(aid)) return false;
     this._onRunEnd = onEnd || null;
     this._quietEnd = !!(opts && opts.forList);
+    this._listFailure = (opts && opts.failure) || null;
     const run = makeRun({ board, aid, kind: 'aid', listOnly: true }, 'goto');
     run.forList = !!(opts && opts.forList);
     run.external = true;
@@ -1281,6 +1289,7 @@ AidNavigation.prototype = {
     this._onRunEnd = null;
     this._jumpPresentation = null;
     this._quietEnd = false;
+    this._listFailure = null;
     this._quietBack = false;
     this._abandoned = false;
     this._switching = false;

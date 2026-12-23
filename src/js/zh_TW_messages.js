@@ -2102,6 +2102,9 @@
   "aidJump_notFound": {
     "message": "找不到文章 {0}，列表維持原位"
   },
+  "aidJump_unanswered": {
+    "message": "跳至 {0} 失敗，列表維持原位，下拉重新整理以重試"
+  },
   "aidJump_failed": {
     "message": "跳至 {0} 失敗，列表維持原位"
   },

@@ -419,6 +419,20 @@ describe("ReadingRecord：交易分派", () => {
   });
 });
 
+describe("releaseExternal of a sequence PTT did not answer", () => {
+  const failed = { reason: "timeout", message: "stays" };
+  test.each([true, false])("the list takes the failure (%s), or is released as after any other", (held) => {
+    const core = {
+      listSession: { failExternalNavigation: vi.fn(() => held), endExternalNavigation: vi.fn() },
+      boardListSession: { endExternalNavigation: vi.fn() },
+    };
+    expect(new ReadingRecord(core).releaseExternal({ failed })).toBe(held);
+    expect(core.listSession.failExternalNavigation).toHaveBeenCalledWith("timeout", "stays");
+    expect(core.listSession.endExternalNavigation).toHaveBeenCalledTimes(held ? 0 : 1);
+    expect(core.boardListSession.endExternalNavigation).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("deep link 外部跳轉的返回錨（externalOriginAnchor）", () => {
   const list = { kind: "list", board: "C_Chat", mode: "plain", topNum: 350010, cursorNum: 350026 };
 
