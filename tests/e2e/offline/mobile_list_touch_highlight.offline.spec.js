@@ -17,7 +17,8 @@ for (const edgePaging of [true, false]) {
     const box = await waitRectStable(page, ARTICLE_CARD);
     const point = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
     await page.mouse.move(point.x, point.y);
-    const contact = await beginArticleTouch(page, point);
+    // Real time: a deliberate hold.
+    const contact = await beginArticleTouch(page, point, { realTime: true });
     // sleep-ok: hold beyond the reported short-press highlight delay.
     await page.waitForTimeout(450);
     await expect(surface).toHaveCSS('-webkit-tap-highlight-color', 'rgba(0, 0, 0, 0)');

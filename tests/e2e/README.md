@@ -345,6 +345,14 @@ unit 可以手捏來測分支邏輯，但檔案要有 `// real-input: tests/e2e/
 | 拖放檔案 | `dragFiles`（回 `{drop, cancel}`）／`dropFiles`：CDP `Input.dispatchDragEvent`，檔案寫進 test output 目錄，MIME 由副檔名決定 |
 | window blur | 見下表 |
 
+Touch swipes and drags: `helpers/article_gestures.js#beginArticleTouch` (one finger, move by move) and
+`revealArticleDrawer`. Each contact dates its own events (16 ms per move) instead of the moment they are sent, so a
+busy machine cannot turn a swipe into a long press (450 ms without 16 px) or a flick into a slow drag. Pass
+`{ realTime: true }`, with a comment saying why, when the elapsed time is what the test is about: a held finger, or one
+that rests between moves before it lifts. A spec that sends its own `Input.dispatchTouchEvent` swipe needs a
+`timestamp` on every event for the same protection; `real_input.js#touchDrag` has none. Under `page.clock` the page
+reads its own clock instead of these dates.
+
 window 失焦（Playwright 1.62 實測，`isTrusted`／`document.hasFocus()`）：Playwright 預設開 focus emulation，
 一般的切頁／`bringToFront`／popup **都不會**發 blur。可用：
 - headless：焦點移進 iframe（`frameLocator(...).locator(...).focus()`）⇒ 真 window blur（trusted），`hasFocus` 仍 true；Firefox 不發。`wheel_stuck_button` 路徑 A 用這條。
