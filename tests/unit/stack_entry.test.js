@@ -74,3 +74,61 @@ test('a Back while loading takes the entry over: its blank surfaces and underlay
   mounted.ended = true;
   underlay.remove();
 });
+
+// A finger holds the page (#455): it moves only with the finger until it lifts.
+const at = main => parseFloat(main.style.translate);
+const SLIDE = 200;
+
+test('a held page stops where it is, follows the finger, and stays loading there however long it is held', () => {
+  const { entry, main, core } = openBoard({ skipping: false });
+  main.style.transition = 'none';
+  main.style.translate = '120px 0';
+  expect(entry.hold()).toBe(120);
+  vi.advanceTimersByTime(SLIDE);
+  entry.dragTo(80);
+  expect(at(main)).toBe(80);
+  entry.answered();
+  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS);
+  expect(mounted.ended).toBe(false);
+  expect(at(main)).toBe(80);
+  expect(main.classList.contains('stackEntryLoading'), 'the answer shows on the page held').toBe(false);
+  expect(core.view.setListLoading).toHaveBeenLastCalledWith(false, 'stackEntry');
+  entry.land();
+  expect(mounted.ended, 'input elsewhere does not end it under the finger').toBe(false);
+  entry.letGo();
+  expect(at(main)).toBe(0);
+  vi.advanceTimersByTime(SLIDE);
+  expect(mounted.ended).toBe(true);
+});
+
+test('a page let go before PTT answers slides home and goes on loading', () => {
+  const { entry, main } = openBoard();
+  entry.hold();
+  entry.dragTo(150);
+  entry.letGo();
+  expect(at(main)).toBe(0);
+  vi.advanceTimersByTime(SLIDE);
+  expect(entry.loading).toBe(true);
+  expect(mounted.ended).toBe(false);
+  entry.answered();
+  expect(mounted.ended).toBe(true);
+});
+
+test('an open that fails under the finger slides the page out once it lifts', () => {
+  const { entry, main } = openBoard();
+  const dropped = { destroy: vi.fn() };
+  entry.hold();
+  entry.dragTo(90);
+  entry.failed(dropped);
+  vi.advanceTimersByTime(SLIDE);
+  expect(at(main)).toBe(90);
+  entry.letGo();
+  expect(at(main)).toBe(window.innerWidth);
+  expect(mounted.ended).toBe(false);
+});
+
+test('a page sliding out after a failed open cannot be held', () => {
+  const { entry } = openBoard();
+  entry.failed({ destroy: vi.fn() });
+  expect(entry.hold()).toBe(null);
+});

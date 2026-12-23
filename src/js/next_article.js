@@ -49,6 +49,7 @@ import { COMMENT_BAR_HEIGHT } from './comment_bar';
 import { CHUNK_CLASS } from '../render/screen_chunk';
 import { OpenOwner } from './open_owner';
 import { PAGE } from './page_stack';
+import { screenBox } from './stack_motion';
 
 export const NEXT_ARTICLE_ID = 'nextArticleCard';
 export const NEXT_ARTICLE_VEIL_ID = 'nextArticleVeil';
@@ -853,7 +854,7 @@ NextArticle.prototype = {
     const view = this._core.view;
     const main = view && view.mainDisplay;
     if (!main || typeof document === 'undefined' || !main.getBoundingClientRect) return;
-    const r = main.getBoundingClientRect();
+    const r = screenBox(main);
     if (!r.width || !r.height) return;
     this._clearVeilTimers();
     const veil = this._ensureVeil();

@@ -63,6 +63,13 @@ export function pageArea() {
   return { left: 0, top: bar?.bottom ?? 0, right: window.innerWidth, bottom: toolbar?.top ?? window.innerHeight };
 }
 
+// The real screen's box where it is drawn, apart from any slide it is on.
+export function screenBox(main) {
+  const box = main.getBoundingClientRect();
+  const shift = parseFloat(getComputedStyle(main).translate) || 0;
+  return { left: box.left - shift, top: box.top, right: box.right - shift, bottom: box.bottom, width: box.width, height: box.height };
+}
+
 // The real screen and its title bar, raised over the underlay to slide.
 export function holdSurfaces(core) {
   return raiseSurfaces([core.view.mainDisplay, document.getElementById('mobileAppBar')]);

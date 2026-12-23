@@ -256,6 +256,21 @@ test.each(["page_route", "twin_rows"])(
   },
 );
 
+const loadingSwipe = ["mobile_loading_swipe_back", "mobile_board_open_back", "mobile_list_open_back", "mobile_home_open_back",
+  "mobile_next_article_back"].map(name => ({
+  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+}));
+
+test.each(["article_gestures", "stack_entry", "sliding_page", "opening_page"])(
+  "src/js/%s.js selects exactly the loading page swipe specs", name => {
+    for (const { spec } of loadingSwipe) addFixture(spec);
+    addFixture(`src/js/${name}.js`);
+    expect(requiredOfflineSpecs(root)).toEqual(loadingSwipe);
+    validate(root, [], () => {});
+    expect(verifyReceipt(root).offlineSpecs).toEqual(loadingSwipe);
+  },
+);
+
 const homeOverRoutes = [
   { project: "offline", spec: "tests/e2e/offline/home_dashboard.offline.spec.js" },
   ...["mobile_board_entry_cover", "mobile_home_dashboard", "mobile_poll_app_routed"].map(name => ({

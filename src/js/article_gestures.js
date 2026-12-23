@@ -8,6 +8,7 @@ import { serializedOpHint } from './serialized_op_gate';
 import { ArticleHorizontalGesture, ARTICLE_TAP_SLOP } from './article_horizontal_gesture';
 import { PAGE } from './page_stack';
 import { StackEntry } from './stack_entry';
+import { OpeningPage, raiseCovers } from './opening_page';
 import { createUnderlay, holdSurfaces, raiseSurfaces, releaseSurfaces, paintSurfaces, slideDuration, freezeScroll, pageArea } from './stack_motion';
 import { STACK_NOTICE_MS, FrozenScreenLayer } from './stack_layer';
 import { cloneRow } from './comment_parse';
@@ -46,8 +47,14 @@ export class ArticleGestures {
     this.frame = null;
     this.timer = null;
     this.suppressClickUntil = 0;
+    // The contact on a page a Back key left from under it (leaveHeld): its
+    // lift is no tap on the page shown since.
+    this.leftUnder = null;
     this.tap = null;
     this.entry = null;
+    // The article a next article opens on, while a swipe moves it or it
+    // slides back (#455, opening_page.js); null otherwise.
+    this.opening = null;
     // Backs made during a committed exit slide, before its handoff starts;
     // null while no exit is committing.
     this.backsDuringSlide = null;
@@ -178,10 +185,10 @@ export class ArticleGestures {
     // Resize events already adapt an open panel or cancel its active drag.
     // A temporary PTT footer mismatch must not dismiss that open panel.
     if (this.core.buf.easyReadingResizeInFlight && this.root && !this.track) return;
+    // A failed open may have covered the page a finger holds.
+    this.opening?.sync();
     const available = this.available() || this.mailSwipeable();
-    const swipeable = available || !!this.listSwipeLevel();
-    this.core.view.mainDisplay.classList.toggle('articleHorizontalGestures', swipeable);
-    this._setNativeTouchMove(swipeable);
+    this._updateSwipeable(available);
     const { board, author, title } = articleIdentity(this.core);
     const identity = [board, author, title, this.core.easyReading?._articleKey].join('\n');
     // A list being swiped or left stays while it can be left: its own paging
@@ -194,13 +201,22 @@ export class ArticleGestures {
       return;
     }
     const leaving = this.track?.level || (this.exitUnderlay && this.exitLevel);
-    // An open left while loading (#450) is left whatever PTT draws meanwhile.
-    const lost = this.exitOwner ? false
+    // An open left while loading (#450), or whose page a finger is on (#455),
+    // stays so whatever PTT draws meanwhile.
+    const lost = this.exitOwner || this.track?.loading ? false
       : this.exitHeld || this.track?.held ? !this.core.articleHold?.layerBelow()
       : leaving && leaving !== PAGE.ARTICLE ? !this._leaveable(leaving) :
         !available || (this.identity && identity !== this.identity);
     if (lost) this.close(true);
     this.identity = identity;
+  }
+
+  // The browser leaves horizontal moves on the real screen to a swipe while
+  // its page can be swiped, a page whose open a Back may leave included.
+  _updateSwipeable(available = this.available() || this.mailSwipeable()) {
+    const swipeable = available || !!(this.entry?.loading && this.entry.owner) || !!this.listSwipeLevel();
+    this.core.view.mainDisplay.classList.toggle('articleHorizontalGestures', swipeable);
+    this._setNativeTouchMove(swipeable);
   }
 
   _setNativeTouchMove(enabled) {
@@ -212,16 +228,22 @@ export class ArticleGestures {
   }
 
   _start(event) {
-    if (event.isPrimary) this.suppressClickUntil = 0;
+    if (event.isPrimary) {
+      this.suppressClickUntil = 0;
+      this.leftUnder = null;
+    }
     if (event.pointerType !== 'touch') return;
-    // A page sliding in is not there until PTT has answered.
+    // A second finger lets go of the page the first is on.
+    if (this.track?.loading) return this._cancel();
     this.entry?.land();
-    if (this.entry) return;
+    if (this.entry) return this._startOnLoading(event, this.entry);
     if (this.stack.handingOff) return this._startOnLayer(event);
     if (this.track) {
       this._cancel();
       return;
     }
+    if (this._openingLeaveable()) return this._startOnLoading(event, null);
+    this.opening?.land();
     const level = this._swipeLevel();
     if (!event.isPrimary || !level || this._otherModalOpen() || this.exitSettling) return;
     if (this.settling) {
@@ -284,9 +306,77 @@ export class ArticleGestures {
     this.track.touched.addEventListener('touchmove', this._nativeTouchMove, { capture: true, passive: false });
   }
 
+  // A page whose open is still under way (#455): `entry`, sliding in or in
+  // its place until PTT answers, or, without one, the article a next article
+  // opens on, under its veil. A swipe right on it is the Back that leaves the
+  // open (leaveHeld); it has no drawer. Nothing of the open stops until the
+  // release: a page let go short is where the open left it. An entry whose
+  // open no Back can leave (no owner) takes no swipe either.
+  _startOnLoading(event, entry) {
+    if (!event.isPrimary || this.root || this.exitUnderlay || this._otherModalOpen()) return;
+    if (entry && !(entry.loading && entry.owner)) return;
+    const main = this.core.view.mainDisplay;
+    const surface = entry ? main : this.core.nextArticle.veilShown() || this.core.articleHold?.cover?.el || main;
+    if (!surface.contains(event.target)) return;
+    const touched = surface === main ? null : surface;
+    this.track = {
+      id: event.pointerId,
+      level: null,
+      loading: true,
+      entry,
+      touched,
+      gesture: new ArticleHorizontalGesture({
+        width: window.innerWidth, opened: false, allowExit: true, allowOpen: false, x: event.clientX, y: event.clientY, t: event.timeStamp
+      })
+    };
+    touched?.addEventListener('touchmove', this._nativeTouchMove, { capture: true, passive: false });
+  }
+
+  _moveLoading(event, track) {
+    if (this._otherModalOpen()) return this._cancel();
+    const previousAxis = track.gesture.axis;
+    const snapshot = track.gesture.move(event.clientX, event.clientY, event.timeStamp);
+    this.diag.move(event, track, previousAxis);
+    if (!snapshot.operation) return;
+    this._consume(event);
+    const page = track.entry || this.opening || this._beginOpening();
+    if (!page.held) {
+      const at = page.hold();
+      // The open has failed, and the page is sliding out.
+      if (at == null) return this._cancel();
+      track.gesture.takeFrom(at);
+    }
+    this.exitDistance = track.gesture.distance;
+    if (!this.frame) this.frame = requestAnimationFrame(() => {
+      this.frame = null;
+      if (page.held) page.dragTo(this.exitDistance);
+    });
+  }
+
+  _beginOpening() {
+    const { stack } = this;
+    this.opening = new OpeningPage(this.core, { layer: stack.revealable(), title: stack.title, appBar: stack.appBar }, page => {
+      if (this.opening === page) this.opening = null;
+    });
+    return this.opening;
+  }
+
+  // The open the contact found under way has ended, its page in place, before
+  // the finger moved it: the contact goes on as one on the page shown.
+  _loadingOver(track) {
+    return track.entry ? this.entry !== track.entry : !this.opening && !this._openingLeaveable();
+  }
+
   _move(event) {
     const track = this.track;
     if (!track || event.pointerId !== track.id) return;
+    if (track.loading) {
+      if (!this._loadingOver(track)) return this._moveLoading(event, track);
+      track.loading = false;
+      track.level = this._swipeLevel();
+      track.held = track.level === PAGE.ARTICLE && this._heldLeaveable();
+      if (!track.level) return this._cancel();
+    }
     const left = track.layer ? this.stack.shownLayer() !== track.layer : this._swipeLevel() !== track.level;
     if (left || this._otherModalOpen()) return this._cancel();
     const previousAxis = track.gesture.axis;
@@ -328,9 +418,12 @@ export class ArticleGestures {
 
   _end(event, canceled = false) {
     const track = this.track;
+    if (event.pointerId === this.leftUnder) {
+      this.leftUnder = null;
+      this.suppressClickUntil = performance.now() + 400;
+    }
     if (!track || event.pointerId !== track.id) return;
-    this.track = null;
-    track.touched?.removeEventListener('touchmove', this._nativeTouchMove, true);
+    this._dropTrack();
     if (!track.gesture.operation) {
       if (this.opened && track.gesture.axis) {
         this._consume(event);
@@ -341,6 +434,7 @@ export class ArticleGestures {
     this._consume(event);
     this.suppressClickUntil = performance.now() + 400;
     const result = track.gesture.release(event.timeStamp, canceled);
+    if (track.loading) return result.exit ? this._leaveDragged({ fromSwipe: true }) : (this.entry || this.opening)?.letGo();
     if (track.gesture.operation === 'exit') {
       return track.layer ? this._settleLayerExit(result.exit) : this._settleExit(result.exit, { fromSwipe: true });
     }
@@ -352,12 +446,17 @@ export class ArticleGestures {
     if (!track) return;
     const opened = track.gesture.opened;
     const operation = track.gesture.operation;
-    this.track = null;
-    track.touched?.removeEventListener('touchmove', this._nativeTouchMove, true);
+    this._dropTrack();
     if (!operation) return;
     this.suppressClickUntil = performance.now() + 400;
+    if (track.loading) return (this.entry || this.opening)?.letGo();
     if (operation === 'exit') return track.layer ? this._settleLayerExit(false) : this._settleExit(false);
     this._settle(opened);
+  }
+
+  _dropTrack() {
+    this.track?.touched?.removeEventListener('touchmove', this._nativeTouchMove, true);
+    this.track = null;
   }
 
   // The revealed page and its App Bar slide over the page a Back would show
@@ -507,11 +606,11 @@ export class ArticleGestures {
   // that page's `title` and `appBar` beside it. The cover goes with the
   // motion.
   slideInOver(cover, title, appBar) {
-    this.entry?.end();
+    this._endPages();
     if (this.exitUnderlay || this.stack.handingOff) return void cover.destroy();
     this.entry = new StackEntry(this.core, { kind: PAGE.ARTICLE, layer: cover, title, appBar }, entry => {
       cover.destroy();
-      if (this.entry === entry) this.entry = null;
+      this._entryEnded(entry);
     });
     this.entry.answered();
   }
@@ -532,12 +631,25 @@ export class ArticleGestures {
   // Opening an entry from the shown page slides the new page in over it (#36).
   // `owner`: the open's OpenOwner, if a Back may leave it while loading.
   _beginEntry(owner = null) {
-    this.entry?.end();
+    this._endPages();
     const from = this.stack.pending;
     if (!from?.layer || this.exitUnderlay || this.stack.handingOff) return;
-    this.entry = new StackEntry(this.core, from, entry => {
-      if (this.entry === entry) this.entry = null;
-    }, { owner });
+    this.entry = new StackEntry(this.core, from, entry => this._entryEnded(entry), { owner });
+    if (owner) this._updateSwipeable();
+  }
+
+  _entryEnded(entry) {
+    if (this.entry === entry) this.entry = null;
+  }
+
+  // The pages sliding by themselves, or held by a finger, end in place.
+  _endPages() {
+    if (this.track?.loading && this.track.gesture.operation) {
+      this._dropTrack();
+      this.suppressClickUntil = performance.now() + 400;
+    }
+    this.entry?.end();
+    this.opening?.end();
   }
 
   leaveGoneArticle() {
@@ -639,14 +751,21 @@ export class ArticleGestures {
     if (this.stack.loginOnTop()) return true;
     this.entry?.land();
     if (this.sendingBack || this.stack.handingOff || this.entry || this.track || this.exitUnderlay || this.root) return false;
+    return !this._otherModalOpen() && this._leaveShown();
+  }
+
+  // Leaves the page shown for the page below it, as PTT shows it now. A page a
+  // finger holds (#455) slides away from where it is. Returns whether it left.
+  _leaveShown(options) {
     const core = this.core;
-    if (this._otherModalOpen()) return false;
+    const page = this.entry || this.opening;
     const level = [PAGE.ARTICLE, PAGE.ARTICLE_LIST, PAGE.BOARD_LIST].find(level => this._leaveable(level));
     const shown = level === PAGE.ARTICLE ? core.buf.pageState === 3 : this._showsList();
-    if (!level || !shown || !this.stack.revealable()) return false;
+    const layer = this.stack.revealable();
+    if (!level || !shown || !layer || (page && page.layer !== layer)) return false;
     this.exitLevel = level;
-    this._ensureExit();
-    this._settleExit(true);
+    this._ensureExit(null, this._yieldPage());
+    this._settleExit(true, options);
     return true;
   }
 
@@ -665,13 +784,37 @@ export class ArticleGestures {
   // that takes no key): see leaveHeldArticle. A Back while the next article
   // opens over an article opened from a list (#361) leaves the same way:
   // the open stops and holds the article (next_article.js#abandon), and its
-  // veil slides away with it. Returns whether it left.
+  // veil slides away with it. A finger on a page whose open is under way
+  // (#455) does not hold up the Back. Returns whether it left.
   leaveHeld() {
-    if (this.sendingBack || this.stack.handingOff || this.track || this.exitUnderlay || this.root) return false;
+    if (this.sendingBack || this.stack.handingOff || this.exitUnderlay || this.root || this._otherModalOpen()) return false;
+    if (this.track) {
+      if (!this.track.loading) return false;
+      const dragged = !!this.track.gesture.operation;
+      this.leftUnder = this.track.id;
+      this._dropTrack();
+      if (dragged) {
+        this._leaveDragged();
+        return true;
+      }
+    }
+    return this._leaveOpen();
+  }
+
+  // The Back from the page a finger holds while its open is under way (#455),
+  // made by the release past half the screen or by a Back key: the one Back
+  // would make of what the open has come to by now. A page no Back can leave
+  // goes where its open sends it: to its place, or out after a failed open.
+  _leaveDragged(options) {
+    if (!this._leaveOpen(options) && !this._leaveShown(options)) (this.entry || this.opening)?.letGo();
+  }
+
+  // The open under way, or the article held after one (leaveHeld).
+  _leaveOpen(options) {
     // A page still loading over the page it was opened from (#450).
-    if (this.entry) return !!this.entry.loading && !!this.entry.owner && !this._otherModalOpen() && this._leaveEntry();
+    if (this.entry) return !!this.entry.loading && !!this.entry.owner && this._leaveEntry(options);
     const opening = this._openingLeaveable();
-    if (!(opening || this._heldLeaveable()) || this._otherModalOpen()) return false;
+    if (!opening && !this._heldLeaveable()) return false;
     const next = this.core.nextArticle;
     const open = opening || (this.core.articleHold?.held && next?.opening) ? next.abandon() : null;
     if (!this._heldLeaveable()) {
@@ -681,8 +824,8 @@ export class ArticleGestures {
     this.exitLevel = PAGE.ARTICLE;
     this.exitHeld = true;
     this.exitOpen = open || null;
-    this._ensureExit();
-    this._settleExit(true);
+    this._ensureExit(null, this._yieldPage());
+    this._settleExit(true, options);
     return true;
   }
 
@@ -690,18 +833,24 @@ export class ArticleGestures {
   // (OpenOwner#abandon), and the page, still blank, slides back out from
   // where it is, over the page it was opened from, which stacks under it as
   // under any opened page. PTT follows once the open settles (_sendAfterOpen).
-  _leaveEntry() {
-    const entry = this.entry;
-    const owner = entry.owner;
+  _leaveEntry(options) {
+    const owner = this.entry.owner;
     if (!this.stack.pending?.layer || !owner.abandon()) return false;
-    this.entry = null;
-    const adopted = entry.yield();
+    const adopted = this._yieldPage();
     this.stack.enterAbandoned(owner.kind);
     this.exitOwner = owner;
     this.exitLevel = owner.kind;
     this._ensureExit(null, adopted);
-    this._settleExit(true);
+    this._settleExit(true, options);
     return true;
+  }
+
+  // The page moving by itself or under a finger, handed to the exit as it is
+  // (StackEntry#yield); null without one.
+  _yieldPage() {
+    const page = this.entry || this.opening;
+    this.entry = this.opening = null;
+    return page?.yield() || null;
   }
 
   // Whether an open stopped by a Back has PTT where the session presenting
@@ -721,7 +870,7 @@ export class ArticleGestures {
     return !!this.exitOwner;
   }
 
-  // `adopted`: the underlay and surfaces of a loading entry left (_leaveEntry).
+  // `adopted`: the underlay and surfaces of a page moving already (_yieldPage).
   _ensureExit(shown = null, adopted = null) {
     if (this.exitUnderlay) return;
     const layer = shown ? shown.layer : this.stack.revealable();
@@ -732,13 +881,9 @@ export class ArticleGestures {
     this.exitSurfaces = adopted ? adopted.surfaces : holdSurfaces(this.core);
     // The held article's cover slides with the page it covers, and so does
     // the next article's veil over them (#361), still on top.
-    if (this.exitHeld) {
-      this.exitSurfaces.push(...raiseSurfaces([this.core.articleHold.cover?.el]));
-      const veil = raiseSurfaces([this.core.nextArticle?.veilShown?.()]);
-      for (const { node } of veil) node.style.zIndex = '153';
-      this.exitSurfaces.push(...veil);
-      this.exitVeil = veil.length > 0;
-    }
+    if (this.exitHeld) raiseCovers(this.core, this.exitSurfaces);
+    const veil = this.core.nextArticle?.veilShown?.();
+    this.exitVeil = !!veil && this.exitSurfaces.some(surface => surface.node === veil);
     freezeScroll(this.core.view.mainDisplay);
     this.core.setModalOpen(MODAL_SOURCE, true);
   }
@@ -1145,8 +1290,8 @@ export class ArticleGestures {
   }
 
   close(immediate = false) {
-    if (this.track?.layer) this._cancel();
-    this.track = null;
+    if (this.track?.layer || this.track?.loading) this._cancel();
+    this._dropTrack();
     if (this.root) return immediate ? this._remove() : this._settle(false);
     // Leaving the article is what a handoff expects; it ends on its own.
     if (this.stack.handingOff) return;
@@ -1184,7 +1329,7 @@ export class ArticleGestures {
   disconnected() {
     this.close(true);
     // The page underneath goes with the connection.
-    this.entry?.end();
+    this._endPages();
     const core = this.core;
     // The live layers stay over the disconnect (#348), except at logout and
     // while a search trail is active: its recovery rebuilds the searches.
@@ -1328,7 +1473,7 @@ export class ArticleGestures {
   destroy() {
     this._setNativeTouchMove(false);
     this.close(true);
-    this.entry?.end();
+    this._endPages();
     this.stack.clear();
     this.listeners.forEach(remove => remove());
     this.core.buf.removeEventListener('viewUpdate', this._refresh);

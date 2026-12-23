@@ -3,6 +3,7 @@
 // article's whole last presented frame over the article's box, scrollable at
 // its reading position, so revealing it shows the article at once.
 import { ScreenCopyLayer, setUsable, STACK_NOTICE_MS } from './stack_layer';
+import { screenBox } from './stack_motion';
 import { PAGE } from './page_stack';
 import { rowToText } from './comment_parse';
 import { i18n } from './i18n';
@@ -90,7 +91,7 @@ export class StackArticleLayer extends ScreenCopyLayer {
     const frame = view.componentScreen?.props;
     const main = view.mainDisplay;
     if (!frame?.lines || !main) return null;
-    const rect = main.getBoundingClientRect();
+    const rect = screenBox(main);
     if (!rect.width || !rect.height) return null;
     return new StackArticleLayer(view, rect, frame);
   }
@@ -123,7 +124,7 @@ export class StackArticleLayer extends ScreenCopyLayer {
   // stored frame again over the article's box.
   fitViewport() {
     if (this.width === window.innerWidth) return true;
-    const rect = this.view.mainDisplay.getBoundingClientRect();
+    const rect = screenBox(this.view.mainDisplay);
     if (!rect.width || !rect.height) return false;
     if (this.el.isConnected) this.anchor = topRow(this.el);
     this._render(rect, this.view.chh);
