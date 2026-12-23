@@ -1044,9 +1044,10 @@ async function holdFrom(page, when) {
   }, { surface, depth, sent });
 }
 // The app's own limits on how long PTT may take stand still from now until
-// releasePtt, each then running in full: the command queue's timers (an
-// article open gives up in under a second), every wait of a second or more (a
-// list's watchdog, the page's 5 s bound) and the time left to locate a row.
+// releasePtt, each then running in full: the command queue's last wait, after
+// its repaint request (an article open gives up in under a second), every wait
+// of a second or more (a list's watchdog, the page's 5 s bound) and the time
+// left to locate a row. The repaint request still goes out, as on the phone.
 // For a spec that withholds an answer while it moves a finger: the answer is
 // late by what the test does meanwhile, and a loaded machine must not turn
 // that into PTT not answering. Before the reader's tap, once a page.
@@ -1064,7 +1065,7 @@ async function stopLimits(page) {
       parked.set(--last, () => set(fn, ms));
       return last;
     };
-    queue._setTimeout = park;
+    queue._setTimeout = (fn, ms) => (queue._inFlight?._probed ? park(fn, ms) : queueSet(fn, ms));
     window.setTimeout = (fn, ms, ...args) => (ms >= 1000 ? park(() => fn(...args), ms) : set(fn, ms, ...args));
     window.clearTimeout = id => {
       if (!parked.delete(id)) clear(started.get(id) ?? id);
