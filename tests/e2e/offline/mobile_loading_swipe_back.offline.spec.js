@@ -282,6 +282,50 @@ for (const [name, o] of Object.entries(OPENS)) {
   });
 }
 
+const FROM_LIST = OPENS['a board opened from a board list'];
+const FROM_HOME = OPENS['a board opened from the home dashboard'];
+const POLLED = { ...WORLD, rows: [BOARD, 'Other', 'Polled'], notes: [], polls: ['Polled'] };
+// The board's entry screen, answered by the app with its checked key.
+const ENTRY_SCREENS = {
+  'its notes, opened from a board list': { ...FROM_LIST, tap: page => tapCard(page, boardCard(page, 'Noted')) },
+  'its poll question, opened from a board list': {
+    ...FROM_LIST, boot: page => bootPhonePtt(page, POLLED), tap: page => tapCard(page, boardCard(page, 'Polled'))
+  },
+  'its notes, opened from the home dashboard': {
+    ...FROM_HOME, tap: page => tapAt(page, page.locator('#homeDashboard [data-home-board="Noted"]'))
+  }
+};
+
+// PTT slow to answer that key: the app stops waiting and shows PTT's screen,
+// which no list has taken over, under the finger.
+for (const [name, entry] of Object.entries(ENTRY_SCREENS)) {
+  test(`PTT slow past a board's entry screen (${name}), under the finger: released past half the screen, the page left shows at once`, async ({ page }) => {
+    const o = {
+      ...entry,
+      async open(page) {
+        await holdFrom(page, { surface: 'articleList' });
+        await entry.tap(page);
+      }
+    };
+    const left = await start(page, o);
+    const contact = await finger(page, o);
+    const at = await contact.to(PAST);
+    await expect(page.locator('.main.stackEntryLoading'), 'PTT\'s own screen shows').toHaveCount(0, { timeout: 15000 });
+    await contact.follows(at);
+    const before = await sentCount(page);
+    const [sees, arg] = o.reveals;
+    await watchFor(page, 'revealed', sees, { arg: arg(left), max: 5000 });
+    await contact.release();
+    expect(await watched(page, 'revealed'), 'the page left shows within a second').toBeLessThan(1000);
+    expect(await sentSince(page, before), 'nothing more went out').toEqual([]);
+    await releasePtt(page);
+    await o.settled(page, left);
+    await stackIdle(page);
+    expect((await sentSince(page, before)).filter(k => k === LEFT).length, 'PTT\'s one Back from the board').toBe(1);
+    expect((await recordedHints(page)).filter(h => FORBIDDEN.test(h))).toEqual([]);
+  });
+}
+
 const ARTICLE = OPENS['an article opened from its list'];
 const NEXT = OPENS['the next article opening under its veil'];
 // PTT's list loses the articles from `id` on, `count` of them.
