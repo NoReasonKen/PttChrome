@@ -110,6 +110,18 @@ function parseResumedPackage(text) {
   return r ? r.pkg : null;
 }
 
+// `dumpsys input_method` → the sequence numbers of the IME tracker's records of Android raising
+// the keyboard by itself for `pkg` on a forward navigation into one of its windows. The history
+// is a ring buffer and the numbers only grow, so a new show is a number not seen before.
+function parseImeAutoShows(text, pkg) {
+  const ids = [];
+  for (const block of String(text || '').split(/^(?=\s*#\d+ )/m)) {
+    const m = /^\s*#(\d+) TYPE_SHOW - \S+ - ([\w.]+):/.exec(block);
+    if (m && m[2] === pkg && /reason=SHOW_AUTO_EDITOR_FORWARD_NAV\b/.test(block)) ids.push(Number(m[1]));
+  }
+  return ids;
+}
+
 // Whether `pkg` is the foreground app in `dumpsys activity activities` text.
 // 'foreground' = resumed; 'other' = another package is resumed (launcher, a system
 // dialog, Chrome); 'unknown' = no resumed record at all (mid-transition or unreadable).
@@ -197,6 +209,7 @@ module.exports = {
   parseVersionName,
   parseResumedPackage,
   parseResumedActivity,
+  parseImeAutoShows,
   classifyForeground,
   isPackageStable,
   appCrashExcerpt,
