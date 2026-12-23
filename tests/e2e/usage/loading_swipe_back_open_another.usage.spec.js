@@ -19,7 +19,7 @@
 // throughout.
 const { test, expect } = require('./fixtures');
 const {
-  MAIN, bootPhonePtt, swipeList, listRests, holdPtt, holdFrom, releasePtt, heldAnswers, watchFor, watched, tapCardPart, tapAt, quiet, topRow,
+  MAIN, ANY_LAYER, bootPhonePtt, swipeList, listRests, holdPtt, holdFrom, releasePtt, heldAnswers, watchFor, watched, tapCardPart, tapAt, quiet, topRow,
   readerSees, homeSees, pttWhere, swipeBack
 } = require('../helpers/phone_ptt');
 const { touchDrag } = require('../helpers/real_input');
@@ -60,7 +60,8 @@ const LIST = {
     expect((await pttWhere(page)).surface).toBe('articleList');
   },
   async tapOther(page, s) {
-    const row = articleCard(page, s.other);
+    // On the list revealed: the real screen, slid away, may hold the same row.
+    const row = page.locator(`${ANY_LAYER} .listCard`).filter({ has: page.locator('.listCardNum', { hasText: new RegExp(`^\\s*>?\\s*${s.other}\\s*$`) }) }).first();
     // Once the list stands still.
     await row.locator('.listCardTitleText').first().tap({ trial: true });
     await watchFor(page, 'article', pageShows, { arg: articleBodyText(s.other), max: BOUNDS.ARTICLE_MS + 5000 });
