@@ -125,6 +125,9 @@ async function seesList(page, board, text = `${board} topic`) {
 }
 const systemBack = async page => expect(await page.evaluate(() => window.pttHostBack())).toBe(true);
 
+// The keys PTT got since `from`, repaint requests aside.
+const keysSince = async (page, from) => (await sendsSince(page, from)).map(k => k.replace(/\f/g, '')).filter(Boolean);
+
 async function openFromHome(page, board) {
   await tapAt(page, page.locator(`#homeDashboard [data-home-board="${board}"]`));
   await pttOn(page, 'articleList', board);
@@ -262,6 +265,47 @@ test('entering a board PTT kept on the page of ★ rows: the loading page, one p
   expect((await appBar(page)).title).toBe('Kept');
   await opensAndReturns(page, 'Kept');
   await readsOn(page, 'Kept');
+});
+
+// PTT may take seconds to answer: the reader's Back never waits for it, and
+// no key of theirs reaches PTT between the Page Up and its answer.
+test('Back while the page before is on its way, entering from the dashboard: the dashboard at once, and PTT follows once it answers', async ({ page }) => {
+  await boot(page);
+  await recordSends(page);
+  await holdFrom(page, { sent: '\\x1b\\[5~' });
+  await tapAt(page, page.locator('#homeDashboard [data-home-board="Kept"]'));
+  await expect.poll(() => heldAnswers(page), { timeout: 15000 }).toBeGreaterThan(0);
+  const from = await markStep(page);
+  await systemBack(page);
+  await expect.poll(async () => (await homeSees(page))?.boards, { timeout: 5000 }).toEqual(BOARDS);
+  expect(await keysSince(page, from), 'nothing to PTT before it answers').toEqual([]);
+  await releasePtt(page);
+  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 15000 }).toBe('menu');
+  await settled(page);
+  expect((await homeSees(page))?.boards, 'the late answer leaves the dashboard as it is').toEqual(BOARDS);
+  await openFromHome(page, 'Plain');
+  await seesList(page, 'Plain');
+});
+
+test('a Back and a key while the page before is on its way, no list held: the Back runs once PTT answers, the key is refused', async ({ page }) => {
+  await boot(page);
+  const id = await firstStar(page);
+  await deepLink(page, 'Full', await codeOf(page, 'Full', id));
+  await expect.poll(() => pageSees(page), { timeout: 15000 }).toContain(`Body of article ${id}`);
+  await settled(page);
+  await recordSends(page);
+  await holdFrom(page, { sent: '\\x1b\\[5~' });
+  await systemBack(page);
+  await expect.poll(() => heldAnswers(page), { timeout: 15000 }).toBeGreaterThan(0);
+  const from = await markStep(page);
+  await page.keyboard.press('v');
+  await systemBack(page);
+  expect(await keysSince(page, from), 'nothing to PTT before it answers').toEqual([]);
+  await releasePtt(page);
+  await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 15000 }).toBe('menu');
+  await settled(page);
+  await expect.poll(async () => (await homeSees(page))?.boards, { timeout: 5000 }).toEqual(BOARDS);
+  expect((await keysSince(page, from)).filter(k => k.includes('v')), 'the key never reaches PTT').toEqual([]);
 });
 
 test('a link to a missing article of such a board, nothing held: the board\'s list with the notice; Back reveals the dashboard', async ({ page }) => {

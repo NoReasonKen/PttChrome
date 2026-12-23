@@ -2857,6 +2857,38 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
     expect(banners).toEqual([i18n("list_pageBeforeTimeout")]);
   });
 
+  test("a Back while the page before is on its way runs once the list shows", () => {
+    const { s, enqueued, answer } = pinnedLanding();
+    const keys = [];
+    s._view.sendKeyAsUser = k => keys.push([k, s.state]);
+    expect(s.waitsForPageBefore()).toBe(true);
+    expect(s.takeBackWhileWaiting()).toBe(true);
+    expect(keys).toEqual([]);
+    const page = answer({ 3: "> 3499 + 7/11 SaberMyWifi  □ [閒聊] 前一篇", 4: "   3500 + 7/11 SaberMyWifi  □ [閒聊] 最後一篇" });
+    enqueued[0].onDone(enqueued[0].expect(null, page));
+    expect(keys).toEqual([["ArrowLeft", "active"]]);
+    expect(s.waitsForPageBefore()).toBe(false);
+    expect(s.takeBackWhileWaiting()).toBe(false);
+  });
+
+  test("a Back whose wait ended on no list is told as not run, and never sent", () => {
+    const { s, enqueued, banners } = pinnedLanding();
+    const keys = [];
+    s._view.sendKeyAsUser = k => keys.push(k);
+    s.takeBackWhileWaiting();
+    enqueued[0].onFlushed();
+    expect(keys).toEqual([]);
+    expect(banners).toEqual([i18n("stack_actionNotRun")]);
+  });
+
+  test("no answer to the Page Up of a board a Back left: nothing is told over the page revealed", () => {
+    const { s, enqueued, banners } = pinnedLanding();
+    s._core.articleGestures = { leavesOpen: () => true, pagePresented() {} };
+    enqueued[0].onFail("miss", null);
+    expect(s.state).toBe("active");
+    expect(banners).toEqual([]);
+  });
+
   test("the reader left the board meanwhile: PTT's screen decides", () => {
     const { s, enqueued, answer } = pinnedLanding();
     answer({});
