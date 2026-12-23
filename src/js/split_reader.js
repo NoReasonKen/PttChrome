@@ -15,15 +15,15 @@
 //   2. **Unrecognised ⇒ native**: shown only on a board's article (pageState 3)
 //      whose board is known and whose list is that board's full list. Search
 //      results and the digest number their own rows (read.c MODE_SELECT), so
-//      they get no pane. Which row is the article shown is told by author +
-//      subject (the same as long_push_anchor); no match, no marker.
+//      they get no pane. Which row is the article shown is
+//      article_position.js's answer; not found, no marker.
 //   3. **只用空白處**：終端機恆 80 欄、水平置中（docs/terminal-size.md LOCKED），左欄只放
 //      在終端機左邊的空白裡，放不下（視窗太窄、字太大、手機）就不出現，不推動終端機。
 
 import { parseListEntry } from './agent_parse';
 import { parseListArticleNumLoose } from './comment_parse';
 import { blacklistHit, listFilterOf } from './list_row_filter';
-import { listRowIdentity, subjectKey, subjectMatches } from './long_push_anchor';
+import { listRowIdentity } from './long_push_anchor';
 import { charCells } from './string_util';
 import { serializedOpHint } from './serialized_op_gate';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
@@ -31,7 +31,8 @@ import { recordFor } from './reading_record';
 import { HINT_ERROR } from './status_hint';
 import { rowIdentity } from './row_identity';
 import { i18n } from './i18n';
-import { shownListEntries, shownListBoard, pttNumHint, shownTwinContext } from './shown_list';
+import { findInShownList } from './article_position';
+import { shownListEntries, shownListBoard, rowToOpen } from './shown_list';
 
 export const SPLIT_READER_ID = 'splitReader';
 export const SPLIT_COLLAPSED_KEY = 'pttchrome.splitReader.collapsed.v1';
@@ -95,41 +96,6 @@ export function shownEntries(entries, filter, keepNum) {
     (e) => e.num === keepNum || e.deleted || !blacklistHit(e.text, filter.blacklist, filter.titleKeywords)
   );
   return out.length === entries.length ? entries : out;
-}
-
-// 正在讀的這篇是清單上哪一篇：作者＋主題（列表主題可能被截成 …）。同主題的回文很多，
-// 所以先信「開文前游標停的那篇」，再信唯一的符合者，都不成就不標（null）。
-// 主題對不上也可能是同一篇：PTT 的 T（bbs.c edit_title）只改 .DIR 的標題（modify_dir_lite），
-// 文章檔頭不動 ⇒ 改過標題的文章，列表與檔頭永遠不一樣。hintFresh（cursorHintFresh）時，
-// 游標那篇作者對得上就信它。
-export function findCurrentNum(entries, article, hintNum, hintFresh) {
-  if (!entries || !article || !article.author) return null;
-  const author = String(article.author).toLowerCase();
-  const subject = subjectKey(article.title);
-  const hits = subject
-    ? entries.filter(
-        (e) => e.subject && !e.deleted && String(e.author).toLowerCase() === author && subjectMatches(e.subject, subject)
-      )
-    : [];
-  if (hintNum != null) {
-    for (const e of hits) if (e.num === hintNum) return e.num;
-    if (hintFresh) {
-      const e = entries.find((x) => x.num === hintNum);
-      if (e && !e.deleted && String(e.author).toLowerCase() === author) return e.num;
-    }
-  }
-  return hits.length === 1 ? hits[0].num : null;
-}
-
-// 「開文前游標停的那篇」（list.cursorNum）只對看過列表之後打開的第一篇可信：之後在文章裡
-// 用原生鍵換文（pmore 讀完按空白＝read.c READ_NEXT、]／+ 同主題）不經過列表，游標早就不是
-// 那篇了。第一次看到的檔頭記在 list 上（每次列表 settle 都換一個新的 list 物件），之後檔頭
-// 不同 ⇒ 不可信。
-export function cursorHintFresh(list, article) {
-  if (!list || !article || !article.author) return false;
-  const key = [article.board, article.author, article.title].map((s) => String(s || '').toLowerCase()).join('\n');
-  if (list.articleKey == null) list.articleKey = key;
-  return list.articleKey === key;
 }
 
 // 左邊空白（終端機左緣到視窗左緣）→ 左欄寬度；放不下 ⇒ 0。
@@ -295,17 +261,19 @@ SplitReader.prototype = {
       this._hide();
       return;
     }
-    const article = { board: board, author: view._articleAuthor, title: view._articleTitle };
+    const article = { author: view._articleAuthor, title: view._articleTitle, time: view._articleTime };
     // Noted on every article settle, even with no room for the pane: an
     // article read on to must be known as no longer the row opened.
-    const hint = this._nav ? null : shown.hint(page, article);
+    const evidence = this._nav ? null : shown.evidenceFor(page, article);
     const width = paneWidthFor(this._sideSpace());
     if (!width) {
       this._hide();
       return;
     }
     const entries = this._withRead(page, shownListEntries(page).entries);
-    const current = this._nav ? this._state.currentNum : findCurrentNum(entries, article, hint.num, hint.fresh);
+    const current = evidence
+      ? findInShownList({ entries, leftAt: page.leftAt }, article, evidence).row?.num ?? null
+      : this._state.currentNum;
     this._page = page;
     this._set({
       visible: true,
@@ -354,14 +322,17 @@ SplitReader.prototype = {
       rr.end(bm, ok ? 'done' : 'fail');
       const patch = { pendingNum: null };
       if (ok) {
-        patch.currentNum = num;
-        // Read: the pane shows it read at once (the list shows its own marks again).
-        if (!self._read || self._read.page !== page) self._read = { page: page, nums: new Set(), src: null, out: null };
-        self._read.nums.add(num);
-        self._read.src = null;
-        patch.entries = self._shown(self._withRead(page, shownListEntries(page).entries), num);
         // The reader's place on the list is the row opened now.
-        if (core.shownList) core.shownList.opened(page, num);
+        const { sure } = core.shownList.opened(page, num);
+        patch.currentNum = sure ? num : null;
+        // Read: the pane shows it read at once (the list shows its own marks
+        // again), unless another of twin articles may have opened.
+        if (sure) {
+          if (!self._read || self._read.page !== page) self._read = { page: page, nums: new Set(), src: null, out: null };
+          self._read.nums.add(num);
+          self._read.src = null;
+        }
+        patch.entries = self._shown(self._withRead(page, shownListEntries(page).entries), patch.currentNum);
       }
       self._set(patch);
     };
@@ -372,8 +343,7 @@ SplitReader.prototype = {
       }, NAV_WATCHDOG_MS)
     };
     this._set({ pendingNum: num });
-    const row = { list: 'full', text: entry.text, num: pttNumHint(page, entry), around: shownTwinContext(page, entry) };
-    if (!nav.openRow(board, row, done)) {
+    if (!nav.openRow(board, rowToOpen(page, entry), done)) {
       clearTimeout(this._nav.timer);
       this._nav = null;
       rr.end(bm, 'cancel');
