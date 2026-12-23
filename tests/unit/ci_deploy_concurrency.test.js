@@ -57,9 +57,10 @@ describe("deploy.yml：build 不等測試，deploy 等測試與 build", () => {
     expect(buildJob).not.toMatch(/^ {4}needs:/m);
   });
 
+  // `tested` says why the tests were skipped; the `if` is checked in tested_tree.test.js.
   test("deploy needs 同時含 test 與 build", () => {
     const m = /^ {4}needs: \[([^\]]*)\]\s*$/m.exec(deployJob);
     expect(m, "deploy 的 needs 必須是陣列形式").not.toBeNull();
-    expect(m[1].split(",").map((s) => s.trim()).sort()).toEqual(["build", "test"]);
+    expect(m[1].split(",").map((s) => s.trim()).sort()).toEqual(["build", "test", "tested"]);
   });
 });

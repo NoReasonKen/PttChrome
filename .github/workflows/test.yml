@@ -4,7 +4,8 @@ name: Test
 # test jobs (no live E2E), a small job that reads the Playwright version for the containers,
 # and gate jobs that keep the required check names. Job layout and runner-slot budget:
 # docs/ci-test-splitting.md.
-# 由 deploy.yml（push dev，後接 build/deploy）與 pr.yml（pull_request，只跑 test）共用。
+# Shared by pr.yml (every PR) and deploy.yml (a dev push whose files did not already pass in a
+# PR, and every manual run).
 on:
   workflow_call:
 
@@ -47,6 +48,16 @@ jobs:
           yarn install --immutable
           yarn check:credentials
           yarn test:unit
+
+      # deploy.yml builds only after the merge, so a dependency update that merges by itself
+      # could break the build unnoticed. A production build refuses to start without a key;
+      # this output is discarded, so it gets a placeholder and PR CI sees no secret.
+      # Guard: tests/unit/ci_pr_build.test.js.
+      - name: Production build
+        if: ${{ !cancelled() }}
+        env:
+          FIREBASE_API_KEY: trial-placeholder
+        run: yarn build
 
   # Short host suites share one runner: the Firebase emulator integration tests and
   # every standalone npm Worker subproject. As five separate 15–60 s jobs they took
