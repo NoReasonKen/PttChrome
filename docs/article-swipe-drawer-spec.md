@@ -110,7 +110,7 @@ A swipe right on a page still loading is that same Back ([#455](https://github.c
 | Meanwhile | Under the finger | Released short | Released past the threshold |
 | --- | --- | --- | --- |
 | PTT has not answered | The loading page, or the veil | Slides back; the open goes on and the page opens normally | The Back key's leave: the page left shows at once, PTT follows once the open settles |
-| PTT is slow past a board's entry screen (its notes or poll question) | That screen of PTT's, once the app stops waiting for the answer to its key | Slides back, showing it; the board's list replaces it once PTT answers | The Back key's leave, as while the page loads |
+| PTT is slow past a board's entry screen (its poll question, or its notes when opened from a board list) | The loading page; from about 5 s after the tap, that screen of PTT's | Slides back, showing it; what PTT answers, usually the board's article list, replaces it | The Back key's leave, as while the page loads |
 | PTT answers | The opened page's content, where the finger holds it | Slides back, open | An ordinary Back from the opened page, which counts as visited |
 | The open fails | The loading page, with the open's notice | Slides out over the page it was opened from, as any failed open | The same |
 | The next article's open fails | The article read, held, with the notice | Slides back, held | Back from the held article |
