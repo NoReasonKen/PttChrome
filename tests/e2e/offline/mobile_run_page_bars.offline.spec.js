@@ -14,7 +14,7 @@ const {
   bootPhonePtt, readerSees, pageSees, homeSees, appBar, tapAt, tapCard, cardWith, pttWhere, quiet,
   holdPtt, releasePtt, androidBack
 } = require('../helpers/phone_ptt');
-const { recordBars, expectBarsKept, expectBarsPassTo } = require('../helpers/page_bars');
+const { recordBars, barStates, expectBarsKept, expectBarsPassTo } = require('../helpers/page_bars');
 
 const SIZE = 30;
 const STAR = '[公告] rules';
@@ -75,14 +75,12 @@ const TYPED = {
   'another board\'s #code': { on: 'Other', text: code => `Other #${code}` }
 };
 
-// The sheet closes before the jump starts, so the recording starts with the
-// text typed: the page's bars are at rest under the sheet.
 async function jumpByCode(page, text) {
+  await recordBars(page);
   await page.locator('[data-key="__more"]').tap();
   await page.locator('[data-key="__aidJump"]').tap();
   const input = page.locator('input[name="aidCode"]');
   await input.fill(text);
-  await recordBars(page);
   await input.press('Enter');
 }
 
@@ -144,11 +142,48 @@ for (const from of ['the list', 'an article']) {
   }
 }
 
+// The jump is on the wire and the page kept: PTT holds its next answer.
+async function midJump(page) {
+  await boot(page);
+  const code = await codeOn(page, 'Plain', 6, true);
+  await holdPtt(page);
+  await jumpByCode(page, `#${code}`);
+  // PTT's search prompt over the list, then the wait for its answer.
+  await expect.poll(async () => {
+    if ((await barStates(page)).at(-1).off.length === LIST_SLOTS.length) return true;
+    if (await page.evaluate(() => window.__phonePtt.state.held.length)) await releasePtt(page, { thenHold: true });
+    return false;
+  }, { timeout: 15000, intervals: [120] }).toBe(true);
+}
+
+test('an entry greyed during a jump answers a tap with the busy hint, and works once the jump is over', async ({ page }) => {
+  await midJump(page);
+  for (const key of ['__end', '__keys']) {
+    await page.evaluate(() => { window.__hintLog = []; });
+    await tapAt(page, page.locator(`#mobileToolbar [data-key="${key}"]`));
+    await expect.poll(() => hints(page)).toEqual([expect.stringMatching(/請稍候/)]);
+  }
+  await expect(page.locator('#mobileKeypad')).toHaveCount(0);
+  await releasePtt(page);
+  await expect.poll(async () => (await hints(page)).some(t => /找不到/.test(t)), { timeout: 15000 }).toBe(true);
+  await settled(page);
+  await expectBarsKept(page, 'taps during the jump');
+  await tapAt(page, page.locator('#mobileToolbar [data-key="__keys"]'));
+  await expect(page.locator('#mobileKeypad')).toBeVisible();
+});
+
+test('the connection closing during a jump gives the entries back', async ({ page }) => {
+  await midJump(page);
+  await page.evaluate(() => window.__stubWS.close());
+  await expect(page.locator('#reactAlert .mantine-Alert-closeButton')).toBeVisible();
+  await expect.poll(async () => (await barStates(page)).at(-1).off, { timeout: 5000 }).not.toContain('__keys');
+});
+
 test('a jump by number in the list keeps the list\'s bars', async ({ page }) => {
   await boot(page);
+  await recordBars(page);
   await page.keyboard.press('5');
   await expect(page.locator('[data-list-input]')).toHaveValue('5');
-  await recordBars(page);
   await page.locator('[data-list-input]').press('Enter');
   await expect.poll(async () => (await readerSees(page)).rows.some(r => /Plain topic 5 /.test(r)), { timeout: 15000 }).toBe(true);
   await settled(page);

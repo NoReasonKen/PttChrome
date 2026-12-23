@@ -330,9 +330,26 @@ describe("依畫面的動作（文章／信件／文章列表）", () => {
     const keys = buttons().map((b) => b.getAttribute("data-key"));
     act(() => core.setContext({ ...list, held: true, locked: true }));
     expect(buttons().map((b) => b.getAttribute("data-key"))).toEqual(keys);
-    expect(buttons().every((b) => b.disabled)).toBe(true);
+    const greyed = (b) => b.disabled || b.getAttribute("aria-disabled") === "true";
+    expect(buttons().every(greyed)).toBe(true);
     act(() => core.setContext(list));
-    expect(buttons().some((b) => b.disabled)).toBe(false);
+    expect(buttons().some(greyed)).toBe(false);
+  });
+
+  test("a tap on an entry greyed for a run says what runs, and does nothing else", () => {
+    const list = { push: false, search: ["title"], post: true, refresh: true, end: true };
+    const core = makeCore({ context: { ...list, held: true, locked: true } });
+    core.view.flashListHint = vi.fn();
+    core.aidNavigation = { active: true, opHint: "jump running" };
+    renderBar(core);
+    for (const key of ["__end", "__keys"]) fireEvent.click(byKey(key));
+    expect(core.view.flashListHint.mock.calls).toEqual([["jump running"], ["jump running"]]);
+    expect(core.view.sendKeyAsUser).not.toHaveBeenCalled();
+    expect(document.getElementById("mobileKeypad")).toBeNull();
+    // A run the key gate has no words for still answers.
+    core.aidNavigation = null;
+    fireEvent.click(byKey("__end"));
+    expect(core.view.flashListHint).toHaveBeenLastCalledWith(i18n("searchModal_busy"));
   });
 
   test("格位固定：重整／到底／按鍵／更多在文章、列表、主功能表都在同一格", () => {

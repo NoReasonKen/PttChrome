@@ -7,26 +7,32 @@ const { expect } = require('@playwright/test');
 
 // Starts recording, or starts over. The first entry is what shows now:
 // { title, subtitle, slots: [key, or null for an empty slot], off: [greyed keys] }.
+// The toolbar is unmounted while a sheet's text field has the keyboard: start
+// before the sheet opens; the moments without both bars are no states.
 async function recordBars(page) {
   await page.evaluate(() => {
     window.__bars?.observer.disconnect();
     const read = () => {
       const bar = document.getElementById('mobileAppBar');
       const slots = [...document.querySelectorAll('#mobileToolbar .mobileToolbarBar > *')];
+      if (!bar || !slots.length) return null;
       return {
-        title: bar?.querySelector('.mobileAppBarTitle')?.textContent.trim() || '',
-        subtitle: bar?.querySelector('.mobileAppBarSubtitle')?.textContent.trim() || '',
+        title: bar.querySelector('.mobileAppBarTitle')?.textContent.trim() || '',
+        subtitle: bar.querySelector('.mobileAppBarSubtitle')?.textContent.trim() || '',
         slots: slots.map(el => el.getAttribute('data-key')),
-        off: slots.filter(el => el.disabled).map(el => el.getAttribute('data-key'))
+        off: slots.filter(el => el.disabled || el.getAttribute('aria-disabled') === 'true').map(el => el.getAttribute('data-key'))
       };
     };
-    const states = [read()];
+    const first = read();
+    if (!first) throw new Error('recordBars: the page shows no bars');
+    const states = [first];
     const observer = new MutationObserver(() => {
       const now = read();
-      if (JSON.stringify(now) !== JSON.stringify(states[states.length - 1])) states.push(now);
+      if (now && JSON.stringify(now) !== JSON.stringify(states[states.length - 1])) states.push(now);
     });
-    const opts = { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-key', 'disabled'] };
-    for (const id of ['mobileAppBar', 'mobileToolbar']) observer.observe(document.getElementById(id), opts);
+    observer.observe(document.body, {
+      subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-key', 'disabled', 'aria-disabled']
+    });
     window.__bars = { states, observer };
   });
 }

@@ -2261,11 +2261,11 @@ TermView.prototype = {
   navigationEnded: function() {
     var self = this;
     queueMicrotask(function() {
-      if (self._navigationHeld()) return;
-      if (self._heldFrame) self.redraw(false);
-      // The bars kept with the page (keepsPage) follow the screen again.
+      if (self._heldFrame && !self._navigationHeld()) self.redraw(false);
+      // The bars kept with the page (keepsPage) follow the screen again, even
+      // when another hold keeps PTT's frames back.
       var app = self.bbscore;
-      if (app?._screenContext?.held) app._refreshScreenContext?.();
+      if (app?._screenContext?.held && !self.keepsPage()) app._refreshScreenContext?.();
     });
   },
 

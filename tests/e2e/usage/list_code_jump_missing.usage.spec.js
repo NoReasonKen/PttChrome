@@ -87,11 +87,11 @@ async function openAndReadToEnd(page) {
 
 // More, then 跳至文章代碼, then the text and the sheet's button.
 async function jumpByCode(page, text) {
+  await recordBars(page);
   await tapAt(page, page.locator('#mobileToolbar [data-key="__more"]'));
   await page.locator('[data-key="__aidJump"]').tap();
   const input = page.locator('input[name="aidCode"]');
   await input.fill(text);
-  await recordBars(page);
   await page.getByRole('button', { name: await page.evaluate(() => window.__i18n('aidJump_confirm')), exact: true }).tap();
 }
 

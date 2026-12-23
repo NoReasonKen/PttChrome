@@ -46,6 +46,7 @@ import {
 } from "../../js/mobile_toolbar";
 import { toolbarDiag, toolbarContextId } from "../../js/toolbar_diag";
 import { userListToggleLabel } from "../../js/user_list";
+import { serializedOpHint } from "../../js/serialized_op_gate";
 import { ARTICLE_TAP_SLOP } from "../../js/article_horizontal_gesture";
 import "./MobileToolbar.css";
 
@@ -886,7 +887,9 @@ export const MobileToolbar = ({
           (o.active ? " active" : "") +
           (o.extraClass || "")
         }
-        disabled={!!o.disabled || !!context.held}
+        // Kept with its page during a run: greyed, and a tap says why.
+        disabled={!!o.disabled && !context.held}
+        aria-disabled={context.held ? true : undefined}
         aria-label={o.aria || label}
         aria-pressed={o.pressed}
         aria-expanded={o.expanded}
@@ -899,6 +902,12 @@ export const MobileToolbar = ({
             disabled: !!o.disabled || !!context.held,
             context: toolbarContextId(context),
           });
+          if (context.held) {
+            pttchrome.view?.flashListHint?.(
+              serializedOpHint(pttchrome) || i18n("searchModal_busy"),
+            );
+            return;
+          }
           haptic();
           onClick();
         }}

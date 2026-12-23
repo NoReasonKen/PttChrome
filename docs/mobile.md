@@ -465,7 +465,7 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
   a menu.
 - **The page's bars during a run** (PR #489): while the app keeps the reader's page on screen and drives PTT elsewhere (a jump by
   article code, a route back, a board search, an operation over an article), the App Bar and every toolbar entry stay that
-  page's, the entries greyed in their slots, until the run ends. PTT's screens in between are not the page shown.
+  page's, the entries greyed in their slots (a tap shows the run's busy hint), until the run ends or the connection closes. PTT's screens in between are not the page shown.
   `term_view.keepsPage()` (the last frame was held for a run over the page) decides; `mobile_toolbar.heldPageContext` builds
   the context (`held`), for `ArticleHold.run` too; `term_view.navigationEnded` computes the bars again. A new kind of run
   belongs in `term_view._runOverPage`. Guarded by `mobile_run_page_bars.offline.spec.js`, which records every state
