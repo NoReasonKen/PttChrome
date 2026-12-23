@@ -9,6 +9,7 @@ const ptt = require('../helpers/ptt');
 const { bootOffline } = require('../helpers/replay');
 const { drawMainMenu } = require('../helpers/main_menu');
 const { expectKindLabelsFit } = require('../helpers/search_kinds');
+const { attachJson } = require('../helpers/attach_json');
 
 const byKey = (page, k) => page.locator(`[data-key="${k}"]`);
 const sheet = (page, k) => page.locator(`[data-sheet="${k}"]`);
@@ -128,9 +129,7 @@ async function openManager(page) {
     throw error;
   } finally {
     const events = await page.evaluate(() => window.__searchHistorySettingsTrace?.()).catch(() => null);
-    if (failed && events) await test.info().attach('settings-open-events', {
-      body: JSON.stringify(events, null, 2), contentType: 'application/json',
-    });
+    if (failed && events) await attachJson(test.info(), 'settings-open-events', events);
   }
 }
 

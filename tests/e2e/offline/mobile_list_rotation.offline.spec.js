@@ -1,10 +1,10 @@
 const { test, expect } = require('@playwright/test');
-const { writeFile } = require('node:fs/promises');
 const ptt = require('../helpers/ptt');
 const {
   bootNestedShortcutSearch, waitList, waitArticle, tapCard, tapShortcut
 } = require('../helpers/article_shortcut_search');
 const { MAIN } = require('../helpers/stack_routes');
+const { attachJson } = require('../helpers/attach_json');
 const { waitRectStable } = require('../helpers/layout');
 const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 
@@ -89,8 +89,7 @@ test.afterEach(async ({ page }, info) => {
       trail: app?.articleShortcutSearch.trail
     };
   }).catch(() => null);
-  await writeFile(info.outputPath('list-rotation-state.json'), JSON.stringify(state, null, 2));
-  await info.attach('list-rotation-state', { body: JSON.stringify(state, null, 2), contentType: 'application/json' });
+  await attachJson(info, 'list-rotation-state', state);
 });
 
 test('both orientations preserve a long list viewport and local selection independently of the server cursor', async ({ page }, info) => {

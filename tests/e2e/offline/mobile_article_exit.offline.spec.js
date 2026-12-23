@@ -1,10 +1,16 @@
 const { test, expect } = require('@playwright/test');
 const { waitRectStable } = require('../helpers/layout');
 const { nextFrames } = require('../helpers/real_input');
-const { bootGestureArticle, beginArticleTouch, gestureSent } = require('../helpers/article_gestures');
+const { bootGestureArticle, beginArticleTouch: beginRealTouch, gestureSent } = require('../helpers/article_gestures');
 const ptt = require('../helpers/ptt');
 const { bootOffline, loadCassette, replayListCassette } = require('../helpers/replay');
 const { MAIN } = require('../helpers/stack_routes');
+const { attachJson } = require('../helpers/attach_json');
+
+// Every contact here runs on the helper's virtual clock: a page busy as the finger
+// lands otherwise dates the first move past the 450 ms long-press limit, and the
+// swipe never starts.
+const beginArticleTouch = (page, point) => beginRealTouch(page, point, { virtualClock: true });
 
 async function recordAndroidFlingRequests(page) {
   await page.evaluate(() => {
@@ -161,7 +167,7 @@ test('the revealed list layer preserves the original rendered text size', async 
   await contact.move({ x: 36, y: main.top + 100 });
   await contact.move({ x: page.viewportSize().width - 20, y: main.top + 100 });
   const preview = await visibleTextMetrics(page, '[data-stack-layer]');
-  await testInfo.attach('text-metrics', { body: JSON.stringify({ original, preview }, null, 2), contentType: 'application/json' });
+  await attachJson(testInfo, 'text-metrics', { original, preview });
   expect(preview.length).toBeGreaterThan(10);
   const originalByText = new Map(original.map(sample => [sample.text, sample]));
   const shared = preview.filter(sample => sample.text.trim().length > 2 && originalByText.has(sample.text));
