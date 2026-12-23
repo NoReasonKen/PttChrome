@@ -158,4 +158,24 @@ describe('article horizontal gesture release', () => {
     expect(right.move(250, 200, 50).operation).toBe('exit');
     expect(right.release(700)).toEqual({ opened: false, exit: true });
   });
+
+  it('follows a page taken where it is, back as well as on, and judges the release by where the page is', () => {
+    // #455: a page still sliding in when the finger takes it.
+    const taken = at => {
+      const gesture = new ArticleHorizontalGesture({ width: 400, opened: false, allowExit: true, allowOpen: false, x: 100, y: 200, t: 0 });
+      gesture.move(120, 200, 1);
+      gesture.takeFrom(at);
+      return gesture;
+    };
+    expect(taken(180).snapshot().distance).toBe(180);
+    const gesture = taken(180);
+    expect(gesture.move(60, 200, 20).distance).toBe(120);
+    expect(gesture.move(-200, 200, 40).distance).toBe(0);
+    expect(gesture.move(139, 200, 60).distance).toBe(199);
+    expect(gesture.release(700).exit).toBe(false);
+    const past = taken(180);
+    past.move(141, 200, 20);
+    expect(past.release(700).exit).toBe(true);
+    expect(past.move(400, 200, 720).distance).toBe(400);
+  });
 });

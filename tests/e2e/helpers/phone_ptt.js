@@ -1019,6 +1019,7 @@ async function holdPtt(page) {
 // to whatever the app sends in reply waits too.
 async function releasePtt(page, { thenHold = false } = {}) {
   await page.evaluate(thenHold => {
+    window.__startLimits?.();
     const s = window.__phonePtt.state;
     s.hold = false;
     for (const answer of s.held.splice(0)) window.__app.onData(answer);
@@ -1045,6 +1046,43 @@ async function holdFrom(page, when) {
       window.__stubWSSent = send;
     };
   }, { surface, depth, sent });
+}
+// The app's own limits on how long PTT may take stand still from now until
+// releasePtt, each then running in full: the command queue's last wait, after
+// its repaint request (an article open gives up in under a second), every wait
+// of a second or more (a list's watchdog, the page's 5 s bound) and the time
+// left to locate a row. The repaint request still goes out, as on the phone.
+// For a spec that withholds an answer while it moves a finger: the answer is
+// late by what the test does meanwhile, and a loaded machine must not turn
+// that into PTT not answering. Before the reader's tap, once a page.
+async function stopLimits(page) {
+  await page.evaluate(() => {
+    const { commandQueue: queue, pageRoute } = window.__app;
+    const set = window.setTimeout.bind(window);
+    const clear = window.clearTimeout.bind(window);
+    const queueSet = queue._setTimeout;
+    const stoppedAt = Date.now();
+    const parked = new Map();
+    const started = new Map();
+    let last = 0;
+    const park = (fn, ms) => {
+      parked.set(--last, () => set(fn, ms));
+      return last;
+    };
+    queue._setTimeout = (fn, ms) => (queue._inFlight?._probed ? park(fn, ms) : queueSet(fn, ms));
+    window.setTimeout = (fn, ms, ...args) => (ms >= 1000 ? park(() => fn(...args), ms) : set(fn, ms, ...args));
+    window.clearTimeout = id => {
+      if (!parked.delete(id)) clear(started.get(id) ?? id);
+    };
+    window.__startLimits = () => {
+      window.__startLimits = null;
+      window.setTimeout = set;
+      queue._setTimeout = queueSet;
+      if (pageRoute._run?.deadline) pageRoute._run.deadline += Date.now() - stoppedAt;
+      for (const [id, start] of parked) started.set(id, start());
+      parked.clear();
+    };
+  });
 }
 const heldAnswers = page => page.evaluate(() => window.__phonePtt.state.held.length);
 const sentCount = page => page.evaluate(() => window.__phonePtt.state.sent.length);
@@ -1431,7 +1469,7 @@ async function swipeBack(page) {
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls,
-  holdPtt, releasePtt, holdFrom, heldAnswers, sentCount, sentSince, quiet,
+  holdPtt, releasePtt, holdFrom, stopLimits, heldAnswers, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack,
   watchFor, watched, expectContiguous,
