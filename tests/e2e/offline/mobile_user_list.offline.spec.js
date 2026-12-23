@@ -37,6 +37,10 @@ async function enterUserList(page) {
   expect(await userListSurface(page)).toBe('list:all');
 }
 
+// The first cases start on a cold dev server; on one CPU core that alone can take
+// most of the default 60 s.
+test.describe.configure({ timeout: 120000 });
+
 test.describe('the online user list in easy reading', () => {
   test('Ctrl+Z u shows the user list as user cards, never PTT\'s grid', async ({ page }) => {
     await bootUserList(page, { friends: [2], gone: 4 });
@@ -101,6 +105,8 @@ test.describe('the online user list in easy reading', () => {
     const input = page.locator('[data-list-input]');
     const keypad = (key) => page.locator(`#mobileKeypad [data-key="${key}"]`).tap();
     await page.locator('[data-key="__keys"]').tap();
+    // #t takes text only while the soft keyboard is up.
+    await page.locator('#mobileKeypad [data-key="__keyboard"]').tap();
     await page.focus('#t');
     await page.keyboard.insertText('5');
     await expect(input).toBeFocused();
