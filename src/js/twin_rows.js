@@ -1,9 +1,11 @@
-// Twin articles (GLOSSARY "Twin articles"): two or more different articles of
-// one list that share every fact of their row identity (author, date and
-// title), such as an accidental double post. Their row identity cannot tell
-// them apart, so PageRoute.locate (page_route.js) finds two or more rows of
-// PTT's page matching the tapped row. In that case only, the tapped one is
-// told apart by the order of the articles around it.
+// The articles around a row, compared between the list the reader saw and
+// PTT's page. Internal to article_position.js, which callers ask instead.
+//
+// A row identity (author, date and title) does not always name one article.
+// Twin articles (GLOSSARY "Twin articles") share it, such as an accidental
+// double post, and so does an article deleted and posted again. The order of
+// the articles around the tapped row tells twins apart (pickTwin,
+// twinLeft), and refuses a row that is another article (rowRefused).
 //
 // The premise: PTT never reorders a list. Between the reader's view of the
 // list and the tap, articles can only join it (search results gain articles
@@ -17,8 +19,9 @@
 // caller from its held rows); the page is PTT's page the locate landed on. No
 // key is sent for the comparison.
 //
-// Neighbours are used ONLY for this tie-break: a row's identity stays
-// row_identity.js's, and a single match never looks at them.
+// Neighbours never identify a row by themselves: a row's identity stays
+// row_identity.js's. They choose only between twins; any other row they can
+// only refuse.
 import { rowIdentity } from './row_identity';
 
 // Held rows kept on each side of the tapped row: two PTT pages (rows − 4 = 20
@@ -30,7 +33,7 @@ export const TWIN_CONTEXT_ROWS = 40;
 export const TWIN_MAX_DISAGREE = 1;
 // How many more disagreements every other twin must have than the chosen one,
 // so a single misplaced anchor never flips the choice; also how many it takes
-// to refuse a single row as the other twin (singleTwinRejected).
+// to refuse a single row (rowRefused).
 export const TWIN_MARGIN = 2;
 
 // The tapped row's context in the list the reader saw: `rows` the held
@@ -92,21 +95,59 @@ function anchorsOf(around, page, twinKey) {
 // row: the context puts them on one side of it, PTT's page on the other.
 const disagreements = (anchors, i) => anchors.filter(a => a.pageAt < i !== a.heldBefore).length;
 
-// Whether PTT's single row of the identity on `page` is the OTHER of twin
-// articles the reader saw (twinsSeen): the tapped twin may sit on PTT's next
-// page, renumbered there by articles that joined between them, while the
-// page the number led to shows the other one. Refused only on clear
-// evidence, TWIN_MARGIN disagreements or more; without twins in the context,
-// without anchors, or with two or more rows of the identity (pickTwin's
-// case) it is never refused, and the row opens as any single match does.
-export function singleTwinRejected(around, page, twinKey) {
-  if (!twinsSeen(around, twinKey) || !Array.isArray(page)) return false;
-  const shown = [];
-  page.forEach((row, i) => {
-    if (row.key === twinKey) shown.push(i);
-  });
-  if (shown.length !== 1) return false;
-  return disagreements(anchorsOf(around, page, twinKey), shown[0]) >= TWIN_MARGIN;
+// The page index of PTT's row of `key` when `page` shows exactly one, else -1.
+function singleRow(page, key) {
+  const at = page.findIndex(row => row.key === key);
+  return at >= 0 && !page.some((row, i) => i > at && row.key === key) ? at : -1;
+}
+
+// Whether PTT's single row of the identity `key` on `page` is not the row of
+// the context `around`: the other of twin articles the reader saw (the tapped
+// one may sit on PTT's next page), or the article deleted and posted again,
+// which stands where the list put the new post. Refused only on clear
+// evidence: the row disagrees with TWIN_MARGIN anchors more than the gap
+// between two rows of the page that fits the context best. Compared with that
+// gap, not with none: a neighbour posted again disagrees wherever the row
+// stands, and says nothing about it. Never refused without anchors, or with
+// two or more rows of the identity (pickTwin's case).
+export function rowRefused(around, page, key) {
+  if (!twinContextOf(around, key)) return false;
+  const shown = singleRow(page, key);
+  if (shown < 0) return false;
+  const anchors = anchorsOf(around, page, key);
+  const best = Math.min(...Array.from({ length: page.length + 1 }, (_, gap) => disagreements(anchors, gap)));
+  return disagreements(anchors, shown) >= best + TWIN_MARGIN;
+}
+
+// Which of the twin articles the reader saw (`around`, twinsSeen) PTT's single
+// row of them is, as the articles around it say: 'tapped' when it agrees with
+// the tapped twin's place better than with any other twin's, 'other' when it
+// agrees better with another's, else null. One article between two twins is
+// enough, as PTT keeps the order; adjacent twins have none, so nothing says
+// which of them is left.
+export function twinLeft(around, page, key) {
+  const shown = singleRow(page, key);
+  if (shown < 0) return null;
+  const anchors = anchorsOf(around, page, key);
+  const asTwin = held => anchors.filter(a => a.pageAt < shown !== a.heldAt < held).length;
+  const tapped = asTwin(around.at);
+  const others = around.keys.flatMap((k, held) => (k === key && held !== around.at ? [asTwin(held)] : []));
+  if (others.some(other => other < tapped)) return 'other';
+  return others.every(other => other > tapped) ? 'tapped' : null;
+}
+
+// Whether PTT's page shows the tapped row's place in the list, empty: the
+// nearest anchors before and after it both stand there, in that order, with no
+// row of its identity between them. PTT keeps the order, so the row is on no
+// other page either. A neighbour that left or changed its title is no anchor:
+// the place is then wider, and still holds the row if PTT has it.
+export function placeEmpty(around, page, key) {
+  if (!twinContextOf(around, key)) return false;
+  const anchors = anchorsOf(around, page, key);
+  const before = anchors.filter(a => a.heldBefore).at(-1);
+  const after = anchors.find(a => !a.heldBefore);
+  if (!before || !after || before.pageAt >= after.pageAt) return false;
+  return !page.slice(before.pageAt, after.pageAt).some(row => row.key === key);
 }
 
 // Which of PTT's twin rows is the tapped one, or null when that cannot be told.

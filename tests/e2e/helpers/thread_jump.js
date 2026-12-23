@@ -39,6 +39,9 @@ const NEAR_REPLY_BOARD = [...FAR_BOARD, { num: 1120, author: 'erin', title: 'Re:
 // unread; opening it reads it) and recommendation `score`, and `comments`
 // (pushes after its AID line, which `url` adds). A tagged article (`t`) shows
 // the tag mark `D` in place of its read mark.
+// An article's `headerTitle` is the title its own header shows, when it
+// differs from its list row's (PTT's title edit, bbs.c edit_title, changes
+// only the list's title; the file's header keeps the old one).
 // A `local` article is a post saved on the site only: its header labels the
 // board 站內. An article's `price` is what the price search (`A`) compares.
 // `fillerTitle`: the title of every other article, `{num}` its number.
@@ -144,7 +147,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
     const bodyLine = (a, n) => {
       if (a.withHeader) {
         if (n === 1) return `作者  ${a.author} (${a.author}) ${boardLabel(a)} Test`;
-        if (n === 2) return `標題  ${a.title}`;
+        if (n === 2) return `標題  ${a.headerTitle ?? a.title}`;
         if (n === 3) return `時間  ${postTime(a)} #${a.num}`;
         if (n === 4) return '';
       }
@@ -172,7 +175,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
           for (let n = state.line; n <= end; n++) rows[n - state.line] = bodyLine(a, n);
         } else rows = a.headerless ? { 0: `Body of article ${a.num} by ${a.author}.`, ...(a.url && { 2: urlLine(a) }), [BODY]: status } : {
           0: `作者  ${a.author} (${a.author}) ${boardLabel(a)} Test`,
-          1: `標題  ${a.title}`,
+          1: `標題  ${a.headerTitle ?? a.title}`,
           2: `時間  ${postTime(a)} #${a.num}`,
           4: `Body of article ${a.num} by ${a.author}.`,
           ...(a.url && { 6: urlLine(a) }),

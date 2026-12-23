@@ -960,8 +960,11 @@ AidNavigation.prototype = {
   // next-article card, a row an agent tool listed) where PTT lists it now
   // (#361). row = { list: 'full' | 'results', text, num, around }: `text` the
   // row as the reader's list shows it, `num` its number there, `around`
-  // (optional) its context in that list (twin_rows.js#twinContext), which
-  // tells twin articles apart. PTT renumbers its
+  // (optional) its place among that list's rows (article_position.js#placeOf),
+  // which tells twin articles apart and a repost from the article read.
+  // `shown` (optional): { page, num }, the row of the reader's list it is
+  // (shown_list.js#rowToOpen), noted as opened once Enter goes out for it, so
+  // that the list below shows it read. PTT renumbers its
   // lists (a deletion moves every later article up, a search renumbers its
   // results as articles join them), so the number is only where
   // PageRoute.locate starts looking: the row is found by its identity
@@ -1003,6 +1006,7 @@ AidNavigation.prototype = {
     if (!this.active) return false;
     this._abandoned = true;
     this._quietEnd = true;
+    this._core.shownList?.notOpened?.();
     return true;
   },
 
@@ -1023,9 +1027,10 @@ AidNavigation.prototype = {
     if (results && !onList && !viaFull && this._pagerContext() !== 'reading') return false;
     this._onRunEnd = onEnd || null;
     this._switching = true;
+    this._core.shownList?.notOpened?.();
     const run = makeRun({
       board: board, kind: 'num', aid: null, num: row.num, row: identity, rowText: row.text, subList: results,
-      around: row.around || null
+      around: row.around || null, shown: row.shown || null
     }, 'goto');
     run.external = true;
     run.onList = onList;
@@ -1253,6 +1258,7 @@ AidNavigation.prototype = {
     this._switching = false;
     this._searching = null;
     this._finishJumpPresentation(presentation, result, origin);
+    if (!result.ok) this._core.shownList?.notOpened?.();
     if (cb) cb(result);
   },
 
@@ -2575,7 +2581,12 @@ AidNavigation.prototype = {
     // The identity of an article without a header (#77): the row the reader
     // picked, the same article the confirmed row of PTT's list shows.
     const rowContext = articleContextFromListRow(t.rowText, t.board);
-    const enter = { keys: '\r', kind: 'aid-open', fullRepaint: false, expect: articleLanded, when: () => !this._abandoned };
+    const when = found => {
+      if (this._abandoned) return false;
+      if (t.shown) this._core.shownList?.entering?.(t.shown.page, t.shown.num, found.sure);
+      return true;
+    };
+    const enter = { keys: '\r', kind: 'aid-open', fullRepaint: false, expect: articleLanded, when };
     const target = { board: t.board, list: t.subList ? 'results' : 'full', row: t.row, lastNum: t.num, act: enter, around: t.around };
     this._locating = run;
     if (!this._core.pageRoute.locate(target, result => this._openRowEnded(run, rowContext, result))) {
@@ -2640,7 +2651,7 @@ AidNavigation.prototype = {
       return this._fail('開啟文章失敗（' + (reason === NOT_ARRIVED.TIMEOUT ? 'timeout' : 'miss') + '）');
     if (reason === NOT_ARRIVED.GONE)
       return this._fail('第 ' + num + ' 篇已不在列表中', { notice: i18n('stack_articleGone'), bug: false, missed: true, quiet: run.quietGone });
-    // Twin articles nothing told apart (twin_rows.js): expected, not a bug.
+    // Twin articles nothing told apart (article_position.js): expected, not a bug.
     if (reason === NOT_ARRIVED.AMBIGUOUS)
       return this._fail('列表中有兩篇相同的第 ' + num + ' 篇', { notice: i18n('list_articleTwins'), bug: false });
     reportBug(this._core, 'aidNavigation', 'openRowNotLocated', { locate: reason, stoppedAt: result.stoppedAt || null });

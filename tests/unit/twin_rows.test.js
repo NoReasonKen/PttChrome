@@ -2,7 +2,7 @@
 // every fact of the tapped row's identity; the tapped one is told apart by the
 // order of the articles around it in the list the reader saw, tolerating
 // articles that joined or left the list since.
-import { pickTwin, singleTwinRejected, twinContext, TWIN_CONTEXT_ROWS } from "../../src/js/twin_rows";
+import { pickTwin, rowRefused, twinContext, TWIN_CONTEXT_ROWS } from "../../src/js/twin_rows";
 
 const T = "op|7/07|[閒聊] 重複發文";
 const key = name => "u" + name + "|7/07|" + name;
@@ -98,36 +98,46 @@ describe("pickTwin", () => {
   });
 });
 
-// The reader saw twin articles, but PTT's page shows one row of their
-// identity: the other twin may sit on PTT's next page. The one shown is
-// refused only on clear evidence that it is not the tapped one.
-describe("singleTwinRejected", () => {
+// PTT's page shows one row of the identity: it may be the other of twin
+// articles (the tapped one on PTT's next page), or the article deleted and
+// posted again. It is refused only on clear evidence that it is not the
+// tapped one.
+describe("rowRefused", () => {
   const names = [...range("a", 5), "T", ...range("b", 10), "T", ...range("c", 5)];
 
   it("refuses the other twin when the anchors between the twins put it on the wrong side", () => {
     // The second twin was tapped; joins pushed it to PTT's next page.
     const shown = page([...range("a", 3).slice(1), "a3", "a4", "T", ...range("b", 10), "n0", "n1"]);
-    expect(singleTwinRejected(held(names, 1), shown, T)).toBe(true);
+    expect(rowRefused(held(names, 1), shown, T)).toBe(true);
   });
 
   it("keeps the tapped twin shown without the other", () => {
-    expect(singleTwinRejected(held(names, 1), page([...range("b", 10).slice(5), "T", ...range("c", 5)]), T)).toBe(false);
-    expect(singleTwinRejected(held(names, 0), page([...range("a", 5), "T", ...range("b", 10)]), T)).toBe(false);
+    expect(rowRefused(held(names, 1), page([...range("b", 10).slice(5), "T", ...range("c", 5)]), T)).toBe(false);
+    expect(rowRefused(held(names, 0), page([...range("a", 5), "T", ...range("b", 10)]), T)).toBe(false);
   });
 
-  it("keeps the row without twins in the list the reader saw, without a context or without anchors", () => {
-    const once = ["a0", "a1", "T", "b0", "b1", "b2"];
-    expect(singleTwinRejected(held(once, 0), page(["T", "a0", "a1", "b0", "b1", "b2"]), T)).toBe(false);
-    expect(singleTwinRejected(null, page(["a0", "T", "b0"]), T)).toBe(false);
-    expect(singleTwinRejected(held(names, 1), page(["x0", "x1", "T", "x2", "x3"]), T)).toBe(false);
+  const once = ["a0", "a1", "T", "b0", "b1", "b2"];
+
+  it("refuses a row without twins that stands where PTT never moves one: a repost", () => {
+    expect(rowRefused(held(once), page(["a0", "a1", "b0", "b1", "b2", "T"]), T)).toBe(true);
+    expect(rowRefused(held(once), page(["T", "a0", "a1", "b0", "b1", "b2"]), T)).toBe(true);
+  });
+
+  it("keeps a row whose neighbours were posted again, not itself: they disagree with every place on the page", () => {
+    expect(rowRefused(held(once), page(["T", "b0", "b1", "b2", "a0", "a1"]), T)).toBe(false);
+  });
+
+  it("keeps the row without a context or without anchors", () => {
+    expect(rowRefused(null, page(["a0", "T", "b0"]), T)).toBe(false);
+    expect(rowRefused(held(names, 1), page(["x0", "x1", "T", "x2", "x3"]), T)).toBe(false);
   });
 
   it("keeps it on a single disagreement, below the margin", () => {
-    expect(singleTwinRejected(held(names, 1), page(["a4", "T", "b0", "n0", "n1"]), T)).toBe(false);
+    expect(rowRefused(held(names, 1), page(["a4", "T", "b0", "n0", "n1"]), T)).toBe(false);
   });
 
   it("leaves two or more rows of the identity to pickTwin", () => {
-    expect(singleTwinRejected(held(names, 1), page(["T", ...range("b", 10), "T"]), T)).toBe(false);
+    expect(rowRefused(held(names, 1), page(["T", ...range("b", 10), "T"]), T)).toBe(false);
   });
 });
 

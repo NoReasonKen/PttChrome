@@ -139,7 +139,7 @@ function makeSession({ boardName = "Test", selectMode = true, offset = 0, route 
   s._edgeDown = true;
   s._selectedNum = 115;
   s._topNum = 115;
-  return { s, enqueued, hints, bugs, located, adopted, dropped, owners, presented };
+  return { s, core, enqueued, hints, bugs, located, adopted, dropped, owners, presented };
 }
 
 // The body row of result `num` (115 is the first).
@@ -223,6 +223,24 @@ describe("ListSession: a tap on an article row opens it through PageRoute.locate
     expect(around).toEqual({ keys: [0, 1, 2, 3, 4, 5].map((i) => key(115 + i, i)), at: 3 });
   });
 
+  // Enter opens the row PTT confirmed. When that may be either of twin
+  // articles, the list kept underneath marks neither read.
+  test("as Enter goes out, a row that may be either of twins is no row to show read", () => {
+    const { s, core, located } = makeSession();
+    const calls = [];
+    core.shownList = { entering: (...args) => calls.push(["entering", ...args]), notOpened: () => calls.push(["notOpened"]) };
+    core.navigationStack = { openedUnsure: () => calls.push(["openedUnsure"]) };
+    tap(s, 118);
+    expect(located[0].target.act.when({ num: 118, pinned: false, sure: true })).toBe(true);
+    expect(calls).toEqual([["entering", null, 118, true]]);
+    calls.length = 0;
+    expect(located[0].target.act.when({ num: 118, pinned: false, sure: false })).toBe(true);
+    expect(calls).toEqual([["entering", null, 118, false], ["openedUnsure"]]);
+    calls.length = 0;
+    located[0].onEnd({ arrived: false, reason: "unexpected", stoppedAt: "act" });
+    expect(calls).toEqual([["notOpened"]]);
+  });
+
   test.each(["unexpected", "refused"])(
     "%s: nothing opens, the list stays, the reader is told the article could not be found, and a bug is logged",
     (reason) => {
@@ -293,6 +311,8 @@ describe("ListSession.readsListRows while the tapped row is located", () => {
 // ended: on this list still ('left'), on the article ('opened', settled by
 // article_gestures once the article is bound), or unknown ('failed').
 describe("ListSession: a Back leaves a located open while the article's page loads", () => {
+  // What locate hands the act's guard as Enter goes out.
+  const FOUND = { num: 118, pinned: false, sure: true };
   // The tapped row's open, its OpenOwner, and its locate run.
   const opened = (opts) => {
     const h = makeSession(opts);
@@ -319,7 +339,7 @@ describe("ListSession: a Back leaves a located open while the article's page loa
     expect(owner.abandon()).toBe(true);
     const seen = results(owner);
     expect(seen).toEqual([]);
-    expect(target.act.when()).toBe(false);
+    expect(target.act.when(FOUND)).toBe(false);
     onEnd({ arrived: false, reason: "superseded", stoppedAt: "act" });
     expect(seen).toEqual([{ on: "left" }]);
     expect(s.state).toBe("opening");
@@ -368,7 +388,7 @@ describe("ListSession: a Back leaves a located open while the article's page loa
 
   test("left after the Enter went out: the article arriving settles nothing here (it is bound first)", () => {
     const { owner, target, onEnd, adopted, hints } = opened();
-    expect(target.act.when()).toBe(true);
+    expect(target.act.when(FOUND)).toBe(true);
     owner.abandon();
     const seen = results(owner);
     onEnd({ arrived: true, num: 122, pinned: false, acted: true });
@@ -379,7 +399,7 @@ describe("ListSession: a Back leaves a located open while the article's page loa
 
   test("left after the Enter went out, which PTT has not answered in the step's time: the open waits for the article", () => {
     const { s, owner, target, onEnd, hints } = opened();
-    target.act.when();
+    target.act.when(FOUND);
     owner.abandon();
     const seen = results(owner);
     onEnd({ arrived: false, reason: "timeout", stoppedAt: "act" });
@@ -390,7 +410,7 @@ describe("ListSession: a Back leaves a located open while the article's page loa
 
   test("left after the Enter went out, which PTT answered with another screen: the open failed", () => {
     const { s, owner, target, onEnd, hints } = opened();
-    target.act.when();
+    target.act.when(FOUND);
     owner.abandon();
     const seen = results(owner);
     onEnd({ arrived: false, reason: "unexpected", stoppedAt: "act" });

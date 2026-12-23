@@ -4,67 +4,8 @@
 // (list_session.js#_resumeFromLayer). It is the one copy of that page.
 import { hasServerCursorMark, rowToText, parseListArticleNumLoose, readListRow, subjectOfListRow } from './comment_parse';
 import { listEntryOf } from './split_reader';
-import { subjectKey, subjectMatches } from './long_push_anchor';
-
-// The row of an article list frame's `lines` that lists `article` ({ author,
-// title }; the list may cut the title short), or -1. Several rows can list the
-// same author and subject, as in that author's search results; PTT then moved
-// its selection from the row `from` to the nearest of them above it (`up`) or
-// below it, or to the topmost one above it for the first article of the
-// thread (`first`). Without a direction, only a single row other than `from`
-// names it. Entries run from `bodyStart` to the footer.
-export function articleRow(lines, bodyStart, article, { from = -1, up = null, first = false } = {}) {
-  const author = String(article.author || '').toLowerCase();
-  const subject = subjectKey(article.title);
-  if (!author || !subject) return -1;
-  const hits = [];
-  for (let row = bodyStart; row < lines.length - 1; row++) {
-    const entry = listEntryOf(rowToText(lines[row]));
-    if (entry && !entry.deleted && entry.subject && String(entry.author).toLowerCase() === author &&
-        subjectMatches(entry.subject, subject)) hits.push(row);
-  }
-  if (up != null) {
-    const side = hits.filter(row => (up ? row < from : row > from));
-    return side.length ? side[up && !first ? side.length - 1 : 0] : -1;
-  }
-  const others = hits.filter(row => row !== from);
-  if (others.length === 1) return others[0];
-  return hits.length === 1 ? hits[0] : -1;
-}
-
-// A header's post date ("Mon Sep  1 12:00:00 2025") as a list shows it
-// ("9/01"), or null.
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-function listDate(time) {
-  const m = /([A-Z][a-z]{2}) +(\d{1,2}) \d\d:\d\d:\d\d \d{4}/.exec(time || '');
-  const month = m ? MONTHS.indexOf(m[1]) + 1 : 0;
-  return month ? `${month}/${m[2].padStart(2, '0')}` : null;
-}
-
-// The rows of a list frame's `lines` that may list `article` ({ author,
-// title, time }) by what the article itself says, with no selection to go by:
-// its author and subject, then whether it is a reply and its post date, as
-// far as those tell the rows apart. One row is the article; several are
-// rows it cannot be told from.
-export function identityRows(lines, bodyStart, article) {
-  const author = String(article.author || '').toLowerCase();
-  const subject = subjectKey(article.title);
-  if (!author || !subject) return [];
-  let hits = [];
-  for (let row = bodyStart; row < lines.length - 1; row++) {
-    const entry = listEntryOf(rowToText(lines[row]));
-    if (entry && !entry.deleted && entry.subject && String(entry.author).toLowerCase() === author &&
-        subjectMatches(entry.subject, subject)) hits.push({ row, entry });
-  }
-  const reply = /^Re:/i.test(String(article.title || '').trim());
-  const date = listDate(article.time);
-  for (const keep of [hit => /^R:/.test(hit.entry.title) === reply, hit => hit.entry.date === date]) {
-    if (hits.length < 2) break;
-    const narrowed = hits.filter(keep);
-    if (narrowed.length) hits = narrowed;
-  }
-  return hits.map(hit => hit.row);
-}
+import { subjectKey } from './long_push_anchor';
+import { findInShownList } from './article_position';
 
 export class KeptListPage {
   // `frame`: the list's last presented frame. `session`: the list session's
@@ -73,6 +14,9 @@ export class KeptListPage {
   constructor(frame, session = null) {
     this.frame = frame;
     this.session = session;
+    // When the reader left the list (ListSession.listPage): no article posted
+    // later is on it.
+    this.leftAt = session?.leftAt ?? Date.now();
     this.read = new Set();
     this.unsure = new Set();
     this.lastRead = null;
@@ -114,24 +58,39 @@ export class KeptListPage {
     return row < 0 ? null : rowToText(this.frame.lines[row]);
   }
 
+  // Where `article` stands on this page by `evidence`
+  // (article_position.js#findInShownList); an entry's `at` is its frame row.
+  _find(article, evidence) {
+    const lines = this.frame.lines;
+    const entries = [];
+    for (let at = this.bodyStart; at < lines.length - 1; at++) {
+      const entry = listEntryOf(rowToText(lines[at]));
+      if (entry) entries.push({ ...entry, at });
+    }
+    return findInShownList({ entries, leftAt: this.leftAt }, article, evidence);
+  }
+
   // Follow PTT's selection to `article` (StackListLayer.follow). Returns the
   // row read, or -1 when the page does not hold it.
-  follow(article, up, first) {
+  follow(article, up, first, opened = null) {
     const from = this.followed ?? this.selectedRow();
-    const row = articleRow(this.frame.lines, this.bodyStart, article, { from, up, first });
-    if (row < 0) return -1;
-    this.followed = row;
-    this.markRead(row, article);
-    return row;
+    const got = this._find(article, opened ? { opened } : { moved: { from, up, first } });
+    if (got.found !== 'row') return -1;
+    this.followed = got.row.at;
+    this.markRead(got.row.at, article);
+    return got.row.at;
   }
 
   // `article` was read with PTT's selection no longer followed
-  // (StackListLayer.noteRead). Returns whether a row now shows read.
-  noteRead(article) {
-    const rows = identityRows(this.frame.lines, this.bodyStart, article);
-    if (rows.length === 1) return this.markRead(rows[0], article);
-    rows.forEach(row => this.unsure.add(row));
-    this.lastRead = { row: rows[0] ?? -1, title: article.title };
+  // (StackListLayer.noteRead). Returns whether a row now shows read. Rows it
+  // cannot be told from are taken from PTT once the list is live again
+  // (unsureRows), but not twin articles: PTT's row of one could be the other's.
+  noteRead(article, opened = null) {
+    const got = this._find(article, { opened });
+    if (got.found === 'row') return this.markRead(got.row.at, article);
+    const { rows = [], retake = [] } = got;
+    retake.forEach(row => this.unsure.add(row.at));
+    this.lastRead = { row: rows[0]?.at ?? -1, title: article.title };
     return false;
   }
 
