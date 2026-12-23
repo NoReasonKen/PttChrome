@@ -627,6 +627,9 @@ BoardListSession.prototype = {
   // told nothing: the screen never changed under them.
   _tryResumeProbe: function(now) {
     if (this._holdReason !== 'passthrough' || !this._autoResumeEnabled()) return;
+    // PTT's answer is still being taken in (see ListSession._tryResumeProbe).
+    if (!now && this._termBuf.hasPendingServerFrame?.(this._termBuf.settleSnapshot?.serverWrites ?? 0))
+      return this._scheduleResumeProbe();
     const quietSince = Math.max(this._lastServerActivityAt, this._lastUserByteAt);
     const waited = performance.now() - quietSince;
     if (!now && waited < RESUME_QUIET_MS) return this._scheduleResumeProbe(RESUME_QUIET_MS - waited);

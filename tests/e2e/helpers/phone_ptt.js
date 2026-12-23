@@ -70,6 +70,11 @@
 //   votes PTT took. `b` (進板畫面) on such a board's article list asks the
 //   question again (bbs.c#b_notes).
 //
+// - `h` on a board list or an article list opens PTT's help screen
+//   (psb.c#cmd_show_help_layers_inner): the rows of `helpers/help_menu.js`,
+//   the terminal's rows less three a page; PgDn and PgUp turn the page, q or
+//   ← goes back to the list, whose cursor did not move.
+//
 // Everything is invented: names, notes, totals, authors, titles.
 // Nothing here reads the app's internal state to decide what the reader sees;
 // app state is read only to wait until PTT and the app are quiet.
@@ -77,8 +82,9 @@ const { expect } = require('@playwright/test');
 const ptt = require('./ptt');
 const { bootOffline, waitConnected } = require('./replay');
 const { touchDrag, cdp, nextFrames } = require('./real_input');
-const { installPaintedFrameProbe } = require('./layout');
+const { installPaintedFrameProbe, waitRectStable } = require('./layout');
 const { MAIN_MENU, ART, FIRST_ITEM_ROW } = require('./main_menu');
+const { ITEMS: HELP_ITEMS } = require('./help_menu');
 
 // The owner's phone: CSS viewport 411×840 at device pixel ratio 2.625 (the
 // Pixel 7 emulation gives the ratio and touch). About 52 terminal rows, so
@@ -273,7 +279,7 @@ function pttModel(opts) {
       0: '【板主:test】  [測試] 一般描述  ' + (searching(board) ? '系列《' : '看板《') + board.name + '》',
       1: '[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄',
       2: '  編號    日 期 作  者       文  章  標  題',
-      [BODY]: (searching(board) ? ' 系列文章 ' : ' 文章列表 ') + ' (y)回應 (X)推文 (←)離開 '
+      [BODY]: (searching(board) ? ' 系列文章 ' : ' 文章列表 ') + ' (y)回應 (X)推文 (←)離開 (h)說明'
     };
     for (let i = 0; i < PAGE && first + i <= articles.length; i++)
       rows[3 + i] = listRow(articles[first + i - 1], first + i, first + i === board.cursor);
@@ -441,9 +447,32 @@ function pttModel(opts) {
     return d + at(2, width(BOARD_PROMPT) + state.typed.length + 1);
   };
 
+  // The help screen over a list, its cursor on the page's first row.
+  const helpPage = () => rowsNow() - 3;
+  const helpPages = () => Math.ceil(opts.helpItems.length / helpPage());
+  const helpFrame = () => {
+    const { from, page } = state.help;
+    const first = (page - 1) * helpPage();
+    const left = ' 操作說明 ' + (helpPages() > 1 ? ` [第 ${page}/${helpPages()} 頁] (PgUp)上頁 (PgDn)下頁` : '') + ' (Enter)執行';
+    const right = '(q/←)離開 ';
+    let d = '\x1b[H\x1b[2J';
+    d += at(1) + REV + pad(`【${from === 'boardList' ? '看板列表' : '文章列表'}】                    操作說明 (Help)`, 80) + OFF;
+    d += at(2) + REV + pad('  按鍵 / 標籤                   功能說明', 80) + OFF;
+    opts.helpItems.slice(first, first + helpPage()).forEach((item, i) => { d += at(3 + i) + (i ? '  ' : '> ') + item; });
+    d += at(rowsNow()) + REV + pad(left, 80 - width(right)) + right + OFF;
+    return d + at(3);
+  };
+  const onHelp = token => {
+    const { help } = state;
+    if (token === '\x1b[6~') help.page = Math.min(helpPages(), help.page + 1);
+    else if (token === '\x1b[5~') help.page = Math.max(1, help.page - 1);
+    else if (token === LEFT || token === 'q') state.surface = help.from;
+  };
+
   // surface: menu | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
   // articleList | article (`info`: its Q box) | listInfo | query |
-  // markReadPrompt | searchPrompt | listBox (`box`: its text). `stack`: the
+  // markReadPrompt | searchPrompt | listBox (`box`: its text) |
+  // help (`help`: the list it is over and its page). `stack`: the
   // board lists opened, the one shown last (none on the main menu); `board`:
   // the board whose article list is open, entered from `boardFrom` (the
   // surface ← on its article list goes back to).
@@ -468,6 +497,7 @@ function pttModel(opts) {
   const listPrompt = () => state.surface === 'boardPrompt' && state.promptFrom === 'articleList';
   const frame = () => encode('') + (
     listPrompt() ? articleListFrame() + encode(boardPromptFrame())
+      : state.surface === 'help' ? encode(helpFrame())
       : state.surface === 'menu' || state.surface === 'boardPrompt' ? encode(menuFrame())
       : state.surface === 'poll' ? encode(pollFrame(state.board.name))
       : state.surface === 'notePager' ? encode(notePagerFrame(state.board.name))
@@ -769,7 +799,13 @@ function pttModel(opts) {
     else if (token === '\x1b[4~' || token === '$') board.cursor = last;
   };
   const apply = token => {
+    if (token === 'h' && ['boardList', 'articleList'].includes(state.surface)) {
+      state.help = { from: state.surface, page: 1 };
+      state.surface = 'help';
+      return;
+    }
     switch (state.surface) {
+      case 'help': onHelp(token); return;
       case 'vmsg': state.surface = 'boardList'; return;
       case 'keyword': if (token === '\r') state.surface = 'boardList'; return;
       case 'menu': onMenu(token); return;
@@ -955,7 +991,7 @@ async function bootPhonePtt(page, {
   };
   await page.evaluate(pttModel, {
     kind, rows, lists, cursor, counts, board, boards, boardSize, notes, polls, pollSets, pollNotes, voteErrors, voteCaptcha,
-    home: home && { favorites: home.favorites, menu }, latency
+    home: home && { favorites: home.favorites, menu }, latency, helpItems: HELP_ITEMS
   });
   await (home ? homeQuiet(page, home.favorites.length) : board ? articleListQuiet(page) : boardListQuiet(page));
 }
@@ -1281,6 +1317,27 @@ async function androidBack(page) {
   await page.goBack();
 }
 
+// Ask for PTT's help the way a phone reader does (更多, then 操作說明) and
+// wait until the sheet lists every item and PTT is back on the list behind it.
+async function openHelp(page) {
+  await tapAt(page, page.locator('[data-key="__more"]'));
+  const help = page.locator('[data-sheet="more"] [data-key="__help"]');
+  await expect(help).toBeVisible();
+  await waitRectStable(page, '[data-sheet="more"] [data-key="__help"]');
+  await tapAt(page, help);
+  await expect(page.locator('[data-sheet="help"] [data-help-item]')).toHaveCount(HELP_ITEMS.length);
+  await expect.poll(async () => (await pttWhere(page)).surface, 'PTT left its help screen').not.toBe('help');
+  await quiet(page);
+}
+
+// Close the help sheet with its button.
+async function closeHelp(page) {
+  await waitRectStable(page, '[data-sheet="help"] [data-help-close]');
+  await tapAt(page, page.locator('[data-sheet="help"] [data-help-close]'));
+  await expect(page.locator('[data-sheet="help"]')).toHaveCount(0);
+  await quiet(page);
+}
+
 // ---- How soon ------------------------------------------------------------------
 
 // From now on, the time of the first painted frame where `predicate(arg)`
@@ -1433,7 +1490,7 @@ module.exports = {
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls,
   holdPtt, releasePtt, holdFrom, heldAnswers, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
-  tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack,
+  tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,
   homeQuiet, pageSees, homeSees, tapCardPart, tapAt, flingFast, androidScrollWrites, droppedScrollWrites, swipeBack
 };
