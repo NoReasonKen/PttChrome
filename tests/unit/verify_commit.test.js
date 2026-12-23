@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { assertChecks, fixtureOfflineSpecs, assertOfflineSpecs, parseOptions, receiptPath, requiredOfflineSpecs,
   runOfflineSpec, selectOfflineSpecs, snapshot, specStress, stressedOfflineSpecs, stressPlan, stressPlanMessage,
-  uncoveredSources, uncoveredSourceWarning, validate, verifyReceipt } from "../../scripts/verify-commit.mjs";
+  uncoveredSources, uncoveredSourceWarning, validate, validateOnGithub, verifyReceipt } from "../../scripts/verify-commit.mjs";
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 let root;
@@ -25,6 +25,10 @@ beforeEach(() => {
   git(root, "add", "source.txt");
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+const trialRun = { runId: 77, url: "https://example.invalid/77" };
+const onGithub = (options, seams = {}) =>
+  validateOnGithub(root, [], options, { run: () => {}, guard: () => {}, trial: async () => trialRun, ...seams });
 
 // Offline specs are committed, as existing specs are: a staged spec would also be stressed.
 // `stageSpec` stages a new or changed one instead.
@@ -418,6 +422,25 @@ test("commit validation requests a fresh server while ordinary Playwright use re
   }
 });
 
+test("a stress run frees only the dev server from its CPU pin", () => {
+  const require = createRequire(import.meta.url);
+  const configPath = require.resolve("../../playwright.config.js");
+  const command = flag => {
+    vi.stubEnv("VITEST", "true");
+    vi.stubEnv("PTT_E2E_STRESS", flag);
+    delete require.cache[configPath];
+    return require(configPath).webServer.command;
+  };
+  try {
+    const plain = "node node_modules/vite/bin/vite.js";
+    expect(command("")).toBe(plain);
+    expect(command("1")).toBe(process.platform === "linux" ? `taskset -c 0-${os.cpus().length - 1} ${plain}` : plain);
+  } finally {
+    delete require.cache[configPath];
+    vi.unstubAllEnvs();
+  }
+});
+
 describe("offline spec group coverage warning", () => {
   it("lists staged src/js files that no group covers", () => {
     expect(uncoveredSources(["src/js/page_route.js", "src/js/zz_unlisted_module.js", "README.md", "src/css/other.css"]))
@@ -599,6 +622,11 @@ describe("stress runs of new or changed offline specs", () => {
     expect(testRun[1]).toEqual(expect.arrayContaining(["--project=offline-mobile", "--retries=0", "--workers=4", "--repeat-each=3"]));
     expect(testRun[2].timeout).toBe(20 * 60 * 1000);
     expect(testRun[2].env.PTT_E2E_FRESH_SERVER).toBe("1");
+    expect(testRun[2].env.PTT_E2E_STRESS).toBe("1");
+
+    spawn.mockClear();
+    runOfflineSpec(root, poll, spawn, {});
+    expect(spawn.mock.calls[1][2].env.PTT_E2E_STRESS).toBeUndefined();
 
     spawn.mockClear();
     runOfflineSpec(root, poll, spawn, {}, { ...stress, cpu: null });
@@ -610,5 +638,94 @@ describe("stress runs of new or changed offline specs", () => {
       expect(() => runOfflineSpec(root, poll, failing, {}, stress)).toThrow(message);
       expect(failing).toHaveBeenCalledTimes(3);
     }
+  });
+});
+
+describe("a trial run on GitHub", () => {
+  const poll = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_poll.offline.spec.js" };
+  const change = (file, content) => {
+    fs.writeFileSync(path.join(root, file), content);
+    git(root, "add", file);
+  };
+
+  it("formats and guards first, sends exactly the staged tree and coverage, and saves where it ran", async () => {
+    addToolFixtures();
+    stageSpec(poll.spec);
+    const steps = [];
+    const receipt = await validateOnGithub(root, ["build"], {}, {
+      run: args => { steps.push(args[0]); change("source.txt", "formatted\n"); },
+      guard: () => steps.push("guard"),
+      trial: async (_, plan, jobs) => { steps.push("trial", plan, jobs.map(job => job.name)); return trialRun; },
+    });
+    const { tree } = snapshot(root);
+    expect(steps).toEqual(["lint-staged", "guard", "trial", {
+      slug: git(root, "branch", "--show-current"), tree, checks: ["build"], offlineSpecs: requiredOfflineSpecs(root), stressedSpecs: [poll],
+    }, ["unit", "checks", "offline-1", "stress-1"]]);
+    expect(receipt).toEqual(expect.objectContaining({ where: "github", trial: trialRun, tree, unitPassed: true, checks: ["build"] }));
+    expect(receipt.stressedSpecs).toEqual([{ ...poll, repeatEach: 3, workers: 4, cpu: "0" }]);
+    expect(verifyReceipt(root)).toEqual(receipt);
+  });
+
+  it("the receipt authorizes only the same HEAD and staged tree", async () => {
+    await onGithub();
+    change("source.txt", "edited later\n");
+    expect(() => verifyReceipt(root)).toThrow("stale or invalid");
+    await onGithub();
+    git(root, "commit", "-qm", "Same tree, new HEAD");
+    expect(() => verifyReceipt(root)).toThrow("stale or invalid");
+  });
+
+  it("the receipt still needs every required spec, stress run and a run id", async () => {
+    addToolFixtures();
+    stageSpec(poll.spec);
+    const receipt = await onGithub();
+    const rewrite = change => fs.writeFileSync(receiptPath(root), JSON.stringify({ ...receipt, ...change }));
+    rewrite({ offlineSpecs: receipt.offlineSpecs.slice(1) });
+    expect(() => verifyReceipt(root)).toThrow("lacks required offline coverage");
+    rewrite({ stressedSpecs: [] });
+    expect(() => verifyReceipt(root)).toThrow("lacks the stress run");
+    rewrite({ trial: {} });
+    expect(() => verifyReceipt(root)).toThrow("names no GitHub run");
+    rewrite({});
+    expect(() => verifyReceipt(root)).not.toThrow();
+  });
+
+  it("a failed run or guard, and content staged meanwhile, leave no receipt", async () => {
+    validate(root, [], () => {});
+    await expect(onGithub({}, { trial: async () => { throw new Error("unit: failed"); } })).rejects.toThrow("unit: failed");
+    expect(fs.existsSync(receiptPath(root))).toBe(false);
+    const trial = vi.fn();
+    await expect(onGithub({}, { guard: () => { throw new Error("credential"); }, trial })).rejects.toThrow("credential");
+    expect(trial).not.toHaveBeenCalled();
+    await expect(onGithub({}, { trial: async () => { change("source.txt", "meanwhile\n"); return trialRun; } })).rejects.toThrow("Content changed");
+    expect(fs.existsSync(receiptPath(root))).toBe(false);
+  });
+
+  it("--where takes local, github or auto, and defaults to auto", () => {
+    expect(parseOptions(["--check", "build"]).where).toBe("auto");
+    expect(parseOptions(["--where", "github"]).where).toBe("github");
+    expect(() => parseOptions(["--where", "cloud"])).toThrow("--where local, github or auto");
+  });
+
+  it("without GitHub the entry waits in the local queue, telling it how long the run takes", () => {
+    fs.mkdirSync(path.join(root, "scripts"));
+    fs.writeFileSync(path.join(root, "scripts", "when-idle.local.sh"), [
+      'if [ "$1" = --status ]; then echo \'{"version":1,"holder":null,"waiting":[],"busy":null}\'; exit 0; fi',
+      'shift 2; echo "queued $WHEN_IDLE_ESTIMATE $*"; exit 5'].join("\n"));
+    const entry = path.join(__dirname, "..", "..", "scripts", "verify-commit.mjs");
+    const env = { ...process.env };
+    delete env.WHEN_IDLE_HELD;
+    // This repository has no origin, so GitHub is out of reach.
+    const run = (...args) => spawnSync(process.execPath, [entry, ...args], { cwd: root, env, encoding: "utf8" });
+    const auto = run("--where", "auto", "--check", "build");
+    expect(auto.status).toBe(5);
+    expect(auto.stdout).toMatch(/GitHub cannot be reached\.\nRunning locally\.\nqueued 178 --check build --where local\n$/);
+    expect(run("--where", "local").stdout).toBe("queued 168 --where local\n");
+    const github = run("--where", "github");
+    expect([github.status, github.stdout, github.stderr]).toEqual([1, "", "GitHub cannot be reached. Use --where local.\n"]);
+  });
+
+  it("a local receipt says so", () => {
+    expect(validate(root, [], () => {}).where).toBe("local");
   });
 });
