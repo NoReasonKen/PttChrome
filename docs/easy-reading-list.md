@@ -334,13 +334,14 @@ While `holdReason === 'passthrough'`, a timer is maintained (`_scheduleResumePro
 - **When it fires, it ignores events and measures the current screen directly** (`_collectFacts(null)`, shaped like `evaluateNow`),
   **read-only** (invariant N2: no bytes, no commands, no anchor changes); its only output is one synthetic event.
 
-It only plugs three holes in the decision; **it is not a feel knob**:
+Its conditions only plug holes in the decision; **it is not a feel knob**:
 
 | Condition | Which hole it plugs |
 |---|---|
 | `facts.kind === 'clean-list'` (including its `curX <= 1`) | Hole 1: screens where PTT is still waiting for input. **`curX <= 1` is this feature's load-bearing wall** (invariant N9): `v`'s getdata prompt is drawn on row 22 with the cursor after the prompt text; the `vmsg`/`pressanykey` boxes are on row 23; the editor and help have no footer with an article-list caption at all. Relaxing it = the screen gets snatched while the user types into a native prompt |
 | `!queue.inFlightKind` | Hole 2: a command is still on the line. `native-key`'s expect is always true, so idle comes earlier than "PTT has really finished", which is why the next condition is also needed |
 | `now - max(_lastServerActivityAt, _lastUserByteAt) >= RESUME_QUIET_MS(250)` | Hole 3: **one response settles twice** (`term_buf.js`: when the content window and the cursor-park window straddle `SETTLE_MS`). In the first settle the content is already the new list while the cursor is still in its old position, and resuming on it would adopt the **wrong landing** (the cursor jumps rows). So it waits for "the screen has really stopped moving", not "the user has stopped". The value reuses `CMD_PROBE_AFTER_MS`; **do not introduce a new number, and do not tune feel with it** |
+| `!hasPendingServerFrame(settleSnapshot.serverWrites)` | PTT's answer is still being taken in: the clock above starts at the last **settle**, so it does not see it. Resuming here rebuilt a list the help sheet was read over from PTT's page, just before that answer's settle gave it back with its rows (`docs/help-menu.md`). The probe is only put off (every 250 ms) until the frame settles, `SETTLE_MS` after PTT pauses; an unclosed synchronized frame ends by its 250 ms fuse. Same guard in `BoardListSession`; guarded by offline `mobile_list_help_kept` |
 | `hasNumberedRow` | Invariant 17 |
 | `engageEligible` | Master switch / rows==24 / not reading an article |
 

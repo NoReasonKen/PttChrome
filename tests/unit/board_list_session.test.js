@@ -1008,6 +1008,20 @@ describe("靜置探針（看板列表 session）", () => {
     expect(h.s.state).toBe("active");
   });
 
+  test("an answer not settled yet → not resumed; once settled and quiet → resumed", () => {
+    const h = parked();
+    h.termBuf._rowTexts = brdScreenRows();
+    h.termBuf.cur_x = 0;
+    h.termBuf.cur_y = 3;
+    let pending = true;
+    h.termBuf.hasPendingServerFrame = () => pending;
+    vi.advanceTimersByTime(1000);
+    expect(h.s.state).toBe("functionMode");
+    pending = false;
+    vi.advanceTimersByTime(300);
+    expect(h.s.state).toBe("active");
+  });
+
   test("external hold（beginExternalNavigation）→ 永不自動解除（不變量 N1）", () => {
     const h = makeSession();
     h.termBuf.feed(brdScreenRows());
