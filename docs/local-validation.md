@@ -46,8 +46,9 @@ leaves none.
 `scripts/trial-run.mjs` runs exactly the staged tree without committing on the task
 branch:
 
-1. Staged files are formatted, then `scripts/edit-guard.mjs --staged` and
-   `scripts/scan-credentials.mjs` (`--staged` and `--tracked`) check them. This is a
+1. Staged files are formatted, then `scripts/edit-guard.mjs --staged`,
+   `scripts/scan-credentials.mjs` (`--staged` and `--tracked`) and
+   `scripts/scan-local-paths.mjs --tracked` check them. This is a
    public repository, so nothing is pushed before they pass. **The pushed tree is
    public while the trial runs**, and its commit stays reachable by SHA afterwards:
    check the staged diff for private content before starting, as before a push.
