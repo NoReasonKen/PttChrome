@@ -1,0 +1,1229 @@
+{
+  "schemaVersion": 1,
+  "version": "0.5.0",
+  "tag": "android-fork-v0.5.0",
+  "publishedAt": null,
+  "previousRelease": {
+    "version": "0.4.0",
+    "sourceCommit": "e512986a9ab07bc962048ffd33692e4d8d1c8f79"
+  },
+  "nativeChanged": true,
+  "summary": {
+    "zhTW": [
+      "好讀模式改為整個 App 單一開關，移除各項子開關與原生安全模式；好讀模式尚未支援的功能（例如編輯、刪除、轉錄文章與個人設定區）會提示，關閉好讀模式即可使用。",
+      "好讀模式可直接回文（也可只寄作者信箱）、發文、寫信與回信，支援引用、色彩與符號、圖片上傳和草稿。",
+      "首頁可開啟好讀版的信箱、分組討論區與線上使用者名單（含查詢網友）；新信件通知點一下即到信箱，最近看板可在設定中管理。",
+      "列表與文章新增好讀入口：用文章代碼跳轉、更多搜尋條件、文摘、已讀／未讀設定、查詢作者、文章與看板資訊、進板畫面、看板位置、投票結果、動畫播放、切換看板，以及看板列表的文章數顯示與排序。",
+      "手機上的 ANSI 圖依螢幕寬度完整顯示，不再被換行打散。",
+      "更多換頁按返回時立即顯示離開的頁面，包括搜尋結果、文摘、代碼跳轉、子看板列表與載入中（也可右滑返回）；不再限制層數，斷線重連後仍保留。PTT 沒跟上時提示下拉重試。",
+      "文章列表維持你看到的內容，下拉更新才換新；PTT 編號變動或有重複文章時仍開啟點選的那篇，「下一篇」照所見順序，已讀標記更準確。刪除與黑名單文章保留在列上，發文後回到原位置。",
+      "重開或斷線後回到原處改為 3 秒倒數，任何操作即可取消；關閉斷線提示不再立即重連。開看板時的投票詢問自動選「晚點再說」並提示。",
+      "修正列表操作：操作失敗停在原畫面供下拉重試；放大字型時點卡片開到別篇、快速滑到頂留白或誤觸更新、重新整理後位置跑掉、用代碼跳到不存在的文章或頁面只有置底文時停在 PTT 原畫面。",
+      "修正手機鍵盤推動閱讀畫面與回到 App 時自動彈出、有未讀新信時認不出列表，以及重新整理網頁後第一次返回無效。",
+      "需更新至此版 APK：水平滑動返回後長按恢復正常；離開載入失敗頁後按返回不再出現空白頁。"
+    ],
+    "en": [
+      "Easy reading is now a single app-wide switch; the per-feature switches and native safe mode are gone. Functions easy reading does not cover yet (such as editing, deleting or cross-posting articles, and the personal settings area) say so; turn easy reading off to use them.",
+      "Reply (also to the author's mailbox only), post, and write or reply to mail in easy reading, with quoting, colours and symbols, image upload and drafts.",
+      "The home dashboard opens easy-reading versions of the mailbox, board groups and online user list (with user query); a new-mail notice jumps to the mailbox, and recent boards can be managed in Settings.",
+      "New easy-reading entrances: jump by article code, more search filters, the digest, read/unread settings, author query, article and board information, board entry screen, board location, poll results, animation playback, board switching, and article counts and sort order on board lists.",
+      "ANSI drawings fit the phone's screen width instead of wrapping apart.",
+      "Back shows the page you left at once from more places, including search results, the digest, article-code jumps, child board lists and pages still loading (swipe right works there too), with no depth limit and across reconnects. If PTT does not follow, pull to retry.",
+      "An article list keeps what you see until you pull to refresh. Taps open the article you chose even after PTT renumbers or with duplicate posts, the next article follows the order shown, and read marks are more accurate. Deleted and blacklisted articles keep their rows, and posting returns you to your place.",
+      "Returning to your place after reopening or a disconnect now counts down 3 seconds and any input cancels it; closing the connection alert no longer reconnects. A board's poll question is answered \"later\" for you, with a notice.",
+      "Fix list handling: a failed operation keeps the page for a pull retry; fix cards opening another article with enlarged text, fast flings leaving blank space or triggering refresh, refresh losing your place, and PTT's own screen remaining after a jump to a missing article or on a page of pinned posts only.",
+      "Fix the phone keyboard moving the reading page or reappearing on return to the app, lists going unrecognised with unread mail, and the first Back after a page reload doing nothing.",
+      "Requires this APK: long press works again after a horizontal swipe Back, and Back after leaving the load-failure page no longer shows a blank page."
+    ]
+  },
+  "commits": [
+    {
+      "sha": "a96abeee963e3dc7b0dd8ef15917a46203910538",
+      "subject": "Make easy reading one switch for the whole app (#164)"
+    },
+    {
+      "sha": "6b5e3003a8447be596a77590d94476b821f4b7f0",
+      "subject": "Follow upstream pttbbs into the source-screens driver"
+    },
+    {
+      "sha": "6ee6d1bc46fac94b7f0727b692c8517ece41e6e0",
+      "subject": "Uncover a shortcut search's results when a result opens first"
+    },
+    {
+      "sha": "dae3450b5a3dd1c45c52dd6a8dcab04ffc04ee65",
+      "subject": "Let the article swipes follow toolbar context changes"
+    },
+    {
+      "sha": "b9897711a89a978c390d4a83c29398ea410390e0",
+      "subject": "Show an embed card's known details as soon as it mounts again"
+    },
+    {
+      "sha": "4b904782f79dfe5ad9fb6ebaf72f79d0eecc6e9f",
+      "subject": "Merge pull request #170 from NoReasonKen/claude/er-geometry-157"
+    },
+    {
+      "sha": "9f116794e8e8b4c8142eee1447603ee5ab15d531",
+      "subject": "Let the article search specs tolerate a slow runner's extra bytes"
+    },
+    {
+      "sha": "f13e080921e08c56664d69ba86ce39fdaf716f7e",
+      "subject": "Answer the list takeover before the F5 cooldown spec presses F5"
+    },
+    {
+      "sha": "613ccd2035b5e4a467688e4d8eb85a88839ae55a",
+      "subject": "Wait for easy reading to take the list back before measuring Back"
+    },
+    {
+      "sha": "8d9f4b3752942e1a30caf3f1a5098a7a3e4a7137",
+      "subject": "Hold the list page on a failed check instead of switching to native"
+    },
+    {
+      "sha": "f22a05affa6d78445e8342d354ff1748ec8c8dd3",
+      "subject": "Prevent native flashes during easy-reading entry and batch known board opens"
+    },
+    {
+      "sha": "1e1f193e977edb2443c296addf6fc099fa6fc7fc",
+      "subject": "Reject pre-probe redraws as command failures"
+    },
+    {
+      "sha": "89f4c779b31fcaf17fcbd41804b42ac64b9c98b7",
+      "subject": "Keep debug recording accessible on home and main menu (#181)"
+    },
+    {
+      "sha": "68e3788105be4ed61583ab8edaa642ab37ad990e",
+      "subject": "Verify agent command guards and record targeted offline coverage"
+    },
+    {
+      "sha": "904b35af757c10f9e80be93ab7b0bfa0f151de05",
+      "subject": "Fix source-screen driver after upstream waterball renames"
+    },
+    {
+      "sha": "8dddff59c50c1c5ee6bac4aab1e95ea4c616f937",
+      "subject": "Cancel disconnected requests and fix kept-list regression timing"
+    },
+    {
+      "sha": "793e4fc447ac5074f1ff82981f68a832c9bdb522",
+      "subject": "Lower a preview slot's floor on the next frame"
+    },
+    {
+      "sha": "2b1e55c9919f70281be31a0f6071fd84dbeac132",
+      "subject": "Defer every preview spacer write to the next frame"
+    },
+    {
+      "sha": "b7184ed4677cb5ce2d3fc52e3499acb1ad33dde5",
+      "subject": "Wait for list input readiness before reopening headerless articles"
+    },
+    {
+      "sha": "e849b646959a58837c2be2415f0ad70adda96fe2",
+      "subject": "Fix disconnected keyboard ownership and retain failed search tap evidence"
+    },
+    {
+      "sha": "a44751f492368c022978c3de24035460758fe387",
+      "subject": "Merge pull request #194 from NoReasonKen/claude/native-guard-186"
+    },
+    {
+      "sha": "5c640ec72c362d85257586488a62f0bdfd60d55e",
+      "subject": "Check that easy-reading gaps look the same on every visit"
+    },
+    {
+      "sha": "8154c77ffe953c62456051284042908ed789b646",
+      "subject": "fix: preserve list cards while removing exposed reserve"
+    },
+    {
+      "sha": "0f35866fd309e94bebf849ef96b9e47d354dde5c",
+      "subject": "Refuse article-list keys easy reading does not present (#205)"
+    },
+    {
+      "sha": "dfc1970b9c16ab70415460f954445b6e451555f7",
+      "subject": "Make mobile list cards tappable beside separators"
+    },
+    {
+      "sha": "db524a1232360d3a45d20b36559376239abb7246",
+      "subject": "Refuse article keys easy reading does not present (#213)"
+    },
+    {
+      "sha": "c1a8fb0c8dea33379521592c34deac445912ecee",
+      "subject": "Add local recent-board management aligned with search history"
+    },
+    {
+      "sha": "3d4a92a388795b830f959149f491a7e42b0a4b0e",
+      "subject": "Keep mobile reading content stationary under the phone keyboard"
+    },
+    {
+      "sha": "da7873f83e4aaa20c0db152dc2ca524d63d5b05b",
+      "subject": "Keep the article on screen when an article operation fails (#215)"
+    },
+    {
+      "sha": "9a06f1072bc4587f9c65e5c9ba569ab31af41db9",
+      "subject": "Align prepared-list keyboard regression with overlay behavior"
+    },
+    {
+      "sha": "4c95160f6a16a2c6416e4bcd9488a0192e655c72",
+      "subject": "Stop easy reading at home from reaching PTT's native main menu (#218)"
+    },
+    {
+      "sha": "c31437184a71d3d602de9520a4019e7a7b2c7980",
+      "subject": "Fix two offline-mobile tests that failed on slow runners (#219)"
+    },
+    {
+      "sha": "7a6fe048ba89fb1e2faec8fcdfc0a0b58addc858",
+      "subject": "Keep the easy-reading page under the board search prompt (#220)"
+    },
+    {
+      "sha": "28c555d41eae7b0fe397f44623be5fae1f4348d3",
+      "subject": "Refuse board-list keys easy reading does not present (#223)"
+    },
+    {
+      "sha": "65e9a2ac778f02baab3e77fd86337e6e67af0abb",
+      "subject": "Cover the main menu with the home dashboard from its first frame (#225)"
+    },
+    {
+      "sha": "1d3c61cb02e74ce2d8bab39220da7667676da6f3",
+      "subject": "Open the help sheet at the keypress and detach it from PTT (#226)"
+    },
+    {
+      "sha": "101af75b84df9c748e3d0c8c8be041994d1cf45c",
+      "subject": "Improve local validation and environment diagnostics"
+    },
+    {
+      "sha": "bbac4a56bd9a9e3f4122318ae425efbb5aca5a4e",
+      "subject": "Restore terminal focus after mobile sheet exit"
+    },
+    {
+      "sha": "24b72b69362a58099f08866a9f3b04a5378c95fd",
+      "subject": "Persist duplicate paging diagnostics in CI artifacts"
+    },
+    {
+      "sha": "3b03f83d71c0744639c32789e2c2f03c8cda53dd",
+      "subject": "Capture transient native list paint diagnostics"
+    },
+    {
+      "sha": "85ce1e6cb48c793ef78aa270524bc0df1f9a8b1c",
+      "subject": "Keep the page on screen through a pause after Back (#228)"
+    },
+    {
+      "sha": "fac7df46723e54979f46e5a58c8697ce242ee3e1",
+      "subject": "Split offline and Android CI tests by logical scope"
+    },
+    {
+      "sha": "9fa76e0f0edf26fea77285361461edeeedeff78a",
+      "subject": "Keep PTT's screens off the grid while reconnect and reload recovery run (#235)"
+    },
+    {
+      "sha": "5791f6a926444903539178960a59083bfa58e8c2",
+      "subject": "Wait for received screens before command timeout"
+    },
+    {
+      "sha": "ed8c3d71eec6de716ebc42c3888d1b08339db416",
+      "subject": "Raise the new-articles notice only for articles the list shows (#239)"
+    },
+    {
+      "sha": "137510cc07752df7e2259968da1878fa90209b1f",
+      "subject": "Keep the easy-reading list on screen over PttChrome's own list operations (#240)"
+    },
+    {
+      "sha": "9ea20b51b8ca8069331397f6ec2aafc4b8f63741",
+      "subject": "Keep the article on screen through operations over it (#241)"
+    },
+    {
+      "sha": "77b67c2c062d84db63367e602df02d9b5c75a737",
+      "subject": "Refuse main-menu areas easy reading does not present, without guard allowances (#243)"
+    },
+    {
+      "sha": "bbde96b06da4b2be118fb1c5ffb7a3f217ebb14a",
+      "subject": "Accept H as the help key on the easy-reading article list (#244)"
+    },
+    {
+      "sha": "16568f75cb0189a864ce25315b86109abe098a05",
+      "subject": "Reveal the home dashboard under a board opened through home search (#245)"
+    },
+    {
+      "sha": "3c56a490dd067931e2ae6b3d2a90c597421b26d4",
+      "subject": "Browse the board groups from the home dashboard in easy reading (#246)"
+    },
+    {
+      "sha": "37f71e348d9371eb85e2487d7b262aba6f90fe5d",
+      "subject": "Show the mailbox through easy reading from the home dashboard (#247)"
+    },
+    {
+      "sha": "41fa108062a8b8de563845bfa3682193aa77b5e0",
+      "subject": "Add board-list entrances for article counts and sort order (#248)"
+    },
+    {
+      "sha": "41a4c06dfbba9429ad87c0629df66f49e5fbbf85",
+      "subject": "Present PTT's online user list through list easy reading (#199, phase 1)"
+    },
+    {
+      "sha": "ebcfe5087da7164bfb3e8887dfafcb155fad01d3",
+      "subject": "Open the online user list from the home dashboard in easy reading (#199, phase 3)"
+    },
+    {
+      "sha": "18e860c26e98f3a47b7271dd6c22a68393829741",
+      "subject": "Query a user from the online user list as an easy-reading page (#199)"
+    },
+    {
+      "sha": "47c88dc757402736401e414eb98acf4e61746360",
+      "subject": "Keep the user list on PTT's current snapshot and `>` on the highlighted card (#199)"
+    },
+    {
+      "sha": "748585dbe608f0f3669f2fb825d94c14f0e6978b",
+      "subject": "Keep the user query page below the App Bar as the keypad opens and closes (#199)"
+    },
+    {
+      "sha": "ba0611da7da315b7a15525d65e383ae0a147e953",
+      "subject": "Stop the user list from reading on forever over PTT's overlapping pages (#199)"
+    },
+    {
+      "sha": "5d7d8f968a8c59e8bf2c1e8468eada52350c69c4",
+      "subject": "Send the input helper's bytes through the typed-text easy-reading gate (#242)"
+    },
+    {
+      "sha": "a50cdba95ccdfde980b3d441c914a928ca9aa394",
+      "subject": "Make the input helper's blink checkbox show its state at once (#242)"
+    },
+    {
+      "sha": "fcc8aa7ab0d58eb0529b3032806ccf930b22a0e9",
+      "subject": "Open the input helper's symbols and emoticons lists on click only (#242)"
+    },
+    {
+      "sha": "fea7765c72950d6ce2a5f0146c7df44d96030c66",
+      "subject": "Make the history guard's sentinel id unique per document (#19) (#249)"
+    },
+    {
+      "sha": "de3de1ddb52ee0c17b4443c0045f70932ead608e",
+      "subject": "Query an article's author from the easy-reading article list (#254)"
+    },
+    {
+      "sha": "da341cb6adffc9286d9641687961d9efe3d54810",
+      "subject": "Stop a fast fling up an easy-reading list at its first row (#255)"
+    },
+    {
+      "sha": "7de24e5d50ba2a92e6c7a022d11927787d3e3006",
+      "subject": "Keep rows above the held results in the discovered-top tap test (#255)"
+    },
+    {
+      "sha": "2376e80322d751e8dd201e7c31790fe0fe291393",
+      "subject": "Open the app's context menu from a right-click on the home dashboard (#251)"
+    },
+    {
+      "sha": "939b48f9abeb006a299e3050dc179b4687c56d73",
+      "subject": "Close the home-dashboard context menu on outside click or Escape; no select all at home (#251)"
+    },
+    {
+      "sha": "5db7b90c3b2d4b93e16b07ed5d63ac4107facb98",
+      "subject": "Keep the article list's entrances off the mail list and an open mail (#252)"
+    },
+    {
+      "sha": "7e0a9a4c0456408bd3563584458a5587a14b2d4d",
+      "subject": "Move PTT's cursor first while a background read is on the wire"
+    },
+    {
+      "sha": "2db143881a05d48011c98ec8e1a46b168a650054",
+      "subject": "Log the users in while PTT shows the query (#267)"
+    },
+    {
+      "sha": "c089e23ca6a20ac5c6ae0aabec98d0311895e197",
+      "subject": "Jump to an article by its code from the easy-reading article list (#253)"
+    },
+    {
+      "sha": "8c2125d74da9586028559fd77218e6f03d555e5c",
+      "subject": "Make the article-code-with-board pattern linear (CodeQL)"
+    },
+    {
+      "sha": "f95a1353147fbee6f929fb63cb96a6b9e5269a9e",
+      "subject": "Limit the article-code input and pasted codes to the longest real form (#253)"
+    },
+    {
+      "sha": "6dd43f7e68b158f5ba01583bad3d548df140d55c",
+      "subject": "Wait for the list at rest before the aid_jump paste test measures sent bytes"
+    },
+    {
+      "sha": "2e5b2ab6ab79a92f6ddb45a0c135a80cb313fa55",
+      "subject": "Build upstream's bof library for the PTT source screens"
+    },
+    {
+      "sha": "c45a3bca56e24b4016790ab0bf6436e1c18440ab",
+      "subject": "Switch board (s) from an easy-reading article (#262)"
+    },
+    {
+      "sha": "2f82054a8db68ff61d1f1c3a2d2546ea252fec36",
+      "subject": "Dismiss the board's entry screen on a jump from an article (#262)"
+    },
+    {
+      "sha": "12f996a2f059670800e118f98a50aa30c02a83e3",
+      "subject": "Keep the article covered while the board switches, and recover a failed switch (#262)"
+    },
+    {
+      "sha": "9ccc06f6c814ee83277bd26820182428a7ae8256",
+      "subject": "Give a failed switch recovery its own failure message (#262)"
+    },
+    {
+      "sha": "3f575064c7ef5a2f720bdca4583c94e67f1be10a",
+      "subject": "Present the list at once only for the board switch (#262)"
+    },
+    {
+      "sha": "61298c706b575f5b33ea8b0e6653f4781b9a90ea",
+      "subject": "Refuse the click that ends a press which closed a modal (#259)"
+    },
+    {
+      "sha": "3d55e806937c5fff3345d4f760befbeade80ddf2",
+      "subject": "Shorten every page under the key panel instead of moving lists (#256)"
+    },
+    {
+      "sha": "08da3985ca8e8b60cd6f50dfb40629251b77fb2c",
+      "subject": "Read the fling test's list state once it rests near the top"
+    },
+    {
+      "sha": "136c5652cab5a6aba745ecd69dd50e99fb8757ed",
+      "subject": "Show article information (Q) from the easy-reading list and article (#261)"
+    },
+    {
+      "sha": "5776677141813baa7a794b3625ab8d0cd282e0e3",
+      "subject": "Keep the easy-reading article still while copying its link by Q"
+    },
+    {
+      "sha": "e32a9e85738dda2a9e1d39c14b7f9af687370e4f",
+      "subject": "Keep the reader's viewport when an easy-reading list is refreshed"
+    },
+    {
+      "sha": "2651f570f2921eeaf9c0ca9b89a12070302f2241",
+      "subject": "Start pull-to-refresh only at an easy-reading list's known top"
+    },
+    {
+      "sha": "8f1ad116548ff61671a6bad5621bd841b11f9e6a",
+      "subject": "Restore Android long press after a horizontal Back"
+    },
+    {
+      "sha": "ea8e61c11d8af1d90e54c0aec294d4caed486ddb",
+      "subject": "Keep hardware keyboard input on the revealed live layer"
+    },
+    {
+      "sha": "e2a1db7317019747f57111bbeebc0eb895c025d3",
+      "subject": "Compare revealed articles around the reading position first"
+    },
+    {
+      "sha": "8e80e28dc13e4e6fe8d7efe4b186bb37cc91acdb",
+      "subject": "Preserve parent board lists when returning from child lists"
+    },
+    {
+      "sha": "c01612d3235a8bae703a209e95d364416f07aa5f",
+      "subject": "Jump to an article by its code from an easy-reading article"
+    },
+    {
+      "sha": "e2008d7cf66e04c0da0ce622295813fcb423741c",
+      "subject": "Paste ordinary text in the article paste-refusal spec"
+    },
+    {
+      "sha": "1dfcfcb388fb19ea39e880112f7bd3bb8dd80d18",
+      "subject": "Stabilize November 22 Flaky Hunt checks"
+    },
+    {
+      "sha": "02106aed7443c624a7b4f092b560699b26d18261",
+      "subject": "Show board information (i) from the easy-reading article list"
+    },
+    {
+      "sha": "9b646475212cde2595e52f391a89609958966750",
+      "subject": "Keep article search results usable at the condition limit"
+    },
+    {
+      "sha": "97bfb59b8154ac640eae68e38237be114903205b",
+      "subject": "Stack article-code jumps over their source pages"
+    },
+    {
+      "sha": "097a00cee67adf04c8dc75f30f1e3e5d0d58c3a6",
+      "subject": "Keep jump origins when returning from article searches"
+    },
+    {
+      "sha": "5d9c467f850a68eefc7374c180066603b998bbc7",
+      "subject": "Show the board entry screen on its own page (b)"
+    },
+    {
+      "sha": "5fcdf16526b75005971a891aa2dbf5e20a35f784",
+      "subject": "Keep the list's quiet resume probe away while the entry screen page holds it"
+    },
+    {
+      "sha": "906fa14de712ac4817d413ec4b8e85b2b79e1d02",
+      "subject": "Show ANSI drawings at screen width in phone easy-reading articles"
+    },
+    {
+      "sha": "71f48baef99b753353e566c65ee99fa6dc764cf3",
+      "subject": "Set read state from PTT's v prompt in the easy-reading article list"
+    },
+    {
+      "sha": "8a1cbe1af541fb6fa286729d5a4246c6f3f7833d",
+      "subject": "Add easy-reading entrances for the other search filters and the digest"
+    },
+    {
+      "sha": "3ef0d6069371305a9382a75c8e176ffa4fb2ae34",
+      "subject": "Show where the board is (Ctrl-W) from the easy-reading article list"
+    },
+    {
+      "sha": "90e61163735b3c2b466d50c38af309092b165ff2",
+      "subject": "Play ANSI animation articles from easy reading with p"
+    },
+    {
+      "sha": "624bade54f3033bbe74be860337d16d3ae4401ac",
+      "subject": "Keep the article animation specs' movie playing until a key stops it"
+    },
+    {
+      "sha": "ce8cfc9e9504a7b2e11825e43f24c726f1c00d4f",
+      "subject": "Show a board's poll results (R) from the easy-reading article list"
+    },
+    {
+      "sha": "640e2d88e9bb268047eb5c8849f20d16c69f2403",
+      "subject": "Follow upstream vote fields and hold favorites in the user list fixture"
+    },
+    {
+      "sha": "992408e409c7b47303c6c2bb306c61f42e16a29d",
+      "subject": "Return to the last place after a 3-second countdown on reopening"
+    },
+    {
+      "sha": "e34c0b60edcf682b28d21e6bd0d47c682ffb51b9",
+      "subject": "Hold the favorites auto fetch by default in bootOffline"
+    },
+    {
+      "sha": "c8a9dad7f5b7b287fdda9555226364ac487c8f37",
+      "subject": "Remove timing races from four flaky tests"
+    },
+    {
+      "sha": "e3633632fc254cb6ff19e06f7b4f26c7aa626556",
+      "subject": "Put the failing tests and the generate output into the CI issue reports"
+    },
+    {
+      "sha": "138a8c63d7040757b82e32d54a9e4b3c71ef9b76",
+      "subject": "Count down before reclaim and reconnect returns too"
+    },
+    {
+      "sha": "38909005f87de1d793909c20bd373ee29c1dfcba",
+      "subject": "Reserve the mobile article scrollbar's width during swipes"
+    },
+    {
+      "sha": "a97052fd3ab3af138af6700615b5ee7465251f58",
+      "subject": "Compare border boxes in the prepared-list rotation check"
+    },
+    {
+      "sha": "74ecc6e1aa87d58ac12557056288848af4d825b2",
+      "subject": "Recognize the screens of PTT's reply and post flow"
+    },
+    {
+      "sha": "16001790ff5beb53a756a6a85550afa16056a4a1",
+      "subject": "Turn local text into PTT editor keys and build the reply quote"
+    },
+    {
+      "sha": "6679a2d1db0c7254aace6cbe80bcf685dbeccebb",
+      "subject": "Generate upstream screens for every step of posting and replying"
+    },
+    {
+      "sha": "01a2b94224355518a587bba0f17b1303f6cf1848",
+      "subject": "Add the writing page and local drafts for replies and posts"
+    },
+    {
+      "sha": "ddb613aec54473e95cb8cb8a587d88f49d2f3aee",
+      "subject": "Decide the keys for each posting and replying screen"
+    },
+    {
+      "sha": "cf2d8c7678b864a05e1852097db06d8a214ba093",
+      "subject": "Drive PTT through a written reply or post on the command queue"
+    },
+    {
+      "sha": "d9577aa66103db7f46e65e845b1e68db7c9fc657",
+      "subject": "Probe replies too and reopen the article after leaving PTT's flow"
+    },
+    {
+      "sha": "3a67c94283456277e278f3b1809aee3f595eda87",
+      "subject": "Open the writing page for replies and posts from easy reading"
+    },
+    {
+      "sha": "00fc60ea2095d50f5e69b89f98a547c0a38cc179",
+      "subject": "Fit the writing page above the keyboard and ask before leaving it"
+    },
+    {
+      "sha": "8c709614df58686650f21342cf6f2d1b1f0eac04",
+      "subject": "Quote replies from PTT's own editor and ask for options at send time"
+    },
+    {
+      "sha": "c2426da345f7122da5c18474756635b0828fc139",
+      "subject": "Add symbols and emoticons to the phone's input helper"
+    },
+    {
+      "sha": "aefa621dcc7df1e48648c6c963c51837f332e5fc",
+      "subject": "Update e2e cases for the new reply and post keys"
+    },
+    {
+      "sha": "18b638ec0801b6d385d198bfb7a363906237a59c",
+      "subject": "Keep the article list as a live layer under its search results"
+    },
+    {
+      "sha": "f24e511694e71a116c75e296510c0ea2aef50acb",
+      "subject": "Stack conditions on shortcut results and keep lists steady"
+    },
+    {
+      "sha": "bee67168f763c77d3416e01d1d5cb677588c5667",
+      "subject": "Keep the list in place and Back exact after searches"
+    },
+    {
+      "sha": "b40812f84a4e688a04d65c77443839c39ce655bc",
+      "subject": "Write and reply to mail in easy reading"
+    },
+    {
+      "sha": "18167a1d3068a635cd7977dd1014cdeafb26cfbd",
+      "subject": "Update two offline specs for search results kept as pages"
+    },
+    {
+      "sha": "e4629fc2f0e08807c6f2588e02204d3f31bc0c33",
+      "subject": "Show the page below at once on Back from the digest and from S results"
+    },
+    {
+      "sha": "09c00e6eaae9c416bc5c7d4e39f17027f15bdf69",
+      "subject": "Keep a thread move with no target inside the digest on the article"
+    },
+    {
+      "sha": "80d264850195c2d073f351ccb95e11fe4dec7cdc",
+      "subject": "Keep the author shortcut inside the digest"
+    },
+    {
+      "sha": "c19e1753d1c6ec3b2a596ae5c4ce4f288f31f324",
+      "subject": "Keep repeated digest searches in the digest"
+    },
+    {
+      "sha": "4aa42546ef0f7cb6a81aabcc84d5a417620cfa0f",
+      "subject": "Keep a parked list layer's layout while PTT's grid is mirrored"
+    },
+    {
+      "sha": "146b2870a5e47fb5786f04e1c95d4865eb0fd08a",
+      "subject": "Select list stack and search specs from verify:commit"
+    },
+    {
+      "sha": "6fe2d8c27ce032452b6d9a81e727ba8902ebf8db",
+      "subject": "Disable the Vite watcher in debug:screens"
+    },
+    {
+      "sha": "4d634ff5dd3f7e38cc31d94eb7ba2be3f37d67e9",
+      "subject": "Check e2e key premises in the unit suite and add a review screenshot helper"
+    },
+    {
+      "sha": "23cabed88e09a767fac219432b091f85fb7ec5d0",
+      "subject": "Select stack geometry specs for shared layout changes"
+    },
+    {
+      "sha": "12c6c8af6718780206988a66bef65660d3d5c28b",
+      "subject": "Treat a sub-pixel list reserve remainder as no reserve"
+    },
+    {
+      "sha": "10f5b7b629e6797dbee4b7bd0a7d7a98c9595ccf",
+      "subject": "Size the send sheet to its contents and open replies with no quote question"
+    },
+    {
+      "sha": "eeee8d042fa7280c636cabb68a34deab028a7a34",
+      "subject": "Fold the quote buttons into a menu, keep the phone keyboard down, fit Select lists"
+    },
+    {
+      "sha": "e9c2e8f217f0380f50c0f9983fd6e6a9ad59c0ef",
+      "subject": "Wait for the Mantine modal open transition before clicking its button"
+    },
+    {
+      "sha": "fc8192cff1b21d545560432f33f34c4d5c0763df",
+      "subject": "Wait for the Mantine modal to settle before clicking in more specs (#139)"
+    },
+    {
+      "sha": "207d61e7ebb415139c4d7f9a7e21594560abc152",
+      "subject": "Split nightly offline repeat into 12 shards (#139)"
+    },
+    {
+      "sha": "4d6f0e5e725ad9ed9e6f1d883998f87aa5299832",
+      "subject": "Add bof headers to the PTT source screen build (#342)"
+    },
+    {
+      "sha": "f0c8ff8845f52d40091edcf01adcd4e58fc29c62",
+      "subject": "Let a board reply go to the author's mailbox only"
+    },
+    {
+      "sha": "8602707e2e6c149ef118385f54401d59bd8e9280",
+      "subject": "Keep the live layers when PTT does not follow a Back (#346)"
+    },
+    {
+      "sha": "7346f7c4781a37778a8ad6b865c715cbb41802af",
+      "subject": "Bring PTT to page addresses through one route module (#353)"
+    },
+    {
+      "sha": "2b909276dca6b45d42e7772f99b5991e9c76ce3c",
+      "subject": "Retry a stalled layer by pull-to-refresh (#347)"
+    },
+    {
+      "sha": "e7f1c15db3368875554fc6d90dd78294e19438ef",
+      "subject": "Say there is no retry for a stalled layer without a page address (#347)"
+    },
+    {
+      "sha": "108de4dc33c1ebed2b2e17f2c75cf3c8ff416941",
+      "subject": "Jump to new mail from easy reading, and read the board digest in easy reading"
+    },
+    {
+      "sha": "ae7129fa61bacf5dd8b5c3544465dd496bfac835",
+      "subject": "Keep the digest's position on Back from the mailbox, and show no next article on a digest item"
+    },
+    {
+      "sha": "c52ddb604beaaed9b2041a9b1f920888474fef62",
+      "subject": "Keep the live layers across a disconnect and reconnect (#348)"
+    },
+    {
+      "sha": "c7ea0c067ba2a71f49efcb65d8c178a95c88811b",
+      "subject": "Stack PTT's login screens over the kept page after a reconnect (#348)"
+    },
+    {
+      "sha": "6e373a38d270570f0e076a123834b3113a7aa798",
+      "subject": "Land on the live list layer from the native mirror and the idle probe (#358)"
+    },
+    {
+      "sha": "8463a37d78b739b61ff6a63b03fc1228d91aa980",
+      "subject": "Land routed Backs on the kept list layer and freeze the last login screen (#348)"
+    },
+    {
+      "sha": "9e405423b248c8dbc762663ac4ce239a6b87b75d",
+      "subject": "Show the login page over a kept page as an ordinary login (#348)"
+    },
+    {
+      "sha": "33211bdd391a45c1ab507ebb43cbba6222f8ca57",
+      "subject": "Slide the login page in and away as one opaque page (#348)"
+    },
+    {
+      "sha": "bfedbbf452ac75bc0f856f2597dc0f4d49855159",
+      "subject": "Hold every shown article list until the reader refreshes (#359)"
+    },
+    {
+      "sha": "23c4f0a80a7e40c2d1909a982c7cfc823a04522b",
+      "subject": "Mark the article read and tell of held-back articles on a held list (#359)"
+    },
+    {
+      "sha": "a59066abc9d317d675a6318b7aa0aa5155851fc1",
+      "subject": "Update the mismatched-tap spec to the held list: notice shows, rows stay (#359)"
+    },
+    {
+      "sha": "94c8c2543651ab1ba4300dc1928f58695f283a4c",
+      "subject": "Bring gem pages back by a digest address, and keep pages the mailbox leaves"
+    },
+    {
+      "sha": "7b1bf483052eb1f52cea4f87f04a46339dc02752",
+      "subject": "Locate an article row in PTT's current list by its identity (#357)"
+    },
+    {
+      "sha": "2a30a924fc9eac4de7497dce548ccc9a1b43f723",
+      "subject": "Make the mobile stack tap specs move a card's row identity key"
+    },
+    {
+      "sha": "d3efaf00bac7239b8d0c2b80804a82e6d63a31f9",
+      "subject": "Drop the old digest list from row locating"
+    },
+    {
+      "sha": "b919c8457916721d4eb7d6725115230a4c8aa718",
+      "subject": "Switch Dependabot auto-merge to the pull_request trigger"
+    },
+    {
+      "sha": "02d7beccab504dd958c0220b523d67c5293d2b2f",
+      "subject": "Fix the review findings on the digest's routes back and the mailbox (#325)"
+    },
+    {
+      "sha": "91bed937f8744862959999b0bc47fccde6cefb4f",
+      "subject": "Fix the second review's findings on the mailbox jump (#325)"
+    },
+    {
+      "sha": "52c6f1057918c329d65d91476d2add437be5cd35",
+      "subject": "Keep every live layer: remove the eight-layer bound"
+    },
+    {
+      "sha": "84d25c3a6643cdf1bab342e2ca05f5922e0e4cfb",
+      "subject": "Open a digest item with no header as it is, never reading its details"
+    },
+    {
+      "sha": "1aa58bfe87c537a830408dbd5f45c84460cfde07",
+      "subject": "Return a post to the reader's row, and show deleted and blacklisted rows"
+    },
+    {
+      "sha": "33938149d3002e87be40b5f5222a7fb686966782",
+      "subject": "Tell a repost from a renumbered article when a page is read in"
+    },
+    {
+      "sha": "4a51c8cf006e635210a4f9d62e9f63d312ad1970",
+      "subject": "Read the board of a site-only post's header, so Back reveals its list"
+    },
+    {
+      "sha": "7d3b50282373013b15dddb0c3ffd164e6d06a772",
+      "subject": "Hold a returning list's frame until it reaches the reader's place"
+    },
+    {
+      "sha": "7381add4f1d820353a54670f477837ebf7c9ce4e",
+      "subject": "Show a blacklisted article in the parentheses of a deleted one"
+    },
+    {
+      "sha": "633a14f66f6f7c0f665be436f8bb999d1f338f70",
+      "subject": "Put the name in a blacklisted article's notice in square brackets"
+    },
+    {
+      "sha": "e5d962b8b8e3e86893592dadb89be3fa5f37d6e1",
+      "subject": "Keep the article before a removed one from reading as a new article"
+    },
+    {
+      "sha": "a9127c483a0e8392aba45f2d3bdeb70612e584b5",
+      "subject": "Refresh the help menu screen for upstream's digest text"
+    },
+    {
+      "sha": "7220871666fc0a8433e60a5273dce5aac76d074b",
+      "subject": "Select the held list and row action specs from their source files"
+    },
+    {
+      "sha": "0ba231a57f5938efe2cf76fee548318e502fec2a",
+      "subject": "List taps open the tapped article where PTT lists it now"
+    },
+    {
+      "sha": "b2f7abd6631fda08f15ac189a586ed6f8ecb55e8",
+      "subject": "Leave search results before an article-code search"
+    },
+    {
+      "sha": "ed17a0923a4dda5e5d575374ff52604c362d419a",
+      "subject": "Bound the Android reopen after an APK replacement"
+    },
+    {
+      "sha": "3a6d265b43ce138278b4415c53f37088fa8683c1",
+      "subject": "Add PTT board headlines Cloudflare Worker"
+    },
+    {
+      "sha": "fdedd4ee36024eeacba1f5a45c280ccc57a7a024",
+      "subject": "Point the headlines Worker at its D1 database"
+    },
+    {
+      "sha": "afa36136017822f0d01239235efc10531846ee26",
+      "subject": "Keep headline Worker ticks within the free CPU limit"
+    },
+    {
+      "sha": "5d5d4060cd2af4c872f73b9f5dc3672f03eb99a2",
+      "subject": "Fan headline ticks out to self-invoked Worker calls"
+    },
+    {
+      "sha": "d75c7206cd99af90d2714404b0da3dc6274f08ac",
+      "subject": "Give each headline child its own CPU budget"
+    },
+    {
+      "sha": "513cdeacc907e5ed59f81bfc2af2c6002ae44fd9",
+      "subject": "Add per-page seen and detail tables to the headline schema"
+    },
+    {
+      "sha": "2feea2603e58cb67d5fbd3935a9b0c5750fff5b2",
+      "subject": "Cut headline Worker D1 writes per round"
+    },
+    {
+      "sha": "a8966f5c314d944c4ba5e6308b2474610fc33e37",
+      "subject": "Drop the obsolete article table from the headline schema"
+    },
+    {
+      "sha": "465fce0e1297f2533e17d37b97ed4b60407d3290",
+      "subject": "Show each headline's score on the web page"
+    },
+    {
+      "sha": "9340e91ceeba6ec101478602ebe935c7af506994",
+      "subject": "Predict pick and finish CPU before starting them"
+    },
+    {
+      "sha": "a98f8f94fff651089617b60c2d254e2905e09243",
+      "subject": "Rank only the top headlines and warm up each round"
+    },
+    {
+      "sha": "1bd478c8dcc25f4984851e25ceb84c17c033d621",
+      "subject": "Record deferred headline improvements"
+    },
+    {
+      "sha": "a3d7c3db11aa2e5c0441d320e7cacd62de4ae52f",
+      "subject": "Refetch headline details by article age for every candidate"
+    },
+    {
+      "sha": "3db4f4ea514abff89d79ed68b3e448a78340d263",
+      "subject": "Log cold starts, task kinds and job size per headline child"
+    },
+    {
+      "sha": "65f21272cbbe56f898bba3e8972ebcfcda611735",
+      "subject": "Give up a headline task that keeps killing its child"
+    },
+    {
+      "sha": "d05f2029fe80bf6d98c951cccc83765956aa2abe",
+      "subject": "Make the headline CPU estimate match measured child CPU"
+    },
+    {
+      "sha": "d6546d3d15f94fcde795ba39dd6b03597e5ade50",
+      "subject": "Leave a big headline detail page to a child with a fresh budget"
+    },
+    {
+      "sha": "421ce976fa5a930f85b2fa42629ff25aff199228",
+      "subject": "Mark the first five isolate invocations in the headline child log"
+    },
+    {
+      "sha": "e82b602507feac736c9f1e474a9c144c8f9e642c",
+      "subject": "Retune the headline CPU budget after the detail pre-estimate"
+    },
+    {
+      "sha": "4a5a505bebcdba37b647593719f0a7d1e540ef75",
+      "subject": "Cover Back after leaving the Android load-failure page"
+    },
+    {
+      "sha": "732cad311f2aeae5cc96dfd6cc99de34e66ebb02",
+      "subject": "Find the load-failure page's 重新載入 link by its text"
+    },
+    {
+      "sha": "f1ade552b36885c41f1afde6516e22d7b621e6d0",
+      "subject": "Rebuild the WebView when leaving the Android load-failure page"
+    },
+    {
+      "sha": "37bab3e18d6fda16082f15f0cbb15ea6bfe3481f",
+      "subject": "Make the next article follow the shown list and open reliably (#361)"
+    },
+    {
+      "sha": "b9c471d9c59300cc7f1c4c2af75881bc8537fede",
+      "subject": "Measure the touch fling premise by distance, not frame count"
+    },
+    {
+      "sha": "57f2937550d52b6b2f2db25321f02858dfbdb9c0",
+      "subject": "Model the Android fling by elapsed time, not by frame"
+    },
+    {
+      "sha": "4c6a9e979895dce26ad2b9d041ef64d5c4e1486d",
+      "subject": "Document why child CPU cannot be measured in flight"
+    },
+    {
+      "sha": "84cbffc078bc22772afbebbb669e926efb74f25e",
+      "subject": "Let a cron's cold first child only warm up the isolate"
+    },
+    {
+      "sha": "44378c4c2a93e93cd629f75554fa91d43758c580",
+      "subject": "End a ptt-headlines child with one D1 call instead of two"
+    },
+    {
+      "sha": "50153202c7000dbdd34222b7be32b4192f17493b",
+      "subject": "Split mobile UI offline E2E into five CI shards"
+    },
+    {
+      "sha": "41e6d6b0d6ab25297491959d447376e2c94797f8",
+      "subject": "Deploy the headlines Worker only between rounds"
+    },
+    {
+      "sha": "433bcfe08c516b9b3dcb06c37207daa6e9749075",
+      "subject": "Merge short CI jobs to cut runner-slot queueing"
+    },
+    {
+      "sha": "338ddb0aebee44d3ceb3166ba562dcff251894e5",
+      "subject": "Recognize lists and menus under PTT's 你有新信件 title notice"
+    },
+    {
+      "sha": "cd1f1913ad57540d11a16284ae0cfac0e3a92826",
+      "subject": "Fix the failures the nightly flaky hunt caught"
+    },
+    {
+      "sha": "57fa42f5f6c4826459f540804ecbf04128fa6ba8",
+      "subject": "Follow upstream pttbbs board, read-mark and waterball changes in the source screen driver"
+    },
+    {
+      "sha": "179b19d721384fbe78bca112ad640042e1b01329",
+      "subject": "Recognize upstream pttbbs's waterball chat window when replying from the inbox"
+    },
+    {
+      "sha": "2a74841c00709e76b1f37fb601c61483b386e104",
+      "subject": "Cover inbox replies with upstream chat window frames; fix two reply bugs"
+    },
+    {
+      "sha": "cb93412bc4a607b7911699e0b236fc5a1e76e875",
+      "subject": "Stop the Vite dev server from reloading pages on file change"
+    },
+    {
+      "sha": "c295d156b6383f7fce4bad887c0159aa64239b5a",
+      "subject": "Share one helper for what a step sent, without the list's background reading"
+    },
+    {
+      "sha": "cadd512c143ef68c7a084404b016e670e1e48219",
+      "subject": "Add a new-mail adverse condition to offline E2E"
+    },
+    {
+      "sha": "01eddc48a1820de93a344cfd654a187ef3200272",
+      "subject": "Tell twin articles apart by the list around them when opening a row"
+    },
+    {
+      "sha": "33783ba09cbb0eb87894c039c5c48535591cf1f4",
+      "subject": "Look past the other twin when PTT's page shows only one"
+    },
+    {
+      "sha": "f7279b1ea59992d8df14e85e4e8e91f27d1d207b",
+      "subject": "Hold the list frame in the native grid guard's painted-frame test"
+    },
+    {
+      "sha": "4ce7937666ff4a2fa4b15e608cf8d284d0ea544d",
+      "subject": "Let the fling's last scroll reach the watch before reading the position"
+    },
+    {
+      "sha": "65c69fe87a72f8648f62b18a04a4ecb19f064c9a",
+      "subject": "Read the 你有新信件 title row as the revealed list's frame lands"
+    },
+    {
+      "sha": "d80eb60c4d6c4fa2e4bebf5cbe1b39942879c121",
+      "subject": "Add usage tests: everyday phone journeys checked by what the reader sees"
+    },
+    {
+      "sha": "d8321b0e2d034593788b054a478f5947d7f0d4f5",
+      "subject": "Rank headlines with an age-aware candidate floor and gentler decay"
+    },
+    {
+      "sha": "991314facf23c4f6aeb4fe8a0e2e180f584d70c0",
+      "subject": "Clarify the accuracy note and the post-maintenance hotboards case"
+    },
+    {
+      "sha": "1736e07ae27a1b422706e0b519072199b8f80da3",
+      "subject": "Pass usage-test page checks as functions, never as built source text"
+    },
+    {
+      "sha": "8fb707b115db183fda3045b0e4c66b251178e184",
+      "subject": "Size headlines by the 24-hour popularity peak and survive hotboards outages"
+    },
+    {
+      "sha": "fd8d26bcac69d0b16365f0d712f29b3727322750",
+      "subject": "Stop a round early when ptt.cc is down and treat maintenance pages as failures"
+    },
+    {
+      "sha": "0638d8887eb3acf019b454156d42d8ee7bf3299c",
+      "subject": "Escape every regex metacharacter in the crash-check package name"
+    },
+    {
+      "sha": "4c5e3b664acfe0f78ac782fab447d63047132fdb",
+      "subject": "Add the per-board detail_board table and a one-time copy from detail"
+    },
+    {
+      "sha": "e47ba972684d9df4a21e6c20302d47ccc7f0cd64",
+      "subject": "Hold one lease per cron minute and skip the job write before pick/finish"
+    },
+    {
+      "sha": "09fd448d3d9e8194edcc651d5429af5228edc99c",
+      "subject": "Keep article comment counts in the job until the board's finish"
+    },
+    {
+      "sha": "8da8e63275c45a3def1949e96a7b84b25d8612a8",
+      "subject": "Fill each cron minute with a relay and no parent sleep"
+    },
+    {
+      "sha": "d6f820839759e60ba5a33b39b4d6e01db4b709c8",
+      "subject": "Estimate the hot task's CPU from production"
+    },
+    {
+      "sha": "da1210fce026d90d5c42d7e30d612963e706fbc7",
+      "subject": "Document the per-minute lease, per-board detail counts and relay"
+    },
+    {
+      "sha": "b013b84df4ce46557d4704ad11b0d62e8c1eaa64",
+      "subject": "Re-run the results' search when PTT left them before the next article opens"
+    },
+    {
+      "sha": "eee37124dede622b1c88510bd036a6a25c9a5989",
+      "subject": "Show no next-article card on the post a digest item's 到原文 opens"
+    },
+    {
+      "sha": "80f2aa72f6656d3446a4cdacbc5b7f1934da807b",
+      "subject": "Pass the usage journey's waits to watchFor as functions"
+    },
+    {
+      "sha": "20e7e11e8b09388b1762855fd6648c3f3476836d",
+      "subject": "Fix the fling-to-top usage test and the busy notice on a second pull"
+    },
+    {
+      "sha": "2abb83940382ea7cfbb48cf0be674413ea17c475",
+      "subject": "Drive gesture-start tests on a virtual touch clock"
+    },
+    {
+      "sha": "9d61c9f899f403934f58cd75e5c659dd937349e5",
+      "subject": "Refresh 即時熱門看板 by leaving and entering it again (#411) (#431)"
+    },
+    {
+      "sha": "6987501fb625c1f95715cf937d27ca0e888461ba",
+      "subject": "Attach a debug trace when a next-article Back spec case fails"
+    },
+    {
+      "sha": "6933682764a671ce9117b152a42d39500d3196fe",
+      "subject": "Follow pttbbs's chat message rename in source screens and waterball reply"
+    },
+    {
+      "sha": "f61b49a06cc3b27a2c6109708d8d6efa4111c112",
+      "subject": "Keep the pre-4c674d34 chat window and replay inbox replies on both"
+    },
+    {
+      "sha": "e93d95827f1bd741b8ab468414d63ccfbe933b19",
+      "subject": "Warn when staged src/js files match no offline spec group"
+    },
+    {
+      "sha": "0449f3bd0df125e9a788fc6f3b78448a702bb9aa",
+      "subject": "Keep the user-list selection on its number while the list is read again"
+    },
+    {
+      "sha": "c7cdb8090a0c6d573de82136248b74e595f63b1b",
+      "subject": "End a user-list follow on the row nearest its number"
+    },
+    {
+      "sha": "7b4336206933a33608d4442d5b81a5e8415b4c99",
+      "subject": "Document where an ended user-list follow leaves the selection"
+    },
+    {
+      "sha": "fab79073c91b1a3f9bc662e95638e6e39d2730ee",
+      "subject": "Bound the Android emulator shutdown in CI (#439)"
+    },
+    {
+      "sha": "27baf694663fb83c593c0f6c65c57e9c04464aa5",
+      "subject": "Read the user list back to the followed number with one jump"
+    },
+    {
+      "sha": "02881e095e5bf0f44f7e77cfa180c4f28163d40f",
+      "subject": "Read on page by page when the jump finds another user at the number"
+    },
+    {
+      "sha": "00c1c9be2d04c9411c23dc4c73b669fc81deaec5",
+      "subject": "Select offline specs that read a staged fixture"
+    },
+    {
+      "sha": "1dd36aa84203be8261bf0cbe87343c24c81372e1",
+      "subject": "Cancel superseded PR Test runs per pull request"
+    },
+    {
+      "sha": "aba03f4e1cd88370af3e2b6863d28f534222d907",
+      "subject": "Decline the board poll question for the reader; keep the prompt dormant (#416) (#447)"
+    },
+    {
+      "sha": "36748ac5f9ce2362324858cbce395ac2502de3d8",
+      "subject": "Guard that every page over easy reading stacks (#456)"
+    },
+    {
+      "sha": "0b9e730efcd7f680dc09b4f227754a2a8e097f06",
+      "subject": "Stress new or changed offline specs in verify:commit (#457)"
+    },
+    {
+      "sha": "e6c008039592f35dfe15fd57c9a68db74bd4769f",
+      "subject": "Update auto-merge PR branches when dev advances (#458)"
+    },
+    {
+      "sha": "0469618b6b6dfe79dcbda03c2e053a2fc95a1cc1",
+      "subject": "Show the board list at once on a Back while a board opens from it (#450) (#460)"
+    },
+    {
+      "sha": "984360eba5d815260be63746d51427728365be3d",
+      "subject": "Decline the poll question on entries the app routes itself (#430) (#462)"
+    },
+    {
+      "sha": "6df1513b01c83d2ece9beac974f341559ad43138",
+      "subject": "Show the dashboard at once on a Back while a board opens from it (#452) (#463)"
+    },
+    {
+      "sha": "f27d232d77b20e94bfcccdb5098e09b7ed36a9f6",
+      "subject": "Keep the home dashboard up through a route from home, and keep queued hints (#430) (#466)"
+    },
+    {
+      "sha": "2ee69b38a19e134d52737660f0a3b8a0e233d984",
+      "subject": "Ignore the repaint probe in the user-list follow keys (#467)"
+    },
+    {
+      "sha": "10e08ec886057376ac7fc7abb5d4de2c2e04dd0c",
+      "subject": "Close the connection alert without reconnecting; reconnect on the reader's next PTT action"
+    },
+    {
+      "sha": "77a7b000ae293a5eb6cac849158a9a30030aedfe",
+      "subject": "Walk closing the connection alert and refreshing back to PTT in a usage test"
+    },
+    {
+      "sha": "2c408e92ca1bcb5fc26b9c358a751c2e85a758c2",
+      "subject": "Follow upstream pttbbs person and utmp SHMs in the source screen driver (#468)"
+    },
+    {
+      "sha": "943d714372cba01e14aa637f39757c3dcfbc12d4",
+      "subject": "Show the article list at once on a Back while an article opens from it (#453) (#470)"
+    },
+    {
+      "sha": "aed9ff53c556b8018867ad3fa3c793f1ebac7f97",
+      "subject": "Take taps on the list revealed by a Back during a next-article open (#454)"
+    },
+    {
+      "sha": "4e2ca7962781c6be27933ae8bb006d9698eba904",
+      "subject": "Update the source screen fixtures for upstream's OSC 8 probe (#479)"
+    },
+    {
+      "sha": "0d496037ae76658bf47319f17e4eb21ef66ddb47",
+      "subject": "Answer PTT's OSC 8 probe on a Big5 connection (#479)"
+    },
+    {
+      "sha": "31b5954647adc87a1802ef43d941d866508ede07",
+      "subject": "Keep the login probe out of the compose specs' replayed screens (#479)"
+    },
+    {
+      "sha": "20fa006c2d4223f0f868593451b101422a483fa0",
+      "subject": "Select offline specs that read a fixture directory"
+    },
+    {
+      "sha": "56ef8a9f240f72163c8d8658c4423f194752e82f",
+      "subject": "Read PTT's screen for a held article's Back only once it has settled (#433)"
+    },
+    {
+      "sha": "237fe08bf22160bf292da4f900166f8607268e93",
+      "subject": "Tap the list only once the pull's refresh is done in a next-article Back spec"
+    },
+    {
+      "sha": "7d1e8b8ce220167606f90d703b2824c80080a612",
+      "subject": "Tap the search field only once its sheet has slid up in the poll specs"
+    },
+    {
+      "sha": "81d8fa0bef892ed1f62ca13314195e0e53a61c00",
+      "subject": "Keep the soft keyboard down when the reader returns to the app"
+    },
+    {
+      "sha": "35f40b320eabf2e0aae0fddf50c6bcd6e7750a90",
+      "subject": "Find an article's row through one module; mark only a proven row read"
+    },
+    {
+      "sha": "d793d945d38d1b26b6c49acbbe2538162a81302f",
+      "subject": "Follow no row for an article a left next-article open still shows"
+    },
+    {
+      "sha": "8c16ca8223571eee79ed4692eb3881497f7729f9",
+      "subject": "Walk reading three articles on and going back in a usage test"
+    },
+    {
+      "sha": "cd4b9e6feafda678d758779e9722f44d9ec23ce9",
+      "subject": "Run the pre-commit trial locally or on GitHub, wherever it ends first"
+    },
+    {
+      "sha": "1d94e9b8cf1a6c3cdd57b7ae974e99c4cd930c9d",
+      "subject": "Never pick a separator row as the board in the board-list usage journeys (#493)"
+    },
+    {
+      "sha": "8abb5ac3805d54ac1f9afcaea0a05705f24c3f13",
+      "subject": "Keep a list's place when PTT's help closes on a slow line"
+    },
+    {
+      "sha": "7456f04b8f536e81f6c2a1b73f78d11a3be23e18",
+      "subject": "Deploy a merged PR without repeating the tests it passed, and build in PR CI"
+    },
+    {
+      "sha": "078d6adcdb57f0dec67b093d6b7505ad082fc9ff",
+      "subject": "Date e2e touch swipes by the contact's own clock"
+    },
+    {
+      "sha": "bf8bf52f59b5f633d627528ba8982054cf0c94a5",
+      "subject": "Show a Gradle failure's cause and guard three e2e pitfalls"
+    },
+    {
+      "sha": "c6d0234de30938b8d92861a2b503e863d62c709e",
+      "subject": "Swipe right on a loading page as Back (#455) (#490)"
+    },
+    {
+      "sha": "be573b136f2699752d37ff3678852af1de8e99bb",
+      "subject": "Run every validation step and list all failures"
+    },
+    {
+      "sha": "67f45472ef5887032ee09bb1729d79d2084d40fc",
+      "subject": "Wait for the leave before letting its held reply through"
+    },
+    {
+      "sha": "b31aad07c96639632c03de011ac4b623a4c04927",
+      "subject": "Check undefined names and unused variables with oxlint"
+    },
+    {
+      "sha": "c0465ca425bcba904a3edb2ce9511ab35d37c914",
+      "subject": "Keep the reader's page after a missed jump by code, and lists on a page of pinned rows (#461, #478, #481) (#489)"
+    }
+  ]
+}
