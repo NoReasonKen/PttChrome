@@ -288,7 +288,6 @@ ScreenRefresh.prototype = {
 
   _dispatch: function(target) {
     const core = this._core;
-    const self = this;
     if (target.kind === 'list-retry') return failedList(core).retry();
     if (target.kind === 'article-retry') return core.articleHold.retry();
     if (target.kind === 'article') {

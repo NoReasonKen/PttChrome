@@ -14,7 +14,7 @@ const { reviewShot } = require('../helpers/shots');
 const { recordSends, markStep, sendsSince, allSendsSince } = require('../helpers/step_sends');
 const { touchDrag, nextFrames } = require('../helpers/real_input');
 const { waitScrollStable, installPaintedFrameProbe } = require('../helpers/layout');
-const { scene, stepsOf, keysOf, label, byKey, arm, fake, allAnswered, quiet, listActive, boot, guardHits } =
+const { scene, stepsOf, keysOf, label, byKey, arm, allAnswered, quiet, listActive, boot, guardHits } =
   require('../helpers/compose_scene');
 
 const postFx = scene('compose_flow_post');

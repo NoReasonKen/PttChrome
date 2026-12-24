@@ -88,7 +88,7 @@ test.describe('controlled Android updater', () => {
   });
 
   test('About downloads a signed newer APK and hands it to the real system installer', async ({ apk }) => {
-    const { section, key } = await openUpdates(apk, false);
+    await openUpdates(apk, false);
     // Foreground completion now opens the system installer automatically.
     await apk.device.tap({ text: /^(Update|Install)$/ });
     await expect.poll(async () => String(await apk.device.shell(`dumpsys package ${APK_PKG}`)), { timeout: 90000 })
