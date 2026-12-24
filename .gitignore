@@ -16,6 +16,9 @@ package-lock.json
 !proxy/**/package-lock.json
 # wrangler dev（含 --remote）的本機暫存
 .wrangler/
+# Worker 本機開發用的 secret（wrangler dev 讀），絕不入 repo
+.dev.vars
+.dev.vars.*
 
 # Playwright E2E
 test-results/

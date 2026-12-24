@@ -3,7 +3,7 @@
 熱門看板的近期熱門文章（概念同 JPTT 的「頭條」），由 Cloudflare Worker 從 ptt.cc 網頁版算出。
 code：`proxy/ptt-headlines-worker/`（`src/core.js` 流程與公式、`src/store.js` D1、`src/index.js` cron＋API）。
 測試：`proxy/ptt-headlines-worker/test/`（假 ptt.cc＋記憶體 store 跑整輪；`store.test.js` 用 miniflare 的本機 D1
-跑 `D1Store` 的 SQL 並數寫入列數），CI 在 `test-integration-and-workers` job 的一個 step 跑，結果由同名收斂 job `test-ptt-headlines-worker` 回報。
+跑 `D1Store` 的 SQL 並數寫入列數；`index.test.js` 同樣用本機 D1 跑 `src/index.js`），CI 在 `test-integration-and-workers` job 的一個 step 跑，結果由同名收斂 job `test-ptt-headlines-worker` 回報。
 
 ## 原則
 
@@ -62,7 +62,11 @@ Worker 的效率改進（CPU、subrequest、D1 寫入）是為了讓頭條排名
    連續 `OUTAGE_BOARDS`（2）板搜尋整個失敗 ⇒ 當 ptt.cc 掛了：本輪其餘的板不搜，同樣保留上一輪頭條，
    `job.errors` 記一筆（`{ t: "outage", boards }`），這一輪接著 publish 做完；中間有任何一板搜到就重新計數，
    下一輪照常全部再試。不這樣的話每板要重試 3 次、每次等下一分鐘的 cron，ptt.cc 掛著時一輪會拖好幾個小時。
-7. 只有 24 小時內最高人氣都不到 50 的板（本輪沒處理）會在 publish 移除頭條：`prune` 刪 `round` 不是本輪、
+7. 連續 `OUTAGE_ARTICLES`（2）篇內文重試 3 次都失敗（中間沒有任何一篇抓到或 404）⇒ 當 ptt.cc 的內文頁掛了：本輪剩下的
+   內文不抓、之後的板也不排（`job.detailOff`），`job.errors` 記一筆（`{ t: "detailOutage", skipped }`）。沒抓的文章用
+   最後一次的內文計數排名，從沒抓過的用列表分數；搜尋照常（第 6 步的規則不變），下一輪照常抓內文。
+   2026-12-19 21:30 UTC 那輪連續 26 篇 HTTP 500，一輪拖到 62 分鐘；平常一天約 23 次第一次失敗、第二次全部成功。
+8. 只有 24 小時內最高人氣都不到 50 的板（本輪沒處理）會在 publish 移除頭條：`prune` 刪 `round` 不是本輪、
    而且不在本輪看板（`keep` ＝ `job.boards` 的板）裡的頭條，所以第 6 步保留的頭條不會被刪。
 
 公式與參數集中在 `core.js` 的 `detailNumerator`／`listNumerator`／`score`／`threshold`／`searchPlan`／常數
@@ -119,13 +123,14 @@ top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善（
   （job 的 `lastFetchAt`，每個 child 結束時寫進 D1）之後 1 秒＋50 ms（`SKEW_MS`，不同機器的時鐘）。child 被中止或丟錯時
   `lastFetchAt` 可能沒寫進 D1 ⇒ parent／relay 等 1.05 秒才叫下一個 child、叫 relay 或放 lease。失敗的 task 在下一分鐘的
   cron 重試，最多 3 次。搜尋失敗 ⇒ 用已搜到的部分（第一段失敗照樣做第二段）；一頁都沒搜到 ⇒ 保留上一輪頭條
-  （流程第 6 步）；內文失敗 ⇒ 該篇用列表分數。
+  （流程第 6 步）；內文失敗 ⇒ 該篇用最後一次的內文計數，沒抓過就用列表分數；連續 2 篇都失敗 ⇒ 本輪不再抓內文（第 7 步）。
 - **PTT 每週維護**：週日 05:00–06:00（台灣時間）`hotboards.html` 會失敗。hot 重試 3 次（約 3 分鐘）後改用 24 小時的
   人氣紀錄照常做這一輪（2026-12-14 起；之前是那一輪結束、頭條停在上一輪的）。維護剛結束時 `hotboards.html`
   可能只列出少數看板（2026-12-13 05:30 只剩 6 板），其他看板靠紀錄照常處理，頭條不再被移除。
   `hotboards.html` 回 200 的維護頁（解析不到看板）也一樣重試 3 次後改用紀錄。搜尋頁在維護時也失敗（錯誤碼，或 200
   但不是列表）⇒ 前 2 板各重試約 3–6 分鐘（第 1 頁 3 次，有第二段再 3 次）後觸發 `OUTAGE_BOARDS`，其餘的板不搜，
-  頭條全部保留上一輪的，這一輪約 10–15 分鐘做完；下一輪（30 分鐘後）再全部試一次。
+  頭條全部保留上一輪的，這一輪約 10–15 分鐘做完；下一輪（30 分鐘後）再全部試一次。搜尋正常、只有內文頁失敗時，
+  前 2 篇各重試 3 次（共約 6 分鐘）後本輪不再抓內文（`OUTAGE_ARTICLES`）。
 - **D1 不用 KV**：KV 免費每天只能寫 1,000 次，而且最終一致（最多 60 秒）。每分鐘 tick 會讀到舊進度，
   重做 task。D1 強一致，所以 `lease` 表可以當鎖，防止兩個 tick 重疊。
 - **D1 寫入列數**：免費每天 10 萬列。2026-12-01 `wrangler d1 insights` 實測每輪約 1,650 列（一天約 8 萬）：
@@ -140,8 +145,8 @@ top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善（
     同一次 flush 刪掉 `job.counts[板]`。這板本輪沒抓到內文 ⇒ 不寫。finish 放棄了的板（重試 3 次都失敗），publish 把
     `job.counts` 裡剩的用 `json_patch` 加進那板的列（只加不刪），下一輪抓的內文跟以前一篇一列、抓到就寫的時候一樣。
     發布時刪掉 24 小時沒再寫的板（`DETAIL_KEEP_SEC`）。讀的時候只解析發文在本輪 24 小時內的（`detailFloor`：
-    檔名的 10 位秒數依字串比較就是依發文時間）。舊的一篇一列的 `detail` 表不再讀寫，留著當退回舊版的資料
-    （確定不退回之後再 `DROP TABLE detail`）。
+    檔名的 10 位秒數依字串比較就是依發文時間）。以前一篇一列的 `detail` 表已在 2026-12-24 從正式環境 `DROP`，
+    `schema.sql` 也拿掉了；退回 2026-12-16 之前的版本要先自己建回那個表。
   - `headline` 也改用 upsert；原本每篇一列的 `article` 表已在正式環境的 D1 手動 `DROP TABLE article`，
     `schema.sql` 也拿掉了。
   - parent 的 `acquire`：一個 batch 裡讀 lease 原本的 `until`（看上一分鐘有沒有正常放）、
@@ -217,7 +222,7 @@ top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善（
     （新）」、1 個 task）；落在舊 isolate 的第一個 child 平均 2.3 ms，照舊做。之後幾次「新」的呼叫照舊多算
     `YOUNG_CPU_MS`。代價：這種 cron（3.5 天約 800 次）少做第一個 child 原本的約 1 個 task。
   - detail 也先預估：fetch 0.5＋每 MB 4 × 內文頁大小。2026-12-06 實抓 68 頁，解碼後的大小約
-    10,000 B＋245 B ×（推＋噓＋→）（R² 0.99，推文數取 `detail` 表存的計數；看過最大的約 360 KB ≈ 2ms）。
+    10,000 B＋245 B ×（推＋噓＋→）（R² 0.99，推文數取 D1 存的內文計數；看過最大的約 360 KB ≈ 2ms）。
     pick 替每個 detail 帶推文數 `n`（`{ t: "detail", b, f, n }`）：抓過內文 ⇒ 上次的 推＋噓＋→；沒抓過 ⇒ 列表推文分數
     當下限（爆 ＝ 100）。舊版 job 的 detail 沒有 `n` ⇒ 當 0；舊版程式不看 `n`。所以大的爆文頁不會在預算快用完時
     才開始，留給下一個有完整預算的 child。hot／search 仍是 0（做完再看估計）：一輪只有 1 個 hot，搜尋頁大小差不多。
@@ -254,7 +259,7 @@ top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善（
       12–15 時 −0.11～＋0.02、16 時（台灣 0 時）−0.24。
     - 估計變低（每個 child 會多做 task）、detail 先預估（會少做），預算的目的是讓每個 child 的實際負載維持原樣，
       所以照舊版的 task 數重調。用 2026-12-06 16:35 UTC 的 D1 快照（41 板、831 篇內文計數；內文頁 10,000 B＋
-      245 B ×（推＋噓＋→），推文數取 `detail` 表）以記憶體 store 跑真的 `tick`／`fanOut`：接著快照的兩輪
+      245 B ×（推＋噓＋→），推文數取 D1 存的內文計數）以記憶體 store 跑真的 `tick`／`fanOut`：接著快照的兩輪
       （第一、二輪），以及從空的 store 開始、全部到期的一輪（冷啟動）。isolate 呼叫次數照 log 的順序。
       舊版在這個模擬裡跟正式環境對得上：正式環境 10 輪每個 child 2.02–2.31 個 task（平均 2.19）、只做 detail 的
       child 2.61 個、一輪 13–22 分鐘、約 226 個 child；模擬 2.16／2.04 個、2.57／2.54 個、16／15 分鐘、231／212 個。
@@ -274,6 +279,76 @@ top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善（
     被呼叫（`index.js` 的模組變數，cron、網頁、`Ticker.run` 都算；第 `YOUNG_INVOCATIONS`（5）次以內標「新」，
     原本只有第 1 次標「冷」，但 2026-12-06 看到多出來的 CPU 在第 2–5 次）。用來對照 tail 的 cpuTime，分辨 isolate
     剛起來、內文頁大小、job 變大各自的影響。
+
+## 每輪紀錄（`history` 表）
+
+每板每輪一列，留 30 天，給事後調整公式用。沒有 API 會讀它，頭條也不看它。跟那板的頭條在 finish 的同一次 flush 寫入，
+不多一次 D1；搜尋整個失敗、保留上一輪頭條的板（流程第 6 步）本輪沒有列，搜到了但沒有候選文章的板有列（`c` 是空的）。
+
+主鍵 `(round, board)`，round 是那一輪開始的整點或半點（秒）。`v` 是 JSON（`core.js` `historyOf`）：
+
+| 欄位 | 內容 |
+|---|---|
+| `t` | 本輪算分數用的時間 now（秒） |
+| `n`、`z`、`s` | 看板人氣、頭條大小、上一輪第 N 篇的分數 S（決定候選門檻；`null` ＝不知道） |
+| `c` | 全部候選文章，每篇 `[檔名, 列表推文分數, 推, 噓, →, 內文是幾輪前抓的, 標題]`；沒抓過內文 ⇒ 後四個計數欄是 `null` |
+| `h` | 頭條的順序：≥ 0 是 `c` 的第幾篇；−1、−2… 是 `x` 的第 1、2… 篇 |
+| `x` | 頭條裡超過 24 小時、沿用快取的文章，每篇 `[檔名, 分子, 標題]` |
+
+發文時間是檔名裡的秒數（`M.<秒>.A.XXX`），分數可以用這些欄位重算。
+
+大小：一篇候選文章約 100 bytes，一輪約 80 KB、一天約 4 MB，30 天約 120 MB；一天約多寫 2,400 列，滿 30 天之後刪除
+再多約 2,400 列。D1 免費方案一個資料庫最多 500 MB，滿了連頭條都寫不進去，所以有兩層保護：
+
+- publish 刪舊紀錄時看資料庫大小（`readJob` 那次查詢的 `meta.size_after`，不多一次 D1）：超過 400 MB
+  （`RECORD_SHRINK_BYTES`）就照比例縮短，到 480 MB（`RECORD_STOP_BYTES`）只留本輪的（`recordKeepSec`），log 記一行。
+  刪掉的空間 D1 會重複使用，`size_after` 不一定會變小。
+- 帶著紀錄的一次寫入失敗（例如還沒建表）⇒ 去掉紀錄再寫一次，頭條照常（`store.js` `RECORD_OPS`），log 記一行。
+
+匯出（在 `proxy/ptt-headlines-worker/`；`round` 用秒，一次拿 6 小時約 1 MB，不要一次拿全部）：
+
+```bash
+FROM=$(date -u -d '2026-12-24 12:00' +%s)
+npx wrangler d1 execute ptt-headlines --remote --json --command \
+  "SELECT round, board, v FROM history WHERE round >= $FROM AND round < $FROM + 21600" \
+  | jq -c '.[0].results[] | {round, board} + (.v | fromjson)' > history.jsonl
+# 只看一板：加上 AND board = 'Stock'；某一輪某板的頭條標題（照順序）：
+jq -r 'select(.board == "Stock") | . as $r | $r.h[] | if . >= 0 then $r.c[.][6] else $r.x[-1 - .][2] end' history.jsonl
+```
+
+### JPTT 的頭條（`history_jptt` 表）
+
+每小時一次，整點（UTC 的 :00）開始的那一輪 publish 之後，抓 JPTT App 同一批看板的頭條存起來比對（`core.js` 的 `jptt` task）。介面是 App 用的 `coverStory`，不是
+公開文件，隨時可能改或拒絕我們；這份資料只是參考，壞了不影響頭條。
+
+- 半點開始的一輪不抓（`JPTT_EVERY_SEC`），`history` 照常每輪都有。
+- 只抓本輪做完 finish 的板，全部都抓，4 板（`JPTT_BOARDS`）一個請求、存一列：約 50 板 ⇒ 一小時約 13 個請求、一天約 310 個。
+  2026-12-24 實測：回應只看 `boards` 的前 4 個，後面的不會有、也不報錯（狀態碼 200）；JPTT 沒有頭條的板（例如 Lakers、AI）
+  也佔一個位置，回應裡一樣沒有它；回應可能夾著沒要的看板（例如 gossipingHot），略過。主鍵 `(round, part)`，part 是本輪第幾次請求；`v` 是
+  `{ t: 抓的時間（秒）, b: { 板: [[aid, 推文數, createdAt, 標題], …] } }`，照 JPTT 的順序；`null` ＝ JPTT 沒有這板的頭條。
+  aid 跟 `history` 的檔名換成的文章代碼相同（`fileToAid`）。留的時間、大小保護跟 `history` 一樣。
+  一板約 1 KB（25 篇的大板約 2 KB），整點的一輪約 50 KB ⇒ 一天約 1.2 MB、30 天約 40 MB，兩個表合計約 160 MB；一天約多寫
+  310 列（滿 30 天後加上刪除約 620 列），另外每個請求的 child 寫一次 `job`，一天約 310 列。
+- 每個請求自己一個 child，前面的頭條和清理都已經寫進 D1。不等 ptt.cc 的請求間隔，也不算進 `lastFetchAt` 和請求數。
+- 失敗（錯誤碼、5 秒逾時、格式不對，或 child 被中止）不重試、不停下這一分鐘、不算 ptt.cc 掛了：本輪剩下的不抓，
+  `job.errors` 記一筆，下一個整點照常。401、403、429 ⇒ 24 小時內都不抓（`job.jpttPausedUntil`，毫秒，跨輪留著）。
+  要提早恢復，在兩輪之間執行：
+  `npx wrangler d1 execute ptt-headlines --remote --command "UPDATE job SET v = json_remove(v, '$.jpttPausedUntil') WHERE id = 1"`
+- 金鑰是 Worker secret `JPTT_KEY`，沒有設 ⇒ 完全不抓、不記錯誤；要停用就 `npx wrangler secret delete JPTT_KEY`。金鑰只放在
+  請求的 header：不跟著轉址，錯誤只記固定文字或錯誤的類別名稱，不記錯誤訊息和回應內容。
+- `finishedAt` 等 JPTT 也做完才設：JPTT 的請求排在同一輪的 task 清單裡，部署腳本等 `finishedAt`，所以部署不會把它們切斷。
+  頭條在那之前就已經發布。整點的一輪 `finishedAt` 晚一點：13 個請求，每個約半秒 ⇒ 不到 10 秒；每個都快要逾時（5 秒）⇒ 約
+  1 分多鐘，換到下一分鐘的 cron 接著做（`core.test.js` 用 50 板模擬）。失敗的話當場結束。
+
+匯出跟上面一樣，表換成 `history_jptt`：
+
+```bash
+npx wrangler d1 execute ptt-headlines --remote --json --command \
+  "SELECT round, part, v FROM history_jptt WHERE round >= $FROM AND round < $FROM + 21600" \
+  | jq -c '.[0].results[] | {round, part} + (.v | fromjson)' > jptt.jsonl
+```
+
+不要用 `wrangler d1 export`：匯出整個資料庫的期間 D1 不接受其他查詢，Worker 會停擺。
 
 ## API（公開、唯讀）
 
@@ -306,24 +381,6 @@ npx wrangler deploy
 而且很難事先測。改 schema 的版本照舊：先 `d1 execute --remote --file schema.sql`（只會新增表）再 deploy，
 這一步同樣在兩輪之間做。
 
-2026-12-16 lease 一分鐘一個、內文計數一板一列、relay 的部署（在 `proxy/ptt-headlines-worker` 執行）：
-
-```bash
-npx wrangler d1 execute ptt-headlines --remote --file schema.sql   # 建 detail_board（只會新增表）
-# 等 /api/status 出現 finishedAt（離下一個整點或半點至少 2 分鐘）之後：
-npx wrangler d1 execute ptt-headlines --remote --file one-time/detail-board-copy.sql   # 舊 detail 表 24 小時內的計數複製成一板一列
-npx wrangler deploy
-```
-
-- 複製只寫還沒有列的板（`ON CONFLICT DO NOTHING`），約 40 列，重跑安全；複製要在 deploy 之前、兩輪之間做，
-  不然新版的第一輪會把所有候選文章當成沒抓過、全部重抓（一輪變長，不掉資料）。
-- 部署後的第一輪看 Workers Logs：每分鐘一行「cron：」、大多帶「relay 叫了其中 N 次」、沒有「lease 被拿走」或
-  「relay 失敗」；每個 Ticker 呼叫的 CPU 跟以前差不多（child 平均約 3 ms）；`/api/status` 的請求數照常增加、
-  一輪約 10–11 分鐘做完；`SELECT board, round FROM detail_board` 本輪有處理的板 `round` 是本輪。
-- 退回舊版：直接 deploy 舊版。舊版讀的是 `detail` 表，部署後就沒再寫，所以退回後的第一輪把那之後到期的內文
-  全部重抓一次（一輪變長，不掉資料）；`detail_board` 留著不用動。舊版看到新版放的 lease（0、-1、或還沒過期的值）
-  都相容：最多等一分鐘。
-
 2026-12-14 新增 `popularity` 表（24 小時人氣紀錄）的部署：
 
 ```bash
@@ -334,6 +391,18 @@ npx wrangler deploy
 `schema.sql` 第一次建表時把 `headline` 表各板的人氣當成它那一輪（`round`）的紀錄，部署後的第一輪就有紀錄可用
 （只有一輪的值，之後 24 小時逐漸補滿）；表裡已經有紀錄就不再做，重跑安全。新版的 hot 和 prune 都要這個表，
 所以一定要先跑 schema 再 deploy。舊版程式不看這個表，退回舊版不用動它。
+
+2026-12 新增 `history`、`history_jptt` 表（每輪紀錄）和 JPTT 金鑰的部署，都在兩輪之間做：
+
+```bash
+npx wrangler d1 execute ptt-headlines --remote --file schema.sql   # 只新增表
+( set -a; . <存金鑰的檔案>; printf %s "$JPTT_KEY" | npx wrangler secret put JPTT_KEY )   # 不印出金鑰；會用目前的程式碼立刻部署一個新版本
+npx wrangler deploy
+```
+
+先 deploy 也不會壞，只是建表之前每次寫入都先失敗一次、沒有紀錄。舊版程式不看這兩個表和金鑰，退回舊版不用動它們
+（舊版不會刪舊的列，久了要手動 `DELETE FROM history`、`DELETE FROM history_jptt`）；退回也要在兩輪之間做，
+舊版不認得 `jptt` task，會重試 3 次後略過。
 
 ## 延後的改進
 
@@ -369,6 +438,9 @@ npx wrangler deploy
   32 個的上限而失敗、relay 等 child 的時間（約 28 秒）沒有限制、每分鐘的請求數接近估計的約 51 個。
 - D1 寫入列數（2026-12-16）：估計一天約 2.5–2.8 萬列，用的是本機 miniflare 的計數規則；部署一天後用
   `wrangler d1 insights` 對照。
+
+- JPTT（2026-12）：Worker 裡只用測試資料跑過；2026-12-24 另外在本機用真的請求確認過網址、解析和不帶 User-Agent（200）。
+  部署後的第一個整點確認：從 Cloudflare 送出的請求不會被拒絕，`history_jptt` 裡大板都不是 `null`。
 
 ## CONFIRMED
 

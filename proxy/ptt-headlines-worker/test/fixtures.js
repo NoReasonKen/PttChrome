@@ -175,6 +175,18 @@ export function siteFor() {
   };
 }
 
+// ---- 假 JPTT（coverStory 的回應；段落的形狀照 2026-12 實際的回應，內容是假的） ----
+
+// lists：{ 板: 文章數 }。前後各有一段沒要的；每板第 3 篇起放在 expandableItem 裡。
+export function coverStory(lists) {
+  const art = (b, i, itemType = "article") => ({ itemType, board: b, aid: `1${b.slice(0, 3)}000${i}`, title: `${b} 的第 ${i} 篇`, push: i * 10, createdAt: "2026-11-29T13:00:00.000Z", extra: "x" });
+  const section = (b, n) => {
+    const all = Array.from({ length: n }, (_, i) => art(b, i + 1, i ? "articleSmall" : "article"));
+    return [{ itemType: "title", itemKey: `${b.toLowerCase()}Hot`, title: b }, ...all.slice(0, 2), ...(n > 2 ? [{ itemType: "expandableItem", items: [{ itemType: "ad" }, ...all.slice(2)] }] : []), { itemType: "ad" }];
+  };
+  return [...section("Unasked", 2), ...Object.entries(lists).flatMap(([b, n]) => section(b, n)), { itemType: "title", title: "沒有 itemKey" }, art("Other", 1)];
+}
+
 export async function runRound(store, ptt, cs, opts = {}) {
   const results = [];
   for (let i = 0; i < 50; i++) {

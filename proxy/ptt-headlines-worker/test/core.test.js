@@ -61,16 +61,30 @@ import {
   HOT_CPU_MS,
   HOT_PAGE_BYTES,
   FIRST_BUDGET_MS,
+  BUDGET_MS,
   MAX_SEARCH_PAGES,
   MAX_TRIES,
   HISTORY_SEC,
   OUTAGE_BOARDS,
+  OUTAGE_ARTICLES,
   SEARCH_PAGE_MARK,
   mergeCandidates,
   detailFloor,
+  recordKeepSec,
+  RECORD_KEEP_SEC,
+  RECORD_SHRINK_BYTES,
+  RECORD_STOP_BYTES,
+  RECORD_CAND_MS,
+  parseCoverStory,
+  jpttUrl,
+  JPTT_BOARDS,
+  JPTT_EVERY_SEC,
+  JPTT_BOARD_MS,
+  JPTT_TIMEOUT_MS,
+  JPTT_PAUSE_MS,
 } from "../src/core.js";
 import { MemoryStore } from "./memory-store.js";
-import { hotHtml, searchHtml, realSearchSample, articleHtml, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl } from "./fixtures.js";
+import { hotHtml, searchHtml, realSearchSample, articleHtml, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl, coverStory } from "./fixtures.js";
 
 // store 裡這板本輪的 candidates（搜尋頁＋內文計數；不含 job 裡還沒 finish 的計數）。
 const candsOf = async (store, b, round) => {
@@ -935,11 +949,13 @@ describe("預估 pick／finish 的 CPU", () => {
     expect(store.job.queue.filter((t) => t.t === "detail").map((t) => t.n)).toEqual([...Array(5).fill(20), ...Array(15).fill(5)]);
     const finish = store.job.queue.at(-1);
     expect(finish).toEqual({ t: "finish", b: "Stock", n: 25 + 15 });
-    expect(predictCost(finish, true)).toBeCloseTo(2 * CPU_COST.store + CPU_COST.row * 40);
+    // finish 另外算寫紀錄的 CPU：40 列裡約一半是候選文章
+    expect(predictCost(finish, true)).toBeCloseTo(2 * CPU_COST.store + CPU_COST.row * 40 + RECORD_CAND_MS * 20);
 
     withJob(store, [finish]);
     const f = await tick({ fetch: noFetch, store, ...clockSleep(T0 + 60_000), cpuBudgetMs: 0 });
     expect(f.rows).toBe(20 + 5);
+    expect(f.cpuEst).toBeCloseTo(CPU_COST.fixed + CPU_COST.store * f.storeCalls + CPU_COST.row * 25 + RECORD_CAND_MS * 20);
   });
 
   test("detail 的預估：fetch＋內文頁大小（10,000 B＋245 B × 推文數）；沒抓過的用列表分數、爆 ＝ 100", async () => {
@@ -1485,7 +1501,7 @@ describe("內文計數一板一列（detail_board）", () => {
     withJob(store, [{ t: "finish", b: "Stock" }]);
     store.job.counts = { Stock: { [f2]: 0 } };
     await step(store);
-    expect(store.written.filter((o) => o.type !== "job" && o.type !== "headline")).toEqual([]);
+    expect(store.written.map((o) => o.type)).toEqual(["headline", "history", "job"]);
     expect(store.boards.get("Stock").round).toBe(SLOT - ROUND_SEC);
     expect(store.job.counts).toEqual({});
   });
@@ -1563,6 +1579,445 @@ describe("內文計數一板一列（detail_board）", () => {
   test("detailFloor：發文在本輪 24 小時內的檔名才 ≥ 它", () => {
     expect(file(SLOT - WINDOW_SEC + 1, "A") >= detailFloor(SLOT)).toBe(true);
     expect(file(SLOT - WINDOW_SEC - 1, "A") >= detailFloor(SLOT)).toBe(false);
+  });
+});
+
+describe("每輪紀錄（history）", () => {
+  const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  const noFetch = () => {
+    throw new Error("不該抓");
+  };
+  const publishing = (store) => {
+    store.job = { slot: SLOT, now: NOW, startedAt: T0, queue: [{ t: "publish" }], boards: {}, fetches: 0, done: 99, errors: [] };
+  };
+
+  test("每板一列：人氣、大小、S、全部候選文章（含內文計數的年齡）、頭條順序和超過 24 小時的舊文章，跟頭條同一次寫入", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await runRound(store, fakePtt(siteFor()), cs);
+    expect([...store.history.keys()].sort()).toEqual([`${SLOT}/Small`, `${SLOT}/Stock`]);
+    const f = { bao: file(NOW - 1800, "001"), forty: file(NOW - 3600, "002"), fifteen: file(NOW - 7200, "003"), h20: file(NOW - 20 * 3600, "004") };
+    expect(store.history.get(`${SLOT}/Stock`).v).toEqual({
+      t: NOW,
+      n: 4437,
+      z: 25,
+      s: 0,
+      c: [
+        [f.bao, 100, 300, 10, 100, 0, "爆文"],
+        [f.forty, 40, 45, 5, 20, 0, "四十"],
+        [f.fifteen, 15, 16, 1, 3, 0, "十五"],
+        [f.h20, 60, 70, 10, 5, 0, "二十小時"],
+      ],
+      h: [0, 1, 2, 3],
+      x: [],
+    });
+    // 同一次寫入：history 緊接在這板的 headline（和內文計數）後面，之後才是 job
+    const types = store.written.map((o) => o.type);
+    const i = types.indexOf("history");
+    expect(types.slice(i - 2, i)).toEqual(["headline", "detailBoard"]);
+
+    // 5 小時後：「二十小時」超過 24 小時，留在頭條（x）；一篇新文章的內文一直失敗 ⇒ 沒有計數（null），用列表分數
+    cs.advance(5 * 3600 * 1000);
+    const later = Math.floor(cs.clock() / 1000);
+    const slot2 = Math.floor(later / ROUND_SEC) * ROUND_SEC;
+    const fresh = file(later - 600, "00A");
+    const site = (u) => {
+      if (u.includes("hotboards")) return hotHtml([["Stock", 500]]);
+      if (u.includes("/Stock/search?page=1")) return searchHtml("Stock", [{ file: fresh, nrec: 12, title: "新文" }, { file: f.fifteen, nrec: 15, title: "十五" }]);
+      if (u.includes(f.fifteen)) return articleHtml({ push: 17, boo: 1, arrow: 3 });
+      return undefined;
+    };
+    const bad = fakePtt(site);
+    const fetch = async (u, init) => (u.includes(fresh) ? new Response("x", { status: 500 }) : bad.fetch(u, init));
+    await runRound(store, { fetch }, cs);
+    const row = store.history.get(`${slot2}/Stock`).v;
+    expect(row).toMatchObject({ t: store.job.now, n: 500, z: 25, x: [[f.h20, 70 + 2.5 - 5 - 2, "二十小時"]] });
+    expect(row.c).toEqual([
+      [fresh, 12, null, null, null, null, "新文"],
+      [f.fifteen, 15, 17, 1, 3, 0, "十五"],
+    ]);
+    // h 照頭條的順序，負數指到 x
+    const names = row.h.map((k) => (k >= 0 ? row.c[k][6] : row.x[-1 - k][2]));
+    expect(names).toEqual((await store.headlines())[0].items.map((x) => x.title));
+    expect(row.h).toContain(-1);
+    // 上一輪的紀錄還在
+    expect(store.history.has(`${SLOT}/Small`)).toBe(true);
+  });
+
+  test("內文計數的年齡以輪計；S 是本輪的 job.boards[板].s；沒有候選也沒有頭條的板照樣有一列", async () => {
+    const store = new MemoryStore();
+    const f = file(NOW - 7 * 3600, "003");
+    store.seen.set("Stock/1", { board: "Stock", page: 1, round: SLOT, rows: [{ file: f, title: "t", author: "u", posted: NOW - 7 * 3600, nrec: 15 }] });
+    store.boards.set("Stock", { round: SLOT - ROUND_SEC, v: { [f]: [16, 1, 3, SLOT - 3 * ROUND_SEC] } });
+    store.job = {
+      slot: SLOT, now: NOW, startedAt: T0, fetches: 0, done: 99, errors: [],
+      queue: [{ t: "finish", b: "Stock" }, { t: "finish", b: "Empty" }],
+      boards: { Stock: { nuser: 4437, size: 25, s: 1.25 }, Empty: { nuser: 60, size: 1, s: 0 } },
+    };
+    await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs: 100 });
+    expect(store.history.get(`${SLOT}/Stock`).v).toEqual({ t: NOW, n: 4437, z: 25, s: 1.25, c: [[f, 15, 16, 1, 3, 3, "t"]], h: [0], x: [] });
+    expect(store.history.get(`${SLOT}/Empty`).v).toEqual({ t: NOW, n: 60, z: 1, s: 0, c: [], h: [], x: [] });
+  });
+
+  test("搜尋整個失敗、保留上一輪頭條的板：本輪沒有紀錄", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await runRound(store, fakePtt(siteFor()), cs);
+    cs.advance(ROUND_SEC * 1000);
+    const ok = fakePtt(siteFor());
+    const fetch = async (u, init) => (u.includes("/Small/search") ? new Response("x", { status: 520 }) : ok.fetch(u, init));
+    await runRound(store, { fetch }, cs);
+    const slot = store.job.slot;
+    expect(slot).toBeGreaterThan(SLOT);
+    expect(store.heads.get("Small").round).toBe(SLOT);
+    expect([...store.history.keys()].filter((k) => k.startsWith(`${slot}/`))).toEqual([`${slot}/Stock`]);
+  });
+
+  test("publish 刪掉 30 天以前的紀錄", async () => {
+    expect(RECORD_KEEP_SEC).toBe(30 * 24 * 3600);
+    const store = new MemoryStore();
+    for (const round of [SLOT - RECORD_KEEP_SEC - ROUND_SEC, SLOT - RECORD_KEEP_SEC, SLOT]) store.history.set(`${round}/A`, { round, board: "A", v: {} });
+    publishing(store);
+    await tick({ fetch: noFetch, store, ...clockSleep(T0) });
+    expect([...store.history.values()].map((r) => r.round)).toEqual([SLOT - RECORD_KEEP_SEC, SLOT]);
+  });
+
+  test("資料庫超過 400 MB：紀錄留的時間照比例縮短（記一行 log），480 MB 以上只留本輪的；大小沒變就不會越刪越多", async () => {
+    expect([undefined, NaN, 0, RECORD_SHRINK_BYTES].map(recordKeepSec)).toEqual(Array(4).fill(RECORD_KEEP_SEC));
+    expect(recordKeepSec(420e6)).toBe(RECORD_KEEP_SEC * 0.75);
+    expect(recordKeepSec(440e6)).toBe(RECORD_KEEP_SEC / 2);
+    expect([RECORD_STOP_BYTES, 499e6].map(recordKeepSec)).toEqual([0, 0]);
+    const days = async (dbSize, times = 1) => {
+      const store = new MemoryStore();
+      store.dbSize = dbSize;
+      for (let d = 0; d <= 30; d++) store.history.set(`${SLOT - d * 86400}/A`, { round: SLOT - d * 86400, board: "A", v: {} });
+      const logs = [];
+      for (let i = 0; i < times; i++) {
+        publishing(store);
+        await tick({ fetch: noFetch, store, ...clockSleep(T0), log: (m) => logs.push(m) });
+      }
+      return [store.history.size - 1, logs.filter((m) => m.includes("只留")).length];
+    };
+    expect(await days(399e6)).toEqual([30, 0]);
+    expect(await days(440e6)).toEqual([15, 1]);
+    expect(await days(440e6, 3)).toEqual([15, 3]);
+    expect(await days(490e6)).toEqual([0, 1]);
+  });
+});
+
+describe("JPTT 的頭條（history_jptt）", () => {
+  const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  const KEY = "sEcReT-key-123";
+  const isJptt = (u) => u.startsWith("https://api.jpttapp.com/");
+  const askedOf = (u) => new URL(u).searchParams.get("boards").split(",");
+  // 假 ptt.cc（siteFor）＋假 JPTT：reply(要的板, 第幾次請求) 回傳 Response 或丟錯。
+  function world(reply, site = siteFor()) {
+    const ptt = fakePtt(site);
+    const jptt = [];
+    const fetch = async (u, init) => {
+      if (!isJptt(u)) return ptt.fetch(u, init);
+      jptt.push({ url: u, init, pttCalls: ptt.calls.length });
+      return reply(askedOf(u), jptt.length);
+    };
+    return { fetch, calls: ptt.calls, jptt };
+  }
+  const ok = (asked) => Response.json(coverStory(Object.fromEntries(asked.map((b) => [b, 3]))));
+  // 6 板、每板 1 篇：兩個請求（4 ＋ 2）。
+  const NAMES = Array.from({ length: 6 }, (_, i) => `Board_${String.fromCharCode(65 + i)}`);
+  const manySite = (u) => {
+    if (u.endsWith("/hotboards.html")) return hotHtml(NAMES.map((b, i) => [b, 500 - i * 10]));
+    const q = parseSearchUrl(u);
+    if (q) return q.page === 1 ? searchHtml(q.board, [{ file: file(NOW - 600, "A0" + (NAMES.indexOf(q.board) % 10)), nrec: 20, title: q.board }]) : undefined;
+    return /\/M\./.test(u) ? articleHtml({ push: 20 }) : undefined;
+  };
+  const items = async (store) => (await store.headlines()).map((h) => [h.board, h.items]);
+
+  test("parseCoverStory：依板名小寫＋Hot 找段落、照順序、展開 expandableItem，沒要的略過，沒有的板是 null", () => {
+    const got = parseCoverStory(coverStory({ Stock: 3, C_Chat: 1 }), ["C_Chat", "Stock", "Small"]);
+    const a = (b, i) => [`1${b.slice(0, 3)}000${i}`, i * 10, "2026-11-29T13:00:00.000Z", `${b} 的第 ${i} 篇`];
+    expect(got).toEqual({ C_Chat: [a("C_Chat", 1)], Stock: [a("Stock", 1), a("Stock", 2), a("Stock", 3)], Small: null });
+    expect(parseCoverStory([null, { itemType: "title", itemKey: "stockHot" }], ["Stock"])).toEqual({ Stock: [] });
+    expect(() => parseCoverStory({ error: "x" }, ["Stock"])).toThrow("回應不是陣列");
+    expect(jpttUrl(["C_Chat", "Stock"])).toBe("https://api.jpttapp.com/apiv1/coverStory?boards=c_chat,stock&androidAppVersion=315");
+  });
+
+  test("publish 之後才抓：頭條、清理已經寫進 D1；每 4 板一個請求、一列；做完才算這一輪結束；不動 ptt.cc 的請求間隔和請求數", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const seen = [];
+    const w = world((asked) => {
+      seen.push({ prune: store.written.some((o) => o.type === "prune"), heads: store.heads.size, finished: store.job.finishedAt, lastFetchAt: store.job.lastFetchAt, sleeps: cs.sleeps.length });
+      return ok(asked);
+    }, manySite);
+    const results = await runRound(store, w, cs, { jpttKey: KEY });
+    expect(JPTT_BOARDS).toBe(4);
+    expect(w.jptt.map((c) => askedOf(c.url))).toEqual([NAMES.slice(0, 4), NAMES.slice(4)].map((bs) => bs.map((b) => b.toLowerCase())));
+    for (const { init } of w.jptt) {
+      expect(init.headers).toEqual({ key: KEY });
+      expect(init.redirect).toBe("manual");
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    }
+    expect(w.jptt.every((c) => c.pttCalls === w.calls.length)).toBe(true);
+    for (const s of seen) expect(s).toMatchObject({ prune: true, heads: 6, finished: undefined });
+    // 請求之間不睡、lastFetchAt 停在最後一個 ptt.cc 請求、請求數只算 ptt.cc
+    expect(new Set(seen.map((s) => s.lastFetchAt)).size).toBe(1);
+    expect(store.job.lastFetchAt).toBe(seen[0].lastFetchAt);
+    expect(cs.sleeps).toHaveLength(seen[0].sleeps);
+    expect(store.job.fetches).toBe(w.calls.length);
+    // 每個 JPTT 請求自己一個 child
+    expect(results.filter((r) => r.kinds?.jptt).map((r) => [r.tasks, r.kinds.jptt, r.fetches])).toEqual([[1, 1, 0], [1, 1, 0]]);
+    expect(store.job.finishedAt).toBeDefined();
+    expect(store.job.errors).toEqual([]);
+    const rows = [...store.jptt.values()];
+    expect(rows.map((r) => [r.round, r.part, Object.keys(r.v.b)])).toEqual([[SLOT, 1, NAMES.slice(0, 4)], [SLOT, 2, NAMES.slice(4)]]);
+    expect(rows[0].v.t).toBeGreaterThanOrEqual(NOW);
+    // 假 JPTT 的板名是小寫（請求裡的），itemKey 一樣對得上；存的是我們的板名
+    expect(rows[1].v.b.Board_E.map((a) => a[1])).toEqual([10, 20, 30]);
+  });
+
+  test("搜尋整個失敗的板沒有本輪的紀錄，也不替它抓 JPTT", async () => {
+    const store = new MemoryStore();
+    const w = world(ok);
+    const fetch = async (u, init) => (u.includes("/Small/search") ? new Response("x", { status: 520 }) : w.fetch(u, init));
+    await runRound(store, { fetch }, clockSleep(T0), { jpttKey: KEY });
+    expect(w.jptt.map((c) => askedOf(c.url))).toEqual([["stock"]]);
+  });
+
+  test("沒有金鑰（或只有空白）：不抓、不排 task、不記錯誤", async () => {
+    for (const jpttKey of [undefined, "", " \n"]) {
+      const store = new MemoryStore();
+      const w = world(ok);
+      const logs = [];
+      await runRound(store, w, clockSleep(T0), { jpttKey, log: (m) => logs.push(m) });
+      expect(w.jptt).toEqual([]);
+      expect(store.written.some((o) => o.type === "job" && o.job.queue.some((t) => t.t === "jptt"))).toBe(false);
+      expect(store.job.errors).toEqual([]);
+      expect(logs.some((m) => /jptt/i.test(m))).toBe(false);
+      expect(store.history.size).toBe(2);
+    }
+  });
+
+  test("失敗（錯誤碼、轉址、逾時、壞的 JSON、不是陣列）：不重試、不停下這一分鐘，本輪剩下的不抓；頭條和這一輪不受影響，下一個整點照常抓", async () => {
+    const clean = new MemoryStore();
+    await runRound(clean, fakePtt(manySite), clockSleep(T0));
+    const cases = [
+      [() => new Response("x", { status: 500 }), "HTTP 500"],
+      [() => new Response(null, { status: 302, headers: { location: "https://example.invalid/" } }), "HTTP 302"],
+      [() => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }, "TimeoutError"],
+      [() => new Response("<html>"), "SyntaxError"],
+      [() => Response.json({ message: "no" }), "回應不是陣列"],
+    ];
+    for (const [reply, error] of cases) {
+      const store = new MemoryStore();
+      const cs = clockSleep(T0);
+      let broken = true;
+      const w = world((asked) => (broken ? reply() : ok(asked)), manySite);
+      const results = await runRound(store, w, cs, { jpttKey: KEY });
+      expect(w.jptt).toHaveLength(1);
+      expect(results.some((r) => r.retry)).toBe(false);
+      expect(store.job.finishedAt).toBeDefined();
+      expect(store.job.errors).toEqual([{ task: { t: "jptt", part: 1 }, error, at: expect.any(Number) }]);
+      expect([store.job.failStreak, store.job.detailFails, store.job.detailOff, store.job.jpttPausedUntil]).toEqual(Array(4).fill(undefined));
+      expect(store.jptt.size).toBe(0);
+      expect(await items(store)).toEqual(await items(clean));
+      expect(store.history.size).toBe(6);
+      broken = false;
+      cs.advance(JPTT_EVERY_SEC * 1000);
+      await runRound(store, w, cs, { jpttKey: KEY });
+      expect(w.jptt).toHaveLength(3);
+      expect(store.jptt.size).toBe(2);
+    }
+  });
+
+  test("第二個請求失敗：第一個的紀錄留著", async () => {
+    const store = new MemoryStore();
+    const w = world((asked, n) => (n === 2 ? new Response("x", { status: 503 }) : ok(asked)), manySite);
+    await runRound(store, w, clockSleep(T0), { jpttKey: KEY });
+    expect([...store.jptt.values()].map((r) => r.part)).toEqual([1]);
+    expect(store.job.errors.map((e) => [e.task.part, e.error])).toEqual([[2, "HTTP 503"]]);
+  });
+
+  test("只有整點開始的一輪抓：半點的一輪不排、不記錯誤，紀錄和頭條照常；下一個整點又抓全部的板", async () => {
+    expect(SLOT % JPTT_EVERY_SEC).toBe(0);
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const w = world(ok, manySite);
+    const perRound = [];
+    for (let i = 0; i < 4; i++) {
+      const before = w.jptt.length;
+      store.written.length = 0;
+      await runRound(store, w, cs, { jpttKey: KEY });
+      const queued = store.written.some((o) => o.type === "job" && o.job.queue.some((t) => t.t === "jptt"));
+      perRound.push([store.job.slot - SLOT, queued, w.jptt.length - before]);
+      expect(store.job.finishedAt).toBeDefined();
+      expect(store.job.errors).toEqual([]);
+      cs.advance((store.job.slot + ROUND_SEC) * 1000 + 30_000 - cs.clock());
+    }
+    expect(perRound).toEqual([[0, true, 2], [ROUND_SEC, false, 0], [2 * ROUND_SEC, true, 2], [3 * ROUND_SEC, false, 0]]);
+    expect([...store.jptt.values()].map((r) => [r.round - SLOT, r.part])).toEqual([[0, 1], [0, 2], [3600, 1], [3600, 2]]);
+    expect(store.history.size).toBe(4 * 6);
+  });
+
+  // 50 板 13 個請求。照正式環境一分鐘一個 cron（parent 14 個 child、relay 15 個）從 publish 跑到這一輪做完。
+  // tookMs：一個 JPTT 請求多久。kill：第幾個請求時 child 被平台中止（RPC 失敗）。
+  async function manyBoards({ tookMs = 500, reply = ok, kill } = {}) {
+    const boards = Array.from({ length: 50 }, (_, i) => `B${i}`);
+    const store = new MemoryStore();
+    store.job = { slot: SLOT, now: NOW, startedAt: T0, queue: [{ t: "publish" }], boards: Object.fromEntries(boards.map((b) => [b, { nuser: 100, size: 1, s: 0, done: true }])), fetches: 0, done: 99, errors: [] };
+    const cs = clockSleep(T0);
+    let hit;
+    const w = world((asked, n) => {
+      cs.advance(tookMs);
+      if (n !== kill) return reply(asked, n);
+      hit();
+      return new Promise(() => {});
+    });
+    const run = (cpuBudgetMs, first, lease) =>
+      new Promise((resolve, reject) => {
+        hit = () => reject(new Error("Worker exceeded CPU time limit."));
+        runTick({ fetch: w.fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first, lease: lease.token, careful: lease.careful, jpttKey: KEY }).then(resolve, reject);
+      });
+    let minutes = 0;
+    while (!store.job.finishedAt && minutes < 10) {
+      await cronMinute({ store, clock: cs.clock, sleep: cs.sleep, run });
+      minutes++;
+      if (!store.job.finishedAt) cs.advance(Math.max(0, T0 + minutes * 60_000 - cs.clock()));
+    }
+    return { store, w, boards, minutes, sec: (store.job.finishedAt - T0) / 1000 };
+  }
+
+  test("50 板 ⇒ 13 個請求、一個一個 child：請求快時同一分鐘做完，每個都快逾時也只多一分鐘", async () => {
+    const { store, w, boards, minutes, sec } = await manyBoards();
+    expect(w.jptt.map((c) => askedOf(c.url).length)).toEqual([...Array(12).fill(4), 2]);
+    expect(w.jptt.flatMap((c) => askedOf(c.url))).toEqual(boards.map((b) => b.toLowerCase()));
+    expect([...store.jptt.values()].flatMap((r) => Object.keys(r.v.b))).toEqual(boards);
+    expect([minutes, store.job.errors]).toEqual([1, []]);
+    expect(sec).toBeLessThan(10);
+    const slow = await manyBoards({ tookMs: JPTT_TIMEOUT_MS - 1 });
+    expect([slow.minutes, slow.store.jptt.size, slow.store.job.errors]).toEqual([2, 13, []]);
+    expect(slow.sec).toBeLessThan(90);
+  });
+
+  test("13 個請求的中間失敗、或 child 被中止：剩下的不抓，同一分鐘就結束這一輪，之前的留著", async () => {
+    const failed = await manyBoards({ reply: (asked, n) => (n === 5 ? new Response("x", { status: 500 }) : ok(asked)) });
+    const killed = await manyBoards({ kill: 5 });
+    for (const [{ store, w, minutes, sec }, error] of [[failed, "HTTP 500"], [killed, "上一個 child 被中止"]]) {
+      expect([w.jptt.length, store.jptt.size, minutes]).toEqual([5, 4, 1]);
+      expect(store.job.errors.map((e) => [e.task, e.error])).toEqual([[{ t: "jptt", part: 5 }, error]]);
+      expect(sec).toBeLessThan(10);
+      expect(store.leaseUntil).toBe(0);
+    }
+  });
+
+  test("401／403／429：24 小時內的每個整點都不抓（中間隔著半點的一輪也記得），之後恢復", async () => {
+    expect(JPTT_PAUSE_MS).toBe(24 * 3600 * 1000);
+    for (const status of [401, 403, 429]) {
+      const store = new MemoryStore();
+      const cs = clockSleep(T0);
+      let refused = true;
+      const w = world((asked) => (refused ? new Response("x", { status }) : ok(asked)));
+      await runRound(store, w, cs, { jpttKey: KEY });
+      expect(store.job.errors.map((e) => e.error)).toEqual([`HTTP ${status}`]);
+      const until = store.job.jpttPausedUntil;
+      expect(until).toBe(store.job.errors[0].at + JPTT_PAUSE_MS);
+      refused = false;
+      for (let i = 0; i < 47; i++) {
+        cs.advance((Math.floor(cs.clock() / 1000 / ROUND_SEC) + 1) * ROUND_SEC * 1000 + 30_000 - cs.clock());
+        await runRound(store, w, cs, { jpttKey: KEY });
+        expect(store.job.finishedAt).toBeDefined();
+        expect(store.job.errors).toEqual([]);
+      }
+      expect(cs.clock()).toBeLessThan(until);
+      expect(w.jptt).toHaveLength(1);
+      expect(store.job.jpttPausedUntil).toBe(until);
+      // 47 輪之後是半點的一輪；跳到 25 小時後的整點（一定滿 24 小時）
+      expect(store.job.slot).toBe(SLOT + 47 * ROUND_SEC);
+      cs.advance((SLOT + 25 * 3600) * 1000 + 30_000 - cs.clock());
+      await runRound(store, w, cs, { jpttKey: KEY });
+      expect(store.job.slot % JPTT_EVERY_SEC).toBe(0);
+      expect(w.jptt).toHaveLength(2);
+      expect(store.job.jpttPausedUntil).toBeUndefined();
+    }
+  });
+
+  test("金鑰不會出現在 log、job、D1 的寫入和 child 的回傳值，就算錯誤訊息或回應裡有它", async () => {
+    const replies = [
+      () => { throw new TypeError(`Invalid header value: ${KEY}`); },
+      () => new Response(`{"key":"${KEY}"`),
+      () => Response.json({ error: `bad key ${KEY}` }),
+      () => new Response(`bad key ${KEY}`, { status: 403 }),
+      ok,
+    ];
+    for (const reply of replies) {
+      const store = new MemoryStore();
+      const logs = [];
+      const w = world(reply);
+      // 檔案讀出來的金鑰尾巴有換行：去掉再用
+      const results = await runRound(store, w, clockSleep(T0), { jpttKey: `${KEY}\n`, log: (m) => logs.push(m) });
+      expect(w.jptt[0].init.headers.key).toBe(KEY);
+      expect(w.jptt[0].url).not.toContain(KEY);
+      const sum = results.map(tickSummary);
+      const all = JSON.stringify([logs, sum, sum.filter((s) => s.kinds).map((s) => childLog(s, 9)), store.written, store.job, [...store.jptt.values()]]);
+      expect(all).not.toContain(KEY);
+    }
+  });
+
+  test("child 在 JPTT 上被中止：下一個 child（小心模式）不重做，這一輪結束", async () => {
+    const store = new MemoryStore();
+    const task = { t: "jptt", part: 1, boards: ["Stock"] };
+    store.job = { slot: SLOT, now: NOW, startedAt: T0, queue: [task, { ...task, part: 2 }], boards: {}, fetches: 0, done: 99, errors: [] };
+    const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, ...clockSleep(T0), careful: true, jpttKey: KEY });
+    expect(r.job.finishedAt).toBeDefined();
+    expect(r.job.errors).toEqual([{ task: { t: "jptt", part: 1 }, error: "上一個 child 被中止", at: T0 }]);
+    // 一輪中間拿掉金鑰：同樣結束，不卡住
+    store.job = { slot: SLOT, now: NOW, startedAt: T0, queue: [task], boards: {}, fetches: 0, done: 99, errors: [] };
+    const gone = await tick({ fetch: () => { throw new Error("不該抓"); }, store, ...clockSleep(T0) });
+    expect([gone.retry, gone.job.errors, !!gone.job.finishedAt]).toEqual([false, [], true]);
+  });
+
+  test("JPTT 還沒抓完時這一輪不算做完（部署腳本看 finishedAt）：acquire 不是 idle", async () => {
+    const store = new MemoryStore();
+    const task = { t: "jptt", part: 1, boards: ["Stock"] };
+    store.job = { slot: SLOT, now: NOW, startedAt: T0, queue: [{ t: "publish" }, task], boards: {}, fetches: 0, done: 99, errors: [] };
+    const w = world(ok);
+    const r = await tick({ fetch: w.fetch, store, ...clockSleep(T0), cpuBudgetMs: 100, jpttKey: KEY });
+    expect([r.tasks, r.job.finishedAt, w.jptt.length]).toEqual([1, undefined, 0]);
+    expect((await store.acquire(T0, T0 + 1000, SLOT)).status).toBe("got");
+  });
+
+  test("預估的 CPU：一個請求＋每板的解析（回應多兩段沒要的）；滿的一次請求在一個 child 的預算內", () => {
+    const full = { t: "jptt", part: 1, boards: NAMES.slice(0, JPTT_BOARDS) };
+    expect(predictCost(full, false)).toBeCloseTo(CPU_COST.fetch + JPTT_BOARD_MS * (JPTT_BOARDS + 2));
+    expect(CPU_COST.fixed + 2 * CPU_COST.store + predictCost(full, false)).toBeLessThan(BUDGET_MS);
+    expect(JPTT_TIMEOUT_MS).toBeLessThan(FETCH_TIMEOUT_MS);
+  });
+});
+
+describe("舊版程式開始的一輪", () => {
+  test("job 是舊格式（pick 只有頁數、detail 沒有 n、boards 沒有 s／done、沒有 counts）：新程式照樣做完，寫紀錄", async () => {
+    const store = new MemoryStore();
+    const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+    const row = (sec, hex, nrec) => ({ file: file(NOW - sec, hex), title: hex, author: "u", posted: NOW - sec, nrec });
+    store.seen.set("Stock/1", { board: "Stock", page: 1, round: SLOT, rows: [row(1800, "001", 100), row(3600, "002", 40)] });
+    store.job = {
+      slot: SLOT, now: NOW, startedAt: T0, fetches: 5, done: 20, errors: [],
+      queue: [{ t: "detail", b: "Stock", f: file(NOW - 1800, "001") }, { t: "finish", b: "Stock" }, { t: "search", b: "Small", p: 1 }, { t: "publish" }],
+      boards: { Stock: { nuser: 4437, size: 25, cls: "綜合", title: "x" }, Small: { nuser: 140, size: 1, cls: "綜合", title: "x" }, Done: { nuser: 100, size: 1, s: 0 } },
+    };
+    const ptt = fakePtt(siteFor());
+    const asked = [];
+    const fetch = async (u, init) => {
+      if (!u.startsWith("https://api.jpttapp.com/")) return ptt.fetch(u, init);
+      asked.push(new URL(u).searchParams.get("boards"));
+      return Response.json([]);
+    };
+    const results = await runRound(store, { fetch }, clockSleep(T0), { jpttKey: "k" });
+    expect(results.at(-1).job.errors).toEqual([]);
+    expect((await store.headlines()).map((h) => [h.board, h.items.map((i) => i.push)])).toEqual([["Stock", [300, null]], ["Small", [20]]]);
+    expect(store.history.get(`${SLOT}/Stock`).v).toMatchObject({ s: null, h: [0, 1] });
+    // Done：finish 是舊程式做的，沒有本輪的紀錄，也不抓 JPTT
+    expect([...store.history.keys()]).toEqual([`${SLOT}/Stock`, `${SLOT}/Small`]);
+    expect(asked).toEqual(["stock,small"]);
   });
 });
 
@@ -2033,6 +2488,68 @@ describe("ptt.cc 掛了或在維護", () => {
     expect(store.job.errors.some((e) => e.task.t === "outage")).toBe(false);
     // 最後一個失敗的 D 之後 E 成功 ⇒ 歸零
     expect(store.job.failStreak).toBeUndefined();
+  });
+
+  const isArticle = (u) => /\/M\.\d+\.A\.\w+\.html$/.test(u);
+  const articlesOf = (calls, b) => calls.filter((u) => isArticle(u) && u.includes(`/bbs/${b}/`));
+
+  test(`內文頁在一輪中間掛了：連續 ${OUTAGE_ARTICLES} 篇重試都失敗 ⇒ 本輪不再抓內文，其餘的板照常搜尋、用已有的計數排名；下一輪照常抓`, async () => {
+    expect(OUTAGE_ARTICLES).toBe(2);
+    const store = seeded();
+    const cs = clockSleep(T0);
+    // C 的第 2 篇上一輪抓過（推 90）：這輪沒抓，用那次的計數
+    const known = file(NOW - 1200, ("C".charCodeAt(0) * 32 + 1).toString(16).toUpperCase().slice(-3));
+    await store.commit([{ type: "detailBoard", board: "C", round: SLOT - ROUND_SEC, entries: { [known]: [90, 0, 0, SLOT - ROUND_SEC] } }]);
+    const ptt = pttOf({ hot, posts, fail: (u) => isArticle(u) && !u.includes("/bbs/A/") });
+    const results = await runRound(store, ptt, cs);
+    expect(results.at(-1).job.finishedAt).toBeDefined();
+    expect(searched(ptt.calls)).toEqual(NAMES);
+    // A 抓 3 篇；B 前 2 篇各試 3 次，第 3 篇和 C、D、E 都不抓
+    expect(NAMES.map((b) => articlesOf(ptt.calls, b).length)).toEqual([3, 2 * MAX_TRIES, 0, 0, 0]);
+    expect(results.filter((r) => r.retry)).toHaveLength(2 * (MAX_TRIES - 1));
+    expect(kept(store)).toEqual({ A: "新", B: "新", C: "新", D: "新", E: "新" });
+    expect(store.job.errors.map((e) => e.task.t)).toEqual(["detail", "detail", "detailOutage"]);
+    expect(store.job.errors[2]).toMatchObject({ task: { t: "detailOutage", skipped: 1 }, error: expect.stringContaining("本輪不再抓內文") });
+    const items = (b) => store.heads.get(b).items;
+    expect(items("A").every((i) => i.detailed)).toBe(true);
+    expect(items("B").every((i) => !i.detailed && i.num === 18)).toBe(true);
+    expect(items("C")[0]).toMatchObject({ file: known, push: 90, detailed: true });
+    expect(items("C").slice(1).every((i) => !i.detailed)).toBe(true);
+
+    cs.advance(ROUND_SEC * 1000);
+    const next = pttOf({ hot, posts });
+    await runRound(store, next, cs);
+    expect(NAMES.map((b) => articlesOf(next.calls, b).length)).toEqual([3, 3, 3, 3, 3]);
+    expect(store.job.errors).toEqual([]);
+    expect(store.job.detailOff).toBeUndefined();
+  });
+
+  test("兩篇失敗的中間有一篇抓到、或 404 ⇒ 重新計數，不觸發；隔著一板失敗的兩篇算連續", async () => {
+    const run = async (site) => {
+      const store = seeded();
+      const calls = [];
+      // site(板, 第幾篇) ⇒ "fail"／"gone"／undefined（正常）
+      const base = pttOf({ hot, posts });
+      const fetch = async (u) => {
+        calls.push(u);
+        const k = isArticle(u) && [/bbs\/(\w+)\//.exec(u)[1], (NOW - Number(/M\.(\d+)/.exec(u)[1])) / 600 - 1];
+        const how = k && site(...k);
+        if (how) return new Response("x", { status: how === "gone" ? 404 : 500 });
+        return base.fetch(u);
+      };
+      await runRound(store, { fetch }, clockSleep(T0));
+      return { store, tried: NAMES.map((b) => articlesOf(calls, b).length) };
+    };
+    for (const mid of [undefined, "gone"]) {
+      const { store, tried } = await run((b, i) => (b === "A" ? ["fail", mid, "fail"][i] : undefined) ?? (b === "B" && i === 0 ? mid : undefined));
+      expect(tried).toEqual([3 + 1 + 3, 3, 3, 3, 3]);
+      expect(store.job.errors.map((e) => e.task.t)).toEqual(["detail", "detail"]);
+      expect([store.job.detailOff, store.job.detailFails]).toEqual([undefined, undefined]);
+    }
+    // A 的最後一篇和 B 的第一篇
+    const { store, tried } = await run((b, i) => ((b === "A" && i === 2) || (b === "B" && i === 0) ? "fail" : undefined));
+    expect(tried).toEqual([2 + 3, 3, 0, 0, 0]);
+    expect(store.job.errors.map((e) => e.task.t)).toEqual(["detail", "detail", "detailOutage"]);
   });
 
   test("維護時 hotboards.html 和搜尋都回 200 的維護頁：hot 改用紀錄、搜 2 板後停，頭條全部保留、這一輪做完", async () => {
