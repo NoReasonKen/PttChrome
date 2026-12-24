@@ -33,6 +33,11 @@ test("a page that never showed reads as never, over the bound", () => {
   expect(renderMarkdown(rows)).toContain("| 1 | never | never | never | 1 | a \\| b |");
 });
 
+test("a title with a backslash before a pipe stays in its table cell", () => {
+  const rows = summarize([record(String.raw`a \| b`, 10)]);
+  expect(renderMarkdown(rows)).toContain(String.raw`| 1 | 10 | 10 | 10 | 0 | a \\\| b |`);
+});
+
 test("the reporter prints the table, appends the job summary and keeps the raw values", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "back-times-"));
   try {

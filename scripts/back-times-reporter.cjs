@@ -57,7 +57,7 @@ function renderMarkdown(rows) {
     '',
     '| n | median | p90 | max | over | test |',
     '| ---: | ---: | ---: | ---: | ---: | :--- |',
-    ...rows.map((row) => `| ${cells(row).join(' | ')} | ${row.test.replace(/\|/g, '\\|')} |`),
+    ...rows.map((row) => `| ${cells(row).join(' | ')} | ${row.test.replace(/[\\|]/g, '\\$&')} |`),
     '',
   ].join('\n');
 }
