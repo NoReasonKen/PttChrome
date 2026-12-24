@@ -337,11 +337,11 @@ test.each(["ansi_parser", "wire_charset", "telnet"])(
 
 const homeOverRoutes = [
   { project: "offline", spec: "tests/e2e/offline/home_dashboard.offline.spec.js" },
-  ...["mobile_board_entry_cover", "mobile_home_dashboard", "mobile_home_routes", "mobile_poll_app_routed"].map(name => ({
+  ...["mobile_board_entry_cover", "mobile_home_dashboard", "mobile_home_open_during_read", "mobile_home_routes", "mobile_poll_app_routed"].map(name => ({
     project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
   })),
 ];
-const pollSpec = homeOverRoutes[4];
+const pollSpec = homeOverRoutes[5];
 
 test("src/js/home_dashboard.js selects exactly the home dashboard over routes specs", () => {
   writeSpecs(homeOverRoutes);

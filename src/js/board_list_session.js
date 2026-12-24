@@ -414,6 +414,8 @@ BoardListSession.prototype = {
     // The lists a board list route passes are not the reader's (#325): it
     // lands the list when it ends (landRoute).
     if (this._core.listRoute?.active) return;
+    // Nor is 原生我的最愛 while the home dashboard reads it or leaves it (#472).
+    if (this.state === 'idle' && this._core.homeDashboard?.passesFavorites?.()) return;
     // The Back command may complete on a partial response. A later complete
     // landing can still restore the revealed parent before idle seeds it.
     if (this.state === 'idle' && this._resumeParentFromLayer(facts, this._revealedParentPage())) return;

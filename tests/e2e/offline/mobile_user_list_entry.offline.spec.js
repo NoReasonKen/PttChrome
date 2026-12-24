@@ -111,7 +111,7 @@ test.describe('the online user list entrance', () => {
     await bootUserList(page);
     await page.evaluate(() => { window.__userListServer.refuseUsers = true; });
     await page.locator('[data-home-users]').tap();
-    await expect(page.locator('.ListHint')).toHaveText('開不了線上使用者名單');
+    await expect(page.locator('.ListHint')).toHaveText('Could not open the online user list');
     await expect(dashboard(page)).toBeVisible();
     expect(await userListSurface(page)).toBe('menu');
     expect(await page.evaluate(() => window.__app.articleGestures.stack.pending)).toBe(null);

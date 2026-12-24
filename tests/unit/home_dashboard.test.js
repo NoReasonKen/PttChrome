@@ -30,10 +30,13 @@ import {
   HOME_RECENT_KEY,
 } from "../../src/js/home_dashboard";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
+import { i18n, setupI18n } from "../../src/js/i18n";
 import { HINT_ERROR } from "../../src/js/status_hint";
 import { pinHistoryEntries, unpinHistoryEntries, moveHistoryEntries } from "../../src/js/history_entries";
 import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from "../../src/js/unsupported_hint";
 import { PAGE } from "../../src/js/page_stack";
+
+beforeAll(() => setupI18n());
 
 const ROWS = 24;
 const ZA_FAV = "\x1af";
@@ -1135,7 +1138,7 @@ describe("HomeDashboard：自動抓我的最愛", () => {
     show(mainMenu());
     expect(home.fetchFavorites()).toBe(true);
     expect(core[HOME_FAV_FETCH_FLAG]).toBe(true);
-    expect(serializedOpHint(core)).toMatch(/我的最愛/);
+    expect(serializedOpHint(core)).toBe(i18n("home_updatingBusy"));
     expect(enqueued[0].fullRepaint).toBe(true);
     land(enqueued[0], favScreen(boards(1, 3, (n) => n === 2)));
     expect(home.state.visible).toBe(true); // 途中畫面離開主功能表，面板照樣在
@@ -1212,6 +1215,115 @@ describe("HomeDashboard：自動抓我的最愛", () => {
     show(mainMenu());
     vi.advanceTimersByTime(AUTO_FETCH_DELAY_MS);
     expect(enqueued).toHaveLength(1);
+  });
+
+  describe("an open while the favorites are read (#472)", () => {
+    const reading = () => {
+      const world = makeCore();
+      world.core.articleGestures = {
+        captureHomeLayer: vi.fn(),
+        captureHomeListLayer: vi.fn(),
+        dropPendingLayer: vi.fn(),
+        pagePresented: vi.fn(),
+        entry: { restartBound: vi.fn() }
+      };
+      world.home._set({ boards: [{ name: "Before", unread: false }], fetchedAt: 1 });
+      world.show(mainMenu());
+      world.home.fetchFavorites();
+      return world;
+    };
+
+    test("the read's 「更新中」 goes at the tap, the step in flight keeps its answer, and s goes out on the main menu", () => {
+      const { core, home, enqueued, land } = reading();
+      let copied = null;
+      core.articleGestures.captureHomeLayer = vi.fn(() => { copied = home.state; });
+      expect(home.openBoard("C_Chat")).toBe(true);
+      expect(copied).toMatchObject({ fetching: false, boards: [{ name: "Before" }] });
+      expect(enqueued.map(c => c.keys)).toEqual([ZA_FAV]);
+      land(enqueued[0], favScreen(boards(21, 30), { cursorNum: 25 }));
+      expect(enqueued.map(c => c.keys)).toEqual([ZA_FAV, "q"]);
+      expect(home.state.visible).toBe(true);
+      land(enqueued[1], mainMenu());
+      expect(enqueued.map(c => c.keys)).toEqual([ZA_FAV, "q", "s"]);
+      expect(core.articleGestures.entry.restartBound).toHaveBeenCalled();
+      expect(home.state).toMatchObject({ fetching: false, boards: [{ name: "Before" }], fetchedAt: 1, failedAt: null });
+    });
+
+    test("stopped past the first page: PTT's cursor goes back before q", () => {
+      const { home, enqueued, land } = reading();
+      land(enqueued[0], favScreen(boards(21, 30), { cursorNum: 25 }));
+      home.openMail();
+      land(enqueued.at(-1), favScreen(boards(1, 20)));
+      expect(enqueued.at(-1).keys).toBe("25\r");
+      land(enqueued.at(-1), favScreen(boards(21, 30), { cursorNum: 25 }));
+      land(enqueued.at(-1), mainMenu());
+      expect(enqueued.map(c => c.keys)).toEqual([ZA_FAV, "1\r", "25\r", "q", "\x1am"]);
+    });
+
+    test("nothing reads again on its own, the first visit included; the reader's update does", () => {
+      const { home, enqueued, show, land } = reading();
+      home._set({ boards: null, fetchedAt: null });
+      home.openBoardGroups();
+      land(enqueued[0], favScreen(boards(1, 3)));
+      land(enqueued[1], mainMenu());
+      const sent = enqueued.length;
+      land(enqueued.at(-1), ARTICLE_LIST());
+      show(mainMenu());
+      vi.advanceTimersByTime(AUTO_FETCH_DELAY_MS * 3);
+      expect(enqueued).toHaveLength(sent);
+      expect(home.state).toMatchObject({ visible: true, fetching: false, boards: null });
+      expect(home.fetchFavorites()).toBe(true);
+      expect(home.state.fetching).toBe(true);
+    });
+
+    test("a second open before PTT is back: refused with the wait hint", () => {
+      const { core, home, enqueued, hints, land } = reading();
+      home.openMail();
+      for (const open of [() => home.openBoard("C_Chat"), () => home.openUsers(), () => home.openBoardGroups(), () => home.openMail()])
+        expect(open()).toBe(false);
+      expect(hints.map(h => h.m)).toEqual(Array(4).fill(i18n("searchModal_busy")));
+      expect(core.articleGestures.captureHomeLayer).not.toHaveBeenCalled();
+      land(enqueued[0], favScreen(boards(1, 3)));
+      land(enqueued[1], mainMenu());
+      expect(enqueued.map(c => c.keys)).toEqual([ZA_FAV, "q", "\x1am"]);
+    });
+
+    test("left by Back meanwhile: PTT goes to the main menu and no board is entered", () => {
+      const { core, home, enqueued, land } = reading();
+      home.openBoard("C_Chat");
+      const open = core.articleGestures.captureHomeLayer.mock.calls[0][1];
+      open.abandon();
+      land(enqueued[0], favScreen(boards(1, 3)));
+      land(enqueued[1], mainMenu());
+      expect(enqueued.map(c => c.keys)).toEqual([ZA_FAV, "q"]);
+      expect(open.pending).toBe(false);
+    });
+
+    test("PTT does not answer: the open fails, the dashboard stays over its favorites, and the next open asks where PTT is", () => {
+      const { core, home, enqueued, hints, show, land } = reading();
+      home.openBoard("C_Chat");
+      enqueued[0].onFail("timeout");
+      expect(hints.at(-1)).toEqual({ m: i18n("home_openBoardLater").replace("{0}", "C_Chat"), level: HINT_ERROR });
+      expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
+      show(favScreen(boards(1, 3)));
+      expect(home.state).toMatchObject({ visible: true, fetching: false, boards: [{ name: "Before" }] });
+
+      expect(home.openMail()).toBe(true);
+      expect(enqueued.at(-1).keys).toBe("\f");
+      land(enqueued.at(-1), favScreen(boards(1, 3)));
+      expect(enqueued.at(-1).keys).toBe("q");
+      land(enqueued.at(-1), mainMenu());
+      expect(enqueued.at(-1).keys).toBe("\x1am");
+    });
+
+    test("PTT did not answer but stands at the main menu: the next open sends no q", () => {
+      const { home, enqueued, land } = reading();
+      home.openMail();
+      enqueued[0].onFail("timeout");
+      home.openMail();
+      land(enqueued.at(-1), mainMenu());
+      expect(enqueued.map(c => c.keys)).toEqual([ZA_FAV, "\f", "\x1am"]);
+    });
   });
 
   // #359: the favorites change only on the reader's refresh, however long
@@ -1317,7 +1429,7 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
       expect(core.boardSearchHold && core.boardSearchHold.holding).toBe(true);
       vi.advanceTimersByTime(1500);
       expect(core.boardSearchHold).toBe(null);
-      expect(hints.map((h) => h.m)).toContain("開不了信箱");
+      expect(hints.map((h) => h.m)).toContain(i18n("home_openMailFailed"));
     } finally {
       vi.useRealTimers();
     }
@@ -1395,7 +1507,7 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
         await Promise.resolve();
         vi.advanceTimersByTime(1500);
         expect(core.articleGestures.dropHomeLayer).toHaveBeenCalledWith(held);
-        expect(hints.map((h) => h.m)).toContain("開不了信箱");
+        expect(hints.map((h) => h.m)).toContain(i18n("home_openMailFailed"));
       } finally {
         vi.useRealTimers();
       }
@@ -1414,7 +1526,7 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
         await Promise.resolve();
         vi.advanceTimersByTime(1500);
         expect(core.articleGestures.dropHomeLayer).not.toHaveBeenCalled();
-        expect(hints.map((h) => h.m)).not.toContain("開不了信箱");
+        expect(hints.map((h) => h.m)).not.toContain(i18n("home_openMailFailed"));
       } finally {
         vi.useRealTimers();
       }
@@ -1498,7 +1610,7 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
     show(mainMenu());
     home.openBoardGroups();
     enqueued[0].onFail();
-    expect(hints.at(-1).m).toContain("分組討論區");
+    expect(hints.at(-1).m).toBe(i18n("home_openGroupsFailed"));
     expect(hints.at(-1).level).toBe(HINT_ERROR);
   });
 
@@ -1614,7 +1726,7 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
         vi.advanceTimersByTime(1500);
         expect(record.end).toHaveBeenCalledWith("bm", "done");
         expect(core.articleGestures.dropHomeLayer).not.toHaveBeenCalled();
-        expect(hints.map((h) => h.m)).not.toContain("開不了線上使用者名單");
+        expect(hints.map((h) => h.m)).not.toContain(i18n("home_openUsersFailed"));
       } finally {
         vi.useRealTimers();
       }
@@ -1633,7 +1745,7 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
         vi.advanceTimersByTime(1500);
         expect(core.articleGestures.dropHomeLayer).toHaveBeenCalledWith(held);
         expect(record.end).toHaveBeenCalledWith("bm", "fail");
-        expect(hints.at(-1)).toEqual({ m: "開不了線上使用者名單", level: HINT_ERROR });
+        expect(hints.at(-1)).toEqual({ m: i18n("home_openUsersFailed"), level: HINT_ERROR });
         expect(core.boardSearchHold).toBe(null);
       } finally {
         vi.useRealTimers();
@@ -1651,7 +1763,7 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
       expect(core.articleGestures.enterHomeLayer).not.toHaveBeenCalled();
       expect(core.articleGestures.dropHomeLayer).toHaveBeenCalledWith(held);
       expect(record.end).toHaveBeenCalledWith("bm", "fail");
-      expect(hints.at(-1)).toEqual({ m: "開不了線上使用者名單", level: HINT_ERROR });
+      expect(hints.at(-1)).toEqual({ m: i18n("home_openUsersFailed"), level: HINT_ERROR });
       expect(core.boardSearchHold).toBe(null);
       expect(enqueued).toHaveLength(1);
     });
@@ -1663,7 +1775,7 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
       home.openUsers();
       enqueued[0].onFail("timeout");
       expect(core.articleGestures.dropHomeLayer).toHaveBeenCalledWith(held);
-      expect(hints.at(-1)).toEqual({ m: "開不了線上使用者名單", level: HINT_ERROR });
+      expect(hints.at(-1)).toEqual({ m: i18n("home_openUsersFailed"), level: HINT_ERROR });
       expect(core.boardSearchHold).toBe(null);
       expect(core.view.navigationEnded).toHaveBeenCalled();
     });

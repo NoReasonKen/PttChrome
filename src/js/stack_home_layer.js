@@ -43,6 +43,7 @@ export class StackHomeLayer {
       onChange: fn => home.onChange(state => fn({ ...state, visible: true })),
       openBoard: () => false,
       openMail: () => false,
+      openUsers: () => false,
       openBoardGroups: () => false,
       dismiss: () => {},
       refresh: () => false
@@ -105,12 +106,12 @@ export class StackHomeLayer {
   }
 
   // The board must still be on the real dashboard. A refused open gives the
-  // dashboard's own notice, or says why when it refuses silently.
+  // dashboard's own notice.
   openTapped(core, id) {
     const home = core.homeDashboard;
     const shown = [...(home.rootElement()?.querySelectorAll(BOARD_ENTRY) || [])].some(entry => boardOf(entry) === id.board);
     if (!shown) return core.view.flashListHint?.(i18n('stack_boardGone'), STACK_NOTICE_MS);
-    if (!home.openBoard(id.board) && home.state.fetching) core.view.flashListHint?.(i18n('home_updating'), STACK_NOTICE_MS);
+    home.openBoard(id.board);
   }
 
   // Unmounted once the current task's code has run: React refuses to unmount

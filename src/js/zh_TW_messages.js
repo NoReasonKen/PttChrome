@@ -1676,6 +1676,33 @@
   "home_updating": {
     "message": "更新中…"
   },
+  "home_updatingBusy": {
+    "message": "正在更新我的最愛，請稍候…"
+  },
+  "home_updateFailed": {
+    "message": "更新我的最愛失敗"
+  },
+  "home_updateFailedNative": {
+    "message": "更新我的最愛失敗（已停在原生畫面）"
+  },
+  "home_openBoardLater": {
+    "message": "開不了看板 {0}，請稍候再試"
+  },
+  "home_openBoardFailed": {
+    "message": "開不了看板 {0}（已停在原生畫面）"
+  },
+  "home_openMailFailed": {
+    "message": "開不了信箱"
+  },
+  "home_openUsersFailed": {
+    "message": "開不了線上使用者名單"
+  },
+  "home_openGroupsLater": {
+    "message": "開不了分組討論區，請稍候再試"
+  },
+  "home_openGroupsFailed": {
+    "message": "開不了分組討論區（已停在原生畫面）"
+  },
   "home_updatedAt": {
     "message": "更新於 {time}"
   },

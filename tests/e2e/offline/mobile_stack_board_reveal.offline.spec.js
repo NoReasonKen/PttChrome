@@ -160,8 +160,9 @@ test('a Back after a tap on the revealed dashboard replaces the tap, though noth
 });
 
 // Tap Fav2 on the revealed dashboard; once the real one is shown (a finger
-// holds the swap), change it with `alter`, then swap.
-async function tapRevealedThen(page, alter) {
+// holds the swap), change it with `alter`, then swap. `opens`: the tap opens
+// the board, whose loading page keeps a copy of the dashboard under it.
+async function tapRevealedThen(page, alter, { opens = false } = {}) {
   const release = await revealDashboard(page);
   const fav = page.locator(`${HOME_LAYER} [data-home-board="Fav2"]`);
   await fav.tap();
@@ -172,7 +173,8 @@ async function tapRevealedThen(page, alter) {
   await page.evaluate(alter);
   const before = await sentCount(page);
   await contact.release({ cancel: true });
-  await expect(page.locator(HOME_LAYER)).toHaveCount(0, { timeout: 10000 });
+  if (opens) await expect(page.locator('.stackEntryLoading').first()).toBeAttached();
+  else await expect(page.locator(HOME_LAYER)).toHaveCount(0, { timeout: 10000 });
   return before;
 }
 
@@ -186,10 +188,11 @@ test('a board tapped on the revealed dashboard but gone from the real one gives 
   expect((await sentSince(page, before)).join('')).not.toContain('s');
 });
 
-test('a board tapped on the revealed dashboard while the real one is updating says so and opens nothing', async ({ page }) => {
-  const before = await tapRevealedThen(page, () => window.__app.homeDashboard._set({ fetching: true }));
-  await expect(page.locator('.ListHint')).toHaveText('Updating…');
-  await page.waitForTimeout(1000); // sleep-ok: proves no board search is sent afterwards
+test('a board tapped on the revealed dashboard while the real one reads 好讀我的最愛 stops the read, and searches only from the main menu', async ({ page }) => {
+  const before = await tapRevealedThen(page, () => { window.__readStarted = window.__app.homeDashboard.fetchFavorites(); }, { opens: true });
+  const read = await page.evaluate(() => ({ started: window.__readStarted, fetching: window.__app.homeDashboard.state.fetching }));
+  expect(read).toEqual({ started: true, fetching: false });
+  await page.waitForTimeout(1000); // sleep-ok: proves no board search is sent before PTT answers the read
   expect((await sentSince(page, before)).join('')).not.toContain('s');
 });
 

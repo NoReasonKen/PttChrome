@@ -44,10 +44,19 @@ export class StackEntry extends SlidingPage {
       if ([3, 5, 6].includes(core.buf.pageState) && !core.boardNoteSkip?.active) this.answered();
     };
     core.buf.addEventListener('screenSettled', this.settled);
-    // An unknown outcome retains the normal fallback, but it must not uncover
-    // a notice another bounded navigation owner is still handling.
+    this.restartBound();
+  }
+
+  // The bound on PTT's answer, counted from the open's first key. An unknown
+  // outcome retains the normal fallback, but it must not uncover a notice
+  // another bounded navigation owner is still handling, nor PTT's way back to
+  // the main menu, which the open starts from (home_dashboard.js, #472).
+  restartBound() {
+    if (!this.loading) return;
+    clearTimeout(this.bound);
+    const { core } = this;
     const timeout = () => {
-      if (this.loading && core.boardNoteSkip?.active) {
+      if (this.loading && (core.boardNoteSkip?.active || core.homeDashboard?.leavesFavorites?.())) {
         this.bound = setTimeout(timeout, HANDOFF_REACH_POLL_MS);
         return;
       }
