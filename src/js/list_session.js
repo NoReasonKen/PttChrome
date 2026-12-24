@@ -1734,6 +1734,12 @@ ListSession.prototype = {
     // stopped a movie) can be read here before it settles and taken back
     // without the held board: rebuilt and refilled, with a jump sent behind it.
     if (!landed && screenPageHolding(this._core)) return;
+    // PTT's answer is still being taken in: the clock below starts at the last
+    // settle, so it does not know of it, and the page help is read over would
+    // be rebuilt from it before that settle gives the list back with its rows
+    // (help_menu._detached). Measured again once the frame has settled.
+    if (!landed && this._termBuf.hasPendingServerFrame?.(this._termBuf.settleSnapshot?.serverWrites ?? 0))
+      return this._scheduleResumeProbe();
     // 洞 3：畫面與使用者都要靜止。還沒靜置滿就補排剩下的時間（不是輪詢）。
     const quietSince = Math.max(this._lastServerActivityAt, this._lastUserByteAt);
     const waited = performance.now() - quietSince;

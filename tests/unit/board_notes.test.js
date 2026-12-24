@@ -584,6 +584,7 @@ describe("the list session's quiet probe while the page holds the list", () => {
       _lastServerActivityAt: -Infinity,
       _lastUserByteAt: -Infinity,
       _queue: { inFlightKind: null },
+      _termBuf: {},
       _collectFacts: () => ({ kind: "clean-list" }),
       _settleEvent: () => ({}),
       _scheduleResumeProbe: vi.fn(),
