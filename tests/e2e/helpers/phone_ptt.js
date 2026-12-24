@@ -45,8 +45,11 @@
 //   list's).
 // - The main menu (menu.c#domenu, `home`): what the home dashboard sits on.
 //   Ctrl-Z f opens 原生我的最愛 (menu.c#ZA_Select), q or ← there goes back to
-//   the menu; `s` asks for a board name (bbs.c#do_select's prompt on row 2,
-//   completing it the way name.c does: Space lists the boards it could be),
+//   the menu; Ctrl-Z m the mail list and Ctrl-Z u the online users, each one
+//   short page whose rows only move the cursor (helpers/mail_box.js and
+//   helpers/user_list.js hold the full ones), and Ctrl-Z c the class root of
+//   `lists`' class rows; ← goes back from each; `s` asks for a board name
+//   (bbs.c#do_select's prompt on row 2, completing it the way name.c does: Space lists the boards it could be),
 //   Enter there, or `s<board>` Enter in one send, enters the board, and ← on
 //   its article list comes back to the menu.
 // - A board with a running poll (`polls`, or several polls in `pollSets`):
@@ -453,6 +456,44 @@ function pttModel(opts) {
     return d + at(2, width(BOARD_PROMPT) + state.typed.length + 1);
   };
 
+  // The mail list and the online users Ctrl-Z m and u open from the main
+  // menu: one short page each, laid out as helpers/mail_box.js and
+  // helpers/user_list.js lay them out.
+  const MAILS = [['alice', '10/28', '週末聚餐的時間'], ['bob', '10/30', '社團的會議記錄'], ['carol', '11/02', '借書的事情']];
+  const USERS = ['user001', 'user002', 'user003', 'user004'];
+  const pageRows = { mailList: MAILS.length, userList: USERS.length };
+  const mailListFrame = () => {
+    let d = '\x1b[H\x1b[2J';
+    d += at(1) + REV + pad('【郵件選單】              批踢踢實業坊                看板《Test》', 80) + OFF;
+    d += at(2) + '[←]離開 [→]閱讀 [R]回信 [x]轉寄 [d]刪除 [^P]寄信 [h]說明';
+    d += at(3) + REV + pad('  編號   日 期 作 者          信  件  標  題', 54) + '[外信:開] (容量:3/200篇) ' + OFF;
+    MAILS.forEach(([from, date, title], i) => {
+      d += at(4 + i) + (i + 1 === state.pageCursor ? '>' : ' ') + String(i + 1).padStart(5) + '   ' + date.padEnd(6) + from.padEnd(15) + '◇ ' + title;
+    });
+    d += at(rowsNow()) + REV + pad(' 信件列表  (R)回信 (x)站內轉寄 (d)刪信 (^P)寄發新信', 70) + '(h)說明 ' + OFF;
+    return d + at(3 + state.pageCursor);
+  };
+  const userListFrame = () => {
+    let d = '\x1b[H\x1b[2J';
+    d += at(1) + '\x1b[1;37;44m' + pad('【休閒聊天】', 33) + '批踢踢實業坊    ' + pad('看板《SomeBoard》', 30) + OFF;
+    d += at(2) + ' 排序:[朋友] 站上:44 朋友:0 與我為友:0 板友:0 壞人:0';
+    d += at(3) + '\x1b[30;47m' + pad('   編號 P 代號         暱稱              故鄉             動態              發呆', 80) + OFF;
+    USERS.forEach((id, i) => {
+      d += at(4 + i) + (i + 1 === state.pageCursor ? '>' : ' ') + String(i + 1).padStart(6) + '   ' + pad(id, 13) + pad('暱稱', 18) + pad('某地', 17) + pad('閱讀文章', 17) + "0'03".padStart(5);
+    });
+    d += at(rowsNow()) + '\x1b[34;46m 休閒聊天 \x1b[30;47m ' + '(w)丟水球 (q)查詢 (→)聊天 (m)寄信 (Tab)排序       (←)離開 (h)說明  ' + OFF;
+    return d + at(3 + state.pageCursor);
+  };
+  const onPageList = token => {
+    const last = pageRows[state.surface];
+    if (token === LEFT || token === 'e') state.surface = 'menu';
+    else if (/^\d+\r$/.test(token)) state.pageCursor = Math.min(Math.max(1, parseInt(token, 10)), last);
+    else if (token === '\x1b[A') state.pageCursor = Math.max(1, state.pageCursor - 1);
+    else if (token === '\x1b[B') state.pageCursor = Math.min(last, state.pageCursor + 1);
+    else if (token === '\x1b[4~' || token === '$') state.pageCursor = last;
+    else if (token === '\x1b[1~') state.pageCursor = 1;
+  };
+
   // The help screen over a list, its cursor on the page's first row.
   const helpPage = () => rowsNow() - 3;
   const helpPages = () => Math.ceil(opts.helpItems.length / helpPage());
@@ -475,7 +516,7 @@ function pttModel(opts) {
     else if (token === LEFT || token === 'q') state.surface = help.from;
   };
 
-  // surface: menu | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
+  // surface: menu | mailList | userList (`pageCursor`) | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
   // articleList | article (`info`: its Q box) | listInfo | query |
   // markReadPrompt | searchPrompt | listBox (`box`: its text) |
   // help (`help`: the list it is over and its page). `stack`: the
@@ -485,8 +526,8 @@ function pttModel(opts) {
   const top = () => state.stack[state.stack.length - 1];
   const state = {
     stack: opts.home ? [] : [{ kind: opts.kind, rows: [...opts.rows], cursor: opts.cursor, counts: opts.counts }],
-    surface: opts.home ? 'menu' : 'boardList', board: null, boardFrom: 'boardList', open: null, typed: '', queryUser: null,
-    sent: [], hold: false, held: [], reorders: 0, za: false, listing: null, promptFrom: 'menu'
+    surface: opts.home ? 'menu' : 'boardList', board: null, boardFrom: 'boardList', open: null, typed: '', queryUser: null, favCursor: opts.home?.cursor || 1,
+    sent: [], hold: false, held: [], reorders: 0, za: false, listing: null, promptFrom: 'menu', pageCursor: 1
   };
   if (opts.board) {
     state.board = boardOf(opts.board);
@@ -504,6 +545,8 @@ function pttModel(opts) {
   const frame = () => encode('') + (
     listPrompt() ? articleListFrame() + encode(boardPromptFrame())
       : state.surface === 'help' ? encode(helpFrame())
+      : state.surface === 'mailList' ? encode(mailListFrame())
+      : state.surface === 'userList' ? encode(userListFrame())
       : state.surface === 'menu' || state.surface === 'boardPrompt' ? encode(menuFrame())
       : state.surface === 'poll' ? encode(pollFrame(state.board.name))
       : state.surface === 'notePager' ? encode(notePagerFrame(state.board.name))
@@ -660,8 +703,19 @@ function pttModel(opts) {
     if (state.za) {
       state.za = false;
       if (token === 'f') {
-        state.stack.push({ kind: 'fav', rows: [...opts.home.favorites], cursor: 1, counts: false });
+        state.stack.push({ kind: 'fav', rows: [...opts.home.favorites], cursor: state.favCursor, counts: false });
         state.surface = 'boardList';
+        if (opts.holdFirstRead) state.hold = true;
+        opts.holdFirstRead = false;
+      } else if (token === 'c') {
+        state.stack.push({ kind: 'classroot', rows: Object.keys(opts.lists).filter(title => /^Group/.test(title)), cursor: 1, counts: false });
+        state.surface = 'boardList';
+      } else if (token === 'm') {
+        state.surface = 'mailList';
+        state.pageCursor = MAILS.length;
+      } else if (token === 'u') {
+        state.surface = 'userList';
+        state.pageCursor = 1;
       }
       return;
     }
@@ -732,7 +786,9 @@ function pttModel(opts) {
     } else if (token === LEFT || (token === 'q' && state.stack.length > (opts.home ? 0 : 1))) {
       // 原生我的最愛 opened from the main menu goes back to it.
       if (opts.home && state.stack.length === 1) {
-        state.stack.pop();
+        // PTT keeps its cursor in 原生我的最愛 for the next time it opens.
+        const left = state.stack.pop();
+        if (left.kind === 'fav') state.favCursor = left.cursor;
         state.surface = 'menu';
       } else if (state.stack.length > 1) {
         state.stack.pop();
@@ -815,6 +871,7 @@ function pttModel(opts) {
       case 'vmsg': state.surface = 'boardList'; return;
       case 'keyword': if (token === '\r') state.surface = 'boardList'; return;
       case 'menu': onMenu(token); return;
+      case 'mailList': case 'userList': onPageList(token); return;
       case 'boardPrompt': onBoardPrompt(token); return;
       case 'note': state.surface = 'articleList'; return;
       case 'poll': onPoll(token); return;
@@ -865,6 +922,8 @@ function pttModel(opts) {
   };
   window.__phonePtt = {
     state, boards, boardOf, aidOf,
+    setLatency: ms => { opts.latency = ms; },
+    setFavorites: rows => { opts.home.favorites = rows; },
     // A new connection after a login: PTT is on the main menu, nothing opened,
     // and it asks each poll question again (bnote_lastbid is per connection).
     newSession: () => {
@@ -876,7 +935,7 @@ function pttModel(opts) {
     },
     // PTT's list the reader is on, as it stands now: the innermost board
     // list's rows, or the open board's articles.
-    rows: () => (state.board && (listPrompt() || !['boardList', 'menu', 'boardPrompt'].includes(state.surface)) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
+    rows: () => (state.board && (listPrompt() || !['boardList', 'menu', 'boardPrompt', 'mailList', 'userList'].includes(state.surface)) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
     // New articles at the end of a board (posted meanwhile).
     post: (name, n) => { const b = boardOf(name); for (let i = 0; i < n; i++) b.articles.push(b.make()); },
     // PTT changes the board list the reader started on.
@@ -984,10 +1043,13 @@ const readerSees = page => page.evaluate(() => window.__readerSees());
 // - `home`: `{ favorites }`, start on the main menu with the home dashboard
 //   over it, which reads 原生我的最愛 (these board names) the way it does on
 //   the phone; `kind` and `rows` are then unused.
-// - `latency`: PTT's answer time in ms.
+//   `home.cursor`: where PTT's cursor stands in 原生我的最愛 (default 1).
+// - `holdFirstRead`: return while the dashboard's first read of 原生我的最愛
+//   waits for PTT's answer to Ctrl-Z f, which is held (`home` worlds).
+// - `latency`: PTT's answer time in ms (setLatency changes it later).
 async function bootPhonePtt(page, {
   kind = 'class', rows = ['TestBoard'], lists = {}, cursor = 1, counts = false,
-  board = null, boards = {}, boardSize = 30, notes = [], polls = [], home = null, latency = 30,
+  board = null, boards = {}, boardSize = 30, notes = [], polls = [], home = null, latency = 30, holdFirstRead = false,
   pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = []
 } = {}) {
   await usePhone(page);
@@ -1001,8 +1063,12 @@ async function bootPhonePtt(page, {
   };
   await page.evaluate(pttModel, {
     kind, rows, lists, cursor, counts, board, boards, boardSize, notes, polls, pollSets, pollNotes, voteErrors, voteCaptcha,
-    home: home && { favorites: home.favorites, menu }, latency, helpItems: HELP_ITEMS
+    home: home && { favorites: home.favorites, cursor: home.cursor || 1, menu }, latency, holdFirstRead, helpItems: HELP_ITEMS
   });
+  if (holdFirstRead) {
+    await expect.poll(() => heldAnswers(page), { timeout: 20000 }).toBeGreaterThan(0);
+    return;
+  }
   await (home ? homeQuiet(page, home.favorites.length) : board ? articleListQuiet(page) : boardListQuiet(page));
 }
 
@@ -1068,6 +1134,12 @@ const pollHintText = async (page, board, { native = false } = {}) => {
 const POLL_HINT = /正在進行投票|is running a poll/;
 
 // ---- Holding PTT's answers ---------------------------------------------------
+
+// PTT takes `ms` for each answer from now on.
+const setLatency = (page, ms) => page.evaluate(ms => { window.__phonePtt.setLatency(ms); }, ms);
+
+// 原生我的最愛 holds these boards from now on (`home` worlds).
+const setFavorites = (page, rows) => page.evaluate(rows => { window.__phonePtt.setFavorites(rows); }, rows);
 
 async function holdPtt(page) {
   await page.evaluate(() => { window.__phonePtt.state.hold = true; });
@@ -1553,7 +1625,7 @@ async function swipeBack(page) {
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
-  holdPtt, releasePtt, holdFrom, stopLimits, heldAnswers, sentCount, sentSince, quiet,
+  setLatency, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, heldAnswers, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,

@@ -90,13 +90,6 @@ const aidOfArticle = (page, board, n) => page.evaluate(([board, n]) => {
   return p.aidOf(p.boardOf(board), p.boardOf(board).articles[n - 1]);
 }, [board, n]);
 
-// The agent tool's board entry (agent_tools.js, aidNavigation.startBoard) runs
-// from the dashboard here, so the main menu it passes is painted on the grid,
-// which the guard reports. The route is what the test checks, so the guard is
-// off while it runs.
-const guardOff = page => page.evaluate(() => { window.__nativeGridGuard.loggedIn = false; });
-const guardOn = page => page.evaluate(() => { window.__nativeGridGuard.loggedIn = true; window.__nativeGridGuard.reset(); });
-
 async function startOnDashboard(page) {
   await boot(page);
   await expect.poll(async () => (await homeSees(page))?.boards).toEqual(['Polled', 'Other']);
@@ -104,13 +97,11 @@ async function startOnDashboard(page) {
 
 test('the agent tool\'s board entry (nothing in the app screens starts it) ends on the list with the hint, one Ctrl-C', async ({ page }) => {
   await startOnDashboard(page);
-  await guardOff(page);
   await page.evaluate(() => { window.__done = null; window.__app.aidNavigation.startBoard('Polled', {}, r => { window.__done = r; }); });
   await expect.poll(() => page.evaluate(() => window.__done)).toEqual({ ok: true });
   await pttOn(page, 'articleList', 'Polled');
   await routeHintThenPollHint(page, '已進入 Polled', 1200);
   await declined(page, 'Polled', 1);
-  await guardOn(page);
 });
 
 // With easy reading off the reader is on PTT's own screens already: the hint
@@ -119,8 +110,6 @@ test('the agent tool\'s board entry (nothing in the app screens starts it) ends 
 test('the board entry with easy reading off: one Ctrl-C, the short poll hint only', async ({ page }) => {
   await startOnDashboard(page);
   await ptt.applyPrefs(page, { enableEasyReading: false });
-  // Native screens are expected with easy reading off: the guard does not apply.
-  await guardOff(page);
   await page.evaluate(() => { window.__done = null; window.__app.aidNavigation.startBoard('Polled', {}, r => { window.__done = r; }); });
   await expect.poll(() => page.evaluate(() => window.__done)).toEqual({ ok: true });
   await pttOn(page, 'articleList', 'Polled');
