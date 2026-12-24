@@ -9,19 +9,18 @@ import { D1Store } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
 import { T0, siteFor, fakePtt, clockSleep, runRound } from "./fixtures.js";
 
-const TABLES = ["lease", "job", "seen", "detail", "detail_board", "headline", "popularity"];
+const TABLES = ["lease", "job", "seen", "detail_board", "headline", "popularity"];
 
 let mf;
 let raw;
-// SQL 檔的每個語句依序跑一次（部署時的 d1 execute --file schema.sql 等）。
-async function runSqlFile(path) {
-  const sql = readFileSync(new URL(path, import.meta.url), "utf8")
+// schema.sql 的每個語句依序跑一次（部署時的 d1 execute --file schema.sql）。
+async function applySchema() {
+  const sql = readFileSync(new URL("../schema.sql", import.meta.url), "utf8")
     .split("\n")
     .filter((l) => !l.startsWith("--"))
     .join("\n");
   for (const s of sql.split(";").map((s) => s.trim()).filter(Boolean)) await raw.prepare(s).run();
 }
-const applySchema = () => runSqlFile("../schema.sql");
 beforeAll(async () => {
   mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", d1Databases: { DB: "test" } }));
   raw = await mf.getD1Database("DB");
@@ -32,7 +31,7 @@ beforeEach(async () => {
   await raw.batch([...TABLES.map((t) => raw.prepare(`DELETE FROM ${t}`)), raw.prepare("INSERT INTO lease (id, until) VALUES (1, 0)")]);
 });
 
-// 包一層 D1：依 SQL 開頭（「INSERT INTO seen」「UPDATE lease」「DELETE FROM detail」…）累計 rows_written，
+// 包一層 D1：依 SQL 開頭（「INSERT INTO seen」「UPDATE lease」「DELETE FROM seen」…）累計 rows_written，
 // calls 數 D1 呼叫（subrequest：一個 batch 算 1 次）。job 的寫入：cron 的 child 是「INSERT INTO job」（以 lease 為條件），
 // 不傳 lease 的 tick（測試的 runRound）是「INSERT OR REPLACE」。
 function metered(db) {
@@ -333,36 +332,10 @@ describe("D1Store（本機 D1）", () => {
     expect(await rows()).toEqual(seeded);
   });
 
-  test("one-time/detail-board-copy.sql：detail 裡 24 小時內抓過的計數複製成一板一列；已有的板不動、重跑不變", async () => {
-    // 檔案用 SQLite 的 now 算 24 小時：測試資料跟著真的時間。
-    const now = Math.floor(Date.now() / 1000);
-    const slot = Math.floor(now / ROUND_SEC) * ROUND_SEC;
-    const f = (posted, hex = "ABC") => `M.${posted}.A.${hex}`;
-    const ins = (board, file, push, round, gone = null) =>
-      raw
-        .prepare("INSERT INTO detail (board, file, push, boo, arrow, detail_round, gone_round) VALUES (?1, ?2, ?3, 1, 2, ?4, ?5)")
-        .bind(board, file, push, round, gone);
-    await raw.batch([
-      ins("S", f(now - 3600), 10, slot),
-      ins("S", f(now - 7200), 20, slot - ROUND_SEC),
-      ins("S", f(now - WINDOW_SEC - 600), 30, slot - ROUND_SEC), // 超過 24 小時：不複製
-      ins("S", f(now - 600, "DEF"), null, null, slot), // 只有 404 的紀錄：不複製
-      ins("T", f(now - 60), 5, slot),
-    ]);
-    // U：新程式已經寫過（不被舊資料蓋掉）
-    await raw.prepare("INSERT INTO detail_board (board, round, v) VALUES ('U', 1, '{}')").run();
-    await raw.batch([ins("U", f(now - 60), 7, slot)]);
-    const rows = async () =>
-      (await raw.prepare("SELECT board, round, v FROM detail_board ORDER BY board").all()).results.map((r) => ({ ...r, v: JSON.parse(r.v) }));
-    await runSqlFile("../one-time/detail-board-copy.sql");
-    const want = [
-      { board: "S", round: slot, v: { [f(now - 3600)]: [10, 1, 2, slot], [f(now - 7200)]: [20, 1, 2, slot - ROUND_SEC] } },
-      { board: "T", round: slot, v: { [f(now - 60)]: [5, 1, 2, slot] } },
-      { board: "U", round: 1, v: {} },
-    ];
-    expect(await rows()).toEqual(want);
-    await runSqlFile("../one-time/detail-board-copy.sql");
-    expect(await rows()).toEqual(want);
+  test("schema.sql 建的表就是 TABLES 那些；重跑不會多出表（2026-12-24 DROP 的 detail 不會再建回來）", async () => {
+    await applySchema();
+    const { results } = await raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\' ORDER BY name").all();
+    expect(results.map((r) => r.name)).toEqual([...TABLES].sort());
   });
 
   test("只讀發文在 24 小時內的內文計數（檔名依字串比較就是依發文時間），跟記憶體 store 一樣", async () => {
@@ -407,8 +380,6 @@ describe("D1Store（本機 D1）", () => {
   test("prune：刪本輪沒處理的板（keep 以外）的別輪頭條、別輪的搜尋頁、24 小時沒再寫的板的內文計數、24 小時前的人氣紀錄", async () => {
     const store = new D1Store(raw);
     const round = 1_800_000_000;
-    // 舊的 detail 表（退回舊版用）不動
-    await raw.prepare("INSERT INTO detail (board, file, push, boo, arrow, detail_round) VALUES ('S', 'old', 1, 0, 0, 1)").run();
     await store.commit([
       { type: "seen", board: "S", page: 1, round, rows: [] },
       { type: "seen", board: "S", page: 2, round: round - ROUND_SEC, rows: [] },
@@ -427,7 +398,6 @@ describe("D1Store（本機 D1）", () => {
     const all = async (sql) => (await raw.prepare(sql).all()).results;
     expect(await all("SELECT board, page FROM seen")).toEqual([{ board: "S", page: 1 }]);
     expect(await all("SELECT board FROM detail_board")).toEqual([{ board: "S" }]);
-    expect(await all("SELECT file FROM detail")).toEqual([{ file: "old" }]);
     expect(await all("SELECT board FROM headline ORDER BY board")).toEqual([{ board: "K" }, { board: "S" }]);
     expect(await all("SELECT board, slot FROM popularity")).toEqual([{ board: "S", slot: round - WINDOW_SEC + ROUND_SEC }]);
   });

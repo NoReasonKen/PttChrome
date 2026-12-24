@@ -8,8 +8,8 @@
 // - 搜尋結果一頁一列（seen，rows 是 JSON），不再每篇文章一列：原本每輪每篇都因 seen_round 改變重寫一次，
 //   約 980 列／輪，改成約等於搜尋頁數。
 // - 內文計數一板一列（detail_board，v 是 { 檔名: [推, 噓, →, 哪一輪抓的] }）：抓到的先放在 job，這板 finish 時
-//   寫一次，不是一篇一列（以前的 detail 表約 490 列／輪）。舊的 detail 表不再讀寫，留著當退回舊版的資料。
-// - seen／detail／headline 用 ON CONFLICT DO UPDATE 而不是 INSERT OR REPLACE：主鍵不是 INTEGER 的表另有
+//   寫一次，不是一篇一列（以前一篇一列約 490 列／輪）。
+// - seen／headline 用 ON CONFLICT DO UPDATE 而不是 INSERT OR REPLACE：主鍵不是 INTEGER 的表另有
 //   主鍵索引，REPLACE 和插新列都算 2 列，原地更新只算 1 列（本機 miniflare 實測）。
 //   detail_board 用 WITHOUT ROWID（沒有另外的主鍵索引），插新列也只算 1 列。
 //   job 的主鍵是 INTEGER（就是 rowid），REPLACE 只算 1 列，不用改。
@@ -220,7 +220,7 @@ export class D1Store {
           db.prepare("DELETE FROM popularity WHERE slot <= ?1").bind(op.historyBefore),
           // 頁數比上一輪少時，多出來的舊頁。
           db.prepare("DELETE FROM seen WHERE round <> ?1").bind(op.round),
-          // 24 小時沒再寫的板（舊的 detail 表不動）。
+          // 24 小時沒再寫的板。
           db.prepare("DELETE FROM detail_board WHERE round < ?1").bind(op.detailBefore),
         ];
       case "job": {

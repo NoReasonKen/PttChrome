@@ -629,7 +629,7 @@ function giveUp(task, job, at) {
 const FETCHING = new Set(["hot", "search", "detail"]);
 
 // 內文頁（解碼後）的大小：2026-12-06 實抓 68 頁，約 10,000 B ＋ 每則推文（推＋噓＋→）245 B（R² 0.99，
-// 推文數取 detail 表存的計數）；看過最大的約 360 KB。
+// 推文數取 D1 存的內文計數）；看過最大的約 360 KB。
 export const PAGE_BASE_BYTES = 10_000;
 export const PAGE_BYTES_PER_COMMENT = 245;
 export const pageBytes = (n) => PAGE_BASE_BYTES + PAGE_BYTES_PER_COMMENT * n;

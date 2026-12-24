@@ -140,8 +140,8 @@ top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善（
     同一次 flush 刪掉 `job.counts[板]`。這板本輪沒抓到內文 ⇒ 不寫。finish 放棄了的板（重試 3 次都失敗），publish 把
     `job.counts` 裡剩的用 `json_patch` 加進那板的列（只加不刪），下一輪抓的內文跟以前一篇一列、抓到就寫的時候一樣。
     發布時刪掉 24 小時沒再寫的板（`DETAIL_KEEP_SEC`）。讀的時候只解析發文在本輪 24 小時內的（`detailFloor`：
-    檔名的 10 位秒數依字串比較就是依發文時間）。舊的一篇一列的 `detail` 表不再讀寫，留著當退回舊版的資料
-    （確定不退回之後再 `DROP TABLE detail`）。
+    檔名的 10 位秒數依字串比較就是依發文時間）。以前一篇一列的 `detail` 表已在 2026-12-24 從正式環境 `DROP`，
+    `schema.sql` 也拿掉了；退回 2026-12-16 之前的版本要先自己建回那個表。
   - `headline` 也改用 upsert；原本每篇一列的 `article` 表已在正式環境的 D1 手動 `DROP TABLE article`，
     `schema.sql` 也拿掉了。
   - parent 的 `acquire`：一個 batch 裡讀 lease 原本的 `until`（看上一分鐘有沒有正常放）、
@@ -217,7 +217,7 @@ top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善（
     （新）」、1 個 task）；落在舊 isolate 的第一個 child 平均 2.3 ms，照舊做。之後幾次「新」的呼叫照舊多算
     `YOUNG_CPU_MS`。代價：這種 cron（3.5 天約 800 次）少做第一個 child 原本的約 1 個 task。
   - detail 也先預估：fetch 0.5＋每 MB 4 × 內文頁大小。2026-12-06 實抓 68 頁，解碼後的大小約
-    10,000 B＋245 B ×（推＋噓＋→）（R² 0.99，推文數取 `detail` 表存的計數；看過最大的約 360 KB ≈ 2ms）。
+    10,000 B＋245 B ×（推＋噓＋→）（R² 0.99，推文數取 D1 存的內文計數；看過最大的約 360 KB ≈ 2ms）。
     pick 替每個 detail 帶推文數 `n`（`{ t: "detail", b, f, n }`）：抓過內文 ⇒ 上次的 推＋噓＋→；沒抓過 ⇒ 列表推文分數
     當下限（爆 ＝ 100）。舊版 job 的 detail 沒有 `n` ⇒ 當 0；舊版程式不看 `n`。所以大的爆文頁不會在預算快用完時
     才開始，留給下一個有完整預算的 child。hot／search 仍是 0（做完再看估計）：一輪只有 1 個 hot，搜尋頁大小差不多。
@@ -254,7 +254,7 @@ top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善（
       12–15 時 −0.11～＋0.02、16 時（台灣 0 時）−0.24。
     - 估計變低（每個 child 會多做 task）、detail 先預估（會少做），預算的目的是讓每個 child 的實際負載維持原樣，
       所以照舊版的 task 數重調。用 2026-12-06 16:35 UTC 的 D1 快照（41 板、831 篇內文計數；內文頁 10,000 B＋
-      245 B ×（推＋噓＋→），推文數取 `detail` 表）以記憶體 store 跑真的 `tick`／`fanOut`：接著快照的兩輪
+      245 B ×（推＋噓＋→），推文數取 D1 存的內文計數）以記憶體 store 跑真的 `tick`／`fanOut`：接著快照的兩輪
       （第一、二輪），以及從空的 store 開始、全部到期的一輪（冷啟動）。isolate 呼叫次數照 log 的順序。
       舊版在這個模擬裡跟正式環境對得上：正式環境 10 輪每個 child 2.02–2.31 個 task（平均 2.19）、只做 detail 的
       child 2.61 個、一輪 13–22 分鐘、約 226 個 child；模擬 2.16／2.04 個、2.57／2.54 個、16／15 分鐘、231／212 個。
@@ -305,24 +305,6 @@ npx wrangler deploy
 接手時只要讀法和舊程式有一點不同（例如 child 結束時釋放租約的方式），某些板這一輪的頭條就可能掉或延後，
 而且很難事先測。改 schema 的版本照舊：先 `d1 execute --remote --file schema.sql`（只會新增表）再 deploy，
 這一步同樣在兩輪之間做。
-
-2026-12-16 lease 一分鐘一個、內文計數一板一列、relay 的部署（在 `proxy/ptt-headlines-worker` 執行）：
-
-```bash
-npx wrangler d1 execute ptt-headlines --remote --file schema.sql   # 建 detail_board（只會新增表）
-# 等 /api/status 出現 finishedAt（離下一個整點或半點至少 2 分鐘）之後：
-npx wrangler d1 execute ptt-headlines --remote --file one-time/detail-board-copy.sql   # 舊 detail 表 24 小時內的計數複製成一板一列
-npx wrangler deploy
-```
-
-- 複製只寫還沒有列的板（`ON CONFLICT DO NOTHING`），約 40 列，重跑安全；複製要在 deploy 之前、兩輪之間做，
-  不然新版的第一輪會把所有候選文章當成沒抓過、全部重抓（一輪變長，不掉資料）。
-- 部署後的第一輪看 Workers Logs：每分鐘一行「cron：」、大多帶「relay 叫了其中 N 次」、沒有「lease 被拿走」或
-  「relay 失敗」；每個 Ticker 呼叫的 CPU 跟以前差不多（child 平均約 3 ms）；`/api/status` 的請求數照常增加、
-  一輪約 10–11 分鐘做完；`SELECT board, round FROM detail_board` 本輪有處理的板 `round` 是本輪。
-- 退回舊版：直接 deploy 舊版。舊版讀的是 `detail` 表，部署後就沒再寫，所以退回後的第一輪把那之後到期的內文
-  全部重抓一次（一輪變長，不掉資料）；`detail_board` 留著不用動。舊版看到新版放的 lease（0、-1、或還沒過期的值）
-  都相容：最多等一分鐘。
 
 2026-12-14 新增 `popularity` 表（24 小時人氣紀錄）的部署：
 
