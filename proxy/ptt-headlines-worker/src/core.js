@@ -110,6 +110,15 @@ export const SKEW_MS = 50;
 // 內文計數（detail_board 表，一板一列）留多久：publish 時刪掉最後一次寫入早於本輪 − DETAIL_KEEP_SEC 的板。
 // 24 小時內的文章一定在這段時間內抓過（最長間隔 120 分鐘），所以最後一次的計數一直用得到。
 export const DETAIL_KEEP_SEC = 24 * 3600;
+// 每輪紀錄（history 表：每板每輪一列，historyOf）留多久。publish 時刪掉更舊的。
+export const RECORD_KEEP_SEC = 30 * 24 * 3600;
+// D1 免費方案一個資料庫最多 500 MB，滿了連頭條都寫不進去。資料庫超過 RECORD_SHRINK_BYTES ⇒ 紀錄留的時間照比例縮短，
+// 到 RECORD_STOP_BYTES 只留本輪的（recordKeepSec）。
+export const RECORD_SHRINK_BYTES = 400e6;
+export const RECORD_STOP_BYTES = 480e6;
+// finish 建一板的紀錄、序列化、交給 D1，每篇候選文章多花的 CPU（ms）。本機 --jitless 用 C_Chat 200 篇、Gossiping 180 篇
+// 的真實資料量：一板約 0.21 ms（每篇 0.0011），剛起來時約 0.33 ms；取約兩倍當餘裕。
+export const RECORD_CAND_MS = 0.002;
 // 每段搜尋最多翻幾頁。
 export const MAX_SEARCH_PAGES = 30;
 // 連續幾板搜尋整個失敗（一頁都沒搜到）就當 ptt.cc 掛了：本輪其餘的板不搜、保留上一輪頭條，這一輪直接 publish。
@@ -382,6 +391,28 @@ export function buildHeadline({ cands, prev = [], size, now }) {
   );
 }
 
+// 資料庫大小 size（bytes，D1 的 meta.size_after；不知道 ⇒ 當沒超過）時，每輪紀錄留幾秒。只看目前的大小、不記狀態：
+// 大小停在哪裡，留的時間就固定在對應的長度，不會一輪一輪越刪越多。
+export function recordKeepSec(size) {
+  if (!(size > RECORD_SHRINK_BYTES)) return RECORD_KEEP_SEC;
+  return Math.floor(RECORD_KEEP_SEC * Math.max(0, (RECORD_STOP_BYTES - size) / (RECORD_STOP_BYTES - RECORD_SHRINK_BYTES)));
+}
+
+// 一板一輪的紀錄（history 表的 v；欄位說明見 docs/ptt-headlines.md「每輪紀錄」）。items：buildHeadline 的結果。
+// c：全部候選文章，內文計數的年齡以輪計（0 ＝本輪抓的，沒抓過 ⇒ 計數和年齡都是 null）。
+// h：頭條的順序。≥ 0 是 c 的第幾篇；負數是超過 24 小時、沿用舊分子的文章：-1 是 x 的第 0 篇、-2 是第 1 篇……
+export function historyOf({ cands, items, nuser, size, s, round, now }) {
+  const at = new Map(cands.map((c, i) => [c.file, i]));
+  const x = [];
+  const h = items.map((it) => {
+    if (!it.cached) return at.get(it.file);
+    x.push([it.file, it.num, it.title]);
+    return -x.length;
+  });
+  const c = cands.map((r) => [r.file, r.nrec, r.push, r.boo, r.arrow, r.detailRound == null ? null : (round - r.detailRound) / ROUND_SEC, r.title]);
+  return { t: now, n: nuser, z: size, s: s ?? null, c, h, x };
+}
+
 export const searchUrl = (board, page, min) => `${PTT}/bbs/${board}/search?page=${page}&q=recommend%3A${min}`;
 export const articleUrl = (board, file) => `${PTT}/bbs/${board}/${file}.html`;
 
@@ -506,8 +537,9 @@ const HANDLERS = {
 
   // 寫這板的內文計數（D1 那列疊上本輪 job.counts 裡的，只留發文在 24 小時內的），清掉 job.counts[b]：兩個在同一次
   // flush 寫進 D1（寫入在前、job 在後）。這板本輪沒抓到內文 ⇒ 不寫（那列沒變）。
-  async finish({ b }, { store, job, rowsRead, ops }) {
-    const { nuser, size, cls, title } = job.boards[b];
+  // 同一次 flush 也寫這板本輪的紀錄（history）。搜尋整個失敗的板沒有 finish ⇒ 本輪沒有紀錄。
+  async finish({ b }, { store, job, rowsRead, cpu, ops }) {
+    const { nuser, size, cls, title, s } = job.boards[b];
     // 還沒寫進 D1 的寫入、candidates 和上一輪頭條一次（一個 D1 呼叫）。
     const data = await store.finishData(b, job.slot, ops);
     const { cands, entries, merged } = candidatesOf(data, job, b);
@@ -523,16 +555,20 @@ const HANDLERS = {
       const keep = Object.fromEntries(Object.entries(merged).filter(([f]) => f >= floor));
       out.push({ type: "detailBoard", board: b, round: job.slot, entries: keep });
     }
+    cpu(RECORD_CAND_MS * cands.length);
+    out.push({ type: "history", board: b, round: job.slot, v: historyOf({ cands, items, nuser, size, s, round: job.slot, now: job.now }) });
     if (job.counts) delete job.counts[b];
     return { ops: out };
   },
 
   // 收掉本輪沒處理的板（24 小時內最高人氣不到 50）的頭條、別輪的搜尋頁、24 小時沒再寫的板的內文計數
-  // （那板的文章都已超過 24 小時，不會再用）和超過 HISTORY_SEC 的人氣紀錄。
+  // （那板的文章都已超過 24 小時，不會再用）、超過 HISTORY_SEC 的人氣紀錄，和太舊的每輪紀錄（recordKeepSec）。
   // keep：本輪處理的板。搜尋整個失敗的板沒有 finish，頭條還是上一輪的（round 不是本輪），靠 keep 留下來。
   // job.counts 裡還有的（finish 放棄了的板）照樣寫進那板的列（detailPatch：只加不刪），下一輪不重抓，
   // 跟以前一篇一列、抓到就寫的時候一樣。
-  async publish(_task, { job }) {
+  async publish(_task, { job, dbSize, log }) {
+    const keepSec = recordKeepSec(dbSize);
+    if (keepSec < RECORD_KEEP_SEC) log(`資料庫 ${Math.round(dbSize / 1e6)} MB，每輪紀錄只留 ${(keepSec / 86400).toFixed(1)} 天`);
     const left = Object.entries(job.counts ?? {}).flatMap(([b, counts]) => {
       const entries = Object.fromEntries(Object.entries(counts).flatMap(([f, c]) => (Array.isArray(c) ? [[f, [...c, job.slot]]] : [])));
       return Object.keys(entries).length ? [{ type: "detailPatch", board: b, round: job.slot, entries }] : [];
@@ -548,6 +584,7 @@ const HANDLERS = {
           detailBefore: job.slot - DETAIL_KEEP_SEC,
           historyBefore: job.slot - HISTORY_SEC,
         },
+        { type: "pruneRecords", before: job.slot - keepSec },
       ],
     };
   },
@@ -668,6 +705,7 @@ export function commentsOf(c) {
 }
 
 // task 開始前估它的 CPU（ms）：開始前的 flush（needFlush：小心模式每個 task 前寫一次 job）＋
+// - finish 另外加上寫紀錄的 CPU（RECORD_CAND_MS × 候選文章數；n 是候選文章＋內文計數，候選文章約一半）。
 // - pick／finish：handler 的 1 次 D1 ＋ 讀到的列數（搜尋結果＋內文計數）。還沒寫進 D1 的寫入（前面 task 的 ops）跟這次
 //   讀取在同一個 batch（不先 flush、不多一次 D1）。pick 用 search 存的列數 × 2：每篇候選文章
 //   大多有一筆內文計數（到期的都抓、留 24 小時；2026-12-16 起一板一列，「列數」算的是裡面的篇數，
@@ -689,7 +727,8 @@ export function predictCost(task, needFlush) {
   if (FETCHING.has(task.t)) return flush;
   const rows = task.t === "pick" ? (task.rows ?? (task.pages ?? 0) * ROWS_PER_PAGE) * 2 : task.t === "finish" ? (task.n ?? 0) : 0;
   const calls = (needFlush ? 1 : 0) + (READING.has(task.t) ? 1 : 0);
-  return CPU_COST.store * calls + CPU_COST.row * rows;
+  const record = task.t === "finish" ? (RECORD_CAND_MS * rows) / 2 : 0;
+  return CPU_COST.store * calls + CPU_COST.row * rows + record;
 }
 
 // pick／finish 讀 D1（搜尋頁、內文計數）：還沒寫進 D1 的 ops 交給它，跟讀取放在同一個 batch（讀得到前面 task 寫的
@@ -778,7 +817,7 @@ export async function tick({
   // 上一個 child 的最後一個請求也算進間隔（job.lastFetchAt，另一台機器的時鐘 ⇒ 多等 SKEW_MS）。
   let lastFetch = job.lastFetchAt ?? 0;
   let gap = GAP_MS + SKEW_MS;
-  // 單位成本以外另外算的（hot 的 HOT_CPU_MS）。
+  // 單位成本以外另外算的（hot 的 HOT_CPU_MS、finish 寫紀錄的 RECORD_CAND_MS）。
   let extra = 0;
   const cpuEst = () =>
     CPU_COST.fixed +
@@ -853,7 +892,17 @@ export async function tick({
       if (task.t === "hot") extra += HOT_CPU_MS;
       const reading = READING.has(task.t);
       try {
-        const r = await HANDLERS[task.t](task, { get, store, job, read, rowsRead: (n) => (rows += n), ops: reading ? pending : [] });
+        const r = await HANDLERS[task.t](task, {
+          get,
+          store,
+          job,
+          read,
+          log,
+          dbSize: got.size,
+          rowsRead: (n) => (rows += n),
+          cpu: (ms) => (extra += ms),
+          ops: reading ? pending : [],
+        });
         // pick／finish 已經把 pending 和讀取放在同一個 batch 寫進 D1。
         if (reading) pending = [];
         job.queue.unshift(...(r.next ?? []));

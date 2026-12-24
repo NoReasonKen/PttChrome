@@ -280,6 +280,44 @@ top-10 順序明顯變差；粗排到前 40 之後再加篇數就沒有改善（
     原本只有第 1 次標「冷」，但 2026-12-06 看到多出來的 CPU 在第 2–5 次）。用來對照 tail 的 cpuTime，分辨 isolate
     剛起來、內文頁大小、job 變大各自的影響。
 
+## 每輪紀錄（`history` 表）
+
+每板每輪一列，留 30 天，給事後調整公式用。沒有 API 會讀它，頭條也不看它。跟那板的頭條在 finish 的同一次 flush 寫入，
+不多一次 D1；搜尋整個失敗、保留上一輪頭條的板（流程第 6 步）本輪沒有列，搜到了但沒有候選文章的板有列（`c` 是空的）。
+
+主鍵 `(round, board)`，round 是那一輪開始的整點或半點（秒）。`v` 是 JSON（`core.js` `historyOf`）：
+
+| 欄位 | 內容 |
+|---|---|
+| `t` | 本輪算分數用的時間 now（秒） |
+| `n`、`z`、`s` | 看板人氣、頭條大小、上一輪第 N 篇的分數 S（決定候選門檻；`null` ＝不知道） |
+| `c` | 全部候選文章，每篇 `[檔名, 列表推文分數, 推, 噓, →, 內文是幾輪前抓的, 標題]`；沒抓過內文 ⇒ 後四個計數欄是 `null` |
+| `h` | 頭條的順序：≥ 0 是 `c` 的第幾篇；−1、−2… 是 `x` 的第 1、2… 篇 |
+| `x` | 頭條裡超過 24 小時、沿用快取的文章，每篇 `[檔名, 分子, 標題]` |
+
+發文時間是檔名裡的秒數（`M.<秒>.A.XXX`），分數可以用這些欄位重算。
+
+大小：一篇候選文章約 100 bytes，一輪約 80 KB、一天約 4 MB，30 天約 120 MB；一天約多寫 2,400 列，滿 30 天之後刪除
+再多約 2,400 列。D1 免費方案一個資料庫最多 500 MB，滿了連頭條都寫不進去，所以有兩層保護：
+
+- publish 刪舊紀錄時看資料庫大小（`readJob` 那次查詢的 `meta.size_after`，不多一次 D1）：超過 400 MB
+  （`RECORD_SHRINK_BYTES`）就照比例縮短，到 480 MB（`RECORD_STOP_BYTES`）只留本輪的（`recordKeepSec`），log 記一行。
+  刪掉的空間 D1 會重複使用，`size_after` 不一定會變小。
+- 帶著紀錄的一次寫入失敗（例如還沒建表）⇒ 去掉紀錄再寫一次，頭條照常（`store.js` `RECORD_OPS`），log 記一行。
+
+匯出（在 `proxy/ptt-headlines-worker/`；`round` 用秒，一次拿 6 小時約 1 MB，不要一次拿全部）：
+
+```bash
+FROM=$(date -u -d '2026-12-24 12:00' +%s)
+npx wrangler d1 execute ptt-headlines --remote --json --command \
+  "SELECT round, board, v FROM history WHERE round >= $FROM AND round < $FROM + 21600" \
+  | jq -c '.[0].results[] | {round, board} + (.v | fromjson)' > history.jsonl
+# 只看一板：加上 AND board = 'Stock'；某一輪某板的頭條標題（照順序）：
+jq -r 'select(.board == "Stock") | . as $r | $r.h[] | if . >= 0 then $r.c[.][6] else $r.x[-1 - .][2] end' history.jsonl
+```
+
+不要用 `wrangler d1 export`：匯出整個資料庫的期間 D1 不接受其他查詢，Worker 會停擺。
+
 ## API（公開、唯讀）
 
 - `GET /`：網頁版頭條。
@@ -321,6 +359,10 @@ npx wrangler deploy
 `schema.sql` 第一次建表時把 `headline` 表各板的人氣當成它那一輪（`round`）的紀錄，部署後的第一輪就有紀錄可用
 （只有一輪的值，之後 24 小時逐漸補滿）；表裡已經有紀錄就不再做，重跑安全。新版的 hot 和 prune 都要這個表，
 所以一定要先跑 schema 再 deploy。舊版程式不看這個表，退回舊版不用動它。
+
+2026-12 新增 `history` 表（每輪紀錄）的部署：同樣先跑 `schema.sql`（只新增表），再 deploy。先 deploy 也不會壞，只是
+建表之前每次寫入都先失敗一次、沒有紀錄。舊版程式不看這個表，退回舊版不用動它（舊版不會刪舊的列，久了要手動
+`DELETE FROM history`）。
 
 ## 延後的改進
 

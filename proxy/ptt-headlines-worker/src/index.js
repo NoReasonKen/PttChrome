@@ -31,7 +31,7 @@ export class Ticker extends WorkerEntrypoint {
       invocation,
       lease: lease?.token,
       careful: lease?.careful === true,
-      store: new D1Store(this.env.DB),
+      store: new D1Store(this.env.DB, (m) => console.log(m)),
       log: (m) => console.log(m),
     });
     // 暖機（cron 的第一個 child 落在剛起來的 isolate）也記一行，數得到有幾次。

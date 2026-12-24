@@ -4,12 +4,12 @@
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { tick, runTick, cronMinute, headlineSize, ROUND_SEC, DETAIL_KEEP_SEC, WINDOW_SEC, RELEASED_AFTER_KILL } from "../src/core.js";
+import { tick, runTick, cronMinute, headlineSize, ROUND_SEC, DETAIL_KEEP_SEC, WINDOW_SEC, RELEASED_AFTER_KILL, RECORD_KEEP_SEC } from "../src/core.js";
 import { D1Store } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
 import { T0, siteFor, fakePtt, clockSleep, runRound } from "./fixtures.js";
 
-const TABLES = ["lease", "job", "seen", "detail_board", "headline", "popularity"];
+const TABLES = ["lease", "job", "seen", "detail_board", "headline", "popularity", "history"];
 
 let mf;
 let raw;
@@ -86,7 +86,11 @@ async function meteredRound(cs) {
 const json = (v) => JSON.parse(JSON.stringify(v));
 
 describe("D1Store（本機 D1）", () => {
-  test("兩輪的頭條都跟記憶體 store 一樣", async () => {
+  const historyRows = async () =>
+    (await raw.prepare("SELECT round, board, v FROM history ORDER BY round, board").all()).results.map((r) => ({ ...r, v: JSON.parse(r.v) }));
+  const memHistory = (mem) => json([...mem.history.values()].sort((a, b) => a.round - b.round || (a.board < b.board ? -1 : 1)));
+
+  test("兩輪的頭條和每輪紀錄都跟記憶體 store 一樣", async () => {
     const d1 = new D1Store(raw);
     const mem = new MemoryStore();
     const a = clockSleep(T0);
@@ -97,6 +101,8 @@ describe("D1Store（本機 D1）", () => {
       const heads = await d1.headlines();
       expect(heads.map((h) => h.board)).toEqual(["Stock", "Small"]);
       expect(heads.map((h) => h.items)).toEqual(json((await mem.headlines()).map((h) => h.items)));
+      expect(await historyRows()).toHaveLength(2 * (i + 1));
+      expect(await historyRows()).toEqual(memHistory(mem));
       a.advance(ROUND_SEC * 1000);
       b.advance(ROUND_SEC * 1000);
     }
@@ -113,6 +119,7 @@ describe("D1Store（本機 D1）", () => {
       "INSERT INTO seen": 3 * 2, // Stock 兩頁、Small 一頁
       "INSERT INTO detail_board": 2,
       "INSERT INTO headline": 2 * 2,
+      "INSERT INTO history": 2, // 每輪紀錄：每板一列（WITHOUT ROWID，插新列只算 1）
       "INSERT INTO popularity": 2, // 人氣 ≥ 50 的板一板一列（WITHOUT ROWID，插新列也只算 1）；Tiny（30）不記
     });
     // 第二輪（30 分鐘後）：同樣的頁、同樣的板 ⇒ 都是更新既有列，各 1。
@@ -128,6 +135,7 @@ describe("D1Store（本機 D1）", () => {
       "INSERT INTO seen": 3 + 2,
       "INSERT INTO detail_board": 2,
       "INSERT INTO headline": 2,
+      "INSERT INTO history": 2,
       "INSERT INTO popularity": 2, // 新的一輪是新列；24 小時前的紀錄還沒有，prune 沒有要刪的
     });
   }, 30_000);
@@ -160,14 +168,15 @@ describe("D1Store（本機 D1）", () => {
     const db = metered(raw);
     const store = new D1Store(db);
     await raw.prepare("UPDATE lease SET until = 5000 WHERE id = 1").run();
-    expect(await store.readJob(5000)).toEqual({ job: null, held: true });
+    const size = expect.any(Number); // meta.size_after
+    expect(await store.readJob(5000)).toEqual({ job: null, held: true, size });
     expect(await store.commit([{ type: "job", job: { slot: 1, queue: [] } }], 5000)).toEqual({ lost: false });
     expect(await store.commit([{ type: "job", job: { slot: 2, queue: [] } }], 5000)).toEqual({ lost: false });
     expect(db.written).toEqual({ "INSERT INTO job": 2 });
-    expect(await store.readJob(5000)).toEqual({ job: { slot: 2, queue: [] }, held: true });
+    expect(await store.readJob(5000)).toEqual({ job: { slot: 2, queue: [] }, held: true, size });
     // 過期後被下一個 cron 拿走（until 不同）
     await raw.prepare("UPDATE lease SET until = 7000 WHERE id = 1").run();
-    expect(await store.readJob(5000)).toEqual({ job: { slot: 2, queue: [] }, held: false });
+    expect(await store.readJob(5000)).toEqual({ job: { slot: 2, queue: [] }, held: false, size });
     const seen = { type: "seen", board: "S", page: 1, round: 1, rows: [] };
     expect(await store.commit([seen, { type: "job", job: { slot: 3, queue: [] } }], 5000)).toEqual({ lost: true });
     expect(await store.loadJob()).toEqual({ slot: 2, queue: [] });
@@ -401,6 +410,65 @@ describe("D1Store（本機 D1）", () => {
     expect(await all("SELECT board FROM headline ORDER BY board")).toEqual([{ board: "K" }, { board: "S" }]);
     expect(await all("SELECT board, slot FROM popularity")).toEqual([{ board: "S", slot: round - WINDOW_SEC + ROUND_SEC }]);
   });
+
+  test("history：重做的 finish 原地更新；publish 只刪太舊的，每列算 1 列寫入；跟記憶體 store 一樣", async () => {
+    const round = 1_800_000_000;
+    const db = metered(raw);
+    const d1 = new D1Store(db);
+    const mem = new MemoryStore();
+    const both = async (ops) => (await d1.commit(ops), await mem.commit(ops));
+    const row = (r, board, n) => ({ type: "history", round: r, board, v: { n, c: [["f", 1, null, null, null, null, "標題'\""]] } });
+    await both([row(round - RECORD_KEEP_SEC - ROUND_SEC, "A", 1), row(round - RECORD_KEEP_SEC - ROUND_SEC, "B", 2), row(round - RECORD_KEEP_SEC, "A", 3), row(round, "A", 4)]);
+    await both([row(round, "A", 5)]);
+    expect(db.written).toEqual({ "INSERT INTO history": 5 });
+    await both([{ type: "pruneRecords", before: round - RECORD_KEEP_SEC }]);
+    expect(db.written).toEqual({ "INSERT INTO history": 5, "DELETE FROM history": 2 });
+    expect((await historyRows()).map((r) => [r.round, r.v.n])).toEqual([[round - RECORD_KEEP_SEC, 3], [round, 5]]);
+    expect(await historyRows()).toEqual(memHistory(mem));
+  });
+
+  test("資料庫大小取自讀 job 的 meta.size_after：超過 400 MB 時 publish 縮短紀錄", async () => {
+    // 440 MB ⇒ 留 15 天
+    const db = { prepare: (sql) => fake(raw.prepare(sql)), batch: (ss) => raw.batch(ss.map((s) => s.stmt)) };
+    const fake = (stmt) => ({
+      stmt,
+      bind: (...a) => fake(stmt.bind(...a)),
+      all: async () => {
+        const r = await stmt.all();
+        return { ...r, meta: { ...r.meta, size_after: 440e6 } };
+      },
+    });
+    const slot = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+    const store = new D1Store(db);
+    await store.commit([
+      ...[0, 14, 15, 16, 29].map((d) => ({ type: "history", round: slot - d * 86400, board: "A", v: {} })),
+      { type: "job", job: { slot, now: slot, startedAt: T0, queue: [{ t: "publish" }], boards: {}, fetches: 0, done: 99, errors: [] } },
+    ]);
+    const r = await tick({ fetch: () => { throw new Error("不該抓"); }, store, ...clockSleep(T0) });
+    expect(r.job.finishedAt).toBeDefined();
+    expect((await historyRows()).map((x) => (slot - x.round) / 86400)).toEqual([15, 14, 0]);
+  });
+
+  test("每輪紀錄寫不進去（例如還沒建表）：頭條、內文計數、job 照寫，這一輪照常做完", async () => {
+    await raw.prepare("DROP TABLE history").run();
+    try {
+      const logs = [];
+      const store = new D1Store(raw, (m) => logs.push(m));
+      const mem = new MemoryStore();
+      const results = await runRound(store, fakePtt(siteFor()), clockSleep(T0));
+      await runRound(mem, fakePtt(siteFor()), clockSleep(T0));
+      expect(results.at(-1).job.finishedAt).toBeDefined();
+      expect(results.at(-1).job.errors).toEqual([]);
+      expect((await store.headlines()).map((h) => h.items)).toEqual(json((await mem.headlines()).map((h) => h.items)));
+      expect((await raw.prepare("SELECT count(*) AS n FROM detail_board").first()).n).toBe(2);
+      expect(logs.length).toBeGreaterThan(0);
+      expect(logs[0]).toContain("拿掉每輪紀錄再寫一次");
+      // 別的寫入失敗照舊丟錯
+      await expect(store.commit([{ type: "popularity", slot: null, nuser: { A: 1 } }])).rejects.toThrow();
+    } finally {
+      await applySchema();
+    }
+  }, 30_000);
 
   test("acquire 的三種結果：got（拿 lease）／busy（沒過期）／idle（本輪做完，不寫 lease）；release 只放自己的", async () => {
     const db = metered(raw);

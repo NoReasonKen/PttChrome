@@ -69,6 +69,11 @@ import {
   SEARCH_PAGE_MARK,
   mergeCandidates,
   detailFloor,
+  recordKeepSec,
+  RECORD_KEEP_SEC,
+  RECORD_SHRINK_BYTES,
+  RECORD_STOP_BYTES,
+  RECORD_CAND_MS,
 } from "../src/core.js";
 import { MemoryStore } from "./memory-store.js";
 import { hotHtml, searchHtml, realSearchSample, articleHtml, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl } from "./fixtures.js";
@@ -936,11 +941,13 @@ describe("預估 pick／finish 的 CPU", () => {
     expect(store.job.queue.filter((t) => t.t === "detail").map((t) => t.n)).toEqual([...Array(5).fill(20), ...Array(15).fill(5)]);
     const finish = store.job.queue.at(-1);
     expect(finish).toEqual({ t: "finish", b: "Stock", n: 25 + 15 });
-    expect(predictCost(finish, true)).toBeCloseTo(2 * CPU_COST.store + CPU_COST.row * 40);
+    // finish 另外算寫紀錄的 CPU：40 列裡約一半是候選文章
+    expect(predictCost(finish, true)).toBeCloseTo(2 * CPU_COST.store + CPU_COST.row * 40 + RECORD_CAND_MS * 20);
 
     withJob(store, [finish]);
     const f = await tick({ fetch: noFetch, store, ...clockSleep(T0 + 60_000), cpuBudgetMs: 0 });
     expect(f.rows).toBe(20 + 5);
+    expect(f.cpuEst).toBeCloseTo(CPU_COST.fixed + CPU_COST.store * f.storeCalls + CPU_COST.row * 25 + RECORD_CAND_MS * 20);
   });
 
   test("detail 的預估：fetch＋內文頁大小（10,000 B＋245 B × 推文數）；沒抓過的用列表分數、爆 ＝ 100", async () => {
@@ -1486,7 +1493,7 @@ describe("內文計數一板一列（detail_board）", () => {
     withJob(store, [{ t: "finish", b: "Stock" }]);
     store.job.counts = { Stock: { [f2]: 0 } };
     await step(store);
-    expect(store.written.filter((o) => o.type !== "job" && o.type !== "headline")).toEqual([]);
+    expect(store.written.map((o) => o.type)).toEqual(["headline", "history", "job"]);
     expect(store.boards.get("Stock").round).toBe(SLOT - ROUND_SEC);
     expect(store.job.counts).toEqual({});
   });
@@ -1564,6 +1571,129 @@ describe("內文計數一板一列（detail_board）", () => {
   test("detailFloor：發文在本輪 24 小時內的檔名才 ≥ 它", () => {
     expect(file(SLOT - WINDOW_SEC + 1, "A") >= detailFloor(SLOT)).toBe(true);
     expect(file(SLOT - WINDOW_SEC - 1, "A") >= detailFloor(SLOT)).toBe(false);
+  });
+});
+
+describe("每輪紀錄（history）", () => {
+  const SLOT = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+  const noFetch = () => {
+    throw new Error("不該抓");
+  };
+  const publishing = (store) => {
+    store.job = { slot: SLOT, now: NOW, startedAt: T0, queue: [{ t: "publish" }], boards: {}, fetches: 0, done: 99, errors: [] };
+  };
+
+  test("每板一列：人氣、大小、S、全部候選文章（含內文計數的年齡）、頭條順序和超過 24 小時的舊文章，跟頭條同一次寫入", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await runRound(store, fakePtt(siteFor()), cs);
+    expect([...store.history.keys()].sort()).toEqual([`${SLOT}/Small`, `${SLOT}/Stock`]);
+    const f = { bao: file(NOW - 1800, "001"), forty: file(NOW - 3600, "002"), fifteen: file(NOW - 7200, "003"), h20: file(NOW - 20 * 3600, "004") };
+    expect(store.history.get(`${SLOT}/Stock`).v).toEqual({
+      t: NOW,
+      n: 4437,
+      z: 25,
+      s: 0,
+      c: [
+        [f.bao, 100, 300, 10, 100, 0, "爆文"],
+        [f.forty, 40, 45, 5, 20, 0, "四十"],
+        [f.fifteen, 15, 16, 1, 3, 0, "十五"],
+        [f.h20, 60, 70, 10, 5, 0, "二十小時"],
+      ],
+      h: [0, 1, 2, 3],
+      x: [],
+    });
+    // 同一次寫入：history 緊接在這板的 headline（和內文計數）後面，之後才是 job
+    const types = store.written.map((o) => o.type);
+    const i = types.indexOf("history");
+    expect(types.slice(i - 2, i)).toEqual(["headline", "detailBoard"]);
+
+    // 5 小時後：「二十小時」超過 24 小時，留在頭條（x）；一篇新文章的內文一直失敗 ⇒ 沒有計數（null），用列表分數
+    cs.advance(5 * 3600 * 1000);
+    const later = Math.floor(cs.clock() / 1000);
+    const slot2 = Math.floor(later / ROUND_SEC) * ROUND_SEC;
+    const fresh = file(later - 600, "00A");
+    const site = (u) => {
+      if (u.includes("hotboards")) return hotHtml([["Stock", 500]]);
+      if (u.includes("/Stock/search?page=1")) return searchHtml("Stock", [{ file: fresh, nrec: 12, title: "新文" }, { file: f.fifteen, nrec: 15, title: "十五" }]);
+      if (u.includes(f.fifteen)) return articleHtml({ push: 17, boo: 1, arrow: 3 });
+      return undefined;
+    };
+    const bad = fakePtt(site);
+    const fetch = async (u, init) => (u.includes(fresh) ? new Response("x", { status: 500 }) : bad.fetch(u, init));
+    await runRound(store, { fetch }, cs);
+    const row = store.history.get(`${slot2}/Stock`).v;
+    expect(row).toMatchObject({ t: store.job.now, n: 500, z: 25, x: [[f.h20, 70 + 2.5 - 5 - 2, "二十小時"]] });
+    expect(row.c).toEqual([
+      [fresh, 12, null, null, null, null, "新文"],
+      [f.fifteen, 15, 17, 1, 3, 0, "十五"],
+    ]);
+    // h 照頭條的順序，負數指到 x
+    const names = row.h.map((k) => (k >= 0 ? row.c[k][6] : row.x[-1 - k][2]));
+    expect(names).toEqual((await store.headlines())[0].items.map((x) => x.title));
+    expect(row.h).toContain(-1);
+    // 上一輪的紀錄還在
+    expect(store.history.has(`${SLOT}/Small`)).toBe(true);
+  });
+
+  test("內文計數的年齡以輪計；S 是本輪的 job.boards[板].s；沒有候選也沒有頭條的板照樣有一列", async () => {
+    const store = new MemoryStore();
+    const f = file(NOW - 7 * 3600, "003");
+    store.seen.set("Stock/1", { board: "Stock", page: 1, round: SLOT, rows: [{ file: f, title: "t", author: "u", posted: NOW - 7 * 3600, nrec: 15 }] });
+    store.boards.set("Stock", { round: SLOT - ROUND_SEC, v: { [f]: [16, 1, 3, SLOT - 3 * ROUND_SEC] } });
+    store.job = {
+      slot: SLOT, now: NOW, startedAt: T0, fetches: 0, done: 99, errors: [],
+      queue: [{ t: "finish", b: "Stock" }, { t: "finish", b: "Empty" }],
+      boards: { Stock: { nuser: 4437, size: 25, s: 1.25 }, Empty: { nuser: 60, size: 1, s: 0 } },
+    };
+    await tick({ fetch: noFetch, store, ...clockSleep(T0), cpuBudgetMs: 100 });
+    expect(store.history.get(`${SLOT}/Stock`).v).toEqual({ t: NOW, n: 4437, z: 25, s: 1.25, c: [[f, 15, 16, 1, 3, 3, "t"]], h: [0], x: [] });
+    expect(store.history.get(`${SLOT}/Empty`).v).toEqual({ t: NOW, n: 60, z: 1, s: 0, c: [], h: [], x: [] });
+  });
+
+  test("搜尋整個失敗、保留上一輪頭條的板：本輪沒有紀錄", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await runRound(store, fakePtt(siteFor()), cs);
+    cs.advance(ROUND_SEC * 1000);
+    const ok = fakePtt(siteFor());
+    const fetch = async (u, init) => (u.includes("/Small/search") ? new Response("x", { status: 520 }) : ok.fetch(u, init));
+    await runRound(store, { fetch }, cs);
+    const slot = store.job.slot;
+    expect(slot).toBeGreaterThan(SLOT);
+    expect(store.heads.get("Small").round).toBe(SLOT);
+    expect([...store.history.keys()].filter((k) => k.startsWith(`${slot}/`))).toEqual([`${slot}/Stock`]);
+  });
+
+  test("publish 刪掉 30 天以前的紀錄", async () => {
+    expect(RECORD_KEEP_SEC).toBe(30 * 24 * 3600);
+    const store = new MemoryStore();
+    for (const round of [SLOT - RECORD_KEEP_SEC - ROUND_SEC, SLOT - RECORD_KEEP_SEC, SLOT]) store.history.set(`${round}/A`, { round, board: "A", v: {} });
+    publishing(store);
+    await tick({ fetch: noFetch, store, ...clockSleep(T0) });
+    expect([...store.history.values()].map((r) => r.round)).toEqual([SLOT - RECORD_KEEP_SEC, SLOT]);
+  });
+
+  test("資料庫超過 400 MB：紀錄留的時間照比例縮短（記一行 log），480 MB 以上只留本輪的；大小沒變就不會越刪越多", async () => {
+    expect([undefined, NaN, 0, RECORD_SHRINK_BYTES].map(recordKeepSec)).toEqual(Array(4).fill(RECORD_KEEP_SEC));
+    expect(recordKeepSec(420e6)).toBe(RECORD_KEEP_SEC * 0.75);
+    expect(recordKeepSec(440e6)).toBe(RECORD_KEEP_SEC / 2);
+    expect([RECORD_STOP_BYTES, 499e6].map(recordKeepSec)).toEqual([0, 0]);
+    const days = async (dbSize, times = 1) => {
+      const store = new MemoryStore();
+      store.dbSize = dbSize;
+      for (let d = 0; d <= 30; d++) store.history.set(`${SLOT - d * 86400}/A`, { round: SLOT - d * 86400, board: "A", v: {} });
+      const logs = [];
+      for (let i = 0; i < times; i++) {
+        publishing(store);
+        await tick({ fetch: noFetch, store, ...clockSleep(T0), log: (m) => logs.push(m) });
+      }
+      return [store.history.size - 1, logs.filter((m) => m.includes("只留")).length];
+    };
+    expect(await days(399e6)).toEqual([30, 0]);
+    expect(await days(440e6)).toEqual([15, 1]);
+    expect(await days(440e6, 3)).toEqual([15, 3]);
+    expect(await days(490e6)).toEqual([0, 1]);
   });
 });
 

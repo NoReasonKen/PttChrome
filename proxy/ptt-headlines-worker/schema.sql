@@ -55,3 +55,13 @@ CREATE TABLE IF NOT EXISTS popularity (
 -- 第一次加這個表時用目前頭條的人氣當第一筆紀錄（那一輪的 slot），部署後的第一輪就有紀錄可用。
 -- 表裡已經有紀錄就不做，重跑安全。
 INSERT INTO popularity (board, slot, nuser) SELECT board, round, nuser FROM headline WHERE NOT EXISTS (SELECT 1 FROM popularity);
+
+-- 每輪紀錄：每板每輪一列（core.js historyOf），跟那板的頭條同一次寫入。給事後分析用，沒有 API 會讀它。
+-- round ＝哪一輪；v 是 JSON，欄位和讀法見 docs/ptt-headlines.md「每輪紀錄」。留 30 天，publish 刪更舊的；資料庫快滿時留得更短。
+-- WITHOUT ROWID、主鍵 round 在前：插入一列只算 1 列寫入，刪舊的不必掃整個表。
+CREATE TABLE IF NOT EXISTS history (
+  round INTEGER NOT NULL,
+  board TEXT NOT NULL,
+  v TEXT NOT NULL,
+  PRIMARY KEY (round, board)
+) WITHOUT ROWID;
