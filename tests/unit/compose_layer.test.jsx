@@ -8,6 +8,9 @@ import { loadBig5Tables } from "./helpers/load_big5_tables";
 import ComposeLayer from "../../src/components/ComposePage/ComposeLayer";
 import { ComposeController } from "../../src/js/compose_controller";
 import { setupI18n, i18n } from "../../src/js/i18n";
+// Preloads the chunk ComposeLayer loads with React.lazy: otherwise the first test
+// to open the page pays for that module graph inside waitFor's 1 s limit.
+import "../../src/components/ComposePage/index";
 
 beforeAll(() => {
   loadBig5Tables();
