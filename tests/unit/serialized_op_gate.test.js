@@ -55,6 +55,13 @@ describe("serializedOpHint 述詞", () => {
     ).toBe(AID_HINT);
   });
 
+  test("the list asking PTT for the page before (#481) → its hint", () => {
+    const listSession = { waitsForPageBefore: () => true, _busyText: () => "busy" };
+    expect(serializedOpHint({ listSession })).toBe("busy");
+    listSession.waitsForPageBefore = () => false;
+    expect(serializedOpHint({ listSession })).toBe(null);
+  });
+
   // The board entry screen (#292): from `b` until the list is back, and while
   // its page stays over the list.
   test("the board entry screen running → its hint", () => {

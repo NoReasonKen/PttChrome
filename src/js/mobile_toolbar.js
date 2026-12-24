@@ -62,6 +62,8 @@
 //   search ：可開的搜尋種類，與鍵盤攔截同一個判準（article_search.availableSearchKinds）。
 //   digest ：文摘（Tab，#298）不是搜尋：「更多」裡一項 'digest'，文章列表才有。文摘是精華區
 //            的一個目錄（#325），用返回離開，沒有「離開文摘」。
+//   held   ：the page shown is kept while a run drives PTT elsewhere (heldPageContext): every slot
+//            keeps its action, greyed.
 //   appBar ：頂部 App Bar 的標題（mobile_app_bar.js），同一次計算、同一個通知。
 // 判準刻意不看好讀開關：推鈕送的是 X，好讀關掉時就是 PTT 原生推文。
 
@@ -81,7 +83,7 @@ import { screenPages } from './input_page';
 export const EMPTY_TOOLBAR_CONTEXT = Object.freeze({
   push: false, reply: false, mail: false, share: false, threadNav: false, post: false, postMail: false,
   unreadJump: false, aidJump: false, markAllRead: false, boardCountsSwitch: false, boardCounts: false, boardSort: false, boardSortFavorites: false, help: false, contentTools: false, refresh: false, end: false,
-  userListToggle: null, gemList: false, gemArticle: false, gemOrigin: false, userQuery: false, postInfo: false, boardInfo: false, boardNotes: false, whereAmI: false, pollResults: false, articleMovie: false, queryPage: false, search: [], digest: null, boardJump: false, appBar: EMPTY_APP_BAR, locked: false
+  userListToggle: null, gemList: false, gemArticle: false, gemOrigin: false, userQuery: false, postInfo: false, boardInfo: false, boardNotes: false, whereAmI: false, pollResults: false, articleMovie: false, queryPage: false, search: [], digest: null, boardJump: false, appBar: EMPTY_APP_BAR, locked: false, held: false
 });
 
 // 送鍵表：key 是 term_view.sendKeyAsUser 的 keyName（單字元或 KeyMap 裡的具名鍵），
@@ -221,6 +223,33 @@ export function toolbarContextFromFacts(facts, pageState, opts) {
   };
 }
 
+// The page's own bars while a run drives PTT through screens the reader never
+// sees: its title and its toolbar entries, greyed in their places until the
+// run ends. `context` is what the page showed before the run.
+export function heldPageContext(context) {
+  return { ...EMPTY_TOOLBAR_CONTEXT, ...context, locked: true, held: true };
+}
+
+const PAGE_BARS = ['list', 'boards', 'gem', 'article'];
+
+// The view keeps a list or an article shown for a run (term_view.keepsPage).
+function keptPageContext(core) {
+  const shown = core && core._screenContext;
+  if (!shown || !shown.appBar || PAGE_BARS.indexOf(shown.appBar.kind) < 0) return null;
+  return core.view && core.view.keepsPage && core.view.keepsPage() ? heldPageContext(shown) : null;
+}
+
+// A list held after a failure (listSession.failed) stays the page shown,
+// whatever PTT shows by then, such as a message box over the board's title:
+// its bars stay with it, and refresh retries (screen_refresh 'list-retry').
+function failedListContext(core) {
+  const shown = core && core._screenContext;
+  const kind = shown && shown.appBar && shown.appBar.kind;
+  const session = kind === 'boards' ? core.boardListSession : kind === 'list' || kind === 'gem' ? core.listSession : null;
+  if (!session || !session.failed || !session.failed() || homeDashboardShown(core)) return null;
+  return { ...shown, refresh: true, locked: false, held: false };
+}
+
 export function mobileToolbarContext(core) {
   // A page revealed during a handoff, until its real page takes over.
   const revealed = core && core.navigationStack && core.navigationStack.toolbarContext();
@@ -246,6 +275,9 @@ export function mobileToolbarContext(core) {
     (core.headerlessReopen && core.headerlessReopen.toolbarContext()) ||
     (core.articleShortcutSearch && core.articleShortcutSearch.toolbarContext()));
   if (covered) return covered;
+  // PTT's screens on the way are not the page the reader sees.
+  const kept = keptPageContext(core) || failedListContext(core);
+  if (kept) return kept;
   const facts = searchGateFacts(core);
   const view = (core && core.view) || {};
   const prev = core && core._screenContext && core._screenContext.appBar;
@@ -287,7 +319,7 @@ export function mobileToolbarContext(core) {
 
 const FLAGS = [
   'push', 'reply', 'mail', 'share', 'switchBoard', 'threadNav', 'post', 'postMail', 'unreadJump', 'aidJump', 'markAllRead', 'boardCountsSwitch', 'boardCounts', 'boardSort', 'boardSortFavorites', 'help', 'contentTools', 'refresh', 'end',
-  'boardJump', 'userQuery', 'postInfo', 'boardInfo', 'boardNotes', 'whereAmI', 'pollResults', 'articleMovie', 'queryPage', 'locked', 'gemList', 'gemArticle', 'gemOrigin'
+  'boardJump', 'userQuery', 'postInfo', 'boardInfo', 'boardNotes', 'whereAmI', 'pollResults', 'articleMovie', 'queryPage', 'locked', 'held', 'gemList', 'gemArticle', 'gemOrigin'
 ];
 
 export function sameToolbarContext(a, b) {

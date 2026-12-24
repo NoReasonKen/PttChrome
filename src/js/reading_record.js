@@ -576,12 +576,21 @@ ReadingRecord.prototype = {
   // 外部導覽（AID 跳轉／長推文／重新整理）收尾：把列表 session 的外部 hold 放開，
   // 交回靜置探針（停在列表時才有作用；落在文章時 handoff 早就解除了）。
   // options.landed：呼叫端驗證過最後一步落在列表上，列表不必等靜置就接手。
+  // options.unchanged: the navigation changed nothing on PTT's list (a jump by
+  // code that found no article), so the list the reader sees stays as it is.
   releaseExternal: function(options) {
     const core = this._core || {};
+    // failed: { reason, message }, PTT did not answer (see failExternalNavigation).
+    const failed = options?.failed;
+    if (failed && core.listSession?.failExternalNavigation?.(failed.reason, failed.message)) {
+      core.boardListSession?.endExternalNavigation?.();
+      return true;
+    }
     if (core.listSession && core.listSession.endExternalNavigation)
-      core.listSession.endExternalNavigation(options?.listNotice, !!options?.landed);
+      core.listSession.endExternalNavigation(options?.listNotice, !!options?.landed, !!options?.unchanged);
     if (core.boardListSession && core.boardListSession.endExternalNavigation)
       core.boardListSession.endExternalNavigation();
+    return false;
   }
 };
 

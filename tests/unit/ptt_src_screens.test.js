@@ -342,7 +342,7 @@ describe("upstream pttbbs 產的進板畫面", () => {
   test("按鍵之後落地文章列表 ⇒ 解除", () => {
     const { facts } = screenAt(boardNoteFx, "list");
     expect(classifyListScreen(facts)).toEqual({ kind: "clean-list", boardName: "Notes" });
-    expect(boardNoteDecision(facts)).toEqual({ action: "landed" });
+    expect(boardNoteDecision(facts)).toEqual({ action: "landed", board: "Notes" });
   });
 });
 

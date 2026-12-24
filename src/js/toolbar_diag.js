@@ -43,13 +43,14 @@ function layerId(layer) {
 
 // Where the toolbar context now comes from: a revealed page's saved context
 // ('layer'), the locked fallback of a revealed page without one
-// ('layerLocked'), a cover shown over the screen ('cover'), or the real page.
+// ('layerLocked'), a cover shown over the screen or a page kept for a run
+// ('cover'), or the real page.
 export function toolbarContextSource(core) {
   const stack = core?.navigationStack;
   if (stack && (stack.gone || stack.handoff)) return stack.handoff?.layer && stack.handoff.toolbar ? 'layer' : 'layerLocked';
   const covered = core && ((core.threadJump && core.threadJump.toolbarContext()) ||
     (core.headerlessReopen && core.headerlessReopen.toolbarContext()) ||
-    (core.articleShortcutSearch && core.articleShortcutSearch.toolbarContext()));
+    (core.articleShortcutSearch && core.articleShortcutSearch.toolbarContext()) || core.view?.keepsPage?.());
   return covered ? 'cover' : 'page';
 }
 

@@ -60,12 +60,14 @@
 }
 
 /* 這個畫面不能用（或重整冷卻中）：反灰但不藏，格位才不會挪（mobile_toolbar.toolbarSlots）。 */
-.mobileToolbarBtn:disabled {
+.mobileToolbarBtn:disabled,
+.mobileToolbarBtn[aria-disabled="true"] {
   color: var(--mobile-chrome-text-disabled);
   cursor: default;
 }
 
-.mobileToolbarBtn:disabled:active {
+.mobileToolbarBtn:disabled:active,
+.mobileToolbarBtn[aria-disabled="true"]:active {
   background: transparent;
 }
 

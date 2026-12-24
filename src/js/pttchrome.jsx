@@ -778,6 +778,9 @@ App.prototype.onClose = function() {
   // Cancel it after resetting the navigation owners, before a login can reuse
   // this queue and receive an old request's timeout or redraw probe.
   this.commandQueue.flush();
+  // No run is left over the page: its bars work again (term_view.keepsPage),
+  // whichever run the connection took with it.
+  this.view?.navigationEnded?.();
   // 收件匣跟著連線走：斷線清空。
   this.messageInbox.reset();
 

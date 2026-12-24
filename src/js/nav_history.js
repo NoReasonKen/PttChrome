@@ -150,6 +150,14 @@ NavHistory.prototype = {
     if (keepList) p.origin.list = keepList;
   },
 
+  // The origin of the jump in flight, without committing it: a jump that
+  // stopped on its board's list (#461) keeps it as its live layer's route
+  // back. null when no jump is in flight or it has no origin.
+  pendingOrigin: function() {
+    const p = this._pending;
+    return p && p.type === 'jump' ? p.origin : null;
+  },
+
   commitJump: function() {
     const p = this._pending;
     this._pending = null;

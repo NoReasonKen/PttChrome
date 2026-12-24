@@ -11,7 +11,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const {
-  bootPhonePtt, reconnectPhonePtt, cardWith, tapCard, tapAt, pttWhere, pttPolls, quiet, readerSees, homeSees, androidBack, appBar
+  bootPhonePtt, reconnectPhonePtt, cardWith, tapCard, tapAt, pttWhere, pttPolls, pollHintText, POLL_HINT, quiet, readerSees, homeSees, androidBack, appBar
 } = require('../helpers/phone_ptt');
 
 const SIZE = 30;
@@ -40,8 +40,8 @@ const hints = page => page.evaluate(() => window.__hints);
 const clearHints = page => page.evaluate(() => { window.__hints.length = 0; window.__hintLog.length = 0; });
 // The route's own hint, then the poll hint after it, each for its time: the
 // poll hint never cuts the route's short.
-async function routeHintThenPollHint(page, routeHint, routeMs) {
-  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+async function routeHintThenPollHint(page, routeHint, routeMs, board = 'Polled') {
+  const running = await pollHintText(page, board);
   await expect.poll(() => page.evaluate(() => window.__hintLog.length), { timeout: 15000 }).toBeGreaterThan(0);
   await expect.poll(async () => (await page.evaluate(() => window.__hintLog)).some(h => h.t === running), { timeout: 15000 }).toBe(true);
   const log = await page.evaluate(() => window.__hintLog);
@@ -55,8 +55,7 @@ async function routeHintThenPollHint(page, routeHint, routeMs) {
 }
 
 const pollHints = async page => {
-  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
-  return (await hints(page)).filter(h => h === running).length;
+  return (await hints(page)).filter(h => POLL_HINT.test(h)).length;
 };
 const routeIdle = page => expect.poll(() => page.evaluate(() => !window.__app.aidNavigation.active && window.__app.commandQueue.idle), { timeout: 15000 }).toBe(true);
 
@@ -125,7 +124,8 @@ test('the board entry with easy reading off: one Ctrl-C, the short poll hint onl
   await page.evaluate(() => { window.__done = null; window.__app.aidNavigation.startBoard('Polled', {}, r => { window.__done = r; }); });
   await expect.poll(() => page.evaluate(() => window.__done)).toEqual({ ok: true });
   await pttOn(page, 'articleList', 'Polled');
-  const [short, long] = await page.evaluate(() => [window.__i18n('boardPoll_runningNative'), window.__i18n('boardPoll_running')]);
+  const short = await pollHintText(page, 'Polled', { native: true });
+  const long = await pollHintText(page, 'Polled');
   expect(short).not.toBe(long);
   await expect.poll(async () => (await hints(page)).includes(short), { timeout: 15000 }).toBe(true);
   await routeIdle(page);
@@ -176,16 +176,17 @@ test('a deep link to an article of the board, from the main menu: lands in the a
   await declined(page, 'Polled', 1);
 });
 
-// The article is gone: the route stops on the board's list (PTT's own message
-// box over it, the notice says so) and the poll hint follows the failure notice.
+// The article is gone: the route closes PTT's message box and stops on the
+// board's list, shown as easy reading (#461), and the poll hint follows the
+// failure notice.
 test('a deep link to an article that is not there: the failure notice, then the poll hint', async ({ page }) => {
   await startOnDashboard(page);
   const aid = await aidOfArticle(page, 'Polled', 7);
   const missing = aid.slice(0, 7) + (aid[7] === 'A' ? 'B' : 'A');
   await page.evaluate(([aid]) => { window.location.hash = '#Polled/' + aid; }, [missing]);
-  await pttOn(page, 'listBox', 'Polled');
+  await pttOn(page, 'articleList', 'Polled');
   await routeIdle(page);
-  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+  const running = await pollHintText(page, 'Polled');
   await expect.poll(async () => (await page.evaluate(() => window.__hintLog)).some(h => h.t === running), { timeout: 15000 }).toBe(true);
   const log = await page.evaluate(() => window.__hintLog);
   const notice = log.findIndex(h => h.t.includes('找不到文章'));
@@ -198,7 +199,8 @@ test('a deep link to an article that is not there: the failure notice, then the 
 });
 
 // The same missing article with easy reading off (the phone's native mode):
-// the failure notice, then the short poll hint, never the long one.
+// PTT's box stays as PTT shows it, the failure notice, then the short poll
+// hint, never the long one.
 test('a deep link to an article that is not there, easy reading off: the failure notice, then the short poll hint', async ({ page }) => {
   await startOnDashboard(page);
   await ptt.applyPrefs(page, { enableEasyReading: false });
@@ -207,7 +209,8 @@ test('a deep link to an article that is not there, easy reading off: the failure
   await page.evaluate(([aid]) => { window.location.hash = '#Polled/' + aid; }, [missing]);
   await pttOn(page, 'listBox', 'Polled');
   await routeIdle(page);
-  const [short, long] = await page.evaluate(() => [window.__i18n('boardPoll_runningNative'), window.__i18n('boardPoll_running')]);
+  const short = await pollHintText(page, 'Polled', { native: true });
+  const long = await pollHintText(page, 'Polled');
   expect(short).not.toBe(long);
   await expect.poll(async () => (await page.evaluate(() => window.__hintLog)).some(h => h.t === short), { timeout: 15000 }).toBe(true);
   const log = await page.evaluate(() => window.__hintLog);

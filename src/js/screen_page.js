@@ -39,12 +39,13 @@
 //   under        what the page holds underneath (LIST_UNDER, ARTICLE_UNDER)
 //   available(core)   whether the screen can be asked for now (besides the
 //                     controller being idle and nothing else on the wire)
-//   subtitle(core)    the App Bar's subtitle while the page shows
-//   decide(facts)     what PTT's screen waits for: { action: 'skip', key,
+//   subtitle(core)    the App Bar's subtitle while the page shows, read as the
+//                     screen is asked for (a list's board)
+//   decide(facts, subtitle)  what PTT's screen waits for: { action: 'skip', key,
 //                     shape: 'movie'|'pause'|'pager'|'input'|'poll', hint }
 //                     or not 'skip'; a hint met on the way back is said
 //                     over what is held (the board's poll declined, #416)
-//   entryMessage(facts)  optional: { key, hint } when PTT answers the asking
+//   entryMessage(facts, subtitle)  optional: { key, hint } when PTT answers the asking
 //                     key with a banner that is no page (a message waiting
 //                     for a key): the key is sent and what is held comes back
 //                     with the hint
@@ -209,7 +210,7 @@ export class ScreenPage {
   }
 
   _decision() {
-    return this.kind.decide(screenFacts(this.core.buf));
+    return this.kind.decide(screenFacts(this.core.buf), this._subtitle);
   }
 
   _back() {
@@ -257,7 +258,7 @@ export class ScreenPage {
       ...STEP_BUDGET,
       expect: () => {
         // A banner is drawn over the held screen's rows: it comes first.
-        const message = kind.entryMessage ? kind.entryMessage(screenFacts(core.buf)) : null;
+        const message = kind.entryMessage ? kind.entryMessage(screenFacts(core.buf), this._subtitle) : null;
         if (message) return { message };
         if (kind.under.entryBack && this._back()) return { back: true };
         if (this._lost()) return { lost: true };

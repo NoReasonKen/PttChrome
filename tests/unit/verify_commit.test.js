@@ -40,6 +40,17 @@ function addFixture(file) {
   return file;
 }
 
+// Existing specs, in one commit: one per spec takes seconds for a long list.
+function addSpecs(specs) {
+  const files = [...new Set(specs.map(({ spec }) => spec))];
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), "fixture\n");
+  }
+  git(root, "add", ...files);
+  git(root, "commit", "-qm", "Existing specs", "--", ...files);
+}
+
 function stageSpec(file, content = "changed\n") {
   fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
   fs.writeFileSync(path.join(root, file), content);
@@ -153,7 +164,7 @@ const mobileKeyboard = ["mobile_prepared_list", "mobile_toolbar"].map(name => ({
 
 test.each(["src/js/mobile_layout.js", "src/components/MobileToolbar/index.jsx", "src/components/MobileToolbar/nested/control.js"])(
   "%s selects both mobile keyboard consumer specs", source => {
-    for (const { spec } of mobileKeyboard) addFixture(spec);
+    addSpecs(mobileKeyboard);
     addFixture(source);
     expect(requiredOfflineSpecs(root)).toEqual(mobileKeyboard);
     validate(root, [], () => {});
@@ -172,7 +183,7 @@ test.each(["src/css/main.css", "src/js/stack_layer.js", "src/js/stack_list_layer
     const geometry = ["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"].map(name => ({
       project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
     }));
-    for (const { spec } of geometry) addFixture(spec);
+    addSpecs(geometry);
     addFixture(source);
     expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining(geometry));
   },
@@ -187,7 +198,7 @@ test("unrelated sources do not select mobile keyboard specs", () => {
 
 test("mixed source groups and explicit selections run each required spec once", () => {
   addToolFixtures();
-  for (const { spec } of mobileKeyboard) addFixture(spec);
+  addSpecs(mobileKeyboard);
   addFixture("src/js/mobile_layout.js");
   const calls = [];
   validate(root, [], args => calls.push(args), { offlineSpecs: [lights, mobileKeyboard[0], mobileKeyboard[0]] });
@@ -208,8 +219,8 @@ const stackSearch = ["mobile_article_nested_search", "mobile_article_search_reco
 const geometrySpecs = () => ["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
-const heldList = ["mobile_compose_post_return", "mobile_list_repost_rows", "mobile_row_locate", "mobile_stack_reconnect",
-  "mobile_twin_articles"].map(name => ({
+const heldList = ["mobile_compose_post_return", "mobile_list_repost_rows", "mobile_pinned_only_page", "mobile_row_locate",
+  "mobile_stack_reconnect", "mobile_twin_articles"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 const rowLocating = ["mobile_article_open_locate", "mobile_list_held_rows", "mobile_row_locate", "mobile_twin_articles"].map(name => ({
@@ -218,7 +229,7 @@ const rowLocating = ["mobile_article_open_locate", "mobile_list_held_rows", "mob
 
 test.each(["article_search", "article_shortcut_search"])(
   "src/js/%s.js selects exactly the list page stack and search specs", name => {
-    for (const { spec } of stackSearch) addFixture(spec);
+    addSpecs(stackSearch);
     addFixture(`src/js/${name}.js`);
     expect(requiredOfflineSpecs(root)).toEqual(stackSearch);
     validate(root, [], () => {});
@@ -228,7 +239,7 @@ test.each(["article_search", "article_shortcut_search"])(
 
 test.each(["list_session", "navigation_stack", "stack_handoff"])(
   "src/js/%s.js selects the list page stack and search specs and the held list specs", name => {
-    for (const { spec } of [...stackSearch, ...heldList]) addFixture(spec);
+    addSpecs([...stackSearch, ...heldList]);
     addFixture(`src/js/${name}.js`);
     const expected = [...heldList, ...stackSearch];
     expect(requiredOfflineSpecs(root)).toEqual(expected);
@@ -239,8 +250,8 @@ test.each(["list_session", "navigation_stack", "stack_handoff"])(
 
 test.each(["held_list", "row_identity", "stack_list_layer"])(
   "src/js/%s.js selects the held list and row action specs", name => {
-    for (const { spec } of heldList) addFixture(spec);
-    for (const { spec } of geometrySpecs()) addFixture(spec);
+    addSpecs(heldList);
+    addSpecs(geometrySpecs());
     addFixture(`src/js/${name}.js`);
     const required = requiredOfflineSpecs(root);
     expect(required).toEqual(expect.arrayContaining(heldList));
@@ -263,7 +274,7 @@ test.each([
   ...["article_position", "twin_rows", "shown_list", "stack_list_page"].map(name => [name, "article position", articlePosition]),
 ])(
   "src/js/%s.js selects exactly the %s specs", (name, _group, expected) => {
-    for (const { spec } of expected) addFixture(spec);
+    addSpecs(expected);
     addFixture(`src/js/${name}.js`);
     expect(requiredOfflineSpecs(root)).toEqual(expected);
     validate(root, [], () => {});
@@ -278,7 +289,7 @@ const loadingSwipe = ["mobile_board_open_back", "mobile_held_article_back_late_f
 
 test.each(["article_gestures", "stack_entry", "sliding_page", "opening_page"])(
   "src/js/%s.js selects exactly the loading page swipe specs", name => {
-    for (const { spec } of loadingSwipe) addFixture(spec);
+    addSpecs(loadingSwipe);
     addFixture(`src/js/${name}.js`);
     expect(requiredOfflineSpecs(root)).toEqual(loadingSwipe);
     validate(root, [], () => {});
@@ -295,7 +306,7 @@ const terminalWire = [
 
 test.each(["ansi_parser", "wire_charset", "telnet"])(
   "src/js/%s.js selects exactly the terminal wire specs", name => {
-    for (const { spec } of terminalWire) addFixture(spec);
+    addSpecs(terminalWire);
     addFixture(`src/js/${name}.js`);
     expect(requiredOfflineSpecs(root)).toEqual(terminalWire);
     validate(root, [], () => {});
@@ -312,11 +323,22 @@ const homeOverRoutes = [
 const pollSpec = homeOverRoutes[3];
 
 test("src/js/home_dashboard.js selects exactly the home dashboard over routes specs", () => {
-  for (const { spec } of homeOverRoutes) addFixture(spec);
+  addSpecs(homeOverRoutes);
   addFixture("src/js/home_dashboard.js");
   expect(requiredOfflineSpecs(root)).toEqual(homeOverRoutes);
   validate(root, [], () => {});
   expect(verifyReceipt(root).offlineSpecs).toEqual(homeOverRoutes);
+});
+
+test("src/js/aid_navigation.js selects the specs of a jump by code to a missing article, from a list and on a page of pinned rows", () => {
+  const missBox = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_aid_miss_box.offline.spec.js" };
+  const listUnread = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_jump_list_unread.offline.spec.js" };
+  const pinnedOnly = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_pinned_only_page.offline.spec.js" };
+  addFixture(missBox.spec);
+  addFixture(listUnread.spec);
+  addFixture(pinnedOnly.spec);
+  addFixture("src/js/aid_navigation.js");
+  expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining([missBox, listUnread, pinnedOnly]));
 });
 
 test("src/js/term_view.js selects the floating tools specs and the poll hint spec once", () => {
@@ -329,7 +351,7 @@ test("src/js/term_view.js selects the floating tools specs and the poll hint spe
 });
 
 test("a change touching two source groups requires both without duplicates", () => {
-  for (const { spec } of [...stackSearch, ...heldList, ...mobileKeyboard]) addFixture(spec);
+  addSpecs([...stackSearch, ...heldList, ...mobileKeyboard]);
   addFixture("src/js/navigation_stack.js");
   addFixture("src/js/mobile_layout.js");
   const required = requiredOfflineSpecs(root);
