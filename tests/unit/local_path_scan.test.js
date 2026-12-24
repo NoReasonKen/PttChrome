@@ -227,6 +227,17 @@ describe("installed hooks", () => {
       `commit ${link.slice(0, 12)} "link":1: symlink-outside-repository`, `commit ${message.slice(0, 12)} message:1: home-folder`);
   });
 
+  test("a commit made with --no-verify is still judged before it is pushed", () => {
+    const { cwd, remote } = clone(["pre-commit", "commit-msg", "pre-push"]);
+    write(cwd, "a.txt", `${ADA}/x\n`);
+    git(cwd, "add", "-A");
+    expectBlocked(run(cwd, "git", ["commit", "-m", "wip"]), '"a.txt":1: home-folder');
+    git(cwd, "commit", "--quiet", "--no-verify", "-m", "wip");
+    const skipped = git(cwd, "rev-parse", "HEAD");
+    expectBlocked(run(cwd, "git", ["push", "origin", "HEAD:refs/heads/topic"]), `commit ${skipped.slice(0, 12)} "a.txt":1: home-folder`);
+    expect(published(remote)).toEqual(["dev"]);
+  });
+
   test("a merge is judged by what it adds itself", () => {
     const { cwd } = clone();
     git(cwd, "switch", "--quiet", "-c", "topic");
