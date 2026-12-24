@@ -1,6 +1,6 @@
 // core.js 的 store 介面在 D1 上的實作。schema 在 ../schema.sql。
 // 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch；hotBoards、readJob 是一個查詢），
-// core.tick 依此計 subrequest 預算。
+// core.tick 依此計 subrequest 預算（例外：帶著每輪紀錄的 batch 失敗時多一次，見 #batch）。
 // lease 一分鐘一個：cron 的 parent 用 acquire 拿、release 放（core.cronMinute）；child 只用它的 until 當 token，
 // readJob 時確認、commit 寫 job 時當條件（寫不到 ⇒ lost）。
 //
@@ -8,8 +8,8 @@
 // - 搜尋結果一頁一列（seen，rows 是 JSON），不再每篇文章一列：原本每輪每篇都因 seen_round 改變重寫一次，
 //   約 980 列／輪，改成約等於搜尋頁數。
 // - 內文計數一板一列（detail_board，v 是 { 檔名: [推, 噓, →, 哪一輪抓的] }）：抓到的先放在 job，這板 finish 時
-//   寫一次，不是一篇一列（以前的 detail 表約 490 列／輪）。舊的 detail 表不再讀寫，留著當退回舊版的資料。
-// - seen／detail／headline 用 ON CONFLICT DO UPDATE 而不是 INSERT OR REPLACE：主鍵不是 INTEGER 的表另有
+//   寫一次，不是一篇一列（以前一篇一列約 490 列／輪）。
+// - seen／headline 用 ON CONFLICT DO UPDATE 而不是 INSERT OR REPLACE：主鍵不是 INTEGER 的表另有
 //   主鍵索引，REPLACE 和插新列都算 2 列，原地更新只算 1 列（本機 miniflare 實測）。
 //   detail_board 用 WITHOUT ROWID（沒有另外的主鍵索引），插新列也只算 1 列。
 //   job 的主鍵是 INTEGER（就是 rowid），REPLACE 只算 1 列，不用改。
@@ -18,9 +18,32 @@ import { detailFloor } from "./core.js";
 // 測試的記憶體 store 用。
 export { jobIdle } from "./core.js";
 
+// 每輪紀錄的寫入：寫不進去也不能擋住頭條（#batch）。
+const RECORD_OPS = new Set(["history", "historyJptt", "pruneRecords"]);
+
 export class D1Store {
-  constructor(db) {
+  constructor(db, log = () => {}) {
     this.db = db;
+    this.log = log;
+  }
+
+  // ops 的寫入（在前）和 reads 放在同一個 batch，回傳 { writes, reads }：各語句的結果。
+  // batch 是一個 transaction：每輪紀錄寫不進去（例如表還沒建、資料庫滿了）會連頭條和 job 一起失敗、這一輪就卡住，
+  // 所以帶著紀錄的 batch 失敗時，拿掉紀錄再寫一次（都是 upsert／刪除，重寫結果一樣）。
+  async #batch(ops, token, reads = []) {
+    const run = async (list) => {
+      const w = list.flatMap((op) => this.#stmts(op, token));
+      const rs = await this.db.batch([...w, ...reads]);
+      return { writes: rs.slice(0, w.length), reads: rs.slice(w.length) };
+    };
+    const rest = ops.filter((op) => !RECORD_OPS.has(op.type));
+    if (rest.length === ops.length || !(rest.length + reads.length)) return run(ops);
+    try {
+      return await run(ops);
+    } catch (e) {
+      this.log(`D1 寫入失敗，拿掉每輪紀錄再寫一次：${e.message}`);
+      return run(rest);
+    }
   }
 
   // cron 的 parent 拿這一分鐘的 lease：只有過期（until < now）才拿得到；D1 是強一致的，可以當鎖。
@@ -53,9 +76,13 @@ export class D1Store {
   }
 
   // child 讀 job，同一個查詢讀 lease：held ＝ lease 還是 token（沒傳 token ⇒ 不檢查，當 true）。
+  // size：資料庫目前的大小（bytes，D1 每個查詢都會回的 meta.size_after；publish 決定每輪紀錄留多久用）。
   async readJob(token) {
-    const r = await this.db.prepare("SELECT (SELECT v FROM job WHERE id = 1) AS v, (SELECT until FROM lease WHERE id = 1) AS until").first();
-    return { job: r?.v ? JSON.parse(r.v) : null, held: token === undefined || r?.until === token };
+    const { results, meta } = await this.db
+      .prepare("SELECT (SELECT v FROM job WHERE id = 1) AS v, (SELECT until FROM lease WHERE id = 1) AS until")
+      .all();
+    const r = results[0];
+    return { job: r?.v ? JSON.parse(r.v) : null, held: token === undefined || r?.until === token, size: meta.size_after };
   }
 
   async loadJob() {
@@ -67,21 +94,14 @@ export class D1Store {
   // ops：還沒寫進 D1 的寫入（core.tick 的 pending），放在同一個 batch 的前面（讀得到它們），不多一次 D1。
   // 回傳 { pages: 每頁的列, entries: { 檔名: [推, 噓, →, 哪一輪抓的] } }，只有發文在本輪 24 小時內的（detailFloor）。
   async candidates(board, round, ops = []) {
-    const w = this.#writes(ops);
-    const [s, d] = (await this.db.batch([...w, ...this.#candidateStmts(board, round)])).slice(w.length);
+    const [s, d] = (await this.#batch(ops, undefined, this.#candidateStmts(board, round))).reads;
     return this.#parse(s, d, round);
   }
 
   // finish 用：（ops 的寫入、）candidates ＋ 這板上一輪頭條的 items，同一個 batch（一個 subrequest）。
   async finishData(board, round, ops = []) {
-    const w = this.#writes(ops);
-    const [s, d, h] = (
-      await this.db.batch([
-        ...w,
-        ...this.#candidateStmts(board, round),
-        this.db.prepare("SELECT items FROM headline WHERE board = ?1").bind(board),
-      ])
-    ).slice(w.length);
+    const reads = [...this.#candidateStmts(board, round), this.db.prepare("SELECT items FROM headline WHERE board = ?1").bind(board)];
+    const [s, d, h] = (await this.#batch(ops, undefined, reads)).reads;
     const r = h.results[0];
     return { ...this.#parse(s, d, round), prev: r ? JSON.parse(r.items) : [] };
   }
@@ -142,15 +162,10 @@ export class D1Store {
   // job 沒寫到（meta.changes 0）⇒ 回 { lost: true }。同一個 batch 的其他寫入照樣寫：都是 upsert／刪除，
   // 接手的 cron 會重做這些 task、寫一樣的結果。沒傳 token ⇒ 不檢查。
   async commit(ops, token) {
-    const stmts = this.#writes(ops, token);
-    if (!stmts.length) return { lost: false };
-    const rs = await this.db.batch(stmts);
-    const fenced = token !== undefined && ops.at(-1)?.type === "job";
-    return { lost: fenced && rs.at(-1).meta.changes === 0 };
-  }
-
-  #writes(ops, token) {
-    return ops.flatMap((op) => this.#stmts(op, token));
+    if (!ops.length) return { lost: false };
+    const { writes } = await this.#batch(ops, token);
+    const fenced = token !== undefined && ops.at(-1).type === "job";
+    return { lost: fenced && writes.at(-1).meta.changes === 0 };
   }
 
   #stmts(op, token) {
@@ -220,8 +235,30 @@ export class D1Store {
           db.prepare("DELETE FROM popularity WHERE slot <= ?1").bind(op.historyBefore),
           // 頁數比上一輪少時，多出來的舊頁。
           db.prepare("DELETE FROM seen WHERE round <> ?1").bind(op.round),
-          // 24 小時沒再寫的板（舊的 detail 表不動）。
+          // 24 小時沒再寫的板。
           db.prepare("DELETE FROM detail_board WHERE round < ?1").bind(op.detailBefore),
+        ];
+      case "history":
+        // 每輪紀錄：每板每輪一列；重做的 finish 原地更新。
+        return [
+          db
+            .prepare(
+              `INSERT INTO history (round, board, v) VALUES (?1, ?2, ?3)
+               ON CONFLICT (round, board) DO UPDATE SET v = excluded.v`,
+            )
+            .bind(op.round, op.board, JSON.stringify(op.v)),
+        ];
+      case "pruneRecords":
+        // round 是主鍵的第一欄：只讀到要刪的列。
+        return ["history", "history_jptt"].map((t) => db.prepare(`DELETE FROM ${t} WHERE round < ?1`).bind(op.before));
+      case "historyJptt":
+        return [
+          db
+            .prepare(
+              `INSERT INTO history_jptt (round, part, v) VALUES (?1, ?2, ?3)
+               ON CONFLICT (round, part) DO UPDATE SET v = excluded.v`,
+            )
+            .bind(op.round, op.part, JSON.stringify(op.v)),
         ];
       case "job": {
         // json：tick 已經序列化過（順便記長度），不再做一次。
