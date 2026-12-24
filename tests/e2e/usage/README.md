@@ -8,8 +8,8 @@ does today. A journey is never skipped. A known product bug with an open issue
 is marked `test.fail()` in a test that isolates it, with a comment naming the
 issue, and every other check of the journey stays in tests that pass. Where
 the reader-invariant checker would find that bug in those tests too, they set
-that one finding aside with a helper that also requires it
-(board_journeys.js#setAsideIssue418). Once the bug is fixed, the marked test
+that one finding aside with a helper that also requires it. Once the bug is
+fixed, the marked test
 passes and Playwright reports it as failing ("expected to fail"): remove the
 marker and the set-aside. A new bug stays failing until its issue exists.
 
@@ -122,9 +122,7 @@ Steps the journeys share, so a spec states the journey and not the plumbing:
   讀取中 pill and its bound), `hintShown`, and `changePttList(page, depth,
   { add, remove, rename, insertAt })`, which changes PTT's list while the
   reader is elsewhere; PTT shows the change only when it reloads that list,
-  as pttbbs does. `setAsideIssue418` requires the checker's finding that 讀取中
-  never clears after a pull to refresh (#418) and takes it off the checker's
-  list; once #418 is fixed it fails, and it and its calls are removed.
+  as pttbbs does.
 - [article_journeys.js](article_journeys.js), the article-list journeys:
   `openBoard`/`expectArticleList` (a board card opens its article list at the
   newest article), `openArticle`/`expectArticle` (an article card opens its
