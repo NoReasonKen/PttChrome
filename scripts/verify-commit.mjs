@@ -212,11 +212,15 @@ export function parseOptions(args) {
   return { checks, offlineSpecs, where };
 }
 
+// Two git processes: a validation takes a snapshot before every step and after the last one.
 export function snapshot(root) {
-  if (git(root, "diff", "--name-only") || git(root, "ls-files", "--others", "--exclude-standard")) {
+  const status = git(root, "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--no-renames", "--untracked-files=normal").split("\n");
+  // "? path" is untracked, "u ..." unmerged; "1 XY ..." has a "." for Y when the file is as staged.
+  if (status.some(line => /^(?:\?|u|1 .[^.]) /.test(line))) {
     throw new Error(`Unstaged or untracked project files would make the tested content differ from the commit. ${instruction}`);
   }
-  return { head: git(root, "rev-parse", "HEAD"), tree: git(root, "write-tree") };
+  const head = status.find(line => line.startsWith("# branch.oid ")).slice("# branch.oid ".length);
+  return { head, tree: git(root, "write-tree") };
 }
 
 export function receiptPath(root) {
