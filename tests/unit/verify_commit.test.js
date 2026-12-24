@@ -8,23 +8,41 @@ import { assertChecks, failureLimitMinutes, fixtureOfflineSpecs, assertOfflineSp
   stressPlan, stressPlanMessage, uncoveredSources, uncoveredSourceWarning, usageTestWarning, validate, validateOnGithub, verifyReceipt } from "../../scripts/verify-commit.mjs";
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+// Every test gets a copy of one repository, built once: the git processes that build it cost
+// more than most tests do.
+const temporaryDirectory = () => fs.mkdtempSync(path.join(os.tmpdir(), "commit-validation-"));
+let template;
 let root;
+beforeAll(() => {
+  template = temporaryDirectory();
+  git(template, "init", "-q");
+  git(template, "config", "user.name", "Validation Test");
+  git(template, "config", "user.email", "validation@example.invalid");
+  fs.mkdirSync(path.join(template, ".git", "empty-hooks"));
+  git(template, "config", "core.hooksPath", ".git/empty-hooks"); // relative: each copy has its own
+  fs.writeFileSync(path.join(template, "package.json"), JSON.stringify({ scripts: { build: "example", "test:unit": "example", "test:e2e": "example", "test:e2e:offline": "example", "record:scenarios": "example" } }));
+  fs.writeFileSync(path.join(template, "source.txt"), "initial\n");
+  git(template, "add", ".");
+  git(template, "commit", "-qm", "Initial fixture");
+  fs.writeFileSync(path.join(template, "source.txt"), "changed\n");
+  git(template, "add", "source.txt");
+});
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "commit-validation-"));
-  git(root, "init", "-q");
-  git(root, "config", "user.name", "Validation Test");
-  git(root, "config", "user.email", "validation@example.invalid");
-  const hooks = path.join(root, ".git", "empty-hooks");
-  fs.mkdirSync(hooks);
-  git(root, "config", "core.hooksPath", hooks);
-  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { build: "example", "test:unit": "example", "test:e2e": "example", "test:e2e:offline": "example", "record:scenarios": "example" } }));
-  fs.writeFileSync(path.join(root, "source.txt"), "initial\n");
-  git(root, "add", ".");
-  git(root, "commit", "-qm", "Initial fixture");
-  fs.writeFileSync(path.join(root, "source.txt"), "changed\n");
-  git(root, "add", "source.txt");
+  root = temporaryDirectory();
+  fs.cpSync(template, root, { recursive: true });
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(template, { recursive: true, force: true }));
+
+// The receipt's place ("receipts belong to the individual checkout's Git directory"), without
+// asking git for it each time.
+const receiptFile = () => path.join(root, ".git", "verification", "commit.json");
+const writeReceipt = receipt => fs.writeFileSync(receiptFile(), JSON.stringify(receipt));
+// A receipt of an earlier run, for the tests of a validation that must remove it.
+function leaveReceipt() {
+  fs.mkdirSync(path.dirname(receiptFile()), { recursive: true });
+  writeReceipt({});
+}
 
 const trialRun = { runId: 77, url: "https://example.invalid/77" };
 const onGithub = (options, seams = {}) =>
@@ -40,28 +58,40 @@ function addFixture(file) {
   return file;
 }
 
-// Existing specs, in one commit: one per spec takes seconds for a long list.
-function addSpecs(specs) {
+// Spec files that exist but are neither committed nor staged: enough to select from, not to validate.
+function writeSpecs(specs) {
   const files = [...new Set(specs.map(({ spec }) => spec))];
   for (const file of files) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), "fixture\n");
   }
+  return files;
+}
+
+// Existing specs, in one commit.
+function addSpecs(specs) {
+  const files = writeSpecs(specs);
   git(root, "add", ...files);
   git(root, "commit", "-qm", "Existing specs", "--", ...files);
 }
 
-function stageSpec(file, content = "changed\n") {
-  fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-  fs.writeFileSync(path.join(root, file), content);
-  git(root, "add", file);
+function stageSpecs(files) {
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), "changed\n");
+  }
+  git(root, "add", ...files);
+}
+
+function stageSpec(file) {
+  stageSpecs([file]);
   return file;
 }
 
 const lights = { project: "offline", spec: "tests/e2e/offline/lights_on.offline.spec.js" };
 function addToolFixtures() {
-  for (const spec of ["debug_record", "lights_on", "mobile_debug_home", "mobile_float_tools"])
-    addFixture(`tests/e2e/offline/${spec}.offline.spec.js`);
+  addSpecs(["debug_record", "lights_on", "mobile_debug_home", "mobile_float_tools"]
+    .map(name => ({ spec: `tests/e2e/offline/${name}.offline.spec.js` })));
   addFixture("src/render/merge_buttons.js");
 }
 
@@ -99,11 +129,14 @@ test("staged changes during validation invalidate the entire run", () => {
   expect(fs.existsSync(receiptPath(root))).toBe(false);
 });
 
-test.each(["staged", "unstaged", "untracked", "head"])("a %s change after validation prevents receipt reuse", kind => {
+test.each(["staged", "unstaged", "deleted", "untracked", "untracked but hidden from git status", "head"])("a %s change after validation prevents receipt reuse", kind => {
   validate(root, [], () => {});
   if (kind === "head") {
     git(root, "commit", "-qm", "Validated fixture commit");
-  } else if (kind === "untracked") {
+  } else if (kind === "deleted") {
+    fs.rmSync(path.join(root, "source.txt"));
+  } else if (kind.startsWith("untracked")) {
+    if (kind !== "untracked") git(root, "config", "status.showUntrackedFiles", "no");
     fs.writeFileSync(path.join(root, "new.txt"), "untracked\n");
   } else {
     fs.writeFileSync(path.join(root, "source.txt"), "changed again\n");
@@ -152,9 +185,7 @@ test("shared tools select desktop and mobile consumer regressions without select
   validate(root, [], args => calls.push(args));
   expect(calls.filter(args => args[0] === "offline-spec")).toHaveLength(4);
   expect(verifyReceipt(root).offlineSpecs).toEqual(requiredOfflineSpecs(root));
-  const receipt = JSON.parse(fs.readFileSync(receiptPath(root), "utf8"));
-  receipt.offlineSpecs = [lights];
-  fs.writeFileSync(receiptPath(root), JSON.stringify(receipt));
+  writeReceipt({ ...JSON.parse(fs.readFileSync(receiptFile(), "utf8")), offlineSpecs: [lights] });
   expect(() => verifyReceipt(root)).toThrow("lacks required offline coverage");
 });
 
@@ -164,26 +195,30 @@ const mobileKeyboard = ["mobile_prepared_list", "mobile_toolbar"].map(name => ({
 
 test.each(["src/js/mobile_layout.js", "src/components/MobileToolbar/index.jsx", "src/components/MobileToolbar/nested/control.js"])(
   "%s selects both mobile keyboard consumer specs", source => {
-    addSpecs(mobileKeyboard);
+    writeSpecs(mobileKeyboard);
     addFixture(source);
-    expect(requiredOfflineSpecs(root)).toEqual(mobileKeyboard);
-    validate(root, [], () => {});
-    expect(verifyReceipt(root).offlineSpecs).toEqual(mobileKeyboard);
-    for (const missing of mobileKeyboard) {
-      const receipt = JSON.parse(fs.readFileSync(receiptPath(root), "utf8"));
-      receipt.offlineSpecs = mobileKeyboard.filter(selection => selection !== missing);
-      fs.writeFileSync(receiptPath(root), JSON.stringify(receipt));
-      expect(() => verifyReceipt(root)).toThrow("lacks required offline coverage");
-    }
+    expect(selectOfflineSpecs(root)).toEqual(mobileKeyboard);
   },
 );
+
+test("a receipt that lacks any one of the selected specs is rejected", () => {
+  addSpecs(mobileKeyboard);
+  addFixture("src/js/mobile_layout.js");
+  validate(root, [], () => {});
+  const receipt = verifyReceipt(root);
+  expect(receipt.offlineSpecs).toEqual(mobileKeyboard);
+  for (const missing of mobileKeyboard) {
+    writeReceipt({ ...receipt, offlineSpecs: mobileKeyboard.filter(selection => selection !== missing) });
+    expect(() => verifyReceipt(root)).toThrow("lacks required offline coverage");
+  }
+});
 
 test.each(["src/css/main.css", "src/js/stack_layer.js", "src/js/stack_list_layer.js", "src/js/stack_motion.js", "src/css/article_gestures.css"])(
   "%s selects the stack geometry specs", source => {
     const geometry = ["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"].map(name => ({
       project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
     }));
-    addSpecs(geometry);
+    writeSpecs(geometry);
     addFixture(source);
     expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining(geometry));
   },
@@ -229,35 +264,27 @@ const rowLocating = ["mobile_article_open_locate", "mobile_list_held_rows", "mob
 
 test.each(["article_search", "article_shortcut_search"])(
   "src/js/%s.js selects exactly the list page stack and search specs", name => {
-    addSpecs(stackSearch);
+    writeSpecs(stackSearch);
     addFixture(`src/js/${name}.js`);
-    expect(requiredOfflineSpecs(root)).toEqual(stackSearch);
-    validate(root, [], () => {});
-    expect(verifyReceipt(root).offlineSpecs).toEqual(stackSearch);
+    expect(selectOfflineSpecs(root)).toEqual(stackSearch);
   },
 );
 
 test.each(["list_session", "navigation_stack", "stack_handoff"])(
   "src/js/%s.js selects the list page stack and search specs and the held list specs", name => {
-    addSpecs([...stackSearch, ...heldList]);
+    writeSpecs([...stackSearch, ...heldList]);
     addFixture(`src/js/${name}.js`);
-    const expected = [...heldList, ...stackSearch];
-    expect(requiredOfflineSpecs(root)).toEqual(expected);
-    validate(root, [], () => {});
-    expect(verifyReceipt(root).offlineSpecs).toEqual(expected);
+    expect(selectOfflineSpecs(root)).toEqual([...heldList, ...stackSearch]);
   },
 );
 
 test.each(["held_list", "row_identity", "stack_list_layer"])(
   "src/js/%s.js selects the held list and row action specs", name => {
-    addSpecs(heldList);
-    addSpecs(geometrySpecs());
+    writeSpecs([...heldList, ...geometrySpecs()]);
     addFixture(`src/js/${name}.js`);
-    const required = requiredOfflineSpecs(root);
+    const required = selectOfflineSpecs(root);
     expect(required).toEqual(expect.arrayContaining(heldList));
     expect(required.map(({ spec }) => spec)).toContain("tests/e2e/offline/mobile_stack_reconnect.offline.spec.js");
-    validate(root, [], () => {});
-    expect(verifyReceipt(root).offlineSpecs).toEqual(required);
   },
 );
 
@@ -274,11 +301,9 @@ test.each([
   ...["article_position", "twin_rows", "shown_list", "stack_list_page"].map(name => [name, "article position", articlePosition]),
 ])(
   "src/js/%s.js selects exactly the %s specs", (name, _group, expected) => {
-    addSpecs(expected);
+    writeSpecs(expected);
     addFixture(`src/js/${name}.js`);
-    expect(requiredOfflineSpecs(root)).toEqual(expected);
-    validate(root, [], () => {});
-    expect(verifyReceipt(root).offlineSpecs).toEqual(expected);
+    expect(selectOfflineSpecs(root)).toEqual(expected);
   },
 );
 
@@ -289,11 +314,9 @@ const loadingSwipe = ["mobile_board_open_back", "mobile_held_article_back_late_f
 
 test.each(["article_gestures", "stack_entry", "sliding_page", "opening_page"])(
   "src/js/%s.js selects exactly the loading page swipe specs", name => {
-    addSpecs(loadingSwipe);
+    writeSpecs(loadingSwipe);
     addFixture(`src/js/${name}.js`);
-    expect(requiredOfflineSpecs(root)).toEqual(loadingSwipe);
-    validate(root, [], () => {});
-    expect(verifyReceipt(root).offlineSpecs).toEqual(loadingSwipe);
+    expect(selectOfflineSpecs(root)).toEqual(loadingSwipe);
   },
 );
 
@@ -306,11 +329,9 @@ const terminalWire = [
 
 test.each(["ansi_parser", "wire_charset", "telnet"])(
   "src/js/%s.js selects exactly the terminal wire specs", name => {
-    addSpecs(terminalWire);
+    writeSpecs(terminalWire);
     addFixture(`src/js/${name}.js`);
-    expect(requiredOfflineSpecs(root)).toEqual(terminalWire);
-    validate(root, [], () => {});
-    expect(verifyReceipt(root).offlineSpecs).toEqual(terminalWire);
+    expect(selectOfflineSpecs(root)).toEqual(terminalWire);
   },
 );
 
@@ -323,27 +344,23 @@ const homeOverRoutes = [
 const pollSpec = homeOverRoutes[3];
 
 test("src/js/home_dashboard.js selects exactly the home dashboard over routes specs", () => {
-  addSpecs(homeOverRoutes);
+  writeSpecs(homeOverRoutes);
   addFixture("src/js/home_dashboard.js");
-  expect(requiredOfflineSpecs(root)).toEqual(homeOverRoutes);
-  validate(root, [], () => {});
-  expect(verifyReceipt(root).offlineSpecs).toEqual(homeOverRoutes);
+  expect(selectOfflineSpecs(root)).toEqual(homeOverRoutes);
 });
 
 test("src/js/aid_navigation.js selects the specs of a jump by code to a missing article, from a list and on a page of pinned rows", () => {
   const missBox = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_aid_miss_box.offline.spec.js" };
   const listUnread = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_jump_list_unread.offline.spec.js" };
   const pinnedOnly = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_pinned_only_page.offline.spec.js" };
-  addFixture(missBox.spec);
-  addFixture(listUnread.spec);
-  addFixture(pinnedOnly.spec);
+  writeSpecs([missBox, listUnread, pinnedOnly]);
   addFixture("src/js/aid_navigation.js");
   expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining([missBox, listUnread, pinnedOnly]));
 });
 
 test("src/js/term_view.js selects the floating tools specs and the poll hint spec once", () => {
   addToolFixtures();
-  addFixture(pollSpec.spec);
+  writeSpecs([pollSpec]);
   addFixture("src/js/term_view.js");
   const required = requiredOfflineSpecs(root);
   expect(required).toHaveLength(5);
@@ -351,7 +368,7 @@ test("src/js/term_view.js selects the floating tools specs and the poll hint spe
 });
 
 test("a change touching two source groups requires both without duplicates", () => {
-  addSpecs([...stackSearch, ...heldList, ...mobileKeyboard]);
+  writeSpecs([...stackSearch, ...heldList, ...mobileKeyboard]);
   addFixture("src/js/navigation_stack.js");
   addFixture("src/js/mobile_layout.js");
   const required = requiredOfflineSpecs(root);
@@ -433,7 +450,7 @@ describe("a validation with failing steps", () => {
   it("runs every step, saves no receipt and ends with each failed step and its rerun command", () => {
     addFixture(lights.spec);
     const poll = stageSpec("tests/e2e/offline/mobile_poll.offline.spec.js");
-    validate(root, [], () => {});
+    leaveReceipt();
     const { calls, lines } = validateFailing(["test:unit", "offline-spec", "stress-spec"]);
     expect(calls).toEqual(["lint-staged", "test:unit", "build", spec, `stress-spec offline-mobile ${poll}`]);
     const pin = process.platform === "linux" ? "taskset -c 0 " : "";
@@ -446,7 +463,7 @@ describe("a validation with failing steps", () => {
       `  stress offline-mobile:${poll}: stress-spec offline-mobile ${poll} failed (exit 1).`,
       `    PTT_E2E_STRESS=1 ${pin}yarn playwright test ${poll} --project=offline-mobile --retries=0 --workers=4 --repeat-each=3`,
     ]);
-    expect(fs.existsSync(receiptPath(root))).toBe(false);
+    expect(fs.existsSync(receiptFile())).toBe(false);
   });
 
   it("the rerun command goes through this machine's queue", () => {
@@ -810,44 +827,53 @@ describe("stress runs of new or changed offline specs", () => {
     ]);
   });
 
-  it("runs a staged spec pinned and repeated in place of its single run and records it", () => {
+  // A staged changed spec that is also selected, and a staged new one.
+  const validateStaged = (checks = [], run = () => {}) => {
     addFixture(lights.spec);
-    stageSpec(lights.spec);
-    stageSpec(poll.spec);
+    stageSpecs([lights.spec, poll.spec]);
+    validate(root, checks, run, { offlineSpecs: [lights] });
+    return verifyReceipt(root);
+  };
+
+  it("runs a staged spec pinned and repeated in place of its single run and records it", () => {
     const calls = [];
-    validate(root, ["build"], args => calls.push(args), { offlineSpecs: [lights] });
+    const receipt = validateStaged(["build"], args => calls.push(args));
     expect(calls).toEqual([["lint-staged"], ["test:unit"], ["build"],
       ["stress-spec", lights.project, lights.spec], ["stress-spec", poll.project, poll.spec]]);
-    const receipt = verifyReceipt(root);
     expect(receipt.offlineSpecs).toEqual([lights, poll]);
     expect(receipt.stressedSpecs.map(({ project, spec: file, repeatEach, workers }) => ({ project, spec: file, repeatEach, workers })))
       .toEqual([lights, poll].map(selection => ({ ...selection, repeatEach: 3, workers: 4 })));
-    for (const stressedSpecs of [[receipt.stressedSpecs[0]], undefined, receipt.stressedSpecs.map(entry => ({ ...entry, repeatEach: 1 }))]) {
-      fs.writeFileSync(receiptPath(root), JSON.stringify({ ...receipt, stressedSpecs }));
-      expect(() => verifyReceipt(root)).toThrow("lacks the stress run");
-    }
-    fs.writeFileSync(receiptPath(root), JSON.stringify({ ...receipt, offlineSpecs: [lights] }));
-    expect(() => verifyReceipt(root)).toThrow("lacks required offline coverage");
+  });
+
+  it.each([
+    ["without one spec's stress run", receipt => ({ stressedSpecs: [receipt.stressedSpecs[0]] }), "lacks the stress run"],
+    ["without any stress run", () => ({ stressedSpecs: undefined }), "lacks the stress run"],
+    ["with too few repeats", receipt => ({ stressedSpecs: receipt.stressedSpecs.map(entry => ({ ...entry, repeatEach: 1 })) }), "lacks the stress run"],
+    ["without a stressed spec among its specs", () => ({ offlineSpecs: [lights] }), "lacks required offline coverage"],
+  ])("a receipt %s is rejected", (_, change, message) => {
+    const receipt = validateStaged();
+    writeReceipt({ ...receipt, ...change(receipt) });
+    expect(() => verifyReceipt(root)).toThrow(message);
   });
 
   it("a failing stress run saves no receipt", () => {
-    validate(root, [], () => {});
+    leaveReceipt();
     stageSpec(poll.spec);
     expect(() => validate(root, [], args => {
       if (args[0] === "stress-spec") throw new Error("Offline validation command failed (exit 1).");
     })).toThrow("exit 1");
-    expect(fs.existsSync(receiptPath(root))).toBe(false);
+    expect(fs.existsSync(receiptFile())).toBe(false);
   });
 
   it("touched specs over the cap still run once and are required in the receipt", () => {
     const names = ["a", "b", "c", "d", "e", "f"];
-    for (const name of names) stageSpec(spec(name));
+    stageSpecs(names.map(spec));
     const calls = [];
     validate(root, [], args => calls.push(args));
     expect(calls.filter(args => args[0] === "stress-spec")).toHaveLength(specStress.maxSpecs);
     expect(calls.filter(args => args[0] === "offline-spec")).toEqual([["offline-spec", "offline", spec("f")]]);
     const receipt = verifyReceipt(root);
-    fs.writeFileSync(receiptPath(root), JSON.stringify({ ...receipt, offlineSpecs: receipt.offlineSpecs.slice(1) }));
+    writeReceipt({ ...receipt, offlineSpecs: receipt.offlineSpecs.slice(1) });
     expect(() => verifyReceipt(root)).toThrow("lacks required offline coverage");
   });
 
@@ -920,30 +946,29 @@ describe("a trial run on GitHub", () => {
     expect(() => verifyReceipt(root)).toThrow("stale or invalid");
   });
 
-  it("the receipt still needs every required spec, stress run and a run id", async () => {
+  it.each([
+    ["every required spec", receipt => ({ offlineSpecs: receipt.offlineSpecs.slice(1) }), "lacks required offline coverage"],
+    ["the stress run", () => ({ stressedSpecs: [] }), "lacks the stress run"],
+    ["a run id", () => ({ trial: {} }), "names no GitHub run"],
+  ])("the receipt still needs %s", async (_, change, message) => {
     addToolFixtures();
     stageSpec(poll.spec);
     const receipt = await onGithub();
-    const rewrite = change => fs.writeFileSync(receiptPath(root), JSON.stringify({ ...receipt, ...change }));
-    rewrite({ offlineSpecs: receipt.offlineSpecs.slice(1) });
-    expect(() => verifyReceipt(root)).toThrow("lacks required offline coverage");
-    rewrite({ stressedSpecs: [] });
-    expect(() => verifyReceipt(root)).toThrow("lacks the stress run");
-    rewrite({ trial: {} });
-    expect(() => verifyReceipt(root)).toThrow("names no GitHub run");
-    rewrite({});
+    writeReceipt(receipt);
     expect(() => verifyReceipt(root)).not.toThrow();
+    writeReceipt({ ...receipt, ...change(receipt) });
+    expect(() => verifyReceipt(root)).toThrow(message);
   });
 
   it("a failed run or guard, and content staged meanwhile, leave no receipt", async () => {
-    validate(root, [], () => {});
+    leaveReceipt();
     await expect(onGithub({}, { trial: async () => { throw new Error("unit: failed"); } })).rejects.toThrow("unit: failed");
-    expect(fs.existsSync(receiptPath(root))).toBe(false);
+    expect(fs.existsSync(receiptFile())).toBe(false);
     const trial = vi.fn();
     await expect(onGithub({}, { guard: () => { throw new Error("credential"); }, trial })).rejects.toThrow("credential");
     expect(trial).not.toHaveBeenCalled();
     await expect(onGithub({}, { trial: async () => { change("source.txt", "meanwhile\n"); return trialRun; } })).rejects.toThrow("Content changed");
-    expect(fs.existsSync(receiptPath(root))).toBe(false);
+    expect(fs.existsSync(receiptFile())).toBe(false);
   });
 
   it("--where takes local, github or auto, and defaults to auto", () => {
