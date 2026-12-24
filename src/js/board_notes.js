@@ -38,8 +38,7 @@
 // A failure is said with a hint and holds the page: PTT's screen is never left
 // to a guess. `b` asked for while another operation runs is refused with a
 // hint and sends nothing.
-import { i18n } from './i18n';
-import { boardNoteDecision } from './board_note_skip';
+import { boardNoteDecision, pollHintText } from './board_note_skip';
 import { pollQuestion, POLL_DECLINE } from './board_poll';
 import { LIST_UNDER, ScreenPage } from './screen_page';
 
@@ -67,10 +66,10 @@ export const BOARD_NOTES = Object.freeze({
   subtitle: (core) => core.listSession.boardNotesBoard(),
   // A short entry screen gives way to the poll question at once: PTT answers
   // `b` with the question, which is declined, and the list comes back.
-  entryMessage: (facts) => (pollQuestion(facts) ? { key: POLL_DECLINE, hint: i18n('boardPoll_running') } : null),
-  decide: (facts) => {
+  entryMessage: (facts, board) => (pollQuestion(facts) ? { key: POLL_DECLINE, hint: pollHintText(board) } : null),
+  decide: (facts, board) => {
     const d = boardNoteDecision(facts);
-    return d.shape === 'poll' ? { ...d, hint: i18n('boardPoll_running') } : d;
+    return d.shape === 'poll' ? { ...d, hint: pollHintText(board) } : d;
   }
 });
 

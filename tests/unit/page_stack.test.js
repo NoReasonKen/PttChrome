@@ -72,6 +72,15 @@ describe('verified jump-back anchors', () => {
     expect(revealTarget(stack)).toBeNull();
   });
 
+  // #461: a jump by code that found no article stops on its board's list.
+  test.each([['article', aidJumpBack], ['articleList', boardJumpBack]])(
+    'the list a jump by code stopped on reveals the %s it was jumped to from', (kind, jumpBack) => {
+      const lower = { kind, board: 'C_Chat', layer: true, jumpBack };
+      const stack = pushPage(pushPage(createPageStack(), lower), list('Gossiping', { jumped: true }), { fromBelow: true });
+      expect(revealTarget(stack)).toEqual(withAddress(lower));
+    }
+  );
+
   test('spends the revealed page jump-back anchor on Back', () => {
     const lower = { ...article('C_Chat'), layer: true, jumpBack: aidJumpBack };
     const stack = pushPage(pushPage(createPageStack(), lower), article('Gossiping'), { fromBelow: true });

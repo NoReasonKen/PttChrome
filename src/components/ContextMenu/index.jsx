@@ -1608,7 +1608,11 @@ export const ContextMenu = ({ pttchrome }) => {
         pttchrome.noteUserAction();
       switch (item.kind) {
         case "article":
-          if (!pttchrome.deepLinkController?.request(item.target))
+          if (
+            !pttchrome.deepLinkController?.request(item.target, {
+              source: "app",
+            })
+          )
             hint(i18n("palette_failed"), HINT_ERROR);
           return;
         case "board":

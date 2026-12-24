@@ -133,7 +133,7 @@ test("貼文章網址 + Enter ⇒ deepLinkController.request，面板關掉", as
   type(`https://www.ptt.cc/bbs/Gossiping/${aidToFn(AID)}.html`);
   expect(itemIds()[0]).toBe("article");
   key("Enter");
-  expect(pttchrome.deepLinkController.request).toHaveBeenCalledWith({ board: "Gossiping", aid: AID });
+  expect(pttchrome.deepLinkController.request).toHaveBeenCalledWith({ board: "Gossiping", aid: AID }, { source: "app" });
   await waitFor(() => expect(pttchrome.setModalOpen).toHaveBeenLastCalledWith("contextMenu", false));
 });
 

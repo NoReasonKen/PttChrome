@@ -39,6 +39,10 @@ DeepLinkController.prototype = {
   // 來源（開站網址、hashchange、launchQueue）都是使用者本人在這個分頁的動作，
   // 通知他自己剛做的事只是噪音。
   //
+  // opts.source === 'app': not a link but a jump by code the reader made in
+  // the app (aid_jump.js), across boards: it is a link's route all the same,
+  // but a missing article stays on the page the reader made it from (#461).
+  //
   // 通知發在跳轉**之前**：接手的分頁若還沒登入，_hold() 會把目標收著等登入，落地
   // 可能永遠不會發生 —— 但使用者仍然得先知道有東西在等他。順序上 _hold 的
   // 「登入後將跳至…」橫幅會蓋在後面，讀起來剛好是「收到了 → 登入後會跳」。
@@ -49,7 +53,7 @@ DeepLinkController.prototype = {
       this._view.notifyDeepLinkHandoff(target);
     if (this._canNavigate()) {
       this._pending = null;
-      return this._dispatch(target) ? 'navigating' : this._hold(target);
+      return this._dispatch(target, !(opts && opts.source === 'app')) ? 'navigating' : this._hold(target);
     }
     return this._hold(target);
   },
@@ -287,7 +291,10 @@ DeepLinkController.prototype = {
     return !!nav && !nav.active;
   },
 
-  _dispatch: function(target) {
+  // `link`: a link handed to the app; false for a jump the reader made in the
+  // app (opts.source 'app'), whose missing article stays on the page it was
+  // made from (aid_navigation#_missedOnList, #461).
+  _dispatch: function(target, link = true) {
     const nav = this._core.aidNavigation;
     // AutoLogin 用 500ms 輪詢自走，且它的「歡迎畫面 → 送空白鍵」分支只認畫面
     // 上有沒有「請按任意鍵」——而進板畫面正好長那樣。跳轉一旦開始，它每一次
@@ -299,14 +306,14 @@ DeepLinkController.prototype = {
     // 狀態列證明是 pager、看得出看板。其餘（列表、主功能表…）用 startExternal：
     // 出發點取自閱讀紀錄（文章列表 ⇒ 返回回到那份列表，見 externalOriginAnchor）。
     if (this._termBuf.startedEasyReading) {
-      nav.start(target.aid, target.board);
+      nav.start(target.aid, target.board, { link });
       return nav.active;
     }
     if (this._inNativePager()) {
-      nav.start(target.aid, target.board, { inPager: true });
+      nav.start(target.aid, target.board, { inPager: true, link });
       return nav.active;
     }
-    return nav.startExternal(target.aid, target.board);
+    return nav.startExternal(target.aid, target.board, null, { link });
   },
 
   _inNativePager: function() {

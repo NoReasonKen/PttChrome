@@ -209,13 +209,17 @@ export const en_US = {
     "message": "Article information"
   },
   "boardPoll_running": {
+    "message": "{0} is running a poll (turn off easy reading to vote on PTT)"
+  },
+  // The same notice when the board is not known.
+  "boardPoll_runningThis": {
     "message": "This board is running a poll (turn off easy reading to vote on PTT)"
   },
   // The same notice with easy reading off, where PTT's own screens are already in use.
   "boardPoll_runningNative": {
-    "message": "This board is running a poll"
+    "message": "{0} is running a poll"
   },
-  // The boardPoll_ strings below (but boardPoll_running), pollComment_ and
+  // The boardPoll_ strings below (but boardPoll_running*), pollComment_ and
   // pollVote_ belong to the dormant poll prompt (docs/board-poll-prompt.md).
   "boardPoll_title": {
     "message": "Board poll"
@@ -1426,6 +1430,9 @@ export const en_US = {
   "list_emptyFriends": {
     "message": "No friends online"
   },
+  "list_pageBeforeTimeout": {
+    "message": "PTT did not answer with the articles before these. Pull down to refresh and retry."
+  },
   "list_unopenable": {
     "message": "This article can't be opened (deleted, locked or blacklisted)"
   },
@@ -2079,6 +2086,9 @@ export const en_US = {
   },
   "aidJump_notFound": {
     "message": "No article {0} here; the list stays where it was"
+  },
+  "aidJump_unanswered": {
+    "message": "Could not jump to {0}; the list stays where it was. Pull to refresh to retry"
   },
   "aidJump_failed": {
     "message": "Could not jump to {0}; the list stays where it was"

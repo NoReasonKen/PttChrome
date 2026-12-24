@@ -2,6 +2,8 @@
 // view.flashListHintNext (src/js/term_view.js): the hint that follows the one on
 // screen (a route's own hint, then the notice after it) without cutting it short.
 import { TermView } from "../../src/js/term_view";
+import { pollHint, pollHintText } from "../../src/js/board_note_skip";
+import { setupI18n } from "../../src/js/i18n";
 import { HINT_ERROR } from "../../src/js/status_hint";
 
 function makeView() {
@@ -12,6 +14,7 @@ function makeView() {
 const text = (view) => view._listHintEl.textContent;
 
 describe("flashListHintNext", () => {
+  beforeAll(() => setupI18n());
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => {
     vi.useRealTimers();
@@ -89,6 +92,16 @@ describe("flashListHintNext", () => {
     view.flashListHintNext("next", 1000);
     vi.advanceTimersByTime(10000);
     expect(shown.mock.calls.map((c) => c[0])).toEqual(["current", "next"]);
+  });
+
+  // The poll hint names its board (board_note_skip.js#pollHint, #430).
+  test("the same board's poll hint waits once; another board's follows it", () => {
+    const view = makeView();
+    const shown = vi.spyOn(view, "flashListHint");
+    view.flashListHint("current", 2000);
+    for (const board of ["Polled", "Voting", "Polled"]) pollHint(view, board);
+    vi.advanceTimersByTime(20000);
+    expect(shown.mock.calls.map((c) => c[0])).toEqual(["current", pollHintText("Polled"), pollHintText("Voting")]);
   });
 
   test("a waiting hint the status-hint switch now hides is skipped, and the next one follows", () => {

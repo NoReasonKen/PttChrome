@@ -8,6 +8,7 @@
 //            檔頭只在第一頁 ⇒ 由 term_view 跟著 _articleAuthor 一起記（_articleTitle）。
 //   list     文章列表（《看板》＋文章列表 footer，或列表好讀 session 持有）：標題＝看板名。
 //            row 0 也是 `【板主:xxx】` 形狀 ⇒ 必須先於 menu 判。
+//            A prompt or box over a list keeps that row: still the list, never a menu.
 //   gem      a gem directory (#325): 文摘 or the directory's title, the board
 //            under it (gemBar).
 //   boards   看板列表（我的最愛／分類／全部看板）：標題＝row 0 的【X】。
@@ -19,7 +20,7 @@
 
 import { boardListContextKind } from './board_list_parse';
 import { OWNER_ARTICLE_LIST } from './list_render_owner';
-import { gemTitleOfRow, parseBoardName, parseHeaderTitle, isGemListTitleRow, isMailListTitleRow, MAIL_LIST } from './screen_titles';
+import { boardNameFromKey, gemTitleOfRow, isBoardTitleRow, parseBoardKey, parseBoardName, parseHeaderTitle, isGemListTitleRow, isMailListTitleRow, MAIL_LIST } from './screen_titles';
 import { isGemListFooter } from './screen_captions';
 import { i18n } from './i18n';
 
@@ -74,6 +75,12 @@ export function appBarFromFacts(facts, opts) {
   const head = parseHeaderTitle(row0);
   if (ctx === 'brdlist' || ctx === 'brdlist-other') {
     return bar('boards', head || (prev.kind === 'boards' ? prev.title : ''), '');
+  }
+  // A prompt or a message box over a board's list (a search, a jump by code)
+  // leaves the board's title row: its 【板主:x】 names no menu.
+  if (isBoardTitleRow(row0)) {
+    const board = boardNameFromKey(parseBoardKey(row0));
+    return board ? bar('list', board, '') : prev;
   }
   if (head) return bar('menu', head, '');
   return prev;

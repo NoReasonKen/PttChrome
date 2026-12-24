@@ -194,8 +194,24 @@ describe("已登入", () => {
       this.active = true;
     };
     expect(h.ctl.request(TARGET)).toBe("navigating");
-    expect(h.nav.startCalls).toEqual([{ aid: "1gIeu-3A", board: "Gossiping", opts: { inPager: true } }]);
+    expect(h.nav.startCalls).toEqual([{ aid: "1gIeu-3A", board: "Gossiping", opts: { inPager: true, link: true } }]);
     expect(h.nav.externalCalls).toEqual([]);
+  });
+
+  // #461: a missing article of a jump the reader made in the app stays on the
+  // page it was made from; a link's ends on the board's list.
+  test("a jump by code the reader made in the app is no link; every other request is", () => {
+    const h = makeHarness();
+    h.arriveAtMainMenu();
+    const calls = [];
+    h.nav.startExternal = function(aid, board, onEnd, opts) {
+      calls.push(opts);
+      return true;
+    };
+    h.ctl.request(TARGET, { source: "app" });
+    h.ctl.request(TARGET);
+    h.ctl.request(TARGET, { source: "handoff" });
+    expect(calls).toEqual([{ link: false }, { link: true }, { link: true }]);
   });
 
   test("跳轉派工前先關掉 AutoLogin 的輪詢", () => {
