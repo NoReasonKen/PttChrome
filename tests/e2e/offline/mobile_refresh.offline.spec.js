@@ -8,6 +8,10 @@ const { touchDrag } = require('../helpers/real_input');
 const { waitRectStable, installPaintedFrameProbe } = require('../helpers/layout');
 const { revealArticleDrawer } = require('../helpers/article_gestures');
 const { bootThreadBoard, listActive } = require('../helpers/thread_jump');
+const {
+  bootPhonePtt, boardCard, cardWith, tapCard, listRests, scrollToEnd, scrollToTop, pullToRefresh, androidBack,
+  holdPtt, releasePtt, heldAnswers, pttWhere, quiet
+} = require('../helpers/phone_ptt');
 
 const byKey = (page, k) => page.locator(`[data-key="${k}"]`);
 async function collectSent(page) {
@@ -257,3 +261,40 @@ test.describe('refresh keeps the reader\'s viewport (#279)', () => {
     expect(await page.evaluate(() => window.__app.listSession._selectMode)).toBe(true);
   });
 });
+
+// The loading pill (讀取中, bottom right) shows while the list waits for PTT,
+// and only then: a pill left on after the wait ended says the list is busy
+// forever while it moves freely (#418).
+const boards = prefix => Array.from({ length: 36 }, (_, i) => `${prefix}${String(i + 1).padStart(3, '0')}`);
+const PILL_LISTS = {
+  '原生我的最愛': { kind: 'fav', rows: boards('Fav') },
+  '分類看板的看板列表': { kind: 'class', rows: boards('Board') },
+  '分類看板': { kind: 'classroot', rows: Array.from({ length: 12 }, (_, i) => `Group${String(i + 1).padStart(3, '0')} 分類${String(i + 1).padStart(3, '0')}`) }
+};
+for (const [title, { kind, rows }] of Object.entries(PILL_LISTS)) {
+  test(`the loading pill of ${title}: lit while pull-to-refresh waits for PTT, then clear while the reader scrolls, opens a row and comes Back`, async ({ page }) => {
+    await bootPhonePtt(page, { kind, rows });
+    const pill = page.locator('.ListLoadingHint');
+    await expect(pill).toBeHidden();
+    await holdPtt(page);
+    await pullToRefresh(page);
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await expect(pill).toBeVisible();
+    await releasePtt(page);
+    await quiet(page);
+    await listRests(page);
+    await expect(pill).toBeHidden();
+    await scrollToEnd(page);
+    await expect(pill).toBeHidden();
+    await scrollToTop(page);
+    const row = rows[1].split(' ')[0];
+    await tapCard(page, kind === 'classroot' ? cardWith(page, row) : boardCard(page, row));
+    await expect.poll(async () => (await pttWhere(page)).surface === 'boardList' && (await pttWhere(page)).depth === 1).toBe(false);
+    await quiet(page);
+    await expect(pill).toBeHidden();
+    await androidBack(page);
+    await quiet(page);
+    await listRests(page);
+    await expect(pill).toBeHidden();
+  });
+}

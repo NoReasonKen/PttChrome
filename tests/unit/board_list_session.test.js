@@ -1183,6 +1183,33 @@ describe("A 類鍵的凍結交易（看板列表：t / v / V）", () => {
   });
 });
 
+// A sequence of PttChrome's own keys over a frozen list (the refresh's `/`
+// then Enter) lights the loading pill; landing back on the list ends it.
+describe("the loading pill of a frozen key sequence", () => {
+  test("goes out once the sequence lands on the list and the list is read afresh", () => {
+    const h = makeSession();
+    const loading = [];
+    h.view.setListLoading = (on) => loading.push(on);
+    h.termBuf.feed(brdScreenRows());
+    seedBuffer(h.termBuf, 1, 20);
+    h.s._selectedNum = 5;
+    h.s._serverNum = 5;
+    h.enqueued.length = 0;
+    h.s._beginLandingTransaction([{ keys: "/" }, { keys: "\r" }]);
+    expect(loading).toEqual([true]);
+    const facts = h.s._collectFacts(null);
+    expect(facts.ctx).toBe("brdlist");
+    for (let i = 0; i < 2; ++i) {
+      const cmd = h.enqueued[i];
+      expect(cmd.expect(null, facts)).toBe(true);
+      cmd.onDone();
+    }
+    expect(h.s.state).toBe("active");
+    expect(h.s._renderMode).toBe("buffer");
+    expect(loading[loading.length - 1]).toBe(false);
+  });
+});
+
 // 右鍵／長按「<板名> 設為已讀」（js/board_mark_read.js）。board.c 的 `v` 只作用在**真游標**
 // 那一列 ⇒ 送 `v` 前一定要先把真游標搬過去；路徑與鍵盤按 `v` 是同一條凍結交易。
 describe("右鍵「設為已讀」：markBoardReadTargetAtRow／markBoardRead", () => {

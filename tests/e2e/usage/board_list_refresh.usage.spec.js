@@ -24,9 +24,8 @@
 //   catches up behind a revealed layer"); their next pull shows it.
 // PTT shows a change to a board list only once it reloads that list
 // (board_journeys.js#changePttList).
-// Two known bugs have a test each, marked to fail: 讀取中 after a refresh
-// (#418) and the list changing on a Back after PTT reloaded it (#419). The
-// other tests set #418's finding aside (board_journeys.js#setAsideIssue418).
+// A known bug has a test marked to fail: the list changing on a Back after PTT
+// reloaded it (#419).
 // The reader-visible invariants (helpers/reader_invariants.js) hold
 // throughout.
 const { test, expect } = require('./fixtures');
@@ -37,7 +36,7 @@ const {
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS } = require('./journey');
 const {
-  levelList, openRow, leaving, scrollALittle, boardInView, backTo, expectLoadingClears, setAsideIssue418, changePttList, pttWhere
+  levelList, openRow, leaving, scrollALittle, boardInView, backTo, expectLoadingClears, changePttList, pttWhere
 } = require('./board_journeys');
 const { readerHasRow, hintShown } = require('./page_predicates');
 
@@ -120,7 +119,6 @@ test('原生我的最愛: a pull shows PTT\'s current list, a second within the 
   await openRow(page, boardCard(page, board), `${board} topic`);
   await backTo(page, left, 'Back to 原生我的最愛');
   await quiet(page);
-  await setAsideIssue418(page);
 });
 
 test('分類看板 → a class → its group: pulls on each show PTT\'s current list, Back shows the refreshed lists, and a pull on a list Back revealed', async ({ page }) => {
@@ -156,18 +154,14 @@ test('分類看板 → a class → its group: pulls on each show PTT\'s current 
   expect(await pttWhere(page)).toMatchObject({ surface: 'boardList', depth: 1 });
   expect((await readerSees(page)).title).toBe('分類看板');
   await quiet(page);
-  await setAsideIssue418(page);
 });
 
 test('a class\'s 看板列表: 讀取中 clears once PTT has answered the pull', async ({ page }) => {
-  // Known bug #418: after a board-list pull-to-refresh the 讀取中 pill never
-  // clears. Fails at "讀取中 clears" until it is fixed; then remove this mark.
-  test.fail();
   await bootClassRoot(page);
   await openClass(page);
   await changeUnseen(page, 2, { add: ['BoardFirst'], insertAt: 0 });
   await pull(page, 'BoardFirst', 'the pull');
-  await expectLoadingClears(page, 'after the pull (#418)');
+  await expectLoadingClears(page, 'after the pull');
 });
 
 test('a group\'s class reloaded by PTT on Back: the class shows as the reader left it until they pull', async ({ page }) => {
@@ -212,5 +206,4 @@ test('即時熱門看板: a pull shows PTT\'s list as it loads it now, and Back 
   expect(await pttWhere(page)).toMatchObject({ surface: 'boardList', depth: 1 });
   expect((await readerSees(page)).title).toBe('分類看板');
   await quiet(page);
-  await setAsideIssue418(page);
 });
