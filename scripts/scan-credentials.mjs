@@ -13,6 +13,20 @@ function credentialFile(file) {
     /(?:^|\/)keystore\.properties$/.test(file);
 }
 
+// For scan-push.mjs: the same rules, on what each published commit adds. A credential file is
+// refused whenever a commit writes it, since everything in it is one.
+export const credentialPushCheck = {
+  message: credentialFindings,
+  file({ file, content, added }) {
+    return credentialFile(file) ? [{ rule: "credential-file", line: 1 }] : added(credentialFindings(content));
+  },
+  report: findings => `Credential check blocked this push (values withheld):\n${findings.join("\n")}\n` +
+    "If a named value was ever pushed anywhere, revoke it. Before pushing, rewrite each named commit or tag, " +
+    "because a later commit that removes the value still publishes it: amend the last commit, or git reset --soft " +
+    "to before the first one named and commit again.\n" +
+    "This repository is public. Rules: scripts/credential-patterns.mjs, credential file names: scripts/scan-credentials.mjs.",
+};
+
 export function scanCredentials(mode) {
   if (!["--staged", "--tracked"].includes(mode)) {
     console.error("Usage: node scripts/scan-credentials.mjs --staged|--tracked");
