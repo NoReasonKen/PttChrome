@@ -29,10 +29,6 @@ const bufText = (page) =>
     return out.join('\n');
   });
 
-// 已餵的 bytes 都畫進 buf 且 settle 完（pageState 已依本幀重算）。
-const waitBufSettled = (page) =>
-  page.waitForFunction(() => !window.__app.buf.timerUpdate && !window.__app.buf._settleTimer);
-
 // 列表首幀 → Enter 開文 → 等自動翻頁把素材裡的頁數全吃完、好讀累積到文末。
 async function openAndAccumulate(page, cassette) {
   // 第一個 open 之後連續的 pagedown 才是這篇的自動翻頁（之後的 open 屬於後面的動作）。

@@ -1,0 +1,9 @@
+src/css/article_gestures.css
+src/css/main.css
+src/js/stack_layer.js
+src/js/stack_list_layer.js
+src/js/stack_motion.js
+
+tests/e2e/offline/mobile_article_exit.offline.spec.js
+tests/e2e/offline/mobile_article_scrollbar_gutter.offline.spec.js
+tests/e2e/offline/mobile_prepared_list.offline.spec.js

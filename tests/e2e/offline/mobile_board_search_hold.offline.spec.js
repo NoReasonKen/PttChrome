@@ -79,14 +79,6 @@ async function bootHome(page) {
   await dashboardVisible(page);
 }
 
-async function chooseBoardKind(page) {
-  const radio = sheet(page).locator('input[value="board"]');
-  if (await radio.count()) {
-    const id = await radio.getAttribute('id');
-    await sheet(page).locator(`label[for="${id}"]`).tap();
-  }
-}
-
 async function submitBoard(page, name) {
   const search = page.locator('input[name="searchKeyword"]');
   await search.fill(name);

@@ -1,0 +1,14 @@
+# Which row an article stands on: the row opened on PTT, the row shown read in the kept list,
+# and the row the next article follows.
+src/js/article_position.js
+src/js/shown_list.js
+src/js/stack_list_page.js
+src/js/twin_rows.js
+
+tests/e2e/offline/mobile_article_open_locate.offline.spec.js
+tests/e2e/offline/mobile_list_held_rows.offline.spec.js
+tests/e2e/offline/mobile_next_article.offline.spec.js
+tests/e2e/offline/mobile_read_marks.offline.spec.js
+tests/e2e/offline/mobile_row_locate.offline.spec.js
+tests/e2e/offline/mobile_twin_articles.offline.spec.js
+tests/e2e/offline/next_article.offline.spec.js

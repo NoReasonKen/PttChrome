@@ -29,6 +29,13 @@ values out of source supports rotation; authorization still depends on API
 restrictions, Auth, Firestore rules and App Check. The production-build regression
 uses fake inputs to verify the actual client config and exclude debug bypasses.
 
+### Lint
+
+Run `yarn check:lint` to check all JavaScript for undefined names and unused
+imports or variables; `.oxlintrc.json` holds the two rules and the globals each
+folder may use. The pre-commit hook runs it on staged files and the CI unit job
+on the whole tree. Prefix a name with `_` to keep an unused variable on purpose.
+
 Run `yarn doctor` to check basic readiness before development. Add `--browser`
 for an actual Chromium/Firefox launch check, or `--android --web` for ADB and
 desktop-to-development-server reachability. See

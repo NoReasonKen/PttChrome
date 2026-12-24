@@ -72,6 +72,31 @@ branch:
 Edit nothing staged while a trial runs: the receipt would not match. The local queue
 stays free for other sessions meanwhile.
 
+## When a step fails
+
+A failed step does not end the run. The later steps still run, so one run shows
+everything to fix, within the time limit below. A run with a failure saves no receipt
+and exits with an error. Its last lines name each failed step and the command that
+reruns only that step.
+
+- When `build` fails, the browser steps after it are skipped and named: the offline
+  specs, the stress runs and `test:e2e...` scripts. They do not read the build's output,
+  but in an app that does not build each test only waits for its time limit.
+- An error that is not a test result stops the run at once: a missing command, an
+  interrupt, or content that changed. The last lines then also name the steps that did
+  not run. Do not edit the checkout while the run goes on after a failure; the
+  next step stops on the changed content.
+
+A failing local run does not hold the shared queue for long. It starts no further step
+later than 15 minutes after its first failure (`failureLimitMinutes`). The step that runs
+at that moment still finishes: a stressed file takes at most 20 minutes, the other steps
+have no limit of their own. The steps left are named as `Not run (time limit after a
+failure)`. Interrupt the run (Ctrl-C) when the first failure is all you need.
+
+The jobs of a GitHub run follow the same rules through the same code (`runSteps` in
+`scripts/verify-commit.mjs`), without this time limit: they hold no shared queue, and the
+workflow limits each job. A step skipped there is an error annotation.
+
 ## Exact offline coverage
 
 Add individual files without running the full offline suite:
@@ -89,34 +114,46 @@ inside `tests/e2e/offline/`, with no glob, traversal, or symlink escape. Live,
 recording, triage, and measurement projects are rejected.
 
 Staged changes to certain shared sources automatically add the offline specs
-that depend on them. The source-to-spec table lives in `verify-commit.mjs`
-(`offlineSpecGroups`); extend it alongside changes to shared entry points and
-their consumers. When a staged `src/js/` file matches no group, `verify:commit`
-prints a `No offline spec group covers: ...` warning (it does not fail or change
-the selection): add `--offline-spec` for the specs it affects, or add a group.
+that depend on them ([below](#source-to-spec-groups)). When a staged `src/js/` file
+matches no group, `verify:commit` prints a `No offline spec group covers: ...` warning
+(it does not fail or change the selection): add `--offline-spec` for the specs it
+affects, or add a group.
 A staged non-script file under `tests/` (a fixture such as a `.json`) also
 selects every `tests/e2e/offline/*.offline.spec.js` that names its exact path, or the
 directory directly containing it, in a relative `require`/path literal, directly or
-through one `tests/e2e/helpers/` module; no table entry is needed.
-Current groups:
-
-- the floating-tools host or renderer: the desktop recording and lights-on
-  specs, and the mobile recording-on-home and floating-tools specs;
-- `src/js/mobile_layout.js` or `src/components/MobileToolbar/`: the mobile
-  toolbar and prepared-list specs;
-- the list page stack and search (`list_session.js`, `navigation_stack.js`,
-  `stack_handoff.js`, `article_search.js`, `article_shortcut_search.js`): the
-  mobile stack, list-search and article-search specs;
-- a swipe on a loading page (`article_gestures.js`, `stack_entry.js`, `sliding_page.js`,
-  `opening_page.js`): the mobile loading-swipe spec, the Back-during-an-open specs and
-  the held article's late-frame spec;
-- the terminal wire (`ansi_parser.js`, `wire_charset.js`, `telnet.js`): the
-  desktop UTF-8 wire spec and the mobile compose and mail-compose specs.
+through one `tests/e2e/helpers/` module; no group is needed.
 
 This coverage supplements the explicitly selected files and is printed before
 tests. It does not replace other relevant regression or adverse-image coverage.
 A change touching several groups requires all of their specs, and overlapping
 automatic and explicit selections run once.
+
+### Source-to-spec groups
+
+Each file in `scripts/offline-spec-groups/` is one group, for example
+`mobile-keyboard.txt`:
+
+```
+# Why these belong together (optional).
+src/components/MobileToolbar/
+src/js/mobile_layout.js
+
+tests/e2e/offline/mobile_prepared_list.offline.spec.js
+tests/e2e/offline/mobile_toolbar.offline.spec.js
+```
+
+A staged change to one of the sources requires all the specs. A source that ends in `/`
+is a folder. Write one path per line, sources first, each part sorted. To add a group,
+add a file; no list names the files. Extend a group alongside changes to shared entry
+points and their consumers.
+
+The groups are separate files with sorted lines so that parallel branches rarely
+conflict: two branches can add two groups, or two specs at different places in one
+group. Two lines added at the same place still conflict; keep both, sorted.
+
+A group file that is empty, or has a line that is not one path, stops the validation
+with its name. `tests/unit/verify_commit.test.js` checks the order and that each source
+and spec exists.
 
 ## New or changed offline specs
 

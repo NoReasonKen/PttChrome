@@ -1,0 +1,4 @@
+src/js/message_inbox.js
+src/js/waterball_reply.js
+
+tests/e2e/offline/message_inbox.offline.spec.js

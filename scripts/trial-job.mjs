@@ -7,7 +7,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { specWeights, splitTrial } from "./trial-run.mjs";
-import { assertChecks, assertOfflineSpecs, runOfflineSpec, specStress } from "./verify-commit.mjs";
+import { assertChecks, assertOfflineSpecs, assertPassed, runOfflineSpec, runSteps, specStress, StepFailed, validationSteps } from "./verify-commit.mjs";
 
 // The plan comes from a commit message: only what verify:commit itself could have selected
 // passes, and only for the tree that is checked out.
@@ -34,7 +34,7 @@ export function runSpec(root, selection, stress, spawn = spawnSync) {
   try {
     runOfflineSpec(root, selection, reporting, process.env, stress);
     const { expected = 0, flaky = 0 } = JSON.parse(fs.readFileSync(report, "utf8")).stats;
-    if (expected + flaky < (stress ? stress.repeatEach : 1)) throw new Error(`Only ${expected + flaky} tests ran.`);
+    if (expected + flaky < (stress ? stress.repeatEach : 1)) throw new StepFailed(`Only ${expected + flaky} tests ran.`);
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 }
 
@@ -42,33 +42,34 @@ function runCheck(root, check) {
   assertChecks(root, [check]);
   const result = spawnSync("yarn", [check], { cwd: root, stdio: ["inherit", "inherit", "pipe"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   process.stderr.write(result.stderr || "");
-  if (result.error) throw result.error;
-  const firstError = result.stderr.split("\n").find(line => /error:? \S/i.test(line)) || "";
-  if (result.status !== 0) throw new Error(`yarn ${check} failed (exit ${result.status}). ${firstError}`.trim());
+  assertPassed(result, `yarn ${check}`, (result.stderr || "").split("\n").find(line => /error:? \S/i.test(line)));
 }
 
-// Runs every item of a job, the later ones after a failure too. Returns the failed items.
+// Runs every item of a job as a local validation runs its steps (runSteps). Returns the failed items.
 export function runJob(root, job, { check = runCheck, spec = runSpec, log = console.log } = {}) {
-  const spelled = ({ project, spec: file }) => `${project}:${file}`;
-  const items = [
-    ...(job.checks || []).map(name => [name, () => check(root, name)]),
-    ...(job.offlineSpecs || []).map(selection => [spelled(selection), () => spec(root, selection, null)]),
-    ...(job.stressedSpecs || []).map(selection => [`stress ${spelled(selection)}`, () => spec(root, selection, specStress)]),
-  ];
-  if (!items.length) throw new Error("This trial job has nothing to run.");
-  const failed = [];
-  for (const [name, run] of items) {
+  const annotate = text => log(`::error::${text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`);
+  const steps = validationSteps(job);
+  if (!steps.length) throw new Error("This trial job has nothing to run.");
+  const { failed, skipped, stopped } = runSteps(steps, ({ name, args: [script, project, file] }) => {
     const started = Date.now();
     log(`::group::${name}`);
     let error = null;
-    try { run(); } catch (caught) { error = caught; }
+    try {
+      if (file) spec(root, { project, spec: file }, script === "stress-spec" ? specStress : null);
+      else check(root, script);
+    } catch (caught) { error = caught; }
     log("::endgroup::");
     log(`${error ? "FAILED" : "passed"} ${name} (${Math.round((Date.now() - started) / 1000)} s)`);
-    if (!error) continue;
-    failed.push(name);
-    log(`::error::${`${name}: ${error.message}`.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`);
+    if (!error) return;
+    annotate(`${name}: ${error.message}`);
+    throw error;
+  });
+  for (const { name } of skipped) annotate(`${name}: skipped, because the app does not build`);
+  if (stopped) {
+    for (const { name } of stopped.left) annotate(`${name}: not run`);
+    throw stopped.error;
   }
-  return failed;
+  return failed.map(({ step }) => step.name);
 }
 
 function main([mode], root = process.cwd()) {

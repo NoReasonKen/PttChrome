@@ -46,6 +46,7 @@ jobs:
       - name: Unit tests
         run: |
           yarn install --immutable
+          yarn check:lint
           yarn check:credentials
           yarn test:unit
 

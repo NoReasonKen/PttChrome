@@ -31,7 +31,6 @@ const {
 } = require('../helpers/real_input');
 
 const nav = loadCassette('cchat-list-nav');
-const prompt = loadCassette('cchat-list-prompt');
 const pinned = loadCassette('cchat-list-pinned');
 // 舊 server（全形 ● 游標，pttbbs b9a5029f 之前）錄的同一支腳本。主測試已改跑新
 // 素材，這卷專門守護「解析 server 畫面的 parser 對兩代游標都要認得」——只留一條
@@ -1588,7 +1587,7 @@ test.describe('文章列表好读模式（离线）', () => {
       await waitScreenSettled(page);
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('ArrowDown');
-      const beforeClick = await waitState(
+      await waitState(
         page,
         (x) => x.queueIdle && x.selectedNum !== openNum
       );

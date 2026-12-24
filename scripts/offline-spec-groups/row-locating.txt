@@ -1,0 +1,6 @@
+src/js/page_route.js
+
+tests/e2e/offline/mobile_article_open_locate.offline.spec.js
+tests/e2e/offline/mobile_list_held_rows.offline.spec.js
+tests/e2e/offline/mobile_row_locate.offline.spec.js
+tests/e2e/offline/mobile_twin_articles.offline.spec.js

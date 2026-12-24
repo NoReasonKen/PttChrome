@@ -1,0 +1,4 @@
+# A route's hint, then the poll hint queued after it (flashListHintNext).
+src/js/term_view.js
+
+tests/e2e/offline/mobile_poll_app_routed.offline.spec.js
