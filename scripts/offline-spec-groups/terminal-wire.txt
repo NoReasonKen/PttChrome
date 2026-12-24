@@ -1,0 +1,8 @@
+# Bytes to and from PTT: charset, terminal parsing and replies.
+src/js/ansi_parser.js
+src/js/telnet.js
+src/js/wire_charset.js
+
+tests/e2e/offline/mobile_compose.offline.spec.js
+tests/e2e/offline/mobile_mail_compose.offline.spec.js
+tests/e2e/offline/utf8_wire.offline.spec.js

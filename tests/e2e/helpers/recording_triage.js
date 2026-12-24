@@ -104,7 +104,7 @@ function groupFailures(failing) {
       last.count++;
     } else runs.push({ key, first: f.idx, last: f.idx, count: 1, violations: f.violations.slice() });
   }
-  return runs.map(({ key, ...r }) => r); // eslint-disable-line no-unused-vars
+  return runs.map(({ key, ...r }) => r);
 }
 
 // 從 cutIdx 幀的開頭切到 failIdx 幀的結尾。首段成為 on:'start'；中間 step 原樣保留
@@ -119,7 +119,6 @@ function segmentCassette(cassette, frames, cutIdx, failIdx, meta = {}) {
     const recv = b64d(src.recv);
     const from = s === cut.step ? cut.start : 0;
     const to = s === fail.step ? fail.end : recv.length;
-    // eslint-disable-next-line no-unused-vars
     const { recv: _r, ...rest } = src;
     const step = s === cut.step ? { on: 'start' } : Object.assign({}, rest);
     step.recv = b64e(recv.slice(from, to));

@@ -1,0 +1,16 @@
+src/js/aid_navigation.js
+src/js/article_hold.js
+src/js/next_article.js
+
+tests/e2e/offline/aid_jump.offline.spec.js
+tests/e2e/offline/mobile_aid_miss_box.offline.spec.js
+tests/e2e/offline/mobile_article_aid_jump.offline.spec.js
+tests/e2e/offline/mobile_article_open_locate.offline.spec.js
+tests/e2e/offline/mobile_gem_digest.offline.spec.js
+tests/e2e/offline/mobile_held_article_back_late_frame.offline.spec.js
+tests/e2e/offline/mobile_jump_list_unread.offline.spec.js
+tests/e2e/offline/mobile_next_article.offline.spec.js
+tests/e2e/offline/mobile_next_article_after_aid_jump.offline.spec.js
+tests/e2e/offline/mobile_next_article_back.offline.spec.js
+tests/e2e/offline/mobile_pinned_only_page.offline.spec.js
+tests/e2e/offline/next_article.offline.spec.js

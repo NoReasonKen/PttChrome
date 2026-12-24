@@ -1,0 +1,13 @@
+src/js/held_list.js
+src/js/list_session.js
+src/js/navigation_stack.js
+src/js/row_identity.js
+src/js/stack_handoff.js
+src/js/stack_list_layer.js
+
+tests/e2e/offline/mobile_compose_post_return.offline.spec.js
+tests/e2e/offline/mobile_list_repost_rows.offline.spec.js
+tests/e2e/offline/mobile_pinned_only_page.offline.spec.js
+tests/e2e/offline/mobile_row_locate.offline.spec.js
+tests/e2e/offline/mobile_stack_reconnect.offline.spec.js
+tests/e2e/offline/mobile_twin_articles.offline.spec.js

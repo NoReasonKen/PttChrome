@@ -10,12 +10,11 @@
 // PTT is the controlled PTT of helpers/phone_ptt.js; no live PTT.
 const { test, expect } = require('@playwright/test');
 const {
-  bootPhonePtt, reconnectPhonePtt, cardWith, tapCard, tapAt, pttWhere, pttPolls, pollHintText, POLL_HINT, quiet, readerSees, homeSees, androidBack, appBar
+  bootPhonePtt, pttWhere, quiet, homeSees
 } = require('../helpers/phone_ptt');
 
 const SIZE = 30;
 const WORLD = { home: { favorites: ['Polled', 'Other'] }, boardSize: SIZE, notes: ['Polled'], latency: 30 };
-const HOME_BUTTON = board => `#homeDashboard [data-home-board="${board}"]`;
 
 test.use({ viewport: { width: 411, height: 840 } });
 
@@ -35,64 +34,16 @@ async function boot(page) {
   });
 }
 
-const hints = page => page.evaluate(() => window.__hints);
-const clearHints = page => page.evaluate(() => { window.__hints.length = 0; window.__hintLog.length = 0; });
-// The route's own hint, then the poll hint after it, each for its time: the
-// poll hint never cuts the route's short.
-async function routeHintThenPollHint(page, routeHint, routeMs, board = 'Polled') {
-  const running = await pollHintText(page, board);
-  await expect.poll(() => page.evaluate(() => window.__hintLog.length), { timeout: 15000 }).toBeGreaterThan(0);
-  await expect.poll(async () => (await page.evaluate(() => window.__hintLog)).some(h => h.t === running), { timeout: 15000 }).toBe(true);
-  const log = await page.evaluate(() => window.__hintLog);
-  const own = log.findIndex(h => h.t.startsWith(routeHint));
-  const poll = log.findIndex(h => h.t === running);
-  expect(own, 'the route\'s own hint shows first').toBeGreaterThanOrEqual(0);
-  expect(poll, 'then the poll hint').toBeGreaterThan(own);
-  expect(log[poll].at - log[own].at, 'the poll hint waits out the route\'s hint').toBeGreaterThanOrEqual(routeMs - 100);
-  expect(log[poll].ms, 'and shows about 4 s').toBe(4000);
-  expect(log.filter(h => h.t === running), 'once').toHaveLength(1);
-}
-
-const pollHints = async page => {
-  return (await hints(page)).filter(h => POLL_HINT.test(h)).length;
-};
 const routeIdle = page => expect.poll(() => page.evaluate(() => !window.__app.aidNavigation.active && window.__app.commandQueue.idle), { timeout: 15000 }).toBe(true);
-
-// From now on PTT took the question's answer `times` times: Ctrl-C, no other
-// key (nothing typed into the field but the home batch's backtick), nothing
-// voted, and the reader never saw the question.
-async function declined(page, board, times) {
-  const polls = await pttPolls(page);
-  expect(polls.answers, 'PTT took 晚點再說').toEqual(Array(times).fill({ board, answer: '' }));
-  expect(polls.keys.filter(k => k !== '`'), 'the key sent on the question is one Ctrl-C each').toEqual(Array(times).fill('\x03'));
-  expect(polls.votes, 'nothing voted').toEqual([]);
-  expect(await page.evaluate(() => window.__questionShown), 'the question never showed').toBe(false);
-  const failed = (await hints(page)).filter(h => /失敗|failed|沒有跟著|did not follow/i.test(h));
-  expect(failed, 'no failure message').toEqual([]);
-}
 
 async function pttOn(page, surface, board) {
   await expect.poll(async () => { const w = await pttWhere(page); return [w.surface, w.board]; }, { timeout: 15000 }).toEqual([surface, board]);
-}
-
-async function openLatest(page, board) {
-  await expect.poll(async () => (await readerSees(page)).rows.some(r => r.includes(`${board} topic ${SIZE}`)), { timeout: 10000 }).toBe(true);
-  await tapCard(page, cardWith(page, `${board} topic ${SIZE}`));
-  await pttOn(page, 'article', board);
-  await quiet(page);
 }
 
 const aidOfArticle = (page, board, n) => page.evaluate(([board, n]) => {
   const p = window.__phonePtt;
   return p.aidOf(p.boardOf(board), p.boardOf(board).articles[n - 1]);
 }, [board, n]);
-
-// The agent tool's board entry (agent_tools.js, aidNavigation.startBoard) runs
-// from the dashboard here, so the main menu it passes is painted on the grid,
-// which the guard reports. The route is what the test checks, so the guard is
-// off while it runs.
-const guardOff = page => page.evaluate(() => { window.__nativeGridGuard.loggedIn = false; });
-const guardOn = page => page.evaluate(() => { window.__nativeGridGuard.loggedIn = true; window.__nativeGridGuard.reset(); });
 
 async function startOnDashboard(page) {
   await boot(page);

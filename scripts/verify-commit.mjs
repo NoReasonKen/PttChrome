@@ -6,155 +6,14 @@ import { routeTrial, runTrial, specWeights, splitTrial, TrialUnavailable } from 
 
 const instruction = "Stage the intended changes, then run yarn verify:commit --check build before committing.";
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const mobileSpecs = names => names.map(name => ({ project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js` }));
-// Source-to-spec rules: a staged change matching `files` (exact paths) or `prefixes` requires `specs`.
-// Add a group here when a shared module has consumers that its own tests do not cover.
-const offlineSpecGroups = [
-  {
-    name: "floating tools",
-    files: new Set([
-      "index.html", "src/css/main.css", "src/js/stack_layer.js", "src/js/term_ui.js",
-      "src/js/term_view.js", "src/render/screen.js", "src/render/merge_buttons.js",
-    ]),
-    prefixes: [],
-    specs: [
-      { project: "offline", spec: "tests/e2e/offline/debug_record.offline.spec.js" },
-      { project: "offline", spec: "tests/e2e/offline/lights_on.offline.spec.js" },
-      ...mobileSpecs(["mobile_debug_home", "mobile_float_tools"]),
-    ],
-  },
-  {
-    name: "mobile keyboard",
-    files: new Set(["src/js/mobile_layout.js"]),
-    prefixes: ["src/components/MobileToolbar/"],
-    specs: mobileSpecs(["mobile_toolbar", "mobile_prepared_list"]),
-  },
-  {
-    name: "stack layer geometry",
-    files: new Set([
-      "src/css/main.css", "src/js/stack_layer.js", "src/js/stack_list_layer.js",
-      "src/js/stack_motion.js", "src/css/article_gestures.css",
-    ]),
-    prefixes: [],
-    specs: mobileSpecs(["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"]),
-  },
-  {
-    name: "list page stack and search",
-    files: new Set([
-      "src/js/list_session.js", "src/js/navigation_stack.js", "src/js/stack_handoff.js",
-      "src/js/article_search.js", "src/js/article_shortcut_search.js",
-    ]),
-    prefixes: [],
-    specs: mobileSpecs([
-      "mobile_stack_list_search", "mobile_article_nested_search", "mobile_article_shortcut_search",
-      "mobile_stack_search_source", "mobile_stack_list_kept", "mobile_stack_back_queue",
-      "mobile_stack_search_results", "mobile_list_search_filters", "mobile_article_search_recovery",
-      "mobile_list_rotation",
-    ]),
-  },
-  {
-    name: "held list and row actions",
-    files: new Set([
-      "src/js/held_list.js", "src/js/row_identity.js", "src/js/stack_list_layer.js",
-      "src/js/list_session.js", "src/js/navigation_stack.js", "src/js/stack_handoff.js",
-    ]),
-    prefixes: [],
-    specs: mobileSpecs([
-      "mobile_stack_reconnect", "mobile_list_repost_rows", "mobile_compose_post_return", "mobile_row_locate",
-      "mobile_twin_articles", "mobile_pinned_only_page",
-    ]),
-  },
-  {
-    name: "row locating",
-    files: new Set(["src/js/page_route.js"]),
-    prefixes: [],
-    specs: mobileSpecs([
-      "mobile_row_locate", "mobile_twin_articles", "mobile_list_held_rows", "mobile_article_open_locate",
-    ]),
-  },
-  {
-    // Which row an article stands on: the row opened on PTT, the row shown read in the kept list,
-    // and the row the next article follows.
-    name: "article position",
-    files: new Set([
-      "src/js/article_position.js", "src/js/twin_rows.js", "src/js/shown_list.js", "src/js/stack_list_page.js",
-    ]),
-    prefixes: [],
-    specs: [
-      ...mobileSpecs([
-        "mobile_row_locate", "mobile_twin_articles", "mobile_list_held_rows", "mobile_article_open_locate",
-        "mobile_read_marks", "mobile_next_article",
-      ]),
-      { project: "offline", spec: "tests/e2e/offline/next_article.offline.spec.js" },
-    ],
-  },
-  {
-    name: "next article and jump by code",
-    files: new Set([
-      "src/js/next_article.js", "src/js/aid_navigation.js", "src/js/article_hold.js",
-    ]),
-    prefixes: [],
-    specs: [
-      ...mobileSpecs([
-        "mobile_next_article", "mobile_next_article_back", "mobile_held_article_back_late_frame",
-        "mobile_next_article_after_aid_jump",
-        "mobile_article_aid_jump", "mobile_article_open_locate", "mobile_gem_digest", "mobile_aid_miss_box",
-        "mobile_jump_list_unread", "mobile_pinned_only_page",
-      ]),
-      { project: "offline", spec: "tests/e2e/offline/next_article.offline.spec.js" },
-      { project: "offline", spec: "tests/e2e/offline/aid_jump.offline.spec.js" },
-    ],
-  },
-  {
-    name: "swipe on a loading page",
-    files: new Set([
-      "src/js/stack_entry.js", "src/js/sliding_page.js", "src/js/opening_page.js", "src/js/article_gestures.js",
-    ]),
-    prefixes: [],
-    specs: mobileSpecs([
-      "mobile_loading_swipe_back", "mobile_board_open_back", "mobile_list_open_back", "mobile_home_open_back",
-      "mobile_next_article_back", "mobile_held_article_back_late_frame",
-    ]),
-  },
-  {
-    // The dashboard judges each screen a route from home passes (a board's notes, its poll
-    // question, its list) and the view's held grid under it.
-    name: "home dashboard over routes",
-    files: new Set(["src/js/home_dashboard.js"]),
-    prefixes: [],
-    specs: [
-      { project: "offline", spec: "tests/e2e/offline/home_dashboard.offline.spec.js" },
-      ...mobileSpecs(["mobile_board_entry_cover", "mobile_home_dashboard", "mobile_poll_app_routed"]),
-    ],
-  },
-  {
-    // A route's hint, then the poll hint queued after it (flashListHintNext).
-    name: "hint queue",
-    files: new Set(["src/js/term_view.js"]),
-    prefixes: [],
-    specs: mobileSpecs(["mobile_poll_app_routed"]),
-  },
-  {
-    name: "message inbox",
-    files: new Set(["src/js/message_inbox.js", "src/js/waterball_reply.js"]),
-    prefixes: [],
-    specs: [{ project: "offline", spec: "tests/e2e/offline/message_inbox.offline.spec.js" }],
-  },
-  {
-    // Bytes to and from PTT: charset, terminal parsing and replies.
-    name: "terminal wire",
-    files: new Set(["src/js/ansi_parser.js", "src/js/wire_charset.js", "src/js/telnet.js"]),
-    prefixes: [],
-    specs: [
-      { project: "offline", spec: "tests/e2e/offline/utf8_wire.offline.spec.js" },
-      ...mobileSpecs(["mobile_compose", "mobile_mail_compose"]),
-    ],
-  },
-];
-
+// Source-to-spec groups: a staged change to one of a group's sources requires all its specs.
+// One file per group and one sorted path per line, so that parallel branches rarely edit the
+// same line: docs/local-validation.md, "Source-to-spec groups".
+const offlineSpecGroupFolder = path.join(import.meta.dirname, "offline-spec-groups");
 const offlineSpecDirectory = "tests/e2e/offline/";
 const selectionKey = selection => `${selection.project}:${selection.spec}`;
 const uniqueSelections = selections => [...new Map(selections.map(selection => [selectionKey(selection), selection])).values()];
+const topLevelOfflineSpec = /^tests\/e2e\/offline\/[a-zA-Z0-9_.-]+\.offline\.spec\.js$/;
 const offlineProject = spec => path.posix.basename(spec).startsWith("mobile_") ? "offline-mobile" : "offline";
 const scriptExtension = /\.(?:[cm]?js|jsx?|ts)$/;
 const relativeLiteral = /(['"`])(\.{1,2}\/[^'"`\n$]+)\1/g;
@@ -219,13 +78,36 @@ export function assertOfflineSpecs(root, selections) {
   }
 }
 
+// Returns { name, files, prefixes, specs } for each group file in `folder`, in file name order.
+export function loadOfflineSpecGroups(folder = offlineSpecGroupFolder) {
+  const names = fs.readdirSync(folder).sort();
+  if (!names.length) throw new Error(`No offline spec group in ${folder}.`);
+  return names.map(file => {
+    const invalid = reason => new Error(`Offline spec group scripts/offline-spec-groups/${file} ${reason}`);
+    if (!file.endsWith(".txt")) throw invalid("is not a .txt file.");
+    const lines = fs.readFileSync(path.join(folder, file), "utf8").split("\n").filter(line => line && !line.startsWith("#"));
+    const isSpec = line => line.startsWith("tests/");
+    const wrong = lines.find(line => (isSpec(line) ? !topLevelOfflineSpec.test(line) : !/^[\w.-]+(?:\/[\w.-]+)*\/?$/.test(line)));
+    if (wrong !== undefined) throw invalid(`has a line that is neither a source nor an offline spec: ${JSON.stringify(wrong)}.`);
+    const sources = lines.filter(line => !isSpec(line));
+    const specs = lines.filter(isSpec).map(spec => ({ project: offlineProject(spec), spec }));
+    if (!sources.length || !specs.length) throw invalid("needs at least one source and one offline spec.");
+    return {
+      name: path.basename(file, ".txt"),
+      files: new Set(sources.filter(source => !source.endsWith("/"))),
+      prefixes: sources.filter(source => source.endsWith("/")),
+      specs,
+    };
+  });
+}
+
 const stagedFiles = root => git(root, "diff", "--cached", "--name-only", "-z").split("\0").filter(Boolean);
 const groupMatches = (group, file) => group.files.has(file) || group.prefixes.some(prefix => file.startsWith(prefix));
 
 export function requiredOfflineSpecs(root) {
   const changed = stagedFiles(root);
   const matches = group => changed.some(file => groupMatches(group, file));
-  const grouped = offlineSpecGroups.filter(matches).flatMap(group => group.specs).map(selection => ({ ...selection }));
+  const grouped = loadOfflineSpecGroups().filter(matches).flatMap(group => group.specs);
   const specDirectory = path.join(root, offlineSpecDirectory);
   const specs = fs.existsSync(specDirectory)
     ? fs.readdirSync(specDirectory).filter(name => name.endsWith(".offline.spec.js")).sort().map(name => offlineSpecDirectory + name)
@@ -240,7 +122,6 @@ export function requiredOfflineSpecs(root) {
 // scripts/stress-spec.local.sh and the queue's PIN=0 use (taskset -c <cpu>).
 // Only the touched spec files are stressed, not specs that depend on a touched helper.
 export const specStress = { cpu: "0", workers: 4, repeatEach: 3, maxSpecs: 5, timeoutMinutes: 20 };
-const topLevelOfflineSpec = /^tests\/e2e\/offline\/[a-zA-Z0-9_.-]+\.offline\.spec\.js$/;
 const changeKinds = { A: "added", C: "copied", M: "changed", R: "renamed" };
 
 // `entries` are { status, file } pairs from the staged diff (A, C, M or R, the new path).
@@ -283,15 +164,15 @@ export function stressPlanMessage(plan, cpu = stressCpu()) {
   return lines.join("\n");
 }
 
-// Staged src/js files that no offlineSpecGroups entry covers (they select no offline spec).
-export function uncoveredSources(files, groups = offlineSpecGroups) {
+// Staged src/js files that no group covers (they select no offline spec).
+export function uncoveredSources(files, groups = loadOfflineSpecGroups()) {
   return files.filter(file => file.startsWith("src/js/") && !groups.some(group => groupMatches(group, file)));
 }
 
-export function uncoveredSourceWarning(files, groups = offlineSpecGroups) {
+export function uncoveredSourceWarning(files, groups = loadOfflineSpecGroups()) {
   const uncovered = uncoveredSources(files, groups);
   return uncovered.length
-    ? `No offline spec group covers: ${uncovered.join(", ")} - consider --offline-spec or adding a group to offlineSpecGroups`
+    ? `No offline spec group covers: ${uncovered.join(", ")} - consider --offline-spec or a group in scripts/offline-spec-groups/`
     : "";
 }
 
@@ -383,6 +264,66 @@ export function verifyReceipt(root) {
   return receipt;
 }
 
+// A step of a validation that ran and failed. Any other error (a missing command, an interrupt,
+// changed content) tells nothing about the change and ends the validation at once.
+export class StepFailed extends Error {}
+
+// Throws unless the spawned `command` passed. Shells and Yarn exit with 126 or 127 for a command
+// that did not start, and with 128 plus the signal for one that was stopped.
+export function assertPassed({ error, signal, status }, command, detail = "") {
+  if (error) throw error;
+  if (signal || status === null || status > 125) throw new Error(`${command} was stopped or could not start (${signal || `exit ${status}`}).`);
+  if (status !== 0) throw new StepFailed(`${command} failed (exit ${status}). ${detail}`.trim());
+}
+
+// The steps of a validation in the order they run, on this machine and in a GitHub job:
+// { name, args, needsApp }, with `args` as execute() takes them.
+export function validationSteps({ unit, checks = [], offlineSpecs = [], stressedSpecs = [] }) {
+  return [
+    ...[...(unit ? ["test:unit"] : []), ...checks].map(script => ({ name: script, args: [script], needsApp: script.startsWith("test:e2e") })),
+    ...offlineSpecs.map(selection => ({ name: selectionKey(selection), args: ["offline-spec", selection.project, selection.spec], needsApp: true })),
+    ...stressedSpecs.map(selection => ({ name: `stress ${selectionKey(selection)}`, args: ["stress-spec", selection.project, selection.spec], needsApp: true })),
+  ];
+}
+
+// A failing local run keeps the shared queue from the other sessions: this long after its first
+// failure it starts no further step.
+export const failureLimitMinutes = 15;
+
+// Runs `run(step)` for every step, the later ones after a failed one too, so that one run shows
+// everything to fix. Browser steps use the dev server, not the build's output, but in an app that
+// does not build each of their tests only waits for its time limit: they are skipped.
+// No step starts more than `limitMinutes` after the first failure; one that runs is left to finish.
+// `now` is in milliseconds, by default from a clock that does not jump as the wall clock can on WSL.
+// Returns { failed: [{ step, error }], skipped: [step], late: [step],
+// stopped: null or { step, error, left: [step] } }.
+export function runSteps(steps, run, { limitMinutes = Infinity, now = () => performance.now() } = {}) {
+  const failed = [];
+  const skipped = [];
+  const late = [];
+  let deadline = Infinity;
+  for (const step of steps) {
+    if (step.needsApp && failed.some(item => item.step.name === "build")) {
+      skipped.push(step);
+      continue;
+    }
+    if (now() > deadline) {
+      late.push(step);
+      continue;
+    }
+    try { run(step); }
+    catch (error) {
+      if (!(error instanceof StepFailed)) return { failed, skipped, late, stopped: { step, error, left: steps.slice(steps.indexOf(step) + 1) } };
+      if (!failed.length) deadline = now() + limitMinutes * 60_000;
+      failed.push({ step, error });
+    }
+  }
+  return { failed, skipped, late, stopped: null };
+}
+
+const playwrightOptions = (project, stress) => [`--project=${project}`, "--retries=0",
+  ...(stress ? [`--workers=${stress.workers}`, `--repeat-each=${stress.repeatEach}`] : [])];
+
 // `stress` ({ cpu, workers, repeatEach, timeoutMinutes }) repeats the spec pinned to `cpu` (null: unpinned).
 export function runOfflineSpec(root, selection, spawn = spawnSync, environment = process.env, stress = null) {
   assertOfflineSpecs(root, [selection]);
@@ -396,20 +337,21 @@ export function runOfflineSpec(root, selection, spawn = spawnSync, environment =
     const [command, commandArgs] = pinned === null ? [process.execPath, args] : ["taskset", ["-c", pinned, process.execPath, ...args]];
     const result = spawn(command, commandArgs, { cwd: root, env, stdio: "inherit", timeout, killSignal: "SIGTERM" });
     if (result.error?.code === "ETIMEDOUT") {
-      throw new Error(`Offline stress run of ${selection.spec} exceeded ${stress.timeoutMinutes} minutes.`);
+      throw new StepFailed(`Offline stress run of ${selection.spec} exceeded ${stress.timeoutMinutes} minutes.`);
     }
     if (result.error?.code === "ENOENT" && command === "taskset") {
       throw new Error("taskset (util-linux) is required to pin the offline stress run to one CPU.");
     }
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`Offline validation command failed (exit ${result.status ?? "unknown"}).`);
+    assertPassed(result, "Offline validation command");
   };
-  const cleanup = () => invoke([path.join(root, "scripts", "kill-dev-server.js"), "--own"]);
+  const cleanup = () => {
+    try { invoke([path.join(root, "scripts", "kill-dev-server.js"), "--own"]); }
+    catch (error) { throw new Error(`Could not stop this checkout's development server: ${error.message}`, { cause: error }); }
+  };
   // Playwright treats positional file filters as regexes, so escape the exact path.
   const file = path.resolve(root, selection.spec).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const args = [path.join(root, "node_modules", "@playwright", "test", "cli.js"),
-    "test", `^${file}$`, `--project=${selection.project}`, "--retries=0"];
-  if (stress) args.push(`--workers=${stress.workers}`, `--repeat-each=${stress.repeatEach}`);
+    "test", `^${file}$`, ...playwrightOptions(selection.project, stress)];
   cleanup();
   try {
     if (stress) invoke(args, stress.cpu, stress.timeoutMinutes * 60 * 1000);
@@ -423,8 +365,36 @@ function execute(root, args) {
     return runOfflineSpec(root, { project: args[1], spec: args[2] }, spawnSync, process.env, { ...specStress, cpu: stressCpu() });
   }
   const result = spawnSync("yarn", args, { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`yarn ${args.join(" ")} failed; no validation receipt was saved.`);
+  assertPassed(result, `yarn ${args.join(" ")}`);
+}
+
+// The shell command that runs one step again, through this machine's queue when it has one.
+function rerunCommand(root, [script, project, spec]) {
+  const queue = process.platform !== "win32" && queueScript(root);
+  const stress = script === "stress-spec" ? specStress : null;
+  const pin = stress && stressCpu();
+  return [
+    queue && "WAIT=1800",
+    queue && spec && "ALLOW_WORKTREE_E2E=1",
+    stress && "PTT_E2E_STRESS=1",
+    queue && `bash "${queue}"`,
+    pin && `taskset -c ${pin}`,
+    spec ? `yarn playwright test ${spec} ${playwrightOptions(project, stress).join(" ")}` : `yarn ${script}`,
+  ].filter(Boolean).join(" ");
+}
+
+function failureReport(root, { failed, skipped, late, stopped }) {
+  const names = list => list.map(step => step.name).join(", ");
+  const lines = [];
+  if (stopped) {
+    lines.push(`Validation stopped at ${stopped.step.name}: ${stopped.error.message}`);
+    if (stopped.left.length) lines.push(`Not run: ${names(stopped.left)}`);
+  }
+  if (skipped.length) lines.push(`Skipped, because the app does not build: ${names(skipped)}`);
+  if (late.length) lines.push(`Not run (time limit after a failure): ${names(late)}`);
+  if (failed.length) lines.push("Validation failed; no receipt was saved. Failed steps, each with the command that reruns it:");
+  for (const { step, error } of failed) lines.push(`  ${step.name}: ${error.message}`, `    ${rerunCommand(root, step.args)}`);
+  return lines.join("\n");
 }
 
 // What a validation runs, wherever it runs: `onceSpecs` once, `plan.stressed` repeatedly.
@@ -461,11 +431,14 @@ function prepareValidation(root, checks, run, options) {
 
 export function validate(root, checks, run = args => execute(root, args), options = {}) {
   const prepared = prepareValidation(root, checks, run, options);
-  const { plan, onceSpecs } = prepared;
-  run(["test:unit"]);
-  for (const check of checks) run([check]);
-  for (const selection of onceSpecs) run(["offline-spec", selection.project, selection.spec]);
-  for (const selection of plan.stressed) run(["stress-spec", selection.project, selection.spec]);
+  const { before, plan, onceSpecs } = prepared;
+  const steps = validationSteps({ unit: true, checks, offlineSpecs: onceSpecs, stressedSpecs: plan.stressed });
+  const outcome = runSteps(steps, step => {
+    // Whoever saw a failure may already be fixing it: the later steps would test other content.
+    assertUnchanged(root, before);
+    run(step.args);
+  }, { limitMinutes: failureLimitMinutes, now: options.now });
+  if (outcome.stopped || outcome.failed.length) throw new Error(failureReport(root, outcome));
   return saveReceipt(root, checks, prepared, { where: "local" }, stressCpu());
 }
 
@@ -494,16 +467,20 @@ export async function validateOnGithub(root, checks, options = {},
   return saveReceipt(root, checks, prepared, { where: "github", trial: { runId, url } }, specStress.cpu);
 }
 
+function assertUnchanged(root, before) {
+  const after = snapshot(root);
+  if (before.head !== after.head || before.tree !== after.tree) {
+    throw new Error(`Content changed during validation; no receipt was saved. ${instruction}`);
+  }
+}
+
 function saveReceipt(root, checks, { before, plan, onceSpecs }, origin, cpu) {
   const destination = receiptPath(root);
   const offlineSpecs = [...onceSpecs, ...plan.stressed.map(({ project, spec }) => ({ project, spec }))];
   const stressedSpecs = plan.stressed.map(({ project, spec }) =>
     ({ project, spec, repeatEach: specStress.repeatEach, workers: specStress.workers, cpu }));
-  const after = snapshot(root);
-  if (before.head !== after.head || before.tree !== after.tree) {
-    throw new Error(`Content changed during validation; no receipt was saved. ${instruction}`);
-  }
-  const receipt = { schemaVersion: 1, ...after, unitPassed: true, checks, offlineSpecs, stressedSpecs, ...origin,
+  assertUnchanged(root, before);
+  const receipt = { schemaVersion: 1, ...before, unitPassed: true, checks, offlineSpecs, stressedSpecs, ...origin,
     completedAt: new Date().toISOString() };
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const temporary = `${destination}.${process.pid}.tmp`;

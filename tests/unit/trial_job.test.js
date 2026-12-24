@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { readPlan, runJob, runSpec } from "../../scripts/trial-job.mjs";
 import { trialMessage } from "../../scripts/trial-run.mjs";
-import { specStress } from "../../scripts/verify-commit.mjs";
+import { failureLimitMinutes, specStress, StepFailed } from "../../scripts/verify-commit.mjs";
 
 const tree = "0123456789abcdef0123456789abcdef01234567";
 const lights = { project: "offline", spec: "tests/e2e/offline/lights_on.offline.spec.js" };
@@ -39,17 +39,55 @@ test.each([
   expect(() => readPlan(root, trialMessage({ ...plan, ...change }), tree)).toThrow();
 });
 
-test("a job runs every item after a failure, and names each failed one", () => {
+// Runs a job whose package scripts fail with `error`.
+function failingChecks(job, error) {
   const ran = [];
   const log = [];
-  const failed = runJob(root, plan, {
+  const run = () => runJob(root, job, {
     log: line => log.push(line),
-    check: (_, name) => { ran.push(name); throw new Error("broken\nsecond line"); },
+    check: (_, name) => { ran.push(name); throw error; },
     spec: (_, selection, stress) => ran.push([selection.spec, stress]),
   });
-  expect(ran).toEqual(["build", [lights.spec, null], [poll.spec, specStress]]);
-  expect(failed).toEqual(["build"]);
-  expect(log).toContain("::error::build: broken%0Asecond line");
+  return { ran, log, run };
+}
+
+test("a job runs every item after a failure, and names each failed one", () => {
+  const { ran, log, run } = failingChecks({ ...plan, checks: ["check:lint"] }, new StepFailed("broken\nsecond line"));
+  expect(run()).toEqual(["check:lint"]);
+  expect(ran).toEqual(["check:lint", [lights.spec, null], [poll.spec, specStress]]);
+  expect(log).toContain("::error::check:lint: broken%0Asecond line");
+});
+
+test("a job is not cut short by the local time limit after a failure", () => {
+  let clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
+  try {
+    const ran = [];
+    const failed = runJob(root, { offlineSpecs: [lights, poll], stressedSpecs: [lights] }, {
+      log: () => {},
+      spec: (_, selection) => {
+        ran.push(selection.spec);
+        clock += 10 * failureLimitMinutes * 60_000;
+        throw new StepFailed("broken");
+      },
+    });
+    expect(ran).toEqual([lights.spec, poll.spec, lights.spec]);
+    expect(failed).toHaveLength(3);
+  } finally { vi.restoreAllMocks(); }
+});
+
+test("a job skips the browser items, by name, once the app does not build", () => {
+  const { ran, log, run } = failingChecks({ checks: ["build", "test:e2e:usage"] }, new StepFailed("broken"));
+  expect(run()).toEqual(["build"]);
+  expect(ran).toEqual(["build"]);
+  expect(log).toContain("::error::test:e2e:usage: skipped, because the app does not build");
+});
+
+test("a job stops at an error that is no test result", () => {
+  const { ran, log, run } = failingChecks(plan, new Error("yarn is missing"));
+  expect(run).toThrow("yarn is missing");
+  expect(ran).toEqual(["build"]);
+  expect(log).toContain("::error::build: yarn is missing");
 });
 
 test("a job without anything to run fails", () => {

@@ -290,7 +290,7 @@ describe("the board entry screen (#292)", () => {
   });
 
   test("the poll question answering `b` at once: declined, no page, the list back with the hint", async () => {
-    const { core, ls, notes, feed, hints } = liveCore();
+    const { ls, notes, feed, hints } = liveCore();
     expect(notes.start()).toBe(true);
     const step = ls.beginScreenPage.mock.calls[0][0][0];
     feed(POLL);

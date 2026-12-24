@@ -1135,7 +1135,7 @@ export function decideAccumulateBranch({
   pendingReset,
   statusStart,
   kContent,
-  hasAcc, // eslint-disable-line no-unused-vars -- kept for call-site readability
+  hasAcc, // kept for call-site readability
   headerChanged,
   transition,
   healInFlight,
