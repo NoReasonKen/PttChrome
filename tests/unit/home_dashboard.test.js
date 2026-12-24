@@ -905,6 +905,49 @@ describe("HomeDashboard：何時出現", () => {
     expect(home.state.visible).toBe(true);
   });
 
+  // A link that waited for the login leaves from the very main menu the login
+  // reaches, under a dashboard that is on screen (#464).
+  test("a route that passes the main menu under a visible dashboard ⇒ the dashboard stays", () => {
+    const { core, home, show } = makeCore();
+    show(mainMenu());
+    expect(home.state.visible).toBe(true);
+    const seen = [];
+    home.onChange((state) => seen.push(state.visible));
+    core.aidNavigation = { active: true };
+    show(mainMenu());
+    vi.advanceTimersByTime(HOME_TRANSIT_RECHECK_MS * 2);
+    expect(seen).not.toContain(false);
+    show(ARTICLE_LIST());
+    expect(home.state.visible).toBe(false);
+  });
+
+  // The board's list is a page a route to an article passes (#464).
+  test("a route to an article ⇒ the dashboard stays over the drawn article list, until the article", () => {
+    const { core, home, show } = makeCore();
+    show(mainMenu());
+    core.aidNavigation = { active: true, endsInArticle: () => true };
+    show(ARTICLE_LIST());
+    vi.advanceTimersByTime(HOME_TRANSIT_RECHECK_MS * 2);
+    expect(home.state.visible).toBe(true);
+    // The article's first bytes: easy reading draws it once the screen settles.
+    core.buf.pageState = 3;
+    vi.advanceTimersByTime(HOME_TRANSIT_RECHECK_MS * 2);
+    expect(home.state.visible).toBe(true);
+    core.buf.settledPageState = 3;
+    show(ARTICLE_LIST());
+    expect(home.state.visible).toBe(false);
+  });
+
+  test("a route to an article that ends on the list ⇒ the dashboard leaves", () => {
+    const { core, home, show } = makeCore();
+    show(mainMenu());
+    core.aidNavigation = { active: true, endsInArticle: () => true };
+    show(ARTICLE_LIST());
+    core.aidNavigation.active = false;
+    vi.advanceTimersByTime(HOME_TRANSIT_RECHECK_MS);
+    expect(home.state.visible).toBe(false);
+  });
+
   // A route the app drives from home meets the board's entry screen (notes,
   // poll question) and its list before the list is drawn; the view keeps the
   // old main menu on the grid all the while, so the dashboard must stay

@@ -354,6 +354,8 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   this._resuming = false;
   // The run started over an easy-reading article (see _fail).
   this._overArticle = false;
+  // The run goes on to an article (endsInArticle).
+  this._toArticle = false;
   // One-shot: swallow the leaveCurrentPost our own landing causes (noteLeftPost).
   this._ownedLeave = false;
   // 指定看板挑板中的 token（preparePicked → continuePicked／reopenPicked／endPicked）：
@@ -1688,10 +1690,17 @@ AidNavigation.prototype = {
       this._core.boardListSession.beginExternalNavigation();
   },
 
+  // Whether the run under way goes on to an article: a list it passes is not
+  // where it ends.
+  endsInArticle: function() {
+    return this.active && this._toArticle;
+  },
+
   // Shared entry for every run: lock input, put the REAL native screen on
   // screen, then pick the fast (in-article s) or slow (escape preamble) path.
   _begin: function(run) {
     this._pollDeclined = false;
+    this._toArticle = !run.target.listOnly && (!!run.target.aid || run.target.pinnedIndex != null || !!run.target.row);
     this._takeOver({ keepsListing: run.target.kind === 'num' && !run.target.subList });
 
     // Already where the escape preamble would have taken us. Skipping it is not

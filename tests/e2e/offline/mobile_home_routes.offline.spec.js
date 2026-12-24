@@ -66,8 +66,10 @@ const ROUTES = {
   'the board entry of the agent tool (startBoard)': { start: startBoard('Plain'), at: ['articleList', 'Plain'] },
   'the board entry of the agent tool (startBoard), a board with a poll': { start: startBoard('Polled'), at: ['articleList', 'Polled'] }
 };
-// The routes tried with PTT silent: one of each kind.
-const SILENT = ['a 好讀我的最愛 button, a board with an entry note', '開信箱', 'a link from outside the app', 'the board entry of the agent tool (startBoard)'];
+// The routes tried with PTT silent, one of each kind. A link is not among them:
+// its jump gives the board up after 2.2 s without an answer (aid_navigation.js,
+// BOARD_PROBE_AFTER_MS and STEP_PROBE_WINDOW_MS), with a notice.
+const SILENT = ['a 好讀我的最愛 button, a board with an entry note', '開信箱', 'the board entry of the agent tool (startBoard)'];
 const PACES = {
   'PTT slow, 1 s an answer': { latency: 1000, routes: Object.keys(ROUTES) },
   'PTT silent 3 s': { latency: 30, silent: 3000, routes: SILENT }
@@ -85,13 +87,9 @@ async function arrived(page, [surface, board], from) {
     `painted before the target page, of: ${pages.join(' > ')}`).toEqual([]);
 }
 
-// Red until the fix of #464.
-const PASSES_LIST = /^a link|an article code$/;
-
 for (const [pace, { latency, silent, routes }] of Object.entries(PACES)) {
   for (const name of routes) {
     test(`${pace}, ${name}: no other page shows on the way`, async ({ page }) => {
-      if (PASSES_LIST.test(name)) test.fail();
       test.setTimeout(90000);
       const route = ROUTES[name];
       if (route.recent) await page.addInitScript(value => localStorage.setItem('pttchrome.homeRecentBoards.v2', value),
@@ -115,7 +113,6 @@ for (const [pace, { latency, silent, routes }] of Object.entries(PACES)) {
 // The connection is lost on the dashboard, and the link comes before the
 // login: its route leaves from the main menu the login reaches.
 test('a link that waits for the login: no other page shows once logged in', async ({ page }) => {
-  test.fail();
   test.setTimeout(90000);
   await bootPhonePtt(page, { ...WORLD, latency: 1000 });
   const aid = await articleAt(page, 'Plain', 7);

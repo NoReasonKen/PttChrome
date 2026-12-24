@@ -655,13 +655,21 @@ HomeDashboard.prototype = {
     // notes, its poll question, its list before the list can be drawn). The
     // view keeps the main menu it drew on the grid instead of drawing those
     // frames, so hiding the dashboard would uncover that stale menu: the
-    // dashboard stays until a page is drawn over it.
-    const routeHeld = this._state.visible && !home && !!this._core.aidNavigation?.active &&
-      !!this._core.view?.showsHeldGrid?.();
+    // dashboard stays until a page is drawn over it. A route to an article
+    // goes on from the board's list, which can be drawn by then: it is no page
+    // the reader asked for, so the dashboard stays over it until the article
+    // is there (#464): at the settle, when easy reading has drawn it, not at
+    // its first bytes, which the timer below can find.
+    const aid = this._core.aidNavigation;
+    const routeHeld = this._state.visible && !home && !!aid?.active &&
+      (!!this._core.view?.showsHeldGrid?.() || (!!aid.endsInArticle?.() && buf.settledPageState !== 3));
     const held = this._state.visible && ((!home && this._helpHeld()) || this._recoveryHeld() || routeHeld);
     if (!home || transit) {
       this._clearAutoTimer();
-      if (!held) this._set({ visible: false });
+      // An operation passing the main menu does not bring the dashboard up,
+      // and one that starts from a dashboard on screen does not take it away:
+      // the menu drawn under it would show (#464).
+      if (!held && !transit) this._set({ visible: false });
       if (transit || held) this._transitTimer = setTimeout(() => this._onSettled(), HOME_TRANSIT_RECHECK_MS);
       return;
     }
