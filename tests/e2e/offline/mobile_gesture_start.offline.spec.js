@@ -1,12 +1,9 @@
 const { test, expect } = require('@playwright/test');
-const { bootGestureArticle, beginArticleTouch: beginRealTouch, revealArticleDrawer, DRAWER, PANEL } = require('../helpers/article_gestures');
+const { bootGestureArticle, beginArticleTouch, revealArticleDrawer, DRAWER, PANEL } = require('../helpers/article_gestures');
 const { waitRectStable } = require('../helpers/layout');
 const { MAIN, ARTICLE_CARD, bootArticleListAtCard, waitArticleOpened, listActive } = require('../helpers/stack_routes');
 const ptt = require('../helpers/ptt');
-
-// Every contact here runs on the helper's virtual clock, so the 450 ms long-press
-// rule sees 16 ms per move however slow the harness is between moves.
-const beginArticleTouch = (page, point) => beginRealTouch(page, point, { virtualClock: true });
+const { attachJson } = require('../helpers/attach_json');
 
 async function bootSurface(page, operation) {
   if (operation === 'returned article list') {
@@ -93,7 +90,7 @@ for (const operation of ['drawer', 'article', 'returned article list']) {
           });
           samples.push({ finger: distance, surface: Math.round(await surfaceMotion(page, operation, main)) });
         }
-        await testInfo.attach('diagonal-progress', { body: JSON.stringify(samples), contentType: 'application/json' });
+        await attachJson(testInfo, 'diagonal-progress', samples);
         expect(samples).toEqual(samples.map(({ finger }) => ({ finger, surface: angle < 40 ? Math.max(0, finger - 16) : 0 })));
         await contact.release({ cancel: operation !== 'drawer' });
         if (operation === 'drawer') {
@@ -109,7 +106,7 @@ for (const angle of [39, 41]) {
   for (const vertical of [-1, 1]) {
     test(`an open drawer uses the same ${angle}-degree ${vertical < 0 ? 'upward' : 'downward'} boundary when closing`, async ({ page }) => {
       await bootGestureArticle(page);
-      const panel = await revealArticleDrawer(page, { virtualClock: true });
+      const panel = await revealArticleDrawer(page);
       const start = { x: panel.left + 24, y: vertical < 0 ? panel.top + panel.height - 24 : panel.top + 24 };
       const contact = await beginArticleTouch(page, start);
       for (const distance of [1, 4, 12, 16, 40, 100, 160, 220]) {

@@ -16,8 +16,8 @@ const COVER_INPUT = ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchs
 
 // A copy of the easy-reading article on screen over the reading area, or null
 // when none shows.
-export function coverWithArticle(view) {
-  const layer = StackArticleLayer.capture(view);
+export function coverWithArticle(view, options) {
+  const layer = StackArticleLayer.capture(view, options);
   if (!layer) return null;
   layer.show(true);
   layer.el.style.zIndex = '150';

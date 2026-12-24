@@ -1,6 +1,7 @@
 # CI test scopes and timing
 
-The reusable `test.yml` workflow runs the same coverage for PR Test and Deploy to
+The reusable `test.yml` workflow runs the same coverage for PR Test and, when a dev
+push still needs it ([below](#dev-pushes-that-a-pr-already-tested)), Deploy to
 GitHub Pages. Branch protection requires eight checks by job name:
 `test / playwright-version`, `test / test-unit`, `test / test-integration`,
 `test / test-imgur-worker`, `test / test-ptt-announcements-worker`,
@@ -10,6 +11,51 @@ GitHub Pages. Branch protection requires eight checks by job name:
 the tests, so the matrix and job layout can change without touching branch
 protection. A failed cell does not cancel siblings. GitHub's failed-job rerun can
 therefore rerun a smaller scope without repeating successful cells.
+
+## Dev pushes that a PR already tested
+
+A dev push whose files passed PR Test deploys without running the tests again. dev
+takes only up-to-date PRs, so the head of a merged PR normally has the same git tree
+(the hash of all files) as the merge commit. The full run took about 10 minutes alone
+and up to an hour on a busy account, and a flaky test in it held the deployment back
+although the same files had just passed.
+
+The `tested` job in `deploy.yml` decides, with `scripts/tested-tree.mjs`. It says yes
+only when all of these hold:
+
+- the run comes from a push;
+- GitHub links the commit to a merged PR into dev, as that PR's merge commit (merge or
+  squash);
+- the PR's head has the commit's tree;
+- the latest PR Test run on that head completed with success.
+
+Anything else, an API error included, is a no. Its log prints one line with the reason,
+the PR and the run. On a yes the `test` job is skipped; otherwise all tests run, also
+when `tested` itself broke. `build` always runs, beside them. `deploy` needs the build,
+and tests that passed or were skipped because of a yes.
+
+To run the full tests on dev anyway, start the workflow by hand; a rerun of a push run
+gives the same yes again:
+
+```bash
+gh workflow run deploy.yml --ref dev
+```
+
+Workflow caches are readable by every PR only when a dev run saved them. Without test
+jobs on dev, Flaky Hunt and `build` still save the Yarn cache, but nothing else saves
+the Android system image and the Worker npm cache. When PR runs miss those (each then
+downloads its own copy), one manual run on dev restores them.
+
+Guards: `tests/unit/tested_tree.test.js` and `tests/unit/ci_deploy_concurrency.test.js`.
+
+## Production build
+
+`test-unit` ends with `yarn build`, about 10 seconds, also after a failed unit test, and
+fails when the build fails. `deploy.yml` builds only after the merge, so without this step
+a dependency update that merges by itself could break the build unnoticed. The step uses a
+placeholder Firebase key and its output is discarded. The pre-commit trial does not repeat
+it in its `unit` job: `--check build` selects it there.
+Guard: `tests/unit/ci_pr_build.test.js`.
 
 ## Ordinary offline replay
 
@@ -123,7 +169,7 @@ adverse cell).
 
 The first wave is now `test-unit`, two adverse cells, four Android cells and
 eleven offline cells: 18 test jobs, 21 with CodeQL (22 on dev while `build` runs
-for its first 25 seconds). The floor stays above 20 because the 18 long jobs each
+for its first 25 seconds, when that push runs the tests at all). The floor stays above 20 because the 18 long jobs each
 take 4–7 minutes and no further pair fits under the slowest job: one cell is
 expected to wait until CodeQL's 40-second `actions` analysis ends. Removing that
 wait would need fewer offline or Android cells, each one longer, which the shard

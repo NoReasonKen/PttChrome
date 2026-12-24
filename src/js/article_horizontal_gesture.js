@@ -20,6 +20,8 @@ export class ArticleHorizontalGesture {
     this.operation = null;
     this.distance = 0;
     this.motionStartX = null;
+    // Where the surface was when the drag took it (takeFrom).
+    this.from = 0;
     this.allowExit = allowExit;
     this.allowOpen = allowOpen;
   }
@@ -42,10 +44,21 @@ export class ArticleHorizontalGesture {
     }
     this.samples.push({ x, t });
     this.samples = this.samples.filter(sample => t - sample.t <= ARTICLE_FLING_WINDOW_MS);
+    this._measure(x);
+    return this.snapshot();
+  }
+
+  // The surface was already `from` px out when the drag was confirmed (a page
+  // still sliding in, #455): it follows the finger from there.
+  takeFrom(from) {
+    this.from = from;
+    this._measure(this.motionStartX);
+  }
+
+  _measure(x) {
     const limit = this.operation === 'exit' ? this.width : this.width * 0.75;
     const movement = this.motionStartX === null ? 0 : x - this.motionStartX;
-    this.distance = this.operation ? Math.min(limit, Math.max(0, this.operation === 'open' ? -movement : movement)) : 0;
-    return this.snapshot();
+    this.distance = this.operation ? Math.min(limit, Math.max(0, this.from + (this.operation === 'open' ? -movement : movement))) : 0;
   }
 
   snapshot() {

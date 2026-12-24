@@ -12,12 +12,43 @@ permissions:
   id-token: write
 
 jobs:
-  # test 定義抽到 test.yml（reusable），與 pr.yml 共用。任一測試 job 失敗即擋下 deploy。
+  # Did a PR already pass PR Test on exactly these files? A merged PR normally has the merge
+  # commit's git tree, and repeating its tests only delayed the deployment, or held it back
+  # when one of them was flaky. The rules are in scripts/tested-tree.mjs; the guard for this
+  # file is tests/unit/tested_tree.test.js.
+  # A manual run (Run workflow) always gets a no: the way to force the full tests on dev.
+  # That is the script's answer and not an `if` here, because GitHub skips the whole chain of
+  # jobs behind a skipped one, which could reach into test.yml.
+  # continue-on-error: when the check breaks, the tests run and decide, not the check.
+  tested:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      passed: ${{ steps.tree.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/tested-tree.mjs
+          sparse-checkout-cone-mode: false
+      - id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/tested-tree.mjs
+
+  # test.yml is shared with pr.yml. Any failed test job blocks the deployment.
+  # Everything but a yes runs the tests, a broken check included.
   test:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != 'true' }}
     uses: ./.github/workflows/test.yml
 
   # build 不等測試、與 test 平行跑（省 ~20s）；測試紅時 Pages artifact 照樣上傳，但 deploy
-  # 被 needs: test 擋住，不會部署。
+  # 的 if 擋住，不會部署。
   build:
     runs-on: ubuntu-latest
     steps:
@@ -51,8 +82,15 @@ jobs:
   # concurrency 只鎖這個 job，不鎖整個 workflow：兩個部署同時寫 Pages 才會互蓋，測試沒有
   # 這個問題。鎖在 workflow 層級時，連續 push 的測試要整輪排隊（一輪卡住後面全等）。
   # cancel-in-progress: false ＝不砍正在部署的那個；排隊中的只留最新一個（GitHub 語意）。
+  #
+  # A skipped `test` skips its dependents unless their `if` has a status function, so this one
+  # spells out every condition: only a yes from `tested` may stand in for passed tests.
   deploy:
-    needs: [test, build]
+    needs: [tested, test, build]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+      (needs.test.result == 'success' ||
+      (needs.test.result == 'skipped' && needs.tested.outputs.passed == 'true')) }}
     runs-on: ubuntu-latest
     concurrency:
       group: pages

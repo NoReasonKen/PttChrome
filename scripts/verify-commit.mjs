@@ -105,6 +105,17 @@ const offlineSpecGroups = [
     ],
   },
   {
+    name: "swipe on a loading page",
+    files: new Set([
+      "src/js/stack_entry.js", "src/js/sliding_page.js", "src/js/opening_page.js", "src/js/article_gestures.js",
+    ]),
+    prefixes: [],
+    specs: mobileSpecs([
+      "mobile_loading_swipe_back", "mobile_board_open_back", "mobile_list_open_back", "mobile_home_open_back",
+      "mobile_next_article_back", "mobile_held_article_back_late_frame",
+    ]),
+  },
+  {
     // The dashboard judges each screen a route from home passes (a board's notes, its poll
     // question, its list) and the view's held grid under it.
     name: "home dashboard over routes",
@@ -283,6 +294,14 @@ export function uncoveredSourceWarning(files, groups = offlineSpecGroups) {
     : "";
 }
 
+// The owner is asked to walk on the phone only what a passing usage test walks first.
+export function usageTestWarning(files) {
+  const source = files.some(file => file.startsWith("src/js/") || file.startsWith("src/components/"));
+  return source && !files.some(file => file.startsWith("tests/e2e/usage/"))
+    ? "No usage test changed: each phone step handed to the owner needs a passing usage test (tests/e2e/usage/)."
+    : "";
+}
+
 export function selectOfflineSpecs(root, requested = []) {
   assertOfflineSpecs(root, requested);
   const selected = [...requiredOfflineSpecs(root), ...requested];
@@ -429,8 +448,10 @@ function prepareValidation(root, checks, run, options) {
   fs.rmSync(destination, { force: true });
   run(["lint-staged"]);
   const before = snapshot(root);
-  const warning = uncoveredSourceWarning(stagedFiles(root));
-  if (warning) console.warn(`Warning: ${warning}`);
+  const files = stagedFiles(root);
+  for (const warning of [uncoveredSourceWarning(files), usageTestWarning(files)]) {
+    if (warning) console.warn(`Warning: ${warning}`);
+  }
   if (onceSpecs.length) console.log(`Offline specs: ${onceSpecs.map(selectionKey).join(", ")}`);
   const stressMessage = stressPlanMessage(plan);
   if (stressMessage) console.log(stressMessage);

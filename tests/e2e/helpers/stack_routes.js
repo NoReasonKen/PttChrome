@@ -154,15 +154,29 @@ const dropReplies = page => page.evaluate(() => {
 });
 
 // Hold PTT's reply to the next leave (←) until the returned `release()`.
-async function holdBackReply(page) {
-  await page.evaluate(() => {
+// The app gives up on a reply 5 s after the leave
+// (page_stack.js#HANDOFF_TIMEOUT_MS), which a slow machine can spend on the
+// steps made meanwhile. `untimed` counts those 5 s from the release instead,
+// for a test that is not about that bound.
+async function holdBackReply(page, { untimed = false } = {}) {
+  await page.evaluate((untimed) => {
     const send = window.__stubWSSent;
+    const handoff = () => untimed && window.__app.articleGestures.stack.handoff;
     window.__heldBack = null;
     window.__stubWSSent = (data) => {
       if (data.indexOf('\x1b[D') < 0 || window.__heldBack) return send(data);
-      window.__heldBack = () => send(data);
+      window.__heldBack = () => {
+        const h = handoff();
+        if (h) {
+          h.sentAt = performance.now();
+          h.step();
+        }
+        send(data);
+      };
+      // Ten minutes ahead, past any test. The handoff arms its wait after this.
+      if (handoff()) handoff().sentAt = performance.now() + 600000;
     };
-  });
+  }, untimed);
   return () => page.evaluate(() => window.__heldBack());
 }
 
