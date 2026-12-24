@@ -3,9 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { assertChecks, fixtureOfflineSpecs, assertOfflineSpecs, parseOptions, receiptPath, requiredOfflineSpecs,
-  runOfflineSpec, selectOfflineSpecs, snapshot, specStress, stressedOfflineSpecs, stressPlan, stressPlanMessage,
-  uncoveredSources, uncoveredSourceWarning, usageTestWarning, validate, validateOnGithub, verifyReceipt } from "../../scripts/verify-commit.mjs";
+import { assertChecks, failureLimitMinutes, fixtureOfflineSpecs, assertOfflineSpecs, loadOfflineSpecGroups, parseOptions,
+  receiptPath, requiredOfflineSpecs, runOfflineSpec, selectOfflineSpecs, snapshot, specStress, StepFailed, stressedOfflineSpecs,
+  stressPlan, stressPlanMessage, uncoveredSources, uncoveredSourceWarning, usageTestWarning, validate, validateOnGithub, verifyReceipt } from "../../scripts/verify-commit.mjs";
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 let root;
@@ -147,7 +147,7 @@ test("shared tools select desktop and mobile consumer regressions without select
   expect(() => verifyReceipt(root)).toThrow("lacks required offline coverage");
 });
 
-const mobileKeyboard = ["mobile_toolbar", "mobile_prepared_list"].map(name => ({
+const mobileKeyboard = ["mobile_prepared_list", "mobile_toolbar"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
@@ -199,20 +199,20 @@ test("mixed source groups and explicit selections run each required spec once", 
   expect(verifyReceipt(root).offlineSpecs).toEqual(required);
 });
 
-const stackSearch = ["mobile_stack_list_search", "mobile_article_nested_search", "mobile_article_shortcut_search",
-  "mobile_stack_search_source", "mobile_stack_list_kept", "mobile_stack_back_queue", "mobile_stack_search_results",
-  "mobile_list_search_filters", "mobile_article_search_recovery", "mobile_list_rotation"].map(name => ({
+const stackSearch = ["mobile_article_nested_search", "mobile_article_search_recovery", "mobile_article_shortcut_search",
+  "mobile_list_rotation", "mobile_list_search_filters", "mobile_stack_back_queue", "mobile_stack_list_kept",
+  "mobile_stack_list_search", "mobile_stack_search_results", "mobile_stack_search_source"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
 const geometrySpecs = () => ["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
-const heldList = ["mobile_stack_reconnect", "mobile_list_repost_rows", "mobile_compose_post_return", "mobile_row_locate",
+const heldList = ["mobile_compose_post_return", "mobile_list_repost_rows", "mobile_row_locate", "mobile_stack_reconnect",
   "mobile_twin_articles"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
-const rowLocating = ["mobile_row_locate", "mobile_twin_articles", "mobile_list_held_rows", "mobile_article_open_locate"].map(name => ({
+const rowLocating = ["mobile_article_open_locate", "mobile_list_held_rows", "mobile_row_locate", "mobile_twin_articles"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
@@ -230,7 +230,7 @@ test.each(["list_session", "navigation_stack", "stack_handoff"])(
   "src/js/%s.js selects the list page stack and search specs and the held list specs", name => {
     for (const { spec } of [...stackSearch, ...heldList]) addFixture(spec);
     addFixture(`src/js/${name}.js`);
-    const expected = [...stackSearch, ...heldList];
+    const expected = [...heldList, ...stackSearch];
     expect(requiredOfflineSpecs(root)).toEqual(expected);
     validate(root, [], () => {});
     expect(verifyReceipt(root).offlineSpecs).toEqual(expected);
@@ -251,8 +251,8 @@ test.each(["held_list", "row_identity", "stack_list_layer"])(
 );
 
 const articlePosition = [
-  ...rowLocating,
-  ...["mobile_read_marks", "mobile_next_article"].map(name => ({
+  ...["mobile_article_open_locate", "mobile_list_held_rows", "mobile_next_article", "mobile_read_marks", "mobile_row_locate",
+    "mobile_twin_articles"].map(name => ({
     project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
   })),
   { project: "offline", spec: "tests/e2e/offline/next_article.offline.spec.js" },
@@ -271,8 +271,8 @@ test.each([
   },
 );
 
-const loadingSwipe = ["mobile_loading_swipe_back", "mobile_board_open_back", "mobile_list_open_back", "mobile_home_open_back",
-  "mobile_next_article_back", "mobile_held_article_back_late_frame"].map(name => ({
+const loadingSwipe = ["mobile_board_open_back", "mobile_held_article_back_late_frame", "mobile_home_open_back",
+  "mobile_list_open_back", "mobile_loading_swipe_back", "mobile_next_article_back"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
@@ -287,10 +287,10 @@ test.each(["article_gestures", "stack_entry", "sliding_page", "opening_page"])(
 );
 
 const terminalWire = [
-  { project: "offline", spec: "tests/e2e/offline/utf8_wire.offline.spec.js" },
   ...["mobile_compose", "mobile_mail_compose"].map(name => ({
     project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
   })),
+  { project: "offline", spec: "tests/e2e/offline/utf8_wire.offline.spec.js" },
 ];
 
 test.each(["ansi_parser", "wire_charset", "telnet"])(
@@ -333,7 +333,7 @@ test("a change touching two source groups requires both without duplicates", () 
   addFixture("src/js/navigation_stack.js");
   addFixture("src/js/mobile_layout.js");
   const required = requiredOfflineSpecs(root);
-  expect(required).toEqual([...mobileKeyboard, ...stackSearch, ...heldList]);
+  expect(required).toEqual([...heldList, ...stackSearch, ...mobileKeyboard]);
   expect(selectOfflineSpecs(root, [stackSearch[0]])).toEqual(required);
 });
 
@@ -391,6 +391,154 @@ test("mobile and Firefox selections follow their actual project file contracts",
   const firefox = { project: "offline-firefox", spec: addFixture("tests/e2e/offline/selection.offline.spec.js") };
   expect(selectOfflineSpecs(root, [mobile, firefox])).toEqual([mobile, firefox]);
   expect(() => assertOfflineSpecs(root, [{ ...mobile, project: "offline" }])).toThrow("does not select");
+});
+
+describe("a validation with failing steps", () => {
+  const validateFailing = (failing, { checks = ["build"], offlineSpecs = [lights], error = name => new StepFailed(`${name} failed (exit 1).`) } = {}) => {
+    const calls = [];
+    let message = "";
+    try {
+      validate(root, checks, args => {
+        const name = args.join(" ");
+        calls.push(name);
+        if (failing.includes(args[0])) throw error(name);
+      }, { offlineSpecs });
+    } catch (caught) { ({ message } = caught); }
+    return { calls, lines: message.split("\n") };
+  };
+  const spec = `offline-spec offline ${lights.spec}`;
+
+  it("runs every step, saves no receipt and ends with each failed step and its rerun command", () => {
+    addFixture(lights.spec);
+    const poll = stageSpec("tests/e2e/offline/mobile_poll.offline.spec.js");
+    validate(root, [], () => {});
+    const { calls, lines } = validateFailing(["test:unit", "offline-spec", "stress-spec"]);
+    expect(calls).toEqual(["lint-staged", "test:unit", "build", spec, `stress-spec offline-mobile ${poll}`]);
+    const pin = process.platform === "linux" ? "taskset -c 0 " : "";
+    expect(lines).toEqual([
+      "Validation failed; no receipt was saved. Failed steps, each with the command that reruns it:",
+      "  test:unit: test:unit failed (exit 1).",
+      "    yarn test:unit",
+      `  offline:${lights.spec}: ${spec} failed (exit 1).`,
+      `    yarn playwright test ${lights.spec} --project=offline --retries=0`,
+      `  stress offline-mobile:${poll}: stress-spec offline-mobile ${poll} failed (exit 1).`,
+      `    PTT_E2E_STRESS=1 ${pin}yarn playwright test ${poll} --project=offline-mobile --retries=0 --workers=4 --repeat-each=3`,
+    ]);
+    expect(fs.existsSync(receiptPath(root))).toBe(false);
+  });
+
+  it("the rerun command goes through this machine's queue", () => {
+    addFixture(lights.spec);
+    const queue = addFixture("scripts/when-idle.local.sh");
+    const { lines } = validateFailing(["build"]);
+    expect(lines.at(-1)).toBe(`    WAIT=1800 bash "${path.join(fs.realpathSync(root), queue)}" yarn build`);
+    expect(validateFailing(["offline-spec"]).lines.at(-1)).toContain(`WAIT=1800 ALLOW_WORKTREE_E2E=1 bash "`);
+  });
+
+  it("skips the browser steps, by name, once the app does not build", () => {
+    addFixture(lights.spec);
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { build: "x", "check:credentials": "x", "test:e2e:usage": "x" } }));
+    git(root, "add", "package.json");
+    const { calls, lines } = validateFailing(["build"], { checks: ["build", "test:e2e:usage", "check:credentials"] });
+    expect(calls).toEqual(["lint-staged", "test:unit", "build", "check:credentials"]);
+    expect(lines).toEqual([
+      `Skipped, because the app does not build: test:e2e:usage, offline:${lights.spec}`,
+      "Validation failed; no receipt was saved. Failed steps, each with the command that reruns it:",
+      "  build: build failed (exit 1).",
+      "    yarn build",
+    ]);
+  });
+
+  it("an error that is no test result stops at once and still names the earlier failures", () => {
+    addFixture(lights.spec);
+    const { calls, lines } = validateFailing(["test:unit", "build"], {
+      error: name => (name === "build" ? new Error("yarn is missing") : new StepFailed(`${name} failed (exit 1).`)),
+    });
+    expect(calls).toEqual(["lint-staged", "test:unit", "build"]);
+    expect(lines).toEqual([
+      "Validation stopped at build: yarn is missing",
+      `Not run: offline:${lights.spec}`,
+      "Validation failed; no receipt was saved. Failed steps, each with the command that reruns it:",
+      "  test:unit: test:unit failed (exit 1).",
+      "    yarn test:unit",
+    ]);
+  });
+
+  describe("the time limit after a failure", () => {
+    // Every step takes `minutes` on the injected clock; those in `failing` fail.
+    const validateSlowly = (minutes, failing) => {
+      const poll = addFixture("tests/e2e/offline/mobile_poll.offline.spec.js");
+      addFixture(lights.spec);
+      let clock = 0;
+      const calls = [];
+      const run = () => validate(root, ["build"], args => {
+        calls.push(args.at(-1));
+        clock += minutes * 60_000;
+        if (failing.includes(args.at(-1))) throw new StepFailed("failed (exit 1).");
+      }, { offlineSpecs: [lights, { project: "offline-mobile", spec: poll }], now: () => clock });
+      return { calls, run, poll };
+    };
+
+    it("starts no step once it has passed since the first failure, and names those left", () => {
+      const { calls, run, poll } = validateSlowly(failureLimitMinutes / 2 + 1, ["test:unit", lights.spec]);
+      let message = "";
+      try { run(); } catch (error) { ({ message } = error); }
+      // The step that passes the limit is left to finish.
+      expect(calls).toEqual(["lint-staged", "test:unit", "build", lights.spec]);
+      expect(message.split("\n")).toEqual([
+        `Not run (time limit after a failure): offline-mobile:${poll}`,
+        "Validation failed; no receipt was saved. Failed steps, each with the command that reruns it:",
+        "  test:unit: failed (exit 1).",
+        "    yarn test:unit",
+        `  offline:${lights.spec}: failed (exit 1).`,
+        `    yarn playwright test ${lights.spec} --project=offline --retries=0`,
+      ]);
+      expect(fs.existsSync(receiptPath(root))).toBe(false);
+    });
+
+    it("still starts a step exactly at the limit", () => {
+      const { calls, run, poll } = validateSlowly(failureLimitMinutes / 2, ["test:unit"]);
+      expect(run).toThrow(/^Validation failed/);
+      expect(calls).toEqual(["lint-staged", "test:unit", "build", lights.spec, poll]);
+    });
+
+    it("does not apply without a failure", () => {
+      const { calls, run } = validateSlowly(10 * failureLimitMinutes, []);
+      run();
+      expect(calls).toHaveLength(5);
+      expect(verifyReceipt(root).unitPassed).toBe(true);
+    });
+  });
+
+  it("an edit while it goes on after a failure stops it", () => {
+    const calls = [];
+    expect(() => validate(root, ["build"], args => {
+      calls.push(args[0]);
+      if (args[0] !== "test:unit") return;
+      fs.writeFileSync(path.join(root, "source.txt"), "a first fix\n");
+      git(root, "add", "source.txt");
+      throw new StepFailed("yarn test:unit failed (exit 1).");
+    })).toThrow(/^Validation stopped at build: Content changed during validation[^]*yarn test:unit failed/);
+    expect(calls).toEqual(["lint-staged", "test:unit"]);
+  });
+
+  it("a failed test exits 1; a missing command, a signal and an interrupt are no test result", () => {
+    addFixture(lights.spec);
+    const failure = result => {
+      try { runOfflineSpec(root, lights, (_, args) => (args.includes("test") ? result : { status: 0 }), {}); }
+      catch (error) { return error; }
+      return null;
+    };
+    expect(failure({ status: 1 })).toBeInstanceOf(StepFailed);
+    for (const result of [{ status: 127 }, { status: 130 }, { status: null, signal: "SIGTERM" }, { error: new Error("ENOENT") }]) {
+      expect(failure(result)).toBeInstanceOf(Error);
+      expect(failure(result)).not.toBeInstanceOf(StepFailed);
+    }
+    // A server that cannot be stopped would fail every later spec too.
+    const stuck = () => runOfflineSpec(root, lights, () => ({ status: 1 }), {});
+    expect(stuck).toThrow("Could not stop this checkout's development server");
+    try { stuck(); } catch (error) { expect(error).not.toBeInstanceOf(StepFailed); }
+  });
 });
 
 test("an offline failure invalidates the previous receipt", () => {
@@ -465,6 +613,53 @@ test("a stress run frees only the dev server from its CPU pin", () => {
     delete require.cache[configPath];
     vi.unstubAllEnvs();
   }
+});
+
+describe("offline spec groups", () => {
+  const repo = path.resolve(import.meta.dirname, "../..");
+  const folder = path.join(repo, "scripts/offline-spec-groups");
+  const spec = "tests/e2e/offline/lights_on.offline.spec.js";
+  const load = files => {
+    const groups = path.join(root, "groups");
+    fs.mkdirSync(groups);
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(groups, name), text);
+    return loadOfflineSpecGroups(groups);
+  };
+
+  it("reads files, folders and specs from one file per group", () => {
+    expect(load({ "b.txt": `src/js/b.js\n${spec}\n`, "a-group.txt": `# Why.\nindex.html\nsrc/js/part/\n\n${mobileKeyboard[0].spec}\n` })).toEqual([
+      { name: "a-group", files: new Set(["index.html"]), prefixes: ["src/js/part/"], specs: [mobileKeyboard[0]] },
+      { name: "b", files: new Set(["src/js/b.js"]), prefixes: [], specs: [lights] },
+    ]);
+  });
+
+  it.each([
+    ["is empty", ""],
+    ["has only a comment", "# src/js/a.js\n"],
+    ["has no spec", "src/js/a.js\n"],
+    ["has no source", `${spec}\n`],
+    ["has two paths on a line", `src/js/a.js src/js/b.js\n${spec}\n`],
+    ["has a comma", `src/js/a.js,\n${spec}\n`],
+    ["has a merge marker", `src/js/a.js\n=======\n${spec}\n`],
+    ["has a test that is no offline spec", `src/js/a.js\ntests/e2e/core.spec.js\n${spec}\n`],
+  ])("a group file that %s fails with its name", (_, text) => {
+    expect(() => load({ "good.txt": `src/js/a.js\n${spec}\n`, "wrong-one.txt": text })).toThrow("wrong-one.txt");
+  });
+
+  it("a stray file and an empty folder fail", () => {
+    expect(() => load({ "group.txt.orig": `src/js/a.js\n${spec}\n` })).toThrow("group.txt.orig");
+    expect(() => loadOfflineSpecGroups(path.join(root, ".git/empty-hooks"))).toThrow("empty-hooks");
+  });
+
+  // Sorted lines let two branches add to one group without a merge conflict.
+  it.each(fs.readdirSync(folder))("%s lists sorted, existing sources, then sorted, existing specs", file => {
+    const lines = fs.readFileSync(path.join(folder, file), "utf8").split("\n").filter(line => line && !line.startsWith("#"));
+    const specs = lines.filter(line => line.startsWith("tests/"));
+    const sources = lines.filter(line => !line.startsWith("tests/"));
+    expect(lines).toEqual([...new Set(sources)].sort().concat([...new Set(specs)].sort()));
+    expect(lines.filter(line => !fs.existsSync(path.join(repo, line)))).toEqual([]);
+    assertOfflineSpecs(repo, loadOfflineSpecGroups().find(({ name }) => `${name}.txt` === file).specs);
+  });
 });
 
 describe("offline spec group coverage warning", () => {
@@ -662,7 +857,9 @@ describe("stress runs of new or changed offline specs", () => {
     for (const [code, message] of [["ETIMEDOUT", "exceeded 20 minutes"], ["ENOENT", "taskset (util-linux) is required"]]) {
       const failing = vi.fn((command) => (command === "taskset" ? { error: Object.assign(new Error(code), { code }) } : { status: 0 }));
       expect(() => runOfflineSpec(root, poll, failing, {}, stress)).toThrow(message);
-      expect(failing).toHaveBeenCalledTimes(3);
+      // A stress run over its time is a result; a missing taskset is not.
+      try { runOfflineSpec(root, poll, failing, {}, stress); } catch (error) { expect(error instanceof StepFailed).toBe(code === "ETIMEDOUT"); }
+      expect(failing).toHaveBeenCalledTimes(6);
     }
   });
 });

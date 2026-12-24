@@ -1,0 +1,5 @@
+src/components/MobileToolbar/
+src/js/mobile_layout.js
+
+tests/e2e/offline/mobile_prepared_list.offline.spec.js
+tests/e2e/offline/mobile_toolbar.offline.spec.js

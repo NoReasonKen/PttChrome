@@ -1,0 +1,12 @@
+index.html
+src/css/main.css
+src/js/stack_layer.js
+src/js/term_ui.js
+src/js/term_view.js
+src/render/merge_buttons.js
+src/render/screen.js
+
+tests/e2e/offline/debug_record.offline.spec.js
+tests/e2e/offline/lights_on.offline.spec.js
+tests/e2e/offline/mobile_debug_home.offline.spec.js
+tests/e2e/offline/mobile_float_tools.offline.spec.js
