@@ -14,6 +14,9 @@ const BOUNDS = {
   // requires it at once, without PTT. The journey also holds PTT's answers,
   // so the page cannot come from PTT; the bound is the 180 ms slide
   // (docs/article-swipe-drawer-spec.md) plus margin for a loaded machine.
+  // Timed to the first frame the page shows: for the right swipe from the
+  // finger lifting (helpers/phone_ptt.js#swipeBack), for Android's Back from
+  // before it is pressed.
   BACK_SHOWN_MS: 1000,
   // A tapped article card shows the article's body: draft D2 "N=5 秒內顯示
   // 文章本文" (draft).

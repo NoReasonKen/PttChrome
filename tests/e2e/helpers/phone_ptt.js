@@ -1483,6 +1483,8 @@ async function closeHelp(page) {
 // plain data (Playwright serializes it); values never go into source text.
 // The page rebuilds the function from its source, as Playwright does for
 // `page.evaluate`. Read the time with `watched`, which waits for it.
+// The time counts from this call, so it includes the gesture that follows;
+// a `swipeBack` moves a watch not yet read to count from the finger lifting.
 // `max`: stop watching after this many ms (then `watched` gives Infinity).
 async function watchFor(page, name, predicate, { arg, max = 30000 } = {}) {
   if (typeof predicate !== 'function') throw new TypeError('watchFor takes a function, not source text');
@@ -1490,20 +1492,35 @@ async function watchFor(page, name, predicate, { arg, max = 30000 } = {}) {
     const test = new Function('return (' + src + ')')();
     const start = performance.now();
     window.__watch = window.__watch || {};
+    window.__watchClock = window.__watchClock || {};
     window.__watch[name] = null;
+    // `from`: the time counted from; null while a swipe's finger is down,
+    // when a frame where the predicate holds does not count yet.
+    const clock = { from: start };
     const tick = () => {
+      // Watched again under the same name: this loop ends.
+      if (window.__watchClock[name] !== clock) return;
       let ok = false;
       try { ok = !!test(arg); } catch { ok = false; }
-      if (ok) window.__watch[name] = Math.round(performance.now() - start);
-      else if (performance.now() - start < max) requestAnimationFrame(tick);
+      if (ok && clock.from !== null) window.__watch[name] = Math.round(performance.now() - clock.from);
+      else if (performance.now() - (clock.from ?? start) < max) requestAnimationFrame(tick);
       else window.__watch[name] = Infinity;
     };
+    clock.restart = () => {
+      if (window.__watch[name] === null) return;
+      window.__watch[name] = null;
+      requestAnimationFrame(tick);
+    };
+    window.__watchClock[name] = clock;
     requestAnimationFrame(tick);
   }, { name, src: predicate.toString(), arg, max });
 }
 async function watched(page, name) {
   await expect.poll(() => page.evaluate(name => window.__watch?.[name], name), { timeout: 35000 }).not.toBeNull();
-  return page.evaluate(name => window.__watch[name], name);
+  return page.evaluate(name => {
+    delete window.__watchClock[name];
+    return window.__watch[name];
+  }, name);
 }
 
 // Board-list positions shown run on without a gap or a repeat (the number
@@ -1605,7 +1622,10 @@ async function androidScrollWrites(page) {
 const droppedScrollWrites = page => page.evaluate(() => window.__androidWrites?.dropped ?? 0);
 
 // The right swipe that leaves an article: a finger from the left edge across
-// the page, at reading speed, then lifted.
+// the page, at reading speed, then lifted. The reader waits from the lift, so
+// every watch not yet read (`watchFor`) counts from the page's `touchend`, not
+// from before this simulated finger moved. A page already showing by then
+// (the drag reveals it) reads as the first frame after the lift.
 async function swipeBack(page) {
   const session = await cdp(page);
   const { width } = page.viewportSize();
@@ -1614,12 +1634,28 @@ async function swipeBack(page) {
   // the next-article card below its body, where a swipe does not leave.
   const y = (bar ? bar.y + bar.height : 0) + 50;
   const at = x => [{ id: 0, x, y }];
+  await page.evaluate(() => {
+    const clocks = Object.values(window.__watchClock || {});
+    for (const clock of clocks) {
+      clock.from = null;
+      clock.restart();
+    }
+    window.__liftAt = null;
+    // The event's own time, the clock `performance.now` reads: a page busy
+    // when the finger lifts is counted too.
+    addEventListener('touchend', e => {
+      window.__liftAt = e.timeStamp;
+      for (const clock of clocks) clock.from = e.timeStamp;
+    }, { capture: true, once: true });
+  });
   await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(20) });
   for (let i = 1; i <= 8; i++) {
     await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(20 + ((width - 60) * i) / 8) });
     await nextFrames(page, 1);
   }
   await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(() => page.evaluate(() => window.__liftAt),
+    { message: 'the page saw the swiping finger lift, where Back\'s time counts from' }).not.toBeNull();
 }
 
 module.exports = {

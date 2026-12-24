@@ -7,7 +7,9 @@ const { test, expect } = require('@playwright/test');
 const { BOUNDS } = require('./journey');
 const { ANNOTATION } = require('../../../scripts/back-times-reporter.cjs');
 
-// `ms`: what `watched` gave for the page Back shows (Infinity: never shown).
+// `ms`: what `watched` gave for the page Back shows (Infinity: never shown):
+// after a `swipeBack` counted from the finger lifting, after Android's Back
+// from before it was pressed.
 // No I/O here: the journey's timing stays as it was.
 function expectBackShown(ms, message) {
   test.info().annotations.push({ type: ANNOTATION, description: `${ms} ${BOUNDS.BACK_SHOWN_MS}` });

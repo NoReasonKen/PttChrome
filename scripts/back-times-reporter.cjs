@@ -1,8 +1,10 @@
 // Playwright reporter for the usage journeys' Back times
-// (tests/e2e/usage/back_shown.js). When a run that recorded any ends, it prints
-// one line per test (count, median, p90, max, over the bound), appends the same
-// table to the job summary on GitHub Actions, and writes the raw values to
-// $BACK_TIMES_FILE when set (Flaky Hunt uploads it to compare nights).
+// (tests/e2e/usage/back_shown.js): from the finger lifting for the right swipe,
+// from before it is pressed for Android's Back. When a run that recorded any
+// ends, it prints one line per test (count, median, p90, max, over the bound),
+// appends the same table to the job summary on GitHub Actions, and writes the
+// raw values to $BACK_TIMES_FILE when set (Flaky Hunt uploads it to compare
+// nights).
 // A run without Back checks prints and writes nothing. It never changes the
 // run's result.
 const fs = require('node:fs');
@@ -39,7 +41,7 @@ const shown = (ms) => (ms === Infinity ? 'never' : String(ms));
 const cells = (row) => [row.count, shown(row.median), shown(row.p90), shown(row.max), row.over];
 const heading = (rows) => {
   const count = rows.reduce((sum, row) => sum + row.count, 0);
-  return `Back times in ms, bound ${rows[0].bound}: ${count} Backs in ${rows.length} tests, slowest first`;
+  return `Back times in ms (swipe: from the finger lifting; Android's Back: from before the press), bound ${rows[0].bound}: ${count} Backs in ${rows.length} tests, slowest first`;
 };
 
 function renderText(rows) {
