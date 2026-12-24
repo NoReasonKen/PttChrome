@@ -1,6 +1,6 @@
 name: Flaky Hunt
 
-# 每晚把 unit／integration／offline e2e（含逆境圖片情境）在 dev 上重複跑 N 輪，主動找出偶發紅。
+# 每晚把 unit／integration／offline e2e（含逆境圖片情境）／usage test 在 dev 上重複跑 N 輪，主動找出偶發紅。
 # 單次 push 的 CI（test.yml）一輪就過，偶發紅要等它剛好擋到部署才會被看到；這裡把
 # 「機率性」換成「重複次數」，在使用者 push 前先抓到。測試框架層刻意不 retry
 # （tests/unit/no_test_retry.test.js），所以任何一輪紅＝真的 flaky。
@@ -31,7 +31,7 @@ on:
         type: choice
         default: all
         # android 不在 all 裡：模擬器只有明確選它才跑（排程則是每週一次）。
-        options: [all, unit, integration, e2e-offline, e2e-adverse, android]
+        options: [all, unit, integration, e2e-offline, e2e-adverse, e2e-usage, android]
       grep:
         description: "只跑名稱符合的 test（傳給 vitest -t／playwright --grep；空白＝全部）"
         default: ""
@@ -312,6 +312,67 @@ jobs:
           path: test-results/
           retention-days: 14
 
+  # Usage tests (same as test.yml's test-e2e-usage, which runs them once per PR).
+  # One round of 56 tests takes about 3.3 min on 4 workers, so 10 rounds fit one job
+  # in about 35 min; add shards (matrix.shards and the shard list) as the suite grows.
+  # Every Back time is recorded, pass or fail: the job summary gets the per-test table
+  # and the raw values are kept to compare nights (scripts/back-times-reporter.cjs).
+  e2e-usage-repeat:
+    needs: [gate, playwright-version]
+    if: needs.gate.outputs.skip != 'true' && contains(fromJSON('["all","e2e-usage"]'), inputs.suite || 'all')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1]
+        shards: [1]
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.playwright-version.outputs.version }}-noble
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-e2e
+      # 帶 grep 時同 e2e-offline-repeat：空 shard 用 --pass-with-no-tests 維持綠。
+      - name: Usage E2E × ${{ env.REPEAT }} (shard ${{ matrix.shard }}/${{ matrix.shards }})
+        shell: bash
+        env:
+          BACK_TIMES_FILE: back-times/back-times-${{ matrix.shard }}.ndjson
+        run: |
+          args=()
+          if [ -n "$GREP" ]; then args=(--grep "$GREP" --pass-with-no-tests); fi
+          yarn install --immutable
+          mkdir -p flaky-logs
+          yarn test:e2e:usage --repeat-each="$REPEAT" --shard=${{ matrix.shard }}/${{ matrix.shards }} "${args[@]}" 2>&1 | tee flaky-logs/e2e.log
+      - name: Upload Back times
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: back-times-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: back-times/
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Collect failed tests
+        if: failure()
+        run: |
+          mkdir -p flaky-failures
+          node scripts/flaky-hunt-failures.mjs playwright flaky-logs/e2e.log --suite=e2e-usage --shard=${{ matrix.shard }}/${{ matrix.shards }} > flaky-failures/e2e-usage-${{ matrix.shard }}.ndjson
+      - name: Upload failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: flaky-failures-e2e-usage-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: flaky-failures/
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: flaky-hunt-usage-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: test-results/
+          retention-days: 14
+
   # Android 模擬器上的真 Chrome（同 test.yml 的 test-e2e-android-group，步驟要跟著它改）。
   # 每週一次（gate 的 android 輸出），--repeat-each 經 run-android-e2e.mjs 轉給 playwright。
   # runner exit 2（模擬器環境沒準備好）一樣是紅：判讀見 docs/ci-troubleshooting.md。
@@ -382,7 +443,7 @@ jobs:
   # 紅了要讓人看得到：排程 run 的失敗通知只寄給最後改 cron 的人，很容易漏。
   # gate 跳過時上面全是 skipped（≠ failure），這裡不會被觸發。
   report:
-    needs: [unit-repeat, integration-repeat, e2e-offline-repeat, e2e-adverse-repeat, android-repeat]
+    needs: [unit-repeat, integration-repeat, e2e-offline-repeat, e2e-adverse-repeat, e2e-usage-repeat, android-repeat]
     # 只有 dev 的紅才寫 issue：在工作分支上手動 dispatch 是拿來驗修正或收證據的
     # （常帶暫時的除錯碼），那邊的紅看 run 本身就好，開 issue 只會誤報。
     if: failure() && github.ref == 'refs/heads/dev'
@@ -413,7 +474,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           FAILURES_DIR: flaky-failures
-          RESULTS: "unit=${{ needs.unit-repeat.result }} integration=${{ needs.integration-repeat.result }} e2e-offline=${{ needs.e2e-offline-repeat.result }} e2e-adverse=${{ needs.e2e-adverse-repeat.result }} android=${{ needs.android-repeat.result }}"
+          RESULTS: "unit=${{ needs.unit-repeat.result }} integration=${{ needs.integration-repeat.result }} e2e-offline=${{ needs.e2e-offline-repeat.result }} e2e-adverse=${{ needs.e2e-adverse-repeat.result }} e2e-usage=${{ needs.e2e-usage-repeat.result }} android=${{ needs.android-repeat.result }}"
         run: node scripts/flaky-hunt-report.mjs
 
   # issue 開太久（session 中途死掉）就通知人。每次 run 都跑、不管紅綠：nightly 可能連續幾天綠，

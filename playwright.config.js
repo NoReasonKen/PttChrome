@@ -103,7 +103,8 @@ module.exports = defineConfig({
   fullyParallel: false,
   // 只跑 offline* 時多 worker，其餘（含 live、未指定 project）恆 1。理由見 tests/e2e/workers_policy.js。
   workers: e2eWorkers(process.argv, process.env),
-  reporter: [['list'], ['html', { open: 'never' }]],
+  // back-times: the usage journeys' Back times; silent for a run without any.
+  reporter: [['list'], ['html', { open: 'never' }], ['./scripts/back-times-reporter.cjs']],
   use: {
     baseURL: 'http://localhost:8080',
     headless: true,

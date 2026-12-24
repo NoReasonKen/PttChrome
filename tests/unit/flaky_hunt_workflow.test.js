@@ -56,7 +56,7 @@ describe("workflow 靜態守護", () => {
       if (name !== "watchdog") expect(block, name).toContain("needs.gate.outputs.skip != 'true'");
     }
     expect(all.report).toMatch(
-      /needs:\s*\[unit-repeat, integration-repeat, e2e-offline-repeat, e2e-adverse-repeat, android-repeat\]/,
+      /needs:\s*\[unit-repeat, integration-repeat, e2e-offline-repeat, e2e-adverse-repeat, e2e-usage-repeat, android-repeat\]/,
     );
     // report 的 needs 漏掉任何一個 *-repeat ⇒ 那個套件紅了也不開 issue（沒人知道）。
     for (const name of Object.keys(all).filter((n) => n.endsWith("-repeat"))) {
@@ -75,7 +75,7 @@ describe("workflow 靜態守護", () => {
 
   test("dispatch 可只跑單一 suite＋grep，grep 經 env 傳（不內插進 shell）", () => {
     const inputs = yaml.slice(yaml.indexOf("\n      suite:\n"), yaml.indexOf("\npermissions:"));
-    expect(inputs).toContain("options: [all, unit, integration, e2e-offline, e2e-adverse, android]");
+    expect(inputs).toContain("options: [all, unit, integration, e2e-offline, e2e-adverse, e2e-usage, android]");
     expect(inputs).toContain("\n      grep:\n");
     expect(yaml).not.toMatch(/run:[^\n]*\$\{\{\s*(github\.event\.)?inputs\.grep/);
     const j = jobs();
@@ -83,6 +83,22 @@ describe("workflow 靜態守護", () => {
     expect(j["integration-repeat"]).toContain('"all","integration"');
     expect(j["e2e-offline-repeat"]).toContain('"all","e2e-offline"');
     expect(j["e2e-adverse-repeat"]).toContain('"all","e2e-adverse"');
+    expect(j["e2e-usage-repeat"]).toContain('"all","e2e-usage"');
+  });
+
+  test("usage: every shard once with --repeat-each, and the Back times are kept", () => {
+    const job = jobs()["e2e-usage-repeat"];
+    const shards = /shards: \[(\d+)\]/.exec(job)[1];
+    const list = /shard: \[([^\]]*)\]/.exec(job)[1].split(",").map(Number);
+    expect(list).toEqual(Array.from({ length: Number(shards) }, (_, i) => i + 1));
+    expect(job).toContain(
+      'yarn test:e2e:usage --repeat-each="$REPEAT" --shard=${{ matrix.shard }}/${{ matrix.shards }} "${args[@]}"',
+    );
+    expect(job).toMatch(/BACK_TIMES_FILE: back-times\//);
+    const upload = job.split(/^ {6}- /m).find((s) => s.startsWith("name: Upload Back times"));
+    expect(upload).toContain("if: always()");
+    expect(upload).toContain("path: back-times/");
+    expect(upload).toMatch(/retention-days: 90/);
   });
 
   // 逆境情境每個 PR 都必跑（test.yml），nightly 漏掉某一桶或某一片＝那片的測試從不做重複輪測。
