@@ -190,8 +190,9 @@ function pttModel(opts) {
   const boards = {};
   const boardOf = name => {
     if (boards[name]) return boards[name];
-    const size = opts.boards?.[name]?.size ?? opts.boardSize;
-    const board = { name, articles: [], cursor: size, nextId: 1, words: [], comments: opts.boards?.[name]?.comments || {},
+    const { size: count, pages, kept } = opts.boards?.[name] || {};
+    const size = pages != null ? pages * articlePage() : count ?? opts.boardSize;
+    const board = { name, articles: [], cursor: 1, nextId: 1, words: [], comments: opts.boards?.[name]?.comments || {},
       headerTitles: opts.boards?.[name]?.headerTitles || {} };
     board.make = () => {
       const n = board.nextId++;
@@ -201,6 +202,11 @@ function pttModel(opts) {
     // ★ rows (置底文, bbs.c#readdoent): listed after the newest article, with
     // no number.
     board.pinned = (opts.boards?.[name]?.pinned || []).map(title => ({ ...board.make(), title, pinned: true }));
+    // Where PTT puts the cursor on entry (read.c#i_read, NEWDIRECT): the last
+    // numbered article, or the place it kept for the board (getkeep), which
+    // can be a ★ row.
+    board.entryCursor = () => Math.max(1, board.articles.length + (kept ?? 0));
+    board.cursor = board.entryCursor();
     boards[name] = board;
     return board;
   };
@@ -541,7 +547,7 @@ function pttModel(opts) {
     state.board = boardOf(name);
     if (!fresh) {
       state.board.words = [];
-      state.board.cursor = state.board.articles.length;
+      state.board.cursor = state.board.entryCursor();
     }
     state.boardFrom = from;
     state.typed = '';
@@ -776,7 +782,7 @@ function pttModel(opts) {
     }
     if (token === '/') { state.typed = ''; state.surface = 'searchPrompt'; return; }
     if ((token === LEFT || token === 'q') && searching(board)) return leaveSearch(board, articles[board.cursor - 1]);
-    if (/^\d+\r$/.test(token)) board.cursor = Math.min(Math.max(1, parseInt(token, 10)), numbered);
+    if (/^\d+\r$/.test(token)) board.cursor = Math.min(Math.max(1, parseInt(token, 10)), numbered || 1);
     else if (token === 'Q') state.surface = 'listInfo';
     else if (token === '\x11') { state.surface = 'query'; state.queryUser = articles[board.cursor - 1].author; }
     else if (token === 'v') state.surface = 'markReadPrompt';
@@ -969,7 +975,11 @@ const readerSees = page => page.evaluate(() => window.__readerSees());
 // - `board`: start on this board's article list instead.
 // - `boards`: per board `{ size }`, its number of articles (default
 //   `boardSize`, 30), and `pinned`, the titles of its ★ rows (置底文), listed
-//   after its newest article. `notes`: boards that show an entry note first.
+//   after its newest article. `pages` instead of `size`: that many full pages
+//   of articles, so the ★ rows stand alone on the last page. `kept`: where
+//   PTT kept its cursor (read.c#getkeep), counted from the newest article: 1
+//   is the first ★ row, -60 sixty articles older. `size: 0` with `pinned`: a board of ★ rows only.
+// - `notes`: boards that show an entry note first.
 // - `polls`: boards that ask PTT's poll question on entry.
 // - `home`: `{ favorites }`, start on the main menu with the home dashboard
 //   over it, which reads 原生我的最愛 (these board names) the way it does on
@@ -1046,17 +1056,29 @@ const pttPolls = page => page.evaluate(() => {
   return { answers: s.pollAnswers, keys: s.pollKeys, votes: s.pollVotes };
 });
 
+// The hint that `board` runs a poll, in the app's language: it names the
+// board. `native`: the text with easy reading off.
+const pollHintText = async (page, board, { native = false } = {}) => {
+  const text = await page.evaluate(([board, key]) => window.__i18n(key).replace('{0}', board),
+    [board, native ? 'boardPoll_runningNative' : 'boardPoll_running']);
+  expect(text, 'the poll hint names the board').toContain(board);
+  return text;
+};
+// Any board's poll hint.
+const POLL_HINT = /正在進行投票|is running a poll/;
+
 // ---- Holding PTT's answers ---------------------------------------------------
 
 async function holdPtt(page) {
   await page.evaluate(() => { window.__phonePtt.state.hold = true; });
 }
 // `thenHold`: hold again once the held answers are shown, so PTT's answer
-// to whatever the app sends in reply waits too.
+// to whatever the app sends in reply waits too, and the limits stopLimits
+// stopped stand still until a release that does not hold again.
 async function releasePtt(page, { thenHold = false } = {}) {
   await page.evaluate(thenHold => {
-    window.__startLimits?.();
     const s = window.__phonePtt.state;
+    if (!thenHold) window.__startLimits?.();
     s.hold = false;
     for (const answer of s.held.splice(0)) window.__app.onData(answer);
     s.hold = thenHold;
@@ -1298,13 +1320,18 @@ async function listRests(page) {
   await quiet(page);
 }
 
-// Fling toward the end of the list until it stays at its end.
+// Fling toward the end of the list until it stays at its end, its last row
+// whole by readerSees' own measure: a list resting 1 to 2 px short is not there.
 async function scrollToEnd(page, { max = 60 } = {}) {
   let last = null;
   for (let i = 0; i < max; i++) {
     await flingList(page, -500);
     await listRests(page);
-    const atEnd = await page.locator(VIEW).evaluate(v => v.scrollTop + v.clientHeight >= v.scrollHeight - 2);
+    const atEnd = await page.locator(VIEW).evaluate(v => {
+      const card = [...v.querySelectorAll(':scope > .listCard')].filter(c => c.textContent.trim()).at(-1);
+      return v.scrollTop + v.clientHeight >= v.scrollHeight - 2 &&
+        (!card || card.getBoundingClientRect().bottom <= v.getBoundingClientRect().bottom + 1);
+    });
     const rows = await shownRows(page);
     const now = JSON.stringify(rows[rows.length - 1]);
     if (atEnd && now === last) return i + 1;
@@ -1525,7 +1552,7 @@ async function swipeBack(page) {
 
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
-  bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls,
+  bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
   holdPtt, releasePtt, holdFrom, stopLimits, heldAnswers, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,

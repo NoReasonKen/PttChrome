@@ -225,13 +225,17 @@
     "message": "文章資訊"
   },
   "boardPoll_running": {
+    "message": "{0} 看板正在進行投票（關閉好讀模式後可在 PTT 投票）"
+  },
+  // 認不出是哪個看板時的同一則提示。
+  "boardPoll_runningThis": {
     "message": "這個看板正在進行投票（關閉好讀模式後可在 PTT 投票）"
   },
   // 好讀關閉時的同一則提示：已經在用 PTT 原生畫面，不必再說怎麼切。
   "boardPoll_runningNative": {
-    "message": "這個看板正在進行投票"
+    "message": "{0} 看板正在進行投票"
   },
-  // The boardPoll_ strings below (but boardPoll_running), pollComment_ and
+  // The boardPoll_ strings below (but boardPoll_running*), pollComment_ and
   // pollVote_ belong to the dormant poll prompt (docs/board-poll-prompt.md).
   "boardPoll_title": {
     "message": "看板投票"
@@ -1441,6 +1445,9 @@
   "list_emptyFriends": {
     "message": "目前沒有上線的好友"
   },
+  "list_pageBeforeTimeout": {
+    "message": "PTT 沒有回應，前面的文章還沒讀到，下拉重新整理以重試"
+  },
   "list_unopenable": {
     "message": "這篇文章無法開啟（已刪除、已鎖定或在黑名單中）"
   },
@@ -2094,6 +2101,9 @@
   },
   "aidJump_notFound": {
     "message": "找不到文章 {0}，列表維持原位"
+  },
+  "aidJump_unanswered": {
+    "message": "跳至 {0} 失敗，列表維持原位，下拉重新整理以重試"
   },
   "aidJump_failed": {
     "message": "跳至 {0} 失敗，列表維持原位"

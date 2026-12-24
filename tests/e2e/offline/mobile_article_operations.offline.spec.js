@@ -5,7 +5,6 @@
 // reading position; one that fails holds the article with a message, and
 // pull-to-refresh retries from what PTT shows (#193).
 const { test, expect } = require('@playwright/test');
-const ptt = require('../helpers/ptt');
 const { FAR_BOARD, bootThreadBoard, listActive } = require('../helpers/thread_jump');
 const { watchHold, expectArticleHeld, pullDown } = require('../helpers/article_hold');
 const { installPaintedFrameProbe, waitForModalSettled } = require('../helpers/layout');

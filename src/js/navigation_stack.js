@@ -277,13 +277,78 @@ export class NavigationStack {
   // route back to it. Without that route the capture is discarded.
   jumpLanded(captured, origin, beforeEnter) {
     if (!captured || this.pending !== captured) return;
+    if (captured.missedOn) return this._jumpMissedLanded(captured, origin, beforeEnter);
     // A gem item (#325) shows the post it copies under that post's own key:
     // the post its 到原文 opens is another page all the same.
     if (!origin || (origin.kind !== 'gem' && this._articlePage().id === captured.id)) return this.dropPending();
     captured.jumpBack = origin;
+    // The article was not opened from the list left (#478): the row the list
+    // shows selected stays as the reader saw it.
+    captured.layer?.notOpened?.();
     beforeEnter?.();
     this.update();
     return true;
+  }
+
+  // The jump by code from `captured` found no such article (#461): PTT closed
+  // its message box and shows `board`'s article list, which list easy
+  // reading presents. The list stacks over `captured` once the jump ends
+  // (jumpLanded), with the verified route back to it.
+  jumpMissed(captured, board) {
+    if (captured && this.pending === captured && board) captured.missedOn = board;
+  }
+
+  _jumpMissedLanded(captured, origin, beforeEnter) {
+    const board = listBoard(this.core);
+    if (!origin || this.core.buf.pageState !== 2 || !sameBoard(board, captured.missedOn)) return this.dropPending();
+    captured.jumpBack = origin;
+    // A list left for another list read none of its rows: the row it shows
+    // selected stays as the reader saw it.
+    captured.layer?.notOpened?.();
+    beforeEnter?.();
+    this._enter({ ...this._listShown(board), jumped: true }, pending => pending === captured);
+    return true;
+  }
+
+  // The jump by code the reader made from `captured`, the page shown, found
+  // no such article (#461): PTT closed its message box and shows `board`'s
+  // article list, which the reader is not shown. The page stays shown in its
+  // own place, as if Back had revealed it from that list (keepCurrent), and
+  // `send(jumpBack, revealed)` brings PTT back to it by `origin`, the jump's
+  // verified route back, under begin's handoff: what the reader does
+  // meanwhile runs once PTT is back, and a route PTT does not follow leaves
+  // the page as one PTT did not follow, with its message and pull to retry.
+  // The other options are begin's. Returns whether the page stays.
+  keepMissed(captured, board, origin, { present, send, follow, reveal, finish, hint, cover }) {
+    const core = this.core;
+    if (!captured?.layer || this.pending !== captured || this.handoff || !origin || !board) return false;
+    captured.jumpBack = origin;
+    // A page left for a jump read none of its rows.
+    captured.layer.notOpened?.();
+    // The list PTT shows: a stand-in that goes when the handoff ends.
+    this._enter({ kind: PAGE.ARTICLE_LIST, board, jumped: true, kept: true }, pending => pending === captured);
+    const revealed = this._revealIn(this.stack);
+    if (!revealed) {
+      this._discard();
+      return false;
+    }
+    present(revealed.layer, revealed.title, revealed.appBar);
+    const h = this.handoff = new Handoff(core, revealed, {
+      level: PAGE.ARTICLE_LIST, board: revealedListBoard(revealed) || origin.board, left: board,
+      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
+    });
+    let sent = false;
+    try {
+      sent = h.start(() => send(h.jumpBack, !!h.layer));
+    } finally {
+      if (!sent) {
+        if (this.handoff === h) this.handoff = null;
+        finish();
+        this._discard();
+      }
+    }
+    if (sent) core.commentBar?.refresh();
+    return sent;
   }
 
   // The inbox's new-mail item opens the mailbox from the shown page (#325):
@@ -753,7 +818,17 @@ export class NavigationStack {
     this.firstInThread = false;
     const top = this._top();
     const lower = this.captured[this.stack.pages.length - 2];
-    if (!lower || lower.jumpBack || lower.kind !== PAGE.ARTICLE_LIST || top?.kind !== PAGE.ARTICLE || this.article.id !== top.id) return;
+    if (!lower || lower.kind !== PAGE.ARTICLE_LIST || top?.kind !== PAGE.ARTICLE || this.article.id !== top.id) return;
+    if (lower.jumpBack) {
+      // A jump by code left the list (#478): PTT's selection is not followed,
+      // but an article of the list's own board shows read where the list
+      // names it.
+      if (sameBoard(lower.board, top.board) && lower.noted !== top.id) {
+        lower.layer.noteRead(this.article);
+        lower.noted = top.id;
+      }
+      return;
+    }
     const { time } = this.article;
     if (lower.follows !== top.id) {
       // The row the app opened this article from (the next article): PTT's
@@ -1007,7 +1082,7 @@ export class NavigationStack {
     if (!shown) return null;
     const appBar = shown.appBar || EMPTY_TOOLBAR_CONTEXT.appBar;
     const h = this.handoff;
-    if (h?.layer && h.toolbar) return { ...h.toolbar, appBar, locked: false };
+    if (h?.layer && h.toolbar) return { ...h.toolbar, appBar, locked: false, held: false };
     const push = this.showsArticleLayer() && commentBarEnabled(readValuesWithDefault());
     const refresh = this.refreshesRevealed();
     return { ...EMPTY_TOOLBAR_CONTEXT, appBar, push, refresh, locked: true };

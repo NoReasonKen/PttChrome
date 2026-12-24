@@ -91,7 +91,7 @@ describe("ListSession.onPaste — a pasted article link", () => {
   test("a link to another board takes the deep-link navigation", () => {
     const { s, hints } = linked();
     expect(s.onPaste("https://www.ptt.cc/bbs/Gossiping/M.1783270974.A.0CA.html")).toBe(true);
-    expect(s._core.deepLinkController.request).toHaveBeenCalledWith({ board: "Gossiping", aid: "1gIeu-3A" });
+    expect(s._core.deepLinkController.request).toHaveBeenCalledWith({ board: "Gossiping", aid: "1gIeu-3A" }, { source: "app" });
     expect(s._core.aidNavigation.selectArticle).not.toHaveBeenCalled();
     expect(hints).toEqual([]);
   });

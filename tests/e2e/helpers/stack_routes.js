@@ -153,7 +153,13 @@ const dropReplies = page => page.evaluate(() => {
   window.__stubWSSent = () => {};
 });
 
-// Hold PTT's reply to the next leave (←) until the returned `release()`.
+// The leave was sent and its reply is being held.
+const heldBack = page => expect.poll(() => page.evaluate(() => !!window.__heldBack)).toBe(true);
+
+// Hold PTT's reply to the next leave (←) until the returned `release()`, which
+// first waits for that leave: the app sends it from a timer after the slide,
+// later than the frame that shows the page slid out.
+//
 // The app gives up on a reply 5 s after the leave
 // (page_stack.js#HANDOFF_TIMEOUT_MS), which a slow machine can spend on the
 // steps made meanwhile. `untimed` counts those 5 s from the release instead,
@@ -177,11 +183,11 @@ async function holdBackReply(page, { untimed = false } = {}) {
       if (handoff()) handoff().sentAt = performance.now() + 600000;
     };
   }, untimed);
-  return () => page.evaluate(() => window.__heldBack());
+  return async () => {
+    await heldBack(page);
+    await page.evaluate(() => window.__heldBack());
+  };
 }
-
-// The leave was sent and its reply is being held.
-const heldBack = page => expect.poll(() => page.evaluate(() => !!window.__heldBack)).toBe(true);
 
 // Hold PTT's reply to every leave (←) until released, oldest first. Each held
 // leave records which stack layers were on screen when it was sent.

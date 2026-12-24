@@ -10,7 +10,7 @@
 // poll.c, bbs.c and vtuikit.c; no live PTT.
 const { test, expect } = require('@playwright/test');
 const {
-  bootPhonePtt, boardCard, tapCard, tapAt, androidBack, pttWhere, pttPolls, quiet, holdPtt, releasePtt,
+  bootPhonePtt, boardCard, tapCard, tapAt, androidBack, pttWhere, pttPolls, pollHintText, quiet, holdPtt, releasePtt,
   readerSees, appBar, homeSees
 } = require('../helpers/phone_ptt');
 const { openSearchField } = require('../helpers/search_sheet');
@@ -43,14 +43,14 @@ async function listShown(page, board) {
   await expect.poll(async () => (await readerSees(page)).rows.some(r => r.includes(`${board} topic ${SIZE}`)), { timeout: 10000 }).toBe(true);
 }
 
-// The board's article list, PTT on it, with the hint that the board runs a
-// poll; PTT took 晚點再說 (Ctrl-C) on the question `times` times and nothing
+// The board's article list, PTT on it, with the hint that the board, named, runs
+// a poll; PTT took 晚點再說 (Ctrl-C) on the question `times` times and nothing
 // else (the home batch's backtick, typed ahead into its field, aside), and
 // easy reading never showed the question.
 async function declinedToList(page, board, times = 1) {
   await listShown(page, board);
   expect((await appBar(page)).title, 'the App Bar names the board').toBe(board);
-  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+  const running = await pollHintText(page, board);
   await expect.poll(() => page.evaluate(() => window.__hints), 'the hint says the board runs a poll').toEqual(Array(times).fill(running));
   const polls = await pttPolls(page);
   expect(polls.answers, 'PTT took 晚點再說').toEqual(Array(times).fill({ board, answer: '' }));

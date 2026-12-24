@@ -23,6 +23,7 @@ import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { recordSearchResults, readSearchResultsContext } from "../../src/js/search_results_context";
 import { digestAddress } from "../../src/js/page_address";
 import { i18n, setupI18n } from "../../src/js/i18n";
+import { pollHintText } from "../../src/js/board_note_skip";
 import { BUG_TAG } from "../../src/js/bug_event";
 import { placeOf } from "../../src/js/article_position";
 
@@ -590,7 +591,6 @@ describe("AidNavigation 非 READING context（站內信／精華區）", () => {
 // 刪文會位移）→ board（只回列表不開文，靠 pttbbs getkeep 的游標記憶）。
 // ---------------------------------------------------------------------------
 describe("AidNavigation 返回", () => {
-  const ESC_LEFT = "\x1b[D\f";
   // 正向跳轉的第 0 步（Q）問到的「本篇自己的 AID」——返回唯一會開文的錨點。
   const ORIGIN = "1gOrigAA";
 
@@ -799,6 +799,30 @@ describe("AidNavigation 返回", () => {
     expect(h.core.listSession.requestViewportRestore).toHaveBeenCalledWith(
       Object.assign({}, movie, { matchBoardOnly: true })
     );
+  });
+
+  test("a link to an article of the board whose list shows keeps that list as a live layer, its board the route back", () => {
+    const h = withListRecord(makeHarness(), Object.assign({}, BEHIND, { board: "Gossiping" }));
+    const left = { kind: "articleList", board: "Gossiping", layer: {} };
+    h.core.navigationStack = { captureList: () => left, notePost: vi.fn() };
+    h.core.articleGestures = { landJump: vi.fn() };
+    h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+    h.nav.startExternal("1gIeu-3A", "Gossiping");
+    settle(h.queue, facts("clean-list", { boardName: "gossiping" }));
+    settle(h.queue, facts("clean-list", { boardName: "gossiping", cursorRowNum: 42, curY: 10 }));
+    settle(h.queue, facts("article"));
+    expect(h.core.articleGestures.landJump).toHaveBeenCalledWith(left, expect.objectContaining({ kind: "board", board: "Gossiping" }));
+  });
+
+  test("the same link with no live layer of the list: no way back, PTT's place in it has moved to the article", () => {
+    const h = withListRecord(makeHarness(), Object.assign({}, BEHIND, { board: "Gossiping" }));
+    h.core.navigationStack = { captureList: () => null, notePost: vi.fn() };
+    h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+    h.nav.startExternal("1gIeu-3A", "Gossiping");
+    settle(h.queue, facts("clean-list", { boardName: "gossiping" }));
+    settle(h.queue, facts("clean-list", { boardName: "gossiping", cursorRowNum: 42, curY: 10 }));
+    settle(h.queue, facts("article"));
+    expect(h.nav.canGoBack()).toBe(false);
   });
 
   test("deep link 從主功能表帶進來（沒有列表紀錄）⇒ 照舊沒有返回", () => {
@@ -1284,6 +1308,8 @@ describe("aidSearchLanded", () => {
 });
 
 describe("startExternal（deep link）", () => {
+  beforeAll(() => setupI18n());
+
   const atMainMenu = h => {
     h.termBuf.rowTexts = MAIN_MENU_SCREEN;
   };
@@ -1489,6 +1515,202 @@ describe("startExternal（deep link）", () => {
     settle(h.queue, notFound());
     expect(h.nav.active).toBe(false);
     expect(h.hints[h.hints.length - 1]).toContain("找不到文章");
+  });
+
+  // #461: PTT's box over the list is closed with the key it names, and the
+  // jump ends on the board's list, which list easy reading presents at once.
+  describe("a missing article ends on the board's list", () => {
+    const NOT_FOUND_ROWS = () => {
+      const rows = new Array(24).fill("");
+      rows[22] = "找不到這個文章代碼(AID)，可能是文章已消失，或是你找錯看板了";
+      rows[23] = PRESS_ANY_KEY_ROW;
+      return rows;
+    };
+    const notFound = () => facts("prompt", { boardName: "android", curY: 23, rowTexts: NOT_FOUND_ROWS() });
+    // The run up to PTT's box, with the box on the screen it reads.
+    const missed = (h, order = []) => {
+      h.core.listSession.endExternalNavigation = vi.fn((notice, landed) => order.push(["present", landed]));
+      const ended = [];
+      atMainMenu(h);
+      h.nav.startExternal("1gIeu-3A", "Android", r => ended.push(r));
+      settle(h.queue, facts("clean-list", { boardName: "android" }));
+      h.termBuf.rowTexts = NOT_FOUND_ROWS();
+      settle(h.queue, notFound());
+      vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
+      settle(h.queue, notFound());
+      return ended;
+    };
+    afterEach(() => vi.unstubAllGlobals());
+
+    test("the box's own key closes it; once PTT shows the list the jump ends there with the notice", () => {
+      const h = makeHarness();
+      const order = [];
+      const ended = missed(h, order);
+      expect(h.sent.at(-1)).toBe(" \f");
+      expect(h.nav.active).toBe(true);
+      h.termBuf.rowTexts = screen({ row0: "【板主:someone】     看板《Android》" });
+      settle(h.queue, facts("clean-list", { boardName: "android" }));
+      expect(h.nav.active).toBe(false);
+      expect(order).toEqual([["present", true]]);
+      expect(h.hints.at(-1)).toBe("AID 跳文失敗：找不到文章 #1gIeu-3A");
+      expect(ended).toEqual([expect.objectContaining({ ok: false, missed: true, listed: true })]);
+      // Nothing more: no Enter, no guessed key.
+      expect(h.sent.at(-1)).toBe(" \f");
+    });
+
+    test("from the home dashboard, the dashboard is kept under the list before the list presents", () => {
+      const h = makeHarness();
+      const order = [];
+      h.core.homeDashboard = { state: { visible: true } };
+      h.core.articleGestures = { captureHomeLayer: vi.fn(board => order.push(["home", board])) };
+      missed(h, order);
+      settle(h.queue, facts("clean-list", { boardName: "android" }));
+      expect(order).toEqual([["home", "Android"], ["present", true]]);
+    });
+
+    test("a link while an article list shows: the list left keeps its route back and the board's list stacks over it", () => {
+      const h = makeHarness();
+      const left = { kind: "articleList", board: "C_Chat", jump: true, layer: {} };
+      const origin = { kind: "board", board: "C_Chat", aid: null, label: "C_Chat 看板" };
+      h.core.navigationStack = { jumpMissed: vi.fn(), notePost: vi.fn() };
+      h.core.articleGestures = { landJump: vi.fn(), captureHomeLayer: vi.fn() };
+      h.core.homeDashboard = { state: { visible: true } };
+      atMainMenu(h);
+      h.nav.startExternal("1gIeu-3A", "Android");
+      // As startExternal sets up a jump from a list (externalOriginAnchor).
+      h.nav._history.beginJump(origin, { board: "Android", aid: "1gIeu-3A" });
+      h.nav._jumpPresentation = { left };
+      settle(h.queue, facts("clean-list", { boardName: "android" }));
+      h.termBuf.rowTexts = NOT_FOUND_ROWS();
+      settle(h.queue, notFound());
+      vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
+      settle(h.queue, notFound());
+      settle(h.queue, facts("clean-list", { boardName: "android" }));
+      expect(h.core.navigationStack.jumpMissed).toHaveBeenCalledWith(left, "Android");
+      expect(h.core.articleGestures.captureHomeLayer).not.toHaveBeenCalled();
+      expect(h.core.articleGestures.landJump).toHaveBeenCalledWith(left, origin);
+    });
+
+    test("a link to a missing article of the board whose list shows stays on that list", () => {
+      const h = makeHarness();
+      const left = { kind: "articleList", board: "Android", layer: {} };
+      h.core.listSession.readingPosition = () => ({ kind: "list", board: "Android", mode: "plain", topNum: 1, cursorNum: 3 });
+      h.core.navigationStack = { pending: left, handingOff: false, captureList: () => left, jumpMissed: vi.fn(), notePost: vi.fn(), routeMissed: vi.fn() };
+      h.core.articleGestures = { landJump: vi.fn(), keepMissed: vi.fn(() => true) };
+      const ended = missed(h);
+      h.termBuf.rowTexts = screen({ row0: "【板主:someone】     看板《Android》" });
+      settle(h.queue, facts("clean-list", { boardName: "android" }));
+      expect(h.core.articleGestures.keepMissed).toHaveBeenCalledWith(left, "Android", expect.objectContaining({ kind: "board", board: "Android" }));
+      expect(h.core.navigationStack.jumpMissed).not.toHaveBeenCalled();
+      expect(ended).toEqual([expect.objectContaining({ ok: false, missed: true, stayed: true })]);
+    });
+
+    describe("a jump the reader made from the page shown stays on that page", () => {
+      const LEFT = { kind: "articleList", board: "C_Chat", jump: true, layer: {} };
+      const ORIGIN = { kind: "board", board: "C_Chat", aid: null, label: "C_Chat 看板" };
+      // A cross-board jump by code from C_Chat's list (aid_jump.js), up to
+      // PTT's list once its box is closed. `keepMissed` stands for the page
+      // kept by ArticleGestures: it walks PTT back as the handoff's send does.
+      const jumpMissed = (h, { kept = true, poll = false } = {}) => {
+        const ended = [];
+        h.core.listSession.endExternalNavigation = vi.fn();
+        h.core.navigationStack = { pending: LEFT, handingOff: false, jumpMissed: vi.fn(), notePost: vi.fn(), routeMissed: vi.fn() };
+        h.core.articleGestures = {
+          landJump: vi.fn(),
+          keepMissed: vi.fn((left, board, origin) => kept && h.nav.backToLayer(origin, true))
+        };
+        atMainMenu(h);
+        h.nav.startExternal("1gIeu-3A", "Android", r => ended.push(r), { link: false });
+        h.nav._history.beginJump(ORIGIN, { board: "Android", aid: "1gIeu-3A" });
+        h.nav._jumpPresentation = { left: LEFT };
+        settle(h.queue, facts("clean-list", { boardName: "android" }));
+        h.termBuf.rowTexts = NOT_FOUND_ROWS();
+        settle(h.queue, notFound());
+        vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
+        settle(h.queue, notFound());
+        if (poll) h.nav._pollDeclined = "Android";
+        h.termBuf.rowTexts = screen({ row0: "【板主:someone】     看板《Android》" });
+        settle(h.queue, facts("clean-list", { boardName: "android" }));
+        return ended;
+      };
+
+      test("the page stays with the notice, and PTT is walked back to it by the jump's route back, quietly", () => {
+        const h = makeHarness();
+        const ended = jumpMissed(h);
+        expect(ended).toEqual([expect.objectContaining({ ok: false, missed: true, stayed: true })]);
+        expect(h.core.articleGestures.keepMissed).toHaveBeenCalledWith(LEFT, "Android", ORIGIN);
+        expect(h.core.articleGestures.landJump).not.toHaveBeenCalled();
+        expect(h.core.navigationStack.jumpMissed).not.toHaveBeenCalled();
+        // The board's list is never presented.
+        expect(h.core.listSession.endExternalNavigation).not.toHaveBeenCalled();
+        // PTT's way back from the board's list: the main menu, then C_Chat.
+        expect(h.sent.at(-1)).toBe("\x1b[D\f");
+        expect(h.nav.active).toBe(true);
+        expect(h.hints.at(-1)).toBe("AID 跳文失敗：找不到文章 #1gIeu-3A");
+        atMainMenu(h);
+        settle(h.queue, facts("menu", { rowTexts: MAIN_MENU_SCREEN }));
+        expect(h.sent.at(-1)).toBe("sC_Chat\r\f");
+        settle(h.queue, facts("clean-list", { boardName: "C_Chat" }));
+        expect(h.nav.active).toBe(false);
+        expect(h.hints.filter(t => /返回 |已回到/.test(t))).toEqual([]);
+      });
+
+      test("a board whose poll question was declined on the way: the poll hint after the notice", () => {
+        const h = makeHarness();
+        jumpMissed(h, { poll: true });
+        expect(h.hints.slice(-2)).toEqual(["AID 跳文失敗：找不到文章 #1gIeu-3A", pollHintText("Android")]);
+      });
+
+      test("a walk back PTT does not follow leaves the page as one PTT did not follow, and says nothing more", () => {
+        const h = makeHarness();
+        jumpMissed(h);
+        const told = h.hints.length;
+        vi.advanceTimersByTime(60000);
+        expect(h.nav.active).toBe(false);
+        expect(h.core.navigationStack.routeMissed).toHaveBeenCalled();
+        expect(h.hints.slice(told)).toEqual([]);
+      });
+
+      test("a page that cannot be kept: the jump ends on the board's list, with the notice", () => {
+        const h = makeHarness();
+        jumpMissed(h, { kept: false });
+        expect(h.core.listSession.endExternalNavigation.mock.calls.at(-1)?.[1]).toBe(true);
+        expect(h.hints.at(-1)).toBe("AID 跳文失敗：找不到文章 #1gIeu-3A");
+      });
+    });
+
+    test("a board whose poll question was declined on the way: the poll hint after the notice", () => {
+      const h = makeHarness();
+      const ended = missed(h);
+      h.nav._pollDeclined = "Android";
+      settle(h.queue, facts("clean-list", { boardName: "android" }));
+      expect(ended).toHaveLength(1);
+      expect(h.hints.slice(-2)).toEqual(["AID 跳文失敗：找不到文章 #1gIeu-3A", pollHintText("Android")]);
+    });
+
+    test("the box still up after its key: no other key, today's failure", () => {
+      const h = makeHarness();
+      missed(h);
+      const sent = h.sent.length;
+      settle(h.queue, notFound());
+      vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
+      settle(h.queue, notFound());
+      vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS + 5000);
+      expect(h.nav.active).toBe(false);
+      expect(h.sent.slice(sent).filter(k => k.replace(/\f/g, ""))).toEqual([]);
+      expect(h.hints.at(-1)).toContain("（已停在原生畫面）");
+    });
+
+    test("with easy reading off, PTT's box stays as PTT shows it", () => {
+      vi.stubGlobal("window", {
+        localStorage: { getItem: () => JSON.stringify({ values: { enableEasyReading: false } }), setItem() {} }
+      });
+      const h = makeHarness();
+      missed(h);
+      expect(h.nav.active).toBe(false);
+      expect(h.sent.at(-1)).not.toBe(" \f");
+      expect(h.hints.at(-1)).toBe("AID 跳文失敗：找不到文章 #1gIeu-3A（已停在原生畫面）");
+    });
   });
 
   test("缺 board 或 aid → 回 false，不送任何東西", () => {
@@ -3367,6 +3589,7 @@ describe("boardEntryScreen", () => {
 
 // The hint that a board runs a poll (#430): shown where a Back route ends on
 // the board's list, not on the reconnect's own route.
+// The hint names the board whose question was declined.
 describe("the poll hint on a route that ends on the board's list", () => {
   const QUESTION = facts("prompt", {
     curX: 48,
@@ -3395,12 +3618,22 @@ describe("the poll hint on a route that ends on the board's list", () => {
     expect(h.sent.filter(k => k.startsWith("\x03"))).toHaveLength(1);
     settle(h.queue, CLEAN_LIST);
   };
-  const POLL_HINT = () => i18n("boardPoll_running");
+  const POLL_HINT = () => pollHintText("C_Chat");
 
   test("a Back route shows it", () => {
     const h = makeHarness({ screenRows: MAIN_MENU_SCREEN });
     bringToList(h);
     expect(h.hints).toContain(POLL_HINT());
+  });
+
+  test("a board entry names the board as PTT spells it, not as it was typed", () => {
+    const h = makeHarness({ screenRows: MAIN_MENU_SCREEN });
+    h.nav.startBoard("c_chat", {}, vi.fn());
+    settle(h.queue, QUESTION);
+    settle(h.queue, CLEAN_LIST);
+    expect(h.nav.active).toBe(false);
+    expect(POLL_HINT()).toContain("C_Chat");
+    expect(h.hints.at(-1)).toBe(POLL_HINT());
   });
 
   test("the reconnect's own route does not", () => {

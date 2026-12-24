@@ -150,7 +150,9 @@ export function spendsLayer(action) {
 // a condition was added to (#303); over any other page (the dashboard or a
 // board list the board was opened from) they reveal nothing. An article opened
 // by its code (#281) and the mailbox list opened from the inbox (#325) reveal
-// the page they were jumped to from, by the route kept on it (jumpBack).
+// the page they were jumped to from, by the route kept on it (jumpBack), and
+// so does the board's list a jump by code stopped on when its article was not
+// there (#461, `jumped`).
 export function revealTarget(stack) {
   const n = stack.pages.length;
   if (n < 2) return null;
@@ -159,7 +161,7 @@ export function revealTarget(stack) {
   if (current.results && below.kind !== PAGE.ARTICLE && below.kind !== PAGE.ARTICLE_LIST) return null;
   // A board list opened from a board list names the row it was opened from.
   const opened = current.kind === PAGE.BOARD_LIST ? current.folder : current.board;
-  const jumpedTo = current.kind === PAGE.ARTICLE || sameBoard(current.board, MAIL_LIST_KEY);
+  const jumpedTo = current.kind === PAGE.ARTICLE || !!current.jumped || sameBoard(current.board, MAIL_LIST_KEY);
   return below.layer && (sameBoard(below.board, opened) || (jumpedTo && below.jumpBack) || gemOpened(current, below))
     ? below : null;
 }

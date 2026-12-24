@@ -17,7 +17,7 @@
 // The reader-visible invariants (helpers/reader_invariants.js) hold
 // throughout.
 const { test, expect } = require('./fixtures');
-const { bootPhonePtt, boardCard, androidBack, pttWhere, pttPolls, quiet } = require('../helpers/phone_ptt');
+const { bootPhonePtt, boardCard, androidBack, pttWhere, pttPolls, pollHintText, quiet } = require('../helpers/phone_ptt');
 const { LATENCY_MS } = require('./journey');
 const { openBoard, leaving, backToList } = require('./article_journeys');
 
@@ -56,7 +56,7 @@ for (const c of CASES) {
 test('a board with a running poll: its article list opens as any board\'s, the hint says it runs a poll, and Back', async ({ page }) => {
   await bootPhonePtt(page, WORLD);
   const left = await leaving(page);
-  const running = await page.evaluate(() => window.__i18n('boardPoll_running'));
+  const running = await pollHintText(page, 'Polled');
   await openBoard(page, boardCard(page, 'Polled'), 'Polled', SMALL, '.listCardBoard');
   await expect(page.locator('.ListHint'), 'the hint says the board runs a poll').toHaveText(running);
   expect(await pttWhere(page), 'PTT is on the board\'s article list').toMatchObject({ surface: 'articleList', board: 'Polled' });

@@ -41,7 +41,7 @@ multi-page notice and an interactive movie that ignores the backtick.
 | 末列含「動畫播放中」「暫停播放動畫」 | 送 `q`（唯一不可遮罩的鍵；暫停畫面的任意鍵＝繼續播） |
 | clean-list／row 0 是 主選單・看板列表・我的最愛・分類看板・精華文章 標題 | landed ⇒ 解除。**不可用 kind 'menu'**：它也吃「底列是主選單 footer」，而 do_select 只清 row 0/1 ⇒ 板名回顯幀會被誤判落地（live 實錄） |
 | 末列「請按任意鍵繼續」（不含 vmsg 的「[按任意鍵繼續]」） | 送空白 |
-| row 0 「本看板正在進行以下投票」 ∧ 游標列是 poll.c 的投票問題 prompt（`board_poll.pollQuestion`） | 送 Ctrl-C（晚點再說，`POLL_DECLINE`，#416）；落地後提示「這個看板正在進行投票」 |
+| row 0 「本看板正在進行以下投票」 ∧ 游標列是 poll.c 的投票問題 prompt（`board_poll.pollQuestion`） | 送 Ctrl-C（晚點再說，`POLL_DECLINE`，#416）；落地後提示「<看板> 看板正在進行投票」（`pollHint`） |
 | kind article（pmore footer） | 送 ← |
 | kind prompt ∧ 末列空白 ∧ row0 無《板名》（PMORE_AUTO_EXIT 多頁） | 送 ← |
 | 其他（半繪、進板失敗 vmsg） | wait；`ARM_MS`=8s 後解除 |
@@ -74,14 +74,25 @@ sent only on the question `pollQuestion` recognises. Ctrl-C ends PTT's field
 empty whatever it holds (the home batch's backtick), for one poll or several,
 and records nothing: the board asks again on the next entry. The reader sees
 the board's article list open as on any board, and once it lands the list's
-hint says 「這個看板正在進行投票（關閉好讀模式後可在 PTT 投票）」
-(`boardPoll_running`); voting stays on PTT's own screens with easy reading off.
+hint says 「<看板> 看板正在進行投票（關閉好讀模式後可在 PTT 投票）」
+(`pollHint(view, board)`; with easy reading off, without the advice). Every
+poll hint names the board whose question was declined, not the board on
+screen: a jump by code to a missing article leaves the reader on the page it
+was made from (#461) while the hint names the jump's board. The name is the one
+PTT's list title spells; an entry that lands on no article list says
+「這個看板…」 (`boardPoll_runningThis`). Waiting hints with the same text, so of
+the same board, show once. When the app walks PTT back under the page the reader
+stayed on after such a jump, the poll question of that page's board is declined
+with no hint. Voting stays on
+PTT's own screens with easy reading off.
 `b` (進板畫面) is followed by the same question (`bbs.c#b_notes`): the board
 entry screen's page declines it on its way back (`board_notes.js` `decide`),
 or at once when PTT answers `b` with the question (`entryMessage`, a short
 entry screen), and the article list comes back with the same hint. Entries the
 app routes itself (a page route's Back, a jump by article code, reconnect)
-answer entry screens on their own and do not decline it yet (#430).
+answer entry screens on their own and decline it too (#430): the hint shows
+where the route ends on the board's list or the jump finds no article, not in
+an article nor after a reconnect.
 The prompt that let the reader answer and vote is dormant:
 [board-poll-prompt.md](board-poll-prompt.md).
 Coverage: `board_poll.test.js`, `board_note_skip.test.js`, `board_notes.test.js`
