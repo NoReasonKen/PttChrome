@@ -99,11 +99,17 @@ PTT in one world:
   were dropped.
 - How soon: `watchFor(page, name, predicate, { arg, max })` starts timing
   before the gesture, `watched(page, name)` returns the milliseconds until
-  the first painted frame where `predicate(arg)` held. The predicate is a
-  real function that runs in the page (see [page_predicates.js](page_predicates.js):
-  it sees page globals and its one argument, no Node variable); `arg` is
-  plain data. Never build the predicate from a string or template literal. `traceScroll`/`tracedScroll`
-  record the list's position at every painted frame.
+  the first painted frame where `predicate(arg)` held. The time counts from
+  the `watchFor` call, so it includes the gesture, except for the right
+  swipe: `swipeBack` moves every watch not yet read to count from the finger
+  lifting (the page's `touchend`), and the first frame after the lift where
+  the predicate holds is the one that counts, a page the drag already
+  revealed included. A swipe whose lift the page never saw fails. The
+  predicate is a real function that runs in the page (see
+  [page_predicates.js](page_predicates.js): it sees page globals and its one
+  argument, no Node variable); `arg` is plain data. Never build the predicate
+  from a string or template literal. `traceScroll`/`tracedScroll` record the
+  list's position at every painted frame.
 - PTT: `holdPtt`/`releasePtt` hold its answers (to prove a page came from the
   app, not from PTT; `releasePtt(page, { thenHold: true })` shows the held
   answers and holds the next), `heldAnswers`, `sentSince`, `pttRows` (PTT's own list),
@@ -148,6 +154,11 @@ for the owner's final number; change it only with the owner. Current bounds:
 | 讀取中 at most | 10 s | command queue default |
 | Blank slid-in page after PTT's last answer | 1200 ms | fast-fail budget per command |
 | Blank slid-in page at most | 6 s | page stack handoff timeout plus 1 s |
+
+Back's time is what the reader waits: after the right swipe from the finger
+lifting, so the simulated finger's travel is not counted; after Android's Back
+from before it is pressed. The Back times a run records
+(`back_shown.js`, `scripts/back-times-reporter.cjs`) are those values.
 
 ## Writing a journey
 
