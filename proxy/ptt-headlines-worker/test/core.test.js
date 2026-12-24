@@ -65,6 +65,7 @@ import {
   MAX_TRIES,
   HISTORY_SEC,
   OUTAGE_BOARDS,
+  OUTAGE_ARTICLES,
   SEARCH_PAGE_MARK,
   mergeCandidates,
   detailFloor,
@@ -2033,6 +2034,68 @@ describe("ptt.cc 掛了或在維護", () => {
     expect(store.job.errors.some((e) => e.task.t === "outage")).toBe(false);
     // 最後一個失敗的 D 之後 E 成功 ⇒ 歸零
     expect(store.job.failStreak).toBeUndefined();
+  });
+
+  const isArticle = (u) => /\/M\.\d+\.A\.\w+\.html$/.test(u);
+  const articlesOf = (calls, b) => calls.filter((u) => isArticle(u) && u.includes(`/bbs/${b}/`));
+
+  test(`內文頁在一輪中間掛了：連續 ${OUTAGE_ARTICLES} 篇重試都失敗 ⇒ 本輪不再抓內文，其餘的板照常搜尋、用已有的計數排名；下一輪照常抓`, async () => {
+    expect(OUTAGE_ARTICLES).toBe(2);
+    const store = seeded();
+    const cs = clockSleep(T0);
+    // C 的第 2 篇上一輪抓過（推 90）：這輪沒抓，用那次的計數
+    const known = file(NOW - 1200, ("C".charCodeAt(0) * 32 + 1).toString(16).toUpperCase().slice(-3));
+    await store.commit([{ type: "detailBoard", board: "C", round: SLOT - ROUND_SEC, entries: { [known]: [90, 0, 0, SLOT - ROUND_SEC] } }]);
+    const ptt = pttOf({ hot, posts, fail: (u) => isArticle(u) && !u.includes("/bbs/A/") });
+    const results = await runRound(store, ptt, cs);
+    expect(results.at(-1).job.finishedAt).toBeDefined();
+    expect(searched(ptt.calls)).toEqual(NAMES);
+    // A 抓 3 篇；B 前 2 篇各試 3 次，第 3 篇和 C、D、E 都不抓
+    expect(NAMES.map((b) => articlesOf(ptt.calls, b).length)).toEqual([3, 2 * MAX_TRIES, 0, 0, 0]);
+    expect(results.filter((r) => r.retry)).toHaveLength(2 * (MAX_TRIES - 1));
+    expect(kept(store)).toEqual({ A: "新", B: "新", C: "新", D: "新", E: "新" });
+    expect(store.job.errors.map((e) => e.task.t)).toEqual(["detail", "detail", "detailOutage"]);
+    expect(store.job.errors[2]).toMatchObject({ task: { t: "detailOutage", skipped: 1 }, error: expect.stringContaining("本輪不再抓內文") });
+    const items = (b) => store.heads.get(b).items;
+    expect(items("A").every((i) => i.detailed)).toBe(true);
+    expect(items("B").every((i) => !i.detailed && i.num === 18)).toBe(true);
+    expect(items("C")[0]).toMatchObject({ file: known, push: 90, detailed: true });
+    expect(items("C").slice(1).every((i) => !i.detailed)).toBe(true);
+
+    cs.advance(ROUND_SEC * 1000);
+    const next = pttOf({ hot, posts });
+    await runRound(store, next, cs);
+    expect(NAMES.map((b) => articlesOf(next.calls, b).length)).toEqual([3, 3, 3, 3, 3]);
+    expect(store.job.errors).toEqual([]);
+    expect(store.job.detailOff).toBeUndefined();
+  });
+
+  test("兩篇失敗的中間有一篇抓到、或 404 ⇒ 重新計數，不觸發；隔著一板失敗的兩篇算連續", async () => {
+    const run = async (site) => {
+      const store = seeded();
+      const calls = [];
+      // site(板, 第幾篇) ⇒ "fail"／"gone"／undefined（正常）
+      const base = pttOf({ hot, posts });
+      const fetch = async (u) => {
+        calls.push(u);
+        const k = isArticle(u) && [/bbs\/(\w+)\//.exec(u)[1], (NOW - Number(/M\.(\d+)/.exec(u)[1])) / 600 - 1];
+        const how = k && site(...k);
+        if (how) return new Response("x", { status: how === "gone" ? 404 : 500 });
+        return base.fetch(u);
+      };
+      await runRound(store, { fetch }, clockSleep(T0));
+      return { store, tried: NAMES.map((b) => articlesOf(calls, b).length) };
+    };
+    for (const mid of [undefined, "gone"]) {
+      const { store, tried } = await run((b, i) => (b === "A" ? ["fail", mid, "fail"][i] : undefined) ?? (b === "B" && i === 0 ? mid : undefined));
+      expect(tried).toEqual([3 + 1 + 3, 3, 3, 3, 3]);
+      expect(store.job.errors.map((e) => e.task.t)).toEqual(["detail", "detail"]);
+      expect([store.job.detailOff, store.job.detailFails]).toEqual([undefined, undefined]);
+    }
+    // A 的最後一篇和 B 的第一篇
+    const { store, tried } = await run((b, i) => ((b === "A" && i === 2) || (b === "B" && i === 0) ? "fail" : undefined));
+    expect(tried).toEqual([2 + 3, 3, 0, 0, 0]);
+    expect(store.job.errors.map((e) => e.task.t)).toEqual(["detail", "detail", "detailOutage"]);
   });
 
   test("維護時 hotboards.html 和搜尋都回 200 的維護頁：hot 改用紀錄、搜 2 板後停，頭條全部保留、這一輪做完", async () => {

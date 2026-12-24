@@ -18,6 +18,7 @@
 //      兩段的列合併（依 file 去重），只留列表推文分數 ≥ thr(年齡) 的（搜尋時就濾，只存合格的列）。
 //   3. 到期的文章（從沒抓過內文，或離上次抓已滿重抓間隔：發文 < 6 小時每輪、6–12 小時每 60 分鐘、
 //      12–18 小時每 90 分鐘、18–24 小時每 120 分鐘）全部抓內文頁數 推／噓／→（DETAIL_TOP 可設上限）。
+//      連續 OUTAGE_ARTICLES 篇重試後都失敗 ⇒ 本輪不再抓內文，用已有的計數排名，下一輪照常。
 //   4. 分子：抓過內文 ⇒ 最後一次的 推 + 0.5→ − 0.5噓 − 2；沒有 ⇒ 列表推文分數 − 2。
 //      分數 ＝ 分子 / (小時 + 1.5)^1.5。
 //   5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子、用新的 now 重算；24 小時內的
@@ -114,6 +115,11 @@ export const MAX_SEARCH_PAGES = 30;
 // 連續幾板搜尋整個失敗（一頁都沒搜到）就當 ptt.cc 掛了：本輪其餘的板不搜、保留上一輪頭條，這一輪直接 publish。
 // 每板失敗要重試 3 次（每次等下一分鐘的 cron），不停的話 ptt.cc 掛著時一輪會拖好幾個小時。搜到任何一頁就歸零。
 export const OUTAGE_BOARDS = 2;
+// 連續幾篇內文重試 MAX_TRIES 次都失敗就當 ptt.cc 的內文頁掛了（例如維護）：本輪不再抓內文（剩下的 detail 拿掉、
+// 之後的板 pick 也不排），搜尋照常。中間有任何一篇抓到或 404 就重新計數；下一輪照常抓。
+// 2026-12-19 21:30 UTC 那輪連續 26 篇 HTTP 500，每次重試等下一分鐘的 cron，一輪拖到 62 分鐘；平常一天約 23 次
+// 第一次失敗，第二次全部成功。
+export const OUTAGE_ARTICLES = 2;
 // 真的搜尋結果頁一定有文章列表的容器（2026-12-14 實抓 Gossiping 的 search?q=recommend:99）。PTT 維護時 ptt.cc
 // 會回 200 但內容不是列表（2026-12-12 維護時 hotboards.html 解析不到看板），沒有這個就當這一頁失敗、重試。
 // 沒有結果是 404（照舊當搜完）。
@@ -468,7 +474,8 @@ const HANDLERS = {
     const { cands, entries } = candidatesOf(await store.candidates(b, job.slot, ops), job, b);
     const n = cands.length + entries;
     rowsRead(n);
-    const files = pickDetail(cands, job.now, job.slot);
+    // 本輪內文頁掛了（detailFailed）⇒ 不抓，直接 finish。
+    const files = job.detailOff ? [] : pickDetail(cands, job.now, job.slot);
     // finish 讀的列數 ＝ pick 讀到的 ＋ 這輪新增的內文列（從沒抓過的文章；內文頁 404 也會多一列）。
     const picked = new Set(files);
     const added = cands.filter((c) => c.detailRound == null && picked.has(c.file)).length;
@@ -484,12 +491,14 @@ const HANDLERS = {
     const res = await get(url);
     // 被刪了 ⇒ 本輪的 candidates 不算這篇（finish 不放進頭條）。
     if (res.status === 404) {
+      delete job.detailFails;
       countsOf(job, b)[f] = 0;
       return {};
     }
     if (!res.ok) throw new HttpError(url, res.status);
     const bytes = new Uint8Array(await res.arrayBuffer());
     read(bytes.byteLength);
+    delete job.detailFails;
     const { push, boo, arrow } = countTags(bytes);
     countsOf(job, b)[f] = [push, boo, arrow];
     return {};
@@ -599,7 +608,7 @@ const afterSearch = (b, pass, rows, plan) => (pass === 1 && plan.age2 > 0 ? sear
 //   而且沒有第二段、或第二段的第 1 頁也失敗：failed）⇒ 不 pick／finish，頭條留著上一輪的（publish 的 keep），下一輪再試。
 //   搜到了但沒有合格的文章不算失敗，照常 finish。連續 OUTAGE_BOARDS 板這樣失敗 ⇒ 拿掉本輪其餘的搜尋（那些板
 //   同樣保留上一輪頭條），記一筆 job.errors，這一輪接著 publish。下一輪照常全部再試。
-// - 其他直接略過（detail 略過 ⇒ 該篇用列表分數）。
+// - 其他直接略過（detail 略過 ⇒ 該篇用最後一次的內文計數，沒抓過就用列表分數；連續幾篇都失敗見 detailFailed）。
 // at：記進 job.errors 的時間。
 function giveUp(task, job, at) {
   if (task.t === "hot") return task.history ? [] : [{ t: "hot", history: true }];
@@ -624,6 +633,24 @@ function giveUp(task, job, at) {
       });
   }
   return [];
+}
+
+// 一篇內文重試 MAX_TRIES 次都失敗。連續 OUTAGE_ARTICLES 篇 ⇒ 本輪不再抓內文（job.detailOff：pick 不排 detail）、
+// 拿掉 queue 裡剩下的 detail，記一筆 job.errors。沒抓的文章用最後一次的內文計數排名，從沒抓過的用列表分數。
+// child 在 detail 上被中止（MAX_KILLS）不是 ptt.cc 失敗，不走這裡、不影響計數。
+function detailFailed(job, at) {
+  job.detailFails = (job.detailFails ?? 0) + 1;
+  if (job.detailFails < OUTAGE_ARTICLES) return;
+  delete job.detailFails;
+  job.detailOff = true;
+  const rest = job.queue.filter((t) => t.t !== "detail");
+  const skipped = job.queue.length - rest.length;
+  job.queue.splice(0, job.queue.length, ...rest);
+  job.errors.push({
+    task: { t: "detailOutage", skipped },
+    error: `連續 ${OUTAGE_ARTICLES} 篇內文都失敗（ptt.cc 可能在維護），本輪不再抓內文（這板剩 ${skipped} 篇），用已有的計數排名`,
+    at,
+  });
 }
 
 const FETCHING = new Set(["hot", "search", "detail"]);
@@ -842,6 +869,7 @@ export async function tick({
           break; // ptt.cc 不穩時不要連打，下一分鐘的 cron 再試
         }
         job.errors.push({ task, error: e.message, at: clock() });
+        if (task.t === "detail") detailFailed(job, clock());
         job.queue.unshift(...giveUp(task, job, clock()));
       }
       if (++sinceFlush >= flushEvery || careful) await flush();
