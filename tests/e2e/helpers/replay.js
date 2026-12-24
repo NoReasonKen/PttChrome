@@ -113,6 +113,7 @@ async function installReplay(page, opts = {}) {
     ? resolveNewMail({ env: process.env, projectName: currentProjectName() })
     : !!opts.newMail;
   if (newMail) await installNewMail(page);
+  await require('./owed_redraws').installOwedRedraws(page);
   // 文章工具側欄（pref enableArticleTools）是好讀文章右邊的浮層，會擋掉落在那裡的滑鼠
   // ⇒ 預設關，只有 article_tools.offline.spec.js 以 opts.articleTools 打開。
   // 手機推文列收進底部導覽（pref mobileCommentBarFold，預設開）：打開推文列的 spec 多半在驗
@@ -149,6 +150,7 @@ async function installReplay(page, opts = {}) {
         this.readyState = 0; // CONNECTING
         this._listeners = {};
         window.__stubWS = this;
+        window.__owedRedraws.connected();
         // 异步 fire open，让 App.onConnect 在事件回圈里跑（与原生 WS 行为一致）。
         setTimeout(() => {
           // window.__stubWSNeverOpen: the network goes off mid-test, so every
@@ -182,17 +184,16 @@ async function installReplay(page, opts = {}) {
       // list 重放的门控在「WS 送出层」而非 er._send —— 这样 CommandQueue 的机器键
       // 和使用者键盘键（都走 conn→WS）用同一个 hook 就全捕捉得到。
       send(data) {
-        if (window.__stubWSSent) {
-          let s = data;
-          if (typeof s !== 'string') {
-            try {
-              s = String.fromCharCode.apply(String, new Uint8Array(s));
-            } catch (e) {
-              s = '';
-            }
+        let s = data;
+        if (typeof s !== 'string') {
+          try {
+            s = String.fromCharCode.apply(String, new Uint8Array(s));
+          } catch (e) {
+            s = '';
           }
-          window.__stubWSSent(s);
         }
+        window.__owedRedraws.sent(s);
+        if (window.__stubWSSent) window.__stubWSSent(s);
       }
       close() {
         this.readyState = 3; // CLOSED
@@ -563,8 +564,14 @@ async function replayListCassette(page, cassette) {
       const steps = cassette.steps || [];
       let idx = 0;
       window.__replay = { done: false, fed: 0, total: steps.length, sent: [] };
+      // Whether PTT answered the last key. A Ctrl-L alone redraws the screen
+      // then; behind a key the recording does not answer it waits like the key.
+      // A page key with no page recorded for it is at the list's end, where PTT
+      // changes nothing: that counts as answered.
+      let answered = true;
       const feed = () => {
         const step = steps[idx++];
+        answered = true;
         app.onData(atob(step.recv));
         window.__replay.fed = idx;
         if (idx >= steps.length) window.__replay.done = true;
@@ -636,6 +643,7 @@ async function replayListCassette(page, cassette) {
           stripFF(atob(opening[1].send)) === batch[1] + '\r' &&
           stripFF(atob(opening[2].send)) === ' ') {
           idx += 3;
+          answered = true;
           app.onData(opening.map(step => atob(step.recv)).join(''));
           window.__replay.fed = idx;
           if (idx >= steps.length) window.__replay.done = true;
@@ -683,7 +691,10 @@ async function replayListCassette(page, cassette) {
           }
         }
         const replayed = servedJumps.get(stripFF(data));
+        const redrawOnly = /^\f+$/.test(data);
+        if (!redrawOnly) answered = !!replayed || PATTERNS.pageup(data) || PATTERNS.pagedown(data);
         if (replayed) app.onData(atob(replayed));
+        else if (redrawOnly && answered) app.onData('');
       };
     },
     { cassette }

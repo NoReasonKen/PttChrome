@@ -708,15 +708,47 @@ describe("抓頁（跳號一腿，不用會 wrap 的 PgUp/PgDn）", () => {
     expect(enqueued).toHaveLength(0);
   });
 
-  test("抓頁逾時是良性的：當作到邊、不切模式", () => {
+  test("抓頁逾時是良性的：不切模式，也不是到邊", () => {
     const { s, termBuf, enqueued } = makeSession();
     termBuf.feed(brdScreenRows());
     seedBuffer(termBuf, 1, 20);
     s._enqueueFetch(1, "fill");
     enqueued[0].onFail("timeout");
-    expect(s._edgeDown).toBe(true);
+    expect(s._edgeDown).toBe(false);
     expect(s.state).toBe("active");
     expect(termBuf.listRenderMode).toBe("buffer");
+  });
+
+  test("a read PTT did not answer is asked again by the reader's next scroll that way, once", () => {
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    let now = 1000;
+    const { s, termBuf, enqueued } = makeSession();
+    termBuf.feed(brdScreenRows());
+    seedBuffer(termBuf, 41, 60);
+    s._selectedNum = s._topNum = 41;
+    s._edgeDown = true;
+    s._fillTarget = 100;
+    s._enqueueFetch(-1, "fill");
+    enqueued[0].onFail("timeout");
+    // The list's own reading stops that way.
+    s._maybeFill();
+    expect(enqueued).toHaveLength(1);
+    s._moveSelection("up");
+    expect(enqueued).toHaveLength(2);
+    enqueued[1].onFail("timeout");
+    // The key still held down is the same scroll.
+    now += 30;
+    s._moveSelection("up");
+    expect(enqueued).toHaveLength(2);
+    now += 1000;
+    s._moveSelection("up");
+    expect(enqueued).toHaveLength(3);
+    expect(s._edgeUp).toBe(false);
+    // PTT's answer decides: the jump lands, then on the row it started from.
+    enqueued[2].expect(null, { brd: { parked: true, cursorNum: 41 } });
+    enqueued[2].onDone(true);
+    expect(s._edgeUp).toBe(true);
+    vi.restoreAllMocks();
   });
 });
 
@@ -1768,13 +1800,14 @@ describe("頂端保留區：到頂一定是 0（看板列表）", () => {
     expect(screen.reserve).toBe(0);
   });
 
-  test("往上抓頁失敗當成到頂：當場收掉保留區（這條路徑不重繪）", () => {
+  test("往上抓頁沒有回應：當場收掉保留區（這條路徑不重繪），但不是到頂", () => {
     const { s, targets, enqueued } = setup(21);
     s._topNum = 21;
     s.applyScrollAfterRender();
     s._enqueueFetch(-1, "key");
     enqueued[0].onFail("timeout");
-    expect(s._edgeUp).toBe(true);
+    expect(s._edgeUp).toBe(false);
+    expect(s.topKnown()).toBe(false);
     expect(targets.at(-1)).toBe(0);
   });
 });
@@ -1979,5 +2012,68 @@ describe("an open the reader left while the board's page loaded", () => {
     const h = opening();
     vi.advanceTimersByTime(3000);
     expect(h.hints.some((m) => m.includes("指令逾時"))).toBe(true);
+  });
+});
+
+// A frozen list gives up 2.5 s after PTT last answered the command in flight,
+// not 2.5 s after the freeze: Back is two commands, and the second one's answer
+// can be later than that.
+describe("how long a frozen list waits for PTT", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const PAGE_OF_LIST = brdScreenRows({ startNum: 1, count: 20 });
+  const leaving = () => {
+    const h = makeSession();
+    seedBuffer(h.termBuf, 1, 60);
+    Object.assign(h.s, {
+      state: "active", _variant: "fav", _renderMode: "buffer", _topNum: 1, _selectedNum: 1, _serverNum: 40
+    });
+    h.s.onKeyDown(keyEvent("ArrowLeft"));
+    expect(h.enqueued.map((c) => c.kind)).toEqual([BRD_CMD_PREFIX + "leave-sync-jump"]);
+    h.queue.inFlightKind = BRD_CMD_PREFIX + "leave-sync-jump";
+    return h;
+  };
+  const answerAt = (h, ms) => {
+    vi.advanceTimersByTime(ms);
+    h.termBuf.feed(PAGE_OF_LIST);
+  };
+
+  test("a silent PTT: 2.5 s after the freeze", () => {
+    const h = leaving();
+    vi.advanceTimersByTime(2499);
+    expect(h.s.failed()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(h.s.failed()).toBe(true);
+  });
+
+  test("PTT answered meanwhile: 2.5 s after that answer", () => {
+    const h = leaving();
+    answerAt(h, 1300);
+    h.queue.inFlightKind = BRD_CMD_PREFIX + "leave";
+    vi.advanceTimersByTime(2499);
+    expect(h.s.failed()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(h.s.failed()).toBe(true);
+  });
+
+  test("an answer that has come is taken in first", () => {
+    const h = leaving();
+    let pending = true;
+    h.termBuf.hasPendingServerFrame = () => pending;
+    vi.advanceTimersByTime(2600);
+    expect(h.s.failed()).toBe(false);
+    pending = false;
+    vi.advanceTimersByTime(2500);
+    expect(h.s.failed()).toBe(true);
+  });
+
+  test("with no command in flight, what PTT sends keeps nothing frozen", () => {
+    const h = leaving();
+    h.queue.inFlightKind = null;
+    h.s._dispatch = () => {}; // nothing takes the frame up
+    answerAt(h, 1300);
+    vi.advanceTimersByTime(1200);
+    expect(h.s.failed()).toBe(true);
   });
 });

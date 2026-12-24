@@ -396,6 +396,11 @@ export function TermBuf(cols, rows) {
   // command's late answer, held back by local repaints, once satisfied the
   // next command's expect).
   this.serverWrites = 0;
+  // How many screen clears (ESC[2J) the server has sent, frozen into
+  // settleSnapshot.serverClears. PTT clears the screen once for every Ctrl-L
+  // and for no ordinary answer, so CommandQueue can tell which redraws it
+  // asked for have arrived (docs/pttbbs-screen-protocol.md §6).
+  this.serverClears = 0;
 
   // ---- DEC 2026 Synchronized Output（BSU/ESU）------------------------------
   // PTT 從 2026-09 起把每個 doupdate() 包在 `ESC[?2026h` … `ESC[?2026l` 之間
@@ -794,6 +799,7 @@ TermBuf.prototype = {
       }
       break;
     case 2:
+      this.serverClears++;
       this._touchRows(0, this.rows - 1);
       while (--rows >= 0) {
         var col = cols;
@@ -1280,7 +1286,8 @@ TermBuf.prototype = {
         curX: this.cur_x,
         curY: this.cur_y,
         pageState: this.pageState,
-        serverWrites: this.serverWrites
+        serverWrites: this.serverWrites,
+        serverClears: this.serverClears
       };
       this._settleChangedRows = new Set();
       this._settleCursorMoved = false;
@@ -1309,6 +1316,14 @@ TermBuf.prototype = {
   syncSettledPageState: function() {
     this.prevSettledPageState = this.pageState;
     this.settledPageState = this.pageState;
+  },
+
+  // The text of every row and where the cursor stands: two screens with the
+  // same value read the same to whoever judges them by content.
+  screenText: function() {
+    const rows = [];
+    for (let r = 0; r < this.rows; ++r) rows.push(this.getRowText(r, 0, this.cols));
+    return this.cur_x + ',' + this.cur_y + '\n' + rows.join('\n');
   },
 
   getText: function(row, colStart, colEnd, color, isutf8, reset, lines) {
