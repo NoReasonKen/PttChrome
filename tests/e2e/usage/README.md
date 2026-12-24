@@ -87,7 +87,8 @@ PTT in one world:
   whileDown)` (a pull whose finger stays down while PTT answers), `androidBack`;
   `tapCardPart(page, card, part)` (tap one part of a card, such as its board
   name or date, instead of its middle), `tapAt` (tap an element's middle, a
-  好讀我的最愛 button or a toolbar key), `flingFast(page, dy, { speed })` (a
+  好讀我的最愛 button or a toolbar key), `openHelp`/`closeHelp` (操作說明 from
+  更多 until every item is listed, and the sheet's close button), `flingFast(page, dy, { speed })` (a
   fast fling, touch events stamped 8 ms apart like a phone's, so the browser
   starts its inertial scroll at that speed), `swipeBack` (the right swipe
   from the left edge that leaves an article).

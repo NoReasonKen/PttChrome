@@ -237,6 +237,20 @@ describe("靜置探針：什麼時候才准回好讀", () => {
     expect(h.s.state).toBe("active");
   });
 
+  // The clock starts at the last settle, so an answer still being taken in is
+  // not in it. Under help, the page that holds the list takes it back at that
+  // answer's settle, with its rows; the probe must not rebuild it first.
+  test("an answer not settled yet → not resumed; once settled and quiet → resumed", () => {
+    const h = parkedInNative(makeSession());
+    let pending = true;
+    h.termBuf.hasPendingServerFrame = () => pending;
+    vi.advanceTimersByTime(1000);
+    expect(h.s.state).toBe("functionMode");
+    pending = false;
+    vi.advanceTimersByTime(300);
+    expect(h.s.state).toBe("active");
+  });
+
   test("畫面不是 clean-list（子畫面／編輯器）→ 不回復", () => {
     const h = parkedInNative(makeSession());
     h.screen.rows = new Array(24).fill("說明畫面"); // 不是列表

@@ -79,7 +79,7 @@ test('an external recovery failure survives the automatic switch back to list ea
     state: 'functionMode', _holdReason: 'external',
     _diag() {}, _scheduleResumeProbe() {}, _answersBack: () => false, _keptLayer: () => null,
     _autoResumeEnabled: () => true, _lastServerActivityAt: -Infinity, _lastUserByteAt: -Infinity,
-    _queue: { inFlightKind: null }, _collectFacts: () => ({ kind: 'clean-list' }),
+    _queue: { inFlightKind: null }, _termBuf: {}, _collectFacts: () => ({ kind: 'clean-list' }),
     _settleEvent: () => ({}), _dispatch() { this.state = 'active'; },
     _view: { flashListHint: vi.fn() }
   };
