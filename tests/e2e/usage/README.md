@@ -163,6 +163,9 @@ for the owner's final number; change it only with the owner. Current bounds:
 4. Do each step with real input, then check what the reader sees with the
    reader-side helpers: rows, App Bar, blank or not. Time what matters with
    `watchFor` started before the gesture, against a bound from journey.js.
+   Check a Back time with `expectBackShown(ms, message)` ([back_shown.js](back_shown.js)),
+   which also records it: the run prints count, median, p90 and max per test,
+   and Flaky Hunt (`suite=e2e-usage`) keeps the raw values for 90 days.
 5. For any page change, check Back: hold PTT, press Back, and require the
    page left within the Back bound, rows and place as the reader left them;
    then release PTT and require that nothing moves.

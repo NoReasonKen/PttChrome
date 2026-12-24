@@ -17,6 +17,7 @@ const {
   expectContiguous, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS, classList, chatGroup } = require('./journey');
+const { expectBackShown } = require('./back_shown');
 const { readerHasRow, readerTopRowIs } = require('./page_predicates');
 const { boardInView } = require('./board_journeys');
 
@@ -52,7 +53,7 @@ async function backToList(page, left) {
   await watchFor(page, 'back', readerTopRowIs, { arg: left.sees.rows[0] });
   await androidBack(page);
   const ms = await watched(page, 'back');
-  expect(ms, `Back shows the board list within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
+  expectBackShown(ms, `Back shows the board list within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`);
   const shown = await readerSees(page);
   expect(shown.rows, 'Back shows the rows the reader left').toEqual(left.sees.rows);
   // Back did reach PTT, whose answer is still held: the list came from the app.

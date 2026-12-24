@@ -8,6 +8,7 @@ const {
   androidBack, holdPtt, releasePtt, heldAnswers, watchFor, watched, pttRows, pttWhere, expectContiguous, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS } = require('./journey');
+const { expectBackShown } = require('./back_shown');
 const { readerHasRow, readerTopRowIs } = require('./page_predicates');
 const INVARIANTS = require('../helpers/reader_invariants').BOUNDS;
 
@@ -126,7 +127,7 @@ async function backTo(page, left, what) {
   await watchFor(page, 'back', readerTopRowIs, { arg: left.sees.rows[0] });
   await androidBack(page);
   const ms = await watched(page, 'back');
-  expect(ms, `${what}: Back shows it within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
+  expectBackShown(ms, `${what}: Back shows it within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`);
   const shown = await readerSees(page);
   expect(shown.rows, `${what}: Back shows the rows the reader left`).toEqual(left.sees.rows);
   expect(shown.title, `${what}: the App Bar is the page's again`).toBe(left.sees.title);

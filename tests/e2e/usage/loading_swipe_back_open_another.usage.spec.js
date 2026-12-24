@@ -26,6 +26,7 @@ const { touchDrag } = require('../helpers/real_input');
 const { beginArticleTouch } = require('../helpers/article_gestures');
 const { readingRect } = require('../helpers/layout');
 const { BOUNDS, LATENCY_MS } = require('./journey');
+const { expectBackShown } = require('./back_shown');
 const {
   openArticle, expectArticle, expectArticleList, articleBodyText, articleRowPattern, articleCard, articlesInView, leaving, backToList, articleTitle
 } = require('./article_journeys');
@@ -120,7 +121,7 @@ const OPENS = {
     async back(page, s) {
       await this.shows(page, s);
       await swipeBack(page);
-      expect(await watched(page, 'left'), `the dashboard shows within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
+      expectBackShown(await watched(page, 'left'), `the dashboard shows within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`);
       expect((await homeSees(page)).boards, 'the 好讀我的最愛 buttons the reader left').toEqual(s.left.boards);
     },
     async asLeft(page, s) {
