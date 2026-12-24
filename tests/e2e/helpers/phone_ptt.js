@@ -1320,13 +1320,18 @@ async function listRests(page) {
   await quiet(page);
 }
 
-// Fling toward the end of the list until it stays at its end.
+// Fling toward the end of the list until it stays at its end, its last row
+// whole by readerSees' own measure: a list resting 1 to 2 px short is not there.
 async function scrollToEnd(page, { max = 60 } = {}) {
   let last = null;
   for (let i = 0; i < max; i++) {
     await flingList(page, -500);
     await listRests(page);
-    const atEnd = await page.locator(VIEW).evaluate(v => v.scrollTop + v.clientHeight >= v.scrollHeight - 2);
+    const atEnd = await page.locator(VIEW).evaluate(v => {
+      const card = [...v.querySelectorAll(':scope > .listCard')].filter(c => c.textContent.trim()).at(-1);
+      return v.scrollTop + v.clientHeight >= v.scrollHeight - 2 &&
+        (!card || card.getBoundingClientRect().bottom <= v.getBoundingClientRect().bottom + 1);
+    });
     const rows = await shownRows(page);
     const now = JSON.stringify(rows[rows.length - 1]);
     if (atEnd && now === last) return i + 1;
