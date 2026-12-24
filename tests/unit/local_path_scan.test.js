@@ -1,83 +1,20 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { linkLeavesRepository, localPathFindings, redactLocalPaths } from "../../scripts/local-path-patterns.mjs";
+import { MACHINE, ROOT, clone, commit, git, published, removeFolders, repository, run, write } from "./helpers/hooked_repository.mjs";
 
-const ROOT = path.resolve(import.meta.dirname, "../..");
 const script = path.join(ROOT, "scripts/scan-local-paths.mjs");
-const temporary = [];
 
 // Assembled at run time, so that this file passes the check it tests.
 const LINUX = "/ho" + "me/";
 const MAC = "/Us" + "ers/";
 const WINDOWS = "C:\\Us" + "ers\\";
 const ADA = `${LINUX}ada`;
-const MACHINE = "/srv/people/" + "ada";
 const NEW = "0".repeat(40);
 
-afterEach(() => {
-  for (const folder of temporary.splice(0)) fs.rmSync(folder, { recursive: true, force: true });
-});
+afterEach(removeFolders);
 
-function folder() {
-  const created = fs.mkdtempSync(path.join(os.tmpdir(), "pttchrome-local-paths-"));
-  temporary.push(created);
-  return created;
-}
-
-// The hooks run as installed, for a user whose home folder is MACHINE.
-function run(cwd, command, args, input = "") {
-  const env = {
-    ...process.env, HOME: MACHINE, HUSKY: "1", XDG_CONFIG_HOME: path.join(cwd, "none"), GIT_CONFIG_NOSYSTEM: "1",
-    GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid",
-    GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid",
-  };
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", input, env });
-  return { status: result.status, output: result.stdout + result.stderr };
-}
-const git = (cwd, ...args) => {
-  const result = run(cwd, "git", args);
-  if (result.status !== 0) throw new Error(result.output);
-  return result.output.trim();
-};
 const scan = (cwd, args, input) => run(cwd, process.execPath, [script, ...args], input);
-
-function repository() {
-  const cwd = folder();
-  git(cwd, "init", "--quiet", "--initial-branch=dev");
-  return cwd;
-}
-
-function write(cwd, file, content) {
-  fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
-  fs.writeFileSync(path.join(cwd, file), content);
-}
-
-// Commits without hooks, as a rebase or cherry-pick does.
-function commit(cwd, message, files = {}) {
-  for (const [file, content] of Object.entries(files)) write(cwd, file, content);
-  git(cwd, "add", "-A");
-  git(cwd, "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--allow-empty", "-m", message);
-  return git(cwd, "rev-parse", "HEAD");
-}
-
-// A clone with the repository's own hooks installed and a published dev branch.
-function clone(hooks = ["commit-msg", "pre-push"]) {
-  const cwd = repository();
-  const remote = folder();
-  git(remote, "init", "--quiet", "--bare");
-  git(cwd, "remote", "add", "origin", remote);
-  for (const file of ["scan-local-paths.mjs", "local-path-patterns.mjs", "edit-guard.mjs", "scan-credentials.mjs", "credential-patterns.mjs"]) {
-    write(cwd, `scripts/${file}`, fs.readFileSync(path.join(ROOT, "scripts", file)));
-  }
-  for (const hook of hooks) write(cwd, `.husky/${hook}`, fs.readFileSync(path.join(ROOT, ".husky", hook)));
-  commit(cwd, "Start");
-  git(cwd, "push", "--quiet", "origin", "dev");
-  expect(run(cwd, process.execPath, [path.join(ROOT, "node_modules/husky/bin.js")]).status).toBe(0);
-  return { cwd, remote };
-}
-const published = remote => git(remote, "for-each-ref", "--format=%(refname:short)").split("\n");
 
 function expectBlocked(result, ...parts) {
   expect(result.output).toContain("Local path check blocked");
@@ -163,7 +100,8 @@ describe("index", () => {
     const cwd = repository();
     expect(scan(cwd, ["--other"]).status).toBe(2);
     expect(scan(cwd, ["--message"]).status).toBe(2);
-    expect(scan(cwd, ["--pre-push"], `refs/heads/dev ${"1".repeat(40)} refs/heads/dev ${NEW}\n`).status).toBe(2);
+    const push = path.join(ROOT, "scripts/scan-push.mjs");
+    expect(run(cwd, process.execPath, [push], `refs/heads/dev ${"1".repeat(40)} refs/heads/dev ${NEW}\n`).status).toBe(2);
     fs.rmSync(path.join(cwd, ".git"), { recursive: true });
     expect(scan(cwd, ["--staged"]).status).toBe(2);
   });

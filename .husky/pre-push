@@ -1,1 +1,1 @@
-node scripts/scan-local-paths.mjs --pre-push
+node scripts/scan-push.mjs

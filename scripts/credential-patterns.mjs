@@ -14,7 +14,9 @@ export function credentialFindings(text) {
   const findings = [];
   for (const [rule, pattern] of RULES) {
     for (const match of text.matchAll(pattern)) {
-      findings.push({ rule, line: text.slice(0, match.index).split("\n").length });
+      const line = text.slice(0, match.index).split("\n").length;
+      const end = line + match[0].split("\n").length - 1;
+      findings.push(end > line ? { rule, line, end } : { rule, line });
     }
   }
   return findings;
