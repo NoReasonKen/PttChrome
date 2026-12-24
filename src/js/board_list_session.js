@@ -1333,6 +1333,9 @@ BoardListSession.prototype = {
     if (this.state !== 'functionMode' || this._renderMode !== 'frozen') return;
     if (landed && landed.ctx === 'brdlist' && this._engageEligible()) {
       this.state = 'active';
+      // The sequence is over: the pill _freezeForTransaction lit goes out
+      // (the background fill _startFill begins shows none).
+      this._setLoading(false);
       this._seed(landed);
       this._startFill();
       return;

@@ -206,25 +206,7 @@ const changePttList = (page, depth, { add = [], remove = [], rename = {}, insert
     (ptt.pending[depth] = ptt.pending[depth] || []).push(change);
   }, { depth, change: { add, remove, rename, insertAt } });
 
-// #418: after a board-list pull-to-refresh the 讀取中 pill never clears.
-// The journey's 讀取中 check is its own test, marked to fail for #418; the
-// tests that walk the other refresh steps call this at their end. It requires
-// the checker found the pill outliving PTT's answer, and takes that finding
-// (and any later one of its kind) off the checker's list, so those tests pass
-// on dev. Once #418 is fixed this fails: remove it and its calls.
-async function setAsideIssue418(page) {
-  const found = await page.evaluate(() => {
-    const kinds = ['loadingAfterAnswer', 'loadingNeverClears'];
-    const list = window.__readerInvariants.violations;
-    const known = list.filter(v => kinds.includes(v.kind));
-    for (const v of known) list.splice(list.indexOf(v), 1);
-    list.push = (...vs) => Array.prototype.push.apply(list, vs.filter(v => !kinds.includes(v.kind)));
-    return known.length;
-  });
-  expect(found, '#418 no longer shows (讀取中 cleared after the refresh): remove setAsideIssue418').toBeGreaterThan(0);
-}
-
 module.exports = {
   MAIN, CLASS_PATH, FAV_PATH, levelList, openRow, expectListFromTop, leaving, scrollALittle, boardInView, backTo,
-  loadingShown, expectLoadingClears, setAsideIssue418, changePttList, pttWhere, appBar
+  loadingShown, expectLoadingClears, changePttList, pttWhere, appBar
 };
