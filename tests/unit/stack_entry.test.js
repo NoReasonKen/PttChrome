@@ -39,6 +39,22 @@ test('the entry timeout keeps a board notice hidden while skipping owns navigati
   expect(main.classList.contains('stackEntryLoading')).toBe(false);
 });
 
+// An open that stopped the dashboard's read of 好讀我的最愛 (#472).
+test('the entry waits while PTT is brought back to the main menu, and its timeout counts from the open\'s first key', () => {
+  const { entry, core } = openBoard({ skipping: false });
+  core.homeDashboard = { leavesFavorites: () => true };
+  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS * 2);
+  expect(entry.loading).toBe(true);
+  core.homeDashboard = { leavesFavorites: () => false };
+  entry.restartBound();
+  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS - 1);
+  expect(entry.loading).toBe(true);
+  vi.advanceTimersByTime(2);
+  expect(entry.loading).toBe(false);
+  entry.restartBound();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 test('ending entry cancels its deferred timeout', () => {
   const { entry, core } = openBoard();
   vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS + 1);

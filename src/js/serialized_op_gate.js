@@ -66,7 +66,9 @@ export function serializedOpHint(core) {
   // 設為已讀：文章列表 v → v⏎（mark_all_read.js）／看板列表 跳號 → v（board_mark_read.js）。
   if (core.markAllReadInFlight) return '設定已讀中，請稍候…';
   // 首頁儀表板抓我的最愛（Ctrl+Z f → 讀頁 → q），見 home_dashboard.js。
-  if (core.homeFavFetchInFlight) return '正在更新我的最愛，請稍候…';
+  // A read an open stopped (#472) updates nothing any more.
+  if (core.homeFavFetchInFlight)
+    return core.homeDashboard?.leavesFavorites?.() ? i18n('searchModal_busy') : i18n('home_updatingBusy');
   return null;
 }
 

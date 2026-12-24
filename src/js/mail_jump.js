@@ -79,7 +79,7 @@ export function mailJumpBusy(core) {
   const busy = serializedOpHint(core);
   if (busy) return busy;
   if (core.navigationStack?.handingOff || core.articleGestures?.holdsInput?.()) return BUSY_HINT;
-  if (core.boardSearchHold?.holding || core.homeDashboard?.state?.fetching) return BUSY_HINT;
+  if (core.boardSearchHold?.holding || core.homeDashboard?.passesFavorites?.()) return BUSY_HINT;
   return null;
 }
 

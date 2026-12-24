@@ -5,4 +5,6 @@ src/js/home_dashboard.js
 tests/e2e/offline/home_dashboard.offline.spec.js
 tests/e2e/offline/mobile_board_entry_cover.offline.spec.js
 tests/e2e/offline/mobile_home_dashboard.offline.spec.js
+tests/e2e/offline/mobile_home_open_during_read.offline.spec.js
+tests/e2e/offline/mobile_home_routes.offline.spec.js
 tests/e2e/offline/mobile_poll_app_routed.offline.spec.js

@@ -45,6 +45,7 @@ import {
   parseBoardListNum
 } from './board_list_parse';
 import { charCells } from './string_util';
+import { i18n } from './i18n';
 import { parseVmsgText } from './push_screen';
 import {
   beginBoardSearchHold,
@@ -242,10 +243,11 @@ export function mergeFavEntries(pages) {
 // that the favorites change only when the reader refreshes (#359, CONCEPTS.md
 // "A page changes only when the reader refreshes"), and a failed read is not
 // retried on its own either (a failure means this account's or server's
-// screens were not recognised: retrying only sends keys again).
+// screens were not recognised: retrying only sends keys again). Nor is a read
+// the reader's own open stopped (#472): the previous contents stay.
 export function shouldFetchFavorites(state) {
   const s = state || {};
-  return !s.fetching && s.failedAt == null && s.fetchedAt == null;
+  return !s.fetching && !s.readStopped && s.failedAt == null && s.fetchedAt == null;
 }
 
 // 最近看板：新的放最前、不分大小寫去重、最多 RECENT_LIMIT 個。
@@ -456,6 +458,14 @@ export function HomeDashboard(core) {
   // (its held branch) and the page before the main menu stays on screen.
   this.holding = false;
   this._holdTimer = null;
+  // The favorites read driving PTT, or null: { stopped, next }. An open stops
+  // it (#472): `next` ({ go, fail }) runs once PTT is back at the main menu, or
+  // could not be brought back to it.
+  this._read = null;
+  // PTT did not answer while a stopped read was brought back: it can stand in
+  // 原生我的最愛 under the dashboard, or its answer can still be on its way
+  // (_walkHome).
+  this._stranded = false;
   // 閱讀紀錄交回的待還原錨（面板下一次畫出來時套用，見 applyPendingViewport）。
   this._pendingViewport = null;
   const fav = readJson(HOME_FAV_CACHE_KEY);
@@ -465,6 +475,8 @@ export function HomeDashboard(core) {
     fetching: false,
     boards: fav && Array.isArray(fav.boards) ? fav.boards : null,
     fetchedAt: null,
+    // An open stopped the read (#472): none starts on its own after it.
+    readStopped: false,
     // 上次成功抓到的時間（顯示「幾分鐘前更新」用；跨重整保留，但不算新鮮——
     // 已讀標記只對當下這次登入有意義，所以 fetchedAt 只記這一頁）。
     savedAt: fav && fav.at ? fav.at : null,
@@ -631,7 +643,14 @@ HomeDashboard.prototype = {
       this._noteBoardUnread(board);
     }
     // 抓最愛的途中畫面會離開主功能表：面板留著顯示「更新中」，判定交給那條序列。
-    if (this._state.fetching) return;
+    if (this._read) return;
+    // PTT left in 原生我的最愛 by a stopped read is no page of the reader's: the
+    // dashboard stays, and what PTT lists there is not taken over. On any other
+    // screen, or without the dashboard, PTT is where the reader sees it.
+    if (this._stranded && !rowHasTitle(row0, MAIN_MENU)) {
+      if (this._state.visible && enabled() && rowHasTitle(row0, BOARD_LIST)) return;
+      this._stranded = false;
+    }
     if (this._state.boards && rowHasTitle(row0, BOARD_LIST)) this._noteFavPage();
     // A board search holds the page under its sheet (#190): the dashboard
     // keeps covering the main menu until the hold ends (recheck).
@@ -655,13 +674,21 @@ HomeDashboard.prototype = {
     // notes, its poll question, its list before the list can be drawn). The
     // view keeps the main menu it drew on the grid instead of drawing those
     // frames, so hiding the dashboard would uncover that stale menu: the
-    // dashboard stays until a page is drawn over it.
-    const routeHeld = this._state.visible && !home && !!this._core.aidNavigation?.active &&
-      !!this._core.view?.showsHeldGrid?.();
+    // dashboard stays until a page is drawn over it. A route to an article
+    // goes on from the board's list, which can be drawn by then: it is no page
+    // the reader asked for, so the dashboard stays over it until the article
+    // is there (#464): at the settle, when easy reading has drawn it, not at
+    // its first bytes, which the timer below can find.
+    const aid = this._core.aidNavigation;
+    const routeHeld = this._state.visible && !home && !!aid?.active &&
+      (!!this._core.view?.showsHeldGrid?.() || (!!aid.endsInArticle?.() && buf.settledPageState !== 3));
     const held = this._state.visible && ((!home && this._helpHeld()) || this._recoveryHeld() || routeHeld);
     if (!home || transit) {
       this._clearAutoTimer();
-      if (!held) this._set({ visible: false });
+      // An operation passing the main menu does not bring the dashboard up,
+      // and one that starts from a dashboard on screen does not take it away:
+      // the menu drawn under it would show (#464).
+      if (!held && !transit) this._set({ visible: false });
       if (transit || held) this._transitTimer = setTimeout(() => this._onSettled(), HOME_TRANSIT_RECHECK_MS);
       return;
     }
@@ -688,7 +715,7 @@ HomeDashboard.prototype = {
     if (!this.ownsInput()) return false;
     const action = homeKeyAction(e);
     if (!action) return false;
-    if (action === 'help' && !this._state.fetching) {
+    if (action === 'help' && !this._read && !this._stranded) {
       // The key is on the wire: Ctrl+Z f must not race it.
       this._clearAutoTimer();
       const hm = this._core.helpMenu;
@@ -702,7 +729,7 @@ HomeDashboard.prototype = {
       return false;
     }
     // Either search key opens the same sheet; it sends PTT's own key itself.
-    if (action === 'search' && !this._state.fetching && tryOpenSearchModal(this._core, 's', null)) return true;
+    if (action === 'search' && !this._read && !this._stranded && tryOpenSearchModal(this._core, 's', null)) return true;
     this._refuse(UNSUPPORTED_KEY_HINT);
     return true;
   },
@@ -790,7 +817,7 @@ HomeDashboard.prototype = {
   // cached order is stale, so home fetches the favorites again the next time
   // it shows (shouldFetchFavorites).
   favoritesChanged: function() {
-    this._set({ fetchedAt: null, failedAt: null });
+    this._set({ fetchedAt: null, failedAt: null, readStopped: false });
   },
 
   _setBoards: function(boards) {
@@ -873,17 +900,103 @@ HomeDashboard.prototype = {
     return this.fetchFavorites();
   },
 
+  // An open from the dashboard starts (#472). Another operation driving PTT (a
+  // recovery under home, an earlier open) refuses it with its message, and
+  // nothing starts over home. The favorites read does not: it stops here, so
+  // the dashboard shows its previous contents, without 「更新中」, before the
+  // open copies it for the page stack. `_fromMenu` then runs the open.
+  _startOpen: function() {
+    const read = this._read;
+    if (read && !read.stopped) {
+      read.stopped = true;
+      this._set({ fetching: false, readStopped: true });
+      return true;
+    }
+    const busy = read ? i18n('searchModal_busy') : serializedOpHint(this._core);
+    if (busy) this._hint(busy);
+    return !busy;
+  },
+
+  // Run `go`, whose first key is meant for PTT's main menu: at once, or once the
+  // read just stopped has brought PTT back there. `fail` runs instead when PTT
+  // could not be brought back.
+  _fromMenu: function(go, fail) {
+    if (this._read) {
+      this._read.next = { go, fail };
+      return true;
+    }
+    return this._stranded ? this._walkHome(go, fail) : go();
+  },
+
+  // The favorites read, or its way back to the main menu, drives PTT through
+  // 原生我的最愛, or PTT may still stand there: a board list no page shows.
+  passesFavorites: function() {
+    return !!this._read || this._stranded;
+  },
+
+  // A read an open stopped is on its way back to the main menu.
+  leavesFavorites: function() {
+    return !!this._read?.stopped;
+  },
+
+  // Where PTT stands is not known after a stopped read whose way back got no
+  // answer: ask for a repaint, which PTT answers after everything sent before
+  // it, and leave 原生我的最愛 if that is what it shows.
+  _walkHome: function(go, fail) {
+    const core = this._core;
+    const read = this._read = { stopped: true, next: { go, fail } };
+    const end = ok => {
+      if (this._read !== read) return;
+      this._read = null;
+      this._stranded = !ok;
+      if (ok) return void go();
+      this._onSettled();
+      fail();
+    };
+    const atMenu = facts => isHomeScreen(facts) && !isZaBar(facts);
+    const lost = () => end(false);
+    const steps = [{
+      keys: '\f',
+      kind: 'home-fav-where',
+      fullRepaint: false,
+      timeoutMs: STEP_TIMEOUT_MS,
+      expect: (snap, facts) => atMenu(facts) ? { menu: true } : !!favPage(facts),
+      onDone: result => {
+        if (result.menu) return end(true);
+        beginInFlight(core, HOME_FAV_FETCH_FLAG);
+        steps.push({
+          keys: 'q',
+          kind: 'home-fav-leave',
+          fullRepaint: true,
+          timeoutMs: STEP_TIMEOUT_MS,
+          expect: (snap, facts) => atMenu(facts),
+          onDone: () => {
+            endInFlight(core, HOME_FAV_FETCH_FLAG);
+            end(true);
+          },
+          onFail: () => {
+            endInFlight(core, HOME_FAV_FETCH_FLAG);
+            lost();
+          },
+          onFlushed: () => {
+            endInFlight(core, HOME_FAV_FETCH_FLAG);
+            lost();
+          }
+        });
+      },
+      onFail: lost,
+      onFlushed: lost
+    }];
+    if (submitSerializedSteps(core, steps, { kind: 'home-favorites', flag: HOME_FAV_FETCH_FLAG })) return true;
+    this._read = null;
+    fail();
+    return false;
+  },
+
   // 點卡片：與搜尋彈窗的「前往看板」同一條（s<板>⏎、閱讀紀錄 board-search）。
   openBoard: function(name) {
     const core = this._core;
-    if (!name || this._state.fetching) return false;
-    // Another operation drives PTT (a recovery under home, say): the card waits
-    // for it, and no board layer starts over home.
-    const busy = serializedOpHint(core);
-    if (busy) {
-      this._hint(busy);
-      return false;
-    }
+    if (!name || !this._startOpen()) return false;
     // The dashboard stays alive under the board's article list (#31). A Back
     // while the board's page loads leaves the open (#452, open_owner.js): the
     // entry's keys go out at once, so PTT is brought back from the board it
@@ -891,19 +1004,29 @@ HomeDashboard.prototype = {
     // PTT's prompt (submitSearch), and PTT is on the main menu again.
     const open = new OpenOwner(PAGE.ARTICLE_LIST, { onResumeLeft: () => this.resumeLeft() });
     core.articleGestures?.captureHomeLayer(name, open);
-    const sent = submitSearch(core, 'board', name, {
-      knownBoard: true,
-      open,
-      onFail: () => {
+    return this._fromMenu(() => {
+      // The reader left while the read was brought back: PTT is on the main
+      // menu, and no key of the open goes out.
+      if (open.settle('left')) return false;
+      core.articleGestures?.entry?.restartBound?.();
+      const sent = submitSearch(core, 'board', name, {
+        knownBoard: true,
+        open,
+        onFail: () => {
+          core.articleGestures?.dropPendingLayer();
+          this._hint(i18n('home_openBoardFailed').replace('{0}', name), 0, HINT_ERROR);
+        }
+      });
+      if (!sent) {
         core.articleGestures?.dropPendingLayer();
-        this._hint('開不了看板 ' + name + '（已停在原生畫面）', 0, HINT_ERROR);
+        this._hint(serializedOpHint(core) || i18n('searchModal_busy'));
       }
-    });
-    if (!sent) {
+      return sent;
+    }, () => {
+      if (open.settle('failed')) return;
       core.articleGestures?.dropPendingLayer();
-      this._hint(serializedOpHint(core) || '指令處理中，請稍候再試');
-    }
-    return sent;
+      this._hint(i18n('home_openBoardLater').replace('{0}', name), 0, HINT_ERROR);
+    });
   },
 
   // A board open the reader left never reached PTT (#452, open_owner.js
@@ -926,8 +1049,12 @@ HomeDashboard.prototype = {
   // leaves the main menu, and the mail list slides in over it once PTT shows
   // the list; an empty mailbox or a failed open drops the copy.
   openMail: function() {
+    if (!this._startOpen()) return false;
+    return this._fromMenu(() => this._openMail(), () => this._hint(i18n('home_openMailFailed'), 0, HINT_ERROR));
+  },
+
+  _openMail: function() {
     const core = this._core;
-    if (this._state.fetching) return false;
     let bm = recordFor(core).begin('home-mail');
     const finish = function(outcome) {
       if (bm) recordFor(core).end(bm, outcome);
@@ -944,7 +1071,7 @@ HomeDashboard.prototype = {
       dropHome();
       hold.release();
       finish('fail');
-      this._hint('開不了信箱', 0, HINT_ERROR);
+      this._hint(i18n('home_openMailFailed'), 0, HINT_ERROR);
     };
     const dismissEmpty = () => {
       core.commandQueue.enqueue({
@@ -1016,7 +1143,7 @@ HomeDashboard.prototype = {
       dropHome();
       hold.release();
       finish('cancel');
-      this._hint(serializedOpHint(core) || '指令處理中，請稍候再試');
+      this._hint(serializedOpHint(core) || i18n('searchModal_busy'));
     }
     return sent;
   },
@@ -1030,13 +1157,12 @@ HomeDashboard.prototype = {
   // reading does not present within USER_LIST_PRESENT_MS. Another operation
   // driving PTT: only told, nothing starts.
   openUsers: function() {
+    if (!this._startOpen()) return false;
+    return this._fromMenu(() => this._openUsers(), () => this._hint(i18n('home_openUsersFailed'), 0, HINT_ERROR));
+  },
+
+  _openUsers: function() {
     const core = this._core;
-    if (this._state.fetching) return false;
-    const busy = serializedOpHint(core);
-    if (busy) {
-      this._hint(busy);
-      return false;
-    }
     let bm = recordFor(core).begin('home-users');
     const finish = function(outcome) {
       if (bm) recordFor(core).end(bm, outcome);
@@ -1054,7 +1180,7 @@ HomeDashboard.prototype = {
       dropHome();
       hold.release();
       finish('fail');
-      this._hint('開不了線上使用者名單', 0, HINT_ERROR);
+      this._hint(i18n('home_openUsersFailed'), 0, HINT_ERROR);
     };
     const listShown = () => {
       if (core.buf.listRenderMode === 'buffer' && core.listSession?.isUserList?.()) {
@@ -1100,7 +1226,7 @@ HomeDashboard.prototype = {
       dropHome();
       hold.release();
       finish('cancel');
-      this._hint(serializedOpHint(core) || '指令處理中，請稍候再試');
+      this._hint(serializedOpHint(core) || i18n('searchModal_busy'));
     }
     return sent;
   },
@@ -1108,16 +1234,18 @@ HomeDashboard.prototype = {
   // The board groups (#229): Ctrl+Z c opens PTT's class root, which the board
   // list's easy reading shows. Landed once the main menu is left.
   openBoardGroups: function() {
-    const core = this._core;
-    if (this._state.fetching) return false;
-    // Another operation drives PTT: nothing starts over home (as for a card).
-    const busy = serializedOpHint(core);
-    if (busy) {
-      this._hint(busy);
-      return false;
-    }
+    if (!this._startOpen()) return false;
     // The dashboard stays alive under the class root (every page change stacks).
-    core.articleGestures?.captureHomeListLayer?.(CLASS_ROOT_PAGE);
+    this._core.articleGestures?.captureHomeListLayer?.(CLASS_ROOT_PAGE);
+    return this._fromMenu(() => this._openBoardGroups(), () => {
+      this._core.articleGestures?.dropPendingLayer();
+      this._hint(i18n('home_openGroupsLater'), 0, HINT_ERROR);
+    });
+  },
+
+  _openBoardGroups: function() {
+    const core = this._core;
+    core.articleGestures?.entry?.restartBound?.();
     let bm = recordFor(core).begin('home-board-groups');
     const finish = function(outcome) {
       if (bm) recordFor(core).end(bm, outcome);
@@ -1137,7 +1265,7 @@ HomeDashboard.prototype = {
         onFail: () => {
           finish('fail');
           core.articleGestures?.dropPendingLayer();
-          this._hint('開不了分組討論區（已停在原生畫面）', 0, HINT_ERROR);
+          this._hint(i18n('home_openGroupsFailed'), 0, HINT_ERROR);
         }
       }
     ];
@@ -1145,18 +1273,23 @@ HomeDashboard.prototype = {
     if (!sent) {
       core.articleGestures?.dropPendingLayer();
       finish('cancel');
-      this._hint(serializedOpHint(core) || '指令處理中，請稍候再試');
+      this._hint(serializedOpHint(core) || i18n('searchModal_busy'));
     }
     return sent;
   },
 
   // 抓我的最愛：Ctrl+Z f → （不在第 1 頁就跳 1）→ 一頁一頁跳號往下 → 跳回原游標 → q。
   // 序列邊走邊長（同 unread_jump）：每一頁讀完才決定下一步。
+  // An open stops it (#472): the step in flight keeps its answer, then PTT goes
+  // back the same verified way (原游標, q), nothing read is kept, and the open
+  // runs from the main menu.
   fetchFavorites: function() {
     const core = this._core;
-    if (this._state.fetching) return false;
+    if (this._read) return false;
+    if (this._stranded) return this._walkHome(() => this.fetchFavorites(), () => this._hint(i18n('home_updateFailed'), 0, HINT_ERROR));
     if (!isHomeScreen(this._facts())) return false;
     if (serializedOpHint(core)) return false;
+    const read = { stopped: false, next: null };
     const self = this;
     const pages = [];
     let jumpedFirst = false;
@@ -1169,16 +1302,24 @@ HomeDashboard.prototype = {
     const finish = function(outcome) {
       clearTimeout(watchdog);
       endInFlight(core, HOME_FAV_FETCH_FLAG);
-      if (bm) recordFor(core).end(bm, outcome);
+      // A stopped read changed nothing the reader sees: there is no place to
+      // bring back.
+      if (bm && !read.stopped) recordFor(core).end(bm, outcome);
       bm = null;
+      self._read = null;
     };
     const fail = function() {
-      if (!self._state.fetching) return;
+      if (self._read !== read) return;
       finish('fail');
+      if (read.stopped) {
+        self._stranded = true;
+        self._onSettled();
+        return void read.next.fail();
+      }
       self._set({ fetching: false, failedAt: Date.now() });
       // 畫面停在哪就是哪（我的最愛、或回到主功能表）——下一次 settle 重新判定面板。
       self._onSettled();
-      self._hint('更新我的最愛失敗（已停在原生畫面）', 0, HINT_ERROR);
+      self._hint(i18n('home_updateFailedNative'), 0, HINT_ERROR);
     };
     const push = function(step) {
       step.fullRepaint = true;
@@ -1210,6 +1351,7 @@ HomeDashboard.prototype = {
         },
         onDone: function() {
           finish('done');
+          if (read.stopped) return void read.next.go();
           const boards = mergeFavEntries(pages);
           const now = Date.now();
           writeJson(HOME_FAV_CACHE_KEY, { at: now, boards: boards });
@@ -1235,6 +1377,7 @@ HomeDashboard.prototype = {
       const p = landed;
       landed = null;
       if (origCursor == null) origCursor = p.cursorNum;
+      if (read.stopped) return restoreThenLeave(p.cursorNum);
       // newflag（按 c 的新文章模式）印的是文章總數，不是編號：只收這一頁，不翻。
       if (p.newflag) {
         pages.push(p.entries);
@@ -1270,8 +1413,9 @@ HomeDashboard.prototype = {
       bm = null;
       return false;
     }
+    this._read = read;
     this._clearAutoTimer();
-    this._set({ fetching: true });
+    this._set({ fetching: true, readStopped: false });
     // Bound the complete multi-page fetch independently of each step's budget.
     // Normal completion, failure and cancellation clear this watchdog.
     watchdog = setTimeout(function() {
