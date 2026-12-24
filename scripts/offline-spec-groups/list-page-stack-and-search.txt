@@ -1,0 +1,16 @@
+src/js/article_search.js
+src/js/article_shortcut_search.js
+src/js/list_session.js
+src/js/navigation_stack.js
+src/js/stack_handoff.js
+
+tests/e2e/offline/mobile_article_nested_search.offline.spec.js
+tests/e2e/offline/mobile_article_search_recovery.offline.spec.js
+tests/e2e/offline/mobile_article_shortcut_search.offline.spec.js
+tests/e2e/offline/mobile_list_rotation.offline.spec.js
+tests/e2e/offline/mobile_list_search_filters.offline.spec.js
+tests/e2e/offline/mobile_stack_back_queue.offline.spec.js
+tests/e2e/offline/mobile_stack_list_kept.offline.spec.js
+tests/e2e/offline/mobile_stack_list_search.offline.spec.js
+tests/e2e/offline/mobile_stack_search_results.offline.spec.js
+tests/e2e/offline/mobile_stack_search_source.offline.spec.js
