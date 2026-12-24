@@ -10,6 +10,9 @@ export class MemoryStore {
     this.boards = new Map(); // board → { round, v: { 檔名: [推, 噓, →, 哪一輪抓的] } }（detail_board）
     this.heads = new Map();
     this.popularity = new Map(); // `${board}/${slot}` → { board, slot, nuser }
+    this.history = new Map(); // `${round}/${board}` → { round, board, v }
+    this.jptt = new Map(); // `${round}/${part}` → { round, part, v }（history_jptt）
+    this.dbSize = undefined; // readJob 回報的資料庫大小（bytes）
     this.commits = 0;
     this.calls = []; // 方法名，依呼叫順序
     this.written = []; // 寫進來的 op（commit，和 candidates／finishData 同一個 batch 寫的），依順序
@@ -29,7 +32,7 @@ export class MemoryStore {
   }
   async readJob(token) {
     this.calls.push("readJob");
-    return { job: this.job && structuredClone(this.job), held: token === undefined || this.leaseUntil === token };
+    return { job: this.job && structuredClone(this.job), held: token === undefined || this.leaseUntil === token, size: this.dbSize };
   }
   async loadJob() {
     this.calls.push("loadJob");
@@ -105,6 +108,12 @@ export class MemoryStore {
         for (const [k, p] of this.popularity) if (p.slot <= op.historyBefore) this.popularity.delete(k);
         for (const [k, s] of this.seen) if (s.round !== op.round) this.seen.delete(k);
         for (const [b, d] of this.boards) if (d.round < op.detailBefore) this.boards.delete(b);
+      } else if (op.type === "history") {
+        this.history.set(`${op.round}/${op.board}`, { round: op.round, board: op.board, v: structuredClone(op.v) });
+      } else if (op.type === "pruneRecords") {
+        for (const m of [this.history, this.jptt]) for (const [k, r] of m) if (r.round < op.before) m.delete(k);
+      } else if (op.type === "historyJptt") {
+        this.jptt.set(`${op.round}/${op.part}`, { round: op.round, part: op.part, v: structuredClone(op.v) });
       } else if (op.type === "job") {
         if (token === undefined || this.leaseUntil === token) this.job = structuredClone(op.job);
         else lost = true;
