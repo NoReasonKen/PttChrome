@@ -163,8 +163,8 @@ describe("留言帶失敗的 test（不必下載 job log）", () => {
 
   test("workflow：每個重複 job 紅時上傳 flaky-failures-*，report 下載後交給腳本", () => {
     const yaml = fs.readFileSync(path.join(__dirname, "..", "..", ".github", "workflows", "flaky-hunt.yml"), "utf8");
-    for (const suite of ["unit", "integration", "e2e-offline", "e2e-adverse"]) expect(yaml).toContain(`--suite=${suite}`);
-    expect(yaml.match(/name: flaky-failures-/g)).toHaveLength(4);
+    for (const suite of ["unit", "integration", "e2e-offline", "e2e-adverse", "e2e-usage"]) expect(yaml).toContain(`--suite=${suite}`);
+    expect(yaml.match(/name: flaky-failures-/g)).toHaveLength(5);
     const report = yaml.slice(yaml.indexOf("\n  report:"), yaml.indexOf("\n  watchdog:"));
     expect(report).toContain("pattern: flaky-failures-*");
     expect(report).toContain("FAILURES_DIR: flaky-failures");

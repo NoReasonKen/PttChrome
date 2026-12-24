@@ -32,6 +32,7 @@ const {
 const { touchDrag } = require('../helpers/real_input');
 const { readingRect } = require('../helpers/layout');
 const { BOUNDS, LATENCY_MS } = require('./journey');
+const { expectBackShown } = require('./back_shown');
 const { articleTitle, articleBodyText, expectArticle } = require('./article_journeys');
 const { pageShows } = require('./page_predicates');
 
@@ -116,7 +117,7 @@ test('search results: an article code followed from a result and back, then the 
   await watchFor(page, 'back', pageShows, { arg: articleBodyText(A), max: 10000 });
   await swipeBack(page);
   const backMs = await watched(page, 'back');
-  expect(backMs, `A shows within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
+  expectBackShown(backMs, `A shows within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`);
   expect((await appBar(page)).title, 'the App Bar names A again').toContain(articleTitle(BOARD, A));
   await expect.poll(() => heldAnswers(page), 'PTT\'s answer to Back is held').toBeGreaterThan(0);
   await releasePtt(page);
@@ -143,7 +144,7 @@ test('search results: an article code followed from a result and back, then the 
   await watchFor(page, 'back', resultsShow, { arg: RESULTS, max: 10000 });
   await androidBack(page);
   const resultsBackMs = await watched(page, 'back');
-  expect(resultsBackMs, `the results show within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
+  expectBackShown(resultsBackMs, `the results show within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`);
   const shown = await readerSees(page);
   expect(shown.rows.map(topicOf), 'the results the reader left').toEqual(results.rows.map(topicOf));
   expect(shown.title, 'the App Bar is the results\' again').toBe(results.title);

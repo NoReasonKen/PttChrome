@@ -7,6 +7,7 @@ const {
   heldAnswers, watchFor, watched, pttWhere, expectContiguous
 } = require('../helpers/phone_ptt');
 const { BOUNDS } = require('./journey');
+const { expectBackShown } = require('./back_shown');
 const { readerHasRowMatching, readerTopRowIs, pageShows } = require('./page_predicates');
 
 // The controlled PTT titles article N of board B "[閒聊] B topic N" and
@@ -113,7 +114,7 @@ async function backToList(page, left, back, { release = true, read = null } = {}
   await watchFor(page, 'back', readerTopRowIs, { arg: left.sees.rows[0], max: 10000 });
   await back(page);
   const ms = await watched(page, 'back');
-  expect(ms, `the list shows within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
+  expectBackShown(ms, `the list shows within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`);
   const shown = await readerSees(page);
   expect(shown.rows, 'the rows the reader left').toEqual(left.sees.rows);
   expect(shown.title, 'the App Bar is the list\'s again').toBe(left.sees.title);
