@@ -119,10 +119,11 @@ yarn test:e2e           # 仍連真實 PTT 的 live e2e（共存，--project=liv
 
 ### Page guards installed by `installReplay`
 
-Every offline page gets two guards, so any spec that crosses the condition catches it without its own assertion:
+Every offline page gets three guards, so any spec that crosses the condition catches it without its own assertion:
 
 - **ResizeObserver loop** (`tests/e2e/helpers/resize_observer_guard.js`): a loop raised by one of the project's own observers fails the test.
 - **Native grid** (`tests/e2e/helpers/native_grid_guard.js`): with easy reading on and after login, a frame painted on PTT's grid, visible and not covered by the home dashboard or a page-stack layer, fails the test on `offline-mobile`. Known hits are allowed while their issue is open; each entry of its `ALLOWED` list names the issue, and fixing that issue removes the entry. An entry marked `fixture` is a frame only a test fixture draws, such as a main menu without My Favorites, which the home dashboard leaves native by design. `NATIVE_GRID_GUARD=report NATIVE_GRID_REPORT=<file.jsonl>` writes every hit with its allowed issue instead, to inventory a whole suite; `bootOffline(page, ptt, { nativeGridGuard: 'off' })` records hits without judging them.
+- **App Bar title** (`tests/e2e/helpers/page_bars.js`): a PTT header row is never a page's title. On the phone projects (`offline-mobile`, `offline-usage`, `offline-mobile-new-mail`) with easy reading on, every change of the DOM is checked, and a test fails when a title the reader can see (the bar of the page on top, or the one a live layer shows under a slide) starts as a board's header (「【板主:」, 「【徵求中】」, or with the brackets taken off, 「板主:」, 「徵求中」), as one of PTT's menu headers (「【主功能表】」…), or is a three-part header with its 看板《X》 tail. A title that merely holds 【】 passes. The failure names the text, the milliseconds since the page loaded, the bar's kind, the page stack and PTT's row 0. There is no opt-out. Guarded by `mobile_bar_title_guard.offline.spec.js`.
 
 Individual cases can install the native-grid guard with `{ diagnostics: true }`
 before boot. The first unallowed hit saves `native-grid-diagnostics.json`, with

@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { installResizeObserverGuard } = require('./resize_observer_guard');
 const { installNativeGridGuard } = require('./native_grid_guard');
+const { installBarTitleGuard } = require('./page_bars');
 const { installNewMail, resolveNewMail } = require('./offline_new_mail');
 const {
   beginImageRequest,
@@ -107,6 +108,7 @@ async function installReplay(page, opts = {}) {
   const isBbsSrc = isBbsSocketUrl.toString();
   await installResizeObserverGuard(page);
   await installNativeGridGuard(page, { mode: opts.nativeGridGuard });
+  await installBarTitleGuard(page);
   const newMail = opts.newMail === undefined
     ? resolveNewMail({ env: process.env, projectName: currentProjectName() })
     : !!opts.newMail;
