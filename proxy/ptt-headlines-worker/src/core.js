@@ -18,6 +18,7 @@
 //      兩段的列合併（依 file 去重），只留列表推文分數 ≥ thr(年齡) 的（搜尋時就濾，只存合格的列）。
 //   3. 到期的文章（從沒抓過內文，或離上次抓已滿重抓間隔：發文 < 6 小時每輪、6–12 小時每 60 分鐘、
 //      12–18 小時每 90 分鐘、18–24 小時每 120 分鐘）全部抓內文頁數 推／噓／→（DETAIL_TOP 可設上限）。
+//      連續 OUTAGE_ARTICLES 篇重試後都失敗 ⇒ 本輪不再抓內文，用已有的計數排名，下一輪照常。
 //   4. 分子：抓過內文 ⇒ 最後一次的 推 + 0.5→ − 0.5噓 − 2；沒有 ⇒ 列表推文分數 − 2。
 //      分數 ＝ 分子 / (小時 + 1.5)^1.5。
 //   5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子、用新的 now 重算；24 小時內的
@@ -25,6 +26,7 @@
 //   6. 搜尋整個失敗（一頁都沒搜到，例如 ptt.cc 掛了；回 200 但不是列表的維護頁也算失敗）的板保留上一輪頭條，
 //      下一輪再試。連續 OUTAGE_BOARDS 板這樣 ⇒ 本輪其餘的板也不搜、保留頭條，這一輪直接做完。
 //      24 小時內最高人氣都不到 50 的板（本輪沒處理）移除頭條。
+//   7. publish：清掉不用的資料。整點開始的一輪最後抓 JPTT 的頭條存起來比對（有金鑰時；history_jptt 表）。
 //
 // Workers 免費方案限制：一次執行最多 50 個 subrequest（ptt.cc 的 fetch 和 D1 呼叫都算，
 // 一個 db.batch 算 1 個）、CPU 10ms。所以一輪拆成一串 task 存在 job 裡，每次 tick 只做
@@ -109,11 +111,38 @@ export const SKEW_MS = 50;
 // 內文計數（detail_board 表，一板一列）留多久：publish 時刪掉最後一次寫入早於本輪 − DETAIL_KEEP_SEC 的板。
 // 24 小時內的文章一定在這段時間內抓過（最長間隔 120 分鐘），所以最後一次的計數一直用得到。
 export const DETAIL_KEEP_SEC = 24 * 3600;
+// 每輪紀錄（history 表：每板每輪一列，historyOf）留多久。publish 時刪掉更舊的。
+export const RECORD_KEEP_SEC = 30 * 24 * 3600;
+// D1 免費方案一個資料庫最多 500 MB，滿了連頭條都寫不進去。資料庫超過 RECORD_SHRINK_BYTES ⇒ 紀錄留的時間照比例縮短，
+// 到 RECORD_STOP_BYTES 只留本輪的（recordKeepSec）。
+export const RECORD_SHRINK_BYTES = 400e6;
+export const RECORD_STOP_BYTES = 480e6;
+// finish 建一板的紀錄、序列化、交給 D1，每篇候選文章多花的 CPU（ms）。本機 --jitless 用 C_Chat 200 篇、Gossiping 180 篇
+// 的真實資料量：一板約 0.21 ms（每篇 0.0011），剛起來時約 0.33 ms；取約兩倍當餘裕。
+export const RECORD_CAND_MS = 0.002;
+// JPTT 的頭條（App 的 coverStory 介面，非公開文件），存進 history_jptt 表跟我們的頭條比對：publish 之後才抓，
+// 只有整點開始的一輪抓（JPTT_EVERY_SEC），一次請求 JPTT_BOARDS 板，只抓本輪做完 finish 的板。只是參考資料，所以失敗
+// 不重試、不停下這一分鐘、不算 ptt.cc 掛了：第一次失敗就結束本輪的 JPTT（jpttFailed）。401／403／429 ⇒ JPTT_PAUSE_MS 內都不抓。
+export const JPTT_URL = "https://api.jpttapp.com/apiv1/coverStory";
+export const JPTT_EVERY_SEC = 3600;
+// 一次最多 4 板：2026-12-24 實測，回應只看 boards 的前 4 個，後面的不會有、也不報錯（狀態碼 200）；JPTT 沒有頭條的板
+// 也佔一個位置。
+export const JPTT_BOARDS = 4;
+// 解析＋存一板多花的 CPU（ms），predictCost 用。本機 --jitless：最大的 4 板（加 2 段沒要的）約 49 KB、
+// 0.25 ms，剛起來時約 1.3 ms；predictCost 算（4＋2）× 0.08 ＝ 0.48。
+export const JPTT_BOARD_MS = 0.08;
+export const JPTT_TIMEOUT_MS = 5000;
+export const JPTT_PAUSE_MS = 24 * 3600 * 1000;
 // 每段搜尋最多翻幾頁。
 export const MAX_SEARCH_PAGES = 30;
 // 連續幾板搜尋整個失敗（一頁都沒搜到）就當 ptt.cc 掛了：本輪其餘的板不搜、保留上一輪頭條，這一輪直接 publish。
 // 每板失敗要重試 3 次（每次等下一分鐘的 cron），不停的話 ptt.cc 掛著時一輪會拖好幾個小時。搜到任何一頁就歸零。
 export const OUTAGE_BOARDS = 2;
+// 連續幾篇內文重試 MAX_TRIES 次都失敗就當 ptt.cc 的內文頁掛了（例如維護）：本輪不再抓內文（剩下的 detail 拿掉、
+// 之後的板 pick 也不排），搜尋照常。中間有任何一篇抓到或 404 就重新計數；下一輪照常抓。
+// 2026-12-19 21:30 UTC 那輪連續 26 篇 HTTP 500，每次重試等下一分鐘的 cron，一輪拖到 62 分鐘；平常一天約 23 次
+// 第一次失敗，第二次全部成功。
+export const OUTAGE_ARTICLES = 2;
 // 真的搜尋結果頁一定有文章列表的容器（2026-12-14 實抓 Gossiping 的 search?q=recommend:99）。PTT 維護時 ptt.cc
 // 會回 200 但內容不是列表（2026-12-12 維護時 hotboards.html 解析不到看板），沒有這個就當這一頁失敗、重試。
 // 沒有結果是 404（照舊當搜完）。
@@ -376,6 +405,52 @@ export function buildHeadline({ cands, prev = [], size, now }) {
   );
 }
 
+// 資料庫大小 size（bytes，D1 的 meta.size_after；不知道 ⇒ 當沒超過）時，每輪紀錄留幾秒。只看目前的大小、不記狀態：
+// 大小停在哪裡，留的時間就固定在對應的長度，不會一輪一輪越刪越多。
+export function recordKeepSec(size) {
+  if (!(size > RECORD_SHRINK_BYTES)) return RECORD_KEEP_SEC;
+  return Math.floor(RECORD_KEEP_SEC * Math.max(0, (RECORD_STOP_BYTES - size) / (RECORD_STOP_BYTES - RECORD_SHRINK_BYTES)));
+}
+
+// 一板一輪的紀錄（history 表的 v；欄位說明見 docs/ptt-headlines.md「每輪紀錄」）。items：buildHeadline 的結果。
+// c：全部候選文章，內文計數的年齡以輪計（0 ＝本輪抓的，沒抓過 ⇒ 計數和年齡都是 null）。
+// h：頭條的順序。≥ 0 是 c 的第幾篇；負數是超過 24 小時、沿用舊分子的文章：-1 是 x 的第 0 篇、-2 是第 1 篇……
+export function historyOf({ cands, items, nuser, size, s, round, now }) {
+  const at = new Map(cands.map((c, i) => [c.file, i]));
+  const x = [];
+  const h = items.map((it) => {
+    if (!it.cached) return at.get(it.file);
+    x.push([it.file, it.num, it.title]);
+    return -x.length;
+  });
+  const c = cands.map((r) => [r.file, r.nrec, r.push, r.boo, r.arrow, r.detailRound == null ? null : (round - r.detailRound) / ROUND_SEC, r.title]);
+  return { t: now, n: nuser, z: size, s: s ?? null, c, h, x };
+}
+
+// 板名只有英數字和 _-. ，小寫、逗號隔開。
+export const jpttUrl = (boards) => `${JPTT_URL}?boards=${boards.map((b) => encodeURIComponent(b.toLowerCase())).join(",")}&androidAppVersion=315`;
+
+// coverStory 的回應（陣列）→ { 板: [[aid, 推文數, createdAt, 標題], …]（照 JPTT 的順序）；回應裡沒有這板 ⇒ null，JPTT 沒有它的頭條 }。
+// 一板一段：title 的 itemKey 是「板名小寫＋Hot」，後面接 article／articleSmall，或 expandableItem（文章在它的 items 裡）。
+// 回應另外會有沒要的段，略過。
+export function parseCoverStory(data, boards) {
+  if (!Array.isArray(data)) throw new JpttError("回應不是陣列");
+  const out = Object.fromEntries(boards.map((b) => [b, null]));
+  const byKey = new Map(boards.map((b) => [`${b.toLowerCase()}Hot`, b]));
+  let list = null;
+  const add = (a) => {
+    if (a?.itemType === "article" || a?.itemType === "articleSmall") list.push([a.aid ?? null, a.push ?? null, a.createdAt ?? null, a.title ?? null]);
+  };
+  for (const it of data) {
+    if (it?.itemType === "title") {
+      const b = byKey.get(it.itemKey);
+      list = b === undefined ? null : (out[b] ??= []);
+    } else if (list && it?.itemType === "expandableItem") (it.items ?? []).forEach(add);
+    else if (list) add(it);
+  }
+  return out;
+}
+
 export const searchUrl = (board, page, min) => `${PTT}/bbs/${board}/search?page=${page}&q=recommend%3A${min}`;
 export const articleUrl = (board, file) => `${PTT}/bbs/${board}/${file}.html`;
 
@@ -386,6 +461,15 @@ export const articleUrl = (board, file) => `${PTT}/bbs/${board}/${file}.html`;
 export class HttpError extends Error {
   constructor(url, status) {
     super(`HTTP ${status} ${url}`);
+    this.status = status;
+  }
+}
+
+// JPTT 的錯誤。message 會進 log、job.errors 和 /api/status，只能是這裡寫的固定文字：fetch 或 JSON.parse 丟的錯
+// 訊息可能帶著 header（金鑰）或回應內容，所以只取它的 name（jpttFailed）。
+class JpttError extends Error {
+  constructor(message, status) {
+    super(message);
     this.status = status;
   }
 }
@@ -468,7 +552,8 @@ const HANDLERS = {
     const { cands, entries } = candidatesOf(await store.candidates(b, job.slot, ops), job, b);
     const n = cands.length + entries;
     rowsRead(n);
-    const files = pickDetail(cands, job.now, job.slot);
+    // 本輪內文頁掛了（detailFailed）⇒ 不抓，直接 finish。
+    const files = job.detailOff ? [] : pickDetail(cands, job.now, job.slot);
     // finish 讀的列數 ＝ pick 讀到的 ＋ 這輪新增的內文列（從沒抓過的文章；內文頁 404 也會多一列）。
     const picked = new Set(files);
     const added = cands.filter((c) => c.detailRound == null && picked.has(c.file)).length;
@@ -484,12 +569,14 @@ const HANDLERS = {
     const res = await get(url);
     // 被刪了 ⇒ 本輪的 candidates 不算這篇（finish 不放進頭條）。
     if (res.status === 404) {
+      delete job.detailFails;
       countsOf(job, b)[f] = 0;
       return {};
     }
     if (!res.ok) throw new HttpError(url, res.status);
     const bytes = new Uint8Array(await res.arrayBuffer());
     read(bytes.byteLength);
+    delete job.detailFails;
     const { push, boo, arrow } = countTags(bytes);
     countsOf(job, b)[f] = [push, boo, arrow];
     return {};
@@ -497,8 +584,9 @@ const HANDLERS = {
 
   // 寫這板的內文計數（D1 那列疊上本輪 job.counts 裡的，只留發文在 24 小時內的），清掉 job.counts[b]：兩個在同一次
   // flush 寫進 D1（寫入在前、job 在後）。這板本輪沒抓到內文 ⇒ 不寫（那列沒變）。
-  async finish({ b }, { store, job, rowsRead, ops }) {
-    const { nuser, size, cls, title } = job.boards[b];
+  // 同一次 flush 也寫這板本輪的紀錄（history）。搜尋整個失敗的板沒有 finish ⇒ 本輪沒有紀錄。
+  async finish({ b }, { store, job, rowsRead, cpu, ops }) {
+    const { nuser, size, cls, title, s } = job.boards[b];
     // 還沒寫進 D1 的寫入、candidates 和上一輪頭條一次（一個 D1 呼叫）。
     const data = await store.finishData(b, job.slot, ops);
     const { cands, entries, merged } = candidatesOf(data, job, b);
@@ -514,16 +602,23 @@ const HANDLERS = {
       const keep = Object.fromEntries(Object.entries(merged).filter(([f]) => f >= floor));
       out.push({ type: "detailBoard", board: b, round: job.slot, entries: keep });
     }
+    cpu(RECORD_CAND_MS * cands.length);
+    out.push({ type: "history", board: b, round: job.slot, v: historyOf({ cands, items, nuser, size, s, round: job.slot, now: job.now }) });
     if (job.counts) delete job.counts[b];
+    // 本輪做完的板：publish 只替它們抓 JPTT。
+    job.boards[b].done = true;
     return { ops: out };
   },
 
   // 收掉本輪沒處理的板（24 小時內最高人氣不到 50）的頭條、別輪的搜尋頁、24 小時沒再寫的板的內文計數
-  // （那板的文章都已超過 24 小時，不會再用）和超過 HISTORY_SEC 的人氣紀錄。
+  // （那板的文章都已超過 24 小時，不會再用）、超過 HISTORY_SEC 的人氣紀錄，和太舊的每輪紀錄（recordKeepSec）。
   // keep：本輪處理的板。搜尋整個失敗的板沒有 finish，頭條還是上一輪的（round 不是本輪），靠 keep 留下來。
   // job.counts 裡還有的（finish 放棄了的板）照樣寫進那板的列（detailPatch：只加不刪），下一輪不重抓，
   // 跟以前一篇一列、抓到就寫的時候一樣。
-  async publish(_task, { job }) {
+  // 整點開始的一輪最後排 JPTT 的請求（有金鑰、沒有暫停時）：頭條和清理都先做完，不等它。job.finishedAt 等 JPTT 也做完才設。
+  async publish(_task, { job, dbSize, log, jptt, clock }) {
+    const keepSec = recordKeepSec(dbSize);
+    if (keepSec < RECORD_KEEP_SEC) log(`資料庫 ${Math.round(dbSize / 1e6)} MB，每輪紀錄只留 ${(keepSec / 86400).toFixed(1)} 天`);
     const left = Object.entries(job.counts ?? {}).flatMap(([b, counts]) => {
       const entries = Object.fromEntries(Object.entries(counts).flatMap(([f, c]) => (Array.isArray(c) ? [[f, [...c, job.slot]]] : [])));
       return Object.keys(entries).length ? [{ type: "detailPatch", board: b, round: job.slot, entries }] : [];
@@ -539,10 +634,32 @@ const HANDLERS = {
           detailBefore: job.slot - DETAIL_KEEP_SEC,
           historyBefore: job.slot - HISTORY_SEC,
         },
+        { type: "pruneRecords", before: job.slot - keepSec },
       ],
+      append: jptt && job.slot % JPTT_EVERY_SEC === 0 && !(job.jpttPausedUntil > clock()) ? jpttTasks(job) : [],
     };
   },
+
+  // 一次請求、一列紀錄（part：本輪的第幾次請求）。金鑰在 tick 的 jptt 裡，這裡拿不到。
+  async jptt({ part, boards }, { jptt, job, read, clock }) {
+    // 一輪中間拿掉了金鑰：不抓。
+    if (!jptt) return {};
+    const t = Math.floor(clock() / 1000);
+    const res = await jptt(jpttUrl(boards));
+    if (!res.ok) throw new JpttError(`HTTP ${res.status}`, res.status);
+    const text = await res.text();
+    read(text.length * 2);
+    return { ops: [{ type: "historyJptt", round: job.slot, part, v: { t, b: parseCoverStory(JSON.parse(text), boards) } }] };
+  },
 };
+
+// 本輪做完 finish 的板，每 JPTT_BOARDS 板一個請求。
+function jpttTasks(job) {
+  const boards = Object.keys(job.boards).filter((b) => job.boards[b].done);
+  const out = [];
+  for (let i = 0; i < boards.length; i += JPTT_BOARDS) out.push({ t: "jptt", part: out.length + 1, boards: boards.slice(i, i + JPTT_BOARDS) });
+  return out;
+}
 
 // job.counts[b]（沒有就建；舊版開始的一輪沒有 job.counts）。
 const countsOf = (job, b) => ((job.counts ??= {})[b] ??= {});
@@ -599,7 +716,7 @@ const afterSearch = (b, pass, rows, plan) => (pass === 1 && plan.age2 > 0 ? sear
 //   而且沒有第二段、或第二段的第 1 頁也失敗：failed）⇒ 不 pick／finish，頭條留著上一輪的（publish 的 keep），下一輪再試。
 //   搜到了但沒有合格的文章不算失敗，照常 finish。連續 OUTAGE_BOARDS 板這樣失敗 ⇒ 拿掉本輪其餘的搜尋（那些板
 //   同樣保留上一輪頭條），記一筆 job.errors，這一輪接著 publish。下一輪照常全部再試。
-// - 其他直接略過（detail 略過 ⇒ 該篇用列表分數）。
+// - 其他直接略過（detail 略過 ⇒ 該篇用最後一次的內文計數，沒抓過就用列表分數；連續幾篇都失敗見 detailFailed）。
 // at：記進 job.errors 的時間。
 function giveUp(task, job, at) {
   if (task.t === "hot") return task.history ? [] : [{ t: "hot", history: true }];
@@ -626,10 +743,38 @@ function giveUp(task, job, at) {
   return [];
 }
 
+// 一篇內文重試 MAX_TRIES 次都失敗。連續 OUTAGE_ARTICLES 篇 ⇒ 本輪不再抓內文（job.detailOff：pick 不排 detail）、
+// 拿掉 queue 裡剩下的 detail，記一筆 job.errors。沒抓的文章用最後一次的內文計數排名，從沒抓過的用列表分數。
+// child 在 detail 上被中止（MAX_KILLS）不是 ptt.cc 失敗，不走這裡、不影響計數。
+function detailFailed(job, at) {
+  job.detailFails = (job.detailFails ?? 0) + 1;
+  if (job.detailFails < OUTAGE_ARTICLES) return;
+  delete job.detailFails;
+  job.detailOff = true;
+  const rest = job.queue.filter((t) => t.t !== "detail");
+  const skipped = job.queue.length - rest.length;
+  job.queue.splice(0, job.queue.length, ...rest);
+  job.errors.push({
+    task: { t: "detailOutage", skipped },
+    error: `連續 ${OUTAGE_ARTICLES} 篇內文都失敗（ptt.cc 可能在維護），本輪不再抓內文（這板剩 ${skipped} 篇），用已有的計數排名`,
+    at,
+  });
+}
+
+// JPTT 的請求失敗：拿掉本輪剩下的 JPTT、記一筆 job.errors，不重試。被拒絕（401／403／429）⇒ 記下暫停到什麼時候
+// （job.jpttPausedUntil，開新一輪時帶到新的 job）。回傳記下的錯誤訊息。
+function jpttFailed(job, part, e, at) {
+  const error = e instanceof JpttError ? e.message : e.name;
+  job.queue.splice(0, job.queue.length, ...job.queue.filter((t) => t.t !== "jptt"));
+  job.errors.push({ task: { t: "jptt", part }, error, at });
+  if ([401, 403, 429].includes(e.status)) job.jpttPausedUntil = at + JPTT_PAUSE_MS;
+  return error;
+}
+
 const FETCHING = new Set(["hot", "search", "detail"]);
 
 // 內文頁（解碼後）的大小：2026-12-06 實抓 68 頁，約 10,000 B ＋ 每則推文（推＋噓＋→）245 B（R² 0.99，
-// 推文數取 detail 表存的計數）；看過最大的約 360 KB。
+// 推文數取 D1 存的內文計數）；看過最大的約 360 KB。
 export const PAGE_BASE_BYTES = 10_000;
 export const PAGE_BYTES_PER_COMMENT = 245;
 export const pageBytes = (n) => PAGE_BASE_BYTES + PAGE_BYTES_PER_COMMENT * n;
@@ -641,6 +786,7 @@ export function commentsOf(c) {
 }
 
 // task 開始前估它的 CPU（ms）：開始前的 flush（needFlush：小心模式每個 task 前寫一次 job）＋
+// - finish 另外加上寫紀錄的 CPU（RECORD_CAND_MS × 候選文章數；n 是候選文章＋內文計數，候選文章約一半）。
 // - pick／finish：handler 的 1 次 D1 ＋ 讀到的列數（搜尋結果＋內文計數）。還沒寫進 D1 的寫入（前面 task 的 ops）跟這次
 //   讀取在同一個 batch（不先 flush、不多一次 D1）。pick 用 search 存的列數 × 2：每篇候選文章
 //   大多有一筆內文計數（到期的都抓、留 24 小時；2026-12-16 起一板一列，「列數」算的是裡面的篇數，
@@ -659,10 +805,12 @@ export function predictCost(task, needFlush) {
     const page = task.history ? 0 : CPU_COST.fetch + (CPU_COST.perMB * HOT_PAGE_BYTES) / 1e6;
     return flush + page + CPU_COST.store + CPU_COST.row * HOT_BOARDS + HOT_CPU_MS;
   }
+  if (task.t === "jptt") return flush + CPU_COST.fetch + JPTT_BOARD_MS * (task.boards.length + 2);
   if (FETCHING.has(task.t)) return flush;
   const rows = task.t === "pick" ? (task.rows ?? (task.pages ?? 0) * ROWS_PER_PAGE) * 2 : task.t === "finish" ? (task.n ?? 0) : 0;
   const calls = (needFlush ? 1 : 0) + (READING.has(task.t) ? 1 : 0);
-  return CPU_COST.store * calls + CPU_COST.row * rows;
+  const record = task.t === "finish" ? (RECORD_CAND_MS * rows) / 2 : 0;
+  return CPU_COST.store * calls + CPU_COST.row * rows + record;
 }
 
 // pick／finish 讀 D1（搜尋頁、內文計數）：還沒寫進 D1 的 ops 交給它，跟讀取放在同一個 batch（讀得到前面 task 寫的
@@ -676,6 +824,7 @@ class LeaseLost extends Error {}
 // lease：cron 的 parent 拿到的 lease 的 until（token）。child 不拿也不放 lease：讀 job 時確認 lease 還是這個 token，
 // 每次寫 job 都以它為條件（store.commit），寫不到 ⇒ lease 已經不是這個 cron 的（例如過期後被下一個 cron 拿走），
 // 回 { lost: true }，parent 就停。沒傳 ⇒ 不檢查（測試、本機模擬直接呼叫 tick）；Ticker.run 沒有 token 就不呼叫 tick。
+// jpttKey：JPTT 的金鑰（Worker secret JPTT_KEY）。沒有 ⇒ 不抓 JPTT。只放進請求的 header，不進 log、job、D1。
 // careful：上一個 child 被中止（parent 看到 RPC 失敗，或 acquire 的 interrupted）⇒ 小心模式（MAX_KILLS）：每個 task 前後各 flush 一次。
 // 估計的 CPU（CPU_COST）到 cpuBudgetMs、或加上下一個 task 的預估（predictCost）會超過，就不再開始新的
 // task，但至少做一個。例外：first（cron 的第一個 child，有暖機）遇到預估超過整個預算的 task 就一個都不做，
@@ -702,6 +851,7 @@ export async function tick({
   invocation,
   lease,
   careful = false,
+  jpttKey,
 }) {
   const young = Number.isFinite(invocation) && invocation <= YOUNG_INVOCATIONS ? YOUNG_CPU_MS : 0;
   if (first && young) return { warmup: true };
@@ -733,12 +883,15 @@ export async function tick({
   // job 不是本輪已做完的：沒有 job 或上一輪做完了就開新一輪。
   if (!job || job.finishedAt) {
     job = { slot, now: Math.floor(t0 / 1000), startedAt: t0, queue: [{ t: "hot" }], boards: {}, fetches: 0, done: 0, errors: [] };
+    // JPTT 的暫停跨輪留著。
+    if (got.job?.jpttPausedUntil > t0) job.jpttPausedUntil = got.job.jpttPausedUntil;
     dirty = true;
     log(`開始新一輪 ${new Date(t0).toISOString()}`);
   }
 
   let pending = [];
   let fetches = 0;
+  let jpttFetches = 0;
   let bytes = 0;
   let rows = 0;
   let tasks = 0;
@@ -751,13 +904,13 @@ export async function tick({
   // 上一個 child 的最後一個請求也算進間隔（job.lastFetchAt，另一台機器的時鐘 ⇒ 多等 SKEW_MS）。
   let lastFetch = job.lastFetchAt ?? 0;
   let gap = GAP_MS + SKEW_MS;
-  // 單位成本以外另外算的（hot 的 HOT_CPU_MS）。
+  // 單位成本以外另外算的（hot 的 HOT_CPU_MS、finish 寫紀錄的 RECORD_CAND_MS）。
   let extra = 0;
   const cpuEst = () =>
     CPU_COST.fixed +
     young +
     extra +
-    CPU_COST.fetch * fetches +
+    CPU_COST.fetch * (fetches + jpttFetches) +
     (CPU_COST.perMB * bytes) / 1e6 +
     CPU_COST.store * storeCalls +
     CPU_COST.row * rows;
@@ -783,6 +936,14 @@ export async function tick({
     lastFetch = job.lastFetchAt = clock();
     return fetch(url, { headers: { cookie: "over18=1" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   };
+  // JPTT 的請求：不是 ptt.cc，不等請求間隔，也不算進 job.lastFetchAt／job.fetches。不跟著轉址：金鑰的 header 會一起送過去。
+  const key = typeof jpttKey === "string" ? jpttKey.trim() : "";
+  const jptt = key
+    ? (url) => {
+        jpttFetches++;
+        return fetch(url, { headers: { key }, redirect: "manual", signal: AbortSignal.timeout(JPTT_TIMEOUT_MS) });
+      }
+    : null;
   const read = (n) => {
     bytes += n;
     readBy[kind] = (readBy[kind] ?? 0) + n;
@@ -793,6 +954,16 @@ export async function tick({
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
+      if (task.t === "jptt") {
+        // 自己一個 child：前面的寫入（頭條、清理）先進 D1，不等 JPTT 回應。
+        if (tasks > 0) break;
+        // 它是 child 的第一個 task 而上一個 child 被中止 ⇒ 多半是在它上面中斷的：不重做，本輪不再抓。
+        if (careful) {
+          jpttFailed(job, task.part, new JpttError("上一個 child 被中止"), clock());
+          dirty = true;
+          continue;
+        }
+      }
       // 小心模式每個 task 開始前一定 flush（記 kills）。
       const cost = predictCost(task, careful);
       const est = cpuEst() + closing;
@@ -801,7 +972,7 @@ export async function tick({
         log(`第一個 child 不做 ${task.t} ${task.b ?? ""}（預估 ${cost.toFixed(1)}ms），留給下一個`);
         break;
       }
-      if (fetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs || clock() > stopAt) break;
+      if (fetches + jpttFetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs || clock() > stopAt) break;
       if (careful) {
         const kills = task.kills ?? 0;
         if (kills >= MAX_KILLS) {
@@ -826,7 +997,19 @@ export async function tick({
       if (task.t === "hot") extra += HOT_CPU_MS;
       const reading = READING.has(task.t);
       try {
-        const r = await HANDLERS[task.t](task, { get, store, job, read, rowsRead: (n) => (rows += n), ops: reading ? pending : [] });
+        const r = await HANDLERS[task.t](task, {
+          get,
+          store,
+          job,
+          read,
+          log,
+          clock,
+          jptt,
+          dbSize: got.size,
+          rowsRead: (n) => (rows += n),
+          cpu: (ms) => (extra += ms),
+          ops: reading ? pending : [],
+        });
         // pick／finish 已經把 pending 和讀取放在同一個 batch 寫進 D1。
         if (reading) pending = [];
         job.queue.unshift(...(r.next ?? []));
@@ -834,6 +1017,10 @@ export async function tick({
         pending.push(...(r.ops ?? []));
         job.done++;
       } catch (e) {
+        if (task.t === "jptt") {
+          log(`jptt ${task.part} 失敗，本輪不再抓：${jpttFailed(job, task.part, e, clock())}`);
+          continue;
+        }
         const tries = (task.tries ?? 0) + 1;
         log(`${task.t} ${task.b ?? ""} ${task.p ?? task.f ?? ""} 失敗（第 ${tries} 次）：${e.message}`);
         if (tries < MAX_TRIES) {
@@ -842,6 +1029,7 @@ export async function tick({
           break; // ptt.cc 不穩時不要連打，下一分鐘的 cron 再試
         }
         job.errors.push({ task, error: e.message, at: clock() });
+        if (task.t === "detail") detailFailed(job, clock());
         job.queue.unshift(...giveUp(task, job, clock()));
       }
       if (++sinceFlush >= flushEvery || careful) await flush();

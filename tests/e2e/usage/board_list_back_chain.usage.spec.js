@@ -21,6 +21,7 @@ const {
   watchFor, watched, listRests, shownRows, expectContiguous, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS } = require('./journey');
+const { expectBackShown } = require('./back_shown');
 const { CLASS_PATH, openRow, leaving, scrollALittle, boardInView, backTo, pttWhere } = require('./board_journeys');
 const { readerTopRowIs } = require('./page_predicates');
 
@@ -62,7 +63,7 @@ test('six quick Backs, PTT answering none until the last: every list shows at on
     await watchFor(page, 'back', readerTopRowIs, { arg: left[i].sees.rows[0] });
     await androidBack(page);
     const ms = await watched(page, 'back');
-    expect(ms, `${what}: shows within ${BOUNDS.BACK_SHOWN_MS} ms, PTT answering none of the Backs`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
+    expectBackShown(ms, `${what}: shows within ${BOUNDS.BACK_SHOWN_MS} ms, PTT answering none of the Backs`);
     const shown = await readerSees(page);
     expect(shown.rows, `${what}: the rows the reader left`).toEqual(left[i].sees.rows);
     expect(shown.title, `${what}: the App Bar`).toBe(left[i].sees.title);

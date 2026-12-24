@@ -19,24 +19,10 @@ CREATE TABLE IF NOT EXISTS seen (
   PRIMARY KEY (board, page)
 );
 
--- 內文頁數到的 推／噓／→。detail_round ＝哪一輪抓的；gone_round ＝哪一輪內文頁 404
--- （那一輪的 candidates 不算這篇）。不必先有 seen 的列。
--- WITHOUT ROWID：列很小，主鍵就是表本身，不另外維護一份主鍵索引。
-CREATE TABLE IF NOT EXISTS detail (
-  board TEXT NOT NULL,
-  file TEXT NOT NULL,
-  push INTEGER,
-  boo INTEGER,
-  arrow INTEGER,
-  detail_round INTEGER,
-  gone_round INTEGER,
-  PRIMARY KEY (board, file)
-) WITHOUT ROWID;
-
--- 內文計數，一板一列（2026-12 起取代上面的 detail；detail 不再讀寫，留著當退回舊版的資料，之後經 owner 同意才 DROP）。
+-- 內文計數，一板一列。
 -- v 是 JSON 物件 {"M.…": [推, 噓, →, 哪一輪抓的]}，只留發文在最後一次寫入那輪 24 小時內的文章。
 -- 本輪抓到的計數先放在 job（job.counts），這板 finish 時才合併寫進這一列；round ＝最後一次寫入的輪次，
--- publish 刪掉 24 小時沒再寫的板（已經不處理的板）。第一次部署時從 detail 複製一次：one-time/detail-board-copy.sql。
+-- publish 刪掉 24 小時沒再寫的板（已經不處理的板）。
 -- WITHOUT ROWID：主鍵就是表本身，插入、更新都只算 1 列。
 CREATE TABLE IF NOT EXISTS detail_board (
   board TEXT PRIMARY KEY,
@@ -69,3 +55,22 @@ CREATE TABLE IF NOT EXISTS popularity (
 -- 第一次加這個表時用目前頭條的人氣當第一筆紀錄（那一輪的 slot），部署後的第一輪就有紀錄可用。
 -- 表裡已經有紀錄就不做，重跑安全。
 INSERT INTO popularity (board, slot, nuser) SELECT board, round, nuser FROM headline WHERE NOT EXISTS (SELECT 1 FROM popularity);
+
+-- 每輪紀錄：每板每輪一列（core.js historyOf），跟那板的頭條同一次寫入。給事後分析用，沒有 API 會讀它。
+-- round ＝哪一輪；v 是 JSON，欄位和讀法見 docs/ptt-headlines.md「每輪紀錄」。留 30 天，publish 刪更舊的；資料庫快滿時留得更短。
+-- WITHOUT ROWID、主鍵 round 在前：插入一列只算 1 列寫入，刪舊的不必掃整個表。
+CREATE TABLE IF NOT EXISTS history (
+  round INTEGER NOT NULL,
+  board TEXT NOT NULL,
+  v TEXT NOT NULL,
+  PRIMARY KEY (round, board)
+) WITHOUT ROWID;
+
+-- JPTT 的頭條（core.js parseCoverStory），跟 history 比對用：一次請求一列，part ＝本輪第幾次請求。
+-- 沒有 API 會讀它。留的時間跟 history 一樣。
+CREATE TABLE IF NOT EXISTS history_jptt (
+  round INTEGER NOT NULL,
+  part INTEGER NOT NULL,
+  v TEXT NOT NULL,
+  PRIMARY KEY (round, part)
+) WITHOUT ROWID;

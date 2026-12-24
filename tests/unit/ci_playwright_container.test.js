@@ -56,6 +56,7 @@ describe("container process-inspection dependencies", () => {
     { workflow: "test.yml", yaml: YAML, name: "test-e2e-usage" },
     { workflow: "flaky-hunt.yml", yaml: NIGHTLY_YAML, name: "e2e-offline-repeat" },
     { workflow: "flaky-hunt.yml", yaml: NIGHTLY_YAML, name: "e2e-adverse-repeat" },
+    { workflow: "flaky-hunt.yml", yaml: NIGHTLY_YAML, name: "e2e-usage-repeat" },
   ])("$workflow / $name prepares its environment after checkout and before E2E cleanup", ({ yaml, name }) => {
     const job = jobs(yaml).find((candidate) => candidate.name === name);
     expect(job, name).toBeDefined();

@@ -24,6 +24,7 @@ const { touchDrag } = require('../helpers/real_input');
 const { waitScrollStable } = require('../helpers/layout');
 const { openSearchField } = require('../helpers/search_sheet');
 const { BOUNDS, LATENCY_MS } = require('./journey');
+const { expectBackShown } = require('./back_shown');
 const { articleRowPattern, expectArticleList } = require('./article_journeys');
 const { readerHasRowMatching, homeTopBoardIs } = require('./page_predicates');
 
@@ -37,7 +38,7 @@ async function backHome(page, left) {
   await watchFor(page, 'home', homeTopBoardIs, { arg: left.boards[0], max: 10000 });
   await androidBack(page);
   const ms = await watched(page, 'home');
-  expect(ms, `Back shows the home dashboard within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`).toBeLessThanOrEqual(BOUNDS.BACK_SHOWN_MS);
+  expectBackShown(ms, `Back shows the home dashboard within ${BOUNDS.BACK_SHOWN_MS} ms, PTT not answering`);
   const shown = await homeSees(page);
   expect(shown.boards, 'the 好讀我的最愛 buttons the reader left').toEqual(left.boards);
   expect(shown.firstOffset, 'scrolled where the reader left it').toBe(left.firstOffset);
