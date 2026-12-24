@@ -2,7 +2,7 @@
 import { describe, test, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { ROUND_SEC } from "../src/core.js";
+import { JPTT_EVERY_SEC } from "../src/core.js";
 import { D1Store } from "../src/store.js";
 import { coverStory, file } from "./fixtures.js";
 
@@ -32,7 +32,8 @@ describe("Worker 殼", () => {
     const { default: worker, Ticker } = await import("../src/index.js");
     const env = { DB: db, JPTT_KEY: KEY };
     const now = Math.floor(Date.now() / 1000);
-    const slot = Math.floor(now / ROUND_SEC) * ROUND_SEC;
+    // 整點的一輪才抓 JPTT。
+    const slot = Math.floor(now / JPTT_EVERY_SEC) * JPTT_EVERY_SEC;
     const lease = Date.now() + 90_000;
     const posted = now - 3600;
     await db.prepare("UPDATE lease SET until = ?1 WHERE id = 1").bind(lease).run();

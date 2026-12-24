@@ -318,22 +318,27 @@ jq -r 'select(.board == "Stock") | . as $r | $r.h[] | if . >= 0 then $r.c[.][6] 
 
 ### JPTT 的頭條（`history_jptt` 表）
 
-每輪 publish 之後，抓 JPTT App 同一批看板的頭條存起來比對（`core.js` 的 `jptt` task）。介面是 App 用的 `coverStory`，不是
+每小時一次，整點（UTC 的 :00）開始的那一輪 publish 之後，抓 JPTT App 同一批看板的頭條存起來比對（`core.js` 的 `jptt` task）。介面是 App 用的 `coverStory`，不是
 公開文件，隨時可能改或拒絕我們；這份資料只是參考，壞了不影響頭條。
 
-- 只抓本輪做完 finish 的板，10 板（`JPTT_BOARDS`）一個請求、存一列。主鍵 `(round, part)`，part 是本輪第幾次請求；`v` 是
-  `{ t: 抓的時間（秒）, b: { 板: [[aid, 推文數, createdAt, 標題], …] } }`，照 JPTT 的順序；回應裡沒有的板是 `null`。
+- 半點開始的一輪不抓（`JPTT_EVERY_SEC`），`history` 照常每輪都有。
+- 只抓本輪做完 finish 的板，全部都抓，4 板（`JPTT_BOARDS`）一個請求、存一列：約 50 板 ⇒ 一小時約 13 個請求、一天約 310 個。
+  2026-12-24 實測：回應只看 `boards` 的前 4 個，後面的不會有、也不報錯（狀態碼 200）；JPTT 沒有頭條的板（例如 Lakers、AI）
+  也佔一個位置，回應裡一樣沒有它；回應可能夾著沒要的看板（例如 gossipingHot），略過。主鍵 `(round, part)`，part 是本輪第幾次請求；`v` 是
+  `{ t: 抓的時間（秒）, b: { 板: [[aid, 推文數, createdAt, 標題], …] } }`，照 JPTT 的順序；`null` ＝ JPTT 沒有這板的頭條。
   aid 跟 `history` 的檔名換成的文章代碼相同（`fileToAid`）。留的時間、大小保護跟 `history` 一樣。
-  一列約 20–25 KB，一輪約 5 列 ⇒ 一天約 5 MB、多寫約 240 列（滿 30 天後加上刪除約 480 列）；兩個表 30 天合計約 270 MB。
+  一板約 1 KB（25 篇的大板約 2 KB），整點的一輪約 50 KB ⇒ 一天約 1.2 MB、30 天約 40 MB，兩個表合計約 160 MB；一天約多寫
+  310 列（滿 30 天後加上刪除約 620 列），另外每個請求的 child 寫一次 `job`，一天約 310 列。
 - 每個請求自己一個 child，前面的頭條和清理都已經寫進 D1。不等 ptt.cc 的請求間隔，也不算進 `lastFetchAt` 和請求數。
 - 失敗（錯誤碼、5 秒逾時、格式不對，或 child 被中止）不重試、不停下這一分鐘、不算 ptt.cc 掛了：本輪剩下的不抓，
-  `job.errors` 記一筆，下一輪照常。401、403、429 ⇒ 24 小時內的每一輪都不抓（`job.jpttPausedUntil`，毫秒，跨輪留著）。
+  `job.errors` 記一筆，下一個整點照常。401、403、429 ⇒ 24 小時內都不抓（`job.jpttPausedUntil`，毫秒，跨輪留著）。
   要提早恢復，在兩輪之間執行：
   `npx wrangler d1 execute ptt-headlines --remote --command "UPDATE job SET v = json_remove(v, '$.jpttPausedUntil') WHERE id = 1"`
 - 金鑰是 Worker secret `JPTT_KEY`，沒有設 ⇒ 完全不抓、不記錯誤；要停用就 `npx wrangler secret delete JPTT_KEY`。金鑰只放在
   請求的 header：不跟著轉址，錯誤只記固定文字或錯誤的類別名稱，不記錯誤訊息和回應內容。
 - `finishedAt` 等 JPTT 也做完才設：JPTT 的請求排在同一輪的 task 清單裡，部署腳本等 `finishedAt`，所以部署不會把它們切斷。
-  頭條在那之前就已經發布，`finishedAt` 平常晚幾秒，最慢約半分鐘（換到下一分鐘的 cron 時再多幾十秒）。
+  頭條在那之前就已經發布。整點的一輪 `finishedAt` 晚一點：13 個請求，每個約半秒 ⇒ 不到 10 秒；每個都快要逾時（5 秒）⇒ 約
+  1 分多鐘，換到下一分鐘的 cron 接著做（`core.test.js` 用 50 板模擬）。失敗的話當場結束。
 
 匯出跟上面一樣，表換成 `history_jptt`：
 
@@ -434,8 +439,8 @@ npx wrangler deploy
 - D1 寫入列數（2026-12-16）：估計一天約 2.5–2.8 萬列，用的是本機 miniflare 的計數規則；部署一天後用
   `wrangler d1 insights` 對照。
 
-- JPTT（2026-12）：只用測試資料跑過。部署後的第一輪確認：從 Cloudflare 送出、沒有 User-Agent 的請求不會被拒絕；
-  一次要 10 板時每板都有回來（`history_jptt` 裡沒有不該有的 `null`）。
+- JPTT（2026-12）：Worker 裡只用測試資料跑過；2026-12-24 另外在本機用真的請求確認過網址、解析和不帶 User-Agent（200）。
+  部署後的第一個整點確認：從 Cloudflare 送出的請求不會被拒絕，`history_jptt` 裡大板都不是 `null`。
 
 ## CONFIRMED
 

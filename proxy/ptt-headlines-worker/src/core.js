@@ -26,7 +26,7 @@
 //   6. 搜尋整個失敗（一頁都沒搜到，例如 ptt.cc 掛了；回 200 但不是列表的維護頁也算失敗）的板保留上一輪頭條，
 //      下一輪再試。連續 OUTAGE_BOARDS 板這樣 ⇒ 本輪其餘的板也不搜、保留頭條，這一輪直接做完。
 //      24 小時內最高人氣都不到 50 的板（本輪沒處理）移除頭條。
-//   7. publish：清掉不用的資料。最後抓 JPTT 的頭條存起來比對（有金鑰時；history_jptt 表）。
+//   7. publish：清掉不用的資料。整點開始的一輪最後抓 JPTT 的頭條存起來比對（有金鑰時；history_jptt 表）。
 //
 // Workers 免費方案限制：一次執行最多 50 個 subrequest（ptt.cc 的 fetch 和 D1 呼叫都算，
 // 一個 db.batch 算 1 個）、CPU 10ms。所以一輪拆成一串 task 存在 job 裡，每次 tick 只做
@@ -121,11 +121,15 @@ export const RECORD_STOP_BYTES = 480e6;
 // 的真實資料量：一板約 0.21 ms（每篇 0.0011），剛起來時約 0.33 ms；取約兩倍當餘裕。
 export const RECORD_CAND_MS = 0.002;
 // JPTT 的頭條（App 的 coverStory 介面，非公開文件），存進 history_jptt 表跟我們的頭條比對：publish 之後才抓，
-// 一次請求 JPTT_BOARDS 板，只抓本輪做完 finish 的板。只是參考資料，所以失敗不重試、不停下這一分鐘、不算 ptt.cc 掛了：
-// 第一次失敗就結束本輪的 JPTT（jpttFailed）。401／403／429 ⇒ JPTT_PAUSE_MS 內都不抓。
+// 只有整點開始的一輪抓（JPTT_EVERY_SEC），一次請求 JPTT_BOARDS 板，只抓本輪做完 finish 的板。只是參考資料，所以失敗
+// 不重試、不停下這一分鐘、不算 ptt.cc 掛了：第一次失敗就結束本輪的 JPTT（jpttFailed）。401／403／429 ⇒ JPTT_PAUSE_MS 內都不抓。
 export const JPTT_URL = "https://api.jpttapp.com/apiv1/coverStory";
-export const JPTT_BOARDS = 10;
-// 解析＋存一板多花的 CPU（ms），predictCost 用。本機 --jitless：10 板的回應約 90 KB、0.5 ms，剛起來時約 1.8 ms。
+export const JPTT_EVERY_SEC = 3600;
+// 一次最多 4 板：2026-12-24 實測，回應只看 boards 的前 4 個，後面的不會有、也不報錯（狀態碼 200）；JPTT 沒有頭條的板
+// 也佔一個位置。
+export const JPTT_BOARDS = 4;
+// 解析＋存一板多花的 CPU（ms），predictCost 用。本機 --jitless：最大的 4 板（加 2 段沒要的）約 49 KB、
+// 0.25 ms，剛起來時約 1.3 ms；predictCost 算（4＋2）× 0.08 ＝ 0.48。
 export const JPTT_BOARD_MS = 0.08;
 export const JPTT_TIMEOUT_MS = 5000;
 export const JPTT_PAUSE_MS = 24 * 3600 * 1000;
@@ -426,7 +430,7 @@ export function historyOf({ cands, items, nuser, size, s, round, now }) {
 // 板名只有英數字和 _-. ，小寫、逗號隔開。
 export const jpttUrl = (boards) => `${JPTT_URL}?boards=${boards.map((b) => encodeURIComponent(b.toLowerCase())).join(",")}&androidAppVersion=315`;
 
-// coverStory 的回應（陣列）→ { 板: [[aid, 推文數, createdAt, 標題], …]（照 JPTT 的順序）；回應裡沒有這板 ⇒ null }。
+// coverStory 的回應（陣列）→ { 板: [[aid, 推文數, createdAt, 標題], …]（照 JPTT 的順序）；回應裡沒有這板 ⇒ null，JPTT 沒有它的頭條 }。
 // 一板一段：title 的 itemKey 是「板名小寫＋Hot」，後面接 article／articleSmall，或 expandableItem（文章在它的 items 裡）。
 // 回應另外會有沒要的段，略過。
 export function parseCoverStory(data, boards) {
@@ -611,7 +615,7 @@ const HANDLERS = {
   // keep：本輪處理的板。搜尋整個失敗的板沒有 finish，頭條還是上一輪的（round 不是本輪），靠 keep 留下來。
   // job.counts 裡還有的（finish 放棄了的板）照樣寫進那板的列（detailPatch：只加不刪），下一輪不重抓，
   // 跟以前一篇一列、抓到就寫的時候一樣。
-  // 最後排 JPTT 的請求（有金鑰、沒有暫停時）：頭條和清理都先做完，不等它。job.finishedAt 等 JPTT 也做完才設。
+  // 整點開始的一輪最後排 JPTT 的請求（有金鑰、沒有暫停時）：頭條和清理都先做完，不等它。job.finishedAt 等 JPTT 也做完才設。
   async publish(_task, { job, dbSize, log, jptt, clock }) {
     const keepSec = recordKeepSec(dbSize);
     if (keepSec < RECORD_KEEP_SEC) log(`資料庫 ${Math.round(dbSize / 1e6)} MB，每輪紀錄只留 ${(keepSec / 86400).toFixed(1)} 天`);
@@ -632,7 +636,7 @@ const HANDLERS = {
         },
         { type: "pruneRecords", before: job.slot - keepSec },
       ],
-      append: jptt && !(job.jpttPausedUntil > clock()) ? jpttTasks(job) : [],
+      append: jptt && job.slot % JPTT_EVERY_SEC === 0 && !(job.jpttPausedUntil > clock()) ? jpttTasks(job) : [],
     };
   },
 
