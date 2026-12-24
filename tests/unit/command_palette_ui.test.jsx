@@ -15,6 +15,9 @@ import * as prefSync from "../../src/js/pref_sync";
 import { cloudSyncSetupRequested } from "../../src/js/cloud_sync_setup";
 import { DEFAULT_PREFS, readValuesWithDefault } from "../../src/js/pref_storage";
 import { aidToFn } from "../../src/js/aid_codec";
+// Preloads the chunk ContextMenu loads with React.lazy: otherwise the first test
+// to open the palette pays for that module graph inside waitFor's 1 s limit.
+import "../../src/components/ContextMenu/CommandPalette";
 
 vi.mock("../../src/js/pref_sync", { spy: true });
 
