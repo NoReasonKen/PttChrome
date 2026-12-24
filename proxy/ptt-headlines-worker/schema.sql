@@ -65,3 +65,12 @@ CREATE TABLE IF NOT EXISTS history (
   v TEXT NOT NULL,
   PRIMARY KEY (round, board)
 ) WITHOUT ROWID;
+
+-- JPTT 的頭條（core.js parseCoverStory），跟 history 比對用：一次請求一列，part ＝本輪第幾次請求。
+-- 沒有 API 會讀它。留的時間跟 history 一樣。
+CREATE TABLE IF NOT EXISTS history_jptt (
+  round INTEGER NOT NULL,
+  part INTEGER NOT NULL,
+  v TEXT NOT NULL,
+  PRIMARY KEY (round, part)
+) WITHOUT ROWID;

@@ -19,7 +19,7 @@ import { detailFloor } from "./core.js";
 export { jobIdle } from "./core.js";
 
 // 每輪紀錄的寫入：寫不進去也不能擋住頭條（#batch）。
-const RECORD_OPS = new Set(["history", "pruneRecords"]);
+const RECORD_OPS = new Set(["history", "historyJptt", "pruneRecords"]);
 
 export class D1Store {
   constructor(db, log = () => {}) {
@@ -250,7 +250,16 @@ export class D1Store {
         ];
       case "pruneRecords":
         // round 是主鍵的第一欄：只讀到要刪的列。
-        return [db.prepare("DELETE FROM history WHERE round < ?1").bind(op.before)];
+        return ["history", "history_jptt"].map((t) => db.prepare(`DELETE FROM ${t} WHERE round < ?1`).bind(op.before));
+      case "historyJptt":
+        return [
+          db
+            .prepare(
+              `INSERT INTO history_jptt (round, part, v) VALUES (?1, ?2, ?3)
+               ON CONFLICT (round, part) DO UPDATE SET v = excluded.v`,
+            )
+            .bind(op.round, op.part, JSON.stringify(op.v)),
+        ];
       case "job": {
         // json：tick 已經序列化過（順便記長度），不再做一次。
         const v = op.json ?? JSON.stringify(op.job);

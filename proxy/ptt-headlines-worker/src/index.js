@@ -31,6 +31,7 @@ export class Ticker extends WorkerEntrypoint {
       invocation,
       lease: lease?.token,
       careful: lease?.careful === true,
+      jpttKey: this.env.JPTT_KEY,
       store: new D1Store(this.env.DB, (m) => console.log(m)),
       log: (m) => console.log(m),
     });

@@ -11,6 +11,7 @@ export class MemoryStore {
     this.heads = new Map();
     this.popularity = new Map(); // `${board}/${slot}` → { board, slot, nuser }
     this.history = new Map(); // `${round}/${board}` → { round, board, v }
+    this.jptt = new Map(); // `${round}/${part}` → { round, part, v }（history_jptt）
     this.dbSize = undefined; // readJob 回報的資料庫大小（bytes）
     this.commits = 0;
     this.calls = []; // 方法名，依呼叫順序
@@ -110,7 +111,9 @@ export class MemoryStore {
       } else if (op.type === "history") {
         this.history.set(`${op.round}/${op.board}`, { round: op.round, board: op.board, v: structuredClone(op.v) });
       } else if (op.type === "pruneRecords") {
-        for (const [k, r] of this.history) if (r.round < op.before) this.history.delete(k);
+        for (const m of [this.history, this.jptt]) for (const [k, r] of m) if (r.round < op.before) m.delete(k);
+      } else if (op.type === "historyJptt") {
+        this.jptt.set(`${op.round}/${op.part}`, { round: op.round, part: op.part, v: structuredClone(op.v) });
       } else if (op.type === "job") {
         if (token === undefined || this.leaseUntil === token) this.job = structuredClone(op.job);
         else lost = true;

@@ -7,9 +7,9 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { tick, runTick, cronMinute, headlineSize, ROUND_SEC, DETAIL_KEEP_SEC, WINDOW_SEC, RELEASED_AFTER_KILL, RECORD_KEEP_SEC } from "../src/core.js";
 import { D1Store } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
-import { T0, siteFor, fakePtt, clockSleep, runRound } from "./fixtures.js";
+import { T0, siteFor, fakePtt, clockSleep, runRound, coverStory } from "./fixtures.js";
 
-const TABLES = ["lease", "job", "seen", "detail_board", "headline", "popularity", "history"];
+const TABLES = ["lease", "job", "seen", "detail_board", "headline", "popularity", "history", "history_jptt"];
 
 let mf;
 let raw;
@@ -410,6 +410,29 @@ describe("D1Store（本機 D1）", () => {
     expect(await all("SELECT board FROM headline ORDER BY board")).toEqual([{ board: "K" }, { board: "S" }]);
     expect(await all("SELECT board, slot FROM popularity")).toEqual([{ board: "S", slot: round - WINDOW_SEC + ROUND_SEC }]);
   });
+
+  test("history_jptt：一輪一個請求一列（插入、更新都 1 列），跟 history 一起刪舊的；跟記憶體 store 一樣", async () => {
+    const mem = new MemoryStore();
+    const db = metered(raw);
+    const withJptt = () => {
+      const ptt = fakePtt(siteFor());
+      return { fetch: async (u, init) => (u.startsWith("https://api.jpttapp.com/") ? Response.json(coverStory({ Stock: 3 })) : ptt.fetch(u, init)) };
+    };
+    await runRound(new D1Store(db), withJptt(), clockSleep(T0), { jpttKey: "k" });
+    await runRound(mem, withJptt(), clockSleep(T0), { jpttKey: "k" });
+    const rows = async () => (await raw.prepare("SELECT round, part, v FROM history_jptt ORDER BY round, part").all()).results.map((r) => ({ ...r, v: JSON.parse(r.v) }));
+    expect(await rows()).toEqual([...mem.jptt.values()]);
+    const [{ round, v }] = await rows();
+    expect(v.b).toMatchObject({ Stock: [["1Sto0001", 10], ["1Sto0002", 20], ["1Sto0003", 30]].map((x) => expect.arrayContaining(x)), Small: null });
+    expect(db.written["INSERT INTO history_jptt"]).toBe(1);
+    const op = (r, n) => ({ type: "historyJptt", round: r, part: 1, v: { t: n, b: {} } });
+    const more = [op(round, 7), op(round - RECORD_KEEP_SEC - ROUND_SEC, 8), { type: "pruneRecords", before: round - RECORD_KEEP_SEC }];
+    for (const s of [new D1Store(db), mem]) await s.commit(more);
+    expect(db.written["INSERT INTO history_jptt"]).toBe(3);
+    expect(db.written["DELETE FROM history_jptt"]).toBe(1);
+    expect((await rows()).map((r) => r.v.t)).toEqual([7]);
+    expect(await rows()).toEqual([...mem.jptt.values()]);
+  }, 30_000);
 
   test("history：重做的 finish 原地更新；publish 只刪太舊的，每列算 1 列寫入；跟記憶體 store 一樣", async () => {
     const round = 1_800_000_000;

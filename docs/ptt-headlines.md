@@ -3,7 +3,7 @@
 熱門看板的近期熱門文章（概念同 JPTT 的「頭條」），由 Cloudflare Worker 從 ptt.cc 網頁版算出。
 code：`proxy/ptt-headlines-worker/`（`src/core.js` 流程與公式、`src/store.js` D1、`src/index.js` cron＋API）。
 測試：`proxy/ptt-headlines-worker/test/`（假 ptt.cc＋記憶體 store 跑整輪；`store.test.js` 用 miniflare 的本機 D1
-跑 `D1Store` 的 SQL 並數寫入列數），CI 在 `test-integration-and-workers` job 的一個 step 跑，結果由同名收斂 job `test-ptt-headlines-worker` 回報。
+跑 `D1Store` 的 SQL 並數寫入列數；`index.test.js` 同樣用本機 D1 跑 `src/index.js`），CI 在 `test-integration-and-workers` job 的一個 step 跑，結果由同名收斂 job `test-ptt-headlines-worker` 回報。
 
 ## 原則
 
@@ -316,6 +316,33 @@ npx wrangler d1 execute ptt-headlines --remote --json --command \
 jq -r 'select(.board == "Stock") | . as $r | $r.h[] | if . >= 0 then $r.c[.][6] else $r.x[-1 - .][2] end' history.jsonl
 ```
 
+### JPTT 的頭條（`history_jptt` 表）
+
+每輪 publish 之後，抓 JPTT App 同一批看板的頭條存起來比對（`core.js` 的 `jptt` task）。介面是 App 用的 `coverStory`，不是
+公開文件，隨時可能改或拒絕我們；這份資料只是參考，壞了不影響頭條。
+
+- 只抓本輪做完 finish 的板，10 板（`JPTT_BOARDS`）一個請求、存一列。主鍵 `(round, part)`，part 是本輪第幾次請求；`v` 是
+  `{ t: 抓的時間（秒）, b: { 板: [[aid, 推文數, createdAt, 標題], …] } }`，照 JPTT 的順序；回應裡沒有的板是 `null`。
+  aid 跟 `history` 的檔名換成的文章代碼相同（`fileToAid`）。留的時間、大小保護跟 `history` 一樣。
+  一列約 20–25 KB，一輪約 5 列 ⇒ 一天約 5 MB、多寫約 240 列（滿 30 天後加上刪除約 480 列）；兩個表 30 天合計約 270 MB。
+- 每個請求自己一個 child，前面的頭條和清理都已經寫進 D1。不等 ptt.cc 的請求間隔，也不算進 `lastFetchAt` 和請求數。
+- 失敗（錯誤碼、5 秒逾時、格式不對，或 child 被中止）不重試、不停下這一分鐘、不算 ptt.cc 掛了：本輪剩下的不抓，
+  `job.errors` 記一筆，下一輪照常。401、403、429 ⇒ 24 小時內的每一輪都不抓（`job.jpttPausedUntil`，毫秒，跨輪留著）。
+  要提早恢復，在兩輪之間執行：
+  `npx wrangler d1 execute ptt-headlines --remote --command "UPDATE job SET v = json_remove(v, '$.jpttPausedUntil') WHERE id = 1"`
+- 金鑰是 Worker secret `JPTT_KEY`，沒有設 ⇒ 完全不抓、不記錯誤；要停用就 `npx wrangler secret delete JPTT_KEY`。金鑰只放在
+  請求的 header：不跟著轉址，錯誤只記固定文字或錯誤的類別名稱，不記錯誤訊息和回應內容。
+- `finishedAt` 等 JPTT 也做完才設：JPTT 的請求排在同一輪的 task 清單裡，部署腳本等 `finishedAt`，所以部署不會把它們切斷。
+  頭條在那之前就已經發布，`finishedAt` 平常晚幾秒，最慢約半分鐘（換到下一分鐘的 cron 時再多幾十秒）。
+
+匯出跟上面一樣，表換成 `history_jptt`：
+
+```bash
+npx wrangler d1 execute ptt-headlines --remote --json --command \
+  "SELECT round, part, v FROM history_jptt WHERE round >= $FROM AND round < $FROM + 21600" \
+  | jq -c '.[0].results[] | {round, part} + (.v | fromjson)' > jptt.jsonl
+```
+
 不要用 `wrangler d1 export`：匯出整個資料庫的期間 D1 不接受其他查詢，Worker 會停擺。
 
 ## API（公開、唯讀）
@@ -360,9 +387,17 @@ npx wrangler deploy
 （只有一輪的值，之後 24 小時逐漸補滿）；表裡已經有紀錄就不再做，重跑安全。新版的 hot 和 prune 都要這個表，
 所以一定要先跑 schema 再 deploy。舊版程式不看這個表，退回舊版不用動它。
 
-2026-12 新增 `history` 表（每輪紀錄）的部署：同樣先跑 `schema.sql`（只新增表），再 deploy。先 deploy 也不會壞，只是
-建表之前每次寫入都先失敗一次、沒有紀錄。舊版程式不看這個表，退回舊版不用動它（舊版不會刪舊的列，久了要手動
-`DELETE FROM history`）。
+2026-12 新增 `history`、`history_jptt` 表（每輪紀錄）和 JPTT 金鑰的部署，都在兩輪之間做：
+
+```bash
+npx wrangler d1 execute ptt-headlines --remote --file schema.sql   # 只新增表
+( set -a; . <存金鑰的檔案>; printf %s "$JPTT_KEY" | npx wrangler secret put JPTT_KEY )   # 不印出金鑰；會用目前的程式碼立刻部署一個新版本
+npx wrangler deploy
+```
+
+先 deploy 也不會壞，只是建表之前每次寫入都先失敗一次、沒有紀錄。舊版程式不看這兩個表和金鑰，退回舊版不用動它們
+（舊版不會刪舊的列，久了要手動 `DELETE FROM history`、`DELETE FROM history_jptt`）；退回也要在兩輪之間做，
+舊版不認得 `jptt` task，會重試 3 次後略過。
 
 ## 延後的改進
 
@@ -398,6 +433,9 @@ npx wrangler deploy
   32 個的上限而失敗、relay 等 child 的時間（約 28 秒）沒有限制、每分鐘的請求數接近估計的約 51 個。
 - D1 寫入列數（2026-12-16）：估計一天約 2.5–2.8 萬列，用的是本機 miniflare 的計數規則；部署一天後用
   `wrangler d1 insights` 對照。
+
+- JPTT（2026-12）：只用測試資料跑過。部署後的第一輪確認：從 Cloudflare 送出、沒有 User-Agent 的請求不會被拒絕；
+  一次要 10 板時每板都有回來（`history_jptt` 裡沒有不該有的 `null`）。
 
 ## CONFIRMED
 
