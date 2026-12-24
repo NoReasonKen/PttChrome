@@ -19,6 +19,14 @@ private-key headers, signing stores, local environment files, and actual Google
 browser API key values. Cleaning only the working copy does not clean the index.
 Remove a blocked value and stage the corrected file before committing.
 
+The pre-push hook (`scripts/scan-push.mjs`) applies the same rules, including the
+credential file names, to what each commit not yet on a remote branch adds, its
+message, and the messages of pushed annotated tags. It catches what skipped the
+commit hooks (`git commit --no-verify`) or was removed again by a later commit. If a
+named value was ever pushed anywhere, revoke it. Rewrite the commit or tag that the
+check names before pushing: a removal commit still publishes it. The local path check
+below runs in the same hook, and a push with both problems reports both.
+
 Run `yarn check:credentials` to check the entire tracked index, as the reusable CI
 unit job does. Findings show only file, line and rule; values are withheld.
 This signature check does not detect every possible credential format. Keep
@@ -28,6 +36,26 @@ Firebase browser API keys remain visible in built JavaScript. Keeping their
 values out of source supports rotation; authorization still depends on API
 restrictions, Auth, Firestore rules and App Check. The production-build regression
 uses fake inputs to verify the actual client config and exclude debug bypasses.
+
+### Local path checks
+
+A home folder path names its owner, so `scripts/scan-local-paths.mjs` blocks two
+things: a path into a real account's home folder (Linux, macOS, Windows, WSL), with
+this machine's own home folder also in the forms tools derive from it, and a tracked
+symlink whose target is absolute or leaves the repository. It checks:
+
+- `pre-commit`: the staged files;
+- `commit-msg`: the message;
+- `pre-push` (`scripts/scan-push.mjs`, with the credential check): what each commit
+  not yet on a remote branch adds, its message, and the messages of pushed tags. A path that a later commit removes is still published
+  with the earlier commit, so rewrite the commit that the check names;
+- `yarn check:local-paths`: the entire tracked index, in the CI unit job and before a
+  GitHub trial run.
+
+Findings show the file and line, or the commit, and the rule; paths are withheld.
+Write a relative path or a placeholder such as `<checkout>` instead. Accounts that name
+nobody (`node`, `runner`, `someone`) pass: `GENERIC_ACCOUNTS` in
+`scripts/local-path-patterns.mjs` lists them.
 
 ### Lint
 

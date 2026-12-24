@@ -1,0 +1,1 @@
+node scripts/scan-local-paths.mjs --message "$1"

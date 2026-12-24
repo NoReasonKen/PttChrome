@@ -49,6 +49,7 @@
     "setup": "yarn install --immutable && yarn prepare && node scripts/check-git-hooks.mjs",
     "doctor": "node scripts/doctor.mjs",
     "check:credentials": "node scripts/scan-credentials.mjs --tracked",
+    "check:local-paths": "node scripts/scan-local-paths.mjs --tracked",
     "check:lint": "oxlint",
     "prepare": "husky",
     "build": "vite build",

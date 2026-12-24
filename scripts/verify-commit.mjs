@@ -447,9 +447,10 @@ export function validate(root, checks, run = args => execute(root, args), option
 }
 
 // Nothing is pushed to the public repository before these pass on exactly the staged tree.
-// The tracked scan covers the task branch's unpublished commits, which the tree contains too.
+// The tracked scans cover the task branch's unpublished commits, which the tree contains too.
 function assertPublishable(root) {
-  for (const [script, mode] of [["edit-guard", "--staged"], ["scan-credentials", "--staged"], ["scan-credentials", "--tracked"]]) {
+  for (const [script, mode] of [["edit-guard", "--staged"], ["scan-credentials", "--staged"], ["scan-credentials", "--tracked"],
+    ["scan-local-paths", "--tracked"]]) {
     const result = spawnSync(process.execPath, [path.join(root, "scripts", `${script}.mjs`), mode], { cwd: root, stdio: "inherit" });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`${script} ${mode} rejected the staged content; nothing was pushed.`);
