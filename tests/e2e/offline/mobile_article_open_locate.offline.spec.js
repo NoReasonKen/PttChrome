@@ -536,7 +536,9 @@ async function skipFails(page, list, failure) {
   await changeArticles(page, [...goneEdits(list, [1]), ...(edits ? edits(list) : [])]);
   if (arm) await arm(page);
   await card(page).tap();
-  await expect.poll(() => page.evaluate(() => !window.__app.aidNavigation.active && window.__app.articleHold.held), { timeout: 20000 }).toBe(true);
+  // The whole pull has ended: aidNavigation is also idle between the gone row's
+  // open and the skip's open (next_article.js#_afterGone), the article held.
+  await expect.poll(() => page.evaluate(() => !window.__app.nextArticle.opening && window.__app.articleHold.held), { timeout: 20000 }).toBe(true);
   await idle(page);
   // The failure's notice, never the skip's hint.
   const hints = await recordedHints(page);
