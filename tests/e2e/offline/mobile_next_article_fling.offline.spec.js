@@ -14,7 +14,7 @@ const {
   peekCapture,
   takeCapture,
 } = require("../helpers/capture");
-const { cdp, nextFrames, touchDrag } = require("../helpers/real_input");
+const { cdp, nextFrames } = require("../helpers/real_input");
 const { readingRect, waitRectStable } = require("../helpers/layout");
 
 async function feed(page, map, cursor, col) {

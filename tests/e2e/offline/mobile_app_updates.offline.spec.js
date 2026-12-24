@@ -115,7 +115,6 @@ test('a proactive update prompt opens About at the update controls without sendi
   await collectPttBytes(page);
   await prompt.getByRole('button', { name: await text(page, 'about_update_view'), exact: true }).tap();
   await expect(page.locator('.PrefModal')).toBeVisible();
-  const update = page.locator('.PrefModal');
   const offer = page.locator('[data-app-update-offer]');
   await expect(offer.getByText('手機版更新摘要。', { exact: true })).toBeVisible();
   expect(await sentPtt(page)).toBe('');

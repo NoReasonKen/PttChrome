@@ -26,7 +26,7 @@ const {
   listRests, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS } = require('../usage/journey');
-const { openBoard, expectArticleList, leaving, backToList } = require('../usage/article_journeys');
+const { expectArticleList, leaving, backToList } = require('../usage/article_journeys');
 const { choicesShown, readerHasRowMatching } = require('../usage/page_predicates');
 
 const LARGE = 3000;

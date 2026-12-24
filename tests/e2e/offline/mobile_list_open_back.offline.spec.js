@@ -55,7 +55,6 @@ function seesBoards(names) {
 
 // The card of article `title` on the list on top: the real list, or the
 // list a Back revealed while PTT has not answered yet.
-const articleCard = (page, title) => page.locator(`${MAIN} .listCard, ${ANY_LAYER} .listCard`).filter({ hasText: title }).first();
 const topic = id => `${BOARD} topic ${id}`;
 
 // The board's article list, opened from the class's board list, which stays
