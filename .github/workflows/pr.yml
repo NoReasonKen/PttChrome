@@ -1,6 +1,8 @@
 name: PR Test
 
-# PR 只跑 test 確保沒問題，不 build/deploy。test 定義共用 test.yml（reusable workflow）。
+# Every test of test.yml (shared with deploy.yml), a production build included (test-unit).
+# Nothing is deployed. After the merge, deploy.yml relies on this result when the files are
+# the same and runs no tests of its own (scripts/tested-tree.mjs).
 on:
   pull_request:
     branches: [dev]

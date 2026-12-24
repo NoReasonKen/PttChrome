@@ -9,11 +9,13 @@
 //   4. A load reached from the load-failure page (重新載入, or an external article link while
 //      it shows) leaves no history under the reading page, so Back before any touch still asks
 //      the page instead of leaving it for the blank error-page entry (#392).
+//   5. Home and reopening from the launcher does not raise the keyboard: #t keeps its focus
+//      but is read-only, so Android sees no text field. The keyboard button still raises it.
 // 網頁是 host 的 dev server（APK 的 dev server 模式，fixtures.js#apk），PTT 連線是離線重放
 // （stub 攔 APK 本機 proxy 那條 ws://127.0.0.1:<port>/bbs/<token>）。
 // 密碼管理員／Google 登入 bridge 沒有測：模擬器上沒有 Google 帳號與已存密碼。
 const { test, expect, webviewOrigin, DEV_URL } = require('./fixtures');
-const { parseResumedPackage, parseResumedActivity, toDevicePoint } = require('./android_env');
+const { parseResumedPackage, parseResumedActivity, parseImeAutoShows, toDevicePoint } = require('./android_env');
 const {
   article,
   byKey,
@@ -43,9 +45,11 @@ const sameDocument = (page) =>
 const kbInset = (page) =>
   page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--vv-kb-inset')) || 0);
 
-async function bringBack(apk) {
+async function bringBack(apk, { launcher = false } = {}) {
   // singleTask ⇒ 叫回既有的那個 Activity（不新建、不重載）。
-  const started = String(await apk.device.shell(`am start -n ${apk.activity}`));
+  // `launcher`: the intent an app icon sends, a forward navigation into the window.
+  const intent = launcher ? '-a android.intent.action.MAIN -c android.intent.category.LAUNCHER ' : '';
+  const started = String(await apk.device.shell(`am start ${intent}-n ${apk.activity}`));
   await expect
     .poll(() => resumedPackage(apk.device), { timeout: 15000 })
     .toBe(apk.pkg)
@@ -203,6 +207,45 @@ test.describe('Android APK：返回鍵、外部連結、軟鍵盤（真觸控／
     await tap(page, device, byKey('Escape'));
     await expect.poll(() => sentText(page)).toContain('\x1b');
     expect(await sentText(page)).toBe('\x1b');
+  });
+
+  test('Home and back from the launcher: #t stays focused and read-only, the keyboard stays down', async ({ apk }) => {
+    test.setTimeout(150000);
+    const { device, page } = apk;
+    await openScreen(page, PREFS, { reload: true });
+    await recordTouches(page);
+    await page.evaluate(() => {
+      window.__sameDocument = true;
+    });
+    const terminal = () =>
+      page.evaluate(() => {
+        const t = document.getElementById('t');
+        return { focused: document.hasFocus() && document.activeElement === t, readOnly: t.readOnly };
+      });
+    const autoShows = async () => {
+      const dump = String(await device.shell('dumpsys input_method'));
+      // Without the history the comparison below would pass on nothing.
+      expect(dump).toContain('mImeTrackerService#History');
+      return parseImeAutoShows(dump, apk.pkg);
+    };
+
+    await tap(page, device, 'blank-terminal');
+    await expect.poll(terminal).toEqual({ focused: true, readOnly: true });
+    const before = await autoShows();
+
+    await keyevent(device, 'KEYCODE_HOME');
+    await expect.poll(() => resumedPackage(device), { timeout: 15000 }).not.toBe(apk.pkg);
+    await bringBack(apk, { launcher: true });
+    // Android decides about the keyboard as the window gains focus, before the page hears of it.
+    await expect.poll(terminal, { timeout: 10000 }).toEqual({ focused: true, readOnly: true });
+    expect((await autoShows()).filter((id) => !before.includes(id))).toEqual([]);
+    expect(await kbInset(page)).toBe(0);
+    expect(await sameDocument(page)).toBe(true);
+
+    // This device does raise a keyboard when asked, so its staying down above means something.
+    await tap(page, device, byKey('__keys'));
+    await tap(page, device, byKey('__keyboard'));
+    await expect.poll(() => kbInset(page), { timeout: 10000 }).toBeGreaterThan(100);
   });
 });
 

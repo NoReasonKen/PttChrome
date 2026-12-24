@@ -80,7 +80,8 @@ describe('startAidJump', () => {
     const core = coreWith();
     startAidJump(core, '1AbCdEfG');
     const [, , end, opts] = core.aidNavigation.selectArticle.mock.calls[0];
-    expect(opts).toMatchObject({ forList: true, failure: expect.stringContaining('#1AbCdEfG') });
+    expect(opts.forList).toBe(true);
+    expect(opts.failure()).toContain('#1AbCdEfG');
     end({ ok: false, held: true });
     expect(core.view.flashListHint).not.toHaveBeenCalled();
   });

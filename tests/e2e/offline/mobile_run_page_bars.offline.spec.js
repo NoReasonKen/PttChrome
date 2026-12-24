@@ -12,7 +12,7 @@
 const { test, expect } = require('@playwright/test');
 const {
   bootPhonePtt, readerSees, pageSees, homeSees, appBar, tapAt, tapCard, cardWith, pttWhere, quiet,
-  holdPtt, releasePtt, androidBack, holdFrom, pullToRefresh, scrollToTop, scrollToEnd
+  holdPtt, releasePtt, androidBack, holdFrom, stopLimits, pullToRefresh, scrollToTop, scrollToEnd, swipeBack
 } = require('../helpers/phone_ptt');
 const { recordBars, barStates, expectBarsKept, expectBarsPassTo } = require('../helpers/page_bars');
 
@@ -90,10 +90,10 @@ async function jumpByCode(page, text) {
   await input.press('Enter');
 }
 
-// PTT's answers wait for the test, however slow the machine: the jump's own
-// time limits (about 1.4 s a step) do not end it meanwhile.
-async function holdPttUntimed(page) {
-  await page.evaluate(() => { window.__app.commandQueue._timedOut = () => {}; });
+// PTT's answers wait for the test, however slow the machine: the app's own
+// limits wait with them.
+async function holdPttUnlimited(page) {
+  await stopLimits(page);
   await holdPtt(page);
 }
 
@@ -118,7 +118,7 @@ for (const slow of [false, true]) {
         await boot(page);
         await FROM[from](page);
         const code = await codeOn(page, on, 6, true);
-        if (slow) await holdPttUntimed(page);
+        if (slow) await holdPttUnlimited(page);
         await jumpByCode(page, text(code));
         if (slow) await answerOneByOne(page);
         await noticed(page, code);
@@ -161,7 +161,7 @@ for (const from of ['the list', 'an article']) {
 async function midJump(page) {
   await boot(page);
   const code = await codeOn(page, 'Plain', 6, true);
-  await holdPttUntimed(page);
+  await holdPttUnlimited(page);
   await jumpByCode(page, `#${code}`);
   // PTT's search prompt over the list, then the wait for its answer.
   await expect.poll(async () => {
@@ -170,6 +170,9 @@ async function midJump(page) {
     if (now.held) await releasePtt(page, { thenHold: true });
     return false;
   }, { timeout: 15000, intervals: [120] }).toBe(true);
+  // The sheet the code was typed in takes the taps over the toolbar until its
+  // closing animation ends (#477).
+  await expect(page.locator('.mobileSheet, .mantine-Drawer-overlay')).toHaveCount(0);
   return code;
 }
 
@@ -219,6 +222,44 @@ test(`a jump PTT does not answer in time, ${silent}, leaves the list as it was, 
   await expect.poll(() => pageSees(page), { timeout: 15000 }).toContain(`Body of article ${SIZE}`);
 });
 
+// An article stays held after such a jump, and a swipe right leaves it (#455).
+test('an article held after a jump PTT did not answer, swiped right: its list shows, with the list\'s own bars', async ({ page }) => {
+  await boot(page);
+  await FROM['an article'](page);
+  const code = await codeOn(page, 'Plain', 6, true);
+  await holdFrom(page, { sent: '^#' });
+  await jumpByCode(page, `#${code}`);
+  await expect.poll(() => page.evaluate(() => window.__app.articleHold.held), { timeout: 15000 }).toBe(true);
+  await quiet(page);
+  await swipeBack(page);
+  await expect.poll(async () => (await readerSees(page)).rows.some(r => r.includes('Plain topic')), { timeout: 5000 }).toBe(true);
+  await releasePtt(page);
+  await settled(page);
+  // PTT's late answer is its message box over the list; a pull brings PTT back.
+  await scrollToTop(page);
+  await pullToRefresh(page);
+  await expect.poll(() => pttWhere(page), { timeout: 15000 }).toEqual(expect.objectContaining({ surface: 'articleList', board: 'Plain' }));
+  await settled(page);
+  const states = await expectBarsPassTo(page, 'Plain', 'a held article swiped away');
+  expect(states.at(-1).slots).toEqual(LIST_SLOTS);
+  expect(states.at(-1).off, 'no entry stays greyed').toEqual([]);
+});
+
+test('an article a jump found, swiped right as soon as it shows: the article left shows, with its own bars', async ({ page }) => {
+  await boot(page);
+  await FROM['an article'](page);
+  const code = await codeOn(page, 'Other', 6, false);
+  await jumpByCode(page, `Other #${code}`);
+  await expect.poll(() => pageSees(page), { timeout: 15000 }).toContain('Body of article 7');
+  await recordBars(page);
+  await swipeBack(page);
+  await expect.poll(() => pageSees(page), { timeout: 15000 }).toContain(`Body of article ${SIZE}`);
+  await expect.poll(() => pttWhere(page), { timeout: 15000 }).toEqual(expect.objectContaining({ surface: 'article', board: 'Plain' }));
+  await settled(page);
+  const states = await expectBarsPassTo(page, `Plain topic ${SIZE}`, 'an article a jump found swiped away');
+  expect(states.at(-1).off, 'no entry stays greyed').toEqual([]);
+});
+
 test('the connection closing during a jump gives the entries back', async ({ page }) => {
   await midJump(page);
   await page.evaluate(() => window.__stubWS.close());
@@ -255,7 +296,7 @@ for (const slow of [false, true]) {
   test(`a link to a missing article of the board shown keeps the list's bars${slow ? ', PTT answering one screen at a time' : ''}`, async ({ page }) => {
     await boot(page);
     const code = await codeOn(page, 'Plain', 6, true);
-    if (slow) await holdPttUntimed(page);
+    if (slow) await holdPttUnlimited(page);
     await recordBars(page);
     await link(page, 'Plain', code);
     if (slow) {

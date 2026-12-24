@@ -90,7 +90,7 @@ export function startAidJump(core, text) {
     if (result.ok || result.held) return;
     core.listSession.restoreSelection?.(origin);
     flash(core, i18n(result.missed ? 'aidJump_notFound' : 'aidJump_failed').replace('{0}', '#' + target.aid));
-  }, { forList: true, failure: i18n('aidJump_unanswered').replace('{0}', '#' + target.aid) });
+  }, { forList: true, failure: () => i18n('aidJump_unanswered').replace('{0}', '#' + target.aid) });
   if (!started) flash(core, i18n('aidJump_failed').replace('{0}', '#' + target.aid));
   return started;
 }

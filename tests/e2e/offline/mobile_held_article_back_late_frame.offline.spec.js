@@ -13,7 +13,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootThreadBoard, listActive, sent } = require('../helpers/thread_jump');
-const { revealArticleDrawer } = require('../helpers/article_gestures');
+const { revealArticleDrawer, beginArticleTouch } = require('../helpers/article_gestures');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { startTrace, attachTrace } = require('../helpers/debug_trace');
 
@@ -118,6 +118,43 @@ for (const [listName, list] of Object.entries(LISTS)) {
     await endsOnList(page, list, sentBefore);
   });
 }
+
+// The Back by a swipe right on the next article's veil (#455): the finger is
+// on the page while the open waits, PTT's answers held, and lifts past half
+// the screen; the jump's answer arrives as the page slides away, the redraw
+// as the slide ends.
+test('a swipe right on the next article\'s veil: PTT\'s second answer arrives as the slide ends', async ({ page }) => {
+  const list = LISTS['author search results'];
+  await list.read(page);
+  await idle(page);
+  await recordHints(page);
+  await startTrace(page);
+  await asSlideEnds(page);
+  const sentBefore = await page.evaluate(async () => {
+    const app = window.__app;
+    const deliver = app.onData.bind(app);
+    const held = [];
+    const keys = window.__threadSent;
+    const from = keys.length;
+    const jumped = () => keys.slice(from).findIndex(k => /^\d+\r/.test(k));
+    app.onData = data => (jumped() < 0 ? deliver(data) : held.push(data));
+    window.__late = () => { app.onData = deliver; while (held.length) deliver(held.shift()); };
+    app.nextArticle.openFromPull();
+    while (held.length < 2) await new Promise(resolve => requestAnimationFrame(resolve));
+    const leaving = () => {
+      if (!app.articleGestures.exitUnderlay) return void requestAnimationFrame(leaving);
+      deliver(held.shift());
+    };
+    requestAnimationFrame(leaving);
+    return keys.length;
+  });
+  const { width, height } = page.viewportSize();
+  const y = Math.round(height / 2);
+  const contact = await beginArticleTouch(page, { x: 40, y }, { virtualClock: true });
+  for (const share of [0.1, 0.4, 0.8]) await contact.move({ x: 40 + Math.round(width * share), y });
+  await contact.release();
+  await endsOnList(page, list, sentBefore);
+});
 
 // The other way an article is held over its list: the open failed.
 test('Back from an article held after its next one was gone: a redraw arrives as the slide ends', async ({ page }) => {

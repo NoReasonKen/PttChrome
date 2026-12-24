@@ -369,7 +369,7 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   this._jumpPresentation = null;
   // The run in flight reports its end to its caller alone (selectArticle's quiet).
   this._quietEnd = false;
-  // What the list the run in flight started over says when PTT does not answer.
+  // Gives what the list the run in flight started over says when PTT does not answer.
   this._listFailure = null;
   // The walk back under a page a missing article left in place (#461):
   // `_missedBack` while it starts, `_quietBack` while it runs.
@@ -411,7 +411,7 @@ AidNavigation.prototype = {
     // A jump the list keeps its page for (selectArticle) holds the list with
     // its message when PTT did not get back to it.
     if (!this._abandoned && recordFor(this._core).releaseExternal(extra.landed ? { landed: true, unchanged: true }
-      : this._listFailure ? { failed: { reason: msg, message: this._listFailure } } : undefined)) extra.held = true;
+      : this._listFailure ? { failed: { reason: msg, message: this._listFailure() } } : undefined)) extra.held = true;
     // A run started over an easy-reading article leaves the reader on it, held
     // (#209): the frames it held still show that article. Elsewhere PTT's
     // screen is shown as it is.
@@ -944,7 +944,7 @@ AidNavigation.prototype = {
 
   // Select a stable article identity in the full board list without opening
   // it. Search shortcuts need its native header for same-thread matching.
-  // opts.failure: what the list says when PTT does not answer; it is held
+  // opts.failure: gives what the list says when PTT does not answer; it is held
   // then, and the end says so (`held`).
   // opts.forList: the easy-reading list's jump by code (#253). The caller
   // tells the reader how it went, so this run flashes no failure or "entered

@@ -18,7 +18,7 @@
 const { test, expect } = require('@playwright/test');
 const {
   bootPhonePtt, readerSees, pageSees, homeSees, appBar, tapAt, tapCard, cardWith, pttWhere, quiet, swipeList, listRests, scrollToEnd, scrollToTop,
-  topRow, pullToRefresh, holdFrom, heldAnswers, releasePtt, ANY_LAYER, MAIN
+  topRow, pullToRefresh, holdFrom, stopLimits, heldAnswers, releasePtt, ANY_LAYER, MAIN
 } = require('../helpers/phone_ptt');
 const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 
@@ -27,9 +27,11 @@ const BOARDS = ['Full', 'Kept', 'Stars', 'Plain'];
 const WORLD = {
   home: { favorites: BOARDS },
   boards: {
-    // Enough pages that no place near the end is near the top too, whose
-    // reading ahead would take PTT away from the ★ rows.
-    Full: { pages: 5, pinned: STARS, kept: -100 },
+    // Scrolled back a little from its end, the list must not read ahead at its
+    // top (within two pages of the first row held), which would take PTT away
+    // from the ★ rows: it is entered three pages and more before its end, so
+    // the page entered alone is far enough, whatever was read in since.
+    Full: { pages: 5, pinned: STARS, kept: -140 },
     Kept: { pages: 2, pinned: STARS, kept: 1 },
     Stars: { size: 0, pinned: STARS }
   },
@@ -253,6 +255,7 @@ test('entering a board PTT kept on the page of ★ rows: the loading page, one p
   await boot(page);
   await recordSends(page);
   const from = await markStep(page);
+  await stopLimits(page);
   await holdFrom(page, { sent: '\\x1b\\[5~' });
   await tapAt(page, page.locator('#homeDashboard [data-home-board="Kept"]'));
   await expect.poll(() => heldAnswers(page), { timeout: 15000 }).toBeGreaterThan(0);
@@ -268,10 +271,13 @@ test('entering a board PTT kept on the page of ★ rows: the loading page, one p
 });
 
 // PTT may take seconds to answer: the reader's Back never waits for it, and
-// no key of theirs reaches PTT between the Page Up and its answer.
+// no key of theirs reaches PTT between the Page Up and its answer. The app's
+// own limit on the Page Up (under a second) waits too (stopLimits): past it
+// the Back goes to PTT.
 test('Back while the page before is on its way, entering from the dashboard: the dashboard at once, and PTT follows once it answers', async ({ page }) => {
   await boot(page);
   await recordSends(page);
+  await stopLimits(page);
   await holdFrom(page, { sent: '\\x1b\\[5~' });
   await tapAt(page, page.locator('#homeDashboard [data-home-board="Kept"]'));
   await expect.poll(() => heldAnswers(page), { timeout: 15000 }).toBeGreaterThan(0);
@@ -294,6 +300,7 @@ test('a Back and a key while the page before is on its way, no list held: the Ba
   await expect.poll(() => pageSees(page), { timeout: 15000 }).toContain(`Body of article ${id}`);
   await settled(page);
   await recordSends(page);
+  await stopLimits(page);
   await holdFrom(page, { sent: '\\x1b\\[5~' });
   await systemBack(page);
   await expect.poll(() => heldAnswers(page), { timeout: 15000 }).toBeGreaterThan(0);

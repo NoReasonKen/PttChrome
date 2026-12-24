@@ -6,6 +6,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { findCassettes, bootOffline, replayCassette, waitScreenSettled } = require('../helpers/replay');
 const { waitRectStable, waitPreviewsSettled } = require('../helpers/layout');
+const { pasteText } = require('../helpers/real_input');
 
 const articles = findCassettes('article');
 
@@ -13,6 +14,7 @@ const inputMode = (page) => page.evaluate(() => document.getElementById('t').get
 const focusedIsT = (page) => page.evaluate(() => document.activeElement === document.getElementById('t'));
 const scrollTop = (page) => page.evaluate(() => window.__app.view.mainDisplay.scrollTop);
 const byKey = (page, k) => page.locator(`[data-key="${k}"]`);
+const readOnlyT = (page) => page.evaluate(() => document.getElementById('t').readOnly);
 
 async function collectSent(page) {
   await page.evaluate(() => {
@@ -60,6 +62,10 @@ const lastRowBottom = (page) =>
     const r = rows[rows.length - 1].getBoundingClientRect();
     return r.bottom;
   });
+
+// The first cases start on a cold dev server; on one CPU core that alone can take
+// most of the default 60 s.
+test.describe.configure({ timeout: 120000 });
 
 test.describe('手機底部工具列（離線重放）', () => {
   test('裝置偵測：模擬手機 ⇒ mobile 模式、#t inputmode=none、工具列常駐、面板收起', async ({ page }) => {
@@ -152,6 +158,50 @@ test.describe('手機底部工具列（離線重放）', () => {
     await expect.poll(() => sentText(page)).toBe('\x10');
     await expect(byKey(page, '__ctrl')).toHaveAttribute('aria-pressed', 'false');
     expect(await focusedIsT(page)).toBe(true);
+  });
+
+  // A focused text field makes Android raise the keyboard on return to the app
+  // (tests/e2e/android/apk.android.spec.js), so #t is read-only until the reader
+  // types. A hardware keyboard must not lose its first key to that.
+  test('a tap leaves #t focused and read-only', async ({ page }) => {
+    await bootOffline(page, ptt);
+    await ptt.applyPrefs(page, { enableEasyReading: false });
+    await drawArticleList(page);
+    const box = await page.locator('#mainContainer').boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 4);
+    await expect.poll(() => focusedIsT(page)).toBe(true);
+    expect(await readOnlyT(page)).toBe(true);
+    expect(await inputMode(page)).toBe('none');
+  });
+
+  for (const [key, bytes] of [['p', 'p'], ['Enter', '\r'], ['ArrowDown', '\x1b[B']]) {
+    test(`hardware keyboard: a first ${key} is sent once and #t turns editable`, async ({ page }) => {
+      await bootOffline(page, ptt);
+      await ptt.applyPrefs(page, { enableEasyReading: false });
+      await drawArticleList(page);
+      await page.evaluate(() => window.__app.setInputAreaFocus());
+      expect(await readOnlyT(page)).toBe(true);
+      await collectSent(page);
+      await page.keyboard.press(key);
+      await expect.poll(() => sentText(page)).toBe(bytes);
+      expect(await readOnlyT(page)).toBe(false);
+      // A later key is the fence: a second copy of the first would precede it.
+      await page.keyboard.press('q');
+      await expect.poll(() => sentText(page)).toBe(bytes + 'q');
+    });
+  }
+
+  test('hardware keyboard: a first Ctrl+V pastes once', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await bootOffline(page, ptt);
+    await ptt.applyPrefs(page, { enableEasyReading: false });
+    await drawArticleList(page);
+    expect(await readOnlyT(page)).toBe(true);
+    await collectSent(page);
+    await pasteText(page, 'pasted');
+    await expect.poll(() => sentText(page)).toBe('pasted');
+    await page.keyboard.press('q');
+    await expect.poll(() => sentText(page)).toBe('pastedq');
   });
 
   test('文章列表：發文按鈕送 ^P（Alt remap，不叫出瀏覽器列印）', async ({ page }) => {
