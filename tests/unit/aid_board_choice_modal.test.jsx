@@ -21,6 +21,9 @@ import ContextMenu from "../../src/components/ContextMenu";
 import { setupI18n, i18n } from "../../src/js/i18n";
 import { DEFAULT_PREFS } from "../../src/js/pref_storage";
 import { readSearchHistory, searchHistoryOrder } from "../../src/js/search_history";
+// Preloads the chunk ContextMenu loads with React.lazy: otherwise the first test
+// to open the search dialog pays for that module graph inside findByText's 1 s limit.
+import "../../src/components/ContextMenu/SearchModal";
 
 vi.mock("../../src/js/pref_sync", () => ({
   canSync: vi.fn(() => false),
