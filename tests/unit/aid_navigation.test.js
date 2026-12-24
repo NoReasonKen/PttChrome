@@ -590,7 +590,6 @@ describe("AidNavigation 非 READING context（站內信／精華區）", () => {
 // 刪文會位移）→ board（只回列表不開文，靠 pttbbs getkeep 的游標記憶）。
 // ---------------------------------------------------------------------------
 describe("AidNavigation 返回", () => {
-  const ESC_LEFT = "\x1b[D\f";
   // 正向跳轉的第 0 步（Q）問到的「本篇自己的 AID」——返回唯一會開文的錨點。
   const ORIGIN = "1gOrigAA";
 

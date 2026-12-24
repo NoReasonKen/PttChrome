@@ -1640,7 +1640,7 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
 
     // The main menu's Talk item stays refused: the dashboard is the way in.
     test("the main menu's T key is still refused", () => {
-      const { home, show, enqueued, key } = makeCore();
+      const { show, enqueued, key } = makeCore();
       show(mainMenu());
       expect(key("T")).toBe(true);
       expect(key("t")).toBe(true);

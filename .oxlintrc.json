@@ -1,0 +1,73 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Two rules only, for mistakes no other check reports: a misspelled name and
+  // a leftover import or variable. Globals are declared here by folder.
+  "plugins": [],
+  "categories": {
+    "correctness": "off",
+    "suspicious": "off",
+    "pedantic": "off",
+    "perf": "off",
+    "style": "off",
+    "restriction": "off",
+    "nursery": "off"
+  },
+  "rules": {
+    "no-undef": "error",
+    "no-unused-vars": [
+      "error",
+      {
+        "vars": "all",
+        "varsIgnorePattern": "^_",
+        "destructuredArrayIgnorePattern": "^_",
+        "args": "none",
+        "caughtErrors": "none",
+        "ignoreRestSiblings": true
+      }
+    ]
+  },
+  // PTT's source, build output and vendored or generated assets.
+  "ignorePatterns": ["3rd_script/**", "android/**", "dist/**"],
+  "env": { "builtin": true },
+  "overrides": [
+    {
+      // `lib`: the Big5 tables main.jsx puts on window. `process.env.*`: replaced
+      // at build time by `define` in vite.config.mjs.
+      "files": ["src/**"],
+      "env": { "browser": true },
+      "globals": { "lib": "readonly", "process": "readonly" }
+    },
+    {
+      "files": [
+        "scripts/**",
+        "src/conv/**",
+        "proxy/*/scripts/**",
+        "tools/ptt-src-screens/**",
+        "playwright*.config.js",
+        "postcss.config.cjs",
+        "vite.config.mjs",
+        "vitest.config.mjs"
+      ],
+      "env": { "node": true }
+    },
+    {
+      // Unit tests run in Node or a real browser; `globals: true` in vitest.config.mjs.
+      "files": ["tests/unit/**", "tests/integration/**", "proxy/*/test/**"],
+      "env": { "node": true, "browser": true, "vitest": true }
+    },
+    {
+      // Specs run in Node and pass callbacks that run in the page.
+      "files": ["tests/e2e/**", "tools/*.js"],
+      "env": { "node": true, "browser": true }
+    },
+    {
+      "files": ["public/sw.js"],
+      "env": { "serviceworker": true }
+    },
+    {
+      // Cloudflare Workers.
+      "files": ["proxy/*/src/**"],
+      "env": { "serviceworker": true }
+    }
+  ]
+}
