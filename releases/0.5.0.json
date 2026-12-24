@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "version": "0.5.0",
   "tag": "android-fork-v0.5.0",
-  "publishedAt": null,
+  "publishedAt": "2026-12-24T14:25:49Z",
   "previousRelease": {
     "version": "0.4.0",
     "sourceCommit": "e512986a9ab07bc962048ffd33692e4d8d1c8f79"
@@ -1225,5 +1225,7 @@
       "sha": "c0465ca425bcba904a3edb2ce9511ab35d37c914",
       "subject": "Keep the reader's page after a missed jump by code, and lists on a page of pinned rows (#461, #478, #481) (#489)"
     }
-  ]
+  ],
+  "sourceCommit": "0cf66992af0fbb72ce81c5a7a336efbee4550871",
+  "versionCode": 50
 }
