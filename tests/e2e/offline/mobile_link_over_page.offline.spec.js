@@ -195,9 +195,9 @@ const WORLD = {
   boardSize: 30, latency: 30, home: { favorites: ['Mine', 'Target'] },
   lists: { 'Group001 分類001': ['Mine'], 'Group002 分類002': ['Target'] }
 };
-// A link keeps only an article list or an article under its article
-// (aid_navigation.js#startExternal): over 分組討論區 and the online user list
-// Back shows the linked article's board, with no page open over them as well.
+// A link keeps only an article list or an article under its article: over
+// 分組討論區 and the online user list Back shows the linked article's board,
+// with no page open over them as well. Until #564 keeps those lists too.
 const HELPS = {
   'a board\'s list': { below: 'Mine topic', open: page => openFavorite(page, 'Mine') },
   '分組討論區': {

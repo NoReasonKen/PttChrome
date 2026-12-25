@@ -510,8 +510,9 @@ function pttModel(opts) {
   ].map((t, i) => at(2 + i) + t).join('') +
     at(rowsNow()) + '\x1b[1;34;44m' + '▄'.repeat(15) + ' \x1b[37m請按任意鍵繼續\x1b[34m ' + '▄'.repeat(15) + OFF + at(rowsNow(), 80);
   const onUserPrompt = token => {
-    state.typed += token.replace('\r', '');
-    if (!token.endsWith('\r')) return;
+    const entered = token.endsWith('\r');
+    state.typed += entered ? token.slice(0, -1) : token;
+    if (!entered) return;
     state.queryUser = USERS.find(id => id === state.typed.toLowerCase()) || null;
     state.typed = '';
     state.surface = state.queryUser ? 'userQuery' : 'userList';
