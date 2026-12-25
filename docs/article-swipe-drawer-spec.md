@@ -203,6 +203,7 @@ Until then:
 A page that slides back into its place after a short swipe, and the loading page of a failed open sliding out, end their slide at once when the page that shows is touched or a Back is made; that input counts.
 
 A link opened in the app (`#Board/AID`) is not a Back, although the browser reports both the same way (`history_back_guard.js`).
+A page or sheet that holds PTT leaves for it first, by its own way out, and the linked article opens over the page below ([deep links](deep-link.md)).
 
 An in-session disconnect keeps the stack ([#348](https://github.com/NoReasonKen/PttChrome/issues/348)): when the page shown has a page address and a live layer below it (an article or a full article list opened over kept pages, or a Back still being answered), the reader stays on that page under the connection alert with every layer below it, with no message.
 A Back meanwhile reveals the next layer at once and sends nothing.

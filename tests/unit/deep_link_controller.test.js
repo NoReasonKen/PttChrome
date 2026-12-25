@@ -5,6 +5,7 @@
 
 import { DeepLinkController } from "../../src/js/deep_link_controller";
 import { parseDeepLink } from "../../src/js/deep_link";
+import { i18n } from "../../src/js/i18n";
 
 const TARGET = { board: "Gossiping", aid: "1gIeu-3A" };
 // 分享連結的正規形式是檔名形式（#<Board>/M.<v1>.A.<v2>.html），不是短碼。
@@ -767,5 +768,122 @@ describe("copying the link over an easy-reading article", () => {
     h.nav.queries[0].onDone({ aid: "1gIeu-3A", board: "movie" });
     expect(reopens).toEqual([undefined]);
     expect(hold.fail).not.toHaveBeenCalled();
+  });
+});
+
+// A page or a sheet that holds PTT on a screen of its own (page_hold.js, #560).
+describe("a page over easy reading holds PTT", () => {
+  const SECOND = { board: "Test", aid: "1gIeu-4A" };
+  function overPage() {
+    const h = makeHarness();
+    h.arriveAtMainMenu();
+    h.busy = [];
+    h.waiting = null;
+    h.sheets = 0;
+    h.core.holdBusy = on => h.busy.push(on);
+    h.core.dismissTopSheet = () => { h.sheets++; };
+    h.core.pageHold = {
+      held: true,
+      leave(done) { if (this.held) h.waiting = done; return this.held; },
+      cancel() { h.waiting = null; }
+    };
+    // PTT is on the page below, or the page could not leave.
+    h.left = ok => {
+      const done = h.waiting;
+      h.waiting = null;
+      h.core.pageHold.held = !ok;
+      done(ok);
+    };
+    return h;
+  }
+
+  test("the jump waits until the page has left; the progress bar shows, nothing is said about logging in", () => {
+    const h = overPage();
+    expect(h.ctl.request(TARGET)).toBe("leaving");
+    expect(h.nav.externalCalls).toEqual([]);
+    expect(h.busy).toEqual([true]);
+    expect(h.hints).toEqual([]);
+    expect(h.ctl.hasPending()).toBe(true);
+    h.settle();
+    expect(h.nav.externalCalls).toEqual([]);
+    h.left(true);
+    expect(h.busy).toEqual([true, false]);
+    expect(h.nav.externalCalls).toEqual([{ aid: TARGET.aid, board: TARGET.board }]);
+    expect(h.ctl.hasPending()).toBe(false);
+  });
+
+  test("over an article the jump starts from that article", () => {
+    const h = overPage();
+    h.termBuf.startedEasyReading = true;
+    h.ctl.request(TARGET);
+    h.left(true);
+    expect(h.nav.startCalls).toEqual([{ aid: TARGET.aid, board: TARGET.board }]);
+  });
+
+  test("a second link replaces the first", () => {
+    const h = overPage();
+    h.ctl.request(TARGET);
+    h.ctl.request(SECOND);
+    h.left(true);
+    expect(h.nav.externalCalls).toEqual([{ aid: SECOND.aid, board: SECOND.board }]);
+    expect(h.busy).toEqual([true, false]);
+  });
+
+  test("a page that could not leave: one message, and the link never opens by itself", () => {
+    const h = overPage();
+    h.ctl.request(TARGET);
+    h.left(false);
+    expect(h.hints).toEqual([i18n("deepLink_notOpened")]);
+    expect(h.busy).toEqual([true, false]);
+    expect(h.ctl.hasPending()).toBe(false);
+    h.core.pageHold.held = false;
+    h.settle();
+    h.arriveAtMainMenu();
+    expect(h.nav.externalCalls).toEqual([]);
+  });
+
+  test("an article held after a failure: the link says to refresh first, and nothing is sent", () => {
+    const h = overPage();
+    h.ctl.request(TARGET);
+    h.core.articleHold = { held: true };
+    h.left(false);
+    expect(h.hints).toEqual([i18n("deepLink_heldArticle")]);
+    h.core.pageHold.held = false;
+    expect(h.ctl.request(TARGET)).toBe("held");
+    expect(h.hints).toEqual([i18n("deepLink_heldArticle"), i18n("deepLink_heldArticle")]);
+    expect(h.nav.externalCalls.concat(h.nav.startCalls)).toEqual([]);
+    expect(h.ctl.hasPending()).toBe(false);
+  });
+
+  test("a lost connection drops the link", () => {
+    const h = overPage();
+    h.ctl.request(TARGET);
+    h.ctl.reset();
+    expect(h.waiting).toBeNull();
+    expect(h.busy).toEqual([true, false]);
+    expect(h.ctl.hasPending()).toBe(false);
+    h.arriveAtMainMenu();
+    expect(h.nav.externalCalls).toEqual([]);
+  });
+
+  test("a link kept until the login waits for the page as well", () => {
+    const h = overPage();
+    h.ctl.reset();
+    h.termBuf.row0 = "";
+    expect(h.ctl.request(TARGET)).toBe("pending");
+    h.arriveAtMainMenu();
+    expect(h.nav.externalCalls).toEqual([]);
+    h.left(true);
+    expect(h.nav.externalCalls).toEqual([{ aid: TARGET.aid, board: TARGET.board }]);
+  });
+
+  test("a sheet that holds no PTT screen closes for a link, not for a jump the reader made in the app", () => {
+    const h = overPage();
+    h.core.pageHold.held = false;
+    h.ctl.request(TARGET, { source: "app" });
+    expect(h.sheets).toBe(0);
+    h.nav.active = false;
+    h.ctl.request(TARGET, { source: "handoff" });
+    expect(h.sheets).toBe(1);
   });
 });

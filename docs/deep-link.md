@@ -106,19 +106,21 @@ rewrite: https://abccbaandy.github.io/PttChrome/#$1
 | `src/js/deep_link.js` | `parseDeepLink` / `buildDeepLink` / `stripDeepLink` | 純函式 |
 | `src/js/deep_link_channel.js` | `createChannel` / `claimHandoff` / `serveHandoff` | 注入 channel+timer |
 | `src/js/deep_link_controller.js` | 排程（何時跳、用哪個入口）＋ 複製連結 | 注入 core/view/buf |
+| `src/js/page_hold.js` | 哪一頁停著 PTT、請它離開、離開後通知（#560） | 注入 core |
 | `src/js/deep_link_entry.js` | `claimDeepLink`（boot 前）/ `installDeepLink`（boot 後） | 注入 window |
 | `src/components/DeepLinkHandoffAlert.jsx` | 「已在原本的分頁開啟」提示 | — |
 
 ## 排程（`DeepLinkController`）
 
 ```
-request(target) → _canNavigate() ? _dispatch : _hold（存記憶體，等 screenSettled）
+request(target) → _canNavigate() ? _afterPage() || _dispatch : _hold（存記憶體，等 screenSettled）
 _canNavigate  = connectState===1 && _loggedIn && !aidNavigation.active
 _loggedIn     = 這次連線的 screenSettled 看過 row0 是主功能表（`aid_navigation.isMainMenuRow`，【X】與 ` X ` 兩種形狀都吃）
 _dispatch     = autoLogin.stop()
                 → startedEasyReading ? aidNavigation.start()      // 有原文 ⇒ 有返回 pill
                                      : aidNavigation.startExternal()
-reset()       ← App.onClose：清 pending 與 _loggedIn
+_afterPage    = pageHold.leave()：有頁或 sheet 停在 PTT 自己的畫面 ⇒ 等它離開再 _dispatch
+reset()       ← App.onClose：清 pending、_loggedIn 與等待中的 _afterPage
 ```
 
 不變量：
@@ -129,6 +131,17 @@ reset()       ← App.onClose：清 pending 與 _loggedIn
   有『請按任意鍵』就送空白鍵」分支（`auto_login.js:407`）會踩到進板畫面，打亂
   CommandQueue 正在等的那一幀。它自己看到主功能表也會 stop，但我們可能比它的下一次
   輪詢更早離開主功能表。
+- **有頁停在 PTT 自己的畫面時，連結等它離開**（`page_hold.js`，#560）。投票結果、進板畫面、
+  動畫、查詢使用者／作者、操作說明、看板資訊、文章資訊、我在哪，以及進板時的投票詢問，各自在等
+  一個鍵；此時開跳會把頁面離開用的鍵從 CommandQueue 沖掉，跳轉的鍵也會送進那個畫面。
+  `pageHold` 是唯一回答「誰停著 PTT、放開了沒」的地方：請那一頁用自己的方式離開（投票詢問照舊
+  由 `board_note_skip` 回答 `[N]`，不另外送鍵），PTT 回到下面那一頁才開跳。等待中顯示進度條；
+  第二條連結取代第一條；斷線就丟掉。
+- **那一頁離不開（PTT 沒回應）就放棄連結**：一則訊息（`deepLink_notOpened`），之後不會自己跳。
+  頁面依自己的規則回到畫面上或把下面那一頁還回來。操作失敗後被拿住的文章只收重新整理
+  （`article_hold.js`），連結也一樣：提示先下拉重新整理再點一次（`deepLink_heldArticle`），不送鍵。
+- 沒有 PTT 畫面的 sheet（PTT 已離開的操作說明、讀完的看板資訊）由 `_dispatch` 收掉，與瀏覽歷史
+  進來的連結（`history_back_guard.onLink`）一致。
 - 登入偵測掛 `termBuf` 的 `screenSettled`，**不是**接進 AutoLogin：手動登入不經過它。
 - `startExternal` vs `start`：見 `aid_navigation.js`。前者不 gate `startedEasyReading`、
   不按 Q（沒有原文錨點可升級）、`beginJump(null, …)` ⇒ 跳完沒有返回 pill。

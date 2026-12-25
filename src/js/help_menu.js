@@ -360,6 +360,18 @@ HelpMenuController.prototype = {
     return this._sheetOpen();
   },
 
+  // PTT is on its help screen for the sheet, or on its way to or from it
+  // (page_hold.js). Not once it has left it (`detached`), nor when the reader
+  // uses PTT's own screen (`native`).
+  get busy() {
+    return ['loading', 'open', 'detaching', 'leaving'].includes(this.phase);
+  },
+
+  // Whether the sheet shows, so that close() puts it away (page_hold.js).
+  get pageShown() {
+    return this.busy && this._sheetOpen();
+  },
+
   // A row's key and whether the reader can pick it. Every row of a visit that
   // keeps PTT's help screen (not detachable) runs there, so it is available.
   _rowOf: function(item) {
@@ -688,6 +700,11 @@ HelpMenuController.prototype = {
   close: function() {
     if (this._detachable) return this._putAway(null);
     return this._leave(KEY_QUIT, 'close');
+  },
+
+  // The same, as every page over easy reading is asked to leave.
+  dismiss: function() {
+    return this.close();
   },
 
   // 呼叫小天使（＝原生的 h，只在 footer 有這顆、而且 PTT 還停在說明選單時）。
