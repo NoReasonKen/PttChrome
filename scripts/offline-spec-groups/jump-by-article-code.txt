@@ -13,6 +13,7 @@ tests/e2e/offline/deep_link_landing.offline.spec.js
 tests/e2e/offline/mobile_aid_jump.offline.spec.js
 tests/e2e/offline/mobile_aid_miss_box.offline.spec.js
 tests/e2e/offline/mobile_article_aid_jump.offline.spec.js
+tests/e2e/offline/mobile_article_code_link_busy.offline.spec.js
 tests/e2e/offline/mobile_jump_list_unread.offline.spec.js
 tests/e2e/offline/mobile_pinned_only_page.offline.spec.js
 tests/e2e/offline/mobile_run_page_bars.offline.spec.js
