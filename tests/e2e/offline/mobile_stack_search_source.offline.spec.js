@@ -6,7 +6,8 @@
 // are real.
 const { test, expect } = require('@playwright/test');
 const {
-  bootNestedShortcutSearch, nativeBack, waitArticle, waitList, readToMiddle, topLine, tapShortcut, tapCard
+  bootNestedShortcutSearch, nativeBack, waitArticle, waitList, readToMiddle, topLine, tapShortcut, tapCard,
+  waitListAtRest
 } = require('../helpers/article_shortcut_search');
 const ptt = require('../helpers/ptt');
 const { MAIN, holdBackReply, heldBack, recordHints, recordedHints, dashboardVisible } = require('../helpers/stack_routes');
@@ -1107,6 +1108,7 @@ test('a rejected additional title search restores the original results after Bac
   await settled(page);
 
   const view = page.locator(`${MAIN} .listBodyView`);
+  await waitListAtRest(page);
   await view.evaluate(el => { el.scrollTop = 100; });
   const position = await view.evaluate(el => el.scrollTop);
   expect(position).toBeGreaterThan(0);

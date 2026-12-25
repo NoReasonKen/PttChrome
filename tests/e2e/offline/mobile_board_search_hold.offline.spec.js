@@ -7,7 +7,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootOffline } = require('../helpers/replay');
 const { drawMainMenu } = require('../helpers/main_menu');
-const { bootNestedShortcutSearch, waitList } = require('../helpers/article_shortcut_search');
+const { bootNestedShortcutSearch, waitList, waitListAtRest } = require('../helpers/article_shortcut_search');
 const { MAIN, listActive, dashboardVisible } = require('../helpers/stack_routes');
 const { installPaintedFrameProbe } = require('../helpers/layout');
 
@@ -182,6 +182,7 @@ test.describe('手機：看板搜尋留住原畫面 (#190)', () => {
       // Over an article list PTT's prompt has its own title row (a menu title
       // there would read as leaving the board).
       await page.evaluate(() => { window.__shortcutServer.state.selectTitle = true; });
+      await waitListAtRest(page);
       await watchFrames(page);
       // The board jump is not a kind of the article list's sheet (#298): More has it.
       await page.locator('[data-key="__more"]').tap();
