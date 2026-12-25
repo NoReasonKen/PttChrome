@@ -12,8 +12,7 @@ export class ImageViewer {
       if (!app.modalShown) this.open(event.detail);
     };
     this._onSettled = () => {
-      if (this.isOpen && (app.view._articleInstanceId !== this._articleId ||
-          app.buf.settledPageState !== 3)) this.close({ restore: false });
+      if (this.isOpen && !this._page.shown()) this.close({ restore: false });
     };
     app.view.screenRoot.addEventListener('previewimage', this._onPreview);
     app.buf.addEventListener('screenSettled', this._onSettled);
@@ -23,12 +22,28 @@ export class ImageViewer {
     return this._viewer !== null;
   }
 
-  open(image) {
+  // The real article with the images in `container`.
+  _realPage(container) {
+    const { app } = this;
+    const id = app.view._articleInstanceId;
+    return {
+      root: () => container,
+      shown: () => app.view._articleInstanceId === id && app.buf.settledPageState === 3,
+      usable: () => app.connectState === undefined || app.connectState === 1
+    };
+  }
+
+  // `page`: the page the image is on, the real article unless given. `shown()`:
+  // it is still the page shown; `root()`: the element holding its images now.
+  // An article Back revealed is one of its own (#471): its live layer, then
+  // the real article that takes over from it, usable without PTT.
+  open(image, page = null) {
     if (this.isOpen || !image?.src || !(image.width > 0 && image.height > 0)) return false;
     this._restoreController?.abort();
     const { app } = this;
     const { src, width, height, alt = '', referrerPolicy = '', trigger } = image;
-    const container = trigger?.closest('#mainContainer') || app.view.mainContainer || app.view.screenRoot;
+    page ||= this._realPage(trigger?.closest('#mainContainer') || app.view.mainContainer || app.view.screenRoot);
+    const container = { querySelectorAll: selector => page.root()?.querySelectorAll(selector) || [] };
     let gallery = collectArticleImages(container, trigger);
     if (gallery.index < 0) gallery = { items: [{ ...image, anchor: () => trigger }], index: 0 };
     const initial = gallery.items[gallery.index];
@@ -75,7 +90,7 @@ export class ImageViewer {
       mainClass: 'imageViewer',
     });
     this._viewer = viewer;
-    this._articleId = app.view._articleInstanceId;
+    this._page = page;
     const background = new Map();
     const unregister = app.registerSheetDismiss(() => this.close());
     app.setModalOpen('imageViewer', true);
@@ -111,7 +126,7 @@ export class ImageViewer {
       this._viewer = null;
       app.setModalOpen('imageViewer', false);
       if (!app.modalShown && this._restoreOnClose && this._sameArticle()) {
-        this._restorePosition(this._lastEntry, container);
+        this._restorePosition(this._lastEntry, page.root());
       }
       window.dispatchEvent(new CustomEvent('imageviewerchange', { detail: { open: false } }));
     };
@@ -130,9 +145,7 @@ export class ImageViewer {
   }
 
   _sameArticle() {
-    return this.app.view._articleInstanceId === this._articleId &&
-      this.app.buf.settledPageState === 3 &&
-      (this.app.connectState === undefined || this.app.connectState === 1);
+    return this._page.shown() && this._page.usable?.() !== false;
   }
 
   _active(viewer) {
@@ -274,7 +287,7 @@ export class ImageViewer {
       focus(anchor);
       return;
     }
-    const scroller = container.closest('.main');
+    const scroller = container?.closest('.main');
     if (!scroller) return;
     const controller = new AbortController();
     this._restoreController = controller;

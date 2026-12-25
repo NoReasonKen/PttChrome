@@ -1,0 +1,5 @@
+# The jump to the first unread article.
+src/js/unread_jump.js
+
+tests/e2e/offline/mobile_unread_jump.offline.spec.js
+tests/e2e/offline/unread_jump.offline.spec.js

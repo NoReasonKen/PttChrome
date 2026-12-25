@@ -1289,6 +1289,13 @@ export class NavigationStack {
     return this.handoff?.layer || null;
   }
 
+  // A test of whether the page `layer` shows now is still the page shown: from
+  // the layer, as a deleted source kept shown, or as PTT's real page.
+  layerPage(layer) {
+    const h = this.handoff;
+    return () => h?.layer === layer && (this.handoff === h || this.gone?.layer === layer || !!h.isPresentedPage?.());
+  }
+
   // What a Back made now during the handoff shows: the next lower page's
   // live layer (null for the dark fallback) under its title and App Bar, or
   // null when it shows nothing more.

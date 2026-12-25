@@ -8,7 +8,7 @@
 const { test, expect } = require('@playwright/test');
 const { startTrace, attachTrace } = require('../helpers/debug_trace');
 const {
-  MAIN, VIEW, bootPhonePtt, cardWith, boardCard, tapCard, swipeList, listRests, scrollToEnd, scrollToTop, topRow,
+  MAIN, bootPhonePtt, cardWith, boardCard, tapCard, swipeList, swipeUntil, listRests, scrollToEnd, scrollToTop, scrollTop, topRow,
   shownRows, appBar, quiet, androidBack, setLatency, holdPtt, releasePtt, stopHandoffLimit, sentCount, sentSince,
   pttWhere, expectContiguous
 } = require('../helpers/phone_ptt');
@@ -21,20 +21,19 @@ const firstHeld = async page => Number((await shownRows(page))[0].num);
 const lastHeld = async page => Number((await shownRows(page)).at(-1).num);
 
 // Swipe toward older rows until the row on top is `until` or earlier.
-async function readUpTo(page, until, swipes) {
-  for (let i = 0; i < swipes && (await topNum(page)) > until; i++) {
-    await swipeList(page, 600);
+async function readUpTo(page, until, max) {
+  await swipeUntil(page, 600, async () => {
     await quiet(page);
-  }
-  expect(await topNum(page), `older rows keep coming, up to ${until}`).toBeLessThanOrEqual(until);
+    return await topNum(page) <= until;
+  }, `older rows keep coming, up to ${until}`, { max });
   expectContiguous(await shownRows(page));
 }
 
 // Swipe until the list asks PTT for more rows. How far that is depends on the
-// rows held, and a swipe's length on the machine.
-async function swipeUntilRead(page, dy, swipes = 10) {
+// rows held.
+async function swipeUntilRead(page, dy) {
   const before = await sentCount(page);
-  for (let i = 0; i < swipes && (await sentCount(page)) === before; i++) await swipeList(page, dy);
+  await swipeUntil(page, dy, async () => await sentCount(page) > before, 'the list reads on');
 }
 
 // The reader reaches the end of the rows held while PTT does not answer: the
@@ -62,7 +61,7 @@ for (const latency of [300, 400]) {
       await bootPhonePtt(page, { ...LARGE, latency });
       await quiet(page);
       expect(await firstHeld(page), 'a page above the one PTT opened on is loaded').toBeLessThan(2953);
-      await readUpTo(page, 2800, 14);
+      await readUpTo(page, 2800, 20);
     });
 
     test('a long board list goes on loading as the reader scrolls down', async ({ page }) => {
@@ -132,16 +131,20 @@ test.describe('a read PTT does not answer in time', () => {
     await bootPhonePtt(page, { ...LARGE, latency: 300 });
     await quiet(page);
     await unansweredRead(page, () => swipeUntilRead(page, 600));
-    await readUpTo(page, 2800, 14);
+    await readUpTo(page, 2800, 20);
   });
 
   test('a pull at the top of the rows held, where nothing scrolls, reads once and refreshes nothing', async ({ page }) => {
     await bootPhonePtt(page, { ...LARGE, latency: 300 });
     await quiet(page);
     await unansweredRead(page, async () => {
-      for (let i = 0; i < 6; i++) await swipeList(page, 600);
+      // swipes-ok: the top of the rows held, reached while the read still waits
+      // for PTT, so the swipes follow one another: swipeUntil rests between
+      // them, the read would be given up and the next swipe would ask again.
+      // The loop stops at the top; the bound only ends a list that never does.
+      for (let i = 0; i < 20 && await scrollTop(page) > 0; i++) await swipeList(page, 600);
     });
-    await expect.poll(() => page.locator(VIEW).evaluate(v => v.scrollTop), 'the list stands at its top').toBe(0);
+    await expect.poll(() => scrollTop(page), 'the list stands at its top').toBe(0);
     const held = await firstHeld(page);
     const before = await sentCount(page);
     await swipeList(page, 300);

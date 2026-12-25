@@ -52,7 +52,10 @@
 //   `lists`' class rows; ← goes back from each; `s` asks for a board name
 //   (bbs.c#do_select's prompt on row 2, completing it the way name.c does: Space lists the boards it could be),
 //   Enter there, or `s<board>` Enter in one send, enters the board, and ← on
-//   its article list comes back to the menu.
+//   its article list comes back to the menu. Enter or → runs the item under
+//   the cursor (menu_cmd_enter; `menuRuns` keeps their letters), whatever
+//   digits came before it; an item's letter moves the cursor to it, ← or q to
+//   (G)oodbye (default_exit). Ctrl-Z and `s` leave the cursor where it was.
 // - A board with a running poll (`polls`, or several polls in `pollSets`):
 //   entering it shows PTT's poll question (poll.c#b_notes_poll, after
 //   bbs.c#Read's notes; after a long note's pager with `pollNotes`) instead
@@ -436,15 +439,18 @@ function pttModel(opts) {
     d += at(1) + REV + pad('【' + menu.title + '】', 80) + OFF;
     menu.art.forEach((t, i) => { d += at(i + 2) + t; });
     menu.items.forEach((t, i) => {
-      d += at(menu.firstRow + i + 1) + ' '.repeat(20) + (i === menu.cursor ? '>' : ' ') + ' ' + t;
+      d += at(menu.firstRow + i + 1) + ' '.repeat(20) + (i === state.menuCursor ? '>' : ' ') + ' ' + t;
     });
     d += at(rowsNow()) + REV + pad(menu.status, 79 - width(menu.right)) + menu.right + OFF;
     if (state.surface === 'boardPrompt') return d + boardPromptFrame();
     // mail.c#m_read on an empty mailbox: vmsg("您沒有來信") over the menu.
     if (state.surface === 'noMail')
       return d + at(rowsNow()) + '\x1b[K' + pad(' ◆ 您沒有來信', 64) + '[按任意鍵繼續] ' + at(rowsNow(), 80);
-    return d + at(menu.firstRow + menu.cursor + 1, 21);
+    return d + at(menu.firstRow + state.menuCursor + 1, 21);
   };
+  // What a menu item opens, for the items this world has no page for.
+  const menuItemFrame = () => '\x1b[H\x1b[2J' + at(1) + REV + pad('【' + state.menuItem.replace(/^\((\w)\)/, '$1') + '】', 80) + OFF +
+    at(rowsNow()) + REV + pad(' (←)回到上層', 79) + OFF + at(3);
   // do_select's prompt, drawn over the first two rows of the screen it was
   // asked from (the main menu or an article list).
   const boardPromptFrame = () => {
@@ -521,7 +527,8 @@ function pttModel(opts) {
     else if (token === LEFT || token === 'q') state.surface = help.from;
   };
 
-  // surface: menu | noMail | mailList | userList (`pageCursor`) | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
+  // `log`: each send with the screen PTT was on before and after it.
+  // surface: menu | menuItem (`menuItem`: its text) | noMail | mailList | userList (`pageCursor`) | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
   // articleList | article (`info`: its Q box) | listInfo | query |
   // markReadPrompt | searchPrompt | listBox (`box`: its text) |
   // help (`help`: the list it is over and its page). `stack`: the
@@ -533,7 +540,7 @@ function pttModel(opts) {
     stack: opts.home ? [] : [{ kind: opts.kind, rows: [...opts.rows], cursor: opts.cursor, counts: opts.counts }],
     surface: opts.home ? 'menu' : 'boardList', board: null, boardFrom: 'boardList', open: null, typed: '', queryUser: null, favCursor: opts.home?.cursor || 1,
     sent: [], hold: false, held: [], reorders: 0, za: false, listing: null, promptFrom: 'menu', pageCursor: 1,
-    latency: opts.latency
+    menuCursor: opts.home?.menu.cursor ?? 0, menuItem: '', menuRuns: [], log: [], latency: opts.latency
   };
   if (opts.board) {
     state.board = boardOf(opts.board);
@@ -553,6 +560,7 @@ function pttModel(opts) {
       : state.surface === 'help' ? encode(helpFrame())
       : state.surface === 'mailList' ? encode(mailListFrame())
       : state.surface === 'userList' ? encode(userListFrame())
+      : state.surface === 'menuItem' ? encode(menuItemFrame())
       : ['menu', 'boardPrompt', 'noMail'].includes(state.surface) ? encode(menuFrame())
       : state.surface === 'poll' ? encode(pollFrame(state.board.name))
       : state.surface === 'notePager' ? encode(notePagerFrame(state.board.name))
@@ -705,18 +713,30 @@ function pttModel(opts) {
       } else if (['voteDone', 'voteCancelled'].includes(state.surface)) return pause();
     }
   };
+  const openFavorites = () => {
+    state.stack.push({ kind: 'fav', rows: [...opts.home.favorites], cursor: state.favCursor, counts: false });
+    state.surface = 'boardList';
+    if (opts.holdFirstRead) state.hold = true;
+    opts.holdFirstRead = false;
+  };
+  const openClassRoot = () => {
+    state.stack.push({ kind: 'classroot', rows: Object.keys(opts.lists).filter(title => /^Group/.test(title)), cursor: 1, counts: false });
+    state.surface = 'boardList';
+  };
+  const runMenuItem = () => {
+    const item = opts.home.menu.items[state.menuCursor];
+    state.menuRuns.push(item[1]);
+    if (item[1] === 'F') return openFavorites();
+    if (item[1] === 'C') return openClassRoot();
+    state.menuItem = item;
+    state.surface = 'menuItem';
+  };
   const onMenu = token => {
     if (state.za) {
       state.za = false;
-      if (token === 'f') {
-        state.stack.push({ kind: 'fav', rows: [...opts.home.favorites], cursor: state.favCursor, counts: false });
-        state.surface = 'boardList';
-        if (opts.holdFirstRead) state.hold = true;
-        opts.holdFirstRead = false;
-      } else if (token === 'c') {
-        state.stack.push({ kind: 'classroot', rows: Object.keys(opts.lists).filter(title => /^Group/.test(title)), cursor: 1, counts: false });
-        state.surface = 'boardList';
-      } else if (token === 'm') {
+      if (token === 'f') openFavorites();
+      else if (token === 'c') openClassRoot();
+      else if (token === 'm') {
         state.surface = opts.home.noMail ? 'noMail' : 'mailList';
         state.pageCursor = MAILS.length;
       } else if (token === 'u' && !opts.home.guest) {
@@ -725,9 +745,22 @@ function pttModel(opts) {
       }
       return;
     }
+    const items = opts.home.menu.items;
+    const itemAt = letter => items.findIndex(t => t[1].toLowerCase() === letter.toLowerCase());
     if (token === '\x1a') state.za = true;
     else if (/^s\w+\r$/.test(token)) enterBoard(token.slice(1, -1), 'menu');
     else if (token === 's') askBoard('menu');
+    else if (token === '\r' || token === RIGHT) runMenuItem();
+    else if (/^\d+\r$/.test(token)) {
+      // `0` is (0)Admin's letter: without the right to it, the first item.
+      if (token.includes('0')) state.menuCursor = 0;
+      runMenuItem();
+    } else if (token === LEFT || /^[eq]$/i.test(token)) state.menuCursor = itemAt('G');
+    else if (token === '\x1b[A') state.menuCursor = (state.menuCursor || items.length) - 1;
+    else if (token === '\x1b[B') state.menuCursor = (state.menuCursor + 1) % items.length;
+    else if (token === '\x1b[1~' || token === '\x1b[5~') state.menuCursor = 0;
+    else if (token === '\x1b[4~' || token === '\x1b[6~') state.menuCursor = items.length - 1;
+    else if (/^\w$/.test(token) && itemAt(token) >= 0) state.menuCursor = itemAt(token);
   };
   const askBoard = from => { state.typed = ''; state.listing = null; state.promptFrom = from; state.surface = 'boardPrompt'; };
   // The board names PTT knows (namecomplete's sorted board list): every
@@ -878,6 +911,7 @@ function pttModel(opts) {
       case 'keyword': if (token === '\r') state.surface = 'boardList'; return;
       case 'menu': onMenu(token); return;
       case 'noMail': state.surface = 'menu'; return;
+      case 'menuItem': if (token === LEFT || token === 'q' || token === 'e') state.surface = 'menu'; return;
       case 'mailList': case 'userList': onPageList(token); return;
       case 'boardPrompt': onBoardPrompt(token); return;
       case 'note': state.surface = 'articleList'; return;
@@ -930,7 +964,9 @@ function pttModel(opts) {
       state.loseRedraws--;
       bytes = bytes.replace('\f', '');
     }
+    const from = state.surface;
     for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
+    state.log.push({ keys: bytes, from, to: state.surface, at: Math.round(performance.now()) });
     const data = answer(frame(), bytes);
     // PTT says nothing to a key that changes nothing.
     if (data) setTimeout(() => (state.hold ? state.held.push(data) : app.onData(data)), state.latency);
@@ -943,7 +979,7 @@ function pttModel(opts) {
     // and it asks each poll question again (bnote_lastbid is per connection).
     newSession: () => {
       Object.assign(state, {
-        stack: [], surface: 'menu', board: null, boardFrom: 'boardList', open: null, typed: '', info: false,
+        stack: [], surface: 'menu', board: null, boardFrom: 'boardList', open: null, typed: '', info: false, menuCursor: opts.home?.menu.cursor ?? 0,
         hold: false, held: [], listing: null, promptFrom: 'menu', pollLastBid: null
       });
       answer = window.__pttAnswer();
@@ -951,7 +987,7 @@ function pttModel(opts) {
     },
     // PTT's list the reader is on, as it stands now: the innermost board
     // list's rows, or the open board's articles.
-    rows: () => (state.board && (listPrompt() || !['boardList', 'menu', 'boardPrompt', 'noMail', 'mailList', 'userList'].includes(state.surface)) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
+    rows: () => (state.board && (listPrompt() || !['boardList', 'menu', 'menuItem', 'boardPrompt', 'noMail', 'mailList', 'userList'].includes(state.surface)) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
     // New articles at the end of a board (posted meanwhile).
     post: (name, n) => { const b = boardOf(name); for (let i = 0; i < n; i++) b.articles.push(b.make()); },
     // PTT changes the board list the reader started on.
@@ -1173,6 +1209,11 @@ const setLatency = (page, ms) => page.evaluate(ms => { window.__phonePtt.setLate
 // 原生我的最愛 holds these boards from now on (`home` worlds).
 const setFavorites = (page, rows) => page.evaluate(rows => { window.__phonePtt.setFavorites(rows); }, rows);
 
+// The keys sent since send number `from` that reached PTT on its main menu,
+// where Enter runs the item under the cursor; a bare Ctrl-L is no key there.
+const keysOnMenu = (page, from) => page.evaluate(n => window.__phonePtt.state.log.slice(n)
+  .filter(l => l.from === 'menu' && l.keys.replace(/\f/g, '')).map(l => l.keys), from);
+
 async function holdPtt(page) {
   await page.evaluate(() => { window.__phonePtt.state.hold = true; });
 }
@@ -1259,7 +1300,9 @@ async function stopHandoffLimit(page) {
       stack.begin = begin;
       const sent = begin.apply(this, args);
       if (this.handoff) {
-        this.handoff.sentAt = performance.now() + 600000;
+        // Also once PTT is sent the Back after the page's slide, which counts
+        // the bound afresh.
+        Object.defineProperty(this.handoff, 'sentAt', { get: () => performance.now(), set() {} });
         this.handoff.step();
       }
       return sent;
@@ -1382,6 +1425,28 @@ async function swipeList(page, dy, { steps = 12 } = {}) {
   return to - from;
 }
 const flingList = (page, dy) => swipeList(page, dy, { steps: 3 });
+
+// Swipe the list by `dy` until `until()` holds, the list at rest after each
+// swipe. A swipe's length depends on the machine, so a counted number of swipes
+// may stop short of what a test waits for. A list at rest may still be waiting
+// for PTT: a condition on rows PTT has yet to send waits for `quiet` first, or
+// the swipes run out before they arrive. Returns how many swipes it took;
+// throws after `max` of them, naming `what` was awaited and what the list held.
+async function swipeUntil(page, dy, until, what, { max = 10 } = {}) {
+  let swipes = 0;
+  while (!(await until())) {
+    if (swipes === max) {
+      const rows = await shownRows(page);
+      throw new Error(`${what}: not after ${max} swipes of ${dy} px. The list held ${rows.length} rows, ` +
+        `${JSON.stringify(rows[0])} to ${JSON.stringify(rows.at(-1))}, ` +
+        `scrolled to ${Math.round(await scrollTop(page))} px with ${JSON.stringify(await topRow(page))} on top`);
+    }
+    await swipeList(page, dy);
+    await listRests(page);
+    swipes++;
+  }
+  return swipes;
+}
 
 // The list's scroll position.
 const scrollTop = page => page.locator(VIEW).evaluate(v => v.scrollTop);
@@ -1717,9 +1782,9 @@ async function swipeBack(page) {
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
-  setLatency, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, sentCount, sentSince, quiet,
+  setLatency, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
-  tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
+  tapCard, swipeList, flingList, swipeUntil, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,
   homeQuiet, pageSees, homeSees, tapCardPart, tapAt, flingFast, androidScrollWrites, droppedScrollWrites, swipeBack
 };

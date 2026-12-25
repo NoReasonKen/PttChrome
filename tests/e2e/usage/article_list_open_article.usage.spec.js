@@ -12,7 +12,7 @@
 // The reader-visible invariants (helpers/reader_invariants.js) hold
 // throughout.
 const { test, expect } = require('./fixtures');
-const { bootPhonePtt, swipeList, listRests, quiet } = require('../helpers/phone_ptt');
+const { bootPhonePtt, swipeList, swipeUntil, listRests, quiet } = require('../helpers/phone_ptt');
 const { LATENCY_MS } = require('./journey');
 const { openArticle, articlesInView } = require('./article_journeys');
 
@@ -35,12 +35,11 @@ test('the newest articles: an article tapped on its title opens', async ({ page 
 
 test('after scrolling back to older articles: an article tapped on its number and author opens', async ({ page }) => {
   await bootPhonePtt(page, WORLD);
-  for (let i = 0; i < 3; i++) {
-    await swipeList(page, 500);
-    await listRests(page);
-  }
+  await swipeUntil(page, 500, async () => {
+    await quiet(page);
+    return await articleInView(page) < SIZE - 20;
+  }, 'the list shows older articles than the first screen');
   const id = await articleInView(page);
-  expect(id, 'the list shows older articles than the first screen').toBeLessThan(SIZE - 20);
   await openArticle(page, BOARD, id, '.listCardAuthor');
   await quiet(page);
 });

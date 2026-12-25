@@ -1,6 +1,5 @@
 index.html
 src/css/main.css
-src/js/stack_layer.js
 src/js/term_ui.js
 src/js/term_view.js
 src/render/merge_buttons.js

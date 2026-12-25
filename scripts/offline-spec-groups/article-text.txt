@@ -1,0 +1,21 @@
+# What is read out of an article's rows: comments, floors, links, wrapped lines and the blacklist.
+src/js/body_wrap.js
+src/js/comment_merge.js
+src/js/comment_parse.js
+src/js/screen_annotations.js
+src/js/url_fix.js
+src/js/url_join.js
+src/js/url_trim.js
+src/js/url_wrap.js
+
+tests/e2e/offline/aid_wrap.offline.spec.js
+tests/e2e/offline/article_link_menu.offline.spec.js
+tests/e2e/offline/bare-domain-link.offline.spec.js
+tests/e2e/offline/body_url_wrap.offline.spec.js
+tests/e2e/offline/comment_merge.offline.spec.js
+tests/e2e/offline/easy-reading.offline.spec.js
+tests/e2e/offline/enhance.offline.spec.js
+tests/e2e/offline/mobile_reflow.offline.spec.js
+tests/e2e/offline/pusher_highlight.offline.spec.js
+tests/e2e/offline/url-fix-gray.offline.spec.js
+tests/e2e/offline/url-fragment-aid.offline.spec.js

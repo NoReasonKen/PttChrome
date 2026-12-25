@@ -1,0 +1,9 @@
+# The online user list and the page of one user.
+src/js/over_list_page.js
+src/js/user_list.js
+src/js/user_query.js
+
+tests/e2e/offline/mobile_user_list.offline.spec.js
+tests/e2e/offline/mobile_user_list_entry.offline.spec.js
+tests/e2e/offline/mobile_user_list_sync.offline.spec.js
+tests/e2e/offline/mobile_user_query.offline.spec.js

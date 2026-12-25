@@ -1,0 +1,10 @@
+# The article stays on screen while the app leads PTT away and back, or fails to.
+src/js/article_hold.js
+src/js/headerless_reopen.js
+src/js/hidden_article_route.js
+
+tests/e2e/offline/mobile_article_operations.offline.spec.js
+tests/e2e/offline/mobile_article_rotation.offline.spec.js
+tests/e2e/offline/mobile_article_shortcut_search.offline.spec.js
+tests/e2e/offline/mobile_headerless_article.offline.spec.js
+tests/e2e/offline/mobile_thread_jump.offline.spec.js
