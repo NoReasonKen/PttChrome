@@ -292,8 +292,15 @@ describe('Back from the article a next article\'s open was left over', () => {
   const ROWS = 24;
   const BOX = { 0: ' 【板主:none】看板《Topics》', [ROWS - 1]: ' ▄▄▄▄ 請按任意鍵繼續 ▄▄▄▄ ' };
 
+  // The Back's own slide is over at once here.
+  const slid = { _slideExit: (distance, done) => done() };
+  beforeEach(() => vi.stubGlobal('window', { innerWidth: 393 }));
+  afterEach(() => vi.unstubAllGlobals());
+  const listPage = { session: { boardName: 'Topics', selectMode: null } };
+
   function heldBack() {
     const h = articleSetup();
+    h.articles.listPage = listPage;
     const { core, stack } = h;
     stack.enterAbandoned(PAGE.ARTICLE);
     const commands = [];
@@ -308,9 +315,9 @@ describe('Back from the article a next article\'s open was left over', () => {
     owner.abandon();
     const next = Object.assign(Object.create(NextArticle.prototype), { _core: core, _abandoned: owner, _abandonBelow: below });
     const gestures = core.articleGestures = Object.assign(Object.create(ArticleGestures.prototype), {
-      core, stack, exitLevel: PAGE.ARTICLE, exitHeld: true, exitOpen: owner, exitOwner: null, exitBelow: below
+      core, stack, exitLevel: PAGE.ARTICLE, exitHeld: true, exitOpen: owner, exitOwner: null, ...slid
     });
-    gestures._handoff(0);
+    gestures._handoff();
     expect(stack.handoff.deferred).toBe(true);
     next._abandonEnded({ ok: false, unanswered: true });
     // One repaint asks where PTT is.
@@ -352,6 +359,7 @@ describe('Back from the article a next article\'s open was left over', () => {
   // may come with the login screens of the next connection (#433).
   test('the connection closes while a held article\'s Back waits for the screen: the late settle sends nothing', () => withTimers(() => {
     const { core, stack, articles, hints } = articleSetup();
+    articles.listPage = listPage;
     stack.enterAbandoned(PAGE.ARTICLE);
     const commands = [];
     const settles = [];
@@ -362,10 +370,9 @@ describe('Back from the article a next article\'s open was left over', () => {
     const hold = core.articleHold = new ArticleHold(core);
     hold.held = true;
     const gestures = core.articleGestures = Object.assign(Object.create(ArticleGestures.prototype), {
-      core, stack, exitLevel: PAGE.ARTICLE, exitHeld: true, exitOpen: null, exitOwner: null,
-      exitBelow: { layer: articles, board: 'Topics', list: 'full' }
+      core, stack, exitLevel: PAGE.ARTICLE, exitHeld: true, exitOpen: null, exitOwner: null, ...slid
     });
-    gestures._handoff(0);
+    gestures._handoff();
     expect(stack.handoff.deferred).toBe(true);
     expect(settles).toHaveLength(1);
     stack.handoff.awaitConnection();

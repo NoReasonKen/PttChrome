@@ -1080,8 +1080,9 @@ export class NavigationStack {
     if (this.showsLogin()) return EMPTY_TOOLBAR_CONTEXT;
     const shown = this.gone || this.handoff;
     if (!shown) return null;
-    const appBar = shown.appBar || EMPTY_TOOLBAR_CONTEXT.appBar;
     const h = this.handoff;
+    // The page left takes its App Bar along as it slides away (#459).
+    const appBar = h?.leavingBar || shown.appBar || EMPTY_TOOLBAR_CONTEXT.appBar;
     if (h?.layer && h.toolbar) return { ...h.toolbar, appBar, locked: false, held: false };
     const push = this.showsArticleLayer() && commentBarEnabled(readValuesWithDefault());
     const refresh = this.refreshesRevealed();
@@ -1101,6 +1102,13 @@ export class NavigationStack {
     const h = this.handoff;
     if (this.showsLogin()) return false;
     return !!this.gone || (!!h && h.shownTarget() === PAGE.ARTICLE && !!h.layer);
+  }
+
+  // Whether a comment on such an article goes out once PTT is there
+  // (holdComment): not without a connection, on a page PTT did not follow, or
+  // on a source that could not be reopened.
+  layerTakesComment() {
+    return !this.gone && !this.showsGemArticleLayer() && !!this.handoff?.takesActions();
   }
 
   // The article shown from its layer is a digest item (#325): the page it was
@@ -1159,7 +1167,7 @@ export class NavigationStack {
 
   // Both physical keys and the controls act on the page Back revealed.
   takeHandoffKey(event) {
-    return this.handoff ? this.handoff.takeKey(event) : 'droppedBeforeHandoff';
+    return this.handoff?.takeKey(event);
   }
 
   // A dialog may outlive the handoff. Its submit belongs to the page that
@@ -1323,6 +1331,7 @@ export class NavigationStack {
     this.stack = next.stack;
     this.captured.length = Math.min(this.captured.length, this.stack.pages.length - 1);
     h.backTo(left, next.revealed && this._revealIn(this.stack));
+    this.core.commentBar?.refresh();
     return true;
   }
 
@@ -1339,9 +1348,13 @@ export class NavigationStack {
     h?.mark('spent', { action, list });
   }
 
-  // The current page has slid away. `send` sends PTT's Back and returns
-  // whether it was sent; `finish` restores the surfaces once the real page
-  // takes over; `cancel` brings the current page back when Back was not sent.
+  // The current page starts to leave, or has left. `send` sends PTT's Back and
+  // returns whether it was sent, once each of `waitFor` is over
+  // (Handoff.waitFor): the revealed page is live from now on, the slide of the
+  // page left being one of them (#459). `sliding`: that page is on its way,
+  // until the handoff's slidAway. `finish` restores the surfaces once the real page
+  // takes over; `cancel` brings the current page back when Back was not sent,
+  // which only one that waits for nothing can find out.
   // `level` is the kind of page left: an article, an article list or a board
   // list. A list with nothing revealed below waits for whatever page PTT shows
   // next (#32, #53). `follow(level)` sends PTT the Back from the page of kind
@@ -1349,9 +1362,10 @@ export class NavigationStack {
   // shows that Back's lower page under its own App Bar (#125). `cover(on)`
   // stacks PTT's login screens over the page shown, or takes them away, after
   // a reconnect (#348).
-  begin({ level = PAGE.ARTICLE, send, follow, reveal, finish, cancel, hint, cover }) {
+  begin({ level = PAGE.ARTICLE, waitFor = null, sliding = false, send, follow, reveal, finish, cancel, hint, cover }) {
     this._noteCurrentCode();
     const revealed = this._revealed();
+    const leavingBar = sliding ? this.core._screenContext?.appBar : null;
     const h = this.handoff = new Handoff(this.core, revealed, {
       level, board: revealedListBoard(revealed) || revealed?.jumpBack?.board || this._top()?.board || articleBoard(this.core),
       left: this._top()?.board || null,
@@ -1361,9 +1375,16 @@ export class NavigationStack {
     // does one to a page left for the mailbox with no route back (#325):
     // without an address it stalls at once, with no retry.
     const routed = !!revealed && (!!this._top()?.routed || revealed.jumpBack?.kind === NO_ROUTE_BACK.kind);
+    const leave = () => send(h.jumpBack, !!h.layer && !h.legs.length);
+    if (sliding) h.slidingAway(leavingBar);
     let sent = false;
     try {
-      sent = h.start(() => (routed ? h.bringFirst() : send(h.jumpBack, !!h.layer)));
+      sent = h.start(() => {
+        if (!waitFor) return routed ? h.bringFirst() : leave();
+        h.routed = routed;
+        h.waitFor(waitFor, leave);
+        return true;
+      });
     } finally {
       if (!sent) {
         if (this.handoff === h) this.handoff = null;

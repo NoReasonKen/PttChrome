@@ -89,9 +89,9 @@ export class StackHomeLayer {
     setUsable(this.el, false);
   }
 
-  // The board a tap on this layer chose, or null.
-  tapOf(event) {
-    const entry = event.type === 'click' && event.target.closest?.(BOARD_ENTRY);
+  // The board a tap on `target` chooses, or null.
+  tapOf(target) {
+    const entry = target.closest?.(BOARD_ENTRY);
     return entry ? { board: boardOf(entry) } : null;
   }
 
