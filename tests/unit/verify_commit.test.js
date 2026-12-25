@@ -253,7 +253,8 @@ test.each([
   ["article_search", ["mobile_article_shortcut_search", "mobile_home_open_back", "mobile_list_search_filters", "mobile_stack_list_search"]],
   ["article_shortcut_search", ["mobile_article_nested_search", "mobile_article_search_recovery", "mobile_article_shortcut_search",
     "mobile_stack_search_results", "mobile_stack_search_source"]],
-  ["list_session", ["mobile_list_failures", "mobile_list_held_rows", "mobile_list_slow_ptt", "mobile_row_locate", "mobile_stack_list_kept"]],
+  ["list_session", ["mobile_list_failures", "mobile_list_held_rows", "mobile_list_slow_ptt", "mobile_row_locate", "mobile_stack_list_kept",
+    "mobile_stack_list_search"]],
   ["board_list_session", ["mobile_board_groups", "mobile_board_open_back", "mobile_list_help_kept", "mobile_stack_board_reveal"]],
   ["navigation_stack", ["mobile_article_exit", "mobile_stack_back_slide_input", "mobile_stack_list_kept", "mobile_stack_reconnect",
     "mobile_stack_search_results", "mobile_stack_tap"]],
@@ -267,6 +268,8 @@ test.each([
   ["aid_navigation", ["mobile_aid_miss_box", "mobile_gem_digest", "mobile_jump_list_unread", "mobile_next_article", "mobile_pinned_only_page"]],
   ["command_queue", ["mobile_article_shortcut_search", "mobile_home_open_during_read", "mobile_list_help_kept", "mobile_list_slow_ptt",
     "mobile_stack_back_queue", "mobile_thread_jump"]],
+  ...["board_list_session", "command_queue", "list_session"].map(name => [name, ["mobile_article_list_back_slow_ptt",
+    "mobile_board_list_back_slow_ptt"]]),
   ...["ansi_parser", "wire_charset", "telnet"].map(name => [name, ["mobile_compose", "mobile_mail_compose"]]),
   ["pttchrome.jsx", ["mobile_alert_close", "mobile_layout", "mobile_stack_reconnect", "mobile_toolbar"]],
 ])("src/js/%s selects %s", (name, expected) => {

@@ -157,7 +157,7 @@ A file nearly every spec runs through (`pttchrome.jsx`, `term_buf.js`, `command_
 gets a representative set, one or two specs for each distinct use, and the comment line
 says how it was chosen. Specs run for a changed file add up over all its groups, so keep
 the sum in mind: `specWeights` in `scripts/trial-run.mjs` estimates the seconds of each spec,
-and the busiest sources stay under about 800 of about 5500 for the whole suite.
+and the busiest sources stay near 800 at most, of about 5500 for the whole suite.
 
 The groups are separate files with sorted lines so that parallel branches rarely
 conflict: two branches can add two groups, or two specs at different places in one
