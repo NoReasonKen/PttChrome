@@ -123,6 +123,8 @@ import { showBoardInfo } from './board_info';
 import { screenPageHolding } from './input_page';
 import { showWhereAmI } from './whereami';
 import { reachStep, stepStop } from './serialized_step';
+import { FROZEN_WATCHDOG_MS, answerWaitMs } from './frozen_wait';
+import { UnansweredRead } from './unanswered_read';
 
 // A plain `←`, for a key that leaves as it does (article_gestures.handleBack).
 const PLAIN_BACK_EVENT = Object.freeze({
@@ -1062,11 +1064,6 @@ const FILL_MAX_PAGES = 3;
 // Total-row cap: bounds the map / flatten / redraw cost. The end
 // FARTHEST from the selection is evicted; demand re-fetches it later.
 export const MAX_LIST_ROWS = 300;
-// Last line of defense against a freeze with no exit at all: a no-progress
-// backstop for the frozen render (_armFrozenWatchdog). Re-armed on
-// every completed leg, so this is "nothing has advanced for 2.5s", NOT a cap on
-// a whole multi-leg transaction (_beginOpenPinned can run a dozen legs).
-const FROZEN_WATCHDOG_MS = 2500;
 // 在飛那一步自帶長預算時（_frozenStepBudgetMs）後盾跟著撐長，但不超過這個絕對上限
 // （＝佇列預設的 hard timeout）：預算再離譜也不能變成永久凍結＋吞鍵。
 const FROZEN_WATCHDOG_MAX_MS = 10000;
@@ -1236,6 +1233,7 @@ export function ListSession(core, view, termBuf, queue) {
   this._newerBelow = false;
   this._stallUp = false;
   this._stallDown = false;
+  this._unanswered = new UnansweredRead();
   // The user list read again from a new snapshot: the user the selection
   // follows ({ id, num, at }), until a page lists them (noteUserListPage).
   this._userListResync = null;
@@ -3915,6 +3913,8 @@ ListSession.prototype = {
       edgeDown: this._edgeDown,
       stallUp: this._stallUp,
       stallDown: this._stallDown,
+      unansweredUp: this._unanswered.up,
+      unansweredDown: this._unanswered.down,
       fillPages: this._fillPages,
       topNum: this._topNum,
       topPinnedKey: this._topPinnedKey,
@@ -3951,6 +3951,8 @@ ListSession.prototype = {
     this._edgeDown = page.edgeDown;
     this._stallUp = page.stallUp;
     this._stallDown = page.stallDown;
+    this._unanswered.up = !!page.unansweredUp;
+    this._unanswered.down = !!page.unansweredDown;
     this._fillPages = page.fillPages;
     this._topNum = page.topNum;
     this._topPinnedKey = page.topPinnedKey;
@@ -4069,12 +4071,16 @@ ListSession.prototype = {
   // repaints and every key is swallowed. Re-armed per freeze; a no-op if the
   // render already recovered, so it needs no clearing at the many unfreeze
   // points (only _cleanup tears it down).
-  _armFrozenWatchdog: function() {
+  // Also re-armed on every completed leg, and it lets a command PTT is
+  // answering go on (frozen_wait.js), so it means "nothing has advanced", NOT a
+  // cap on a whole multi-leg transaction (_beginOpenPinned can run a dozen
+  // legs). `wait`: that command's remaining time.
+  _armFrozenWatchdog: function(wait) {
     const self = this;
     if (this._frozenWatchdog) clearTimeout(this._frozenWatchdog);
-    let ms = FROZEN_WATCHDOG_MS;
+    let ms = wait || FROZEN_WATCHDOG_MS;
     const budget = this._frozenStepBudgetMs;
-    if (budget > ms) ms = budget <= FROZEN_WATCHDOG_MAX_MS ? budget : FROZEN_WATCHDOG_MAX_MS;
+    if (!wait && budget > ms) ms = budget <= FROZEN_WATCHDOG_MAX_MS ? budget : FROZEN_WATCHDOG_MAX_MS;
     this._frozenWatchdog = setTimeout(function() {
       self._frozenWatchdog = null;
       if (self._core.listResize?.active) {
@@ -4083,8 +4089,12 @@ ListSession.prototype = {
       }
       // An open a Back left settles by itself (#453).
       if (self._open?.pending && self.state === 'opening') return;
-      if (self._renderMode === 'frozen' || self.state === 'opening')
-        self._fail('指令逾時');
+      if (self._renderMode !== 'frozen' && self.state !== 'opening') return;
+      const kind = self._queue.inFlightKind;
+      const more = kind && !isBoardListCommandKind(kind)
+        ? answerWaitMs(self._termBuf, self._lastServerActivityAt) : 0;
+      if (more > 0) self._armFrozenWatchdog(more);
+      else self._fail('指令逾時');
     }, ms);
   },
 
@@ -4313,9 +4323,15 @@ ListSession.prototype = {
     const px = screen.getListScrollTop();
     const atEdge = dir < 0 ? px <= 0 : px >= this._maxScrollTop() - 1;
     if (!atEdge) return; // 還捲得動 ⇒ scroll 事件會處理
+    this._unanswered.noteScroll();
     this._maybeDemand(dir);
     const moreExpected = dir > 0 ? this._moreBelow() : !this._edgeUp;
     if (moreExpected && !this._queue.idle) this._setLoading(true);
+  },
+
+  // list_end_drag.js: a finger drags the list past the end it stands at.
+  onDragAtEnd: function(dir) {
+    if (this._unanswered.stops(dir)) this.onWheelAtEdge(dir);
   },
 
   // 原生捲動的 scroll 事件（`.listBodyView`，passive）。rAF 合併：捲動事件率遠高
@@ -4355,6 +4371,7 @@ ListSession.prototype = {
     this._scrollAnimSettled(px); // 到站／逾時就把動畫狀態收掉
     this.captureScrollAnchor();
     if (!dir) return;
+    this._unanswered.noteScroll();
     this._maybeDemand(dir);
     // 到邊讀取中：視口已貼著 buffer 邊、server 端還有東西、而且有命令在飛
     // （上面那次 demand 或更早的鏈）。prefetch onDone/markEdge 會關掉它。
@@ -4628,6 +4645,7 @@ ListSession.prototype = {
     this._newerBelow = false;
     this._stallUp = false;
     this._stallDown = false;
+    this._unanswered.reset();
     this._fillPages = 0;
     this._renderMode = 'buffer';
     this._view.hideCursor();
@@ -4665,6 +4683,7 @@ ListSession.prototype = {
       seq.length < top + this._bodyRows() &&
       !this._edgeDown &&
       !this._stallDown &&
+      !this._unanswered.down &&
       this._queue.idle
     )
       this._enqueuePrefetch(false, 'key');
@@ -4700,6 +4719,7 @@ ListSession.prototype = {
     this._newerBelow = false;
     this._stallUp = false;
     this._stallDown = false;
+    this._unanswered.reset();
     this._fillPages = 0;
     this._seedAnchors(facts);
     this._markEmptyListEdges(facts);
@@ -4805,7 +4825,7 @@ ListSession.prototype = {
     // (noteUserListPage): read on toward it, whatever the fill target.
     const follow = this._userListFollowDir();
     if (follow > 0 && this._queue.idle) return this._enqueuePrefetch(false, 'fill');
-    if (this._edgeUp || this._stallUp) return;
+    if (this._edgeUp || this._stallUp || this._unanswered.up) return;
     if (!this._queue.idle) return;
     // 待還原的錨還沒進緩衝：不論預抓目標是否已滿，都再往上補（上限兩頁——視口
     // 頂端離游標不到一頁，落點頁再往上一頁一定蓋得到；錨真的找不到由
@@ -4854,6 +4874,7 @@ ListSession.prototype = {
     if (!seq.length) return;
     const top = this._viewportTopPos(seq);
     const B = this._bodyRows();
+    if (!this._unanswered.letsScrollRead(direction)) return;
     if (direction < 0 && top < 2 * B && !this._edgeUp && !this._stallUp)
       this._enqueuePrefetch(true, 'key');
     else if (
@@ -4877,6 +4898,7 @@ ListSession.prototype = {
       this._edgeDown = false;
       this._stallDown = false;
     }
+    this._unanswered.answered(direction);
     this._chainState = null;
   },
 
@@ -4929,6 +4951,7 @@ ListSession.prototype = {
       this._newerBelow = false;
       this._stallUp = false;
       this._stallDown = false;
+      this._unanswered.reset();
       // The fill reads its pages again once per snapshot: PTT takes the next
       // one no sooner than USER_LIST_SNAPSHOT_MS, so pages disagreeing more
       // often than that must not keep the list reading.
@@ -5104,8 +5127,8 @@ ListSession.prototype = {
     if (nums.indexOf(r.num) < 0) return 0;
     const dir = r.seek.dir;
     const edge = bufferEdgeNum(nums, dir);
-    if (dir > 0) return edge + 1 < r.seek.until && !this._edgeDown && !this._stallDown ? 1 : 0;
-    if (dir < 0) return edge - 1 > r.seek.until && !this._edgeUp && !this._stallUp ? -1 : 0;
+    if (dir > 0) return edge + 1 < r.seek.until && !this._edgeDown && !this._stallDown && !this._unanswered.down ? 1 : 0;
+    if (dir < 0) return edge - 1 > r.seek.until && !this._edgeUp && !this._stallUp && !this._unanswered.up ? -1 : 0;
     return 0;
   },
 
@@ -5119,8 +5142,8 @@ ListSession.prototype = {
     if (nums.indexOf(r.num) >= 0) return 0;
     const lo = bufferEdgeNum(nums, -1);
     const hi = bufferEdgeNum(nums, 1);
-    if (lo != null && r.num < lo && !this._edgeUp && !this._stallUp) return -1;
-    if (hi != null && r.num > hi && !this._edgeDown && !this._stallDown) return 1;
+    if (lo != null && r.num < lo && !this._edgeUp && !this._stallUp && !this._unanswered.up) return -1;
+    if (hi != null && r.num > hi && !this._edgeDown && !this._stallDown && !this._unanswered.down) return 1;
     return 0;
   },
 
@@ -5198,6 +5221,7 @@ ListSession.prototype = {
     const dir = up ? -1 : 1;
     // One page past a confirmed bottom edge answers whether PTT still lists
     // articles there (_moreBelow).
+    const newerBelow = this._newerBelow;
     if (!up) this._newerBelow = false;
     const chained = this._chainState !== null && this._chainState.dir === dir;
     // PTT's number of the edge row: the held list numbers its rows as when
@@ -5234,7 +5258,9 @@ ListSession.prototype = {
       return;
     }
     const self = this;
+    this._unanswered.noteRead();
     const markEdge = function() {
+      self._unanswered.answered(dir);
       if (up) self._edgeUp = true;
       else self._edgeDown = true;
       self._chainState = null;
@@ -5248,6 +5274,24 @@ ListSession.prototype = {
       // 待還原的閱讀進度還在等往上補：rebuild 當下佇列被往下的 demand 佔住，
       // _maybeFill 那時直接返回了，而到邊的鏈不會自己交回背景補頁 ⇒ 錨在落點頁
       // 之上時永遠等不到。
+      if (self._pendingViewport) self._maybeFill();
+    };
+    // The read ended without its answer. That is no end of the list
+    // (unanswered_read.js), except where PTT's screen says so: asked for a
+    // row past its last one, PTT parks on its last (read.c search_num).
+    const noAnswer = function(reason, facts) {
+      self._serverNum = null;
+      const landed = reason === 'miss' && facts ? facts.cursorRowNum : null;
+      if (!up && landed != null && landed < base) return markEdge();
+      self._unanswered.stop(dir);
+      if (!up && newerBelow) self._newerBelow = true;
+      self._chainState = null;
+      if (self._userListResync && self._userListFollowDir() === 0) self._endUserListFollow();
+      self._setLoading(false);
+      self._core.debugRecorder?.log('listSession.unansweredRead', { dir: dir, reason: reason });
+      // The list shows its held rows as if they were all: no blank space
+      // above them, and no place still waited for (_pendingViewport).
+      self._forceRedraw();
       if (self._pendingViewport) self._maybeFill();
     };
     // The user list numbers its rows from 1 (#199): holding number 1 is its
@@ -5285,7 +5329,7 @@ ListSession.prototype = {
         // Background work must never hold the foreground hostage: cap the
         // absolute wait well under the queue default (10s). A user pressing
         // against the buffer edge sees 「讀取中…」 for at most this long
-        // before the benign edge answer (markEdge) unblocks navigation.
+        // before the read is given up (noAnswer).
         timeoutMs: CMD_PROBE_AFTER_MS,
         probeTimeoutMs: CMD_PROBE_WINDOW_MS,
         hardTimeoutMs: PREFETCH_HARD_MS,
@@ -5304,9 +5348,8 @@ ListSession.prototype = {
         },
         // Anchor failed (article deleted / weird screen): drop the queued page
         // command too — paging from an unknown position is exactly the bug.
-        onFail: function() {
-          self._serverNum = null;
-          markEdge();
+        onFail: function(reason, facts) {
+          noAnswer(reason, facts);
           // Only cancel OUR paired page command: pending may already hold a
           // user transaction (its preamble flushPending-ed the page command
           // and queued itself behind this anchor) — a full flush would kill
@@ -5358,6 +5401,7 @@ ListSession.prototype = {
         self._serverNum = r.landed;
         if (r.edge) markEdge();
         else {
+          self._unanswered.answered(dir);
           self._setLoading(false); // new rows arrived — edge wait (if any) over
           self._chainState = { dir: dir, lastLanded: r.landed };
           if (origin === 'key') {
@@ -5374,12 +5418,9 @@ ListSession.prototype = {
           if (self._queue.idle) self._breakChain();
         }
       },
-      // Prefetch timeout is BENIGN: treat as the edge and stop paging that way
-      // — never flips the mode (the user keeps scrolling what we have).
-      onFail: function() {
-        self._serverNum = null;
-        markEdge();
-      }
+      // A prefetch without its answer never flips the mode: the user keeps
+      // scrolling what we have, and reads on by scrolling to this end again.
+      onFail: noAnswer
     });
   },
 
@@ -6266,6 +6307,7 @@ ListSession.prototype = {
     this._newerBelow = false;
     this._stallUp = false;
     this._stallDown = false;
+    this._unanswered.reset();
     this._fillPages = 0;
     this._lastReadTitle = null;
     this._prunePivotOverride = undefined;
@@ -6441,9 +6483,9 @@ ListSession.prototype = {
     if (this.state !== 'active' || this._renderMode !== 'buffer') return null;
     const pos = this._pendingTopPos(seq);
     const frac = p.scrollFrac || 0;
-    if (pos !== -1 && (this._edgeDown || pos * rowH + frac <= maxScrollTop)) return 'apply';
+    if (pos !== -1 && (this._edgeDown || this._unanswered.down || pos * rowH + frac <= maxScrollTop)) return 'apply';
     // 到頂了還不在緩衝（被黑名單藏掉之類）＝不會再出現；逾時＝不要在很久以後拉畫面。
-    if ((pos === -1 && this._edgeUp) || Date.now() - p.at > PENDING_VIEWPORT_MAX_MS) return 'drop';
+    if ((pos === -1 && (this._edgeUp || this._unanswered.up)) || Date.now() - p.at > PENDING_VIEWPORT_MAX_MS) return 'drop';
     return 'wait';
   },
 
@@ -6709,7 +6751,7 @@ ListSession.prototype = {
     this._capturedAnchor = null;
     if (screen.setListReserveTarget)
       screen.setListReserveTarget(listReservePx({
-        edgeUp: this._edgeUp,
+        edgeUp: this._edgeUp || this._unanswered.up,
         bodyRows: B,
         rowH: rowH,
         rowsAbove: this._rowsAboveHeld()
@@ -6958,6 +7000,7 @@ ListSession.prototype = {
     );
     this._forceRedraw();
     const direction = op === 'up' || op === 'pgup' || op === 'home' ? -1 : 1;
+    this._unanswered.noteScroll();
     this._maybeDemand(direction);
     // 到邊讀取中 (v5/M4): the cursor is pressed against the buffer edge, more
     // rows exist server-side, and a prefetch is in flight (the demand above or

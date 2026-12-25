@@ -86,11 +86,13 @@ describe("the alert's close and the reader's next action", () => {
       conn: { isConnected: false },
       view: { setConn: vi.fn(), resetSelfId: vi.fn() },
       buf: { resetTerminalModes: vi.fn() },
+      commandQueue: { forgetOwedRedraws: vi.fn() },
       updateTabIcon: vi.fn(),
       autoLogin: { start: vi.fn() },
     });
     app.onConnect();
     app.timerEverySec.cancel();
+    expect(app.commandQueue.forgetOwedRedraws).toHaveBeenCalledOnce();
     expect(app.connectState).toBe(1);
     expect(app.reconnectForReader()).toBe(false);
     app.connectState = 2;

@@ -25,6 +25,7 @@ import { UnreadJump } from './unread_jump';
 import { MarkAllRead } from './mark_all_read';
 import { BoardMarkRead } from './board_mark_read';
 import { installPullRefresh } from './pull_refresh';
+import { installListEndDrag } from './list_end_drag';
 import { installPullNextArticle, installWheelNextArticle } from './pull_next_article';
 import { LongPushSession } from './long_push_session';
 import { ComposeSession } from './compose_session';
@@ -195,6 +196,10 @@ export const App = function() {
     // on the wire, for how long, and whether it ended done/miss/timeout.
     onEvent: (name, info) => this.debugRecorder?.log('queue.' + name, info),
     serverWrites: () => this.buf.serverWrites,
+    // The redraws PTT still owes, and the screen an owed one would repeat
+    // (command_queue's header). Text and cursor only: a redraw changes neither.
+    serverClears: () => this.buf.serverClears,
+    screen: () => this.buf.screenText(),
     hasPendingServerFrame: (afterWrites) => this.buf.hasPendingServerFrame(afterWrites),
     // Only a COMPLETE screen may end a probed command as 'miss' (see
     // command_queue's header). The probe is a bare \f = redrawwin, whose
@@ -260,6 +265,7 @@ export const App = function() {
   this.boardMarkRead = new BoardMarkRead(this);
   // 手機下拉重整（只在 mobile 版面起作用，被動監聽）。
   this._uninstallPullRefresh = installPullRefresh(this);
+  this._uninstallListEndDrag = installListEndDrag(this);
   this.longPush = new LongPushSession(this, this.view, this.buf, this.commandQueue);
   // Replies and posts written on the compose page (#208): the session drives
   // PTT's screens on the same CommandQueue, its `active` holding the reader's
@@ -652,6 +658,7 @@ App.prototype._attachConn = function(conn) {
   conn.onDataSent = function(bytes) {
     self.boardNoteSkip.noteSent(bytes);
     self.backPause.noteSent(bytes);
+    self.commandQueue.noteSent(bytes);
     // 手機等待進度條：只有「我們的 UI 剛被按」之後的送出才算（mobile_busy.js）。
     if (self.mobile && !self.articleComparison?.requesting) self._busyEvent({ type: 'sent' });
   };
@@ -674,6 +681,7 @@ App.prototype.onConnect = function() {
   // 一次，所以新連線一定要從乾淨狀態開始，否則上一條連線若斷在一幀中間
   // （收到 BSU 沒收到 ESU），新連線的畫面會被壓到保險絲才動。
   this.buf.resetTerminalModes();
+  this.commandQueue.forgetOwedRedraws();
   // 自己的帳號是 per-connection（換帳號登入）：等新連線的選單狀態列再讀。
   this.view.resetSelfId?.();
   console.info("pttchrome onConnect");
