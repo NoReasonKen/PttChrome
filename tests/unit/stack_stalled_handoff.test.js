@@ -220,3 +220,27 @@ test('a Back made while the route runs shows the layer below and ignores the rou
   expect(stack.shownLayer()).toBe(home);
   expect(list.destroyed).toBe(true);
 }));
+
+// A list moves PTT's cursor before its Back key: two answers of a slow PTT,
+// each within the bound, are no silence.
+test('the bound counts from the Back key a list sends once PTT has answered its cursor move', () => withTimers(() => {
+  const { stack, logs, hints } = setup();
+  vi.advanceTimersByTime(3000);
+  stack.handoff.backKeySent();
+  vi.advanceTimersByTime(4900);
+  expect(bugs(logs)).toEqual([]);
+  expect(hints).toEqual([]);
+  vi.advanceTimersByTime(200);
+  expect(bugs(logs)).toEqual(['handoffTimeout']);
+  expect(hints).toHaveLength(1);
+}));
+
+test('the handoff speaks for the page left until PTT shows the page below', () => withTimers(() => {
+  const { stack } = setup();
+  expect(stack.handoff.speaksForPageLeft()).toBe(true);
+  vi.advanceTimersByTime(6000);
+  expect(stack.handoff.speaksForPageLeft(), 'its message has shown').toBe(true);
+  const { stack: other } = setup();
+  other.handoff.presentedAt = performance.now();
+  expect(other.handoff.speaksForPageLeft()).toBe(false);
+}));

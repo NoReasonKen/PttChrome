@@ -25,6 +25,7 @@
 //
 // 認不出 ⇒ 原生：指紋任一要素失配、任一項目列解析不了、第一張不是第 1 頁 ⇒ 不接管。
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
+import { SILENCE_MS, TICK_MS } from './ptt_line';
 import { recordFor } from './reading_record';
 
 export const HELP_TITLE = '操作說明 (Help)';
@@ -40,8 +41,8 @@ export const FETCH_TIMEOUT_MS = 3000;
 // 送出執行／離開鍵之後，畫面還停在說明選單多久就放手（保持原生，不再彈出）。
 export const LEAVE_TIMEOUT_MS = 4000;
 // How long an easy-reading page is kept on screen waiting for the help menu
-// it asked for (expect()).
-export const HOLD_TIMEOUT_MS = 3000;
+// it asked for (expect()): past the asking command's own end.
+export const HOLD_TIMEOUT_MS = SILENCE_MS + TICK_MS;
 // 佇列有別人的命令在途時，等多久再看一次。
 const WIRE_RETRY_MS = 150;
 

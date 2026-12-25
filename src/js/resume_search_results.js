@@ -1,5 +1,5 @@
 import { buildSearchSteps, searchGateFacts, beginInFlight, endInFlight } from './article_search';
-import { SLOW_STEP_BUDGET, AID_NOT_FOUND_RE } from './aid_navigation';
+import { AID_NOT_FOUND_RE } from './aid_navigation';
 import { isBoardArticleList, searchResultsLanded, SEARCH_RESULT_NOTICE } from './search_results_screen';
 import { validateSearchResultsContext, recordSearchResults, clearSearchResultsContext } from './search_results_context';
 import { recordFor } from './reading_record';
@@ -46,7 +46,6 @@ export function resumeSearchResults(core, context, done, position) {
     if (finished) return;
     beginInFlight(core);
     core.commandQueue.enqueue({
-      ...SLOW_STEP_BUDGET,
       fullRepaint: true,
       ...step,
       onFail: () => finish(false),

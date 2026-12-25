@@ -25,7 +25,7 @@ import {
   tryOpenSearchModal,
   filterRefusal,
 } from "../../src/js/article_search";
-import { CommandQueue } from "../../src/js/command_queue";
+import { countedQueue } from "./helpers/ptt_line";
 import { writeValues, readValuesWithDefault } from "../../src/js/pref_storage";
 import {
   recordSearchResults,
@@ -91,11 +91,7 @@ function mobileList(core, queue) {
 
 function nativeCore(frame) {
   const sent = [];
-  const queue = new CommandQueue({
-    send: (d) => sent.push(d),
-    setTimeout: () => 1,
-    clearTimeout: () => {},
-  });
+  const queue = countedQueue({ line: { setTimeout: () => 1, clearTimeout: () => {} }, send: (d) => sent.push(d) });
   const flashListHint = vi.fn();
   const core = {
     commandQueue: queue,
@@ -126,9 +122,9 @@ function nativeCore(frame) {
     },
     _frame: frame,
   };
-  const settle = (f) => {
+  const settle = (f, shows) => {
     core._frame = f;
-    queue.onSettle(null, f);
+    queue.onSettle(queue.pttShows(shows), f);
   };
   return { core, queue, sent, settle, flashListHint };
 }
@@ -480,7 +476,7 @@ describe("running a filter", () => {
     const { core, sent, settle } = nativeCore(list(FULL));
     expect(submitSearch(core, "price", "100")).toBe(true);
     expect(sent).toEqual(["A\f"]);
-    settle(list(FULL));
+    settle(list(FULL), { late: true });
     expect(sent).toEqual(["A\f"]);
     settle(prompt("搜尋價格高於多少的文章: "));
     expect(sent).toEqual(["A\f", "100\r"]);
@@ -561,7 +557,7 @@ describe("running a filter", () => {
     core.navigationStack = stack({});
     tryOpenSearchModal(core, "Tab", null);
     settle(list(DIGEST));
-    expect(core.searchInFlight).toBe(true);
+    expect(core.searchInFlight).toBe(false);
     expect(core.navigationStack.gemEntered).not.toHaveBeenCalled();
   });
   test("a Tab that does not land leaves the stack alone", () => {

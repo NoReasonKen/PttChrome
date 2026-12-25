@@ -50,7 +50,7 @@
 // 使用者關掉長推文輸入框後多按一下 Esc ⇒ server 停在 VKSTATE_ESC；下一次按 X，
 // 探路送出的 `Q`（CommandQueue kind=longpush-aid，t=529）被吃成 esc_arg、回一個
 // 在 pager 沒有消費者的 KEY_ESC ⇒ **畫面不動、零輸出**（t=529→1229 共 700ms 零
-// recv，而該連線 RTT 只有 12ms）⇒ CommandQueue 的 soft timeout 送 \f 探針 ⇒
+// recv，而該連線 RTT 只有 12ms）⇒ CommandQueue 補送 \f ⇒
 // 探針幀是完整文章畫面、expect 仍找不到 AID ⇒ 判成 miss ⇒ 使用者看到
 // 「讀不到文章代碼（miss）」。舊守門對可列印字元開頭一律不補，正好漏掉這條。
 //

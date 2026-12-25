@@ -32,8 +32,8 @@ the list, so closing the box plus ⏎ reopens the article under the cursor (`reo
 
 **When article-list easy reading or board-list smooth scrolling is in control**: refreshing either list is a frozen transaction that **resumes on landing** (`resumeOnLanding`,
 `docs/easy-reading-list.md` "Resume on landing"). The last step is sent from a prompt (CompleteBoard or the keyword prompt),
-and the frame of the redrawn list goes straight back to easy reading, without switching to native (the prompt is not drawn for the reader) and without waiting for the idle probe. The `s<this board>⏎` step enters a board,
-so its budget is `aid_navigation.SLOW_STEP_BUDGET` (as the board entry of an AID jump).
+and the frame of the redrawn list goes straight back to easy reading, without switching to native (the prompt is not drawn for the reader) and without waiting for the idle probe. Each step waits as long as PTT
+goes on answering (`docs/easy-reading-list.md` 7b).
 
 ### Reading position
 

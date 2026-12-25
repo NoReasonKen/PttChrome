@@ -37,9 +37,6 @@ export const MAX_ESCAPE_STEPS = 8;
 // 確認之後最多再按幾次「任意鍵」等 server 關線（開源碼只有 1 個）。
 export const MAX_FINAL_KEYS = 3;
 
-const STEP_PROBE_AFTER_MS = 700;
-const STEP_PROBE_WINDOW_MS = 700;
-const STEP_HARD_MS = 3000;
 // 最後一鍵送出後等多久還沒斷線就宣告失敗（server 端存檔在關 fd 之後，關線本身很快）。
 const CLOSE_WAIT_MS = 5000;
 
@@ -174,9 +171,6 @@ LogoutSession.prototype = {
       kind: 'logout-escape',
       fullRepaint: true,
       onFlushed: function() { self._fail('畫面已變更'); },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         if (isMainMenuRow(facts.rowTexts[0] || '')) return { menu: true };
         // 畫面沒變 ＝這一鍵沒作用（編輯器裡的 ← 只移游標）：不重試，停手。
@@ -199,9 +193,6 @@ LogoutSession.prototype = {
       kind: 'logout-goodbye',
       fullRepaint: true,
       onFlushed: function() { self._fail('畫面已變更'); },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         return isGoodbyeConfirm(facts.rowTexts) && self._cursorOnInputField();
       },
@@ -219,9 +210,6 @@ LogoutSession.prototype = {
       kind: 'logout-confirm',
       fullRepaint: true,
       onFlushed: function() { self._fail('畫面已變更'); },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         return isAnyKeyPause(facts.rowTexts[facts.rowTexts.length - 1] || '');
       },
@@ -247,8 +235,6 @@ LogoutSession.prototype = {
       keys: KEY_DISMISS,
       kind: 'logout-final',
       probe: false,
-      timeoutMs: CLOSE_WAIT_MS,
-      hardTimeoutMs: CLOSE_WAIT_MS,
       onFlushed: function() {
         // onClose 的 listSession.disable() 會把佇列清掉 ⇒ 這是正常結局，不是失敗。
       },

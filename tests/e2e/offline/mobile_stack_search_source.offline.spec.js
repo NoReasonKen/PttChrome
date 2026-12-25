@@ -945,21 +945,21 @@ test('a swipe on the source revealed by Back from the results reveals its list a
 });
 
 // While PTT's reply is held, bounds count wall time against the test: the
-// handoff's 5 s wait (performance.now) and the command queue's soft, probe and
-// hard timers for the step the Back sends. A loaded machine can spend them on
+// handoff's 5 s wait (performance.now) and PTT's silence (ptt_line.js) for the
+// step the Back sends. A loaded machine can spend them on
 // the UI steps, and either failing drops the revealed source. Hold them until
-// thaw: that one clock stands still and the queue's timers are stretched.
+// thaw: that one clock stands still and the silence is stretched.
 const holdHandoffClock = page => page.evaluate(() => {
   const now = performance.now.bind(performance);
-  const queue = window.__app.commandQueue;
-  const set = queue._setTimeout;
+  const line = window.__app.pttLine;
+  const wait = line._wait;
   const frozen = now();
   window.__thawHandoffClock = () => {
     performance.now = now;
-    queue._setTimeout = set;
+    line._wait = wait;
   };
   performance.now = () => frozen;
-  queue._setTimeout = (fn, ms) => set(fn, ms * 100);
+  line._wait = w => wait.call(line, w.givesUp ? { ...w, ms: w.ms * 100 } : w);
 });
 const thawHandoffClock = page => page.evaluate(() => window.__thawHandoffClock());
 // The source revealed by Back from the results, every key to PTT held from

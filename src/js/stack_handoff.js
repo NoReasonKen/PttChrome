@@ -187,6 +187,22 @@ export class Handoff {
     this.step();
   }
 
+  // PTT answered what a list sends before its Back key (the cursor move), and
+  // the key goes out now: PTT is there, so the bound counts from here.
+  backKeySent() {
+    if (this.ended || this.stalled || this.deferred || this.presentedAt != null) return;
+    this.sentAt = performance.now();
+    this.mark('key');
+    this.step();
+  }
+
+  // Whether the reader hears from this handoff when PTT does not follow the
+  // Back (notFollowed): the page left, under the layer shown, says nothing of
+  // its own then.
+  speaksForPageLeft() {
+    return this.stalled || this.canStall();
+  }
+
   // The open the deferred Back waited for opened an article (#453), which
   // its Back leaves: that article's screens are no answer.
   leavesArticle() {

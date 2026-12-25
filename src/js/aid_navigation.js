@@ -87,15 +87,10 @@ import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 // (page_route.js); the other routes here and their callers share them.
 import {
   AID_NOT_FOUND_RE,
-  BOARD_HARD_MS,
-  BOARD_PROBE_AFTER_MS,
   KEY_LEFT,
   MAX_ENTER_DISMISS,
   MAX_ESCAPE_STEPS,
   PRESS_ANY_KEY_RE,
-  STEP_HARD_MS,
-  STEP_PROBE_AFTER_MS,
-  STEP_PROBE_WINDOW_MS,
   aidSearchLanded,
   boardEntryScreen,
   codeSearchRefused,
@@ -112,14 +107,9 @@ import {
 } from './page_route';
 export {
   AID_NOT_FOUND_RE,
-  BOARD_HARD_MS,
-  BOARD_PROBE_AFTER_MS,
   KEY_LEFT,
   MAX_ENTER_DISMISS,
   MAX_ESCAPE_STEPS,
-  STEP_HARD_MS,
-  STEP_PROBE_AFTER_MS,
-  STEP_PROBE_WINDOW_MS,
   aidSearchLanded,
   boardEntryScreen,
   isMainMenuRow,
@@ -149,9 +139,6 @@ export function postInfoQueryStep(opts) {
     // closing pressanykey() and the box would be gone by the time the screen
     // settles — we would read the list back instead of the AID.
     fullRepaint: false,
-    timeoutMs: STEP_PROBE_AFTER_MS,
-    probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-    hardTimeoutMs: STEP_HARD_MS,
     expect: function(snapshot, facts) {
       const lastRow = facts.rowTexts[facts.rows - 1] || '';
       const pressed = PRESS_ANY_KEY_RE.test(lastRow);
@@ -218,16 +205,8 @@ export function endLanded(facts) {
   return true;
 }
 
-// 同一組預算給其他「伺服器要做事才回得來」的一步（列表重新整理的 s<本板>⏎、
-// 搜尋送出：search_predicates_window 要等搜尋服務）。凍結交易預設的 250/600/1200
-// 對它們太短：伺服器靜默 850ms 就會被判逾時。
-export const SLOW_STEP_BUDGET = {
-  timeoutMs: BOARD_PROBE_AFTER_MS,
-  probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-  hardTimeoutMs: BOARD_HARD_MS
-};
-// Progress banner lifetime. Sized to the worst-case run above (~9s) so it never
-// outlives the transaction it describes; success/failure replaces it anyway.
+// Progress banner lifetime; success or failure replaces it. A jump on a slow PTT
+// outlives it.
 const PROGRESS_HINT_MS = 8000;
 
 // Dismisses the Q post-info box's pressanykey() (= vmsg(NULL), which consumes
@@ -1576,9 +1555,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         return landedOnBoardList(facts, boardLower);
       },
@@ -2008,9 +1984,6 @@ AidNavigation.prototype = {
       kind: 'aid-post-info-dismiss',
       fullRepaint: true,
       onFlushed: h.onFlushed,
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       // The list is where Q leaves us; a still-article frame means the box was
       // never up (nothing to dismiss) and we are already home.
       expect: function(snapshot, facts) {
@@ -2038,9 +2011,6 @@ AidNavigation.prototype = {
       kind: 'aid-post-info-reopen',
       fullRepaint: true,
       onFlushed: h.onFlushed,
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         if (facts.kind === 'article') return true;
         return !!parseStatusRow(facts.rowTexts[facts.rows - 1] || '');
@@ -2076,9 +2046,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         if (isMainMenuRow(facts.rowTexts[0] || ''))
           return { menu: true };
@@ -2123,9 +2090,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: this._boardLandingExpect(run.boardLower),
       onDone: function(result) {
         self._onBoardLanding(run, result, round);
@@ -2226,9 +2190,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         return numJumpLanded(facts, num);
       },
@@ -2252,9 +2213,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         if (!endLanded(facts)) return false;
         run.endFacts = facts;
@@ -2294,9 +2252,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, f) {
         if (!f || f.curY !== target || f.curX > 1) return false;
         const e = parseListEntry((f.rowTexts || [])[target] || '');
@@ -2345,9 +2300,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: BOARD_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: BOARD_HARD_MS,
       // 文章內的 s 從搜尋結果出發時落在目標板的搜尋結果（landedOnBoardList）；主功能表的
       // s 走 ReadSelect→Read()，新的 i_read 不繼承搜尋模式（read.c#i_read 開頭清 MODE_SELECT）。
       expect: viaMenu
@@ -2385,9 +2337,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         return landedOnBoardList(facts, boardLower);
       },
@@ -2417,9 +2366,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         const landed = landedOnBoardList(facts, boardLower);
         return landed && !landed.sub ? landed : false;
@@ -2448,9 +2394,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         // 文章幀＝好讀自動翻頁還在線上的遲到回應（同 _enqueueEscape），繼續等。
         if (facts.kind === 'article') return false;
@@ -2483,9 +2426,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         return aidSearchLanded(facts);
       },
@@ -2539,9 +2479,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         end(false);
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, landed) {
         return landedOnBoardList(landed, run.boardLower) ? true : false;
       },
@@ -2839,9 +2776,6 @@ AidNavigation.prototype = {
       onFlushed: function() {
         self._fail('畫面已變更');
       },
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       expect: function(snapshot, facts) {
         return articleLanded(facts);
       },

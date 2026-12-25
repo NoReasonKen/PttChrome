@@ -4,12 +4,9 @@
 //
 // - The 「讀取中…」 pill (bottom right) clears once PTT has answered:
 //   it may stay at most LOADING_AFTER_ANSWER_MS after PTT's last answer while
-//   the app owes PTT nothing. docs/easy-reading-list.md "fast-fail budget":
-//   a background read gives up 1500 ms after it was sent (PREFETCH_HARD_MS),
-//   and "A user pressing against the buffer edge sees 「讀取中…」 for at most
+//   the app owes PTT nothing. docs/easy-reading-list.md: "A user pressing against the buffer edge sees 「讀取中…」 for at most
 //   this long". Whatever PTT does, it never stays more than
-//   LOADING_MAX_MS: the longest documented wait, the command queue's 10 s
-//   default, which background work stays "well under".
+//   LOADING_MAX_MS, twice the silence that ends a wait (src/js/ptt_line.js).
 // - No gesture is offered that then answers "cannot": a pull that armed the
 //   pull-to-refresh indicator, or a menu item the sheet offered, is not
 //   answered within REFUSAL_WINDOW_MS by a notice saying it cannot be done.
@@ -19,8 +16,7 @@
 // - After a tap that opens a page, the page shows content: a page sliding in
 //   that still shows only its loading state (blank) BLANK_AFTER_ANSWER_MS
 //   after PTT's last answer, with nothing owed to PTT, is a blank screen the
-//   app keeps for itself. The bound is the fast-fail budget's absolute cap
-//   per command (CMD_HARD_MS, 1200 ms, docs/easy-reading-list.md). Whatever
+//   app keeps for itself. Whatever
 //   PTT does, the blank page never outlives BLANK_MAX_MS: the 5 s after
 //   which PTT counts as not following (page_stack.js HANDOFF_TIMEOUT_MS),
 //   plus one second.

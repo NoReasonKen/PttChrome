@@ -31,7 +31,6 @@ export const ZA_CLASS = '\x1ac';
 export const ZA_USERS = '\x1au';
 const USER_LIST_TOGGLE = 'f';
 const KEY_RIGHT = '\x1b[C';
-const STEP_TIMEOUT_MS = 3000;
 const MAX_NOTE_ROUNDS = 3;
 
 const rowName = boardListRowName;
@@ -112,7 +111,6 @@ ListRoute.prototype = {
       done?.({ ok });
     };
     const enqueue = step => core.commandQueue.enqueue({
-      timeoutMs: STEP_TIMEOUT_MS,
       fullRepaint: true,
       ...step,
       onFail: () => finish(false),

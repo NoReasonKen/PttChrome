@@ -53,11 +53,6 @@ import { QUOTE_ANSWERS, QuoteReader, editorView, quoteKeys } from './compose_quo
 import { articleAnchor } from './long_push_anchor';
 import { recordFor } from './reading_record';
 
-const STEP_TIMEOUT_MS = 5000;
-const STEP_HARD_TIMEOUT_MS = 12000;
-// PTT echoes a long text while it reads it; each settle re-arms the soft
-// timeout, and the hard cap grows with the text.
-const TYPE_HARD_MS_PER_KB = 2000;
 // Leaving the editor takes the most screens: editor → confirm → pause → list.
 const MAX_ABORT_STEPS = 6;
 // The article's header rows (author, title) are within its first rows.
@@ -346,10 +341,9 @@ export class ComposeSession {
     const r = nextComposeKeys(this._plan, screen, this._progress, rowTexts);
     if (r.done) return this._finish({ kind: 'done' });
     if (r.fail) return this._leave({ kind: 'fail', ...r.fail });
-    const typing = !this._progress.typed && r.progress.typed;
     this._progress = { ...r.progress, started: true };
     this._emit({ screen: screen.kind });
-    this._step(r.keys, (next, rows) => this._answer(next, rows), typing);
+    this._step(r.keys, (next, rows) => this._answer(next, rows));
   }
 
   // A quote fetch up to the editor: the destination (board), PTT's title, the
@@ -384,7 +378,6 @@ export class ComposeSession {
     this._enqueue(
       'compose',
       u2b(r.keys),
-      STEP_HARD_TIMEOUT_MS,
       (frame, rows, y) => {
         if (this._cancelRequested) return this._leave(CANCELLED);
         if (frame.screen.kind !== 'editor')
@@ -409,14 +402,12 @@ export class ComposeSession {
   }
 
   // arrive(frame, facts): when given, decides instead of _arrived.
-  _enqueue(kind, keys, hard, onFrame, onFail, arrive) {
+  _enqueue(kind, keys, onFrame, onFail, arrive) {
     this._queue.enqueue({
       kind,
       keys,
       fullRepaint: false,
       probe: false,
-      timeoutMs: STEP_TIMEOUT_MS,
-      hardTimeoutMs: hard,
       expect: (snapshot, facts) => {
         const frame = frameOf(facts);
         if (!(arrive ? arrive(frame, facts) : this._arrived(frame))) return false;
@@ -437,12 +428,8 @@ export class ComposeSession {
     });
   }
 
-  _step(keys, onFrame, typing) {
-    const sent = u2b(keys);
-    const hard = typing
-      ? STEP_HARD_TIMEOUT_MS + Math.ceil(sent.length / 1024) * TYPE_HARD_MS_PER_KB
-      : STEP_HARD_TIMEOUT_MS;
-    this._enqueue('compose', sent, hard, onFrame, (why) => this._stepFailed(why));
+  _step(keys, onFrame) {
+    this._enqueue('compose', u2b(keys), onFrame, (why) => this._stepFailed(why));
   }
 
   _stepFailed(why) {
@@ -468,7 +455,7 @@ export class ComposeSession {
     if (this._abortSteps >= MAX_ABORT_STEPS) return this._finish(outcome);
     this._abortSteps++;
     this._emit({ screen: this._frame.screen.kind });
-    this._enqueue('compose-leave', keys, STEP_HARD_TIMEOUT_MS, () => this._leave(outcome), () =>
+    this._enqueue('compose-leave', keys, () => this._leave(outcome), () =>
       this._finish(outcome)
     );
   }
@@ -483,7 +470,6 @@ export class ComposeSession {
     this._enqueue(
       'compose-reopen',
       '\r',
-      STEP_HARD_TIMEOUT_MS,
       (frame, rows) => {
         if (frame.listKind !== 'article') return this._finish(outcome);
         const anchor = articleAnchor(rows.slice(0, HEAD_ROWS));

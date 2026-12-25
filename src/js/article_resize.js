@@ -2,7 +2,7 @@ import { parseStatusRow } from './string_util';
 import { rowToText } from './comment_parse';
 import { sameBoard } from './screen_titles';
 import { ArticleResizeAnchor } from './article_resize_anchor';
-import { coalesceResize, resizeDeadline, resizePhase } from './resize_transaction';
+import { coalesceResize, resizePhase } from './resize_transaction';
 
 const KIND = 'article-resize';
 const header = lines => lines.slice(0, 3).map(row => rowToText(row).trimEnd()).join('\n');
@@ -81,7 +81,6 @@ export class ArticleResize {
       board: context.board,
       header: header(buf.pageLines),
       position: this.anchor.take(),
-      deadline: resizeDeadline(),
     };
     this.pending = null;
     er.yieldForResize();

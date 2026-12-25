@@ -6,7 +6,7 @@
 // rebuilt from the page of PTT's cursor, another place than the reader's.
 //
 // With PTT 300 or 400 ms away the list's last read leaves a screen redraw on
-// the way when help opens (command_queue.js, "Owed redraws"). Taken for help's
+// the way when help opens (ptt_line.js, "Screen clears"). Taken for help's
 // own answer it had the same effect; it shows on a board the app opens on, where
 // the first page above is still being read.
 const { test, expect } = require('@playwright/test');

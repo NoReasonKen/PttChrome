@@ -969,11 +969,18 @@ function pttModel(opts) {
     state.log.push({ keys: bytes, from, to: state.surface, at: Math.round(performance.now()) });
     const data = answer(frame(), bytes);
     // PTT says nothing to a key that changes nothing.
-    if (data) setTimeout(() => (state.hold ? state.held.push(data) : app.onData(data)), state.latency);
+    if (!data) return;
+    // `serial`: one process per connection answers one send after the other, so a
+    // send that finds PTT busy waits for its turn; `latency` is a long line, on
+    // which answers overlap.
+    const now = performance.now();
+    state.answeredAt = Math.max(now, state.serial ? state.answeredAt || 0 : 0) + (state.serial || state.latency);
+    setTimeout(() => (state.hold ? state.held.push(data) : app.onData(data)), state.answeredAt - now);
   };
   window.__phonePtt = {
     state, boards, boardOf, aidOf,
     setLatency: ms => { state.latency = ms; },
+    setSerial: ms => { state.serial = ms; },
     setFavorites: rows => { opts.home.favorites = rows; },
     // A new connection after a login: PTT is on the main menu, nothing opened,
     // and it asks each poll question again (bnote_lastbid is per connection).
@@ -1205,6 +1212,8 @@ const POLL_HINT = /正在進行投票|is running a poll/;
 
 // PTT takes `ms` for each answer from now on.
 const setLatency = (page, ms) => page.evaluate(ms => { window.__phonePtt.setLatency(ms); }, ms);
+// PTT takes `ms` for each answer and gives them one after the other.
+const setSerial = (page, ms) => page.evaluate(ms => { window.__phonePtt.setSerial(ms); }, ms);
 
 // 原生我的最愛 holds these boards from now on (`home` worlds).
 const setFavorites = (page, rows) => page.evaluate(rows => { window.__phonePtt.setFavorites(rows); }, rows);
@@ -1251,8 +1260,7 @@ async function holdFrom(page, when) {
   }, { surface, depth, sent });
 }
 // The app's own limits on how long PTT may take stand still from now until
-// releasePtt, each then running in full: the command queue's last wait, after
-// its repaint request (an article open gives up in under a second), every wait
+// releasePtt, each then running in full: PTT's silence (ptt_line.js), every wait
 // of a second or more (a list's watchdog, the page's 5 s bound) and the time
 // left to locate a row. The repaint request still goes out, as on the phone.
 // For a spec that withholds an answer while it moves a finger: the answer is
@@ -1260,10 +1268,11 @@ async function holdFrom(page, when) {
 // that into PTT not answering. Before the reader's tap, once a page.
 async function stopLimits(page) {
   await page.evaluate(() => {
-    const { commandQueue: queue, pageRoute } = window.__app;
+    const { pttLine: line, pageRoute } = window.__app;
     const set = window.setTimeout.bind(window);
     const clear = window.clearTimeout.bind(window);
-    const queueSet = queue._setTimeout;
+    const wait = line._wait;
+    const silences = new Set();
     const stoppedAt = Date.now();
     const parked = new Map();
     const started = new Map();
@@ -1272,7 +1281,13 @@ async function stopLimits(page) {
       parked.set(--last, () => set(fn, ms));
       return last;
     };
-    queue._setTimeout = (fn, ms) => (queue._inFlight?._probed ? park(fn, ms) : queueSet(fn, ms));
+    line._wait = w => {
+      if (!w.givesUp) return wait.call(line, w);
+      let cancel = null;
+      const start = () => { cancel = wait.call(line, w); };
+      silences.add(start);
+      return () => { silences.delete(start); cancel?.(); };
+    };
     window.setTimeout = (fn, ms, ...args) => (ms >= 1000 ? park(() => fn(...args), ms) : set(fn, ms, ...args));
     window.clearTimeout = id => {
       if (!parked.delete(id)) clear(started.get(id) ?? id);
@@ -1280,7 +1295,8 @@ async function stopLimits(page) {
     window.__startLimits = () => {
       window.__startLimits = null;
       window.setTimeout = set;
-      queue._setTimeout = queueSet;
+      line._wait = wait;
+      for (const start of silences) start();
       if (pageRoute._run?.deadline) pageRoute._run.deadline += Date.now() - stoppedAt;
       for (const [id, start] of parked) started.set(id, start());
       parked.clear();
@@ -1780,7 +1796,7 @@ async function swipeBack(page) {
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
-  setLatency, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
+  setLatency, setSerial, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, swipeUntil, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,

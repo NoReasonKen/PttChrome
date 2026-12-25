@@ -1288,15 +1288,19 @@ async function installNestedServer(page, session) {
       const responds = rest.length > 0 || bytes.includes('\f');
       if (session.dynamicRows && rest) state.applicationRows = state.terminalRows;
       // `keyFrameMs`: PTT redraws after each key of a send, as over a real
-      // connection, each redraw that long after the one before.
+      // connection, each redraw that long after the one before. Only the one
+      // that answers a \f begins with a screen clear, and the harness must not
+      // pay for it in the first (helpers/owed_redraws.js).
       if (state.keyFrameMs && !session.dynamicRows && !state.holdResponses && rest) {
+        window.__pttPaysRedraws = true;
+        const erased = Array.from({ length: 24 }, (_, row) => `\x1b[${row + 1};1H\x1b[2K`).join('');
         let at = 0;
+        const draw = screen => setTimeout(() => app.onData(screen), at += state.keyFrameMs);
         while (rest) {
           rest = step(rest);
-          const screen = frame();
-          at += state.keyFrameMs;
-          setTimeout(() => app.onData(screen), at);
+          draw(frame().replace('\x1b[2J', erased));
         }
+        if (bytes.includes('\f')) draw(frame());
         return;
       }
       while (rest) rest = step(rest);

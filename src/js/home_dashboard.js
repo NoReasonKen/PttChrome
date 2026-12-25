@@ -115,8 +115,7 @@ function isZaBar(facts) {
 }
 // The class root's page under its stacked lists (PTT's caption for it).
 const CLASS_ROOT_PAGE = '分類看板';
-const STEP_TIMEOUT_MS = 3000;
-// 整段的上限：每步最多 hardTimeout 10s，FAV_MAX_PAGES 頁＋開、回游標、離開。
+// 整段的上限（每一步另由佇列判定）：FAV_MAX_PAGES 頁＋開、回游標、離開。
 const FETCH_WATCHDOG_MS = 60000;
 // 中文敘述欄寬（board.c brdlist_coldefs 的「中   文   敘   述」34 欄）。
 const DESC_CELLS = 34;
@@ -982,7 +981,6 @@ HomeDashboard.prototype = {
       keys: '\f',
       kind: 'home-fav-where',
       fullRepaint: false,
-      timeoutMs: STEP_TIMEOUT_MS,
       expect: (snap, facts) => isAtMenu(facts) ? { menu: true } : favPage(facts) ? { leave: 'q' } : isZaListScreen(facts) && { leave: KEY_LEFT },
       onDone: result => {
         if (result.menu) return end(true);
@@ -991,7 +989,6 @@ HomeDashboard.prototype = {
           keys: result.leave,
           kind: 'home-fav-leave',
           fullRepaint: true,
-          timeoutMs: STEP_TIMEOUT_MS,
           expect: (snap, facts) => isAtMenu(facts),
           onDone: () => {
             endInFlight(core, HOME_FAV_FETCH_FLAG);
@@ -1185,7 +1182,6 @@ HomeDashboard.prototype = {
       keys: ' ',
       kind: kind + '-empty',
       fullRepaint: false,
-      timeoutMs: STEP_TIMEOUT_MS,
       expect: (snap, facts) => isAtMenu(facts),
       onDone: () => {
         stop('done');
@@ -1197,7 +1193,6 @@ HomeDashboard.prototype = {
     const sent = submitSerializedSteps(core, [{
       keys,
       kind,
-      timeoutMs: STEP_TIMEOUT_MS,
       expect: (snap, facts) => expect(facts),
       onDone: result => {
         if (result?.empty) {
@@ -1267,7 +1262,6 @@ HomeDashboard.prototype = {
         keys: KEY_LEFT,
         kind: 'home-list-leave',
         fullRepaint: true,
-        timeoutMs: STEP_TIMEOUT_MS,
         expect: (snap, facts) => isAtMenu(facts),
         onDone: () => end(true),
         onFail: () => end(false),
@@ -1312,7 +1306,6 @@ HomeDashboard.prototype = {
       {
         keys: ZA_CLASS,
         kind: 'home-board-groups',
-        timeoutMs: STEP_TIMEOUT_MS,
         expect: function(snap, facts) {
           return !isHomeScreen(facts);
         },
@@ -1383,7 +1376,6 @@ HomeDashboard.prototype = {
     };
     const push = function(step) {
       step.fullRepaint = true;
-      step.timeoutMs = STEP_TIMEOUT_MS;
       step.onFail = fail;
       step.onFlushed = fail;
       steps.push(step);

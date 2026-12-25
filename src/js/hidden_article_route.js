@@ -3,7 +3,6 @@
 // area until the route lands, the progress bar runs, and reader input waits
 // (serializedOpHint). Subclasses send the keys; this owns the cover, the
 // parked sessions, the step budget and the landing.
-import { SLOW_STEP_BUDGET } from './aid_navigation';
 import { StackArticleLayer } from './stack_article_layer';
 import { EMPTY_TOOLBAR_CONTEXT } from './mobile_toolbar';
 import { parseStatusRow } from './string_util';
@@ -61,7 +60,6 @@ export class HiddenArticleRoute {
 
   _enqueue(step) {
     this.core.commandQueue.enqueue({
-      ...SLOW_STEP_BUDGET,
       fullRepaint: true,
       ...step,
       onFail: reason => this._fail(`${step.kind}: ${reason || 'timeout'}`),

@@ -1,5 +1,5 @@
 import { buildSearchSteps } from './article_search';
-import { SLOW_STEP_BUDGET, AID_NOT_FOUND_RE, aidSearchLanded, numJumpLanded } from './aid_navigation';
+import { AID_NOT_FOUND_RE, aidSearchLanded, numJumpLanded } from './aid_navigation';
 import { isBoardArticleList, searchResultsLanded, SEARCH_RESULT_NOTICE } from './search_results_screen';
 import { validateSearchResultsContext } from './search_results_context';
 import { subjectOfListText, subjectOfListTitle } from './comment_parse';
@@ -42,7 +42,6 @@ export function repeatSearch(core, context, done) {
   const enqueue = step => {
     if (finished) return;
     core.commandQueue.enqueue({
-      ...SLOW_STEP_BUDGET,
       ...step,
       onFail: reason => finish(false, reason),
       onFlushed: () => finish(false)

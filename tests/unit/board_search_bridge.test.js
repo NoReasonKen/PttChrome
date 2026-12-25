@@ -14,7 +14,7 @@ import {
   resolvedBoardName,
   sanitizeBoardQuery,
 } from "../../src/js/board_search_bridge";
-import { CommandQueue } from "../../src/js/command_queue";
+import { countedQueue } from "./helpers/ptt_line";
 import {
   BOARD_SEARCH_HOLD_MS,
   BOARD_SEARCH_LANDING_MS,
@@ -140,7 +140,7 @@ describe("純函式", () => {
 function setup(opts) {
   vi.useFakeTimers();
   const sent = [];
-  const queue = new CommandQueue({ send: (s) => sent.push(s) });
+  const queue = countedQueue({ send: (s) => sent.push(s) });
   // 「當下畫面」＝最後一次 settle 的那幀（橋接在逾時後會回頭量 buf）。
   let screen = listFrame();
   const buf = {
@@ -157,9 +157,9 @@ function setup(opts) {
   const core = { commandQueue: queue, buf, searchInFlight: false, ...(opts && opts.core) };
   const updates = [];
   const bridge = new BoardSearchBridge(core, (u) => updates.push(u));
-  const settle = (f) => {
+  const settle = (f, shows) => {
     screen = f;
-    queue.onSettle(null, f);
+    queue.onSettle(queue.pttShows(shows), f);
   };
   return { sent, queue, core, bridge, updates, settle };
 }
@@ -216,7 +216,7 @@ describe("BoardSearchBridge（共用 CommandQueue）", () => {
     t.bridge.query("go");
     t.settle(promptFrame("go", [["GO", "Golf"]]));
     t.bridge.query("b");
-    t.settle(promptFrame("b", [["GO", "Golf"]])); // 舊清單
+    t.settle(promptFrame("b", [["GO", "Golf"]]), { late: true }); // 舊清單
     expect(t.bridge.result.query).toBe("go");
     t.settle(promptFrame("b", [["BB1", "Baseball"]]));
     expect(t.bridge.result).toMatchObject({ query: "b", candidates: ["BB1", "Baseball"] });
@@ -276,15 +276,13 @@ describe("BoardSearchBridge（共用 CommandQueue）", () => {
     expect(t.sent[t.sent.length - 1]).toBe("\b\bgolf \f");
   });
 
-  test("prompt 沒開出來（探針幀仍是列表）：unavailable，送出交回呼叫端", () => {
+  test("prompt 沒開出來（仍是列表）：unavailable，送出交回呼叫端", () => {
     const t = setup();
-    vi.advanceTimersByTime(3000); // soft timeout → \f 探針
-    expect(t.sent).toEqual(["s\f", "\f"]);
     t.settle(listFrame());
     expect(t.bridge.status).toBe("unavailable");
     expect(t.bridge.submit("Gossiping")).toBe(false);
     t.bridge.query("go");
-    expect(t.sent).toEqual(["s\f", "\f"]);
+    expect(t.sent).toEqual(["s\f"]);
   });
 
   test("被別的擁有者 flush（離板、開文）：unavailable、放開 searchInFlight、送出回報失敗", () => {
@@ -331,7 +329,7 @@ function holdSetup(opts) {
   vi.useFakeTimers();
   const sent = [];
   const log = [];
-  const queue = new CommandQueue({ send: (s) => sent.push(s) });
+  const queue = countedQueue({ send: (s) => sent.push(s) });
   let screen = o.screen || homeFrame();
   const listeners = [];
   const buf = {
@@ -367,7 +365,7 @@ function holdSetup(opts) {
   // other screenSettled listener, then the microtasks queued meanwhile.
   const settle = async (f) => {
     screen = f;
-    queue.onSettle(null, f);
+    queue.onSettle(queue.pttShows(), f);
     listeners.slice().forEach((fn) => fn());
     for (let i = 0; i < 5; ++i) await Promise.resolve();
   };

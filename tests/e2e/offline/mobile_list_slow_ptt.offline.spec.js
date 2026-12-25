@@ -2,8 +2,8 @@
 // draw its screen again when an answer is later than 250 ms, and that redraw
 // arrives after the answer, during the next step: it shows the screen before
 // it. Taken for the next step's answer it said "the cursor did not move", which
-// is the list's end, and no older article ever loaded (command_queue.js, "Owed
-// redraws"). A read that gets no answer in time is no end either
+// is the list's end, and no older article ever loaded (ptt_line.js, "Screen
+// clears"). A read that gets no answer in time is no end either
 // (unanswered_read.js).
 const { test, expect } = require('@playwright/test');
 const { startTrace, attachTrace } = require('../helpers/debug_trace');
@@ -43,7 +43,9 @@ async function unansweredRead(page, reach) {
   await holdPtt(page);
   await reach(page);
   await expect.poll(async () => (await sentSince(page, before)).length, 'the list reads on').toBeGreaterThan(0);
-  await page.waitForFunction(() => window.__app.commandQueue.idle);
+  // A swipe that still scrolls when the read is given up asks once more: that
+  // read is given up too before the list is quiet.
+  await quiet(page);
   // The list does not ask again by itself.
   const asked = await sentCount(page);
   await page.waitForTimeout(1500); // sleep-ok: proves nothing more is sent
@@ -188,6 +190,32 @@ test('PTT throws one redraw away: Back and opening articles go on, one step at m
   expect(await page.evaluate(() => window.__phonePtt.state.loseRedraws), 'one was lost').toBe(0);
 });
 
+// The phone is busy as PTT's first answer comes, and that answer lacks the screen
+// clear the app asked for. The app asks once more, and waits for that redraw too:
+// it used to give the open up 90 ms after it had asked.
+test('PTT throws the redraw of an open away while the phone is busy: the article opens', async ({ page }) => {
+  await bootPhonePtt(page, { ...LARGE, latency: 100 });
+  await quiet(page);
+  await page.evaluate(() => {
+    const app = window.__app;
+    const { sent } = window.__phonePtt.state;
+    const from = sent.length;
+    window.__phonePtt.state.loseRedraws = 1;
+    const onData = app.onData;
+    app.onData = function(data) {
+      onData.call(this, data);
+      if (sent.length === from) return;
+      app.onData = onData;
+      const until = performance.now() + 700;
+      while (performance.now() < until);
+    };
+  });
+  await tapCard(page, cardWith(page, 'Large topic 3000'));
+  await expect(page.locator(MAIN).first()).toContainText('Body of article 3000 by', { timeout: 10000 });
+  await expect(page.locator('.ListHint', { hasText: '重試' })).toHaveCount(0);
+  expect(await page.evaluate(() => window.__phonePtt.state.loseRedraws), 'one was lost').toBe(0);
+});
+
 // Back first moves PTT's cursor to the row marked in the list, then leaves it.
 // The list gives up 2.5 s after PTT last answered, and never while an answer
 // that has come is still being taken in (frozen_wait.js). Given up earlier, PTT
@@ -236,8 +264,6 @@ test.describe('Back from a list waits while PTT is answering', () => {
     await quiet(page);
   };
 
-  // The cursor move is given up after 0.9 s, and its answer comes while the
-  // leave waits for its own. (An article list gives up a leave after 1.2 s.)
   test('board list, PTT 2 s away', async ({ page }) => {
     await open(page, LISTS['board list']);
     await setLatency(page, 2000);
