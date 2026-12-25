@@ -1,6 +1,6 @@
 # An easy-reading article list: its rows, cards, selection, reading on, failures and PTT's
-# messages. The mail list and the online user list are the same session. The digest is left
-# to digest.txt: its spec takes minutes and shares this code.
+# messages. The mail list and the online user list are the same session. The digest,
+# whose spec is long, is in digest.txt.
 src/js/list_render_owner.js
 src/js/list_session.js
 src/js/list_window.js

@@ -1,5 +1,7 @@
-# A board's digest (its gem area), and the jump from an item to the post it copies.
+# A board's digest (its gem area), the title search in it, and the jump from an
+# item to the post it copies.
 src/js/aid_navigation.js
 src/js/gem_list.js
+src/js/list_session.js
 
 tests/e2e/offline/mobile_gem_digest.offline.spec.js
