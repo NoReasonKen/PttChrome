@@ -186,3 +186,30 @@ test('after ×, a tap on a row reconnects instead of opening it; the row is not 
   expect(await surface(page)).toBe('list');
   await expect(page.locator(SHOWN('article'))).toHaveCount(0);
 });
+
+// A comment cannot be sent without a connection: the bar, always open here,
+// goes with it and comes back with the text typed.
+test('the comment bar goes while the connection is lost, and is back with the text typed once the article is PTT\'s again', async ({ page }) => {
+  test.setTimeout(120000);
+  await openBoardFromDashboard(page);
+  await ptt.applyPrefs(page, { mobileCommentBarFold: false });
+  await tapCard(page, '[Talk] Alpha topic');
+  await waitArticle(page, 'Alpha');
+  const input = page.locator('#commentBar [name="commentBarText"]');
+  await input.fill('hello');
+  await networkOffAndDrop(page, 'article');
+  await expect(input).toHaveCount(0);
+  await closeAlert(page);
+  await expect(input).toHaveCount(0);
+
+  // The toolbar's push button needs PTT, as any action: it reconnects.
+  await page.evaluate(() => { window.__stubWSNeverOpen = false; });
+  await page.locator('[data-key="X"]').tap();
+  await waitConnected(page);
+  expect(await connects(page)).toBe(1);
+  await nestedSessionAfterLogin(page, { homeMenu: true, urls: true });
+  await layersGone(page);
+  await waitArticle(page, 'Alpha');
+  await expect(input).toBeInViewport({ ratio: 1 });
+  await expect(input).toHaveValue('hello');
+});

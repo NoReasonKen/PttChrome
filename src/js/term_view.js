@@ -1772,12 +1772,12 @@ TermView.prototype = {
         e.preventDefault();
         this._keyOutcome = 'backDuringHandoff';
         gestures.backDuringHandoff();
-      } else if (gestures.stack.handingOff && MODIFIER_KEY_NAMES.indexOf(e.key) < 0) {
+      } else if (MODIFIER_KEY_NAMES.indexOf(e.key) < 0) {
         this._keyOutcome = gestures.stack.takeHandoffKey(e);
         if (this._keyOutcome) e.preventDefault();
       } else {
         e.preventDefault();
-        this._keyOutcome = gestures.stack.handingOff ? 'droppedModifier' : 'droppedBeforeHandoff';
+        this._keyOutcome = 'droppedModifier';
       }
       return;
     }

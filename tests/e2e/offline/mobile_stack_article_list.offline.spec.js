@@ -166,15 +166,18 @@ test('a disconnect during the handoff keeps the revealed list', async ({ page })
   expect(await page.evaluate(() => window.__app.articleGestures.stack.keptOffline())).toBe(true);
 });
 
-test('a leave that cannot be sent brings the article back and sends nothing', async ({ page }) => {
+// Back has shown the list by then (#459): it stays as a page PTT did not
+// follow, and the article does not come back.
+test('a leave that cannot be sent keeps the revealed list with a message and sends nothing', async ({ page }) => {
   await enterArticleFromList(page);
   const sentBefore = await page.evaluate(() => window.__replay.sent.length);
   // Stand-in for any gate that refuses the Back key at that moment.
   await page.evaluate(() => { window.__app.sendNavKeyAsUser = () => false; });
   const contact = await swipeOut(page);
   await contact.release();
-  await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 3000 });
-  expect((await waitRectStable(page, MAIN)).left).toBeCloseTo(0, 0);
+  await expect(page.locator('.ListHint')).toContainText(/PTT 沒有跟著回到這一頁|PTT did not follow/, { timeout: 10000 });
+  await expect(page.locator(LAYER)).toBeVisible();
+  await expect(page.locator(UNDERLAY)).toHaveCount(1);
   expect(await page.evaluate(() => window.__app.buf.pageState)).toBe(3);
   const sent = await page.evaluate(n => window.__replay.sent.slice(n).join(''), sentBefore);
   expect(sent).not.toContain('\x1b[D');
