@@ -181,6 +181,30 @@ describe("pure functions", () => {
   });
 });
 
+describe("whether PTT still owes the Back an answer", () => {
+  test("from the Back until the list, a pause and its key included", () => {
+    const h = makeHarness();
+    expect(h.hold.awaitingAnswer).toBe(false);
+    h.userSend("\x1b[D");
+    expect(h.hold.awaitingAnswer).toBe(true);
+    h.settle(PAUSE);
+    expect(h.hold.awaitingAnswer).toBe(true);
+    // Not presented by list easy reading yet, but the article is left.
+    h.settle(ARTICLE_LIST);
+    expect(h.hold.phase).toBe("landing");
+    expect(h.hold.awaitingAnswer).toBe(false);
+  });
+
+  test("a late page of the article is no answer; the reader's next key ends the wait", () => {
+    const h = makeHarness();
+    h.userSend("\x1b[D");
+    h.settle(ARTICLE_PAGER);
+    expect(h.hold.awaitingAnswer).toBe(true);
+    h.userSend("\x1b[6~");
+    expect(h.hold.awaitingAnswer).toBe(false);
+  });
+});
+
 describe("the hold", () => {
   test("Back → pause → space → list presented: held throughout, hint shown, one key sent", async () => {
     const h = makeHarness();
