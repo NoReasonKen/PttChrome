@@ -11,6 +11,8 @@
 // 以前用 jsdom 假造 document，等於夾一層跟使用者瀏覽器不同的模擬環境，已拿掉。
 //
 // 用法：
+//   yarn debug:screens <錄製檔> --summary       摘要，先看這個：使用者的每個操作、send 與 PTT
+//                                              回應時間、失敗與 bug 事件全文；可加 --from/--to
 //   yarn debug:screens <錄製檔>                 時間軸（send 解成可讀字串＋log 事件）
 //   yarn debug:screens <錄製檔> 13417 13891     印出這兩個時間點（ms）的畫面
 //   yarn debug:screens <錄製檔> --from 13000 --to 14000   只看這段時間軸
@@ -92,6 +94,252 @@ export function formatTimeline(rec, opts) {
   return lines.join('\n');
 }
 
+// ---------------------------------------------------------------------------
+// --summary: a compact overview to read before the timeline
+// ---------------------------------------------------------------------------
+
+// Data that follows within this long of the previous data belongs to the same
+// answer; the same gap separates two bursts of unanswered sends.
+const PAUSE_MS = 1000;
+// A contact that moves less than this is a tap, or a long press when held.
+const MOVE_PX = 10;
+const LONG_PRESS_MS = 500;
+// How long after a contact ends its click is still the same contact's.
+const CLICK_AFTER_MS = 500;
+const INFO_MAX = 100;
+
+const SCROLL_TAGS = new Set([
+  'main.scroll', 'main.wheel', 'list.scroll', 'list.wheel',
+  'articleGestures.move', 'articleGestures.scroll', 'articleGestures.touchmoveUncancelable'
+]);
+
+// Internal diagnostics the overview only counts. Exact tags: a kind added to
+// the app later is not listed here, so it shows.
+const QUIET_TAGS = new Set([
+  ...['enqueue', 'send', 'done', 'stale', 'probe', 'probe-pending', 'expedite', 'flush',
+    'redraw-owed', 'settle-pending', 'processing-grace', 'processing-wait'].map((n) => 'queue.' + n),
+  ...['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'touchcancel', 'click',
+    'noSwipe', 'clickSuppressed', 'tapUp', 'shortcutClick', 'settle'].map((n) => 'articleGestures.' + n),
+  'toolbar.context', 'toolbar.rendered', 'toolbar.input', 'toolbar.action',
+  'listView.overflow', 'listView.write', 'listView.absorb', 'listView.reserve',
+  'listSession.scrollApply', 'listSession.prefetch', 'listSession.loading',
+  'listSession.viewportRestore', 'listSession.viewportHold',
+  'boardList.scrollApply', 'boardList.viewportRestore', 'boardList.fetch',
+  'easyReading.pageDown', 'easyReading.pageDownKick', 'easyReading.reverse', 'easyReading.scrollRestore',
+  'easyReading.seekBack', 'easyReading.reenter', 'easyReading.gapHeal',
+  'homeDashboard.viewportRestore',
+  'readingRecord.begin', 'readingRecord.end', 'readingRecord.behindList',
+  'reconnectResume.diagnostics', 'reconnectResume.saveSnapshot', 'reconnectResume.recordingStarted',
+  'record.start', 'record.stop', 'record.environment', 'article.context', 'list.filter',
+  'stack.handoff', 'stack.action', 'stack.layerCost', 'preview.slot', 'cursor.geom',
+  'contextMenu.contact', 'contextMenu.dispatch', 'contextMenu.process'
+]);
+
+// A word of a tag (`queue.fail`, `listSession.openRefused`) or of an outcome
+// that marks a failure or a hint.
+const FAILURE_WORDS = new Set([
+  'bug', 'error', 'fail', 'failed', 'miss', 'exhausted', 'dropped', 'blocked', 'stuck', 'timeout',
+  'refused', 'lost', 'stalled', 'unanswered', 'unsupported', 'stray', 'dead', 'hint'
+]);
+const FAILURE_TAGS = new Set(['listSession.noAnchor', 'listSession.clickBusy', 'app.onClose']);
+const FAILURE_OUTCOMES = new Set(['notDispatched', 'notFollowed', 'modal', 'aid-navigation']);
+
+const words = (text) => String(text).split(/[^A-Za-z]+|(?<=[a-z])(?=[A-Z])/).map((w) => w.toLowerCase());
+
+function isFailure(tag, info) {
+  if (FAILURE_TAGS.has(tag) || words(tag).some((w) => FAILURE_WORDS.has(w))) return true;
+  if (!info) return false;
+  if (info.failed === true) return true;
+  return [info.outcome, info.mode].some(
+    (v) => typeof v === 'string' && (FAILURE_OUTCOMES.has(v) || words(v).some((w) => FAILURE_WORDS.has(w)))
+  );
+}
+
+const median = (sorted) => {
+  const mid = Math.floor(sorted.length / 2);
+  return Math.round(sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2);
+};
+
+// Sends and the data that answers them. An exchange without `sends` is data PTT
+// sent on its own; one without data is a send it did not answer.
+function exchanges(events) {
+  const out = [];
+  let cur = null;
+  for (const ev of events) {
+    if (ev.dir === 'send') {
+      if (cur && cur.sends && !cur.count && ev.t - cur.lastSend <= PAUSE_MS) {
+        cur.sends.push(ev.bytes);
+        cur.lastSend = ev.t;
+        continue;
+      }
+      if (cur && cur.sends && !cur.count) cur.nextSend = ev.t;
+      cur = { t: ev.t, sends: [ev.bytes], lastSend: ev.t, count: 0, bytes: 0 };
+      out.push(cur);
+    } else if (ev.dir === 'recv') {
+      const joins = cur && (cur.count ? ev.t - cur.last <= PAUSE_MS : !!cur.sends);
+      if (!joins) {
+        cur = { t: ev.t, sends: null, count: 0, bytes: 0 };
+        out.push(cur);
+      }
+      if (!cur.count) cur.first = ev.t;
+      cur.last = ev.t;
+      cur.count++;
+      cur.bytes += ev.bytes.length;
+    }
+  }
+  return out;
+}
+
+function exchangeLine(x) {
+  if (!x.sends) return `data without a send ×${x.count} (${x.bytes} bytes)` + (x.last > x.t ? ` over ${x.last - x.t}ms` : '');
+  const head = 'send ' + x.sends.map(escapeBytes).join(' ');
+  if (x.count) return `${head} -> first ${x.first - x.t}ms, last ${x.last - x.t}ms (recv ×${x.count}, ${x.bytes} bytes)`;
+  if (x.nextSend != null) return `${head} -> no data for ${x.nextSend - x.t}ms, then the next send`;
+  return `${head} -> no data before the recording ends`;
+}
+
+// One entry per finger contact, from the recorder's `touch` events.
+function contacts(events) {
+  const out = [];
+  let cur = null;
+  for (const ev of events) {
+    if (ev.dir !== 'log' || ev.tag !== 'touch' || !ev.info) continue;
+    const { type, n, x, y } = ev.info;
+    if (type === 'touchstart') {
+      // A first finger while a contact is open: that one's end was not recorded
+      // (the element under it was removed).
+      if (!cur || !(n > 1)) {
+        cur = { t: ev.t, x, y, fingers: 1, end: null, hits: [] };
+        out.push(cur);
+      }
+      cur.fingers = Math.max(cur.fingers, n || 1);
+    } else if (cur && (type === 'touchend' || type === 'touchcancel') && !n) {
+      Object.assign(cur, { end: ev.t, x2: x, y2: y, cancelled: type === 'touchcancel' });
+      cur = null;
+    }
+  }
+  return out;
+}
+
+function contactLine(c) {
+  const at = `(${c.x},${c.y})`;
+  let text;
+  if (c.end == null) text = `touch ${at}, no end recorded`;
+  else {
+    const dx = c.x2 - c.x;
+    const dy = c.y2 - c.y;
+    const ms = c.end - c.t;
+    const distance = Math.round(Math.hypot(dx, dy));
+    if (distance >= MOVE_PX) {
+      const way = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
+      text = `swipe ${way} ${distance}px ${ms}ms from ${at}`;
+    } else text = ms >= LONG_PRESS_MS ? `long press ${ms}ms ${at}` : `tap ${at}`;
+    if (c.cancelled) text += ' (cancelled)';
+  }
+  if (c.fingers > 1) text = `${c.fingers} fingers: ${text}`;
+  return [text, ...c.hits].join(' ');
+}
+
+const brief = (info) => {
+  if (info == null) return '';
+  const text = JSON.stringify(info);
+  return ' ' + (text.length > INFO_MAX ? text.slice(0, INFO_MAX - 1) + '…' : text);
+};
+
+export function formatSummary(rec, opts) {
+  const o = opts || {};
+  const from = o.from == null ? -Infinity : o.from;
+  const to = o.to == null ? Infinity : o.to;
+  const inRange = (x) => x.t >= from && x.t <= to;
+
+  // Paired over the whole recording, then narrowed: a range must not turn the
+  // answer to an earlier send into data nobody asked for.
+  const sent = exchanges(rec.events);
+  const touched = contacts(rec.events);
+  const entries = sent.map((x) => ({ t: x.t, text: exchangeLine(x) }));
+  const quiet = {};
+
+  const contactAt = (t) => touched.findLast((c) => t >= c.t && t <= (c.end ?? c.t) + CLICK_AFTER_MS);
+  // What a contact hit: noted on its line, or a line of its own (a mouse click).
+  const hit = (t, what) => {
+    const c = contactAt(t);
+    if (c) {
+      if (!c.hits.includes(what)) c.hits.push(what);
+    } else entries.push({ t, text: 'click ' + what });
+  };
+
+  for (const ev of rec.events) {
+    const { t, dir, tag, info } = ev;
+    if (dir === 'send' || dir === 'recv') continue;
+    if (dir !== 'log') {
+      entries.push({ t, text: `unknown event ${dir}${brief(ev)}` });
+      continue;
+    }
+    if (tag === 'touch' && info?.type !== 'touchmove') continue;
+    if (SCROLL_TAGS.has(tag) || tag === 'touch') {
+      entries.push({ t, scroll: true });
+      continue;
+    }
+    // A click the reader made shows on its contact's line, not as a diagnostic.
+    let clicked = null;
+    if (tag === 'toolbar.input' && info?.type === 'click' && info.key)
+      clicked = `toolbar:${info.key}${info.disabled ? ' (disabled)' : ''}`;
+    else if (tag === 'listTap' && info) clicked = `list:${info.outcome}`;
+    if (clicked) hit(t, clicked);
+    if (isFailure(tag, info)) entries.push({ t, text: `!! ${tag}${info == null ? '' : ' ' + JSON.stringify(info)}` });
+    else if (tag === 'backGuard.sent') entries.push({ t, text: 'Back' });
+    else if (tag === 'toolbar.key') entries.push({ t, text: `key ${info?.key} (${info?.outcome})` });
+    else if (clicked) continue;
+    else if (QUIET_TAGS.has(tag)) {
+      if (t >= from && t <= to) {
+        const family = tag.split('.')[0];
+        quiet[family] = (quiet[family] || 0) + 1;
+      }
+    } else entries.push({ t, text: tag + brief(info) });
+  }
+  for (const c of touched) entries.push({ t: c.t, text: contactLine(c) });
+
+  const lines = [];
+  let run = null;
+  const flushRun = () => {
+    if (!run) return;
+    const span = run.last > run.t ? `${run.t}-${run.last}` : String(run.t);
+    lines.push(`${span.padStart(7)} scroll/move ×${run.count}`);
+    run = null;
+  };
+  for (const entry of entries.filter(inRange).sort((a, b) => a.t - b.t)) {
+    if (entry.scroll) {
+      if (!run) run = { t: entry.t, count: 0 };
+      run.last = entry.t;
+      run.count++;
+      continue;
+    }
+    flushRun();
+    lines.push(`${String(entry.t).padStart(7)} ${entry.text}`);
+  }
+  flushRun();
+
+  const asked = sent.filter((x) => x.sends && inRange(x));
+  const answered = asked.filter((x) => x.count);
+  if (answered.length) {
+    const firsts = answered.map((x) => x.first - x.t).sort((a, b) => a - b);
+    const lasts = answered.map((x) => x.last - x.t).sort((a, b) => a - b);
+    lines.push(
+      `# waits for first data: n=${answered.length} median ${median(firsts)}ms longest ${firsts.at(-1)}ms;` +
+        ` for last data: median ${median(lasts)}ms longest ${lasts.at(-1)}ms`
+    );
+    const top = (wait) =>
+      answered.slice().sort((a, b) => wait(b) - wait(a)).slice(0, 3).map((x) => `${wait(x)}ms @${x.t}`).join(', ');
+    lines.push(`# longest waits: ${top((x) => x.first - x.t)} (first data); ${top((x) => x.last - x.t)} (last data)`);
+  }
+  const unanswered = asked.filter((x) => !x.count);
+  if (unanswered.length)
+    lines.push(`# unanswered sends: ${unanswered.length} ${unanswered.map((x) => '@' + x.t).join(', ')}`);
+  const omitted = Object.keys(quiet).map((family) => `${family} ×${quiet[family]}`);
+  if (omitted.length) lines.push(`# omitted diagnostics: ${omitted.join(', ')} (run without --summary)`);
+  return lines.join('\n');
+}
+
 function makeBuf(TermBuf, cols, rows) {
   const buf = new TermBuf(cols, rows);
   buf.setView({
@@ -162,6 +410,7 @@ export function parseArgs(argv) {
     else if (a === '--from') out.from = Number(argv[++i]);
     else if (a === '--to') out.to = Number(argv[++i]);
     else if (a === '--expect') out.expect = argv[++i];
+    else if (a === '--summary') out.summary = true;
     else if (out.file == null) out.file = a;
     else if (/^\d+$/.test(a)) out.times.push(Number(a));
     else throw new Error('看不懂的參數：' + a);
@@ -216,7 +465,7 @@ async function main() {
     return;
   }
   if (!args.file) {
-    console.error('用法：yarn debug:screens <錄製檔> [時間點 ms …] [--from ms --to ms] [--rows N] [--expect ref]');
+    console.error('用法：yarn debug:screens <錄製檔> [時間點 ms …] [--from ms --to ms] [--summary] [--rows N] [--expect ref]');
     process.exitCode = 2;
     return;
   }
@@ -226,7 +475,8 @@ async function main() {
   const mismatch = args.expect && buildMismatch(m.build, args.expect);
   if (mismatch) console.log(`# WARNING: ${mismatch}`);
   if (!args.times.length) {
-    console.log(formatTimeline(rec, { from: args.from, to: args.to }));
+    const format = args.summary ? formatSummary : formatTimeline;
+    console.log(format(rec, { from: args.from, to: args.to }));
     return;
   }
   loadBig5Tables();
