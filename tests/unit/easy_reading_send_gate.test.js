@@ -46,6 +46,7 @@ function harness({
           throw new Error("機器 byte 不可以走 term_view._send（使用者出口）");
         }
       },
+      _sendReaderKey: EasyReading.prototype._sendReaderKey,
       _wireBusy: EasyReading.prototype._wireBusy
     },
     sent
@@ -100,6 +101,7 @@ test("沒有 aidNavigation / commandQueue（測試替身）也不能炸", () => 
       }
     },
     _view: {},
+    _sendReaderKey: EasyReading.prototype._sendReaderKey,
     _wireBusy: EasyReading.prototype._wireBusy
   };
   send(ctx, "\x1b[6~");
@@ -116,6 +118,7 @@ test("機器出口缺席：回報沒送出，不得偷偷改走使用者出口",
         throw new Error("不可以 fallback 到使用者出口");
       }
     },
+    _sendReaderKey: EasyReading.prototype._sendReaderKey,
     _wireBusy: EasyReading.prototype._wireBusy
   };
   expect(send(ctx, "\x1b[6~")).toBe(false);
@@ -213,6 +216,7 @@ function pagingHarness({
     },
     _view: { _send: userExit },
     _send: EasyReading.prototype._send,
+    _sendReaderKey: EasyReading.prototype._sendReaderKey,
     _wireBusy: EasyReading.prototype._wireBusy,
     _currentPageStatus: EasyReading.prototype._currentPageStatus,
     _currentPageSignature: EasyReading.prototype._currentPageSignature,
@@ -636,5 +640,48 @@ describe("在途鍵的等待時間：牆鐘校時不算", () => {
     expect(h.ctx._maybeSendPageDown(null, /* recovery */ true)).toBe("wait");
     expect(h.sent).toEqual(["\x1b[6~"]);
     expect(h.ctx._pageDownRetries).toBe(0);
+  });
+});
+
+describe("PTT has been asked to leave the article (#522)", () => {
+  const PAGE_DOWN = "\x1b[6~";
+  const leave = h => { h.ctx._core.backPause = { awaitingAnswer: true }; };
+
+  test("a page key postponed for the article is dropped, not sent and not kept", () => {
+    const h = pagingHarness({ inFlightKind: "article-compare" });
+    expect(h.ctx._maybeSendPageDown(PAGE_DOWN)).toBe("blocked");
+    expect(h.ctx._deferredPageDownKeys).toBe(PAGE_DOWN);
+    leave(h);
+    h.ctx._core.commandQueue.inFlightKind = null;
+    h.ctx.onWireIdle();
+    expect(h.sent).toEqual([]);
+    expect(h.ctx._deferredPageDownKeys).toBe(null);
+    // The wake-up long push gives needs no postponed key.
+    h.ctx.onWireIdle({ force: true });
+    expect(h.sent).toEqual([]);
+  });
+
+  test("the page key in flight is not sent again", () => {
+    vi.useFakeTimers();
+    try {
+      const h = pagingHarness();
+      h.ctx._maybeSendPageDown(PAGE_DOWN);
+      expect(h.sent).toEqual([PAGE_DOWN]);
+      leave(h);
+      vi.advanceTimersByTime(5000);
+      expect(h.sent).toEqual([PAGE_DOWN]);
+      expect(h.ctx._watchdogTimer).toBe(null);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("easy reading's other keys are dropped; the reader's own go out", () => {
+    const h = harness();
+    leave(h);
+    expect(send(h.ctx, ":46\r")).toBe(false);
+    expect(h.sent).toEqual([]);
+    expect(h.ctx._sendReaderKey("\x1b[D\x1b[A\x1b[C")).toBe(true);
+    expect(h.sent).toEqual(["\x1b[D\x1b[A\x1b[C"]);
   });
 });

@@ -1,0 +1,6 @@
+# From the Back that asks PTT to leave an article until PTT shows the page after it.
+src/js/back_pause_hold.js
+src/js/easy_reading.js
+
+tests/e2e/offline/mobile_back_pause.offline.spec.js
+tests/e2e/offline/mobile_leave_no_leftover_key.offline.spec.js
