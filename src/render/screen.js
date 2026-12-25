@@ -118,6 +118,9 @@ function uniqueLineIndex(lines) {
 const NO_HIGHLIGHT = Object.freeze({ row: -1, cls: null, col: 0 });
 // 列表視口「捲動靜止」的判準：這麼久沒有 scroll 事件（慣性甩動每幀都有一個）。
 const LIST_RESERVE_IDLE_MS = 250;
+// A smooth scroll that has not moved for this many drawn frames is over
+// (see _watchListSmooth).
+const LIST_SMOOTH_STILL_FRAMES = 10;
 // Reserve sizes and shifts below this many px are rounding noise, not layout.
 const LIST_RESERVE_EPSILON_PX = 0.5;
 // 推文者高亮的整列底色（main.css .pusherHighlight）。
@@ -227,6 +230,8 @@ export class ScreenController {
     this._listReserveTarget = 0;
     this._listReserveTimer = null;
     this._listScrollAt = -Infinity;
+    // Set while a smooth scroll of scrollListTo runs (_watchListSmooth).
+    this._listSmoothRaf = null;
 
     // Inline images open the shared viewer without changing article geometry.
     this._onContainerClick = this._onContainerClick.bind(this);
@@ -462,6 +467,7 @@ export class ScreenController {
       this._bodyView.removeEventListener("scroll", this._onListScroll);
       this._bodyView = null;
     }
+    this._endListSmooth();
     if (this._listReserveTimer != null) clearTimeout(this._listReserveTimer);
     this._listReserveTimer = null;
     this.onListScroll = null;
@@ -1366,6 +1372,7 @@ export class ScreenController {
   setListScrollTop(px) {
     const v = this._bodyView;
     if (!v) return;
+    this._endListSmooth(); // the write cancels it
     const before = v.scrollTop;
     v.scrollTop = (px || 0) + this._listReservePx;
     this._diagWrite("set", px, before);
@@ -1389,15 +1396,52 @@ export class ScreenController {
   scrollListTo(px, behavior) {
     const v = this._bodyView;
     if (!v) return;
+    this._endListSmooth(); // superseded by this one
     const top = (px || 0) + this._listReservePx;
     const before = v.scrollTop;
     if (behavior === "smooth") {
-      // 平滑動畫的第一個 scroll 事件要等下一幀，這段空窗也不准重設保留區
-      //（那一次寫入會把剛排定的動畫殺掉）。
-      this._listScrollAt = performance.now();
       v.scrollTo({ top: top, behavior: "smooth" });
+      this._watchListSmooth(top);
     } else v.scrollTop = top;
     this._diagWrite(behavior === "smooth" ? "smooth" : "to", px, before);
+  }
+
+  // The browser runs a smooth scroll on its own clock, and any scrollTop write
+  // meanwhile cancels it. Its scroll events cannot tell that it is running: on
+  // a busy machine the first one, or the next, comes later than
+  // LIST_RESERVE_IDLE_MS (#514). So the reserve waits until the scroll has
+  // reached `top` (DOM scrollTop) or has stood still for
+  // LIST_SMOOTH_STILL_FRAMES drawn frames: it never moves (already there, or
+  // the list is shorter), or a finger or another scroll took the list
+  // elsewhere. Frames and not milliseconds: a browser too busy to draw does not
+  // move the list either.
+  _watchListSmooth(top) {
+    const v = this._bodyView;
+    let last = v.scrollTop;
+    let still = 0;
+    const look = () => {
+      const now = v.scrollTop;
+      still = now === last ? still + 1 : 0;
+      last = now;
+      if (
+        !v.isConnected ||
+        Math.abs(now - top) < 1 ||
+        still >= LIST_SMOOTH_STILL_FRAMES
+      )
+        this._endListSmooth();
+      else this._listSmoothRaf = requestAnimationFrame(look);
+    };
+    this._listSmoothRaf = requestAnimationFrame(look);
+  }
+
+  // Every way a watched smooth scroll ends comes through here, and schedules
+  // the reserve sync that _syncListReserve left out while it ran.
+  _endListSmooth() {
+    if (this._listSmoothRaf == null) return;
+    cancelAnimationFrame(this._listSmoothRaf);
+    this._listSmoothRaf = null;
+    if (this._listReservePx !== this._listReserveTarget)
+      this._scheduleListReserveSync();
   }
 
   // ---- 頂端保留區（往上補頁不寫 scrollTop）-----------------------------------
@@ -1411,7 +1455,7 @@ export class ScreenController {
   // 做法：視口頂端留一段空白（css `.listBodyView::before`）。補進 n 列的同一幀把它縮 n 列高 ⇒ 舊列的 DOM
   // 位置一格不動，完全不必寫 scrollTop，甩動照常跑完。保留區耗盡才退回寫入。
   // 往下捲時從頂端 evict 的列也反向吸收（保留區變大）。保留區回到目標大小
-  // 需要一次寫入，所以只在**捲動靜止**（LIST_RESERVE_IDLE_MS 內無 scroll 事件）時做，
+  // 需要一次寫入，所以只在**捲動靜止**（沒有進行中的平滑捲動，且 LIST_RESERVE_IDLE_MS 內無 scroll 事件）時做，
   // 那時寫入不會被蓋掉。
   //
   // 回傳 true＝已吸收（呼叫端不必、也不准再寫 scrollTop）。
@@ -1473,7 +1517,10 @@ export class ScreenController {
   // `touches:1` 一路 deferred）。手指按著不動時
   // 沒有進行中的捲動，寫入不會被蓋掉；之後再拖是以當下位置加位移繼續捲。
   _listScrollBusy() {
-    return performance.now() - this._listScrollAt < LIST_RESERVE_IDLE_MS;
+    return (
+      this._listSmoothRaf != null ||
+      performance.now() - this._listScrollAt < LIST_RESERVE_IDLE_MS
+    );
   }
 
   // 把保留區調回目標。視口不在 DOM 上（scrollTop 恆 0、沒有位置可保）直接改；
@@ -1494,6 +1541,7 @@ export class ScreenController {
     if (this._listScrollBusy()) {
       if (info)
         diag("listView.reserve", Object.assign(info, { action: "deferred" }));
+      if (this._listSmoothRaf != null) return; // _endListSmooth schedules it
       // 只等到「最後一個 scroll 事件後滿 LIST_RESERVE_IDLE_MS」，不是再等一整段。
       this._scheduleListReserveSync(
         LIST_RESERVE_IDLE_MS - (performance.now() - this._listScrollAt) + 1,
