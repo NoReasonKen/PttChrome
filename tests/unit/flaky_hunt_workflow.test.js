@@ -1,7 +1,7 @@
-// Flaky Hunt 的排程保證＋自動修復去重（.github/workflows/flaky-hunt.yml）。
+// Flaky Hunt 的排程保證＋tracker 去重（.github/workflows/flaky-hunt.yml）。
 //
 // GitHub schedule 會延遲也可能被丟 ⇒ 掛多個 cron，由 gate job 去重（scripts/flaky-hunt-gate.mjs）；
-// issue 卡住沒人修 ⇒ watchdog 通知（scripts/flaky-hunt-watchdog.mjs）。下面的靜態守護鎖的都是
+// tracker 開太久 ⇒ watchdog 通知（scripts/flaky-hunt-watchdog.mjs）。下面的靜態守護鎖的都是
 // 「看起來多餘、容易被順手改回」的設定：
 //   - cron ≥2 條且分鐘 ≠ 0：只剩一條＝被丟那天就沒有 nightly；整點＝全站排程尖峰，最容易延遲／被丟。
 //   - cancel-in-progress: false：多個觸發同時在 dev 上時，true 會讓後到的砍掉先跑的，兩輪都跑不完。
@@ -62,6 +62,19 @@ describe("workflow 靜態守護", () => {
     for (const name of Object.keys(all).filter((n) => n.endsWith("-repeat"))) {
       expect(all.report, name).toContain(name);
       expect(all.report, name).toContain(`needs.${name}.result`);
+    }
+  });
+
+  test("report runs for a failure or a job cut off at its time limit, not for a cancelled run", () => {
+    const report = jobs().report;
+    expect(report).toContain("!cancelled() && github.ref == 'refs/heads/dev' &&");
+    expect(report).toContain("(failure() || contains(needs.*.result, 'cancelled'))");
+    for (const scope of ["actions: read", "checks: read", "pull-requests: read"]) expect(report).toContain(scope);
+    // A cut-off job's failed tests still reach the report.
+    for (const [name, block] of Object.entries(jobs())) {
+      for (const step of block.split(/^ {6}- /m).filter((s) => /^name: (Collect|Upload) fail/.test(s))) {
+        expect(step, name).toMatch(/if: (always\(\)|failure\(\) \|\| cancelled\(\))/);
+      }
     }
   });
 
