@@ -32,7 +32,7 @@ characters:
 | `hint`, `loading` | A notice shown to the reader; 「讀取中…」 going on or off |
 | `pointerdown`, `click`, `keydown`, `popstate`, `listScrollEnd` ... | What the reader (the test) did, as the page received it |
 | `page.*` | Navigation, uncaught error, crash or closing of the page, seen by Playwright |
-| `queue.*`, `bug` and others | What the app writes to a debug recording, under the same names |
+| `queue.*`, `stack.handoff`, `stack.action`, `bug` and others | What the app writes to a debug recording, under the same names |
 | `final.*` | The state when the test failed: list, reading position, scroll, queue, Back handoff, reconnect, every non-empty terminal row |
 
 A test that runs long keeps its first 500 and last 4,500 lines, with a line that

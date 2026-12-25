@@ -179,7 +179,29 @@ function pageTrace(binding) {
     });
   };
 
+  // The app marks a Back handoff only while recording, so these are taken from
+  // the handoff itself; while something records, the recorder's copy has them.
   const recording = () => !!app.debugRecorder.isRecording;
+  const followHandoffs = () => {
+    const stack = app.navigationStack;
+    if (!('handoff' in stack)) throw new Error('no handoff');
+    let handoff = stack.handoff;
+    Object.defineProperty(stack, 'handoff', {
+      configurable: true,
+      enumerable: true,
+      get: () => handoff,
+      set: value => {
+        if (value && value !== handoff) {
+          const ms = () => Math.round(now() - value.sentAt);
+          before(value, 'mark', (mark, info) => recording() || add('stack.handoff', { mark, ms: ms(), ...info }));
+          before(value, 'diagAction', (outcome, info) =>
+            recording() || add('stack.action', { outcome, ms: ms(), presented: value.presentedAt != null, ...info }));
+        }
+        handoff = value;
+      },
+    });
+    before(stack, '_diagAction', (outcome, info) => recording() || add('stack.action', { outcome, ...info }));
+  };
   // Two seconds after a reading position is restored the app reads the layout
   // for any recorder it finds: only for one that records.
   const skipLayoutRead = () => {
@@ -211,6 +233,7 @@ function pageTrace(binding) {
       add('loading', { on: !!on, owner });
     });
     before(app.articleGestures, '_heldBackFrom', onList => add('heldBack', { onList }));
+    hook('handoff', followHandoffs);
     hook('_diagScrollRestoreSettled', skipLayoutRead);
   };
 
