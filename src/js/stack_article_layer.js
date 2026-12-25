@@ -8,6 +8,13 @@ import { PAGE } from './page_stack';
 import { rowToText } from './comment_parse';
 import { i18n } from './i18n';
 import { ArticleComparisonSession } from './article_comparison_session';
+import { AID_LINK_CLASS } from './article_link_target';
+import { inlinePreviewHref, playInlinePreview } from '../render/inline_preview_slot';
+import { previewedImage } from '../render/preview_image';
+
+// The inline preview slots of `href` in `root`, top to bottom.
+const previewSlots = (root, href) =>
+  [...root.querySelectorAll('.inlinePreviewSlot')].filter(slot => inlinePreviewHref(slot) === href);
 
 // The article row at the top of `scroller` and its offset from that top.
 function topRow(scroller) {
@@ -302,8 +309,50 @@ export class StackArticleLayer extends ScreenCopyLayer {
     return !anchor || !!core.view.mainDisplay.querySelector(`[type="bbsrow"][srow="${anchor.srow}"]`);
   }
 
-  // An article layer remembers no tap: nothing on it opens a page.
-  tapOf() {
-    return null;
+  // What a tap on `target` chooses, by identity (#471): the article an
+  // article code (AID) link names, or the video of an embed card by its URL,
+  // `nth` telling apart cards of the same video. Null for anything else.
+  tapOf(target) {
+    const link = target.closest?.('a.' + AID_LINK_CLASS);
+    if (link) return { aid: link.getAttribute('data-aid'), board: link.getAttribute('data-board') || '' };
+    const slot = target.closest?.('.embedCover')?.closest('.inlinePreviewSlot');
+    if (!slot) return null;
+    const href = inlinePreviewHref(slot);
+    return { video: href, nth: previewSlots(this.el, href).indexOf(slot) };
+  }
+
+  // A video asks PTT nothing: where no real article is about to take over
+  // (PTT did not follow, no connection), it plays in this copy. Returns
+  // whether it does; a code link never does.
+  openHere(id) {
+    const slot = id.video && previewSlots(this.el, id.video)[id.nth];
+    if (slot) playInlinePreview(slot);
+    return !!slot;
+  }
+
+  // On the real article, through the link's own entry point and the card's. A
+  // video the article no longer has plays nowhere.
+  openTapped(core, id) {
+    if (id.aid) return core.onAidClick(id.aid, id.board);
+    const slot = previewSlots(core.view.mainDisplay, id.video)[id.nth];
+    if (slot) playInlinePreview(slot);
+  }
+
+  // A loaded image under a finger's tap opens in the viewer at once. Returns
+  // whether `target` is one.
+  openImage(core, target) {
+    const image = previewedImage(target);
+    if (image) this.showImage(core, image);
+    return !!image;
+  }
+
+  // The viewer goes on over the real article once it has taken over.
+  showImage(core, image) {
+    if (core.articleGestures?.acceptsHandoffInput() === false) return;
+    const shown = core.navigationStack.layerPage(this);
+    core.imageViewer?.open(image, {
+      shown,
+      root: () => (this.el.isConnected ? this.el : core.view.mainDisplay).querySelector('#mainContainer')
+    });
   }
 }

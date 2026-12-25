@@ -469,14 +469,16 @@ const InlineIframe = React.memo(function InlineIframe({
   poster,
   oembed,
   label,
+  play: started,
 }) {
-  const [playing, setPlaying] = React.useState(false);
+  const [tapped, setTapped] = React.useState(false);
+  const playing = tapped || started;
   const [loaded, setLoaded] = React.useState(false);
   const details = useEmbedDetails(oembed);
   const name = label || hostLabel(src);
   const title = details && details.title;
   const author = details && details.author;
-  const play = () => setPlaying(true);
+  const play = () => setTapped(true);
   return (
     <div className="embedCard">
       <div className="embedCardMedia">
@@ -540,36 +542,38 @@ const inlineVideo = (descriptor, key) => (
   <InlineVideo key={key} src={descriptor.src} gif={descriptor.gif} />
 );
 
-const inlineIframe = (descriptor, key) => (
+const inlineIframe = (descriptor, key, play) => (
   <InlineIframe
     key={key}
     src={descriptor.src}
     poster={descriptor.poster}
     oembed={descriptor.oembed}
     label={descriptor.label}
+    play={play}
   />
 );
 
 // 單一 descriptor → 元素。相簿展開的每一項也走這裡，所以相簿內的圖自動吃到
 // srcset 候選鏈（如 imgur 的 webp 優先），不必在 album 分支複製一份判斷。
-const renderMedia = (descriptor, key) => {
+const renderMedia = (descriptor, key, play) => {
   switch (descriptor.type) {
     case "video":
       return inlineVideo(descriptor, key);
     case "iframe":
-      return inlineIframe(descriptor, key);
+      return inlineIframe(descriptor, key, play);
     default:
       return inlineImage(descriptor, key);
   }
 };
 
-ImagePreviewer.Inline = ({ value, error }) => {
+// `play`: the embed card's player shows without a tap on its cover (#471).
+ImagePreviewer.Inline = ({ value, error, play }) => {
   if (error) {
     return false;
   } else if (value) {
     return value.type === "album"
-      ? value.images.map(renderMedia)
-      : renderMedia(value, undefined);
+      ? value.images.map((image, i) => renderMedia(image, i, play))
+      : renderMedia(value, undefined, play);
   } else {
     return <LoadingOverlay />;
   }

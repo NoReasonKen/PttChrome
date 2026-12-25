@@ -161,6 +161,14 @@ A committed swipe counts as its Back the moment it is released: a Back or anothe
 Local reactions on a revealed page never wait for PTT ([#119](https://github.com/NoReasonKen/PttChrome/issues/119)): screens PTT draws meanwhile do not end a swipe in progress; a swipe left on a revealed article opens its drawer at once; and the toolbar keeps the page's own buttons, its panels and keypad opening at once.
 The search dialog opens at once with the revealed page's search kinds, and the board kind opens no native prompt behind it meanwhile; only the search submitted from it waits for the real page and then goes out once.
 Share on a revealed article whose post is known (its URL line was read, or the shortcut search that left it looked up its code) shares at once, within the tap, and asks PTT nothing; otherwise it waits like any other action.
+The controls in the page follow the same rule ([#471](https://github.com/NoReasonKen/PttChrome/issues/471)):
+an image on a revealed article opens the viewer at once and a link to a web page opens it at once, also on a page PTT did not follow or kept over a lost connection.
+The viewer stays open while the real article takes over from the layer; closing it shows the article where the reader left it.
+Neither touches an action already remembered.
+A tap on an article code (AID) link, on an embed card's cover or on the dashboard's 「更新」 is remembered like a tap on a row: the link by its article code and board, the card by its video's URL, and each runs through its usual entry point (`StackArticleLayer.tapOf` and `openTapped`, `HomeDashboard.refresh`).
+The revealed page does not change meanwhile: the video starts in the real article, since one started in the layer would start over at the take-over.
+Where PTT did not follow or the connection is lost, no take-over is near, and a video needs nothing from PTT: it plays in the revealed page itself, also one tapped before (`StackArticleLayer.openHere`), until the reader leaves the page or refreshes it.
+A code link tapped there is not kept and the message is repeated; 「更新」 on a dashboard PTT did not follow retries, as a pull does, and once the reader has closed the connection alert it reconnects.
 A drawer action, a toolbar action and a keypad key that go to PTT wait for the real page with the progress bar showing; keys made one after another all run, in order, and any other action replaces the remembered one.
 ← from the keypad or toolbar is a Back made meanwhile, even while PTT is still busy reopening the page.
 When PTT answers with a different page than the revealed one, or gives no answer within 5 s, PTT did not follow ([#346](https://github.com/NoReasonKen/PttChrome/issues/346)): the revealed page stays shown, a message says so, the event is logged as a bug, and every layer below it is kept.
