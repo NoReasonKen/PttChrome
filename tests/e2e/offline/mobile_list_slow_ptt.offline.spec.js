@@ -22,7 +22,10 @@ const lastHeld = async page => Number((await shownRows(page)).at(-1).num);
 
 // Swipe toward older rows until the row on top is `until` or earlier.
 async function readUpTo(page, until, max) {
-  await swipeUntil(page, 600, async () => await topNum(page) <= until, `older rows keep coming, up to ${until}`, { max });
+  await swipeUntil(page, 600, async () => {
+    await quiet(page);
+    return await topNum(page) <= until;
+  }, `older rows keep coming, up to ${until}`, { max });
   expectContiguous(await shownRows(page));
 }
 

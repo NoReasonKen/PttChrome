@@ -1426,7 +1426,9 @@ const flingList = (page, dy) => swipeList(page, dy, { steps: 3 });
 
 // Swipe the list by `dy` until `until()` holds, the list at rest after each
 // swipe. A swipe's length depends on the machine, so a counted number of swipes
-// may stop short of what a test waits for. Returns how many swipes it took;
+// may stop short of what a test waits for. A list at rest may still be waiting
+// for PTT: a condition on rows PTT has yet to send waits for `quiet` first, or
+// the swipes run out before they arrive. Returns how many swipes it took;
 // throws after `max` of them, naming `what` was awaited and what the list held.
 async function swipeUntil(page, dy, until, what, { max = 10 } = {}) {
   let swipes = 0;

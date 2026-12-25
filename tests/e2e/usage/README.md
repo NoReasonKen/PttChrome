@@ -94,7 +94,9 @@ PTT in one world:
   from the left edge that leaves an article). A swipe's length depends on
   the machine: to reach a result (the list reading on, a row showing, a scroll
   position) use `swipeUntil(page, dy, until, what, { max })`, which swipes
-  until `until()` holds, never a counted number of swipes.
+  until `until()` holds, never a counted number of swipes. A condition on rows
+  PTT has yet to send awaits `quiet(page)` first: a list at rest may still be
+  waiting for them.
 - Android's WebView: `androidScrollWrites(page)` makes the page drop a write
   to a list's scroll position made within 60 ms of the list's last scroll
   event once the reader has touched the screen, the way the Android
