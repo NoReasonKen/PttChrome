@@ -24,9 +24,11 @@
 export class OpenOwner {
   // `kind`: the kind of page the open is expected to show (PAGE.*), until it
   // shows one. `onAbandon` stops the open's keys; `onResumeLeft` hands the
-  // page left back to its session.
-  constructor(kind, { onAbandon, onResumeLeft } = {}) {
+  // page left back to its session. `fromHome`: opened from the home dashboard,
+  // so any board list presented is the opened one (#474).
+  constructor(kind, { onAbandon, onResumeLeft, fromHome = false } = {}) {
     this.kind = kind;
+    this.fromHome = fromHome;
     this.abandoned = false;
     this.result = null;
     this._onAbandon = onAbandon;
