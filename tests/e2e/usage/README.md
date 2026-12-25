@@ -91,7 +91,10 @@ PTT in one world:
   更多 until every item is listed, and the sheet's close button), `flingFast(page, dy, { speed })` (a
   fast fling, touch events stamped 8 ms apart like a phone's, so the browser
   starts its inertial scroll at that speed), `swipeBack` (the right swipe
-  from the left edge that leaves an article).
+  from the left edge that leaves an article). A swipe's length depends on
+  the machine: to reach a result (the list reading on, a row showing, a scroll
+  position) use `swipeUntil(page, dy, until, what, { max })`, which swipes
+  until `until()` holds, never a counted number of swipes.
 - Android's WebView: `androidScrollWrites(page)` makes the page drop a write
   to a list's scroll position made within 60 ms of the list's last scroll
   event once the reader has touched the screen, the way the Android

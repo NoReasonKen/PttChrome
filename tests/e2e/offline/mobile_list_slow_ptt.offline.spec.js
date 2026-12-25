@@ -8,7 +8,7 @@
 const { test, expect } = require('@playwright/test');
 const { startTrace, attachTrace } = require('../helpers/debug_trace');
 const {
-  MAIN, VIEW, bootPhonePtt, cardWith, boardCard, tapCard, swipeList, listRests, scrollToEnd, scrollToTop, topRow,
+  MAIN, VIEW, bootPhonePtt, cardWith, boardCard, tapCard, swipeList, swipeUntil, listRests, scrollToEnd, scrollToTop, topRow,
   shownRows, appBar, quiet, androidBack, setLatency, holdPtt, releasePtt, stopHandoffLimit, sentCount, sentSince,
   pttWhere, expectContiguous
 } = require('../helpers/phone_ptt');
@@ -21,20 +21,16 @@ const firstHeld = async page => Number((await shownRows(page))[0].num);
 const lastHeld = async page => Number((await shownRows(page)).at(-1).num);
 
 // Swipe toward older rows until the row on top is `until` or earlier.
-async function readUpTo(page, until, swipes) {
-  for (let i = 0; i < swipes && (await topNum(page)) > until; i++) {
-    await swipeList(page, 600);
-    await quiet(page);
-  }
-  expect(await topNum(page), `older rows keep coming, up to ${until}`).toBeLessThanOrEqual(until);
+async function readUpTo(page, until, max) {
+  await swipeUntil(page, 600, async () => await topNum(page) <= until, `older rows keep coming, up to ${until}`, { max });
   expectContiguous(await shownRows(page));
 }
 
 // Swipe until the list asks PTT for more rows. How far that is depends on the
-// rows held, and a swipe's length on the machine.
-async function swipeUntilRead(page, dy, swipes = 10) {
+// rows held.
+async function swipeUntilRead(page, dy) {
   const before = await sentCount(page);
-  for (let i = 0; i < swipes && (await sentCount(page)) === before; i++) await swipeList(page, dy);
+  await swipeUntil(page, dy, async () => await sentCount(page) > before, 'the list reads on');
 }
 
 // The reader reaches the end of the rows held while PTT does not answer: the
