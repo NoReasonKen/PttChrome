@@ -210,8 +210,9 @@ const trialWorkflow = ".github/workflows/trial.yml";
 const failureHeading = "Trial run failed on GitHub; no validation receipt was saved.";
 const collectCommand = runId => `yarn verify:commit --collect ${runId}`;
 const finished = conclusion => conclusion === "success" || conclusion === "skipped";
-// A job that has ended and did not pass, whether or not its run has ended.
-const jobFailed = job => job.status === "completed" && !finished(job.conclusion);
+// A job that has ended and failed, whether or not its run has ended. A cancelled one does not
+// count: a newer trial is replacing the run, or the job's time limit ran out; the whole run says which.
+const jobFailed = job => job.status === "completed" && !finished(job.conclusion) && job.conclusion !== "cancelled";
 
 // The answer of `gh api`, or null when GitHub cannot tell.
 function apiQuery(root, resource, io) {
@@ -265,7 +266,7 @@ function earlyFailureMessage(root, repo, trial, failed, running, io) {
     `Still running: ${running.join(", ")}. The run goes on: ${trial.html_url}`,
     ...help,
     `Every failure, once the run ends (this also deletes the trial ref): ${collectCommand(trial.id)}`,
-    "A new trial of this branch on GitHub cancels the jobs still running and needs no collecting first."].join("\n");
+    "A new trial of this branch on GitHub cancels the jobs still running and needs no collecting first. A local run does neither: collect this one then."].join("\n");
 }
 
 // Waits for the next answer about a run that has not ended, until `deadline` (io.now()).
@@ -278,6 +279,20 @@ async function pollRun(root, repo, trial, { deadline, failures, gaveUp }, io) {
   const count = latest ? 0 : failures + 1;
   if (count > maxFailedPolls) throw new Error(`GitHub stopped answering about ${trial.html_url}. ${gaveUp}`);
   return { trial: latest ? { ...trial, ...latest } : trial, answered: Boolean(latest), failures: count };
+}
+
+// Deletes a trial's ref while it still holds that trial's commit: a newer trial of the same tree
+// pushes another commit under the same name, and its jobs still have to check that out.
+function deleteTrialRef(root, branch, sha, io) {
+  const ref = `refs/heads/${branch}`;
+  let result = io.run("git", ["ls-remote", "--heads", "origin", ref], { cwd: root });
+  if (result.status === 0) {
+    if (result.stdout.split(/\s/)[0] !== sha) return;
+    result = io.run("git", ["push", "--no-follow-tags", "origin", "--delete", ref], { cwd: root });
+  }
+  if (result.status !== 0 && !/remote ref does not exist/.test(result.stderr)) {
+    io.log(`Could not delete ${branch} on origin; the next trial of this branch does.`);
+  }
 }
 
 // Runs the plan's staged tree on GitHub: one neutral commit on the published base, pushed to a
@@ -316,10 +331,7 @@ export async function runTrial(root, plan, jobs, io = trialIo) {
     cleaned = true;
     trial ||= findRun();
     if (trial && trial.status !== "completed") run("gh", ["run", "cancel", String(trial.id), "--repo", repo]);
-    const removed = run("git", push("--delete", `refs/heads/${ref}`));
-    if (removed.status !== 0 && !/remote ref does not exist/.test(removed.stderr)) {
-      io.log(`Could not delete ${ref} on origin; the next trial of this branch does.`);
-    }
+    deleteTrialRef(root, ref, commit, io);
   };
   const interrupted = Object.entries({ SIGHUP: 129, SIGINT: 130, SIGTERM: 143 })
     .map(([signal, code]) => [signal, () => { cleanUp(); io.exit(code); }]);
@@ -385,16 +397,7 @@ export async function collectTrial(root, runId, io = trialIo) {
   if (!found) throw new Error(`GitHub did not list the jobs of ${trial.html_url}. ${again}`);
   const passed = trial.conclusion === "success" && found.every(job => finished(job.conclusion));
   const message = passed ? null : failureMessage(repo, trial, found, [], io);
-  // A newer trial of the same tree uses the same ref name: delete only this run's commit.
-  const ref = `refs/heads/${trial.head_branch}`;
-  const listed = io.run("git", ["ls-remote", "--heads", "origin", ref], { cwd: root });
-  let removed = listed;
-  if (listed.status === 0 && listed.stdout.split(/\s/)[0] === trial.head_sha) {
-    removed = io.run("git", ["push", "--no-follow-tags", "origin", "--delete", ref], { cwd: root });
-  }
-  if (removed.status !== 0 && !/remote ref does not exist/.test(removed.stderr)) {
-    io.log(`Could not delete ${trial.head_branch} on origin; the next trial of this branch does.`);
-  }
+  deleteTrialRef(root, trial.head_branch, trial.head_sha, io);
   if (message) throw new Error(message);
   io.log(`Every job of ${trial.html_url} passed. No validation receipt was saved: run yarn verify:commit again for one.`);
 }

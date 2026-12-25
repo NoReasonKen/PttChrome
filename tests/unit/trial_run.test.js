@@ -144,7 +144,7 @@ describe("refs on origin", () => {
 // The run completes after a minute, and so do the jobs named in `running`; the others have
 // completed from the start.
 function fakeIo({ answer = () => undefined, onWait = () => {}, conclusion = "success", jobs = ["plan", "unit"], failing = [],
-  running = [], artifacts = [] } = {}) {
+  cancelledJobs = [], running = [], artifacts = [] } = {}) {
   const calls = [];
   const io = {
     calls, lines: [], exits: [], clock: 0, refs: new Set(["trial/claude/topic-aaaaaaaaaaaa", "trial/claude/other-bbbbbbbbbbbb"]),
@@ -185,7 +185,7 @@ function fakeIo({ answer = () => undefined, onWait = () => {}, conclusion = "suc
       if (text.includes("/actions/runs/77/jobs")) {
         return ok(JSON.stringify({ jobs: jobs.map((name, index) => {
           if (running.includes(name) && io.clock < 60000) return { id: 100 + index, name, status: "in_progress", conclusion: null, steps: [] };
-          const result = failing.includes(name) ? "failure" : "success";
+          const result = cancelledJobs.includes(name) ? "cancelled" : failing.includes(name) ? "failure" : "success";
           return { id: 100 + index, name, status: "completed", conclusion: result, steps: [{ name: "Run", conclusion: result }] };
         }) }));
       }
@@ -250,6 +250,15 @@ describe("running on GitHub", () => {
     expect(trialRefs(io)).toEqual([]);
   });
 
+  test("a ref that a newer trial of the same tree has pushed again stays", async () => {
+    const ref = trialRef("claude/topic", tree);
+    const io = fakeIo({ conclusion: "cancelled", answer: text => text.startsWith("git ls-remote") && text.endsWith(ref)
+      ? { status: 0, stdout: `newer\trefs/heads/${ref}`, stderr: "" } : undefined });
+    await expect(runTrial("root", emptyPlan, jobsOf("unit"), io)).rejects.toThrow("replaces an older one");
+    expect(trialRefs(io)).toEqual([ref]);
+    expect(io.lines.join("\n")).not.toContain("Could not delete");
+  });
+
   test("the wait ends at its deadline, cancels the run and deletes the ref", async () => {
     const io = fakeIo({ answer: text => /\/runs\/77$/.test(text) && { status: 0, stdout: '{"id":77,"status":"in_progress"}', stderr: "" } });
     await expect(runTrial("root", emptyPlan, jobsOf("unit"), io)).rejects.toThrow("did not finish within");
@@ -304,6 +313,7 @@ describe("a job that fails while others run", () => {
     expect(error.message).toContain("gh run download 77 --repo owner/repo -n trial-offline-1-attempt-1");
     expect(error.message).toContain("yarn verify:commit --collect 77");
     expect(error.message).toContain("cancels the jobs still running");
+    expect(error.message).toContain("A local run does neither: collect this one then.");
   });
 
   test("leaves the run going and its ref on origin", async () => {
@@ -331,6 +341,14 @@ describe("a job that fails while others run", () => {
     expect(error.message).toContain("gh run view 77 --repo owner/repo --log-failed");
     expect(error.message).not.toContain("--collect");
     expect(trialRefs(io)).toEqual([]);
+  });
+
+  test("a cancelled job is not one: the run is reported whole, as replaced by a newer trial", async () => {
+    const io = fakeIo({ conclusion: "cancelled", jobs: names, cancelledJobs: ["unit"], running: ["stress-1"] });
+    const error = await failureOf(io);
+    expect(io.clock).toBeGreaterThanOrEqual(60000);
+    expect(error.message).toContain("a newer trial of the same branch replaces an older one");
+    expect(error.message).not.toContain("--collect");
   });
 
   test("a failed jobs query does not end the wait", async () => {

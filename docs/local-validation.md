@@ -75,7 +75,8 @@ branch:
 The entry does not wait for the whole run. As soon as one job has failed and others have
 not ended, it prints that job's failed tests, names the jobs still running, prints the
 command for the failed job's log (and for its artifact, when it is already uploaded) and
-exits with an error. `gh run view --log-failed` answers only once the run has ended, so
+exits with an error. A cancelled job does not count, so a run that a newer trial replaces is
+reported as a whole. `gh run view --log-failed` answers only once the run has ended, so
 the printed command reads the job's log through `gh api`. The run is not cancelled and
 the ref stays, because jobs that have not started yet check it out.
 
