@@ -148,6 +148,12 @@ export class BackPauseHold {
     return this.phase === 'armed' && this._pauseShown();
   }
 
+  // PTT has not shown where a Back from an easy-reading article leads: easy
+  // reading sends nothing more for that article (easy_reading.js#leavingArticle).
+  get awaitingAnswer() {
+    return this.phase === 'armed' || this.phase === 'dismissing';
+  }
+
   // The dismissal key is on the wire: the reader's keys wait
   // (serialized_op_gate.js).
   get busy() {

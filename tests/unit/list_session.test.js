@@ -794,6 +794,7 @@ describe("the search a results layer keeps", () => {
     recordSearchResults(core, { board: "Test", filters });
     const session = Object.assign(Object.create(ListSession.prototype), {
       _core: core, _view: { snapshotListBuffer: () => ({}) }, _boardName: "Test", _selectMode: true,
+      _unanswered: { up: false, down: false },
     });
     return session.listPage().search;
   }
@@ -1871,6 +1872,88 @@ describe("鏈式 prefetch（同方向連補免重複錨定 jump，round-trip 減
     s._selectedNum = 135;
     s._maybeDemand(-1);
     expect(enqueued[n].kind).toBe("prefetch-anchor-up");
+  });
+});
+
+// A read PTT did not answer in time says nothing about the list's end
+// (unanswered_read.js): older articles must stay readable on a slow link.
+describe("a page read without its answer", () => {
+  let now;
+  beforeEach(() => {
+    now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  // The reader stands at the held list's top or bottom, one read given up.
+  function unanswered(dir, { leg = 0, reason = "timeout", facts, newerBelow = false } = {}) {
+    const env = demandSession({ count: 60 });
+    const { s, enqueued } = env;
+    s._fillTarget = 500;
+    s._topNum = dir < 0 ? 100 : 140;
+    s._selectedNum = dir < 0 ? 110 : 150;
+    if (newerBelow) {
+      s._edgeDown = true;
+      s._newerBelow = true;
+    }
+    s._enqueuePrefetch(dir < 0, "key");
+    enqueued[leg].onFail(reason, facts);
+    enqueued.length = 0;
+    return env;
+  }
+
+  test("is no end of the list, up or down, whichever leg went unanswered", () => {
+    for (const dir of [-1, 1])
+      for (const leg of [0, 1]) {
+        const { s, loading } = unanswered(dir, { leg });
+        expect([dir, leg, s._edgeUp, s._edgeDown]).toEqual([dir, leg, false, false]);
+        expect(loading.at(-1)).toBe(false);
+      }
+  });
+
+  test("the list does not ask again by itself", () => {
+    const { s, enqueued } = unanswered(-1);
+    s._maybeFill();
+    s._maybeDemand(-1);
+    expect(enqueued).toHaveLength(0);
+  });
+
+  test("the reader's next scroll that way asks once, however long it lasts", () => {
+    const { s, enqueued } = unanswered(-1);
+    s._moveSelection("up");
+    expect(enqueued.map((c) => c.kind)).toEqual(["prefetch-anchor-up", "prefetch-up"]);
+    enqueued[0].onFail("timeout");
+    now += 100;
+    s._moveSelection("up");
+    expect(enqueued).toHaveLength(2);
+    now += 1000;
+    s._moveSelection("up");
+    expect(enqueued).toHaveLength(4);
+  });
+
+  test("an answer lets the list read on again, and only an answer marks the end", () => {
+    const { s, enqueued } = unanswered(-1);
+    s._moveSelection("up");
+    enqueued[1].onDone({ moved: true, landed: 79 });
+    expect(enqueued[2].kind).toBe("prefetch-up");
+    enqueued[2].onDone({ edge: true, landed: 79 });
+    expect(s._edgeUp).toBe(true);
+  });
+
+  test("PTT parked before the row asked for: that row is past the list's end", () => {
+    const { s } = unanswered(1, { reason: "miss", facts: factsWithCursor(150) });
+    expect(s._edgeDown).toBe(true);
+  });
+
+  test("another screen instead of the list says nothing either", () => {
+    const { s } = unanswered(-1, { reason: "miss", facts: factsWithCursor(null) });
+    expect(s._edgeUp).toBe(false);
+  });
+
+  test("articles known to be below a bottom reached before stay asked for", () => {
+    const { s, enqueued } = unanswered(1, { newerBelow: true });
+    s._moveSelection("down");
+    expect(enqueued).toHaveLength(2);
   });
 });
 

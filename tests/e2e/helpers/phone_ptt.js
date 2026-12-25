@@ -1,7 +1,8 @@
 // A phone and a controlled PTT, for usage tests (tests/e2e/usage/README.md)
 // and any mobile offline spec that walks everyday use: what the reader does
 // (tap, swipe, fling, pull, Back) and what the reader sees, with a PTT that
-// answers every key the way pttbbs does, after a network's latency.
+// answers every key the way pttbbs does, after a network's latency: only what
+// changed, and a screen clear for a Ctrl-L alone (helpers/ptt_answer.js).
 //
 // The controlled PTT holds one world, so a journey can go anywhere in it:
 //
@@ -86,6 +87,7 @@ const ptt = require('./ptt');
 const { bootOffline, waitConnected } = require('./replay');
 const { touchDrag, cdp, nextFrames } = require('./real_input');
 const { installPaintedFrameProbe, waitRectStable } = require('./layout');
+const { installPttAnswer } = require('./ptt_answer');
 const { MAIN_MENU, ART, FIRST_ITEM_ROW } = require('./main_menu');
 const { ITEMS: HELP_ITEMS } = require('./help_menu');
 
@@ -530,7 +532,8 @@ function pttModel(opts) {
   const state = {
     stack: opts.home ? [] : [{ kind: opts.kind, rows: [...opts.rows], cursor: opts.cursor, counts: opts.counts }],
     surface: opts.home ? 'menu' : 'boardList', board: null, boardFrom: 'boardList', open: null, typed: '', queryUser: null, favCursor: opts.home?.cursor || 1,
-    sent: [], hold: false, held: [], reorders: 0, za: false, listing: null, promptFrom: 'menu', pageCursor: 1
+    sent: [], hold: false, held: [], reorders: 0, za: false, listing: null, promptFrom: 'menu', pageCursor: 1,
+    latency: opts.latency
   };
   if (opts.board) {
     state.board = boardOf(opts.board);
@@ -917,16 +920,24 @@ function pttModel(opts) {
       default: onBoardList(token);
     }
   };
+  // What PTT sends for each send (ptt_answer.js); login clears the screen.
+  let answer = window.__pttAnswer();
   const TOKEN = /\x1b\[[0-9;]*[A-Za-z~]|\d+\r|s\w+\r|#[\w-]{8}\r|[\s\S]/g;
   window.__stubWSSent = bytes => {
     state.sent.push(bytes);
+    // PTT can throw a Ctrl-L away (docs/pttbbs-screen-protocol.md §6).
+    if (state.loseRedraws > 0 && bytes.includes('\f')) {
+      state.loseRedraws--;
+      bytes = bytes.replace('\f', '');
+    }
     for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
-    const answer = frame();
-    setTimeout(() => (state.hold ? state.held.push(answer) : app.onData(answer)), opts.latency);
+    const data = answer(frame(), bytes);
+    // PTT says nothing to a key that changes nothing.
+    if (data) setTimeout(() => (state.hold ? state.held.push(data) : app.onData(data)), state.latency);
   };
   window.__phonePtt = {
     state, boards, boardOf, aidOf,
-    setLatency: ms => { opts.latency = ms; },
+    setLatency: ms => { state.latency = ms; },
     setFavorites: rows => { opts.home.favorites = rows; },
     // A new connection after a login: PTT is on the main menu, nothing opened,
     // and it asks each poll question again (bnote_lastbid is per connection).
@@ -935,7 +946,8 @@ function pttModel(opts) {
         stack: [], surface: 'menu', board: null, boardFrom: 'boardList', open: null, typed: '', info: false,
         hold: false, held: [], listing: null, promptFrom: 'menu', pollLastBid: null
       });
-      app.onData(frame());
+      answer = window.__pttAnswer();
+      app.onData(answer(frame(), '\f'));
     },
     // PTT's list the reader is on, as it stands now: the innermost board
     // list's rows, or the open board's articles.
@@ -949,7 +961,7 @@ function pttModel(opts) {
       if (edit.append) list.rows.push(...edit.append);
     }
   };
-  app.onData(frame());
+  app.onData(answer(frame(), '\f'));
 }
 
 // Runs in the page: `window.__readerSees()` tells what the reader sees in the
@@ -1064,6 +1076,7 @@ async function bootPhonePtt(page, {
   await bootOffline(page, ptt, { favoritesFetch: !!home });
   await ptt.applyPrefs(page, { enableEasyReading: true, refreshMinIntervalSec: 0 });
   await page.evaluate(readerProbe);
+  await installPttAnswer(page);
   const menu = home && {
     title: MAIN_MENU.title, art: ART, items: MAIN_MENU.items, cursor: MAIN_MENU.cursor,
     status: MAIN_MENU.status, right: MAIN_MENU.right, firstRow: FIRST_ITEM_ROW
@@ -1221,6 +1234,27 @@ async function stopLimits(page) {
     };
   });
 }
+
+// The page the next Back reveals waits for PTT for as long as it takes: its own
+// 5 s bound (page_stack.js#HANDOFF_TIMEOUT_MS) stands still, every other limit
+// runs. For a case about one of those limits, whose seconds a loaded machine
+// stretches past 5 s.
+async function stopHandoffLimit(page) {
+  await page.evaluate(() => {
+    const stack = window.__app.navigationStack;
+    const begin = stack.begin;
+    stack.begin = function(...args) {
+      stack.begin = begin;
+      const sent = begin.apply(this, args);
+      if (this.handoff) {
+        this.handoff.sentAt = performance.now() + 600000;
+        this.handoff.step();
+      }
+      return sent;
+    };
+  });
+}
+
 const heldAnswers = page => page.evaluate(() => window.__phonePtt.state.held.length);
 const sentCount = page => page.evaluate(() => window.__phonePtt.state.sent.length);
 const sentSince = (page, from) => page.evaluate(from => window.__phonePtt.state.sent.slice(from)
@@ -1668,7 +1702,7 @@ async function swipeBack(page) {
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
-  setLatency, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, heldAnswers, sentCount, sentSince, quiet,
+  setLatency, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,
