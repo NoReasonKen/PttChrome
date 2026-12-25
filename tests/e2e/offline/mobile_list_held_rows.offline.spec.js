@@ -201,9 +201,7 @@ test('scrolling down past the rows loaded on renumbered results shows every resu
   await listActive(page);
   // A jump to the first result: the first results, with the rows below them
   // still to read in.
-  await ptt.sendKey(page, '1');
-  await page.locator('[data-list-input]').fill('1');
-  await page.locator('[data-list-input]').press('Enter');
+  await ptt.jumpToNumber(page, '1');
   await expect(cardOf(page, 1)).toHaveCount(1);
   await listActive(page);
   const loaded = await cards(page);

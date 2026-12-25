@@ -100,7 +100,7 @@ jobs:
     needs: [gate, playwright-version]
     if: needs.gate.outputs.skip != 'true' && contains(fromJSON('["all","unit"]'), inputs.suite || 'all')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.playwright-version.outputs.version }}-noble
       options: --user 1001 --ipc=host
@@ -188,13 +188,15 @@ jobs:
           retention-days: 3
 
   # --repeat-each：每條 test 跑 N 次，fullyParallel 下會被拆到不同 worker／shard。
-  # 12 片：套件成長後 8 片每片 40～60 分、1～4 片撞 60 分 timeout 被取消而丟失失敗報告；12 片約 27～40 分。
+  # This runs once a day, so its total length does not matter: timeout-minutes: 120 (here and
+  # in the other repeat jobs) only guards against a hung run. A job cancelled at the limit
+  # loses its failure report and opens no issue, so raise the limit as the suite grows.
   # 片數只改 matrix.shards 與 shard 清單（兩者要一致：shard 為 1..shards 一個不漏）。
   e2e-offline-repeat:
     needs: [gate, playwright-version]
     if: needs.gate.outputs.skip != 'true' && contains(fromJSON('["all","e2e-offline"]'), inputs.suite || 'all')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -239,13 +241,13 @@ jobs:
 
   # 逆境圖片情境（慢／404／301／混合）：每個 PR 都必跑（test.yml 的 adverse job），所以一樣要重複輪測。
   # The new-mail buckets (你有新信件 on every title row) run there too and repeat here.
-  # matrix 比照 test.yml（slow 桶最慢再拆兩片）；一輪約 2～3 分，×10 輪仍在 timeout 內。
+  # matrix 比照 test.yml（slow 桶最慢再拆兩片）；一輪約 2～3 分。
   # 每桶的 shard 必須 1..shards 一個不漏（守護 tests/unit/flaky_hunt_workflow.test.js）。
   e2e-adverse-repeat:
     needs: [gate, playwright-version]
     if: needs.gate.outputs.skip != 'true' && contains(fromJSON('["all","e2e-adverse"]'), inputs.suite || 'all')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -321,7 +323,7 @@ jobs:
     needs: [gate, playwright-version]
     if: needs.gate.outputs.skip != 'true' && contains(fromJSON('["all","e2e-usage"]'), inputs.suite || 'all')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
