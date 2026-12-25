@@ -1,0 +1,26 @@
+# App wires everything together, so nearly every spec runs it. These cover what it does itself:
+# connecting, dialogs, preferences, screen size, mouse and touch, and handing input to the page
+# shown.
+src/js/pttchrome.jsx
+
+tests/e2e/offline/connect_failure.offline.spec.js
+tests/e2e/offline/function_keys.offline.spec.js
+tests/e2e/offline/harness.offline.spec.js
+tests/e2e/offline/home_dashboard.offline.spec.js
+tests/e2e/offline/lights_on.offline.spec.js
+tests/e2e/offline/mobile_alert_close.offline.spec.js
+tests/e2e/offline/mobile_article_list_tap.offline.spec.js
+tests/e2e/offline/mobile_keypad_view.offline.spec.js
+tests/e2e/offline/mobile_layout.offline.spec.js
+tests/e2e/offline/mobile_stack_reconnect.offline.spec.js
+tests/e2e/offline/mobile_toolbar.offline.spec.js
+tests/e2e/offline/modal_close_click.offline.spec.js
+tests/e2e/offline/mouse.offline.spec.js
+tests/e2e/offline/pref_close_in_list.offline.spec.js
+tests/e2e/offline/pref_close_in_prompt.offline.spec.js
+tests/e2e/offline/scenario_navigation.offline.spec.js
+tests/e2e/offline/screen_dismiss.offline.spec.js
+tests/e2e/offline/screen_refresh.offline.spec.js
+tests/e2e/offline/selection.offline.spec.js
+tests/e2e/offline/term_size.offline.spec.js
+tests/e2e/offline/wheel_stuck_button.offline.spec.js

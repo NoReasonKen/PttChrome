@@ -231,7 +231,6 @@ test.each(["src/css/main.css", "src/js/stack_layer.js", "src/js/stack_list_layer
 
 test("unrelated sources do not select mobile keyboard specs", () => {
   addFixture("src/js/android_bridge.js");
-  addFixture("src/js/pttchrome.jsx");
   addFixture("src/components/MobileToolbarExtra/control.js");
   expect(requiredOfflineSpecs(root)).toEqual([]);
 });
@@ -250,102 +249,58 @@ test("mixed source groups and explicit selections run each required spec once", 
   expect(verifyReceipt(root).offlineSpecs).toEqual(required);
 });
 
-const stackSearch = ["mobile_article_nested_search", "mobile_article_search_recovery", "mobile_article_shortcut_search",
-  "mobile_list_rotation", "mobile_list_search_filters", "mobile_stack_back_queue", "mobile_stack_list_kept",
-  "mobile_stack_list_search", "mobile_stack_search_results", "mobile_stack_search_source"].map(name => ({
+const mobileSpecs = names => names.map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
-const geometrySpecs = () => ["mobile_prepared_list", "mobile_article_exit", "mobile_article_scrollbar_gutter"].map(name => ({
-  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
-}));
-const heldList = ["mobile_compose_post_return", "mobile_list_repost_rows", "mobile_pinned_only_page", "mobile_row_locate",
-  "mobile_stack_reconnect", "mobile_twin_articles"].map(name => ({
-  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
-}));
-const rowLocating = ["mobile_article_open_locate", "mobile_list_held_rows", "mobile_row_locate", "mobile_twin_articles"].map(name => ({
-  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
-}));
-
-test.each(["article_search", "article_shortcut_search"])(
-  "src/js/%s.js selects exactly the list page stack and search specs", name => {
-    writeSpecs(stackSearch);
-    addFixture(`src/js/${name}.js`);
-    expect(selectOfflineSpecs(root)).toEqual(stackSearch);
-  },
-);
-
-const duringSlide = ["mobile_article_exit", "mobile_stack_back_slide_input", "mobile_stack_tap"].map(name => ({
-  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
-}));
-
-const lateRedraw = ["mobile_article_list_back_slow_ptt", "mobile_board_list_back_slow_ptt"].map(name => ({
-  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
-}));
-
-test.each([["list_session", lateRedraw], ["navigation_stack", duringSlide], ["stack_handoff", duringSlide]])(
-  "src/js/%s.js selects the list page stack and search specs and the held list specs", (name, more) => {
-    writeSpecs([...stackSearch, ...heldList, ...more]);
-    addFixture(`src/js/${name}.js`);
-    expect(selectOfflineSpecs(root)).toEqual([...heldList, ...more, ...stackSearch]);
-  },
-);
-
-test.each(["held_list", "row_identity", "stack_list_layer"])(
-  "src/js/%s.js selects the held list and row action specs", name => {
-    writeSpecs([...heldList, ...geometrySpecs()]);
-    addFixture(`src/js/${name}.js`);
-    const required = selectOfflineSpecs(root);
-    expect(required).toEqual(expect.arrayContaining(heldList));
-    expect(required.map(({ spec }) => spec)).toContain("tests/e2e/offline/mobile_stack_reconnect.offline.spec.js");
-  },
-);
-
-const articlePosition = [
-  ...["mobile_article_open_locate", "mobile_list_held_rows", "mobile_next_article", "mobile_read_marks", "mobile_row_locate",
-    "mobile_twin_articles"].map(name => ({
-    project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
-  })),
-  { project: "offline", spec: "tests/e2e/offline/next_article.offline.spec.js" },
-];
+// The features a break in each source shows in. The groups may add more specs.
+test.each([
+  ["article_search", ["mobile_article_shortcut_search", "mobile_home_open_back", "mobile_list_search_filters", "mobile_stack_list_search"]],
+  ["article_shortcut_search", ["mobile_article_nested_search", "mobile_article_search_recovery", "mobile_article_shortcut_search",
+    "mobile_stack_search_results", "mobile_stack_search_source"]],
+  ["list_session", ["mobile_list_failures", "mobile_list_held_rows", "mobile_list_slow_ptt", "mobile_row_locate", "mobile_stack_list_kept",
+    "mobile_stack_list_search"]],
+  ["board_list_session", ["mobile_board_groups", "mobile_board_open_back", "mobile_list_help_kept", "mobile_stack_board_reveal"]],
+  ["navigation_stack", ["mobile_article_exit", "mobile_stack_back_slide_input", "mobile_stack_list_kept", "mobile_stack_reconnect",
+    "mobile_stack_search_results", "mobile_stack_tap"]],
+  ["stack_handoff", ["mobile_article_exit", "mobile_stack_back_queue", "mobile_stack_back_slide_input", "mobile_stack_not_followed",
+    "mobile_stack_reconnect", "mobile_stack_tap"]],
+  ...["held_list", "row_identity", "stack_list_layer"].map(name => [name, ["mobile_compose_post_return", "mobile_list_repost_rows",
+    "mobile_pinned_only_page", "mobile_row_locate", "mobile_stack_reconnect", "mobile_twin_articles"]]),
+  ["page_route", ["mobile_article_open_locate", "mobile_list_held_rows", "mobile_row_locate", "mobile_twin_articles"]],
+  ...["article_position", "twin_rows", "shown_list", "stack_list_page"].map(name => [name, ["mobile_article_open_locate",
+    "mobile_list_held_rows", "mobile_next_article", "mobile_read_marks", "mobile_row_locate", "mobile_twin_articles"]]),
+  ["aid_navigation", ["mobile_aid_miss_box", "mobile_gem_digest", "mobile_jump_list_unread", "mobile_next_article", "mobile_pinned_only_page"]],
+  ["command_queue", ["mobile_article_shortcut_search", "mobile_home_open_during_read", "mobile_list_help_kept", "mobile_list_slow_ptt",
+    "mobile_stack_back_queue", "mobile_thread_jump"]],
+  ...["board_list_session", "command_queue", "list_session"].map(name => [name, ["mobile_article_list_back_slow_ptt",
+    "mobile_board_list_back_slow_ptt"]]),
+  ...["ansi_parser", "wire_charset", "telnet"].map(name => [name, ["mobile_compose", "mobile_mail_compose"]]),
+  ["pttchrome.jsx", ["mobile_alert_close", "mobile_layout", "mobile_stack_reconnect", "mobile_toolbar"]],
+])("src/js/%s selects %s", (name, expected) => {
+  addFixture(name.includes(".") ? `src/js/${name}` : `src/js/${name}.js`);
+  expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining(mobileSpecs(expected)));
+});
 
 test.each([
-  ["page_route", "row locating", rowLocating],
-  ...["article_position", "twin_rows", "shown_list", "stack_list_page"].map(name => [name, "article position", articlePosition]),
-])(
-  "src/js/%s.js selects exactly the %s specs", (name, _group, expected) => {
-    writeSpecs(expected);
-    addFixture(`src/js/${name}.js`);
-    expect(selectOfflineSpecs(root)).toEqual(expected);
-  },
-);
+  ["term_buf", ["board_list", "easy-reading", "easy-reading-list", "harness", "utf8_wire"]],
+  ["command_queue", ["aid_jump", "article_search", "board_list", "next_article"]],
+  ["ansi_parser", ["harness", "utf8_wire"]],
+])("src/js/%s.js selects the desktop specs %s", (name, expected) => {
+  addFixture(`src/js/${name}.js`);
+  expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining(
+    expected.map(spec => ({ project: "offline", spec: `tests/e2e/offline/${spec}.offline.spec.js` }))));
+});
 
 const loadingSwipe = ["mobile_board_open_back", "mobile_held_article_back_late_frame", "mobile_home_open_back",
   "mobile_home_page_open_back", "mobile_list_open_back", "mobile_loading_swipe_back", "mobile_next_article_back"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
-test.each([["article_gestures", duringSlide], ["stack_entry", []], ["sliding_page", []], ["opening_page", []]])(
-  "src/js/%s.js selects exactly the loading page swipe specs", (name, more) => {
-    const expected = [...more, ...loadingSwipe];
-    writeSpecs(expected);
+test.each(["article_gestures", "stack_entry", "sliding_page", "opening_page"])(
+  "src/js/%s.js selects the loading page swipe specs", name => {
     addFixture(`src/js/${name}.js`);
-    expect(selectOfflineSpecs(root)).toEqual(expected);
-  },
-);
-
-const terminalWire = [
-  ...["mobile_compose", "mobile_mail_compose"].map(name => ({
-    project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
-  })),
-  { project: "offline", spec: "tests/e2e/offline/utf8_wire.offline.spec.js" },
-];
-
-test.each(["ansi_parser", "wire_charset", "telnet"])(
-  "src/js/%s.js selects exactly the terminal wire specs", name => {
-    writeSpecs(terminalWire);
-    addFixture(`src/js/${name}.js`);
-    expect(selectOfflineSpecs(root)).toEqual(terminalWire);
+    expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining(loadingSwipe));
   },
 );
 
@@ -358,37 +313,28 @@ const homeOverRoutes = [
 ];
 const pollSpec = homeOverRoutes.at(-1);
 
-test("src/js/home_dashboard.js selects exactly the home dashboard over routes specs", () => {
-  writeSpecs(homeOverRoutes);
+test("src/js/home_dashboard.js selects the home dashboard over routes specs", () => {
   addFixture("src/js/home_dashboard.js");
-  expect(selectOfflineSpecs(root)).toEqual(homeOverRoutes);
+  expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining(homeOverRoutes));
 });
 
-test("src/js/aid_navigation.js selects the specs of a jump by code to a missing article, from a list and on a page of pinned rows", () => {
-  const missBox = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_aid_miss_box.offline.spec.js" };
-  const listUnread = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_jump_list_unread.offline.spec.js" };
-  const pinnedOnly = { project: "offline-mobile", spec: "tests/e2e/offline/mobile_pinned_only_page.offline.spec.js" };
-  writeSpecs([missBox, listUnread, pinnedOnly]);
-  addFixture("src/js/aid_navigation.js");
-  expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining([missBox, listUnread, pinnedOnly]));
-});
-
-test("src/js/term_view.js selects the floating tools specs and the poll hint spec once", () => {
-  addToolFixtures();
-  writeSpecs([pollSpec]);
+test("src/js/term_view.js selects the floating tools specs and the poll hint spec", () => {
   addFixture("src/js/term_view.js");
-  const required = requiredOfflineSpecs(root);
-  expect(required).toHaveLength(5);
-  expect(required).toEqual(expect.arrayContaining([lights, pollSpec]));
+  expect(requiredOfflineSpecs(root)).toEqual(expect.arrayContaining([lights, pollSpec]));
 });
 
-test("a change touching two source groups requires both without duplicates", () => {
-  writeSpecs([...stackSearch, ...heldList, ...duringSlide, ...mobileKeyboard]);
-  addFixture("src/js/navigation_stack.js");
-  addFixture("src/js/mobile_layout.js");
+test("changed sources select the specs of every group that names one of them, each once, and no others", () => {
+  const sources = ["src/js/navigation_stack.js", "src/js/mobile_layout.js"];
+  const groups = loadOfflineSpecGroups().filter(({ files }) => sources.some(source => files.has(source)));
+  expect(groups.length).toBeGreaterThan(sources.length);
+  const specs = groups.flatMap(group => group.specs);
+  const expected = [...new Set(specs.map(({ spec }) => spec))].sort();
+  expect(expected.length).toBeLessThan(specs.length);
+  writeSpecs(specs);
+  sources.forEach(addFixture);
   const required = requiredOfflineSpecs(root);
-  expect(required).toEqual([...heldList, ...duringSlide, ...stackSearch, ...mobileKeyboard]);
-  expect(selectOfflineSpecs(root, [stackSearch[0]])).toEqual(required);
+  expect(required.map(({ spec }) => spec).sort()).toEqual(expected);
+  expect(selectOfflineSpecs(root, [specs[0]])).toEqual(required);
 });
 
 test("existing receipts without offline selections remain valid for unrelated changes", () => {
@@ -729,9 +675,10 @@ describe("offline spec group coverage warning", () => {
     expect(uncoveredSourceWarning([])).toBe("");
   });
 
-  it.each(["page_route", "twin_rows", "list_session", "held_list", "aid_navigation", "next_article", "home_dashboard"])(
+  it.each(["page_route.js", "twin_rows.js", "list_session.js", "board_list_session.js", "held_list.js", "aid_navigation.js",
+    "next_article.js", "home_dashboard.js", "command_queue.js", "term_buf.js", "pttchrome.jsx"])(
     "covers core module %s by at least one group", name => {
-      expect(uncoveredSources([`src/js/${name}.js`])).toEqual([]);
+      expect(uncoveredSources([`src/js/${name}`])).toEqual([]);
     });
 });
 

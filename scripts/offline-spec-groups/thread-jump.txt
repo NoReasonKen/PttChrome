@@ -1,0 +1,7 @@
+# The next, previous and first article of a thread.
+src/js/thread_jump.js
+
+tests/e2e/offline/mobile_article_navigation_origin.offline.spec.js
+tests/e2e/offline/mobile_stack_in_place.offline.spec.js
+tests/e2e/offline/mobile_stack_list_native_return.offline.spec.js
+tests/e2e/offline/mobile_thread_jump.offline.spec.js

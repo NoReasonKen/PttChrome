@@ -1,0 +1,12 @@
+# A key, tap or paste while an operation of the app is still talking to PTT.
+src/js/serialized_op_gate.js
+src/js/serialized_step.js
+
+tests/e2e/offline/aid_back_ui.offline.spec.js
+tests/e2e/offline/aid_jump.offline.spec.js
+tests/e2e/offline/article_search.offline.spec.js
+tests/e2e/offline/function_keys.offline.spec.js
+tests/e2e/offline/mobile_aid_miss_box.offline.spec.js
+tests/e2e/offline/mobile_article_operations.offline.spec.js
+tests/e2e/offline/mobile_home_open_back.offline.spec.js
+tests/e2e/offline/scenario_navigation.offline.spec.js

@@ -168,6 +168,17 @@ is a folder. Write one path per line, sources first, each part sorted. To add a 
 add a file; no list names the files. Extend a group alongside changes to shared entry
 points and their consumers.
 
+A spec belongs to a group when breaking a source of the group can turn the spec red.
+A similar name is no reason. Where reading the spec and the source does not settle it,
+break the source in a scratch checkout and run the spec there. Leave a spec out when
+another one in the group fails on the same breaks.
+
+A file nearly every spec runs through (`pttchrome.jsx`, `term_buf.js`, `command_queue.js`)
+gets a representative set, one or two specs for each distinct use, and the comment line
+says how it was chosen. Specs run for a changed file add up over all its groups, so keep
+the sum in mind: `specWeights` in `scripts/trial-run.mjs` estimates the seconds of each spec,
+and the busiest sources stay near 800 at most, of about 5500 for the whole suite.
+
 The groups are separate files with sorted lines so that parallel branches rarely
 conflict: two branches can add two groups, or two specs at different places in one
 group. Two lines added at the same place still conflict; keep both, sorted.
