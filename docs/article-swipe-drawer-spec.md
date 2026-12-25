@@ -258,7 +258,10 @@ The open goes on untouched while the finger is down, and the page moves only wit
 
 A second contact, a canceled touch, a size change or another modal lets the page go as a short release does.
 A finger that moves up or down first, or rests past the long-press time, does nothing, and a Back key pressed with a finger on the page is not held up by it.
-An open the Back key does not leave yet takes no swipe either: 分組討論區, the mailbox and the online user list from the dashboard ([#474](https://github.com/NoReasonKen/PttChrome/issues/474)).
+分組討論區 opened from the dashboard is left the same way ([#474](https://github.com/NoReasonKen/PttChrome/issues/474)).
+
+A loading page at the tap hides PTT's delay, so it is for the steps readers make often and whose result they can expect (an article, a board, a class or folder, 分組討論區, a board chosen in the dashboard's search); an open used less, or whose result is hard to foresee, keeps the page it starts from until the result is there, and the result then slides in.
+Those are 開信箱 and 線上使用者 from the dashboard, where a Back meanwhile cancels the open and the dashboard stays ([home-dashboard.md](home-dashboard.md), #474), and the inbox's new-mail item ([message-inbox.md](message-inbox.md)).
 Searches, the digest, board jumps and gem directories ([#475](https://github.com/NoReasonKen/PttChrome/issues/475)) and jumps from an article ([#476](https://github.com/NoReasonKen/PttChrome/issues/476)) show no loading page: the page they start from stays until their result slides in.
 
 Suspend background interaction once a panel drag is recognized and while the drawer is open.

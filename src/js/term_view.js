@@ -1788,6 +1788,12 @@ TermView.prototype = {
       this._keyOutcome = 'leftHeldArticle';
       return;
     }
+    // A Back while the dashboard waits for PTT's list (#474) cancels that open.
+    if (isPlainBack(e) && this.bbscore.homeDashboard?.takeBackKey?.()) {
+      e.preventDefault();
+      this._keyOutcome = 'leftHomeOpen';
+      return;
+    }
     // A Back while the list asks PTT for its first page (#481) leaves that
     // list once it shows; other keys are refused below.
     if (isPlainBack(e) && this.bbscore.listSession?.takeBackWhileWaiting?.()) {

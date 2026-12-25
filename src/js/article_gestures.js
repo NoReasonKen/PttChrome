@@ -638,10 +638,11 @@ export class ArticleGestures {
     if (held && this.stack.pending === held) this.dropPendingLayer();
   }
 
-  // The dashboard opens a board list (the class root, #229).
-  captureHomeListLayer(title) {
+  // The dashboard opens a board list (the class root, #229). `owner`: as for
+  // captureHomeLayer (#474).
+  captureHomeListLayer(title, owner = null) {
     this.stack.captureHomeList(title);
-    this._beginEntry();
+    this._beginEntry(owner);
   }
 
   // `owner`: the open's OpenOwner, which a Back while the board's page loads
@@ -928,7 +929,7 @@ export class ArticleGestures {
     if (!owner?.pending) return false;
     // An article open (#453) is settled by its article only.
     const opened = owner.kind === PAGE.ARTICLE ? kind === PAGE.ARTICLE
-      : kind === PAGE.BOARD_LIST ? another : kind === PAGE.ARTICLE_LIST;
+      : kind === PAGE.BOARD_LIST ? another || owner.fromHome : kind === PAGE.ARTICLE_LIST;
     return opened && owner.opened(kind);
   }
 
