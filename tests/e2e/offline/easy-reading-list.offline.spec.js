@@ -120,6 +120,19 @@ async function windowTopPos(page) {
   });
 }
 
+// The fill finding the list's top shrinks the blank reserve above the rows once
+// scrolling rests, rewriting scrollTop by the same amount with the rows
+// unmoved. A test that reads positions from scrollTop waits for that first
+// (the part of the reserve on screen at scrollTop 0 stays until a scroll).
+async function waitReserveSettled(page) {
+  await page.waitForFunction(() => {
+    const scr = window.__app.view.componentScreen;
+    const v = document.querySelector('#mainContainer .listBodyView');
+    return scr._listReserveTimer == null &&
+      (scr._listReservePx === scr._listReserveTarget || !v || v.scrollTop <= 0);
+  });
+}
+
 // 游標那一列相對**視口**的位置（0 = 視口第一列）；null = 游標捲出視野了。
 // 全序列渲染後 cursorRowIndex 是絕對列號（3 + 序列位置），不再等於視口位置。
 async function cursorRowInViewport(page) {
@@ -303,6 +316,7 @@ test.describe('文章列表好读模式（离线）', () => {
       // fill 消耗两对锚定命令后，第三对的 PgUp 无素材可喂 → soft timeout → 良性到边。
       s = await waitState(page, (x) => x.listLen > 40 && x.queueIdle, 20000);
       console.log('accumulated:', s.listLen, 'state:', s.state);
+      await waitReserveSettled(page);
       expect(s.state).toBe('active');
 
       // 序号（去掉置底 null）严格递增无重复；null 只在尾端。
@@ -997,6 +1011,7 @@ test.describe('文章列表好读模式（离线）', () => {
         (x) => x.state === 'active' && x.listLen > 40 && x.queueIdle,
         20000
       );
+      await waitReserveSettled(page);
 
       // body 視口是真的可捲容器：內容比視口高，overflow-y 交給瀏覽器。
       expect(before.overflowY).toBe('auto');
@@ -1049,6 +1064,16 @@ test.describe('文章列表好读模式（离线）', () => {
       expect(after.domRows).toBe(before.domRows);
 
       // 4) 往下捲到接近 buffer 底 ⇒ 觸發方向性 demand（背景補頁）。
+      // The recording lands on the newest page, so the list knows PTT lists
+      // nothing below and would read nothing: say newer articles are there, as
+      // a page listing one does.
+      const down = await page.evaluate(() => {
+        window.__app.listSession._newerBelow = true;
+        return {
+          newest: Math.max(...window.__app.buf.listLineNums.filter((n) => n != null)),
+          sent: window.__replay.sent.length
+        };
+      });
       const fedBefore = await page.evaluate(() => window.__replay.fed);
       await page.evaluate(() => {
         const v = document.querySelector('#mainContainer .listBodyView');
@@ -1057,6 +1082,10 @@ test.describe('文章列表好读模式（离线）', () => {
       // scroll 事件在下一幀的 scroll steps 派發（先於 rAF callback）⇒ 等過一幀，
       // 捲動 handler 排的 demand 已入列，下面的 queueIdle 才不會在它入列前就成立。
       await nextFrames(page);
+      // The read goes down: it starts from the newest row held.
+      await expect
+        .poll(() => page.evaluate((n) => window.__replay.sent[n], down.sent))
+        .toBe(`${down.newest}\r\f`);
       const grown = await waitState(page, (x) => x.queueIdle, 15000);
       expect(grown.state).toBe('active'); // 捲動零 byte、不轉態
       expect(await page.evaluate(() => window.__replay.fed)).toBeGreaterThanOrEqual(
@@ -1088,6 +1117,7 @@ test.describe('文章列表好读模式（离线）', () => {
         (x) => x.state === 'active' && x.listLen > 40 && x.queueIdle,
         20000
       );
+      await waitReserveSettled(page);
 
       // 先離開頂端，才有往上捲的空間可量。
       await page.evaluate(() => {
@@ -1139,6 +1169,7 @@ test.describe('文章列表好读模式（离线）', () => {
         (x) => x.state === 'active' && x.listLen > 50 && x.queueIdle,
         20000
       );
+      await waitReserveSettled(page);
 
       const BODY_ROWS = 20;
       const pos0 = await windowTopPos(page);
@@ -1212,6 +1243,7 @@ test.describe('文章列表好读模式（离线）', () => {
         (x) => x.state === 'active' && x.listLen > 40 && x.queueIdle,
         20000
       );
+      await waitReserveSettled(page);
 
       // --- 逃生門：關掉 pref → 視口不吃使用者輸入，滾輪退回一次一頁 ---
       await ptt.applyPrefs(page, { mouseWheelSmoothScroll: false });
