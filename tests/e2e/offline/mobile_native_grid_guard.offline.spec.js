@@ -1,14 +1,70 @@
 // The native grid guard installed by installReplay (tests/e2e/helpers/native_grid_guard.js):
 // with easy reading on and past login, a frame drawn on PTT's grid is a hit;
 // before login or with easy reading off, the grid is the expected presentation.
+// A page that shows PTT's own screen over easy reading is a hit too.
 // The first three read the page's record, so the guard records without failing.
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootOffline } = require('../helpers/replay');
 const { nativeGridJudged, installNativeGridGuard, allowedIssue } = require('../helpers/native_grid_guard');
 const { drawMainMenu, drawPressAnyKey } = require('../helpers/main_menu');
+const { bootNestedShortcutSearch, waitList, waitArticle, tapCard } = require('../helpers/article_shortcut_search');
+const { beginArticleTouch } = require('../helpers/article_gestures');
+const { nextFrames } = require('../helpers/real_input');
 
 const hits = (page) => page.evaluate(() => window.__nativeGridGuard.hits);
+
+// The dashboard over the main menu, past login, with nothing recorded yet.
+async function atHome(page, options) {
+  await bootOffline(page, ptt, options);
+  await ptt.applyPrefs(page, { enableEasyReading: true });
+  await drawMainMenu(page);
+  await expect.poll(() => page.evaluate(() => window.__app.homeDashboard.state.visible)).toBe(true);
+  await page.evaluate(() => window.__nativeGridGuard.reset());
+}
+
+// A page the guard has never heard of draws PTT's rows with the shared
+// renderer, over everything. `covered`: under a sheet of its own.
+// `terminalFrame`: it copies the frame the terminal drew last, as a stack layer
+// does (stack_layer.js), instead of drawing PTT's screen itself.
+const showNewPage = (page, { covered = false, terminalFrame = false } = {}) => page.evaluate(async (opts) => {
+  const { renderScreen } = await import('/src/js/term_ui.js');
+  const { cloneRow } = await import('/src/js/comment_parse.js');
+  const { view, buf } = window.__app;
+  const over = (el, zIndex) => {
+    Object.assign(el.style, { position: 'fixed', inset: '0', margin: '0', zIndex, background: 'black' });
+    document.body.appendChild(el);
+  };
+  const root = document.createElement('div');
+  root.className = 'main';
+  root.setAttribute('data-stack-layer', 'brandNewPage');
+  if (opts.covered) {
+    window.__pageCover = document.createElement('div');
+    over(window.__pageCover, '100001');
+  }
+  over(root, '100000');
+  renderScreen(buf.lines.map(cloneRow), view.chh, false, false, root,
+    opts.terminalFrame ? { ...view.componentScreen.props.enhance, debugRecordButton: false } : { pageState: 0 });
+}, { covered, terminalFrame });
+
+// The easy-reading article list of the controlled PTT, at rest.
+async function atList(page) {
+  await bootNestedShortcutSearch(page, { startAtMain: true });
+  await ptt.applyPrefs(page, { enableEasyReading: true, easyReadingListPrefetchCount: 0 });
+  await page.evaluate(() => {
+    const server = window.__shortcutServer;
+    server.state.surface = 'list';
+    window.__app.onData(server.frame(true));
+  });
+  await waitList(page, { has: ['Alpha topic', 'Beta topic'] });
+  await expect.poll(() => page.evaluate(() => window.__app.listSession.state === 'active' && window.__app.commandQueue.idle)).toBe(true);
+  await page.evaluate(() => window.__nativeGridGuard.reset());
+}
+
+async function openFromMore(page, key) {
+  await page.locator('[data-key="__more"]').tap();
+  await page.locator(`[data-key="${key}"]`).tap();
+}
 
 test.describe('native grid guard', () => {
   test('a pause screen after the main menu under easy reading is a hit', async ({ page }) => {
@@ -128,5 +184,112 @@ test.describe('native grid guard', () => {
     const judged = nativeGridJudged(page, (hit) => hit.title === 'some screen');
     await drawPressAnyKey(page);
     await judged;
+  });
+
+  // The pages known to show PTT's own screen, each with the issue that gives
+  // its content an easy-reading presentation. Fixing one removes its ALLOWED
+  // entry and its case here.
+  const KNOWN_PAGES = [
+    { name: 'the poll results', key: '__pollResults', kind: 'pollResults', issue: '#546' },
+    { name: 'the board entry screen', key: '__boardNotes', kind: 'boardNotes', issue: '#547' },
+    { name: "an article's animation", key: '__articleMovie', kind: 'articleMovie', issue: '#547', article: true },
+  ];
+  for (const { name, key, kind, issue, article } of KNOWN_PAGES) {
+    test(`${name} opened from More is a hit that waits on ${issue}`, async ({ page }) => {
+      await atList(page);
+      if (article) {
+        await tapCard(page, 'Alpha topic');
+        await waitArticle(page, 'Alpha');
+        await page.waitForFunction(() => window.__app.articleMovie.available());
+      }
+      expect(await hits(page)).toEqual([]);
+      await openFromMore(page, key);
+      await expect.poll(() => hits(page)).toEqual([expect.objectContaining({ surface: 'page', page: kind })]);
+      const [hit] = await hits(page);
+      expect(hit.label).toBe(await page.evaluate((k) => window.__i18n(k + '_title'), kind));
+      expect(hit.title).not.toBe('');
+      expect(allowedIssue(hit)).toBe(issue);
+    });
+  }
+
+  test("a new page showing PTT's screen is a hit no issue allows, once nothing covers it", async ({ page }) => {
+    await atHome(page, { nativeGridGuard: 'off' });
+    await showNewPage(page, { covered: true });
+    await nextFrames(page, 4);
+    expect(await hits(page)).toEqual([]);
+    await page.evaluate(() => window.__pageCover.remove());
+    await expect.poll(() => hits(page)).toEqual([expect.objectContaining({ surface: 'page', page: 'brandNewPage' })]);
+    expect(allowedIssue((await hits(page))[0])).toBeNull();
+  });
+
+  test('the same new page with easy reading off is not a hit', async ({ page }) => {
+    await atHome(page, { nativeGridGuard: 'off' });
+    await ptt.applyPrefs(page, { enableEasyReading: false });
+    await showNewPage(page);
+    await nextFrames(page, 4);
+    expect(await hits(page)).toEqual([]);
+  });
+
+  test('an unallowed page fails the test', async ({ page }) => {
+    test.fail();
+    await atHome(page);
+    const judged = nativeGridJudged(page, (hit) => hit.page === 'brandNewPage');
+    await showNewPage(page);
+    // A guard that does not see the page must not count as the failure this
+    // test expects: the test then ends without one, which reports it.
+    const seen = await page.waitForFunction(() => window.__nativeGridGuard.hits.length > 0, null, { timeout: 5000 })
+      .catch(() => null);
+    if (seen) await judged;
+  });
+
+  // A stack layer that copies a grid frame is that frame, judged when the
+  // terminal drew it: no second hit, and none for a login screen kept past
+  // the login (article_gestures.js#_freezeLogin).
+  test("a layer's copy of a grid frame is judged as the frame the terminal drew", async ({ page }) => {
+    await atHome(page, { nativeGridGuard: 'off' });
+    await drawPressAnyKey(page);
+    const terminal = [expect.objectContaining({ surface: 'grid', title: 'some screen' })];
+    await expect.poll(() => hits(page)).toEqual(terminal);
+    await showNewPage(page, { terminalFrame: true });
+    await nextFrames(page, 4);
+    expect(await hits(page)).toEqual(terminal);
+  });
+
+  test("a layer's copy of a screen from before the login is not a hit after it", async ({ page }) => {
+    await bootOffline(page, ptt, { nativeGridGuard: 'off' });
+    await ptt.applyPrefs(page, { enableEasyReading: true });
+    await drawPressAnyKey(page);
+    await nextFrames(page, 4);
+    await page.evaluate(() => { window.__nativeGridGuard.loggedIn = true; });
+    await showNewPage(page, { terminalFrame: true });
+    await nextFrames(page, 4);
+    expect(await hits(page)).toEqual([]);
+  });
+
+  // The list's live layer under a Back swipe is a copy too, of an easy-reading
+  // screen. PTT's answer is held, so the layer stays up, usable, for the guard
+  // to judge.
+  test('an easy-reading article over its list, and the list revealed by a Back swipe, are no hit', async ({ page }) => {
+    await atList(page);
+    await tapCard(page, 'Alpha topic');
+    await waitArticle(page, 'Alpha');
+    await page.evaluate(() => { window.__shortcutServer.state.holdResponses = true; });
+    const box = await page.locator('.main:not([data-stack-layer])').boundingBox();
+    const y = box.y + box.height / 2;
+    const layer = page.locator('[data-stack-layer="articleList"]:not([data-stack-parked])');
+    const contact = await beginArticleTouch(page, { x: box.x + 20, y });
+    await contact.move({ x: box.x + 36, y });
+    await contact.move({ x: box.x + 200, y });
+    await expect(layer).toBeVisible();
+    await contact.move({ x: box.x + box.width - 20, y });
+    await contact.release();
+    await expect(layer).not.toHaveAttribute('aria-hidden');
+    await nextFrames(page, 4);
+    await expect(layer).toBeVisible();
+    expect(await hits(page)).toEqual([]);
+    await page.evaluate(() => window.__shortcutServer.releaseResponses());
+    await waitList(page, { has: ['Alpha topic', 'Beta topic'] });
+    await expect(layer).toHaveCount(0);
+    expect(await hits(page)).toEqual([]);
   });
 });
