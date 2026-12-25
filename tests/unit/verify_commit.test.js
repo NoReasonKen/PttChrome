@@ -274,7 +274,11 @@ const duringSlide = ["mobile_article_exit", "mobile_stack_back_slide_input", "mo
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
-test.each([["list_session", []], ["navigation_stack", duringSlide], ["stack_handoff", duringSlide]])(
+const lateRedraw = ["mobile_article_list_back_slow_ptt", "mobile_board_list_back_slow_ptt"].map(name => ({
+  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+}));
+
+test.each([["list_session", lateRedraw], ["navigation_stack", duringSlide], ["stack_handoff", duringSlide]])(
   "src/js/%s.js selects the list page stack and search specs and the held list specs", (name, more) => {
     writeSpecs([...stackSearch, ...heldList, ...more]);
     addFixture(`src/js/${name}.js`);
