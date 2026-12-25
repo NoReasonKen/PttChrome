@@ -160,10 +160,14 @@ test.describe('an article\'s animation on the phone', () => {
 
   test('a movie that ends keeps its last frame; a tap then leaves and sends nothing', async ({ page }) => {
     const position = await openAlpha(page);
-    await setMovie(page, { articleMovie: 'movie', movieFrames: 3, movieFrameMs: 200 });
+    await setMovie(page, { articleMovie: 'movie', movieFrames: 3, movieFrameMs: 200, movieHoldLast: true });
     await markSent(page);
     await openFromMore(page);
     await expect(moviePage(page)).toBeVisible();
+    // The movie ends only once the page shows its last frame: the page draws the
+    // latest screen, so a slow runner could skip any frame shown for a time.
+    await expect(moviePage(page)).toContainText('Article frame 3');
+    await setMovie(page, { movieHoldLast: false });
     await expect.poll(() => phase(page)).toBe('ended');
     await expect(moviePage(page)).toContainText('Article frame 3');
     expect((await sentSinceMark(page))[0]).toBe(HOME + 'p');
