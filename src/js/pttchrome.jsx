@@ -12,6 +12,7 @@ import { BoardListSession } from './board_list_session';
 import { OWNER_BOARD_LIST, listRenderOwnerOf } from './list_render_owner';
 import { CommandQueue } from './command_queue';
 import { PttLine } from './ptt_line';
+import { SlowHint, readerWaits } from './slow_hint';
 import { AidNavigation } from './aid_navigation';
 import { PageRoute, commandQueuePort } from './page_route';
 import { ArticleShortcutSearch } from './article_shortcut_search';
@@ -187,16 +188,12 @@ export const App = function() {
   // 畫面的功能一律 begin()／end() 交回，還原與否由決策表決定（docs/reading-record.md）。
   this.readingRecord = new ReadingRecord(this);
   // What every wait on PTT asks: has it gone silent, and whose answer is this
-  // screen (ptt_line.js). The hint of a slow PTT has no place on screen yet
-  // (#446): a recording shows when it would have come.
+  // screen (ptt_line.js).
   this.pttLine = new PttLine({
     // The redraws PTT still owes, and the screen an owed one would repeat.
     // Text and cursor only: a redraw changes neither.
     serverClears: () => this.buf.serverClears,
     screen: () => this.buf.screenText(),
-    onSlow: (step) => {
-      if (step) this.debugRecorder?.log('pttLine.slow', { step });
-    },
     onGiveUp: (step, silentMs) => this.debugRecorder?.log('pttLine.gaveUp', { step, silentMs }),
   });
   // List easy reading (v4): serialized machine keys + explicit state machine.
@@ -225,6 +222,17 @@ export const App = function() {
     onIdle: () => {
       if (!this.listResize?.pump()) this.easyReading.onWireIdle();
     }
+  });
+  // The reader is told once when PTT is slow to answer what they wait for.
+  const waits = () => readerWaits(this);
+  this.slowHint = new SlowHint({
+    line: this.pttLine,
+    command: () => this.commandQueue.inFlight,
+    waits,
+    show: () => {
+      this.debugRecorder?.log('pttLine.slow', { step: this.commandQueue.inFlightKind });
+      return this.view.holdListHint(i18n('ptt_slow'), waits);
+    },
   });
   this.articleResize = new ArticleResize(this);
   this.articleResize.attach();
@@ -668,6 +676,7 @@ App.prototype._attachConn = function(conn) {
     self.boardNoteSkip.noteSent(bytes);
     self.backPause.noteSent(bytes);
     self.pttLine.noteSent(bytes);
+    self.slowHint.noteSent();
     // 手機等待進度條：只有「我們的 UI 剛被按」之後的送出才算（mobile_busy.js）。
     if (self.mobile && !self.articleComparison?.requesting) self._busyEvent({ type: 'sent' });
   };
@@ -714,6 +723,7 @@ App.prototype.onConnect = function() {
 App.prototype.onData = function(data) {
   this.boardNoteSkip.noteRecv();
   this.pttLine.noteReceived();
+  this.slowHint.noteReceived();
   this.parser.feed(data);
   // 收件匣每包都解析（跨包接續在模組裡）；下面的失焦通知照舊只在失焦時跑。
   this.messageInbox.noteData(data);
@@ -796,6 +806,7 @@ App.prototype.onClose = function() {
   // Cancel it after resetting the navigation owners, before a login can reuse
   // this queue and receive an old request's timeout or redraw probe.
   this.commandQueue.flush();
+  this.slowHint.stop();
   // No run is left over the page: its bars work again (term_view.keepsPage),
   // whichever run the connection took with it.
   this.view?.navigationEnded?.();

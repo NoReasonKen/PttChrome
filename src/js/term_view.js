@@ -29,7 +29,7 @@ import { readSelectionText, renderChunksAround, rowsFromScrollTop } from '../ren
 import { cursorGeomSample } from './debug_recorder';
 import { isDocumentForeground } from './notification_gate';
 import { serializedOpHint } from './serialized_op_gate';
-import { hintColors, shouldShowHint } from './status_hint';
+import { isErrorHint, hintColors, shouldShowHint } from './status_hint';
 import { isPushKey, pushGateFacts, shouldInterceptPushKey } from './long_push_gate';
 import { tryOpenSearchModal } from './article_search';
 import { isRefreshKeyEvent } from './screen_refresh';
@@ -2705,6 +2705,41 @@ TermView.prototype = {
   // showStatusHints 控制；省略＝一般提示，關掉 showStatusHints 就不顯示。
   flashListHint: function(msg, ms, level) {
     if (!shouldShowHint(level, this.showStatusHints)) return;
+    // A failure, or what came of the wait, takes the place of a held hint for
+    // good (holdListHint).
+    if (this._heldHint && (isErrorHint(level) || !this._heldHint.waits())) this._heldHint = null;
+    this._paintListHint(msg, level);
+    if (this._listHintTimer) clearTimeout(this._listHintTimer);
+    this._listHintUntil = Date.now() + (ms || 1800);
+    this._listHintTimer = setTimeout(() => {
+      if (this._heldHint) this._paintListHint(this._heldHint.msg);
+      else this._listHintEl.style.opacity = '0';
+    }, ms || 1800);
+    // Hints waiting their turn (flashListHintNext) follow this one.
+    if (this._nextHints && this._nextHints.length) this._scheduleNextHint();
+  },
+
+  // A plain hint that stays until the function returned is called. One flashed
+  // while `waits()` holds shows its time and this one comes back; one that comes
+  // once nothing waits any more ("refreshed") ends it, as a failure does. A
+  // failure already on screen is not cut short.
+  holdListHint: function(msg, waits = () => true) {
+    if (!shouldShowHint(null, this.showStatusHints)) return () => {};
+    var held = this._heldHint = { msg: msg, waits: waits };
+    var el = this._listHintEl;
+    if (!((this._listHintUntil || 0) > Date.now() && isErrorHint(el.dataset.level))) {
+      clearTimeout(this._listHintTimer);
+      this._listHintUntil = 0;
+      this._paintListHint(msg);
+    }
+    return () => {
+      if (this._heldHint !== held) return;
+      this._heldHint = null;
+      if ((this._listHintUntil || 0) <= Date.now()) this._listHintEl.style.opacity = '0';
+    };
+  },
+
+  _paintListHint: function(msg, level) {
     var el = this._listHintEl;
     if (!el) {
       el = document.createElement('div');
@@ -2726,13 +2761,6 @@ TermView.prototype = {
     el.dataset.level = level || 'info';
     el.textContent = msg;
     el.style.opacity = '1';
-    if (this._listHintTimer) clearTimeout(this._listHintTimer);
-    this._listHintUntil = Date.now() + (ms || 1800);
-    this._listHintTimer = setTimeout(function() {
-      el.style.opacity = '0';
-    }, ms || 1800);
-    // Hints waiting their turn (flashListHintNext) follow this one.
-    if (this._nextHints && this._nextHints.length) this._scheduleNextHint();
   },
 
   // The same hint, shown once the one on screen has had its time, never
@@ -2791,6 +2819,11 @@ TermView.prototype = {
       this._listLoadingEl = el;
     }
     if (el) el.style.display = on ? 'block' : 'none';
+  },
+
+  // Whether `owner` holds the loading indicator on.
+  isListLoading: function(owner) {
+    return !!this._listLoadingOwners && this._listLoadingOwners.has(owner);
   },
 
   // Persistent (non-fading) overlay line for T2 parameter collection (`v`

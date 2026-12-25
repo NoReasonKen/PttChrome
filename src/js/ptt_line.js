@@ -48,8 +48,6 @@
 
 // PTT has gone silent: whoever waits gives up.
 export const SILENCE_MS = 4500;
-// A waiting reader may be told that PTT is slow.
-export const HINT_MS = 1500;
 export const TICK_MS = 500;
 // A timer later than this found the page suspended or busy.
 const LATE_MS = 100;
@@ -63,9 +61,6 @@ export function PttLine(opts = {}) {
   // settle snapshot) and the screen now, as a comparable value.
   this._serverClears = opts.serverClears || null;
   this._screen = opts.screen || null;
-  // onSlow(step): the wait `step` has met HINT_MS of silence, told once per
-  // wait; onSlow(null): PTT spoke, or that wait is over.
-  this._onSlow = opts.onSlow || null;
   // onGiveUp(step, silentMs): a wait ended by silence.
   this._onGiveUp = opts.onGiveUp || null;
 
@@ -74,7 +69,6 @@ export function PttLine(opts = {}) {
   this._dueAt = 0;
   this._delay = 0;
   this._late = false;
-  this._slow = null;
 
   // The clear count once PTT has answered every \f sent so far.
   this._clearsDue = 0;
@@ -106,14 +100,13 @@ PttLine.prototype = {
       wait.quiet = 0;
       wait.from = now;
     }
-    this._endSlow();
     if (this._serverClears && this._clearsDue > this._serverClears()) this._watchDebt();
   },
 
   // Calls fn(silentMs) once PTT has sent nothing for `ms`, counted from now or
   // from its last byte, whichever is later. Returns the cancel function. A
   // wait of the full SILENCE_MS is a give-up, recorded with `step` (what was
-  // waited for) unless fn returns false, and tells onSlow on its way.
+  // waited for) unless fn returns false.
   whenSilent: function(fn, { ms = SILENCE_MS, step = null } = {}) {
     return this._wait({ fn, ms, step, silence: true, givesUp: ms === SILENCE_MS });
   },
@@ -211,7 +204,6 @@ PttLine.prototype = {
     this._advance();
     wait.quiet = 0;
     wait.from = Date.now();
-    wait.hinted = !wait.givesUp;
     this._waits.add(wait);
     this._schedule();
     return () => this._drop(wait);
@@ -219,14 +211,7 @@ PttLine.prototype = {
 
   _drop: function(wait) {
     this._waits.delete(wait);
-    if (this._slow === wait) this._endSlow();
     if (!this._waits.size) this._stop();
-  },
-
-  _endSlow: function() {
-    if (!this._slow) return;
-    this._slow = null;
-    this._onSlow(null);
   },
 
   // Counts the time since the last look, at most the tick asked for.
@@ -242,9 +227,8 @@ PttLine.prototype = {
     this._clearTimeout(this._timer);
     let delay = TICK_MS;
     for (const wait of this._waits) {
-      const until = wait.hinted ? wait.ms : Math.min(wait.ms, HINT_MS);
       // A limit already up waits for the next tick (_tick found this one late).
-      if (until > wait.quiet) delay = Math.min(delay, until - wait.quiet);
+      if (wait.ms > wait.quiet) delay = Math.min(delay, wait.ms - wait.quiet);
     }
     this._delay = delay;
     this._dueAt = Date.now() + delay;
@@ -275,11 +259,6 @@ PttLine.prototype = {
         this._drop(wait);
         const waitsOn = wait.fn(wait.quiet) === false;
         if (wait.givesUp && !waitsOn && this._onGiveUp) this._onGiveUp(wait.step, wait.quiet);
-      } else if (!wait.hinted && wait.quiet >= HINT_MS) {
-        wait.hinted = true;
-        if (!this._onSlow || this._slow) continue;
-        this._slow = wait;
-        this._onSlow(wait.step);
       }
     }
   }

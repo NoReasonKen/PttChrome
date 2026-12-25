@@ -2021,6 +2021,7 @@
   "headerlessReopen_failed": { "message": "無法讀取文章資訊，下拉重新整理以重試。" },
   "articleResize_busy": { "message": "正在調整閱讀版面，請稍候…" },
   "articleResize_failed": { "message": "文章未能適應新的畫面尺寸，下拉重新整理以重試。" },
+  "ptt_slow": { "message": "PTT 回應較慢，仍在等待" },
   "articleHold_keys": { "message": "文章操作失敗：下拉重新整理以重試。" },
   "articleHold_unknownScreen": { "message": "無法辨識 PTT 目前的畫面，未重試。" },
   "articleHold_retryTimeout": { "message": "重新整理逾時，下拉重新整理以重試。" },

@@ -2006,6 +2006,7 @@ export const en_US = {
   "headerlessReopen_failed": { "message": "Could not read the article's details. Pull down to refresh and retry." },
   "articleResize_busy": { "message": "Adjusting the reading layout…" },
   "articleResize_failed": { "message": "The article could not adapt to the new screen size. Pull down to refresh and retry." },
+  "ptt_slow": { "message": "PTT is slow to answer, still waiting" },
   "articleHold_keys": { "message": "The article operation failed. Pull down to refresh and retry." },
   "articleHold_unknownScreen": { "message": "PTT's current screen could not be recognized; nothing was retried." },
   "articleHold_retryTimeout": { "message": "The refresh timed out. Pull down to refresh and retry." },

@@ -3,6 +3,7 @@
 # writing, fitting a new size, and a PTT that is slow, silent or answers something else.
 src/js/command_queue.js
 src/js/ptt_line.js
+src/js/slow_hint.js
 
 tests/e2e/offline/aid_jump.offline.spec.js
 tests/e2e/offline/article_search.offline.spec.js

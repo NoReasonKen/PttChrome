@@ -909,7 +909,9 @@ HomeDashboard.prototype = {
       // A sheet over home (the board search) or a help visit owns the wire.
       if (self._core.modalShown || self._helpHeld()) return;
       if (!isHomeScreen(self._facts())) return;
-      if (shouldFetchFavorites(self._state)) self.fetchFavorites();
+      if (!shouldFetchFavorites(self._state)) return;
+      self.fetchFavorites();
+      if (self._read) self._read.unasked = true;
     }, AUTO_FETCH_DELAY_MS);
   },
 
@@ -959,6 +961,11 @@ HomeDashboard.prototype = {
   // A read an open stopped is on its way back to the main menu.
   leavesFavorites: function() {
     return !!this._read?.stopped;
+  },
+
+  // The favorites read under way is the dashboard's own, not a refresh.
+  readsUnasked: function() {
+    return !!this._read?.unasked;
   },
 
   // Where PTT stands is not known after a stopped read whose way back got no

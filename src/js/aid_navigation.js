@@ -507,6 +507,12 @@ AidNavigation.prototype = {
     this._reconnectRoute = !!on;
   },
 
+  // The run under way brings the reader back to their place after a disconnect
+  // or a restart: nobody asked for it on the page shown.
+  resumesByItself: function() {
+    return !!this._resuming && !this._resuming.quiet;
+  },
+
   // Disconnect: the session (and pttbbs's per-board getkeep cursors) is gone.
   reset: function() {
     this._finishJumpPresentation(this._picking?.presentation, { ok: false });

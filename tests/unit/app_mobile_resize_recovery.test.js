@@ -83,6 +83,7 @@ function makeReader() {
   reader._enabled = true;
   reader.startedEasyReading = true;
   app.pttLine = new PttLine();
+  app.slowHint = { noteSent() {}, noteReceived() {}, stop() {} };
   app.commandQueue = new CommandQueue({ line: app.pttLine, send: keys => app.conn.send(keys) });
   app.articleResize = new ArticleResize(app);
   const conn = connection();

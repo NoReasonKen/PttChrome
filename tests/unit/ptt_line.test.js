@@ -1,6 +1,6 @@
 // The one clock for PTT's silence, and the count of the screen clears it owes
 // (ptt_line.js). How a command uses both is in command_queue.test.js.
-import { PttLine, SILENCE_MS, HINT_MS, TICK_MS } from "../../src/js/ptt_line";
+import { PttLine, SILENCE_MS, TICK_MS } from "../../src/js/ptt_line";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -9,7 +9,6 @@ describe("PTT's silence", () => {
   const setup = () => {
     const told = [];
     const line = new PttLine({
-      onSlow: step => told.push(["slow", step]),
       onGiveUp: (step, ms) => told.push(["gave up", step, ms]),
     });
     return { line, told };
@@ -109,28 +108,7 @@ describe("PTT's silence", () => {
     expect(fn).toHaveBeenCalledOnce();
   });
 
-  test("the slow hint comes once a wait, and ends when PTT speaks", () => {
-    const { line, told } = setup();
-    line.whenSilent(() => {}, { step: "open" });
-    vi.advanceTimersByTime(HINT_MS - 1);
-    expect(told).toEqual([]);
-    vi.advanceTimersByTime(1);
-    expect(told).toEqual([["slow", "open"]]);
-    line.noteReceived();
-    expect(told).toEqual([["slow", "open"], ["slow", null]]);
-    vi.advanceTimersByTime(3000);
-    expect(told, "not a second time").toHaveLength(2);
-  });
-
-  test("a wait answered while the hint is up takes it away", () => {
-    const { line, told } = setup();
-    const cancel = line.whenSilent(() => {}, { step: "open" });
-    vi.advanceTimersByTime(2000);
-    cancel();
-    expect(told).toEqual([["slow", "open"], ["slow", null]]);
-  });
-
-  test("a short look at the silence is neither a hint nor a give-up", () => {
+  test("a short look at the silence is no give-up", () => {
     const { line, told } = setup();
     line.whenSilent(() => {}, { ms: 2000 });
     vi.advanceTimersByTime(10000);

@@ -102,6 +102,10 @@ const MAIN = '.main:not([data-stack-layer])';
 const VIEW = `${MAIN} .listBodyView`;
 const BOARD_LAYER = '[data-stack-layer="boardList"]:not([data-stack-parked])';
 const ANY_LAYER = '[data-stack-layer]:not([data-stack-parked])';
+// The page on top, whichever it is when it is read: a layer gives way to the
+// real page at any moment, so a test that first asks which one shows and then
+// reads it can wait for a layer that is gone. topRow takes the layer first.
+const ON_TOP = `${MAIN}, ${ANY_LAYER}`;
 
 // A spec in a project with another viewport (offline-mobile's 412×390) gets
 // the phone's; the usage project already starts at it.
@@ -1392,7 +1396,8 @@ const shownRows = (page, root = MAIN) => page.locator(root).first().evaluate(mai
 // (not the first row loaded, which can sit far above): its text, the number
 // its card shows (as `shownRows` reads it) and how far its top sits from the
 // list's top edge (negative: partly scrolled away).
-const topRow = (page, root = MAIN) => page.locator(root).first().evaluate(main => {
+const topRow = (page, root = MAIN) => page.locator(root).first().evaluate((first, on) => {
+  const main = (on && [...document.querySelectorAll(on.root)].find(el => el.matches(on.layer))) || first;
   const view = main.querySelector('.listBodyView');
   const r = view.getBoundingClientRect();
   const card = [...view.querySelectorAll(':scope > .listCard')].find(c => c.textContent.trim() && c.getBoundingClientRect().bottom > r.top + 1);
@@ -1404,7 +1409,7 @@ const topRow = (page, root = MAIN) => page.locator(root).first().evaluate(main =
     [...card.querySelectorAll('.listCardInfo')].map(e => e.textContent).join(' ');
   const num = /\d+/.exec(numText)?.[0] || '';
   return { text: text.slice(0, 60), num, offset: Math.round(card.getBoundingClientRect().top - r.top) };
-});
+}, { root, layer: ANY_LAYER });
 
 // The rows fully inside the list's visible area, by their card text.
 const visibleRows = (page, root = MAIN) => page.locator(root).first().evaluate(main => {
@@ -1437,8 +1442,9 @@ const cardWith = (page, text) => page.locator(`${MAIN} .listCard`).filter({ hasT
 // what they cannot see), and the list is not scrolled first.
 async function tapCard(page, card) {
   const view = await page.locator(VIEW).boundingBox();
-  const box = await card.boundingBox();
-  expect(box, 'the card is on the page').not.toBeNull();
+  // Rows that load meanwhile redraw the list: the card is gone for a moment.
+  let box;
+  await expect.poll(async () => (box = await card.boundingBox()), { message: 'the card is on the page', timeout: 5000 }).not.toBeNull();
   const top = Math.max(box.y, view.y);
   const bottom = Math.min(box.y + box.height, view.y + view.height);
   expect(bottom - top, 'the card shows on the list').toBeGreaterThan(10);
@@ -1811,7 +1817,7 @@ async function swipeBack(page) {
 }
 
 module.exports = {
-  PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
+  PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, ON_TOP, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
   setLatency, setSerial, setDelivery, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,

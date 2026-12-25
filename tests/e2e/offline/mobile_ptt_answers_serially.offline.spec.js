@@ -2,14 +2,16 @@
 // other, 1 s or 3 s each, or goes silent for a while; the app's own limits run
 // as they are (no stopLimits). What the reader asked for arrives, however long
 // it takes in all, and nothing says it failed. Only PTT's silence ends a wait
-// (src/js/ptt_line.js).
+// (src/js/ptt_line.js). After 1.5 s of it a plain hint says that PTT is slow,
+// once, until what the reader asked for is there (src/js/slow_hint.js).
 const { test, expect } = require('@playwright/test');
 const { waitRectStable } = require('../helpers/layout');
 const { startTrace, attachTrace } = require('../helpers/debug_trace');
 const {
   MAIN, bootPhonePtt, homeQuiet, cardWith, boardCard, tapCard, tapAt, swipeList, swipeUntil, scrollToEnd, topRow, shownRows,
-  appBar, quiet, androidBack, setLatency, setSerial, setDelivery, visibleRows, holdPtt, releasePtt, sentCount, sentSince, pttWhere, readerSees, expectContiguous
+  appBar, quiet, androidBack, stopHandoffLimit, setLatency, setSerial, setDelivery, visibleRows, holdPtt, releasePtt, sentCount, sentSince, pttWhere, readerSees, expectContiguous
 } = require('../helpers/phone_ptt');
+const { openSearchField } = require('../helpers/search_sheet');
 
 const PINNED = ['[公告] pinned one', '[公告] pinned two'];
 const LARGE = { board: 'Large', boards: { Large: { size: 3000, pinned: PINNED } } };
@@ -29,8 +31,49 @@ const noteHints = page => page.evaluate(() => {
     if (text) hints.push(text);
     return flash.call(this, text, ...rest);
   };
+  // What the reader sees in the messages' place, each change of it: a text, or
+  // null once it is gone.
+  const seen = window.__seen = [];
+  new MutationObserver(() => {
+    const el = document.querySelector('.ListHint');
+    const now = el?.style.opacity === '1' ? el.textContent : null;
+    if (now !== (seen.at(-1) ?? null)) seen.push(now);
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
 });
 const hints = page => page.evaluate(() => window.__hints);
+const seen = page => page.evaluate(() => window.__seen);
+const slowHint = page => page.evaluate(() => window.__i18n('ptt_slow'));
+// The hint of a slow PTT came once, stayed and went; nothing else was said.
+async function toldOnceSlow(page) {
+  const slow = await slowHint(page);
+  await expect.poll(() => seen(page), { message: 'one hint, gone again' }).toEqual([slow, null]);
+}
+// PTT, silent from now on, answers again `ms` after the hint of a slow PTT
+// shows. Timed in the page: on a loaded machine the test's own steps would
+// outlast the 4.5 s after which the app gives up.
+const silentUntilTold = (page, ms) => page.evaluate(ms => {
+  const { state } = window.__phonePtt;
+  state.hold = true;
+  const slow = window.__i18n('ptt_slow');
+  const watch = new MutationObserver(() => {
+    const el = document.querySelector('.ListHint');
+    if (el?.style.opacity !== '1' || el.textContent !== slow) return;
+    watch.disconnect();
+    const { left, top, right, bottom } = el.getBoundingClientRect();
+    window.__toldOnScreen = right > left && left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;
+    setTimeout(() => {
+      state.hold = false;
+      for (const answer of state.held.splice(0)) window.__app.onData(answer);
+    }, ms);
+  });
+  watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+}, ms);
+const toldOnScreen = page => page.evaluate(() => window.__toldOnScreen);
+// The list's top row where it was, but for the rounding of a part of a pixel.
+function expectSameTop(now, left, why) {
+  expect({ ...now, offset: 0 }, why).toEqual({ ...left, offset: 0 });
+  expect(Math.abs(now.offset - left.offset), `${why}: ${now.offset} px, was ${left.offset} px`).toBeLessThanOrEqual(1);
+}
 const homeBoard = (page, name) => page.locator(`#homeDashboard [data-home-board="${name}"]`);
 const articleShows = (page, id) =>
   expect(page.locator(MAIN).first()).toContainText(`Body of article ${id} by`, { timeout: 25000 });
@@ -54,6 +97,8 @@ for (const serial of [1000, 3000]) {
       await tapCard(page, cardWith(page, 'Large topic 2998'));
       await articleShows(page, 2998);
       expect(await hints(page)).toEqual([]);
+      if (serial > 1500) await toldOnceSlow(page);
+      else expect(await seen(page)).toEqual([]);
     });
 
     test('a pinned article opens', async ({ page }) => {
@@ -82,6 +127,8 @@ for (const serial of [1000, 3000]) {
       await expect(cardWith(page, 'Plain topic 30')).toBeVisible({ timeout: 25000 });
       await quiet(page);
       expect(await hints(page)).toEqual([]);
+      if (serial > 1500) await toldOnceSlow(page);
+      else expect(await seen(page)).toEqual([]);
     });
   });
 }
@@ -122,13 +169,17 @@ test('data reaches the phone once a second: an article tapped while older ones l
   await tapCard(page, cardWith(page, `Large topic ${id}`));
   await articleShows(page, id);
   await quiet(page);
+  // The Back takes several beacons; on a loaded machine they pass the 5 s in all
+  // (page_stack.js#HANDOFF_TIMEOUT_MS), which is not what this case is about.
+  await stopHandoffLimit(page);
   await androidBack(page);
   await expect(cardWith(page, `Large topic ${id}`)).toBeVisible();
-  expect(await topRow(page), 'the list is where the reader left it').toEqual(left);
+  expectSameTop(await topRow(page), left, 'the list is where the reader left it');
   await quiet(page);
-  expect(await topRow(page), 'it stays there once PTT has followed').toEqual(left);
+  expectSameTop(await topRow(page), left, 'it stays there once PTT has followed');
   expectContiguous(await shownRows(page));
   expect(await hints(page)).toEqual([]);
+  expect(await seen(page)).toEqual([]);
   expect(await failedSteps(page)).toEqual([]);
 });
 
@@ -147,6 +198,7 @@ test('data reaches the phone once a second: scrolling up and down keeps loading 
   await quiet(page);
   expectContiguous(await shownRows(page));
   expect(await hints(page)).toEqual([]);
+  expect(await seen(page)).toEqual([]);
   expect(await failedSteps(page)).toEqual([]);
 });
 
@@ -168,20 +220,78 @@ for (const [name, world, open, inside] of [
     expect((await readerSees(page)).rows.join(' '), 'the page below shows').toContain(open);
     await page.waitForFunction(() => !window.__app.navigationStack.handingOff, null, { timeout: 15000 });
     expect(await hints(page)).toEqual([]);
+    expect(await seen(page), 'the page below is live: the reader waits for nothing').toEqual([]);
     await expect(cardWith(page, open)).toBeVisible();
   });
 }
 
-test('PTT says nothing for 3.5 s and then answers: the article opens', async ({ page }) => {
+test('PTT says nothing for 3 s and then answers: the hint of a slow PTT, then the article opens', async ({ page }) => {
   await boot(page, LARGE);
-  await holdPtt(page);
+  await silentUntilTold(page, 1500);
   await tapCard(page, cardWith(page, 'Large topic 2998'));
-  await page.waitForTimeout(3500); // sleep-ok: PTT's silence, within the limit
-  expect(await hints(page)).toEqual([]);
-  await releasePtt(page);
   await articleShows(page, 2998);
   expect(await hints(page)).toEqual([]);
+  await toldOnceSlow(page);
 });
+
+test('PTT takes 2 s for each answer: one hint through the whole open, without blinking', async ({ page }) => {
+  await boot(page, LARGE);
+  await scrollToEnd(page);
+  await quiet(page);
+  await setSerial(page, 2000);
+  await tapCard(page, cardWith(page, 'pinned one'));
+  await articleShows(page, 3001);
+  await toldOnceSlow(page);
+  expect(await hints(page)).toEqual([]);
+});
+
+test('PTT says nothing while the list loads ahead: no hint', async ({ page }) => {
+  await boot(page, LARGE);
+  await holdPtt(page);
+  const before = await sentCount(page);
+  await swipeUntil(page, 300, async () => (await sentCount(page)) > before, 'the list reads on');
+  // The swipe rests only once the app stops waiting: the whole silence passed.
+  await expect.poll(() => page.evaluate(() => window.__trace
+    .filter(({ tag }) => tag === 'pttLine.gaveUp').map(({ step }) => step)))
+    .toEqual([expect.stringMatching(/^prefetch/)]);
+  expect((await topRow(page)).num, 'the reader has not reached its end').not.toBe((await shownRows(page))[0].num);
+  expect(await seen(page)).toEqual([]);
+  await releasePtt(page);
+});
+
+// Every page with something to wait for shows the hint in the same place.
+const REFRESH = page => tapAt(page, page.locator('#mobileToolbar [data-key="__refresh"]'));
+for (const [name, world, enter, ask] of [
+  ['the home dashboard, refreshing', HOME, null, REFRESH],
+  ['a board list, refreshing', LISTED, null, REFRESH],
+  ['an article list, refreshing', LARGE, null, REFRESH],
+  ['an article list, searching', LARGE, null, async page => {
+    const input = await openSearchField(page);
+    await input.fill('topic');
+    await input.press('Enter');
+  }],
+  ['an article, refreshing', LARGE, async page => {
+    await tapCard(page, cardWith(page, 'Large topic 2998'));
+    await articleShows(page, 2998);
+  }, REFRESH]
+]) {
+  test(`PTT says nothing for 3 s: the hint shows on ${name}`, async ({ page }) => {
+    await boot(page, world);
+    if (enter) await enter(page);
+    await quiet(page);
+    // What PTT still sends once the page is there (a list fills its window)
+    // outlasts the message that it is there: the hint does not come back.
+    await setSerial(page, 1000);
+    await silentUntilTold(page, 1500);
+    await ask(page);
+    await expect.poll(() => toldOnScreen(page), { message: 'the hint, on the screen', timeout: 20000 }).toBe(true);
+    await quiet(page);
+    await expect.poll(async () => (await seen(page)).at(-1), { message: 'the hint goes once PTT has answered' }).toBeNull();
+    const told = await slowHint(page);
+    expect((await seen(page)).filter(text => text === told)).toHaveLength(1);
+    expect(await failedSteps(page)).toEqual([]);
+  });
+}
 
 test('PTT says nothing at all: one message after 4.5 s, the step and the silence in the debug log', async ({ page }) => {
   await boot(page, LARGE);
@@ -198,7 +308,9 @@ test('PTT says nothing at all: one message after 4.5 s, the step and the silence
   expect(gaveUp[0].silentMs).toBeGreaterThanOrEqual(4400);
   expect(await topRow(page), 'the list stays where it was').toEqual(row);
   await page.waitForTimeout(6000); // sleep-ok: every limit still running after the message has ended
-  expect(await hints(page)).toHaveLength(1);
+  const [failure, ...more] = await hints(page);
+  expect(more).toEqual([]);
+  expect(await seen(page), 'the failure takes the place of the slow hint').toEqual([await slowHint(page), failure, null]);
 });
 
 test('PTT says nothing at all after a Back from a scrolled board: one message', async ({ page }) => {
@@ -213,5 +325,7 @@ test('PTT says nothing at all after a Back from a scrolled board: one message', 
   expect((await readerSees(page)).rows.join(' '), 'the page below shows').toContain('Other');
   await expect.poll(async () => (await hints(page)).length, { timeout: 15000 }).toBeGreaterThan(0);
   await page.waitForTimeout(6000); // sleep-ok: every limit still running after the message has ended
-  expect(await hints(page)).toHaveLength(1);
+  const [failure, ...more] = await hints(page);
+  expect(more).toEqual([]);
+  expect((await seen(page)).filter(Boolean), 'the page below is live: the failure alone').toEqual([failure]);
 });

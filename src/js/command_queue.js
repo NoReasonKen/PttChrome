@@ -324,11 +324,12 @@ CommandQueue.prototype = {
   // 「讀取中…」在中間閃一下）。用 kind 而不是自己在 caller 記旗標：旗標的清除
   // 路徑（onDone／onFail／flush／flushKind）有四條，漏一條就是永久卡死。
   hasKind: function(prefix) {
-    if (this._inFlight && (this._inFlight.kind || '').indexOf(prefix) === 0)
-      return true;
-    return this._pending.some(function(c) {
-      return (c.kind || '').indexOf(prefix) === 0;
-    });
+    return this.some(c => (c.kind || '').indexOf(prefix) === 0);
+  },
+
+  // Whether `test` holds for a command in flight or queued.
+  some: function(test) {
+    return (!!this._inFlight && !!test(this._inFlight)) || this._pending.some(test);
   },
 
   get idle() {
