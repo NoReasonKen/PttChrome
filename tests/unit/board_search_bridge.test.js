@@ -517,6 +517,7 @@ describe("BoardSearchBridge at home: the dashboard is the board's lower page (#2
           }),
           enterHomeLayer: vi.fn((layer, board) => {
             ctx.log.push(`enterHome:${board}:${!!core.boardSearchHold?.holding}`);
+            if (layer === copy) core.articleGestures.entry = { loading: true };
             return layer === copy;
           }),
           dropHomeLayer: vi.fn((layer) => {
@@ -550,6 +551,27 @@ describe("BoardSearchBridge at home: the dashboard is the board's lower page (#2
     expect(t.held()).toBe(false);
     expect(t.gestures.dropHomeLayer).not.toHaveBeenCalled();
     expect(t.log).toEqual(["holdHome:idle", "enterHome:C_Chat:true", "homeRecheck", "navigationEnded"]);
+  });
+
+  test("an entry over before the name goes out holds no screen: the hold keeps the page until the board shows", async () => {
+    const t = homeSetup();
+    await t.settle(promptFrame("", null));
+    t.bridge.query("Test");
+    t.bridge.submit("Test");
+    // PTT took the entry's whole bound (stack_entry.js) to answer the query.
+    t.gestures.entry = null;
+    await t.settle(promptFrame("Test", [["Test"]]));
+    expect(t.sent[t.sent.length - 1]).toMatch(/Test\r$/);
+    // The board's entry notice, which the app skips.
+    const notice = homeFrame();
+    notice.rowTexts[0] = "";
+    notice.rowTexts[23] = "請按任意鍵繼續";
+    await t.settle(notice);
+    expect(t.held()).toBe(true);
+    expect(t.core.view.navigationEnded).not.toHaveBeenCalled();
+    t.buf.listRenderMode = "buffer";
+    await t.settle(listFrame());
+    expect(t.held()).toBe(false);
   });
 
   test("a submit with no answered query enters the board by the name typed", async () => {
@@ -622,6 +644,7 @@ describe("BoardSearchBridge at home: a Back while the board chosen loads (#452)"
           holdHomeLayer: vi.fn(() => copy),
           enterHomeLayer: vi.fn(() => true),
           dropHomeLayer: vi.fn(),
+          entry: { loading: true },
         };
       },
     });
