@@ -295,6 +295,26 @@ describe("screens that are not the next page", () => {
   });
 });
 
+describe("the height changes while reading", () => {
+  // PTT reads the PageDown in flight at the new height; the second page is up.
+  test.each([
+    ["taller: the page skipped is asked for with `:N`", 30, [PGDN, PGDN, ":45\r", PGDN, LEFT]],
+    ["shorter: the larger overlap is left out", 20, [PGDN, PGDN, PGDN, PGDN, PGDN, LEFT]]
+  ])("%s", (_, height, keys) => {
+    const { tty, reading } = open({ lines: linesOf("poll", 100) });
+    const seen = [];
+    tty.onChanged = () => seen.push(texts(reading.state.rows));
+    tty.answer();
+    tty.pager.resize(height);
+    tty.run();
+    expect(tty.sent).toEqual(keys);
+    expectWholeFile(reading, tty);
+    // No row shown was ever lost, moved or repeated.
+    for (const rows of seen) expect(texts(reading.state.rows).slice(0, rows.length)).toEqual(rows);
+    expect(reading.state.size).toEqual({ rows: height, cols: 80 });
+  });
+});
+
 describe("silence and a lost connection", () => {
   test("silence: the rows stay, a late answer is not added, pull() goes on", () => {
     const { tty, reading } = open({ lines: linesOf("poll", 60) });
@@ -513,6 +533,17 @@ describe("readOn", () => {
     tty.run();
     expect(tty.sent).toEqual(["R", LEFT]);
     expect(reading.state.stopped).toBe("changed");
+  });
+
+  test("another width: nothing can be compared, the rows stay", () => {
+    const { tty, reading: first } = halfRead();
+    const held = { ...first.state, size: { rows: 24, cols: 100 } };
+    const reading = new PageReading(tty.port, { held });
+    reading.readOn();
+    tty.run();
+    expect(tty.sent).toEqual(["R", LEFT]);
+    expect(reading.state).toMatchObject({ stopped: "changed", phase: "idle" });
+    expect(reading.state.rows).toBe(held.rows);
   });
 
   test("`R` unanswered: pull() still compares the late first page", () => {

@@ -151,17 +151,17 @@ export class PageReading {
     this._join(facts, kind);
   }
 
-  // The first page of a text asked for again against the rows held.
+  // The first page of a text asked for again against the rows held. Rows shown are
+  // replaced by a refresh alone, so a text that cannot be compared counts as changed.
   _verify(facts, kind) {
     const { rows, endLine, size } = this._state;
     const now = sizeOf(facts);
-    const sameSize = !!size && size.rows === now.rows && size.cols === now.cols;
-    // Another width wraps elsewhere, so only the same width can be compared.
-    if (size && size.cols === now.cols) {
-      const height = sameSize ? facts.rows.length : Math.min(rows.length, facts.rows.length);
-      for (let i = 0; i < height; ++i) {
-        if (textOf(rows[i]) !== textOf(facts.rows[i])) return this._changed(facts);
-      }
+    // Another width wraps elsewhere: nothing to compare row for row.
+    if (size.cols !== now.cols) return this._changed(facts);
+    const sameSize = size.rows === now.rows;
+    const height = sameSize ? facts.rows.length : Math.min(rows.length, facts.rows.length);
+    for (let i = 0; i < height; ++i) {
+      if (textOf(rows[i]) !== textOf(facts.rows[i])) return this._changed(facts);
     }
     this._verifying = false;
     if (!sameSize || endLine == null) {
