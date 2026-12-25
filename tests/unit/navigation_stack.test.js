@@ -330,6 +330,34 @@ describe('a revealed digest item', () => {
   });
 });
 
+// The comment bar shows over a revealed article only while a comment on it
+// goes out once PTT is there.
+describe('a comment on a revealed article', () => {
+  function takes(state, gone = null) {
+    const { core } = fakeCore();
+    const stack = new NavigationStack(core);
+    const handoff = new Handoff(core, null, { level: PAGE.ARTICLE_LIST, board: 'Test', end: vi.fn(), finish: vi.fn() });
+    Object.assign(handoff, { target: PAGE.ARTICLE, layer: {}, toolbar: {} }, state);
+    stack.handoff = gone ? null : handoff;
+    stack.gone = gone;
+    return stack.layerTakesComment();
+  }
+
+  test.each([
+    ['PTT on its way there', {}, true],
+    ['PTT brought there by its address after a reconnect', { stalled: true, routing: {} }, true],
+    ['no connection', { stalled: true, offline: true }, false],
+    ['PTT did not follow', { stalled: true }, false],
+    ['a digest item', { toolbar: { gemArticle: true } }, false]
+  ])('%s', (_what, state, taken) => {
+    expect(takes(state)).toBe(taken);
+  });
+
+  test('a source that could not be reopened takes none', () => {
+    expect(takes({}, {})).toBe(false);
+  });
+});
+
 // A page read in for the reader held back articles new since the list was
 // loaded (#359): the notice of #128, outside a Back, on an article list only.
 describe('the new-articles notice for rows a page held back', () => {

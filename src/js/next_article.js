@@ -591,9 +591,9 @@ NextArticle.prototype = {
   // it at once, as a Back from the article itself would (CONCEPTS.md, "Every
   // page change stacks"): the article is held (article_hold.js), the veil
   // slides away with it, and the open in flight opens nothing more
-  // (aid_navigation.js#abandon). The Back's handoff starts as the slide
-  // ends, the list live meanwhile, and defers PTT's Back until the open
-  // settles (open_owner.js, article_gestures.js#_deferBack): an open stopped
+  // (aid_navigation.js#abandon). The list is live from then on, and PTT's
+  // Back waits until the page has slid away and the open has settled
+  // (open_owner.js, article_gestures.js#_awaitPtt): an open stopped
   // before its Enter leaves PTT on the list; an article PTT opened all the
   // same is left with ← (article_hold.js#backToList); the exit's own
   // follow-up does the rest (article_gestures.js#_sendHeldBack).

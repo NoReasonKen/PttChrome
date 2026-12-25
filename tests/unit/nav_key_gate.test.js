@@ -36,6 +36,9 @@ test("PTT 開著輸入框時不送（左方向鍵只會被輸入框吃掉）", (
 
 test("對話框開著時不送（modalShown 是鍵盤總閘門）", () => {
   expect(navKeyAllowed(core({ modalShown: true }))).toBe(false);
+  // A Back accepted before the sheet came up is still sent (#459).
+  // real-input: tests/e2e/offline/mobile_stack_back_slide_input.offline.spec.js
+  expect(navKeyAllowed(core({ modalShown: true }), { overModal: true })).toBe(true);
 });
 
 test("未連線時不送", () => {

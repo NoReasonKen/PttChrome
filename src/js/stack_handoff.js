@@ -7,7 +7,8 @@
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { OWNER_ARTICLE_LIST, OWNER_BOARD_LIST } from './list_render_owner';
 import { MAIL_LIST_KEY, USER_LIST_KEY, isUserListKey, sameBoard } from './screen_titles';
-import { handoffStep, PAGE, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS, NO_ROUTE_BACK } from './page_stack';
+import { handoffStep, PAGE, HANDOFF_IDLE_MS, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS, NO_ROUTE_BACK } from './page_stack';
+import { ARTICLE_TAP_SLOP } from './article_horizontal_gesture';
 import { i18n } from './i18n';
 import { STACK_NOTICE_MS, LOCAL_INPUT, stopLocal } from './stack_layer';
 import { searchGateFacts, searchKindOfKey, withBoardJump } from './article_search';
@@ -22,6 +23,9 @@ import { reportBug } from './bug_event';
 
 // The progress bar's owner while a remembered action waits for PTT.
 const PENDING_OWNER = 'stackPending';
+
+// A finger down longer than this makes no tap: Android's long press.
+const TAP_MS = 500;
 
 // The board the article list session reads, or null before it has read one.
 // The online user list is one page in either view (#199): its friends/all
@@ -74,6 +78,8 @@ export class Handoff {
     this.sentAt = performance.now();
     this.presentedAt = null;
     this.touches = 0;
+    // The reader has touched the layer shown: a scroll of it is theirs.
+    this.touchedLayer = false;
     this.holds = 0;
     this.lastScrollAt = -Infinity;
     this.timer = null;
@@ -113,15 +119,50 @@ export class Handoff {
     // did not follow, or search backtracking found its source gone. PTT's
     // real page takes over.
     this.final = false;
-    // The Back waits for an open the reader left to settle (deferSend, #450):
-    // PTT's screens meanwhile are that open's, not an answer.
+    // The Back waits (waitFor): PTT's screens meanwhile are the page's left,
+    // or its open's (#450), not an answer.
     this.deferred = false;
+    // The App Bar of the page left while that page still slides away with it
+    // (#459, slidingAway to slidAway), or null.
+    this.leavingBar = null;
   }
 
-  // The Back is sent later (#450): the page left was still opening, and PTT
-  // is brought back once that open settles (open_owner.js). The revealed
-  // layer is live meanwhile; PTT's screens answer nothing, and a silence of
-  // HANDOFF_TIMEOUT_MS stalls the layer. Call from the `send` given to start.
+  // PTT's Back waits for `waits`, one after another, before `send()` sends it
+  // (sendReady): the slide of the page left (#459), an open left while it
+  // loads (#450), a screen still settling (#433). Each is called with `next`,
+  // which goes on to the one after it; `next(other)` sends by `other` instead,
+  // and a wait that finds no way on calls openFailed. The revealed layer is
+  // live meanwhile. Call from the `send` given to start.
+  waitFor(waits, send) {
+    this.deferSend();
+    const left = [...waits];
+    // After a reconnect PTT has no Back to the page: it is brought there.
+    let leave = this.routed ? () => this.bringFirst() : send;
+    const next = other => {
+      if (other) leave = other;
+      const wait = left.shift();
+      if (wait) wait(next);
+      else this.sendReady(leave);
+    };
+    next();
+  }
+
+  // The page left slides away under the App Bar it was shown with, `appBar`,
+  // while every other control is the revealed page's already (#459).
+  slidingAway(appBar) {
+    this.leavingBar = appBar || null;
+  }
+
+  // The page left is off the screen: the App Bar is the revealed page's too.
+  slidAway() {
+    this.leavingBar = null;
+    if (this.ended) return;
+    this.core._refreshScreenContext?.();
+    this.core.commentBar?.refresh();
+  }
+
+  // The Back is sent later. PTT's screens answer nothing meanwhile, and a
+  // silence of HANDOFF_TIMEOUT_MS stalls the layer.
   deferSend() {
     this.deferred = true;
     this.mark('deferred');
@@ -152,8 +193,9 @@ export class Handoff {
     this.identity = openArticleKey(this.core);
   }
 
-  // The open the deferred Back waited for failed: PTT's screen is not known,
-  // and no key is guessed. The layer stays as one PTT did not follow.
+  // What the deferred Back waited for failed, or left PTT where its Back does
+  // not lead to the page revealed: no key is guessed. The layer stays as one
+  // PTT did not follow.
   openFailed() {
     if (this.ended || this.stalled || !this.deferred) return;
     this.deferred = false;
@@ -228,6 +270,12 @@ export class Handoff {
     return this.legs[this.legs.length - 1] || this;
   }
 
+  // Whether an action on the revealed page is remembered for PTT: PTT is on
+  // its way there. Without a connection, or when PTT did not follow, it is not.
+  takesActions() {
+    return !this.stalled || !!this.routing;
+  }
+
   // An action made on the revealed page before PTT has caught up ({ run, drop }):
   // remembered with the progress bar showing, the last one wins, and run once
   // the real page takes over; any other end of the handoff drops it.
@@ -235,7 +283,7 @@ export class Handoff {
     if (this.reconnects('action')) return true;
     // While PTT is being brought to the page after a reconnect (#348), the
     // action waits for it as for any Back.
-    if (this.stalled && !this.routing) return this.notFollowed('action');
+    if (!this.takesActions()) return this.notFollowed('action');
     this.diagAction('remembered', { replaced: !!this.action, refresh: !!action.refresh, keys: action.sends?.length || 0 });
     this.action = action;
     this.core.view.setListLoading?.(true, PENDING_OWNER);
@@ -333,7 +381,7 @@ export class Handoff {
   // all kept, in order, and sent together once the real page takes over.
   holdKey(send) {
     if (this.reconnects('key')) return true;
-    if (this.stalled && !this.routing) return this.notFollowed('key');
+    if (!this.takesActions()) return this.notFollowed('key');
     if (this.action?.sends) {
       this.action.sends.push(send);
       this.diagAction('keyHeld', { keys: this.action.sends.length });
@@ -372,6 +420,7 @@ export class Handoff {
     const key = this.notice || (this.address ? 'stack_pttNotFollowing' : 'stack_pttNotFollowingNoRetry');
     this.notice = null;
     this.core.view.flashListHint?.(i18n(key), STACK_NOTICE_MS, HINT_ERROR);
+    this.core.commentBar?.refresh();
     return true;
   }
 
@@ -450,6 +499,7 @@ export class Handoff {
     this.sentAt = performance.now();
     this.presentedAt = null;
     this.mark('retried', { target: this.target });
+    this.core.commentBar?.refresh();
     if (run) this.remember({ run, drop: () => this.notRun(), refresh: true });
     // An article is verified by its code, which the route proved; a list or
     // the dashboard presents itself.
@@ -483,6 +533,7 @@ export class Handoff {
     this.core.view.setListLoading?.(false, PENDING_OWNER);
     this.mark('offline', { target: this.target });
     this.dropAction('disconnected');
+    this.core.commentBar?.refresh();
   }
 
   // The page shown when the connection closed, kept as the layer shown
@@ -565,10 +616,14 @@ export class Handoff {
     }
     const core = this.core;
     const nav = core.aidNavigation;
-    if (!this.address || !nav?.startBring || !core.conn?.isConnected) return void this.notFollowed('unreachable');
+    if (!this.address || !nav?.startBring || !core.conn?.isConnected) {
+      this.dropAction('unreachable');
+      return void this.notFollowed('unreachable');
+    }
     const routing = this.routing = { stale: false };
     core.view.setListLoading?.(true, PENDING_OWNER);
     this.mark('route', { target: this.target });
+    core.commentBar?.refresh();
     const started = nav.startBring(this.address, result => {
       if (this.routing !== routing) return;
       this.routing = null;
@@ -713,7 +768,8 @@ export class Handoff {
       clearTimeout(this.timer);
       if (this.retrying) this.core.view.setListLoading?.(false, PENDING_OWNER);
       this.retrying = null;
-      Object.assign(this, leg, { stalled: true, presentedAt: null });
+      // Still waiting (waitFor): PTT is brought once, to the last page shown.
+      Object.assign(this, leg, { stalled: !this.deferred, presentedAt: null });
     } else if (this.stalled) {
       // The layer shown is another page now: a retry under way is not its.
       if (this.retrying) this.core.view.setListLoading?.(false, PENDING_OWNER);
@@ -732,6 +788,7 @@ export class Handoff {
     }
     this.core._refreshScreenContext?.();
     this.mark('back', { level: left.kind, target: revealed?.page.kind || null, layer: !!this.layer });
+    if (this.routed && this.deferred) return void this.step();
     if (this.routed) return void this.bringShown();
     if (this.stalled) return void this.notFollowed();
     // PTT already shows the page just left: it follows at once.
@@ -743,19 +800,55 @@ export class Handoff {
 
   // Input on the revealed layer stays on it: a tap is remembered for after the
   // swap, and touches and scrolling defer the swap.
+  // A finger's tap acts as it lifts, on what it went down on (#459): while the
+  // page left slides away, the browser's own click can go to whatever is there
+  // by then, or not come at all. One that began on the page left acts on
+  // nothing. A tap that only stops the list's fling is left to the browser,
+  // which sends no click for it.
   bindLayer() {
     const layer = this.layer;
     const listen = (target, type, fn, options) => {
       target.addEventListener(type, fn, options);
       this.layerListeners.push(() => target.removeEventListener(type, fn, options));
     };
-    const local = event => {
-      stopLocal(event);
-      // A tap on an entry is remembered by identity, like any other action.
-      const id = layer.tapOf(event);
+    // Remembered by identity, like any other action.
+    const tap = target => {
+      const id = layer.tapOf(target);
       if (id) this.whenReady(() => layer.openTapped(this.core, id));
+      return !!id;
     };
-    for (const type of LOCAL_INPUT) listen(layer.el, type, local);
+    // The finger that may be tapping, with what it went down on.
+    let contact = null;
+    this.touchedLayer = false;
+    const take = {
+      pointerdown: event => {
+        contact = !event.isPrimary || event.pointerType === 'mouse' ? null : {
+          id: event.pointerId, target: event.target, x: event.clientX, y: event.clientY, t: event.timeStamp,
+          stopsFling: this.touchedLayer && performance.now() - this.lastScrollAt < HANDOFF_IDLE_MS
+        };
+      },
+      pointerup: event => {
+        const c = contact;
+        if (!c || c.id !== event.pointerId || c.stopsFling || c.target.closest?.('a[href]') ||
+            event.timeStamp - c.t > TAP_MS || Math.hypot(event.clientX - c.x, event.clientY - c.y) > ARTICLE_TAP_SLOP) return;
+        contact = null;
+        // The click still to come would land on the real page, once it has
+        // taken over.
+        if (tap(c.target)) this.core.articleGestures?.skipClick?.();
+      },
+      pointercancel: () => { contact = null; },
+      contextmenu: () => { contact = null; },
+      click: event => {
+        const c = contact;
+        contact = null;
+        if (!event.pointerType || event.pointerType === 'mouse') tap(event.target);
+        else if (c?.id === event.pointerId) tap(c.target);
+      }
+    };
+    for (const type of [...LOCAL_INPUT, 'pointercancel']) listen(layer.el, type, event => {
+      stopLocal(event);
+      take[type]?.(event);
+    });
     const touches = event => {
       this.touches = event.touches.length;
       this.step();
@@ -764,6 +857,7 @@ export class Handoff {
     // have removed from the layer by then.
     listen(layer.el, 'touchstart', event => {
       touches(event);
+      this.touchedLayer = true;
       listen(event.target, 'touchend', touches);
       listen(event.target, 'touchcancel', touches);
     }, true);

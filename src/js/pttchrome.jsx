@@ -1966,8 +1966,8 @@ App.prototype._listScrollTop = function() {
 //
 // 分派本身一律走 view.sendKeyAsUser（合成鍵盤事件 → 既有分派鏈），這裡只負責
 // 「現在可不可以送」的守門（純函式 navKeyAllowed，與 history 那條共用）。
-App.prototype.sendNavKeyAsUser = function(keyName) {
-  if (!navKeyAllowed(this)) return false;
+App.prototype.sendNavKeyAsUser = function(keyName, options) {
+  if (!navKeyAllowed(this, options)) return false;
   this.view.sendKeyAsUser(keyName);
   return true;
 };
