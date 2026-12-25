@@ -43,6 +43,36 @@ describe("parsePlaywrightLog", () => {
   });
 });
 
+describe("parsePlaywrightLog: a job cut off before the failure summary", () => {
+  const line = "  ✘  2 [offline] › tests/e2e/a.spec.js:5:3 › g › t (1.2s)\n";
+
+  test("takes the ✘ lines", () => {
+    expect(parsePlaywrightLog(`  ✓  1 [offline] › tests/e2e/a.spec.js:1:1 › ok (1s)\n${line}`, { suite: "e2e-offline" })).toEqual([
+      { kind: "playwright", suite: "e2e-offline", project: "offline", file: "tests/e2e/a.spec.js", line: 5, title: "g › t", error: "", where: "" },
+    ]);
+  });
+
+  test("a test.fail() test failing as expected is not a failure", () => {
+    const spec = [
+      "test.describe('g', () => {",
+      "  test('expected', async () => {",
+      "    test.fail();",
+      "  });",
+      "  test('real', async () => {",
+      "  });",
+      "});",
+    ].join("\n");
+    const log = [2, 5].map((n, i) => `  ✘  ${i + 1} [offline] › tests/e2e/a.spec.js:${n}:3 › g › t${n} (1ms)`).join("\n");
+    expect(parsePlaywrightLog(log, { readSource: () => spec }).map((f) => f.line)).toEqual([5]);
+  });
+
+  test("a failure that also has a summary counts once", () => {
+    const summary = "  1) [offline] › tests/e2e/a.spec.js:5:3 › g › t \n\n    Error: x\n";
+    expect(parsePlaywrightLog(line + summary)).toHaveLength(1);
+    expect(parsePlaywrightLog(line + line + summary)).toHaveLength(2);
+  });
+});
+
 describe("parseVitestLog", () => {
   test("unit-browser 的斷言失敗：project、file、describe > test 與第一行錯誤，附 round", () => {
     const found = parseVitestLog(fixture("vitest_browser_fail.log"), { suite: "unit", round: 6 });

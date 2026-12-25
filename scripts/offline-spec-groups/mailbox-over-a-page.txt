@@ -1,0 +1,7 @@
+# The mailbox opened from the inbox over any page, and the way back to that page.
+src/js/list_route.js
+src/js/mail_jump.js
+
+tests/e2e/offline/mobile_board_groups.offline.spec.js
+tests/e2e/offline/mobile_inbox_mail_jump.offline.spec.js
+tests/e2e/offline/mobile_user_list_entry.offline.spec.js

@@ -1,0 +1,6 @@
+# A list that waits for PTT, or that PTT did not answer.
+src/js/frozen_wait.js
+src/js/list_end_drag.js
+src/js/unanswered_read.js
+
+tests/e2e/offline/mobile_list_slow_ptt.offline.spec.js

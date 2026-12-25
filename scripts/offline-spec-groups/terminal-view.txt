@@ -1,0 +1,27 @@
+# The screen drawn: native grid, article, list, cursor and selection. The whole look has specs of
+# its own; these are one for each way term_view draws and measures.
+src/js/cursor_anchor.js
+src/js/cursor_highlight.js
+src/js/term_size.js
+src/js/term_view.js
+src/render/row.js
+src/render/screen.js
+src/render/screen_chunk.js
+
+tests/e2e/offline/blink_cursor.offline.spec.js
+tests/e2e/offline/cursor_row_brighten.offline.spec.js
+tests/e2e/offline/easy-reading.offline.spec.js
+tests/e2e/offline/easy_reading_footer.offline.spec.js
+tests/e2e/offline/easy_reading_longpost_perf.offline.spec.js
+tests/e2e/offline/enhance.offline.spec.js
+tests/e2e/offline/function_keys.offline.spec.js
+tests/e2e/offline/list_dim_read.offline.spec.js
+tests/e2e/offline/list_page_keys_late_frame.offline.spec.js
+tests/e2e/offline/mobile_easy_reading_entry.offline.spec.js
+tests/e2e/offline/mobile_er_geometry.offline.spec.js
+tests/e2e/offline/mobile_list_cards.offline.spec.js
+tests/e2e/offline/mobile_reading_restore.offline.spec.js
+tests/e2e/offline/mobile_reflow.offline.spec.js
+tests/e2e/offline/screen_sanity.offline.spec.js
+tests/e2e/offline/selection.offline.spec.js
+tests/e2e/offline/term_size.offline.spec.js

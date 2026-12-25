@@ -1,0 +1,18 @@
+# Everything the app shows is read from this screen buffer. One spec for each thing it decides:
+# the cells, the page PTT shows, when a frame is complete, input fields, links and mouse areas.
+src/js/term_buf.js
+
+tests/e2e/offline/blink_cursor.offline.spec.js
+tests/e2e/offline/board_list.offline.spec.js
+tests/e2e/offline/body_url_wrap.offline.spec.js
+tests/e2e/offline/easy-reading-list.offline.spec.js
+tests/e2e/offline/easy-reading.offline.spec.js
+tests/e2e/offline/er_function_mode.offline.spec.js
+tests/e2e/offline/harness.offline.spec.js
+tests/e2e/offline/main_menu.offline.spec.js
+tests/e2e/offline/mobile_list_slow_ptt.offline.spec.js
+tests/e2e/offline/mouse_report.offline.spec.js
+tests/e2e/offline/screen_dismiss.offline.spec.js
+tests/e2e/offline/screen_sanity.offline.spec.js
+tests/e2e/offline/two_color_blink.offline.spec.js
+tests/e2e/offline/utf8_wire.offline.spec.js

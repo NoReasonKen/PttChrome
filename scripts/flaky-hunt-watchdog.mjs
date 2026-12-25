@@ -1,11 +1,11 @@
 // Flaky Hunt（.github/workflows/flaky-hunt.yml）的 watchdog job：「Nightly flaky hunt 失敗」issue
 // 開太久就 @ repo owner 一次。由 watchdog job 執行：`node scripts/flaky-hunt-watchdog.mjs`。
 //
-// 為什麼要它：issue 新開會觸發 routine 起 Claude session 修；session 中途結束（時間或 context
-// 用完、修 3 輪仍紅）時 issue 就一直開著，之後的 nightly 只在上面留言（留言不觸發 routine），
-// 沒有任何人知道。`actions/stale` 看的是「多久沒動靜」，nightly 的留言會一直重置計時，不能用；
-// 這裡看的是 createdAt。每次 run 都跑（不管紅綠）：flaky 頻率低時 nightly 可能連續幾天綠，
-// report job 根本不會跑。用 label `flaky-stalled` 去重，只提醒一次。
+// Why: nobody is started automatically for a tracker, so it can sit open while the nightly
+// only comments on it. `actions/stale` measures inactivity, which those comments keep
+// resetting; this looks at createdAt. It runs on every run, green or red: with a low flake
+// rate the nightly can be green for days and the report job never runs. The label
+// `flaky-stalled` limits the reminder to once.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gh, listFlakyIssues } from "./flaky-hunt-report.mjs";
@@ -26,11 +26,11 @@ export function decideWatchdog({ issues, now, days = STALL_DAYS }) {
 
 export function renderStalledComment({ owner, days = STALL_DAYS, runUrl }) {
   return [
-    `@${owner} 這個 issue 已開超過 ${days} 天：自動修復的 session 可能中途結束了（時間／context 用完，或修了幾輪仍紅）。`,
-    "之後的 nightly 只會在這裡留言、不會再觸發 routine，需要人接手：看最後一則狀態留言，決定重開 session 或手動處理。",
+    `@${owner} this tracker has been open for more than ${days} days.`,
+    "Nobody is started automatically for it: ask a session to work through the unresolved list at the top of this issue (or the comments, when there is no list).",
     "",
-    `- 偵測的 run: ${runUrl}`,
-    `- 已加上 label \`${STALLED_LABEL}\`，不會再提醒。`,
+    `- Seen by run: ${runUrl}`,
+    `- Label \`${STALLED_LABEL}\` added: this reminder is not repeated.`,
   ].join("\n");
 }
 

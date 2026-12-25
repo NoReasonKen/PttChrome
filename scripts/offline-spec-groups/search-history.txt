@@ -1,0 +1,9 @@
+# The kept searches and recent boards, and their pages in the settings.
+src/components/ContextMenu/HistoryManager.jsx
+src/components/ContextMenu/SearchHistoryManager.jsx
+src/js/history_entries.js
+src/js/search_history.js
+
+tests/e2e/offline/article_search.offline.spec.js
+tests/e2e/offline/mobile_recent_boards.offline.spec.js
+tests/e2e/offline/mobile_search_history.offline.spec.js
