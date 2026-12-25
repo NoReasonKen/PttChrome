@@ -6,6 +6,7 @@ src/js/stack_entry.js
 tests/e2e/offline/mobile_board_open_back.offline.spec.js
 tests/e2e/offline/mobile_held_article_back_late_frame.offline.spec.js
 tests/e2e/offline/mobile_home_open_back.offline.spec.js
+tests/e2e/offline/mobile_home_page_open_back.offline.spec.js
 tests/e2e/offline/mobile_list_open_back.offline.spec.js
 tests/e2e/offline/mobile_loading_swipe_back.offline.spec.js
 tests/e2e/offline/mobile_next_article_back.offline.spec.js

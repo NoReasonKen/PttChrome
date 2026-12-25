@@ -317,7 +317,7 @@ test.each([
 );
 
 const loadingSwipe = ["mobile_board_open_back", "mobile_held_article_back_late_frame", "mobile_home_open_back",
-  "mobile_list_open_back", "mobile_loading_swipe_back", "mobile_next_article_back"].map(name => ({
+  "mobile_home_page_open_back", "mobile_list_open_back", "mobile_loading_swipe_back", "mobile_next_article_back"].map(name => ({
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
@@ -347,11 +347,12 @@ test.each(["ansi_parser", "wire_charset", "telnet"])(
 
 const homeOverRoutes = [
   { project: "offline", spec: "tests/e2e/offline/home_dashboard.offline.spec.js" },
-  ...["mobile_board_entry_cover", "mobile_home_dashboard", "mobile_home_open_during_read", "mobile_home_routes", "mobile_poll_app_routed"].map(name => ({
+  ...["mobile_board_entry_cover", "mobile_home_dashboard", "mobile_home_open_during_read", "mobile_home_page_open_back",
+    "mobile_home_routes", "mobile_poll_app_routed"].map(name => ({
     project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
   })),
 ];
-const pollSpec = homeOverRoutes[5];
+const pollSpec = homeOverRoutes.at(-1);
 
 test("src/js/home_dashboard.js selects exactly the home dashboard over routes specs", () => {
   writeSpecs(homeOverRoutes);

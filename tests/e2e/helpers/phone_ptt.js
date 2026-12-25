@@ -440,6 +440,9 @@ function pttModel(opts) {
     });
     d += at(rowsNow()) + REV + pad(menu.status, 79 - width(menu.right)) + menu.right + OFF;
     if (state.surface === 'boardPrompt') return d + boardPromptFrame();
+    // mail.c#m_read on an empty mailbox: vmsg("您沒有來信") over the menu.
+    if (state.surface === 'noMail')
+      return d + at(rowsNow()) + '\x1b[K' + pad(' ◆ 您沒有來信', 64) + '[按任意鍵繼續] ' + at(rowsNow(), 80);
     return d + at(menu.firstRow + menu.cursor + 1, 21);
   };
   // do_select's prompt, drawn over the first two rows of the screen it was
@@ -518,7 +521,7 @@ function pttModel(opts) {
     else if (token === LEFT || token === 'q') state.surface = help.from;
   };
 
-  // surface: menu | mailList | userList (`pageCursor`) | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
+  // surface: menu | noMail | mailList | userList (`pageCursor`) | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
   // articleList | article (`info`: its Q box) | listInfo | query |
   // markReadPrompt | searchPrompt | listBox (`box`: its text) |
   // help (`help`: the list it is over and its page). `stack`: the
@@ -550,7 +553,7 @@ function pttModel(opts) {
       : state.surface === 'help' ? encode(helpFrame())
       : state.surface === 'mailList' ? encode(mailListFrame())
       : state.surface === 'userList' ? encode(userListFrame())
-      : state.surface === 'menu' || state.surface === 'boardPrompt' ? encode(menuFrame())
+      : ['menu', 'boardPrompt', 'noMail'].includes(state.surface) ? encode(menuFrame())
       : state.surface === 'poll' ? encode(pollFrame(state.board.name))
       : state.surface === 'notePager' ? encode(notePagerFrame(state.board.name))
       : VOTE_SURFACES.includes(state.surface) ? voteFrame()
@@ -714,9 +717,9 @@ function pttModel(opts) {
         state.stack.push({ kind: 'classroot', rows: Object.keys(opts.lists).filter(title => /^Group/.test(title)), cursor: 1, counts: false });
         state.surface = 'boardList';
       } else if (token === 'm') {
-        state.surface = 'mailList';
+        state.surface = opts.home.noMail ? 'noMail' : 'mailList';
         state.pageCursor = MAILS.length;
-      } else if (token === 'u') {
+      } else if (token === 'u' && !opts.home.guest) {
         state.surface = 'userList';
         state.pageCursor = 1;
       }
@@ -874,6 +877,7 @@ function pttModel(opts) {
       case 'vmsg': state.surface = 'boardList'; return;
       case 'keyword': if (token === '\r') state.surface = 'boardList'; return;
       case 'menu': onMenu(token); return;
+      case 'noMail': state.surface = 'menu'; return;
       case 'mailList': case 'userList': onPageList(token); return;
       case 'boardPrompt': onBoardPrompt(token); return;
       case 'note': state.surface = 'articleList'; return;
@@ -947,7 +951,7 @@ function pttModel(opts) {
     },
     // PTT's list the reader is on, as it stands now: the innermost board
     // list's rows, or the open board's articles.
-    rows: () => (state.board && (listPrompt() || !['boardList', 'menu', 'boardPrompt', 'mailList', 'userList'].includes(state.surface)) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
+    rows: () => (state.board && (listPrompt() || !['boardList', 'menu', 'boardPrompt', 'noMail', 'mailList', 'userList'].includes(state.surface)) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
     // New articles at the end of a board (posted meanwhile).
     post: (name, n) => { const b = boardOf(name); for (let i = 0; i < n; i++) b.articles.push(b.make()); },
     // PTT changes the board list the reader started on.
@@ -1068,6 +1072,9 @@ async function leftPageGone(page) {
 //   over it, which reads 原生我的最愛 (these board names) the way it does on
 //   the phone; `kind` and `rows` are then unused.
 //   `home.cursor`: where PTT's cursor stands in 原生我的最愛 (default 1).
+//   `home.noMail`: the mailbox is empty, so Ctrl-Z m shows 您沒有來信 over the
+//   main menu until a key; `home.guest`: no PERM_LOGINOK, so Ctrl-Z u only
+//   redraws the main menu.
 // - `holdFirstRead`: return while the dashboard's first read of 原生我的最愛
 //   waits for PTT's answer to Ctrl-Z f, which is held (`home` worlds).
 // - `latency`: PTT's answer time in ms (setLatency changes it later).
@@ -1088,7 +1095,7 @@ async function bootPhonePtt(page, {
   };
   await page.evaluate(pttModel, {
     kind, rows, lists, cursor, counts, board, boards, boardSize, notes, polls, pollSets, pollNotes, voteErrors, voteCaptcha,
-    home: home && { favorites: home.favorites, cursor: home.cursor || 1, menu }, latency, holdFirstRead, helpItems: HELP_ITEMS
+    home: home && { favorites: home.favorites, cursor: home.cursor || 1, noMail: !!home.noMail, guest: !!home.guest, menu }, latency, holdFirstRead, helpItems: HELP_ITEMS
   });
   if (holdFirstRead) {
     await expect.poll(() => heldAnswers(page), { timeout: 20000 }).toBeGreaterThan(0);

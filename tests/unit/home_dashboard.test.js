@@ -1593,6 +1593,116 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
     }
   });
 
+  // #474: a Back while the dashboard waits for PTT's list cancels the open; the
+  // dashboard stays while PTT is brought back.
+  describe("開信箱 cancelled by a Back", () => {
+    const LEFT = "\x1b[D";
+    const start = () => {
+      const world = makeCore();
+      world.show(mainMenu());
+      world.home.openMail();
+      return world;
+    };
+    const texts = hints => hints.map(h => h.m);
+
+    test("only an open under way takes the Back, and only the first one", () => {
+      const { home, show, hints } = makeCore();
+      show(mainMenu());
+      expect(home.leaveOpen()).toBe(false);
+      expect(home.takeBackKey()).toBe(false);
+      home.openMail();
+      expect(home.leaveOpen()).toBe(true);
+      expect(home.leaveOpen()).toBe(false);
+      // A further Back key gets the dashboard's own answer.
+      expect(home.takeBackKey()).toBe(true);
+      expect(texts(hints)).toEqual([UNSUPPORTED_KEY_HINT]);
+    });
+
+    test("PTT shows the list: its own Back goes out, and the list is no page of the reader's until PTT is back", () => {
+      const { core, home, enqueued, hints, show, land } = start();
+      expect(home.passesList(MAIL_LIST())).toBe(false);
+      home.leaveOpen();
+      land(enqueued[0], MAIL_LIST());
+      expect(enqueued.map(c => c.keys)).toEqual([ZA_MAIL, LEFT]);
+      show(MAIL_LIST());
+      expect(home.state.visible).toBe(true);
+      expect(home.passesList(MAIL_LIST())).toBe(true);
+      expect(enqueued[1].expect(null, MAIL_LIST())).toBe(false);
+      land(enqueued[1], mainMenu());
+      expect(home.state.visible).toBe(true);
+      expect(home.passesList(MAIL_LIST())).toBe(false);
+      expect(core.boardSearchHold).toBe(null);
+      expect(hints).toEqual([]);
+    });
+
+    test("the last tap made meanwhile runs once PTT is back", () => {
+      const { home, enqueued, land } = start();
+      home.leaveOpen();
+      expect(home.openBoard("C_Chat")).toBe(true);
+      expect(home.openBoardGroups()).toBe(true);
+      expect(home.openUsers()).toBe(true);
+      expect(enqueued).toHaveLength(1);
+      land(enqueued[0], MAIL_LIST());
+      land(enqueued[1], mainMenu());
+      expect(enqueued.map(c => c.keys)).toEqual([ZA_MAIL, LEFT, "\x1au"]);
+    });
+
+    test("an empty mailbox: PTT's notice is cleared, and nothing is said", () => {
+      for (const early of [true, false]) {
+        const { home, enqueued, hints, land } = start();
+        if (early) home.leaveOpen();
+        land(enqueued[0], NO_MAIL());
+        if (!early) home.leaveOpen();
+        land(enqueued[1], mainMenu());
+        expect(enqueued.map(c => c.keys)).toEqual([ZA_MAIL, " "]);
+        expect(hints).toEqual([]);
+      }
+    });
+
+    test("a guest's 線上使用者: PTT never left its main menu, and no key goes out", () => {
+      const { home, enqueued, hints, show, land } = makeCore();
+      show(mainMenu());
+      home.openUsers();
+      home.leaveOpen();
+      land(enqueued[0], mainMenu());
+      expect(enqueued).toHaveLength(1);
+      expect(hints).toEqual([]);
+      expect(home.openUsers()).toBe(true);
+      expect(enqueued).toHaveLength(2);
+    });
+
+    test("before PTT is back from its favorites: no key of the open goes out", () => {
+      const { home, enqueued, show, land } = makeCore();
+      show(mainMenu());
+      home.fetchFavorites();
+      home.openMail();
+      expect(home.leaveOpen()).toBe(true);
+      home.openBoard("C_Chat");
+      land(enqueued[0], favScreen(boards(1, 3)));
+      land(enqueued[1], mainMenu());
+      expect(enqueued.map(c => c.keys)).toEqual([ZA_FAV, "q", "s"]);
+    });
+
+    test("no answer, or none to PTT's Back: the dashboard stays and says PTT did not follow; the next open leaves the list first", () => {
+      for (const answered of [false, true]) {
+        const { home, enqueued, hints, show, land } = start();
+        home.leaveOpen();
+        if (answered) land(enqueued[0], MAIL_LIST());
+        enqueued.at(-1).onFail("timeout");
+        expect(texts(hints)).toEqual([i18n("stack_pttNotFollowing")]);
+        show(MAIL_LIST());
+        expect(home.state.visible).toBe(true);
+        expect(home.passesList(MAIL_LIST())).toBe(true);
+        expect(home.passesList(ARTICLE_LIST())).toBe(false);
+        const sent = enqueued.length;
+        home.openBoard("C_Chat");
+        land(enqueued.at(-1), MAIL_LIST());
+        land(enqueued.at(-1), mainMenu());
+        expect(enqueued.slice(sent).map(c => c.keys)).toEqual(["\f", LEFT, "s"]);
+      }
+    });
+  });
+
   // #229: the board groups are PTT's class root (Ctrl+Z c, menu.c za_cmds →
   // Class()), shown through the board list's easy reading.
   test("分組討論區 ＝ Ctrl+Z c，落地離開主功能表才算完成", () => {
@@ -1628,6 +1738,22 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
     expect(calls).toEqual([["capture", 0]]);
     enqueued[0].onFail();
     expect(calls.at(-1)).toEqual(["drop"]);
+  });
+
+  test("分組討論區 left by a Back: a step PTT fails or another owner drops has failed the open, without its own notice", () => {
+    for (const end of ["onFail", "onFlushed"]) {
+      const { core, home, enqueued, hints, show } = makeCore();
+      show(mainMenu());
+      core.articleGestures = { captureHomeListLayer: vi.fn(), dropPendingLayer: vi.fn() };
+      home.openBoardGroups();
+      const [title, owner] = core.articleGestures.captureHomeListLayer.mock.calls[0];
+      expect([title, owner.kind, owner.fromHome]).toEqual(["分類看板", PAGE.BOARD_LIST, true]);
+      owner.abandon();
+      enqueued[0][end]();
+      expect(owner.result).toEqual({ on: "failed" });
+      expect(core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
+      expect(hints).toEqual([]);
+    }
   });
 
   test("分組討論區：別的操作正在驅動 PTT ⇒ 提示，不留圖層也不送鍵", () => {
