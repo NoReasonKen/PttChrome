@@ -32,6 +32,12 @@ export function rowToText(chars) {
   return text;
 }
 
+// The rows pmore heads an article with (作者, 標題, 時間), as one text: which
+// article a first page is, a headerless one included.
+export function articleHeaderText(lines) {
+  return lines.slice(0, 3).map(row => rowToText(row).trimEnd()).join('\n');
+}
+
 // A PTT comment line looks like: "推 userid: text ...   MM/DD HH:MM"
 // (噓 / → for boo / arrow). userid starts with a letter then alphanumerics, ≥2
 // chars (mirrors official go-bbs `[a-zA-Z][a-zA-Z0-9]+` + the PTT account rule —

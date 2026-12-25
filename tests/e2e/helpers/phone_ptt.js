@@ -28,6 +28,11 @@
 //   `s<board>` Enter in one send, reloads the list where the cursor is (the
 //   refresh, screen_refresh.js); Enter opens the article, ← goes back to the
 //   board list it was entered from.
+//   `.movies` lists the articles pmore takes for a text movie ([id]): opening
+//   one draws its first page with the question 要開始播放嗎？ [Y/n] in place
+//   of the status row (pmore.c, `state.movie` 'asking'); any key but n, ↑, ←
+//   or q starts playing ('playing'), as `p` does in the article after it,
+//   and a key stops it.
 // - Title search (read.c#select_read, `/`): the prompt 搜尋標題: on the last
 //   row, then the results, the articles whose title holds the words
 //   (MODE_SELECT: the title row says 系列《board》, the rows are numbered
@@ -201,7 +206,7 @@ function pttModel(opts) {
     const { size: count, pages, kept } = opts.boards?.[name] || {};
     const size = pages != null ? pages * articlePage() : count ?? opts.boardSize;
     const board = { name, articles: [], cursor: 1, nextId: 1, words: [], comments: opts.boards?.[name]?.comments || {},
-      headerTitles: opts.boards?.[name]?.headerTitles || {} };
+      headerTitles: opts.boards?.[name]?.headerTitles || {}, movies: opts.boards?.[name]?.movies || [] };
     board.make = () => {
       const n = board.nextId++;
       return { id: n, author: AUTHORS[n % AUTHORS.length], title: `[閒聊] ${name} topic ${n}`, date: `${1 + (n % 12)}/${String(1 + (n % 28)).padStart(2, '0')}`, mark: '+' };
@@ -251,6 +256,9 @@ function pttModel(opts) {
     }
     return data + `\x1b[${cursorAt[0]};${cursorAt[1]}H`;
   };
+  // pmore.c PMORE_MSG_MOVIE_DETECTED and mf_moviePromptPlaying.
+  const MOVIE_QUESTION = ' ★ 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/n]';
+  const MOVIE_PLAYING = ' >>> 動畫播放中... 可按 q, Ctrl-C 或其它任意鍵停止';
   const articleListFrame = () => {
     const board = state.board;
     const BODY = rowsNow() - 1;
@@ -270,6 +278,11 @@ function pttModel(opts) {
         rows[12] = `│ 文章代碼(AID): #${aidOf(board, a)} (${board.name}) [ptt.cc] ${a.title}`;
         rows[13] = '│ ' + urlLine(board, a).slice(2);
         rows[BODY] = '                    請按任意鍵繼續';
+      }
+      if (state.movie === 'asking') rows[BODY] = '\x1b[1;33;44m' + pad(MOVIE_QUESTION, 79);
+      if (state.movie === 'playing') {
+        rows[4] = `Movie frame of article ${a.id}.`;
+        rows[BODY] = MOVIE_PLAYING;
       }
       return screen(rows, [rowsNow(), state.info ? 1 : 80], []);
     }
@@ -889,6 +902,7 @@ function pttModel(opts) {
       state.open = articles[board.cursor - 1];
       state.open.mark = READ[state.open.mark] ?? state.open.mark;
       state.surface = 'article';
+      state.movie = board.movies.includes(state.open.id) ? 'asking' : null;
     } else if (token === LEFT || token === 'q') {
       state.surface = state.boardFrom;
       if (state.surface === 'boardList') reorder(top());
@@ -922,9 +936,19 @@ function pttModel(opts) {
       case 'voteComment': case 'voteEditor': case 'voteConfirm': case 'voteDone': onVote(token); return;
       case 'listInfo': case 'query': state.surface = 'articleList'; return;
       case 'article':
+        // An article pmore takes for a movie: its question reads one key, any
+        // but n, ↑, ← or q starts playing, and a key stops it. The movie here
+        // plays until a key does.
+        if (state.movie) {
+          const key = token.startsWith('\x1b') ? token : token[0];
+          state.movie = state.movie === 'asking' && !['n', 'N', 'q', 'Q', '\x1b[A', LEFT].includes(key) ? 'playing' : null;
+          [...token.slice(key.length)].forEach(apply);
+          return;
+        }
         if (state.info) state.info = false;
         else if (token === LEFT || token === 'q') state.surface = 'articleList';
         else if (token === 'Q') state.info = true;
+        else if (token === 'p' && state.board.movies.includes(state.open.id)) state.movie = 'playing';
         else if (/^s\w+\r$/.test(token)) reselect(token, state.open);
         return;
       case 'markReadPrompt': {
@@ -966,7 +990,7 @@ function pttModel(opts) {
     }
     const from = state.surface;
     for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
-    state.log.push({ keys: bytes, from, to: state.surface, at: Math.round(performance.now()) });
+    state.log.push({ keys: bytes, from, to: state.surface, movie: state.movie, at: Math.round(performance.now()) });
     const data = answer(frame(), bytes);
     // PTT says nothing to a key that changes nothing.
     if (data) setTimeout(() => (state.hold ? state.held.push(data) : app.onData(data)), state.latency);
@@ -979,7 +1003,7 @@ function pttModel(opts) {
     // and it asks each poll question again (bnote_lastbid is per connection).
     newSession: () => {
       Object.assign(state, {
-        stack: [], surface: 'menu', board: null, boardFrom: 'boardList', open: null, typed: '', info: false, menuCursor: opts.home?.menu.cursor ?? 0,
+        stack: [], surface: 'menu', board: null, boardFrom: 'boardList', open: null, typed: '', info: false, movie: null, menuCursor: opts.home?.menu.cursor ?? 0,
         hold: false, held: [], listing: null, promptFrom: 'menu', pollLastBid: null
       });
       answer = window.__pttAnswer();
@@ -1117,9 +1141,9 @@ async function leftPageGone(page) {
 async function bootPhonePtt(page, {
   kind = 'class', rows = ['TestBoard'], lists = {}, cursor = 1, counts = false,
   board = null, boards = {}, boardSize = 30, notes = [], polls = [], home = null, latency = 30, holdFirstRead = false,
-  pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = []
+  pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = [], desktop = false
 } = {}) {
-  await usePhone(page);
+  if (!desktop) await usePhone(page);
   // The dashboard reads 原生我的最愛 itself once it shows (Ctrl-Z f).
   await bootOffline(page, ptt, { favoritesFetch: !!home });
   await ptt.applyPrefs(page, { enableEasyReading: true, refreshMinIntervalSec: 0 });
@@ -1176,8 +1200,9 @@ const pttWhere = page => page.evaluate(() => {
 
 // The connection drops, the reader taps Reconnect, and PTT is on the main
 // menu of a new session (`home` worlds).
-async function reconnectPhonePtt(page) {
+async function reconnectPhonePtt(page, whileDown = null) {
   await page.evaluate(() => window.__stubWS.close());
+  await whileDown?.();
   await page.locator('#reactAlert button', { hasText: 'Reconnect' }).tap();
   await waitConnected(page);
   await page.evaluate(() => window.__phonePtt.newSession());

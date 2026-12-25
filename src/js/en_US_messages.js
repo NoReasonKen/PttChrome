@@ -320,6 +320,9 @@ export const en_US = {
   "articleMovie_title": {
     "message": "Play animation"
   },
+  "articleMovie_openHint": {
+    "message": "This article is a text animation: play it from More"
+  },
   "articleMovie_busy": {
     "message": "Working on the animation, please wait…"
   },

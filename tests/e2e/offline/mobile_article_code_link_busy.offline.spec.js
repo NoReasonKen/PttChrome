@@ -16,9 +16,10 @@ const { recordHints, recordedHints } = require('../helpers/stack_routes');
 
 const i18n = (page, key) => page.evaluate(k => window.__i18n(k), key);
 
-// Alpha, opened from its board's list; its text holds the code of Beta.
+// Alpha, opened from its board's list, an animation; its text holds the code
+// of Beta.
 async function alpha(page, aidLinks = true) {
-  await bootNestedShortcutSearch(page, { aidLinks, loggedIn: true, homeMenu: true });
+  await bootNestedShortcutSearch(page, { aidLinks, loggedIn: true, homeMenu: true, movies: ['Alpha'] });
   // The app guards system Back only once the reader has acted.
   await ptt.sendKey(page, 'ArrowLeft');
   await waitList(page, { has: ['Alpha topic', 'Delta topic'] });

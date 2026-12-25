@@ -246,7 +246,8 @@ export function classifyListScreen(facts) {
   // Article (pmore): the bottom status row 「瀏覽 第 x/y 頁 …」 is decisive.
   if (parseStatusRow(lastRowText)) return { kind: 'article', boardName };
   // ASCII 動畫的第一頁：底列是「要開始播放嗎？ [Y/n]」取代狀態列，一樣是開好的文章
-  // （見 string_util.isMoviePromptRow）。會對 'article' 送鍵的只有進板畫面那兩條
+  // （見 string_util.isMoviePromptRow）。只有好讀關著時會走到：開著時 movie_question.js
+  // 先答掉，那一幀不會送到這裡。會對 'article' 送鍵的只有進板畫面那兩條
   // （board_note_skip、aid_navigation 的 dismiss），而進板畫面是 PMORE_AUTO_EXIT，
   // 有動畫就直接自動播放、不畫這一列（pmore.c `promptend == PMORE_AUTO_EXIT`）。
   if (isMoviePromptRow(lastRowText)) return { kind: 'article', boardName };

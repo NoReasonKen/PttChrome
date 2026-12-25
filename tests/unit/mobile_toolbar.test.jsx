@@ -242,8 +242,8 @@ describe("依畫面的動作（文章／信件／文章列表）", () => {
     expect(core.boardNotes.start).toHaveBeenCalledTimes(1);
   });
 
-  // #300: the article's animation, in More over every article it can be
-  // asked for (whether one is a movie is pmore's to tell).
+  // #300, #551: the article's animation, in More over an article PTT takes for
+  // one (ArticleMovie.offered).
   test("article animation (More): goes through articleMovie.start; absent when it cannot be asked for", async () => {
     const core = makeCore({ context: { ...ARTICLE, articleMovie: true } });
     core.articleMovie = { start: vi.fn(() => true) };

@@ -1145,7 +1145,10 @@ TermBuf.prototype = {
   // still being taken in, at the settle that follows it. Until then the rows
   // may be half written, their Big5 text undecoded and pageState still the
   // screen's before (notify), so what they show tells nothing of where PTT is.
+  // pmore's question held back (notify) is whole, and no settle follows it
+  // until PTT answers, which it may never do: read at once.
   whenSettled: function(fn) {
+    if (this.movieQuestion?.holding && !this.timerUpdate && !this.inSyncUpdate) return void fn();
     if (!(this._serverActivity || this.posChanged || this._settleTimer)) return void fn();
     const settled = () => {
       this.removeEventListener('screenSettled', settled);
@@ -1180,6 +1183,16 @@ TermBuf.prototype = {
 
     if (this.changed) { // content changed
       this.updateCharAttr();
+
+      // pmore's question while an article opens is answered and never shown
+      // (movie_question.js, #551): nothing is told of this screen, and its rows
+      // stay pending with those of PTT's answer. A settle from a frame before
+      // it would show it.
+      if (this.movieQuestion?.holdsFrame()) {
+        clearTimeout(this._settleTimer);
+        this._settleTimer = null;
+        return;
+      }
 
       this.setPageState();
       // Re-arm the settle timer only when the SERVER wrote in this window. A

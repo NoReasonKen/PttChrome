@@ -1,0 +1,6 @@
+# PTT's question as a text animation opens, answered and never shown.
+src/js/movie_question.js
+
+tests/e2e/offline/article_movie_open.offline.spec.js
+tests/e2e/offline/mobile_article_movie.offline.spec.js
+tests/e2e/offline/mobile_article_movie_open.offline.spec.js

@@ -917,6 +917,12 @@ TermView.prototype = {
   },
 
   redraw: function(force) {
+    // pmore's question, held back from every page until PTT's answer to it
+    // (movie_question.js, #551): the next frame draws the whole screen.
+    if (this.buf.movieQuestion?.holding) {
+      this._heldFrame = this._frameKept = true;
+      return;
+    }
     // The first frame after app-driven navigation held the page redraws the
     // whole screen PTT shows now.
     var held = this._navigationHeld();
