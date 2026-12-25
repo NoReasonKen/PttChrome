@@ -153,6 +153,11 @@ test("unstaged work is rejected before formatting without stashing or staging it
   expect(fs.readFileSync(path.join(root, "source.txt"), "utf8")).toBe("unrelated unstaged edit\n");
 });
 
+test.each(["offline", "offline-mobile"])("a usage spec given to %s --offline-spec is pointed to its check", project => {
+  expect(() => assertOfflineSpecs(root, [{ project, spec: "tests/e2e/usage/list_help.usage.spec.js" }]))
+    .toThrow("--check test:e2e:usage");
+});
+
 test.each(["test:e2e", "record:scenarios", "build;echo", "unknown", "test:unit"])("additional check %s is rejected before execution", check => {
   expect(() => assertChecks(root, [check])).toThrow("Unsupported additional check");
 });
@@ -950,6 +955,17 @@ describe("a trial run on GitHub", () => {
     expect(run("--where", "local").stdout).toBe("queued 168 --where local\n");
     const github = run("--where", "github");
     expect([github.status, github.stdout, github.stderr]).toEqual([1, "", "GitHub cannot be reached. Use --where local.\n"]);
+  });
+
+  it("--collect needs no staged files, leaves the index alone and takes only a run id", () => {
+    const entry = path.join(__dirname, "..", "..", "scripts", "verify-commit.mjs");
+    fs.writeFileSync(path.join(root, "source.txt"), "unstaged\n");
+    const before = git(root, "status", "--porcelain");
+    for (const args of [["--collect", "abc"], ["--collect", "77", "--check"]]) {
+      const result = spawnSync(process.execPath, [entry, ...args], { cwd: root, encoding: "utf8" });
+      expect([result.status, result.stderr]).toEqual([1, expect.stringContaining("--collect <run id>")]);
+    }
+    expect(git(root, "status", "--porcelain")).toBe(before);
   });
 
   it("a local receipt says so", () => {
