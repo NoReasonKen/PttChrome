@@ -30,6 +30,17 @@ function firstErrorLine(lines, from, limit = 8) {
   return "";
 }
 
+// A job cut off by its time limit never reaches the failure summary, so the ✘ line the list
+// reporter prints as each test fails is the only record: `  ✘  12 [offline] › file:3:1 › title (1.2s)`.
+function parseFailedLines(lines) {
+  const out = [];
+  for (const line of lines) {
+    const m = /^ *✘ +\d+ (?:\[([^\]]+)\] › )?(\S+?):(\d+):\d+ › (.+?) \((?:retry #\d+|[\d.]+(?:ms|s|m|h))\)\s*$/.exec(line);
+    if (m) out.push({ project: m[1] || "", file: m[2], line: Number(m[3]), title: m[4] });
+  }
+  return out;
+}
+
 // Playwright list reporter 的失敗摘要：
 //   `  1) [offline-mobile] › tests/e2e/offline/x.offline.spec.js:90:3 › describe › title `
 //   `` ／ `    Error: ...`
@@ -51,6 +62,14 @@ export function parsePlaywrightLog(text, { suite, shard } = {}) {
       error: firstErrorLine(lines, i + 1),
       where: shard ? `shard ${shard}` : "",
     });
+  }
+  const summarized = new Map();
+  const id = (f) => `${f.project} ${f.file}:${f.line} ${f.title}`;
+  for (const f of out) summarized.set(id(f), (summarized.get(id(f)) || 0) + 1);
+  for (const f of parseFailedLines(lines)) {
+    const left = summarized.get(id(f)) || 0;
+    if (left) summarized.set(id(f), left - 1);
+    else out.push({ kind: "playwright", suite, ...f, error: "", where: shard ? `shard ${shard}` : "" });
   }
   return out;
 }
