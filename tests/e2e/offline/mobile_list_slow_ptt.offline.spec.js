@@ -8,7 +8,7 @@
 const { test, expect } = require('@playwright/test');
 const { startTrace, attachTrace } = require('../helpers/debug_trace');
 const {
-  MAIN, VIEW, bootPhonePtt, cardWith, boardCard, tapCard, swipeList, swipeUntil, listRests, scrollToEnd, scrollToTop, topRow,
+  MAIN, bootPhonePtt, cardWith, boardCard, tapCard, swipeList, swipeUntil, listRests, scrollToEnd, scrollToTop, scrollTop, topRow,
   shownRows, appBar, quiet, androidBack, setLatency, holdPtt, releasePtt, stopHandoffLimit, sentCount, sentSince,
   pttWhere, expectContiguous
 } = require('../helpers/phone_ptt');
@@ -138,9 +138,13 @@ test.describe('a read PTT does not answer in time', () => {
     await bootPhonePtt(page, { ...LARGE, latency: 300 });
     await quiet(page);
     await unansweredRead(page, async () => {
-      for (let i = 0; i < 6; i++) await swipeList(page, 600);
+      // swipes-ok: the top of the rows held, reached while the read still waits
+      // for PTT, so the swipes follow one another: swipeUntil rests between
+      // them, the read would be given up and the next swipe would ask again.
+      // The loop stops at the top; the bound only ends a list that never does.
+      for (let i = 0; i < 20 && await scrollTop(page) > 0; i++) await swipeList(page, 600);
     });
-    await expect.poll(() => page.locator(VIEW).evaluate(v => v.scrollTop), 'the list stands at its top').toBe(0);
+    await expect.poll(() => scrollTop(page), 'the list stands at its top').toBe(0);
     const held = await firstHeld(page);
     const before = await sentCount(page);
     await swipeList(page, 300);

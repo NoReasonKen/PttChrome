@@ -20,7 +20,7 @@
 // throughout.
 const { test, expect } = require('./fixtures');
 const {
-  MAIN, bootPhonePtt, swipeList, listRests, androidBack, swipeBack, releasePtt, readerSees, topRow, appBar,
+  MAIN, bootPhonePtt, swipeUntil, listRests, androidBack, swipeBack, releasePtt, readerSees, topRow, appBar,
   watchFor, quiet
 } = require('../helpers/phone_ptt');
 const { touchDrag } = require('../helpers/real_input');
@@ -79,13 +79,15 @@ async function pullOn(page, id, title) {
 for (const way of WAYS) {
   test(`three articles read on with the next-article pull, then ${way.name}: every one shows read`, async ({ page }) => {
     await bootPhonePtt(page, WORLD);
-    for (let i = 0; i < 2; i++) {
-      await swipeList(page, 500);
-      await listRests(page);
-    }
-    const ids = await articlesInView(page);
-    const first = ids.find((id, i) => i > 0 && id % 4 === 0 && ids.includes(id + 2));
-    expect(first, `three articles to read show among ${ids}`).toBeDefined();
+    // Older than the screen the list opened on, and showing three articles to
+    // read, the first of them a 4n below the top row.
+    const firstToRead = ids => ids.find((id, i) => i > 0 && id % 4 === 0 && ids.includes(id + 2));
+    await swipeUntil(page, 500, async () => {
+      await quiet(page);
+      const ids = await articlesInView(page);
+      return ids.at(-1) < SIZE - 10 && firstToRead(ids) !== undefined;
+    }, 'three older articles to read show');
+    const first = firstToRead(await articlesInView(page));
     const read = [first, first + 1, first + 2];
     const left = await leaving(page);
     const before = await marks(page);
