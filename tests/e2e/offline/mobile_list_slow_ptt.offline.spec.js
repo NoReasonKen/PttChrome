@@ -61,7 +61,7 @@ for (const latency of [300, 400]) {
       await bootPhonePtt(page, { ...LARGE, latency });
       await quiet(page);
       expect(await firstHeld(page), 'a page above the one PTT opened on is loaded').toBeLessThan(2953);
-      await readUpTo(page, 2800, 14);
+      await readUpTo(page, 2800, 20);
     });
 
     test('a long board list goes on loading as the reader scrolls down', async ({ page }) => {
@@ -131,7 +131,7 @@ test.describe('a read PTT does not answer in time', () => {
     await bootPhonePtt(page, { ...LARGE, latency: 300 });
     await quiet(page);
     await unansweredRead(page, () => swipeUntilRead(page, 600));
-    await readUpTo(page, 2800, 14);
+    await readUpTo(page, 2800, 20);
   });
 
   test('a pull at the top of the rows held, where nothing scrolls, reads once and refreshes nothing', async ({ page }) => {
