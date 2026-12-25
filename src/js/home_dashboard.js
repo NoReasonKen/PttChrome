@@ -64,6 +64,8 @@ import { recordFor } from './reading_record';
 import { HINT_ERROR } from './status_hint';
 import { PAGE } from './page_stack';
 import { OpenOwner } from './open_owner';
+import { KEY_LEFT } from './page_route';
+import { STACK_NOTICE_MS } from './stack_layer';
 import {
   HISTORY_RECENT_LIMIT,
   historyOrder,
@@ -153,6 +155,20 @@ const NO_MAIL_NOTICE = '您沒有來信';
 export function isNoMailNotice(facts) {
   const rowTexts = (facts && facts.rowTexts) || [];
   return parseVmsgText(rowTexts[rowTexts.length - 1]) === NO_MAIL_NOTICE;
+}
+
+// PTT stands at its main menu: no ZA bar reading a key, no notice over it.
+function isAtMenu(facts) {
+  return isHomeScreen(facts) && !isZaBar(facts) && !isNoMailNotice(facts);
+}
+
+function isUserListScreen(facts) {
+  return !!userListViewOfTexts((facts && facts.rowTexts) || []);
+}
+
+// The lists _openZaList opens.
+function isZaListScreen(facts) {
+  return isMailListScreen(facts) || isUserListScreen(facts);
 }
 
 // menu.c#redraw_title：ISNEWMAIL 時標題列中段換成「你有新信件」。
@@ -462,10 +478,14 @@ export function HomeDashboard(core) {
   // it (#472): `next` ({ go, fail }) runs once PTT is back at the main menu, or
   // could not be brought back to it.
   this._read = null;
-  // PTT did not answer while a stopped read was brought back: it can stand in
-  // 原生我的最愛 under the dashboard, or its answer can still be on its way
-  // (_walkHome).
+  // PTT did not answer while a stopped read, or a list whose open the reader
+  // cancelled (#474), was brought back: it can stand in 原生我的最愛 or that
+  // list under the dashboard, or its answer can still be on its way (_walkHome).
   this._stranded = false;
+  // 開信箱 or 線上使用者 waiting for PTT under the dashboard (_openZaList), or
+  // null: { open, hold, next }, its OpenOwner, the hold on PTT's frames and the
+  // tap to run once a cancelled open has PTT back.
+  this._waiting = null;
   // 閱讀紀錄交回的待還原錨（面板下一次畫出來時套用，見 applyPendingViewport）。
   this._pendingViewport = null;
   const fav = readJson(HOME_FAV_CACHE_KEY);
@@ -643,12 +663,14 @@ HomeDashboard.prototype = {
       this._noteBoardUnread(board);
     }
     // 抓最愛的途中畫面會離開主功能表：面板留著顯示「更新中」，判定交給那條序列。
-    if (this._read) return;
-    // PTT left in 原生我的最愛 by a stopped read is no page of the reader's: the
-    // dashboard stays, and what PTT lists there is not taken over. On any other
+    // So is PTT's way back from a list whose open the reader cancelled (#474).
+    if (this._read || this._cancelling()) return;
+    // PTT left in 原生我的最愛 by a stopped read, or in the list of a cancelled
+    // open, is no page of the reader's: the dashboard stays, and what PTT lists
+    // there is not taken over. On any other
     // screen, or without the dashboard, PTT is where the reader sees it.
     if (this._stranded && !rowHasTitle(row0, MAIN_MENU)) {
-      if (this._state.visible && enabled() && rowHasTitle(row0, BOARD_LIST)) return;
+      if (this._state.visible && enabled() && (rowHasTitle(row0, BOARD_LIST) || isZaListScreen(this._facts()))) return;
       this._stranded = false;
     }
     if (this._state.boards && rowHasTitle(row0, BOARD_LIST)) this._noteFavPage();
@@ -895,6 +917,7 @@ HomeDashboard.prototype = {
   // 面板的「更新」鈕：與 F5／手機工具列／下拉同一個入口（screen_refresh 的 'home'
   // target：同一道冷卻、同一套忙碌提示），最後落到 fetchFavorites。
   refresh: function(source) {
+    if (this._keepTap(() => this.refresh(source))) return true;
     const sr = this._core.screenRefresh;
     if (sr && typeof sr.refresh === 'function') return sr.refresh(source || 'button');
     return this.fetchFavorites();
@@ -941,7 +964,8 @@ HomeDashboard.prototype = {
 
   // Where PTT stands is not known after a stopped read whose way back got no
   // answer: ask for a repaint, which PTT answers after everything sent before
-  // it, and leave 原生我的最愛 if that is what it shows.
+  // it, and leave 原生我的最愛, or the list of a cancelled open, if that is what
+  // it shows.
   _walkHome: function(go, fail) {
     const core = this._core;
     const read = this._read = { stopped: true, next: { go, fail } };
@@ -953,23 +977,22 @@ HomeDashboard.prototype = {
       this._onSettled();
       fail();
     };
-    const atMenu = facts => isHomeScreen(facts) && !isZaBar(facts);
     const lost = () => end(false);
     const steps = [{
       keys: '\f',
       kind: 'home-fav-where',
       fullRepaint: false,
       timeoutMs: STEP_TIMEOUT_MS,
-      expect: (snap, facts) => atMenu(facts) ? { menu: true } : !!favPage(facts),
+      expect: (snap, facts) => isAtMenu(facts) ? { menu: true } : favPage(facts) ? { leave: 'q' } : isZaListScreen(facts) && { leave: KEY_LEFT },
       onDone: result => {
         if (result.menu) return end(true);
         beginInFlight(core, HOME_FAV_FETCH_FLAG);
         steps.push({
-          keys: 'q',
+          keys: result.leave,
           kind: 'home-fav-leave',
           fullRepaint: true,
           timeoutMs: STEP_TIMEOUT_MS,
-          expect: (snap, facts) => atMenu(facts),
+          expect: (snap, facts) => isAtMenu(facts),
           onDone: () => {
             endInFlight(core, HOME_FAV_FETCH_FLAG);
             end(true);
@@ -993,22 +1016,47 @@ HomeDashboard.prototype = {
     return false;
   },
 
-  // 點卡片：與搜尋彈窗的「前往看板」同一條（s<板>⏎、閱讀紀錄 board-search）。
-  openBoard: function(name) {
-    const core = this._core;
-    if (!name || !this._startOpen()) return false;
-    // The dashboard stays alive under the board's article list (#31). A Back
-    // while the board's page loads leaves the open (#452, open_owner.js): the
-    // entry's keys go out at once, so PTT is brought back from the board it
-    // opens, or the open fails; a typed name not sent yet is cancelled on
-    // PTT's prompt (submitSearch), and PTT is on the main menu again.
-    const open = new OpenOwner(PAGE.ARTICLE_LIST, { onResumeLeft: () => this.resumeLeft() });
-    core.articleGestures?.captureHomeLayer(name, open);
+  // A page opened from the dashboard: `capture(gestures, open)` keeps the
+  // dashboard alive under it (#31) and slides its loading page in at the tap. A Back
+  // while it loads leaves the open (#452, #474, open_owner.js), an OpenOwner of
+  // `kind`. `run(open)` sends the open's keys from PTT's main menu; when PTT
+  // could not be brought back there, the page goes with the notice `later`. A
+  // loading page hides PTT's delay: it is for the steps readers make often and
+  // whose result they can expect (a board, 分組討論區; _openZaList is for the
+  // others).
+  _openPage: function(kind, capture, run, later) {
+    if (!this._startOpen()) return false;
+    const gestures = this._core.articleGestures;
+    const open = new OpenOwner(kind, { fromHome: true, onResumeLeft: () => this.resumeLeft() });
+    if (gestures) capture(gestures, open);
     return this._fromMenu(() => {
       // The reader left while the read was brought back: PTT is on the main
       // menu, and no key of the open goes out.
       if (open.settle('left')) return false;
-      core.articleGestures?.entry?.restartBound?.();
+      gestures?.entry?.restartBound?.();
+      return run(open);
+    }, () => this._openFailed(open, later));
+  },
+
+  // The open failed, and nothing is known of PTT's screen: its page slides
+  // back out over the dashboard, which shows `notice`. Left by a Back, the
+  // revealed dashboard says PTT did not follow instead.
+  _openFailed: function(open, notice) {
+    if (open.abandoned) return void open.settle('failed');
+    this._core.articleGestures?.dropPendingLayer();
+    this._hint(notice, 0, HINT_ERROR);
+  },
+
+  // 點卡片：與搜尋彈窗的「前往看板」同一條（s<板>⏎、閱讀紀錄 board-search）。
+  // Left by a Back (#452): the entry's keys go out at once, so PTT is brought
+  // back from the board it opens, or the open fails; a typed name not sent yet
+  // is cancelled on PTT's prompt (submitSearch), and PTT is on the main menu
+  // again.
+  openBoard: function(name) {
+    const core = this._core;
+    if (!name) return false;
+    if (this._keepTap(() => this.openBoard(name))) return true;
+    return this._openPage(PAGE.ARTICLE_LIST, (gestures, open) => gestures.captureHomeLayer(name, open), open => {
       const sent = submitSearch(core, 'board', name, {
         knownBoard: true,
         open,
@@ -1022,15 +1070,11 @@ HomeDashboard.prototype = {
         this._hint(serializedOpHint(core) || i18n('searchModal_busy'));
       }
       return sent;
-    }, () => {
-      if (open.settle('failed')) return;
-      core.articleGestures?.dropPendingLayer();
-      this._hint(i18n('home_openBoardLater').replace('{0}', name), 0, HINT_ERROR);
-    });
+    }, i18n('home_openBoardLater').replace('{0}', name));
   },
 
-  // A board open the reader left never reached PTT (#452, open_owner.js
-  // `resumeLeft`): PTT shows the main menu again, and the dashboard over it
+  // An open the reader left has PTT on its main menu (#452, open_owner.js
+  // `resumeLeft`), and the dashboard over it
   // is the page revealed, presented for that page to hand over to.
   resumeLeft: function() {
     this._onSettled();
@@ -1038,214 +1082,227 @@ HomeDashboard.prototype = {
   },
 
   // 開信箱（#196，有沒有新信都在）：Ctrl+Z m（ZA 的信箱，PERM_READMAIL）。落地＝PTT
-  // 畫出郵件列表，列表好讀接手信箱。The page stays on screen until then under the
-  // board search's hold (article_search.BoardSearchHold: term_view draws none of
-  // PTT's frames while it holds, and it ends once easy reading presents the
-  // list or the main menu is back). An empty mailbox answers
-  // vmsg("您沒有來信") over the main menu (mail.c#m_read): a space clears it and
-  // the dashboard stays. Any other screen fails the step at once.
-  // In the page stack the dashboard is the mail list's lower page, as for a
-  // board opened from the search sheet (#224): it is copied now, before PTT
-  // leaves the main menu, and the mail list slides in over it once PTT shows
-  // the list; an empty mailbox or a failed open drops the copy.
+  // 畫出郵件列表，列表好讀接手信箱。An empty mailbox answers vmsg("您沒有來信")
+  // over the main menu (mail.c#m_read): a space clears it, and the dashboard,
+  // which stays, says so. Any other screen fails the step at once.
   openMail: function() {
-    if (!this._startOpen()) return false;
-    return this._fromMenu(() => this._openMail(), () => this._hint(i18n('home_openMailFailed'), 0, HINT_ERROR));
-  },
-
-  _openMail: function() {
-    const core = this._core;
-    let bm = recordFor(core).begin('home-mail');
-    const finish = function(outcome) {
-      if (bm) recordFor(core).end(bm, outcome);
-      bm = null;
-    };
-    const gestures = core.articleGestures;
-    let held = gestures && gestures.holdHomeLayer ? gestures.holdHomeLayer() : null;
-    const dropHome = () => {
-      if (held) gestures.dropHomeLayer(held);
-      held = null;
-    };
-    const hold = beginBoardSearchHold(core);
-    const fail = () => {
-      dropHome();
-      hold.release();
-      finish('fail');
-      this._hint(i18n('home_openMailFailed'), 0, HINT_ERROR);
-    };
-    const dismissEmpty = () => {
-      core.commandQueue.enqueue({
-        keys: ' ',
-        kind: 'home-mail-empty',
-        timeoutMs: STEP_TIMEOUT_MS,
-        expect: function(snap, facts) {
-          return isHomeScreen(facts) && !isNoMailNotice(facts);
-        },
-        onDone: () => {
-          hold.land({});
-          finish('done');
-          this._hint('信箱裡沒有信');
-        },
-        onFail: fail,
-        onFlushed: fail
-      });
-    };
-    // PTT shows the mail list: easy reading presents it in the settle that
-    // brought it. One it does not present fails within MAIL_LIST_PRESENT_MS
-    // instead of waiting out the hold's bound on a held native frame.
-    const listShown = () => {
-      if (core.buf.listRenderMode === 'buffer' && core.listSession?.isMailList?.()) {
-        stopWatch();
-        finish('done');
-      }
-    };
-    const onSettled = () => queueMicrotask(listShown);
-    let watch = null;
-    const stopWatch = () => {
-      clearTimeout(watch);
-      watch = null;
-      core.buf.removeEventListener?.('screenSettled', onSettled);
-    };
-    const awaitList = () => {
-      core.buf.addEventListener?.('screenSettled', onSettled);
-      watch = setTimeout(() => {
-        stopWatch();
-        fail();
-      }, MAIL_LIST_PRESENT_MS);
-      queueMicrotask(listShown);
-    };
-    const steps = [
-      {
-        keys: ZA_MAIL,
-        kind: 'home-mail',
-        timeoutMs: STEP_TIMEOUT_MS,
-        expect: function(snap, facts) {
-          if (isNoMailNotice(facts)) return { empty: true };
-          return isMailListScreen(facts);
-        },
-        onDone: function(result) {
-          if (result && result.empty) {
-            dropHome();
-            return dismissEmpty();
-          }
-          // The entry over the dashboard copy holds the screen from here.
-          const entered = held && gestures.enterHomeLayer(held, MAIL_LIST_KEY);
-          if (entered) hold.release();
-          else hold.land({});
-          awaitList();
-        },
-        onFail: fail,
-        onFlushed: fail
-      }
-    ];
-    const sent = submitSerializedSteps(core, steps, { kind: 'home-mail' });
-    if (!sent) {
-      dropHome();
-      hold.release();
-      finish('cancel');
-      this._hint(serializedOpHint(core) || i18n('searchModal_busy'));
-    }
-    return sent;
+    return this._openZaList(() => this.openMail(), {
+      kind: 'home-mail',
+      keys: ZA_MAIL,
+      expect: facts => isNoMailNotice(facts) ? { empty: true } : isMailListScreen(facts),
+      name: MAIL_LIST_KEY,
+      shown: ls => ls.isMailList?.(),
+      presentMs: MAIL_LIST_PRESENT_MS,
+      notice: i18n('home_openMailFailed')
+    });
   },
 
   // The online user list (#199): Ctrl+Z u (menu.c za_cmds 'u' → talk.c
-  // t_users, PERM_LOGINOK). Laid out as openMail: the dashboard is copied now
-  // as the list's lower page, the page is held while PTT answers, and the list
-  // slides in over the copy once easy reading presents it. A guest has no
-  // PERM_LOGINOK: ZA reads the key and PTT redraws the main menu, so the main
-  // menu without ZA's 快速切換 bar fails the step at once, as does a list easy
-  // reading does not present within USER_LIST_PRESENT_MS. Another operation
-  // driving PTT: only told, nothing starts.
+  // t_users, PERM_LOGINOK). A guest has no PERM_LOGINOK: ZA reads the key and
+  // PTT redraws the main menu, so the main menu without ZA's 快速切換 bar
+  // refuses the open at once.
   openUsers: function() {
-    if (!this._startOpen()) return false;
-    return this._fromMenu(() => this._openUsers(), () => this._hint(i18n('home_openUsersFailed'), 0, HINT_ERROR));
+    return this._openZaList(() => this.openUsers(), {
+      kind: 'home-users',
+      keys: ZA_USERS,
+      expect: facts => isUserListScreen(facts) ? true : isAtMenu(facts) ? { refused: true } : false,
+      name: USER_LIST_KEY,
+      shown: ls => ls.isUserList?.(),
+      presentMs: USER_LIST_PRESENT_MS,
+      notice: i18n('home_openUsersFailed')
+    });
   },
 
-  _openUsers: function() {
+  // A list ZA opens from the main menu, one the reader opens less often or
+  // whose result is hard to foresee: no loading page covers the wait. The
+  // dashboard stays until PTT shows the list, which then slides in over a copy
+  // of it. A Back meanwhile cancels the open (leaveOpen). `tap` is the reader's
+  // tap, kept when an earlier open is still being cancelled.
+  _openZaList: function(tap, list) {
+    if (this._keepTap(tap)) return true;
+    if (!this._startOpen()) return false;
+    const open = new OpenOwner(PAGE.ARTICLE_LIST);
+    const waiting = this._waiting = { open, hold: null, next: null };
+    open.whenAbandonSettled(result => this._cancelled(waiting, result));
+    return this._fromMenu(() => !open.settle('left') && this._sendZaList(waiting, list), () => {
+      if (open.abandoned) return void open.settle('failed');
+      this._waiting = null;
+      this._hint(list.notice, 0, HINT_ERROR);
+    });
+  },
+
+  // `expect(facts)`: true for the list, { empty } for PTT's notice that there
+  // is none, { refused } for the main menu again. PTT's frames are held off the
+  // screen meanwhile, as for a board search (article_search.BoardSearchHold).
+  // Easy reading presents the list (`shown(listSession)`) in the settle that
+  // brought it; one it does not present within `presentMs` fails instead of
+  // waiting out the hold's bound on a held native frame.
+  _sendZaList: function(waiting, { kind, keys, expect, name, shown, presentMs, notice }) {
     const core = this._core;
-    let bm = recordFor(core).begin('home-users');
+    const { open } = waiting;
+    const gestures = core.articleGestures;
+    let bm = recordFor(core).begin(kind);
     const finish = function(outcome) {
       if (bm) recordFor(core).end(bm, outcome);
       bm = null;
     };
-    const gestures = core.articleGestures;
-    let held = gestures && gestures.holdHomeLayer ? gestures.holdHomeLayer() : null;
+    let held = gestures?.holdHomeLayer?.() || null;
     const dropHome = () => {
       if (held) gestures.dropHomeLayer(held);
       held = null;
     };
-    const hold = beginBoardSearchHold(core);
-    const fail = () => {
-      stopWatch();
+    const hold = waiting.hold = beginBoardSearchHold(core);
+    const stop = outcome => {
       dropHome();
+      finish(outcome);
+      if (open.abandoned) return;
+      this._waiting = null;
       hold.release();
-      finish('fail');
-      this._hint(i18n('home_openUsersFailed'), 0, HINT_ERROR);
     };
+    let watch = null;
     const listShown = () => {
-      if (core.buf.listRenderMode === 'buffer' && core.listSession?.isUserList?.()) {
-        stopWatch();
-        finish('done');
-      }
+      if (core.buf.listRenderMode !== 'buffer' || !core.listSession || !shown(core.listSession)) return;
+      stopWatch();
+      finish('done');
     };
     const onSettled = () => queueMicrotask(listShown);
-    let watch = null;
     const stopWatch = () => {
       clearTimeout(watch);
       watch = null;
       core.buf.removeEventListener?.('screenSettled', onSettled);
     };
+    const fail = () => {
+      stopWatch();
+      stop('fail');
+      if (!open.settle('failed')) this._hint(notice, 0, HINT_ERROR);
+    };
     const awaitList = () => {
       core.buf.addEventListener?.('screenSettled', onSettled);
-      watch = setTimeout(fail, USER_LIST_PRESENT_MS);
+      watch = setTimeout(fail, presentMs);
       queueMicrotask(listShown);
     };
-    const steps = [
-      {
-        keys: ZA_USERS,
-        kind: 'home-users',
-        timeoutMs: STEP_TIMEOUT_MS,
-        expect: function(snap, facts) {
-          if (userListViewOfTexts((facts && facts.rowTexts) || [])) return true;
-          return isHomeScreen(facts) && !isZaBar(facts) ? { refused: true } : false;
-        },
-        onDone: function(result) {
-          if (result && result.refused) return fail();
-          // The entry over the dashboard copy holds the screen from here.
-          const entered = held && gestures.enterHomeLayer(held, USER_LIST_KEY);
-          if (entered) hold.release();
-          else hold.land({});
-          awaitList();
-        },
-        onFail: fail,
-        onFlushed: fail
-      }
-    ];
-    const sent = submitSerializedSteps(core, steps, { kind: 'home-users' });
+    const dismissEmpty = () => submitSerializedSteps(core, [{
+      keys: ' ',
+      kind: kind + '-empty',
+      fullRepaint: false,
+      timeoutMs: STEP_TIMEOUT_MS,
+      expect: (snap, facts) => isAtMenu(facts),
+      onDone: () => {
+        stop('done');
+        if (!open.settle('left')) this._hint('信箱裡沒有信');
+      },
+      onFail: fail,
+      onFlushed: fail
+    }], { kind: kind + '-empty' }) || fail();
+    const sent = submitSerializedSteps(core, [{
+      keys,
+      kind,
+      timeoutMs: STEP_TIMEOUT_MS,
+      expect: (snap, facts) => expect(facts),
+      onDone: result => {
+        if (result?.empty) {
+          dropHome();
+          return dismissEmpty();
+        }
+        if (open.abandoned) {
+          stop('cancel');
+          return open.settle(result?.refused ? 'left' : 'opened', PAGE.ARTICLE_LIST);
+        }
+        if (result?.refused) return fail();
+        this._waiting = null;
+        // The entry over the dashboard copy holds the screen from here.
+        if (held && gestures.enterHomeLayer(held, name)) hold.release();
+        else hold.land({});
+        awaitList();
+      },
+      onFail: fail,
+      onFlushed: fail
+    }], { kind });
     if (!sent) {
-      dropHome();
-      hold.release();
-      finish('cancel');
+      stop('cancel');
       this._hint(serializedOpHint(core) || i18n('searchModal_busy'));
     }
     return sent;
+  },
+
+  // Whether PTT is being brought back from a list whose open the reader
+  // cancelled (#474).
+  _cancelling: function() {
+    return !!this._waiting?.open.abandoned;
+  },
+
+  // The reader's Back while the dashboard waits for PTT's list (#474): the open
+  // is cancelled, and the dashboard stays as it is. Returns whether it took the
+  // Back: a further one is a Back on the dashboard.
+  leaveOpen: function() {
+    return !!this._waiting?.open.abandon();
+  },
+
+  // The same for a Back key. A further one gets the dashboard's own answer, not
+  // the wait hint of an open that is cancelled.
+  takeBackKey: function() {
+    if (this.leaveOpen()) return true;
+    if (!this._cancelling()) return false;
+    this._refuse(UNSUPPORTED_KEY_HINT);
+    return true;
+  },
+
+  // A tap on the dashboard while PTT is being brought back runs once it is; the
+  // last one wins. Returns whether it was kept.
+  _keepTap: function(tap) {
+    if (!this._cancelling()) return false;
+    this._waiting.next = tap;
+    return true;
+  },
+
+  // Where a cancelled open left PTT (open_owner.js). From the list, PTT's own
+  // Back; from the main menu, nothing. Otherwise PTT's screen is not known: no
+  // key is guessed, the dashboard stays and says so, and the next open or
+  // update finds PTT first (_walkHome).
+  _cancelled: function(waiting, { on }) {
+    if (this._waiting !== waiting) return;
+    if (on === 'opened') {
+      const end = ok => this._cancelled(waiting, { on: ok ? 'left' : 'failed' });
+      const sent = submitSerializedSteps(this._core, [{
+        keys: KEY_LEFT,
+        kind: 'home-list-leave',
+        fullRepaint: true,
+        timeoutMs: STEP_TIMEOUT_MS,
+        expect: (snap, facts) => isAtMenu(facts),
+        onDone: () => end(true),
+        onFail: () => end(false),
+        onFlushed: () => end(false)
+      }], { kind: 'home-list-leave' });
+      if (!sent) end(false);
+      return;
+    }
+    this._waiting = null;
+    this._stranded = on === 'failed';
+    waiting.hold?.release();
+    this._onSettled();
+    if (this._stranded) this._hint(i18n('stack_pttNotFollowing'), STACK_NOTICE_MS);
+    else waiting.next?.();
+  },
+
+  // PTT's screen is a list whose open the reader cancelled, on the way back
+  // from it or left there without an answer: no page of the reader's, so list
+  // easy reading does not take it.
+  passesList: function(facts) {
+    return this._cancelling() || (this._stranded && this._state.visible && isZaListScreen(facts));
   },
 
   // The board groups (#229): Ctrl+Z c opens PTT's class root, which the board
   // list's easy reading shows. Landed once the main menu is left.
   openBoardGroups: function() {
-    if (!this._startOpen()) return false;
-    // The dashboard stays alive under the class root (every page change stacks).
-    this._core.articleGestures?.captureHomeListLayer?.(CLASS_ROOT_PAGE);
-    return this._fromMenu(() => this._openBoardGroups(), () => {
-      this._core.articleGestures?.dropPendingLayer();
-      this._hint(i18n('home_openGroupsLater'), 0, HINT_ERROR);
-    });
+    if (this._keepTap(() => this.openBoardGroups())) return true;
+    return this._openPage(PAGE.BOARD_LIST, (gestures, open) => gestures.captureHomeListLayer?.(CLASS_ROOT_PAGE, open),
+      open => this._openBoardGroups(open), i18n('home_openGroupsLater'));
   },
 
-  _openBoardGroups: function() {
+  // Left by a Back (#474), the class root, once presented, settles the open
+  // (article_gestures.js#pagePresented).
+  _openBoardGroups: function(open) {
     const core = this._core;
-    core.articleGestures?.entry?.restartBound?.();
     let bm = recordFor(core).begin('home-board-groups');
     const finish = function(outcome) {
       if (bm) recordFor(core).end(bm, outcome);
@@ -1264,8 +1321,11 @@ HomeDashboard.prototype = {
         },
         onFail: () => {
           finish('fail');
-          core.articleGestures?.dropPendingLayer();
-          this._hint(i18n('home_openGroupsFailed'), 0, HINT_ERROR);
+          this._openFailed(open, i18n('home_openGroupsFailed'));
+        },
+        onFlushed: () => {
+          finish('fail');
+          open.settle('failed');
         }
       }
     ];

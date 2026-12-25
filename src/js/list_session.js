@@ -1420,6 +1420,8 @@ ListSession.prototype = {
       : this._queue.onSettle(snap, facts);
     // A completed background command can hand the wire to a pending resize.
     if (this._core.listResize?.active) return;
+    // A list whose open from the dashboard the reader cancelled (#474).
+    if (this._core.homeDashboard?.passesList?.(facts)) return;
     // A completed leg IS progress: re-arm the frozen backstop so it measures
     // "nothing advanced for FROZEN_WATCHDOG_MS" rather than capping a whole
     // multi-leg transaction (_beginOpenPinned's per-row steps would otherwise
