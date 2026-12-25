@@ -1,0 +1,13 @@
+# The blank reserve above a list's rows and the scrolls that must not lose to it:
+# paging keys, taps, flings, rows read in above, in article lists and board lists.
+src/js/list_scroll.js
+src/render/screen.js
+
+tests/e2e/offline/board_list.offline.spec.js
+tests/e2e/offline/easy-reading-list.offline.spec.js
+tests/e2e/offline/list_page_keys_late_frame.offline.spec.js
+tests/e2e/offline/mobile_article_list_tap.offline.spec.js
+tests/e2e/offline/mobile_board_list_swipe.offline.spec.js
+tests/e2e/offline/mobile_list_cards.offline.spec.js
+tests/e2e/offline/mobile_list_fling_top.offline.spec.js
+tests/e2e/offline/mobile_list_page_keys_late_frame.offline.spec.js

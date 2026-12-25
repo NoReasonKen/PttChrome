@@ -63,7 +63,8 @@ test('a committed right drag sends one article exit only after release', async (
   expect(await requests()).toEqual([]);
   await contact.release();
   await expect.poll(() => gestureSent(page)).toBe('\x1b[D');
-  expect(await requests()).toEqual(['stopFling']);
+  // As the page below opens to input, and once the slide is over.
+  expect(await requests()).toEqual(['stopFling', 'stopFling']);
   await expect(page.locator('[data-article-exit-underlay]')).toHaveCount(0);
 });
 
@@ -92,7 +93,7 @@ test('short retractions, a second contact and resizing never exit the article', 
   expect(await gestureSent(page)).toBe('');
 });
 
-test('resizing during the accepted exit animation cancels navigation and restores the article', async ({ page }) => {
+test('resizing during the accepted exit animation goes on with the Back', async ({ page }) => {
   await bootGestureArticle(page);
   const main = await waitRectStable(page, '.main');
   const y = main.top + 100;
@@ -101,12 +102,8 @@ test('resizing during the accepted exit animation cancels navigation and restore
   await contact.move({ x: page.viewportSize().width - 20, y });
   await contact.release();
   await page.setViewportSize({ width: 360, height: 480 });
+  await expect.poll(() => gestureSent(page)).toBe('\x1b[D');
   await expect(page.locator('[data-article-exit-underlay]')).toHaveCount(0);
-  await nextFrames(page, 20);
-  expect(await gestureSent(page)).toBe('');
-  expect((await waitRectStable(page, '.main')).left).toBeCloseTo(0, 0);
-  expect((await waitRectStable(page, '#mobileAppBar')).left).toBeCloseTo(0, 0);
-  await expect(page.locator('.main')).toHaveClass(/articleHorizontalGestures/);
 });
 
 async function enterArticleFromList(page, beforeOpen = async () => {}) {

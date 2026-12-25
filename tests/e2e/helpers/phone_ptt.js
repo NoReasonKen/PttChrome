@@ -1033,7 +1033,19 @@ function readerProbe() {
 }
 
 // What the reader sees now (see readerProbe).
-const readerSees = page => page.evaluate(() => window.__readerSees());
+const readerSees = async page => {
+  await leftPageGone(page);
+  return page.evaluate(() => window.__readerSees());
+};
+
+// No page left by Back is still sliding away with its own App Bar, which
+// leaves with it while the page below already shows (#459).
+async function leftPageGone(page) {
+  const slides = await page.evaluate(() => !!window.__app.navigationStack?.handoff?.leavingBar);
+  if (!slides) return;
+  await page.waitForFunction(() => !window.__app.navigationStack.handoff?.leavingBar);
+  await nextFrames(page);
+}
 
 // Boot the app on a phone, easy reading on, connected to the controlled PTT,
 // and wait until the first page is drawn and quiet.
@@ -1324,10 +1336,13 @@ const visibleRows = (page, root = MAIN) => page.locator(root).first().evaluate(m
 });
 
 // The App Bar's title and subtitle.
-const appBar = page => page.locator('#mobileAppBar').evaluate(bar => ({
-  title: bar.querySelector('.mobileAppBarTitle')?.textContent.trim() || '',
-  subtitle: bar.querySelector('.mobileAppBarSubtitle')?.textContent.trim() || ''
-}));
+const appBar = async page => {
+  await leftPageGone(page);
+  return page.locator('#mobileAppBar').evaluate(bar => ({
+    title: bar.querySelector('.mobileAppBarTitle')?.textContent.trim() || '',
+    subtitle: bar.querySelector('.mobileAppBarSubtitle')?.textContent.trim() || ''
+  }));
+};
 
 // The card on the real list whose board name is `name`.
 const boardCard = (page, name) => page.locator(`${MAIN} .listCard[data-list-board="${name}"]`).first();

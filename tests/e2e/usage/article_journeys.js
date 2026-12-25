@@ -32,10 +32,11 @@ async function openBoard(page, card, board, newest, part) {
   return expectArticleList(page, board, newest);
 }
 
-// After a tap already made: the article list shows within the open bound.
-async function expectArticleList(page, board, newest) {
+// After a tap already made: the article list shows within the open bound, or
+// within `within` ms for a PTT slower than LATENCY_MS.
+async function expectArticleList(page, board, newest, { within = BOUNDS.OPEN_MS } = {}) {
   const ms = await watched(page, 'articles');
-  expect(ms, `${board}'s article list shows its newest article within ${BOUNDS.OPEN_MS} ms of the tap`).toBeLessThanOrEqual(BOUNDS.OPEN_MS);
+  expect(ms, `${board}'s article list shows its newest article within ${within} ms of the tap`).toBeLessThanOrEqual(within);
   await listRests(page);
   expect((await appBar(page)).title, 'the App Bar names the board').toBe(board);
   const sees = await readerSees(page);

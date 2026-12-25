@@ -2,6 +2,7 @@
 const { expect } = require('@playwright/test');
 const { installPaintedFrameProbe, waitRectStable } = require('./layout');
 const ptt = require('./ptt');
+const { stopLimits } = require('./phone_ptt');
 const { bootOffline, bootScenario, loadCassette, replayListCassette } = require('./replay');
 
 // Steps fed once the route has settled before the `n`th `on` step: the jump
@@ -160,27 +161,36 @@ const heldBack = page => expect.poll(() => page.evaluate(() => !!window.__heldBa
 // first waits for that leave: the app sends it from a timer after the slide,
 // later than the frame that shows the page slid out.
 //
-// The app gives up on a reply 5 s after the leave
-// (page_stack.js#HANDOFF_TIMEOUT_MS), which a slow machine can spend on the
-// steps made meanwhile. `untimed` counts those 5 s from the release instead,
-// for a test that is not about that bound.
+// The app has its own limits on that reply: 5 s for the page to follow
+// (page_stack.js#HANDOFF_TIMEOUT_MS), and under a second for a leave that is a
+// step of a route, which then asks for a repaint. A slow machine can spend
+// them on the steps made meanwhile. `untimed`, for a test that is not about
+// those limits, holds the repaint and every other later key too, as PTT
+// answers in order, and stops the limits until the release (stopLimits).
 async function holdBackReply(page, { untimed = false } = {}) {
+  if (untimed) await stopLimits(page);
   await page.evaluate((untimed) => {
     const send = window.__stubWSSent;
-    const handoff = () => untimed && window.__app.articleGestures.stack.handoff;
+    const held = [];
+    let released = false;
     window.__heldBack = null;
     window.__stubWSSent = (data) => {
-      if (data.indexOf('\x1b[D') < 0 || window.__heldBack) return send(data);
+      if (released || (window.__heldBack ? !untimed : data.indexOf('\x1b[D') < 0)) return send(data);
+      held.push(data);
+      if (window.__heldBack) return;
       window.__heldBack = () => {
-        const h = handoff();
+        released = true;
+        const h = untimed && window.__app.articleGestures.stack.handoff;
         if (h) {
           h.sentAt = performance.now();
           h.step();
         }
-        send(data);
+        if (untimed) window.__startLimits?.();
+        held.forEach(data => send(data));
       };
       // Ten minutes ahead, past any test. The handoff arms its wait after this.
-      if (handoff()) handoff().sentAt = performance.now() + 600000;
+      const h = untimed && window.__app.articleGestures.stack.handoff;
+      if (h) h.sentAt = performance.now() + 600000;
     };
   }, untimed);
   return async () => {

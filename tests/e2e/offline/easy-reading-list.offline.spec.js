@@ -137,6 +137,46 @@ async function cursorRowInViewport(page) {
   });
 }
 
+// The cassette was recorded when PTT left the last row empty after a number
+// jump. PTT now paints its footer again in that same answer
+// (read.c#read_cmd_num, docs/pttbbs-screen-protocol.md). A late frame can make
+// the list read one page more than was recorded, so the article's open then
+// lands on the row by a recorded background jump: without the footer the app
+// asks PTT for the screen again, which no recorded step answers.
+function withJumpFooters(cassette) {
+  const bytes = (step) => Buffer.from(step.recv, 'base64').toString('latin1');
+  const page = bytes(cassette.steps.find((st) => st.on === 'pageup'));
+  const footer = '\x1b[24;1H' + page.slice(page.lastIndexOf('\x1b[34;46m'));
+  return {
+    ...cassette,
+    steps: cassette.steps.map((st) =>
+      /^jump/.test(st.on)
+        ? { ...st, recv: Buffer.from(bytes(st) + footer, 'latin1').toString('base64') }
+        : st
+    )
+  };
+}
+
+// PTT draws its whole screen again for Ctrl+L, which the app sends when a read
+// got no answer. The recordings have no step for it. Their screens are updates
+// of the one before, so all of them in order draw the screen of now.
+async function redrawOnCtrlL(page) {
+  await page.evaluate(() => {
+    const app = window.__app;
+    const { onData } = app;
+    const send = window.__stubWSSent;
+    const drawn = [];
+    app.onData = (data) => {
+      drawn.push(data);
+      onData.call(app, data);
+    };
+    window.__stubWSSent = (data) => {
+      if (data === '\x0c') onData.call(app, drawn.join(''));
+      else send(data);
+    };
+  });
+}
+
 async function waitState(page, pred, timeout = 15000) {
   let last = null;
   try {
@@ -1305,7 +1345,7 @@ test.describe('文章列表好读模式（离线）', () => {
       // 好讀預設開：不先關的話列表好讀在首幀就會自己 engage、用預設預抓 200 開始 fill，
       // 搶在下面設定預抓數之前（時紅時綠）。先關，下面打開時才 engage。
       await ptt.applyPrefs(page, { enableEasyReading: false });
-      await replayListCassette(page, nav);
+      await replayListCassette(page, withJumpFooters(nav));
       await page.waitForFunction(() => window.__app.buf.pageState === 2);
       // 预读 30：fill 只吃第一对锚定命令；第二对留给 PgUp 的 demand。
       await ptt.applyPrefs(page, {
@@ -1503,7 +1543,10 @@ test.describe('文章列表好读模式（离线）', () => {
       // 好讀預設開：不先關的話列表好讀在首幀就會自己 engage、用預設預抓 200 開始 fill，
       // 搶在下面設定預抓數之前（時紅時綠）。先關，下面打開時才 engage。
       await ptt.applyPrefs(page, { enableEasyReading: false });
-      await replayListCassette(page, nav);
+      await replayListCassette(page, withJumpFooters(nav));
+      // Scrolled to the oldest row, the list reads the page above it, which was
+      // not recorded: the list takes PTT's unchanged screen as its top.
+      await redrawOnCtrlL(page);
       await page.waitForFunction(() => window.__app.buf.pageState === 2);
       await ptt.applyPrefs(page, {
         enableEasyReading: true,

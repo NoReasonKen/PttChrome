@@ -10,6 +10,7 @@ const {
 } = require('../helpers/article_shortcut_search');
 const ptt = require('../helpers/ptt');
 const { MAIN, holdBackReply, heldBack, recordHints, recordedHints, dashboardVisible } = require('../helpers/stack_routes');
+const { stopLimits } = require('../helpers/phone_ptt');
 const { waitScreenSettled } = require('../helpers/replay');
 const { installPaintedFrameProbe } = require('../helpers/layout');
 const { beginArticleTouch, revealArticleDrawer } = require('../helpers/article_gestures');
@@ -438,6 +439,9 @@ const ALL_BODY_LINES = lines => Array.from({ length: lines - 4 }, (_, i) => i + 
 // command has reached PTT, but the browser cannot consume its answer until
 // released. Earlier answers, including the reopen, continue normally.
 async function holdArticleAnswerAt(page, line) {
+  // The app gives up on a compared page after 2.5 s, dropping a Back that
+  // waits for it; the test's own steps may take that long on a slow machine.
+  await stopLimits(page);
   await page.evaluate(line => {
     const app = window.__app;
     const onData = app.onData.bind(app);
@@ -454,6 +458,7 @@ async function holdArticleAnswerAt(page, line) {
     };
     window.__releaseArticleAnswer = () => {
       app.onData = onData;
+      window.__startLimits?.();
       for (const data of held) onData(data);
     };
   }, line);
@@ -689,7 +694,8 @@ async function revealHeldSource(page, { deleted = false } = {}) {
   await recordHints(page);
   await countPreflights(page);
   await settled(page);
-  const release = await holdBackReply(page);
+  // Writing the comments can outlast the app's wait for PTT on a slow machine.
+  const release = await holdBackReply(page, { untimed: true });
   await nativeBack(page);
   await heldBack(page);
   await expect(page.locator(ARTICLE_LAYER)).toBeVisible();
@@ -699,6 +705,7 @@ async function revealHeldSource(page, { deleted = false } = {}) {
 async function commentOnLayer(page, text) {
   await pushBtn(page).tap();
   await expect(commentInput(page)).toBeFocused();
+  await expect(commentInput(page)).toBeInViewport({ ratio: 1 });
   await commentInput(page).fill(text);
   await commentInput(page).press('Enter');
 }
@@ -1312,6 +1319,8 @@ test('a revealed source with inline previews goes when PTT shows the main menu i
   await page.evaluate(() => { window.__stubWSSent = () => {}; });
   await nativeBack(page);
   await expect(page.locator(`${ARTICLE_LAYER} img`).first()).toBeVisible();
+  // The main menu is PTT's answer to the Back, so it comes after it is sent.
+  await expect.poll(() => page.evaluate(() => window.__app.navigationStack.handoff?.deferred)).toBe(false);
   await page.evaluate(() => {
     const server = window.__shortcutServer;
     server.state.surface = 'main';

@@ -317,10 +317,10 @@ export class StackListLayer extends ScreenCopyLayer {
     return true;
   }
 
-  // The entry a tap on this layer chose, or null.
-  tapOf(event) {
+  // The entry a tap on `target` chooses, or null.
+  tapOf(target) {
     if (!this.screen) return null;
-    const card = event.type === 'click' && event.target.closest?.('.listCardBody') && event.target.closest('.listCard');
+    const card = target.closest?.('.listCardBody') && target.closest('.listCard');
     return card ? cardIdentity(card) : null;
   }
 
