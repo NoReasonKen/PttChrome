@@ -52,6 +52,20 @@ describe("parsePlaywrightLog: a job cut off before the failure summary", () => {
     ]);
   });
 
+  test("a test.fail() test failing as expected is not a failure", () => {
+    const spec = [
+      "test.describe('g', () => {",
+      "  test('expected', async () => {",
+      "    test.fail();",
+      "  });",
+      "  test('real', async () => {",
+      "  });",
+      "});",
+    ].join("\n");
+    const log = [2, 5].map((n, i) => `  ✘  ${i + 1} [offline] › tests/e2e/a.spec.js:${n}:3 › g › t${n} (1ms)`).join("\n");
+    expect(parsePlaywrightLog(log, { readSource: () => spec }).map((f) => f.line)).toEqual([5]);
+  });
+
   test("a failure that also has a summary counts once", () => {
     const summary = "  1) [offline] › tests/e2e/a.spec.js:5:3 › g › t \n\n    Error: x\n";
     expect(parsePlaywrightLog(line + summary)).toHaveLength(1);

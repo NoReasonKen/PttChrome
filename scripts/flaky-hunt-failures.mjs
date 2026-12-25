@@ -32,6 +32,15 @@ function firstErrorLine(lines, from, limit = 8) {
 
 // A job cut off by its time limit never reaches the failure summary, so the ✘ line the list
 // reporter prints as each test fails is the only record: `  ✘  12 [offline] › file:3:1 › title (1.2s)`.
+// A test marked test.fail() prints ✘ when it fails as expected, so the source is asked.
+function isExpectedFailure(source, line) {
+  const body = String(source || "").split("\n").slice(line - 1);
+  if (!body.length) return false;
+  const indent = /^ */.exec(body[0])[0];
+  const end = body.findIndex((l, i) => i > 0 && l.startsWith(`${indent}}`));
+  return /\btest\.fail\(/.test(body.slice(0, end < 0 ? 1 : end).join("\n"));
+}
+
 function parseFailedLines(lines) {
   const out = [];
   for (const line of lines) {
@@ -44,7 +53,8 @@ function parseFailedLines(lines) {
 // Playwright list reporter 的失敗摘要：
 //   `  1) [offline-mobile] › tests/e2e/offline/x.offline.spec.js:90:3 › describe › title `
 //   `` ／ `    Error: ...`
-export function parsePlaywrightLog(text, { suite, shard } = {}) {
+// readSource(file): the spec's text, or "" when it cannot be read.
+export function parsePlaywrightLog(text, { suite, shard, readSource = () => "" } = {}) {
   const lines = normalizeLog(text);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
@@ -66,7 +76,7 @@ export function parsePlaywrightLog(text, { suite, shard } = {}) {
   const summarized = new Map();
   const id = (f) => `${f.project} ${f.file}:${f.line} ${f.title}`;
   for (const f of out) summarized.set(id(f), (summarized.get(id(f)) || 0) + 1);
-  for (const f of parseFailedLines(lines)) {
+  for (const f of parseFailedLines(lines).filter((t) => !isExpectedFailure(readSource(t.file), t.line))) {
     const left = summarized.get(id(f)) || 0;
     if (left) summarized.set(id(f), left - 1);
     else out.push({ kind: "playwright", suite, ...f, error: "", where: shard ? `shard ${shard}` : "" });
@@ -112,7 +122,8 @@ function main(argv) {
   }
   if (!fs.existsSync(logFile)) return; // job 在跑測試前就掛了：沒有東西可撈
   const text = fs.readFileSync(logFile, "utf8");
-  const found = kind === "playwright" ? parsePlaywrightLog(text, opts) : parseVitestLog(text, opts);
+  const readSource = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
+  const found = kind === "playwright" ? parsePlaywrightLog(text, { ...opts, readSource }) : parseVitestLog(text, opts);
   for (const f of found) console.log(JSON.stringify(f));
 }
 
