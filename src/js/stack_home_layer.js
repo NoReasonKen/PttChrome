@@ -95,12 +95,11 @@ export class StackHomeLayer {
     setUsable(this.el, false);
   }
 
-  // The board, or the page's button (#474), a tap on this layer chose, or null.
-  tapOf(event) {
-    if (event.type !== 'click') return null;
-    const entry = event.target.closest?.(BOARD_ENTRY);
+  // The board, or the page's button (#474), a tap on `target` chooses, or null.
+  tapOf(target) {
+    const entry = target.closest?.(BOARD_ENTRY);
     if (entry) return { board: boardOf(entry) };
-    const button = Object.keys(PAGE_ENTRIES).find(selector => event.target.closest?.(selector));
+    const button = Object.keys(PAGE_ENTRIES).find(selector => target.closest?.(selector));
     return button ? { open: PAGE_ENTRIES[button] } : null;
   }
 

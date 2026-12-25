@@ -147,7 +147,7 @@ The real list carries the layer's rows, so the swap shows nothing new ([#120](ht
 Rows loaded later by scrolling past them, and a refresh, show PTT's current list; opening a kept row still checks it against PTT's list first.
 The page stays the layer's until the reader asks PTT for its data anew, which spends the layer ([#125](https://github.com/NoReasonKen/PttChrome/issues/125)): a refresh, marking articles read, a number jump (or a thread move) landing beyond the rows loaded, or a key sent in native mode drops what the layer still had to do and rebuilds the list from PTT.
 Scrolling for more rows, opening an article and the list's in-place keys do not; tagging shows PTT's rendering of the tagged row only.
-The revealed list can be used before PTT has caught up ([#124](https://github.com/NoReasonKen/PttChrome/issues/124)): a long press on one of its rows opens the context menu at once, for that row and without the article's items or paste.
+The revealed list can be used from the moment Back is made, before PTT has caught up ([#124](https://github.com/NoReasonKen/PttChrome/issues/124)): a long press on one of its rows opens the context menu at once, for that row and without the article's items or paste.
 A tap on a row, and a menu action that goes through PTT or the list (blacklisting the author, marking read up to the row, marking a board read), is remembered with the progress bar showing; the last one wins, and it runs once the real list takes over, on the same row found by identity (its row identity, with its number telling apart look-alike rows such as deleted articles), or gives a notice when that row is gone.
 Copying and the other menu items run at once.
 A refresh (pull, toolbar or F5) replaces the remembered action and refreshes the real list once it takes over, at PTT's position instead of the layer's.
@@ -171,6 +171,25 @@ A Back from the last layer, with none below it, lets PTT's own page take over.
 The message points to pull-to-refresh as the retry ([#347](https://github.com/NoReasonKen/PttChrome/issues/347)): a pull (or the toolbar's refresh or F5) on the stalled layer brings PTT to the layer's page address through the page route (`NavigationStack.retryStalled`, `Handoff.retry`, with the progress bar showing), then refreshes the page with PTT's current data; the layer then leaves the stalled state, taps work again, and the real page takes over as after a normal Back.
 A layer with no page address yet (a board list, search results, a digest item read by f/b, an article without a proved code), or a route that does not arrive (the article is gone, PTT refuses a step, no answer), keeps the layer, the message and every layer below it.
 A Back made while the route runs shows the next layer below and ignores the route's result.
+
+Back is made the moment a swipe is released past the threshold, or a Back key is pressed, and the revealed page takes input from then on, while the page left is still sliding away ([#459](https://github.com/NoReasonKen/PttChrome/issues/459)).
+PTT's Back is sent once the page left is off the screen.
+Until then:
+
+- A tap on the part of the revealed page that shows acts when the finger lifts, on what the finger went down on, wherever the slide is by then.
+  It is remembered like any tap on a revealed page, also when PTT never answers.
+- A long press, a scroll, a pull to refresh, the toolbar, the keypad and physical keys work on the revealed page.
+  A menu opened there does not hold up PTT's Back.
+  The App Bar is the exception: it still belongs to the page left and slides away with it.
+- Another swipe right, or another Back, leaves the revealed page for the page below it.
+  The first page left stays on top until it is off the screen.
+- Taps and long presses on the page sliding away do nothing.
+- When PTT leaves the page being left for another screen, its Back would lead elsewhere: none is sent, and the revealed page stays as one PTT did not follow (above).
+  The page left does not come back.
+
+A page that slides back into its place after a short swipe, and the loading page of a failed open sliding out, end their slide at once when the page that shows is touched or a Back is made; that input counts.
+
+A link opened in the app (`#Board/AID`) is not a Back, although the browser reports both the same way (`history_back_guard.js`).
 
 An in-session disconnect keeps the stack ([#348](https://github.com/NoReasonKen/PttChrome/issues/348)): when the page shown has a page address and a live layer below it (an article or a full article list opened over kept pages, or a Back still being answered), the reader stays on that page under the connection alert with every layer below it, with no message.
 A Back meanwhile reveals the next layer at once and sends nothing.
@@ -213,6 +232,7 @@ Its content appears with PTT's answer, whether that is the article, the board's 
 A failed open, including PTT showing that page again, slides the new page back out over that page, with the existing notice.
 With article-list easy reading off, a board's article list is not stacked and opens as before.
 Back or a new contact on a page PTT has answered ends its slide in place.
+A swipe right begun then leaves that page, also where the finger comes down beside the page's edge, on the strip it has yet to cover: what the finger is on is looked up once the page is in its place.
 A Back while a page opened from a board list (a board, a 目錄 folder, a class group or a 分類看板 root row) still loads ([#450](https://github.com/NoReasonKen/PttChrome/issues/450)) shows that board list again at once, as its live layer, whatever PTT is doing: the blank page slides back out, the open sends nothing more of its own (no Enter after the Back; a board's notes, pause screen and poll question are still answered with their checked keys), and PTT follows once the open settles.
 With no Enter sent PTT never left the list, and nothing is sent; once PTT shows the opened page and its session presents it, PTT's own Back from that page is sent; an open that fails, or PTT silent for the handoff bound (5 s), leaves the board list as a layer PTT did not follow, with its message.
 Meanwhile taps on the revealed list are remembered and further Backs reveal the pages below, as during any Back; nothing of the board left (its poll hint, the board list's busy or timeout message) shows over it.
@@ -225,6 +245,7 @@ The entry uses the article settle duration, to be calibrated on the device.
 A swipe right on a page still loading is that same Back ([#455](https://github.com/NoReasonKen/PttChrome/issues/455)), wherever the Back key leaves the open: a page opened from a board list, a board opened from the dashboard, an article opened from its list, and the next article opening under its veil, which moves with the page.
 It follows the exit's recognition, one-to-one movement, 0.5W threshold, fling and cancellation, with the page left beneath; there is no drawer.
 A drag begun while the page still slides in takes the page from where it is, and its release is judged by where the page is, not by how far the finger went.
+One begun beside its edge, on the strip that still shows the page beneath, is a drag of the page sliding in too.
 The open goes on untouched while the finger is down, and the page moves only with the finger:
 
 | Meanwhile | Under the finger | Released short | Released past the threshold |
@@ -261,7 +282,8 @@ Overlays and editable controls retain their own keyboard input.
 
 - Touch cancellation or a second contact restores the pre-drag state without applying ordinary release/fling rules.
 - An already open drawer adapts to rotation or available-area changes.
-- A size change during an active drawer drag cancels it and closes the drawer without exiting the article; a size change during an article exit drag or its settling cancels the exit without navigation.
+- A size change during an active drawer drag cancels it and closes the drawer without exiting the article; a size change during an article exit drag, or while the article slides back, puts the article in its place without navigation.
+  Once Back is made, a size change does not undo it: the revealed page adapts to the new size.
 - The kept list layer survives height-only changes, such as a mobile browser showing or hiding its address bar while the article scrolls.
   A width change (rotation) re-renders the kept layers from their stored frames at the new width, so the next exit still reveals them ([#35](https://github.com/NoReasonKen/PttChrome/issues/35)).
 - Leaving the original article closes the drawer and invalidates any ongoing drag.
@@ -355,7 +377,9 @@ Automated viewport checks do not establish that this underlying device behavior 
 `article_horizontal_gesture.js` supplies direction locking, net displacement and release decisions independently of DOM mounting.
 The current calibration is 16px radial direction-confirmation tolerance, a separate 10px drawer-tap tolerance, a 100ms velocity window, 0.65px/ms fling speed and 180ms settling; a stationary release contributes to the velocity window so a pause does not preserve an old fling.
 `navigation_stack.js` keeps the page stack (`page_stack.js`) for every level and the live layer of each lower page; features reach it only through `core.navigationStack`, created before the gestures and alive for the whole session ([#140](https://github.com/NoReasonKen/PttChrome/issues/140)).
-The handoff after release is its own object (`stack_handoff.js`): its legs and follow sends, timers, remembered action and layer bindings, closed when the real page takes over; a deleted search source kept shown is `stack_kept_source.js`.
+The handoff is its own object (`stack_handoff.js`), started as Back is made: its legs and follow sends, timers, remembered action and layer bindings, closed when the real page takes over.
+What PTT's Back waits for (the slide, an open still settling, PTT's screen) is a list of steps given to `Handoff.waitFor`.
+A deleted search source kept shown is `stack_kept_source.js`.
 Each lower page is a live layer: `stack_list_layer.js` renders an article list's or a board list's last frame with a second instance of the screen renderer, and `stack_home_layer.js` renders the home dashboard a second time over its controller's state.
 A page raised over the one beneath it is a `SlidingPage` (`sliding_page.js`), which slides by itself or, held, only follows a finger: `StackEntry` (an opening page) and `OpeningPage` (`opening_page.js`, the article a next article opens on, with its covers) hand their surfaces to the exit as a Back leaves them (`ArticleGestures._leaveDragged`, #455).
 The search sheet's board search at home (`board_search_bridge.js`) holds that copy as the pending page from the sheet's opening (`ArticleGestures.holdHomeLayer`) and, as the reader submits, names the board and starts the entry with the open's `OpenOwner` (`enterHomeLayer`, #452); once PTT's prompt is gone the board-search hold (#190) ends at once, handing the screen to the entry instead of waiting for the list.
@@ -383,8 +407,8 @@ The list layer is rendered by the same renderer with the same declared sizes, so
 
 The Android WebView can start a fling after a fast exit even when it filters out horizontal scroll updates.
 The next contact stops that fling, and Chromium can consume its long press before the page receives a context-menu event ([fling controller](https://chromium.googlesource.com/chromium/src/+/HEAD/components/input/fling_controller.cc)).
-At the end of a committed horizontal Back, the page asks a supporting Android host to stop the old fling with `WebView.flingScroll(0, 0)` before handing input to the lower page.
-The request belongs to the end of the slide because release can arrive before WebView starts the fling.
+At the end of a committed horizontal Back, the page asks a supporting Android host to stop the old fling with `WebView.flingScroll(0, 0)` twice: at the release, as the lower page opens to input, and at the end of the slide, because the release can arrive before WebView starts the fling.
+The second request is left out once the reader has touched the lower page, whose fling it would stop.
 Native vertical scrolling and selection continue using the browser's usual gesture handling.
 
 After horizontal intent is recognized, a non-passive single-contact `touchmove` handler cancels native scrolling as well.

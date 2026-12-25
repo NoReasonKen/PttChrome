@@ -270,11 +270,15 @@ test.each(["article_search", "article_shortcut_search"])(
   },
 );
 
-test.each(["list_session", "navigation_stack", "stack_handoff"])(
-  "src/js/%s.js selects the list page stack and search specs and the held list specs", name => {
-    writeSpecs([...stackSearch, ...heldList]);
+const duringSlide = ["mobile_article_exit", "mobile_stack_back_slide_input", "mobile_stack_tap"].map(name => ({
+  project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
+}));
+
+test.each([["list_session", []], ["navigation_stack", duringSlide], ["stack_handoff", duringSlide]])(
+  "src/js/%s.js selects the list page stack and search specs and the held list specs", (name, more) => {
+    writeSpecs([...stackSearch, ...heldList, ...more]);
     addFixture(`src/js/${name}.js`);
-    expect(selectOfflineSpecs(root)).toEqual([...heldList, ...stackSearch]);
+    expect(selectOfflineSpecs(root)).toEqual([...heldList, ...more, ...stackSearch]);
   },
 );
 
@@ -312,11 +316,12 @@ const loadingSwipe = ["mobile_board_open_back", "mobile_held_article_back_late_f
   project: "offline-mobile", spec: `tests/e2e/offline/${name}.offline.spec.js`,
 }));
 
-test.each(["article_gestures", "stack_entry", "sliding_page", "opening_page"])(
-  "src/js/%s.js selects exactly the loading page swipe specs", name => {
-    writeSpecs(loadingSwipe);
+test.each([["article_gestures", duringSlide], ["stack_entry", []], ["sliding_page", []], ["opening_page", []]])(
+  "src/js/%s.js selects exactly the loading page swipe specs", (name, more) => {
+    const expected = [...more, ...loadingSwipe];
+    writeSpecs(expected);
     addFixture(`src/js/${name}.js`);
-    expect(selectOfflineSpecs(root)).toEqual(loadingSwipe);
+    expect(selectOfflineSpecs(root)).toEqual(expected);
   },
 );
 
@@ -369,11 +374,11 @@ test("src/js/term_view.js selects the floating tools specs and the poll hint spe
 });
 
 test("a change touching two source groups requires both without duplicates", () => {
-  writeSpecs([...stackSearch, ...heldList, ...mobileKeyboard]);
+  writeSpecs([...stackSearch, ...heldList, ...duringSlide, ...mobileKeyboard]);
   addFixture("src/js/navigation_stack.js");
   addFixture("src/js/mobile_layout.js");
   const required = requiredOfflineSpecs(root);
-  expect(required).toEqual([...heldList, ...stackSearch, ...mobileKeyboard]);
+  expect(required).toEqual([...heldList, ...duringSlide, ...stackSearch, ...mobileKeyboard]);
   expect(selectOfflineSpecs(root, [stackSearch[0]])).toEqual(required);
 });
 

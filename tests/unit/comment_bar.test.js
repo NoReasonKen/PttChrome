@@ -132,6 +132,7 @@ function makeCore(opts = {}) {
 let store;
 beforeEach(() => {
   store = new Map();
+  vi.stubGlobal("getComputedStyle", () => ({ translate: "none" }));
   vi.stubGlobal("window", {
     innerHeight: 600,
     addEventListener: () => {},
@@ -189,7 +190,8 @@ describe("CommentBar：何時出現、畫在哪", () => {
   // shown before PTT presents it.
   test.each([
     ["a digest item", { listSession: { gemArticleShown: () => true } }],
-    ["a digest item's layer", { navigationStack: { showsArticleLayer: () => true, showsGemArticleLayer: () => true } }],
+    ["a digest item's layer", { navigationStack: { showsArticleLayer: () => true, layerTakesComment: () => false } }],
+    ["a list revealed by Back while PTT still shows the article", { navigationStack: { showsArticleLayer: () => false, handingOff: true } }],
   ])("%s ⇒ 不出現", (_l, opts) => {
     const { bar, settle } = makeCore(opts);
     settle();
@@ -198,7 +200,7 @@ describe("CommentBar：何時出現、畫在哪", () => {
   });
   test("a board article's layer ⇒ 出現", () => {
     const { bar, settle } = makeCore({
-      lines: [], navigationStack: { showsArticleLayer: () => true, showsGemArticleLayer: () => false }
+      lines: [], navigationStack: { showsArticleLayer: () => true, layerTakesComment: () => true }
     });
     settle();
     expect(bar.state.visible).toBe(true);

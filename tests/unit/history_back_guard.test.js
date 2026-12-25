@@ -37,6 +37,10 @@ function makeWin() {
         w.calls.push(["go", n]);
         w.went.push(n);
       },
+      replaceState(state) {
+        w.calls.push(["replace", state]);
+        w.history.state = state;
+      },
     },
     addEventListener(type, fn) {
       (listeners[type] = listeners[type] || []).push(fn);
@@ -119,6 +123,14 @@ function makeNavigation({ currentIndex = 1, canGoForward = true } = {}) {
         .forEach((fn) =>
           fn({ navigationType: "traverse", destination: { index } })
         );
+    },
+    // A link's `#…`, by location.replace ('replace') or location.hash ('push').
+    link(navigationType) {
+      navListeners.slice().forEach((fn) => fn({ navigationType, hashChange: true }));
+    },
+    // history.replaceState, as the address bar follows the article read.
+    replaceState() {
+      navListeners.slice().forEach((fn) => fn({ navigationType: "replace", hashChange: false }));
     },
   };
 }
@@ -431,6 +443,59 @@ describe("多階返回放行", () => {
     // 上面設了 passThrough；再送一個非 traverse 不該把它清掉也不該再設一次
     t.back();
     expect(t.keys).toHaveLength(0);
+  });
+});
+
+// A link's `#Board/AID` fires popstate as a Back does, its entry without a state.
+// real-input: tests/e2e/offline/mobile_jump_list_unread.offline.spec.js
+describe("a link opened in the page", () => {
+  const open = (t, nav, type) => {
+    nav.link(type);
+    t.win.history.state = null;
+    t.back();
+  };
+
+  test.each(["replace", "push"])("%s: is no Back, and its entry becomes the sentinel", (type) => {
+    const nav = makeNavigation();
+    const t = setup({ navigation: nav });
+    t.activate();
+    open(t, nav, type);
+    expect(t.keys).toEqual([]);
+    expect(t.hints).toEqual([]);
+    expect(t.guard.isArmed()).toBe(true);
+    expect(t.win.history.state).toEqual({ pttchromeBackGuard: 2 });
+    // The next Back leaves that entry, for the one under it.
+    nav.traverseTo(0);
+    t.back(type === "push" ? { pttchromeBackGuard: 1 } : null);
+    expect(t.keys).toEqual(["ArrowLeft"]);
+  });
+
+  test("closes a sheet open over the page it leaves", () => {
+    const nav = makeNavigation();
+    const t = setup({ navigation: nav });
+    t.app.dismissTopSheet = vi.fn(() => true);
+    t.activate();
+    open(t, nav, "replace");
+    expect(t.app.dismissTopSheet).toHaveBeenCalledTimes(1);
+    expect(t.keys).toEqual([]);
+  });
+
+  test("the address bar changing between a Back and its popstate leaves it a Back", () => {
+    const nav = makeNavigation();
+    const t = setup({ navigation: nav });
+    t.activate();
+    nav.traverseTo(0);
+    nav.replaceState();
+    t.back();
+    expect(t.keys).toEqual(["ArrowLeft"]);
+  });
+
+  test("before the reader has touched the page nothing is stacked", () => {
+    const nav = makeNavigation();
+    const t = setup({ navigation: nav });
+    open(t, nav, "replace");
+    expect(t.win.calls).toEqual([]);
+    expect(t.keys).toEqual([]);
   });
 });
 

@@ -12,6 +12,7 @@
 // 送出期間長推文會切進 functionMode（原生鏡像），列跟著收起，送完回到好讀再出現。
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { stripNonBig5, splitPushSegments } from './long_push';
+import { screenBox } from './stack_motion';
 
 export const COMMENT_BAR_ID = 'commentBar';
 // 列高（CSS px）。終端機累積頁尾端要多留這麼高的空白，最後一列才捲得出列的下面
@@ -184,7 +185,11 @@ CommentBar.prototype = {
     // A digest item (#325) is a read-only copy of a post in gem.c's pager,
     // which takes no push: no bar over it, live or shown from its layer.
     const stack = core.navigationStack;
-    if (stack?.showsArticleLayer?.()) return !stack.showsGemArticleLayer?.();
+    // The bar shows only while a comment written on it goes out.
+    if (stack?.showsArticleLayer?.()) return stack.layerTakesComment();
+    // Any other page a Back revealed (#459): the article PTT may still show is
+    // the one left, sliding away or off the screen.
+    if (stack?.handingOff) return false;
     if (core.listSession?.gemArticleShown?.()) return false;
     return !!(buf && buf.pageState === 3 && er && er._enabled && !er._functionMode && (buf.pageLines || []).length);
   },
@@ -199,7 +204,8 @@ CommentBar.prototype = {
     if (footer && typeof footer.getBoundingClientRect === 'function' && window.getComputedStyle(footer).display !== 'none')
       footerTop = footer.getBoundingClientRect().top;
     return commentBarGeometry({
-      mainRect: main.getBoundingClientRect(),
+      // Where the page belongs: it may be sliding away or in.
+      mainRect: screenBox(main),
       footerTop: footerTop,
       innerHeight: window.innerHeight,
       bottomInset: view.keyboardInset,

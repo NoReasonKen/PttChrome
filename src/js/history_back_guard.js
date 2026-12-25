@@ -67,6 +67,9 @@ export function installHistoryBackGuard(app, win, opts) {
   // 只累計「我們用不到的 back」（見坑 5）。
   let lastBlockedAt = 0;
   let activated = false;
+  // The popstate to come is a link's, not a Back's. Never set without the
+  // Navigation API, where every popstate counts as a Back.
+  let link = false;
   let viewerOpen = false;
   let viewerSentinel = false;
   let retiringViewerSentinel = null;
@@ -196,7 +199,12 @@ export function installHistoryBackGuard(app, win, opts) {
   // 「退五層」⇒ 有 Navigation API（Chrome/Edge/Firefox 都有）時用 index 差算
   // delta，一次跳多層就整個放行不接管。沒有這個 API 的引擎照吃一層。
   function onNavigate(e) {
-    if (!e || e.navigationType !== 'traverse') return;
+    if (!e) return;
+    // The address bar's own replaceState (no `hashChange`) can come between a
+    // Back and its popstate, and says nothing about it.
+    if (e.navigationType === 'traverse') link = false;
+    else if (e.hashChange) link = true;
+    if (e.navigationType !== 'traverse') return;
     const nav = w.navigation;
     const from = nav && nav.currentEntry ? nav.currentEntry.index : null;
     const to = e.destination ? e.destination.index : null;
@@ -204,7 +212,24 @@ export function installHistoryBackGuard(app, win, opts) {
     if (to - from < -1) passThrough = true;
   }
 
+  // A link opened in this page (`#Board/AID`, android_bridge.js) fires popstate
+  // too, and is no Back. Its entry stands where the sentinel did, or above it,
+  // and becomes the sentinel. A sheet open over the page left closes with it.
+  function onLink() {
+    link = false;
+    if (!armed || !gateOn()) return;
+    const st = { pttchromeBackGuard: ++seq };
+    try {
+      w.history.replaceState(st, '');
+      myId = st.pttchromeBackGuard;
+    } catch (e) {
+      armed = false;
+    }
+    if (app.dismissTopSheet) app.dismissTopSheet();
+  }
+
   function onPopState(e) {
+    if (link) return onLink();
     if (retiringViewerSentinel) {
       retiringViewerSentinel = null;
       armForCurrentContext();

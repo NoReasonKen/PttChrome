@@ -146,9 +146,6 @@ for (const [how, open] of Object.entries(OPENS)) {
     });
 
   test(`${how}, PTT 1 s an answer: Back right after the tap shows the dashboard at once, and PTT follows`, async ({ page }) => {
-    // #518: at 300 ms an answer or slower a stray `N⏎` follows PTT's Back from
-    // the class root, and opens a group. Remove this line with its fix.
-    if (how === '分組討論區') test.fail();
     const left = await boot(page, how);
     await setLatency(page, 1000);
     await watchPages(page);

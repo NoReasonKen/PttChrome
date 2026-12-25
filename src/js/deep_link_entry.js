@@ -47,7 +47,8 @@ export function installDeepLink(app, win) {
     app.deepLinkController.request(target);
     if (w.history && w.history.replaceState) {
       try {
-        w.history.replaceState(null, '', stripDeepLink(href));
+        // The entry keeps its state: it is history_back_guard's sentinel.
+        w.history.replaceState(w.history.state, '', stripDeepLink(href));
       } catch (e) {
         // file:// 之類 replaceState 會 throw —— 跳轉本身不受影響，別擋住它。
       }

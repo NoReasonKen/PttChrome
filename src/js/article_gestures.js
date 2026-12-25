@@ -9,7 +9,7 @@ import { ArticleHorizontalGesture, ARTICLE_TAP_SLOP } from './article_horizontal
 import { PAGE } from './page_stack';
 import { StackEntry } from './stack_entry';
 import { OpeningPage, raiseCovers } from './opening_page';
-import { createUnderlay, holdSurfaces, raiseSurfaces, releaseSurfaces, paintSurfaces, slideDuration, freezeScroll, pageArea } from './stack_motion';
+import { createUnderlay, holdSurfaces, raiseSurfaces, releaseSurfaces, paintSurfaces, slideDuration, freezeScroll, pageArea, screenBox } from './stack_motion';
 import { STACK_NOTICE_MS, FrozenScreenLayer } from './stack_layer';
 import { cloneRow } from './comment_parse';
 import { isMainMenuRow } from './page_route';
@@ -54,17 +54,17 @@ export class ArticleGestures {
     this.frame = null;
     this.timer = null;
     this.suppressClickUntil = 0;
-    // The contact on a page a Back key left from under it (leaveHeld): its
-    // lift is no tap on the page shown since.
+    // The contact on a page that Back has left, on it when a Back key left
+    // it (leaveHeld) or made while it slides away: it acts on nothing, and
+    // its lift is no tap on the page shown since.
     this.leftUnder = null;
     this.tap = null;
     this.entry = null;
     // The article a next article opens on, while a swipe moves it or it
     // slides back (#455, opening_page.js); null otherwise.
     this.opening = null;
-    // Backs made during a committed exit slide, before its handoff starts;
-    // null while no exit is committing.
-    this.backsDuringSlide = null;
+    // The slide of the page left, away or back into place, until it ends.
+    this.exitTimer = null;
     // The next article's veil slides with a held article's exit (#361).
     this.exitVeil = false;
     // The open a Back left while its page loaded (#450, open_owner.js), from
@@ -106,6 +106,7 @@ export class ArticleGestures {
       this.diag.log('clickSuppressed', event);
     }, true);
     this._listen(window, 'contextmenu', event => {
+      if (this.leftUnder != null) return this._consume(event);
       if (this.track?.gesture.operation || this.opened) {
         const reason = this.track?.gesture.operation ? 'gesture' : 'drawer-open';
         this._consume(event);
@@ -196,8 +197,7 @@ export class ArticleGestures {
     this.opening?.sync();
     const available = this.available() || this.mailSwipeable();
     this._updateSwipeable(available);
-    const { board, author, title } = articleIdentity(this.core);
-    const identity = [board, author, title, this.core.easyReading?._articleKey].join('\n');
+    const identity = this._shownIdentity();
     // A list being swiped or left stays while it can be left: its own paging
     // redraws the screen meanwhile.
     // During a handoff the page shown is the revealed one, whatever PTT draws
@@ -216,6 +216,12 @@ export class ArticleGestures {
         !available || (this.identity && identity !== this.identity);
     if (lost) this.close(true);
     this.identity = identity;
+  }
+
+  // The article PTT shows, to tell it from another.
+  _shownIdentity() {
+    const { board, author, title } = articleIdentity(this.core);
+    return [board, author, title, this.core.easyReading?._articleKey].join('\n');
   }
 
   // The browser leaves horizontal moves on the real screen to a swipe while
@@ -240,8 +246,14 @@ export class ArticleGestures {
       this.leftUnder = null;
     }
     if (event.pointerType !== 'touch') return;
+    // The page sliding away, left or blank after a failed open, takes nothing.
+    if (this._slidingOut()?.some(({ node }) => node.contains(event.target))) {
+      if (event.isPrimary) this.leftUnder = event.pointerId;
+      return;
+    }
     // A second finger lets go of the page the first is on.
     if (this.track?.loading) return this._cancel();
+    if (event.isPrimary) this._landBack();
     this.entry?.land();
     if (this.entry) return this._startOnLoading(event, this.entry);
     if (this.stack.handingOff) return this._startOnLayer(event);
@@ -252,31 +264,72 @@ export class ArticleGestures {
     if (this._openingLeaveable()) return this._startOnLoading(event, null);
     this.opening?.land();
     const level = this._swipeLevel();
-    if (!event.isPrimary || !level || this._otherModalOpen() || this.exitSettling) return;
+    if (!event.isPrimary || !level || this._otherModalOpen()) return;
     if (this.settling) {
       if (!this.opened || !this.root) return;
       // A fresh contact is intentional input, unlike the opening drag's release.
       this._finishDrawerSettle(true);
     }
-    const target = event.target;
+    const target = this._under(event);
     // A held article shows on its hold's cover, over the real screen.
     const held = level === PAGE.ARTICLE && !this.opened && this._heldLeaveable();
     const surface = held ? this.core.articleHold.cover?.el : this.core.view.mainDisplay;
     if (!this.opened && (!surface?.contains(target) || target.closest(EXCLUDED))) return;
     if (!this.opened && (this.core.mobileSelectMode || !window.getSelection().isCollapsed)) return;
     const width = window.innerWidth;
+    // A held article's cover, and what the finger touched beside a page
+    // landed under it, are outside the real screen, whose native scrolling
+    // the swipe stops (_setNativeTouchMove).
+    const touched = this.opened || this.core.view.mainDisplay.contains(event.target) ? null : event.target;
     this.track = {
       id: event.pointerId,
       level,
       held,
-      touched: held ? surface : null,
+      touched,
       gesture: new ArticleHorizontalGesture({
         width, opened: this.opened, allowExit: true, allowOpen: level === PAGE.ARTICLE && this.available(), x: event.clientX, y: event.clientY, t: event.timeStamp
       })
     };
-    // The cover is outside the real screen, whose native scrolling the
-    // swipe stops (_setNativeTouchMove).
-    if (held) surface.addEventListener('touchmove', this._nativeTouchMove, { capture: true, passive: false });
+    touched?.addEventListener('touchmove', this._nativeTouchMove, { capture: true, passive: false });
+  }
+
+  // What a contact that has just come down is on. A page still sliding is put
+  // in its place first (entry.land, opening.land, _landBack, _finishLayerExit),
+  // and `event.target` is what was there before: beside a page not yet there,
+  // the page below.
+  _under(event) {
+    return document.elementFromPoint(event.clientX, event.clientY) || event.target;
+  }
+
+  // Whether a contact is on the page `surface`, which still slides: on it, or
+  // on the strip where it has yet to arrive. The page below takes no touch
+  // there, so the contact goes to what holds them both.
+  _onSliding(surface, event) {
+    if (surface.contains(event.target)) return true;
+    const box = screenBox(surface);
+    return event.target.contains(surface) && event.clientX >= box.left && event.clientX < box.right &&
+      event.clientY >= box.top && event.clientY < box.bottom;
+  }
+
+  // The surfaces of a page on its way out by itself, or null: the one a Back
+  // left, or a loading page whose open failed.
+  _slidingOut() {
+    if (this.stack.handingOff && this.exitTimer != null) return this.exitSurfaces;
+    return this.entry?.state === 'failed' && !this.entry.held ? this.entry.surfaces : null;
+  }
+
+  // Input meets a page sliding back into place after a short swipe, or the
+  // page under a failed open's (#459): the slide ends at once, and the input
+  // is on the page that shows.
+  _landBack() {
+    if (this.entry?.state === 'failed' && !this.entry.held) this.entry.end();
+    else if (this.exitSettling && !this.stack.handingOff) this._removeExit();
+  }
+
+  // A tap has acted as the finger lifted: the click that may follow is not
+  // another.
+  skipClick() {
+    this.suppressClickUntil = performance.now() + 400;
   }
 
   // A page revealed during a handoff is the page (#119): a swipe right on it
@@ -285,10 +338,10 @@ export class ArticleGestures {
   // whose actions wait for the real page to take over.
   _startOnLayer(event) {
     if (this.track) return this._cancel();
-    // The contact lands on the page the finished swipe shows, which was not
-    // usable when it was made; its touch events still go to what it touched.
+    // The contact lands on the page the finished swipe shows, or the one a
+    // short swipe leaves in place; its touch events still go to what it touched.
     const finished = this._finishLayerExit();
-    const target = finished ? document.elementFromPoint(event.clientX, event.clientY) : event.target;
+    const target = this._under(event);
     const layer = this.stack.shownLayer();
     if (!layer || !event.isPrimary || !easyReadingOn(readValuesWithDefault()) || this._otherModalOpen()) return;
     if (this.settling) {
@@ -324,8 +377,8 @@ export class ArticleGestures {
     if (entry && !(entry.loading && entry.owner)) return;
     const main = this.core.view.mainDisplay;
     const surface = entry ? main : this.core.nextArticle.veilShown() || this.core.articleHold?.cover?.el || main;
-    if (!surface.contains(event.target)) return;
-    const touched = surface === main ? null : surface;
+    if (!this._onSliding(surface, event)) return;
+    const touched = main.contains(event.target) ? null : event.target;
     this.track = {
       id: event.pointerId,
       level: null,
@@ -427,19 +480,19 @@ export class ArticleGestures {
     const track = this.track;
     if (event.pointerId === this.leftUnder) {
       this.leftUnder = null;
-      this.suppressClickUntil = performance.now() + 400;
+      this.skipClick();
     }
     if (!track || event.pointerId !== track.id) return;
     this._dropTrack();
     if (!track.gesture.operation) {
       if (this.opened && track.gesture.axis) {
         this._consume(event);
-        this.suppressClickUntil = performance.now() + 400;
+        this.skipClick();
       }
       return;
     }
     this._consume(event);
-    this.suppressClickUntil = performance.now() + 400;
+    this.skipClick();
     const result = track.gesture.release(event.timeStamp, canceled);
     if (track.loading) return result.exit ? this._leaveDragged({ fromSwipe: true }) : (this.entry || this.opening)?.letGo();
     if (track.gesture.operation === 'exit') {
@@ -455,7 +508,7 @@ export class ArticleGestures {
     const operation = track.gesture.operation;
     this._dropTrack();
     if (!operation) return;
-    this.suppressClickUntil = performance.now() + 400;
+    this.skipClick();
     if (track.loading) return (this.entry || this.opening)?.letGo();
     if (operation === 'exit') return track.layer ? this._settleLayerExit(false) : this._settleExit(false);
     this._settle(opened);
@@ -473,8 +526,11 @@ export class ArticleGestures {
     const next = this.stack.nextReveal();
     const underlay = createUnderlay(this.core, next?.layer || null, next?.title || '', next?.appBar || null);
     const surfaces = [...raiseSurfaces([this.exitUnderlay]), ...raiseSurfaces([layer.el])];
-    // The layer paints over its own App Bar's underlay.
-    layer.el.style.zIndex = '153';
+    // The layer paints over its own App Bar's underlay; both stay under the
+    // page a Back left while it still slides away.
+    const over = this.exitTimer != null;
+    if (over) this.exitUnderlay.style.zIndex = '3';
+    layer.el.style.zIndex = over ? '4' : '153';
     freezeScroll(layer.el);
     this.layerExit = { layer, below: next?.layer || null, underlay, surfaces, timer: null, release: this.stack.holdSwap() };
   }
@@ -496,11 +552,12 @@ export class ArticleGestures {
   }
 
   // A committed swipe still sliding away is a Back already made: it counts
-  // before any input that follows it, so a second Back is never absorbed.
+  // before any input that follows it, so a second Back is never absorbed. One
+  // sliding back is in its place at once.
   _finishLayerExit() {
     const exit = this.layerExit;
-    if (!exit?.committed) return false;
-    this._dropLayerExit(this.stack.shownLayer() === exit.layer);
+    if (exit?.timer == null) return false;
+    this._dropLayerExit(exit.committed && this.stack.shownLayer() === exit.layer);
     return true;
   }
 
@@ -654,7 +711,7 @@ export class ArticleGestures {
   _endPages() {
     if (this.track?.loading && this.track.gesture.operation) {
       this._dropTrack();
-      this.suppressClickUntil = performance.now() + 400;
+      this.skipClick();
     }
     this.entry?.end();
     this.opening?.end();
@@ -666,10 +723,10 @@ export class ArticleGestures {
     return true;
   }
 
-  // A leave is on its way to PTT, from the committed slide on: other input
-  // waits for the swap.
+  // A leave is on its way to PTT, from the moment Back is made (#459): other
+  // input waits for the swap.
   holdsInput() {
-    return (this.stack.handingOff || this.backsDuringSlide != null) && !this.sendingBack && !this.stack.loginOnTop();
+    return this.stack.handingOff && !this.sendingBack && !this.stack.loginOnTop();
   }
 
   // The exit's own modal must not block keys on the revealed page. A drawer
@@ -679,13 +736,12 @@ export class ArticleGestures {
   }
 
   // A Back made meanwhile reveals the next lower page at once, and PTT follows
-  // it (#125); one made during the slide does so once the leave is sent. A
-  // drawer open on the revealed page closes first, as a sheet does.
+  // it (#125). A drawer open on the revealed page closes first, as a sheet does.
   backDuringHandoff() {
     if (this.stack.loginOnTop()) return;
     if (this.root) return this.close();
     this._finishLayerExit();
-    if (!this.stack.backDuringHandoff() && this.backsDuringSlide != null) this.backsDuringSlide++;
+    this.stack.backDuringHandoff();
   }
 
   // The inbox's new-mail item opens the mailbox from the shown page (#325):
@@ -757,6 +813,7 @@ export class ArticleGestures {
     if (!isPlainBack(event)) return false;
     // PTT's login screens on top take no Back: the login finishes or fails.
     if (this.stack.loginOnTop()) return true;
+    this._landBack();
     this.entry?.land();
     if (this.sendingBack || this.stack.handingOff || this.entry || this.track || this.exitUnderlay || this.root) return false;
     return !this._otherModalOpen() && this._leaveShown();
@@ -795,7 +852,9 @@ export class ArticleGestures {
   // veil slides away with it. A finger on a page whose open is under way
   // (#455) does not hold up the Back. Returns whether it left.
   leaveHeld() {
-    if (this.sendingBack || this.stack.handingOff || this.exitUnderlay || this.root || this._otherModalOpen()) return false;
+    if (this.sendingBack || this.stack.handingOff) return false;
+    this._landBack();
+    if (this.exitUnderlay || this.root || this._otherModalOpen()) return false;
     if (this.track) {
       if (!this.track.loading) return false;
       const dragged = !!this.track.gesture.operation;
@@ -902,83 +961,85 @@ export class ArticleGestures {
     paintSurfaces(this.exitSurfaces || [], distance);
   }
 
+  // The exit goes on by itself: the page back into its place, or, once
+  // `commit`, the Back it makes.
   _settleExit(commit, { fromSwipe = false } = {}) {
     if (!this.exitUnderlay) return;
     this._stopMotion();
+    if (commit) return this._handoff(fromSwipe);
     this.exitSettling = true;
-    const identity = this.identity;
+    this._slideExit(0, () => this._removeExit());
+  }
+
+  _slideExit(distance, done) {
     const duration = slideDuration();
-    this.backsDuringSlide = commit ? 0 : null;
     for (const { node } of this.exitSurfaces) node.style.transition = `translate ${duration}ms ease-out`;
-    this._paintExit(commit ? window.innerWidth : 0);
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      // The veil slid away with the page (#361).
-      if (this.exitVeil) this.core.nextArticle?.releaseVeil?.();
-      this.exitVeil = false;
-      this._afterSlide(commit, identity, fromSwipe);
+    this._paintExit(distance);
+    clearTimeout(this.exitTimer);
+    this.exitTimer = setTimeout(() => {
+      this.exitTimer = null;
+      done();
     }, duration);
   }
 
-  // The slide has ended: the page left hands over to the one revealed (or
-  // comes back, the exit cancelled or no longer valid).
-  _afterSlide(commit, identity, fromSwipe) {
-    const backsDuringSlide = this.backsDuringSlide || 0;
-    this.backsDuringSlide = null;
-    const valid = commit && (this.exitOwner ? !!this.core.conn?.isConnected
-      : this.exitHeld ? !!this.core.articleHold?.layerBelow()
-        : this._leaveable(this.exitLevel) && identity === this.identity);
-    if (valid) {
-      // The WebView starts its fling after release, even when horizontal
-      // scrolling was filtered out. Stop it as the lower page opens to
-      // input, so the next tap or long press need not stop it.
-      if (fromSwipe) stopAndroidFling();
-      // The held article's list, read before the handoff hides its layer
-      // from the hold (_sendHeldBack). Whether PTT shows it is read once
-      // PTT's screen has settled (_deferHeldBack), or once the open left has
-      // (exitOpen, _sendAfterOpen).
-      this.exitBelow = this.exitHeld ? this.core.articleHold?.layerBelow() || null : null;
-      this._handoff(backsDuringSlide);
-    }
-    else this._removeExit();
-  }
-
-  // The article stays off screen over the revealed list, or the dark fallback,
-  // until the real list is presented (#20, #28). `backsDuringSlide` made during the
-  // slide reveal further once the handoff is under way (#125).
-  _handoff(backsDuringSlide) {
-    const owner = this.exitOwner || this.exitOpen;
-    const sent = this.stack.begin({
+  // Back is made (#459): the page revealed is live from here on, its taps and
+  // keys remembered, while the page left slides away. PTT is sent its Back
+  // once that page is gone and whatever else it waits for is over. The page
+  // left then stays off screen over the revealed one, or the dark fallback,
+  // until the real page is presented (#20, #28).
+  _handoff(fromSwipe) {
+    // The WebView starts its fling after release, even when horizontal
+    // scrolling was filtered out. Stopped here, the next tap or long press
+    // need not stop it; _afterSlide stops one that starts later.
+    if (fromSwipe) stopAndroidFling();
+    // The held article's list, read before the handoff hides its layer from
+    // the hold (_sendHeldBack). Whether PTT shows it is read later (_awaitPtt).
+    this.exitBelow = this.exitHeld ? this.core.articleHold?.layerBelow() || null : null;
+    const identity = this._shownIdentity();
+    this.stack.begin({
       level: this.exitLevel,
-      send: owner ? () => this._deferBack(owner)
-        : this.exitHeld ? () => this._deferHeldBack()
-        : (jumpBack, revealed) => this._sendBack(this.exitLevel, jumpBack, revealed),
+      sliding: true,
+      waitFor: [
+        next => this._slideExit(window.innerWidth, () => this._afterSlide(next, fromSwipe)),
+        next => this._awaitPtt(next, identity)
+      ],
+      send: (jumpBack, revealed) => this._sendBack(this.exitLevel, jumpBack, revealed),
       cancel: () => this._settleExit(false),
       ...this._handoffParts()
     });
-    for (let i = 0; sent && i < backsDuringSlide; i++) this.stack.backDuringHandoff();
   }
 
-  // The Back from an open left while loading (#450), or from the article a
-  // next article's open was left over (#454), waits for that open to settle;
-  // the revealed page is live meanwhile (Handoff#deferSend): taps on it are
-  // remembered and further Backs reveal deeper.
-  _deferBack(owner) {
+  // The page left is off the screen.
+  _afterSlide(next, fromSwipe) {
     const h = this.stack.handoff;
-    h.deferSend();
-    owner.whenAbandonSettled(result => setTimeout(() => this._sendAfterOpen(h, owner, result)));
-    return true;
+    // The veil slid away with the page (#361).
+    if (this.exitVeil) this.core.nextArticle?.releaseVeil?.();
+    this.exitVeil = false;
+    // Not once the reader has touched the revealed page: the fling is its own.
+    if (fromSwipe && !h?.touchedLayer) stopAndroidFling();
+    h?.slidAway();
+    next();
   }
 
-  // The Back from an article held over its list goes from the screen PTT shows
-  // (_heldBackFrom), read once it has settled: an answer of PTT's may still be
-  // on its way into the screen as the slide ends (#433).
-  _deferHeldBack() {
+  // What PTT's Back waits for once the page left has slid away. An open left
+  // while loading (#450), or the article a next article's open was left over
+  // (#454), is over once that open has settled. An article held over its list goes
+  // from the screen PTT shows (_heldBackFrom), read once it has settled: an
+  // answer of PTT's may still be on its way into the screen (#433). Any other
+  // page must still be the one PTT shows, or PTT's Back would leave another:
+  // no key is guessed then, and the revealed page stays as one PTT did not
+  // follow. After a reconnect PTT is brought there from any screen.
+  _awaitPtt(next, identity) {
     const h = this.stack.handoff;
-    const below = this.exitBelow;
-    h.deferSend();
-    this.core.buf.whenSettled(() => this._sendAfterOpen(h, null, { on: this.core.articleHold.listBelow(below) ? 'left' : 'elsewhere' }));
-    return true;
+    const owner = this.exitOwner || this.exitOpen;
+    if (owner) return void owner.whenAbandonSettled(result => setTimeout(() => this._sendAfterOpen(h, owner, result, next)));
+    if (this.exitHeld) {
+      const below = this.exitBelow;
+      return this.core.buf.whenSettled(() =>
+        this._sendAfterOpen(h, null, { on: this.core.articleHold.listBelow(below) ? 'left' : 'elsewhere' }, next));
+    }
+    if (h.routed || (this._leaveable(this.exitLevel) && identity === this._shownIdentity())) return next();
+    h.openFailed();
   }
 
   // The open left has settled: PTT never left the page revealed, which its
@@ -988,23 +1049,24 @@ export class ArticleGestures {
   // PTT has shown (_sendHeldBack): no key when PTT shows that list, the box's
   // one key over it, else the list's page address. Its hold lifts either way,
   // also when the layer has stalled meanwhile: the revealed list stays, and a
-  // pull to refresh brings PTT to it.
-  _sendAfterOpen(h, owner, result) {
+  // pull to refresh brings PTT to it. A hold that ended meanwhile leaves
+  // nothing known.
+  _sendAfterOpen(h, owner, result, next) {
     if (this.stack.handoff !== h) return;
-    const unknown = result.on === 'failed';
+    const unknown = result.on === 'failed' || (this.exitHeld && !this.core.articleHold.held);
     if (this.exitHeld && (h.stalled || unknown)) this.core.articleHold.leaveToList();
     if (!h.deferred || h.stalled) return;
     if (unknown) return h.openFailed();
     if (this.exitHeld) {
       this._heldBackFrom(result.on === 'left');
-      return h.sendReady(() => this._sendBack(PAGE.ARTICLE));
+      return next(() => this._sendBack(PAGE.ARTICLE));
     }
     if (result.on === 'opened') {
       this.exitLevel = h.level = result.kind;
       if (result.kind === PAGE.ARTICLE) h.leavesArticle();
-      return h.sendReady(() => this._sendBack(result.kind));
+      return next(() => this._sendBack(result.kind));
     }
-    h.sendReady(() => {
+    next(() => {
       owner.resumeLeft();
       return true;
     });
@@ -1043,7 +1105,8 @@ export class ArticleGestures {
         ? listRouter(core).run(jumpBack)
         : jumpBack
           ? !!core.aidNavigation?.backToLayer(jumpBack, revealed)
-          : core.sendNavKeyAsUser('ArrowLeft');
+          // A sheet opened since Back was made does not hold it (#459).
+          : core.sendNavKeyAsUser('ArrowLeft', { overModal: true });
     } finally {
       this.sendingBack = false;
       record.end(bookmark, sent ? 'done' : 'cancel');
@@ -1142,7 +1205,8 @@ export class ArticleGestures {
     if (!this.exitUnderlay) return;
     // A drawer opened on the revealed page owns the motion from then on.
     if (!this.root) this._stopMotion();
-    this.backsDuringSlide = null;
+    clearTimeout(this.exitTimer);
+    this.exitTimer = null;
     if (!this.stack.handingOff) {
       const layer = this.stack.revealable();
       if (layer?.prepare) layer.prepare();
@@ -1191,7 +1255,7 @@ export class ArticleGestures {
       const button = tap.target.closest?.('[data-article-shortcut]');
       if (button ? !button.contains(event.target) : tap.target !== this.root || event.target !== this.root || this.settling) return;
       this._consume(event);
-      this.suppressClickUntil = performance.now() + 400;
+      this.skipClick();
       this.diag.log('tapUp', event, { action: button?.getAttribute('data-article-shortcut') || null });
       if (button) this._runShortcut(ACTIONS.find(action => action.key === button.getAttribute('data-article-shortcut')));
       else this.close();
@@ -1322,8 +1386,9 @@ export class ArticleGestures {
 
   // Kept layers survive resizing: a revealed layer re-renders at the new
   // width when it is shown (fitViewport). A handoff keeps its swipes and
-  // drawer.
+  // drawer, and the page left stays clear of the new width.
   _resize() {
+    if (this.stack.handingOff) this._paintExit(window.innerWidth);
     if (!this.stack.handingOff && !this.exitOwner && (this.track || this.exitUnderlay)) this.close(true);
     else if (this.root) {
       this._geometry();
