@@ -12,6 +12,12 @@ import { setUsable, STACK_NOTICE_MS } from './stack_layer';
 import { PAGE } from './page_stack';
 
 const BOARD_ENTRY = '[data-home-board], [data-home-recent]';
+// The buttons that open a page of their own, and the dashboard's method.
+const PAGE_ENTRIES = {
+  '[data-home-mail]': 'openMail',
+  '[data-home-users]': 'openUsers',
+  '[data-home-board-groups]': 'openBoardGroups'
+};
 
 function boardOf(entry) {
   return entry.getAttribute('data-home-board') ?? entry.getAttribute('data-home-recent');
@@ -89,10 +95,12 @@ export class StackHomeLayer {
     setUsable(this.el, false);
   }
 
-  // The board a tap on `target` chooses, or null.
+  // The board, or the page's button (#474), a tap on `target` chooses, or null.
   tapOf(target) {
     const entry = target.closest?.(BOARD_ENTRY);
-    return entry ? { board: boardOf(entry) } : null;
+    if (entry) return { board: boardOf(entry) };
+    const button = Object.keys(PAGE_ENTRIES).find(selector => target.closest?.(selector));
+    return button ? { open: PAGE_ENTRIES[button] } : null;
   }
 
   // Put the real dashboard at this layer's reading position. It is also the
@@ -109,6 +117,7 @@ export class StackHomeLayer {
   // dashboard's own notice.
   openTapped(core, id) {
     const home = core.homeDashboard;
+    if (id.open) return void home[id.open]();
     const shown = [...(home.rootElement()?.querySelectorAll(BOARD_ENTRY) || [])].some(entry => boardOf(entry) === id.board);
     if (!shown) return core.view.flashListHint?.(i18n('stack_boardGone'), STACK_NOTICE_MS);
     home.openBoard(id.board);
