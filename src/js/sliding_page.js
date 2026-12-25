@@ -1,5 +1,5 @@
 // A page raised over the page beneath it, that slides by itself or follows a
-// finger that has taken it (#36, #455).
+// finger that has taken it (#36, #455, #451).
 import { paintSurfaces, slideDuration } from './stack_motion';
 
 export class SlidingPage {
@@ -28,11 +28,11 @@ export class SlidingPage {
   }
 
   // Slides the page to `distance` from where it is; `done` runs once there.
-  _slideTo(distance, done) {
+  _slideTo(distance, done, easing = 'ease-out') {
     clearTimeout(this.timer);
     this.held = false;
     const duration = slideDuration();
-    for (const { node } of this.surfaces) node.style.transition = `translate ${duration}ms ease-out`;
+    for (const { node } of this.surfaces) node.style.transition = `translate ${duration}ms ${easing}`;
     this._put(distance);
     this.timer = setTimeout(done, duration);
   }

@@ -429,9 +429,9 @@ export class ScreenPage {
     this._screenRoot = null;
     const screen = this._screen;
     this._screen = null;
-    if (shell) shell.close(slide);
-    // The copy goes with the page; its roots are released after this task.
-    releaseScreenLater(screen);
+    // The copy shows until the page is off the screen, and its roots are
+    // released after that task.
+    if (shell) shell.close(slide, () => releaseScreenLater(screen));
   }
 
   // A tap (a click on a desktop) on the page: on pressanykey, and once PTT

@@ -24,6 +24,23 @@ function appBarLines(heading, appBar) {
   }
 }
 
+// The lower page's App Bar: the title bar slides with the page above, and this
+// stays until the lower page takes over.
+export function lowerAppBar(title, appBar) {
+  const heading = document.createElement('div');
+  heading.className = 'stackUnderlayTitle';
+  const text = document.createElement('div');
+  text.className = 'mobileAppBarText';
+  const titleLine = document.createElement('div');
+  titleLine.className = 'mobileAppBarTitle';
+  titleLine.textContent = title;
+  text.appendChild(titleLine);
+  appBarLines(text, appBar);
+  heading.appendChild(text);
+  heading.style.height = (document.getElementById('mobileAppBar')?.getBoundingClientRect().height || 0) + 'px';
+  return heading;
+}
+
 // What shows under the real screen while it slides: the lower page's live
 // layer under that page's title and the rest of its App Bar, or the dark
 // fallback without one.
@@ -33,21 +50,7 @@ export function createUnderlay(core, layer, title, appBar = null) {
   underlay.setAttribute('aria-hidden', 'true');
   underlay.inert = true;
   if (layer) {
-    // The title bar slides with the real screen; the lower page's stays, until
-    // its page takes over.
-    const bar = document.getElementById('mobileAppBar');
-    const heading = document.createElement('div');
-    heading.className = 'stackUnderlayTitle';
-    const text = document.createElement('div');
-    text.className = 'mobileAppBarText';
-    const titleLine = document.createElement('div');
-    titleLine.className = 'mobileAppBarTitle';
-    titleLine.textContent = title;
-    text.appendChild(titleLine);
-    appBarLines(text, appBar);
-    heading.appendChild(text);
-    heading.style.height = (bar?.getBoundingClientRect().height || 0) + 'px';
-    underlay.appendChild(heading);
+    underlay.appendChild(lowerAppBar(title, appBar));
     layer.show(false);
   }
   const toolbar = document.getElementById('mobileToolbar');
