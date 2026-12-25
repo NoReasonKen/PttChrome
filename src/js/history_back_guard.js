@@ -299,6 +299,12 @@ export function installHistoryBackGuard(app, win, opts) {
       lastBlockedAt = 0;
       return true;
     }
+    // A Back while the dashboard waits for PTT's list (#474) cancels that open:
+    // the dashboard stays, and the Back never counts toward leaving the site.
+    if (app.homeDashboard?.leaveOpen?.()) {
+      lastBlockedAt = 0;
+      return true;
+    }
     const sent =!!(app.sendNavKeyAsUser && app.sendNavKeyAsUser('ArrowLeft'));
     logBack(sent);
     if (sent) {
