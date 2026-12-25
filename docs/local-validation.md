@@ -66,9 +66,29 @@ branch:
    failed test with its first error and the command for the logs. A receipt is saved
    only when every job of the plan succeeded and HEAD and the staged tree are unchanged.
 5. The ref is deleted whatever happened, Ctrl-C included, and an unfinished run is
-   cancelled. A killed entry can leave a ref; the next trial of the same branch deletes
-   it, and refs of other branches are never touched. A new trial of a branch cancels
-   its older run.
+   cancelled, except after an early failure (below). A killed entry can leave a ref; the
+   next trial of the same branch deletes it, and refs of other branches are never
+   touched. A new trial of a branch cancels its older run.
+
+#### A job that fails while others run
+
+The entry does not wait for the whole run. As soon as one job has failed and others have
+not ended, it prints that job's failed tests, names the jobs still running, prints the
+command for the failed job's log (and for its artifact, when it is already uploaded) and
+exits with an error. A cancelled job does not count, so a run that a newer trial replaces is
+reported as a whole. `gh run view --log-failed` answers only once the run has ended, so
+the printed command reads the job's log through `gh api`. The run is not cancelled and
+the ref stays, because jobs that have not started yet check it out.
+
+```bash
+yarn verify:commit --collect <run id>
+```
+
+This waits for the rest, prints the failures of all jobs, and deletes the ref. It reads
+nothing that is staged, saves no receipt even when everything passed, and leaves the run
+alone when interrupted. Collecting is not needed before fixing and starting a new trial:
+on GitHub that trial cancels the jobs still running and deletes the old ref. A local
+trial does neither, so collect the run then.
 
 Edit nothing staged while a trial runs: the receipt would not match. The local queue
 stays free for other sessions meanwhile.

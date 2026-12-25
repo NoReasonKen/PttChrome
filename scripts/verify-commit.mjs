@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { routeTrial, runTrial, specWeights, splitTrial, TrialUnavailable } from "./trial-run.mjs";
+import { collectTrial, routeTrial, runTrial, specWeights, splitTrial, TrialUnavailable } from "./trial-run.mjs";
 
 const instruction = "Stage the intended changes, then run yarn verify:commit --check build before committing.";
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -58,6 +58,9 @@ export function assertOfflineSpecs(root, selections) {
   if (!Array.isArray(selections)) throw new Error("Offline specs must be a list of project/spec selections.");
   for (const selection of selections) {
     const { project, spec } = selection || {};
+    if (typeof spec === "string" && spec.startsWith("tests/e2e/usage/")) {
+      throw new Error(`${spec} is a usage spec, not an offline one: use --check test:e2e:usage, which runs every usage spec.`);
+    }
     if (!["offline", "offline-mobile", "offline-firefox"].includes(project) ||
         typeof spec !== "string" || !/^tests\/e2e\/offline\/[a-zA-Z0-9_./-]+\.offline\.spec\.js$/.test(spec) ||
         spec.split("/").some(part => part === "." || part === "..")) {
@@ -514,6 +517,11 @@ async function tryGithub(root, checks, options, queue) {
 }
 
 export async function main(args = process.argv.slice(2), root = process.cwd()) {
+  if (args[0] === "--collect") {
+    if (args.length !== 2) throw new Error("Use --collect <run id> with no other option.");
+    await collectTrial(root, args[1]);
+    return 0;
+  }
   const verifyOnly = args.length === 1 && args[0] === "--verify-only";
   const options = verifyOnly ? {} : parseOptions(args);
   const checks = options.checks || [];
