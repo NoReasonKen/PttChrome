@@ -175,3 +175,36 @@ test('manual reading input cancels deferred image centering', async () => {
   window.dispatchEvent(new Event('wheel'));
   expect(adapter._restoreController.signal.aborted).toBe(true);
 });
+
+// An article Back revealed (#471): its images are first a layer's, then the
+// real article's, and PTT may be on any screen, or gone, meanwhile.
+test('on a page of its own it stays open whatever PTT shows, until that page is left', async () => {
+  const copy = host.cloneNode(true);
+  document.body.appendChild(copy);
+  try {
+    await Promise.all([...copy.querySelectorAll('img')].map(image => image.decode()));
+    let root = copy.querySelector('#mainContainer');
+    let shown = true;
+    const trigger = copy.querySelectorAll('img')[1];
+    expect(adapter.open({ src: trigger.src, width: 200, height: 200, trigger }, { shown: () => shown, root: () => root })).toBe(true);
+    expect(adapter._viewer.currSlide.data.src).toBe(images[1].src);
+    app.connectState = 2;
+    app.buf.settledPageState = 2;
+    app.view._articleInstanceId = 2;
+    app.buf.dispatchEvent(new Event('screenSettled'));
+    expect(adapter.isOpen).toBe(true);
+    // The real article takes over, and the reader closes on the last image.
+    root = app.view.mainContainer;
+    adapter._viewer.next();
+    adapter.close();
+    await vi.waitFor(() => expect(adapter.isOpen).toBe(false));
+    await vi.waitFor(() => expect(host.scrollTop).toBeGreaterThan(1000));
+
+    expect(adapter.open({ src: images[0].src, width: 200, height: 200, trigger: images[0] }, { shown: () => shown, root: () => root })).toBe(true);
+    shown = false;
+    app.buf.dispatchEvent(new Event('screenSettled'));
+    await vi.waitFor(() => expect(adapter.isOpen).toBe(false));
+  } finally {
+    copy.remove();
+  }
+});

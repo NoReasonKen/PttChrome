@@ -70,6 +70,7 @@ import {
   clearInlinePreviewGray,
   invalidateInlinePreviewHeights,
 } from "./inline_preview_slot";
+import { previewedImage } from "./preview_image";
 import { ChunkLayer } from "./screen_chunk";
 import { diag, diagActive } from "../js/diag";
 import {
@@ -482,30 +483,12 @@ export class ScreenController {
 
   // --------------------------------------------------------------- 事件處理
   _onContainerClick(e) {
-    const img = e.target;
-    if (
-      !img ||
-      img.tagName !== "IMG" ||
-      !img.classList.contains("hyperLinkPreview") ||
-      !(img.naturalWidth > 0 && img.naturalHeight > 0)
-    )
-      return;
-    const src = img.currentSrc || img.src;
-    if (!src) return;
+    const detail = previewedImage(e.target);
+    if (!detail) return;
     e.preventDefault();
     e.stopPropagation();
     this.container.dispatchEvent(
-      new CustomEvent("previewimage", {
-        bubbles: true,
-        detail: {
-          src,
-          width: img.naturalWidth,
-          height: img.naturalHeight,
-          alt: img.alt,
-          referrerPolicy: img.referrerPolicy,
-          trigger: img,
-        },
-      }),
+      new CustomEvent("previewimage", { bubbles: true, detail }),
     );
   }
 

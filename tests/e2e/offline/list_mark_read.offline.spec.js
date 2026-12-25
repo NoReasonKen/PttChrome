@@ -86,6 +86,9 @@ async function waitState(page, pred, timeout = 15000) {
 // 進板 → 開列表好讀（不預讀，序列＝畫面那一頁 ⇒ 不必捲動就點得到）。
 async function engage(page) {
   await bootOffline(page, ptt);
+  // Off before the list shows: a read started first leaves PTT's cursor on the
+  // row under test, and the jump to it is not sent.
+  await ptt.applyPrefs(page, { easyReadingListPrefetchCount: 0 });
   await replayListCassette(page, mark);
   await page.waitForFunction(() => window.__app.buf.pageState === 2);
   await ptt.applyPrefs(page, {

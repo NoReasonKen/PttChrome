@@ -13,7 +13,7 @@
 const { test, expect } = require('./fixtures');
 const {
   bootPhonePtt, readerSees, shownRows, topRow, appBar, boardCard, cardWith, tapCard,
-  swipeList, scrollTop, listRests, androidBack, holdPtt, releasePtt, heldAnswers, watchFor, watched,
+  swipeUntil, scrollTop, listRests, androidBack, holdPtt, releasePtt, heldAnswers, watchFor, watched,
   expectContiguous, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS, LATENCY_MS, classList, chatGroup } = require('./journey');
@@ -24,13 +24,12 @@ const { boardInView } = require('./board_journeys');
 const CLASS_ROWS = classList(260);
 const CHAT_ROWS = chatGroup(90);
 
-// Scroll the list down with two slow drags, so the reader is in its middle.
+// Scroll the list down with slow drags, so the reader is in its middle.
 async function scrollToMiddle(page) {
-  await swipeList(page, -400);
-  await listRests(page);
-  await swipeList(page, -400);
-  await listRests(page);
-  expect(await scrollTop(page), 'the list has moved off its first rows').toBeGreaterThan(300);
+  await swipeUntil(page, -400, async () => {
+    await quiet(page);
+    return await scrollTop(page) > 600;
+  }, 'the list is well past its first rows');
 }
 
 // The reader taps `board` on the list they see: its article list slides in

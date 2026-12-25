@@ -15,7 +15,7 @@
 // throughout.
 const { test, expect } = require('./fixtures');
 const {
-  bootPhonePtt, boardCard, swipeList, listRests, scrollToEnd, topRow, shownRows, expectContiguous, quiet
+  bootPhonePtt, boardCard, swipeUntil, scrollToEnd, topRow, shownRows, expectContiguous, quiet
 } = require('../helpers/phone_ptt');
 const { openBoard, leaving } = require('./article_journeys');
 const { backTo } = require('./board_journeys');
@@ -34,11 +34,10 @@ test('slow PTT: older articles keep coming as the reader scrolls up a large boar
 
   for (let i = 1; i <= PAGES; i++) {
     const until = SIZE - i * PAGE_ROWS;
-    await expect.poll(async () => {
-      await swipeList(page, 500);
-      await listRests(page);
-      return Number((await topRow(page)).num);
-    }, { message: `scrolling up reaches article ${until}`, timeout: 20000 }).toBeLessThan(until);
+    await swipeUntil(page, 500, async () => {
+      await quiet(page);
+      return Number((await topRow(page)).num) < until;
+    }, `scrolling up reaches article ${until}`);
     expectContiguous(await shownRows(page));
   }
 
