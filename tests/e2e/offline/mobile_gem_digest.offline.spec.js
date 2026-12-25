@@ -6,7 +6,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const {
-  bootNestedShortcutSearch, waitList, waitArticle, hinted, tapCard, nativeBack
+  bootNestedShortcutSearch, waitList, waitArticle, hinted, tapCard, nativeBack, waitListAtRest
 } = require('../helpers/article_shortcut_search');
 const {
   recordHints, recordedHints, holdLeaves, heldLeaves, releaseLeave, holdBackReply, heldBack: heldBackReply
@@ -917,6 +917,7 @@ test.describe('the digest in easy reading', () => {
     await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBeGreaterThan(20);
     await listActive(page);
     await waitScrollStable(page, VIEW);
+    await waitListAtRest(page);
     const before = await position(page);
     expect(before.scrollTop).toBeGreaterThan(0);
     return before;

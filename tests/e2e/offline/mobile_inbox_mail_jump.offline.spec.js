@@ -11,7 +11,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const {
-  bootNestedShortcutSearch, nativeBack, tapCard, waitArticle, waitList
+  bootNestedShortcutSearch, nativeBack, tapCard, waitArticle, waitList, waitListAtRest
 } = require('../helpers/article_shortcut_search');
 const { holdBackReply, heldBack, recordHints, recordedHints } = require('../helpers/stack_routes');
 const { nextFrames } = require('../helpers/real_input');
@@ -446,6 +446,7 @@ test.describe('the inbox new-mail item opens the mailbox list', () => {
     await view.evaluate(el => { el.scrollTop += Math.round(el.clientHeight * 1.5); });
     await nextFrames(page, 5);
     await settled(page);
+    await waitListAtRest(page);
     const scrolled = await view.evaluate(el => el.scrollTop);
     await tapNewMail(page, APP_BAR_INBOX);
     await mailListShown(page);
