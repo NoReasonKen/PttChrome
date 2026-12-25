@@ -6,6 +6,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { loadCassette, waitFed } = require('../helpers/replay');
 const { cdp } = require('../helpers/real_input');
+const { holdSlides, slideHeld, releaseSlides } = require('../helpers/held_slide');
 const {
   dashboardVisible, bootDashboard, boardOpened, holdLeaves, heldLeaves, releaseLeave, sentLeaves, articleRead, recordKeys
 } = require('../helpers/stack_routes');
@@ -59,14 +60,18 @@ async function twoQuickBacks(page, secondBack, afterLeave) {
   await openArticleFromDashboard(page);
   await holdLeaves(page);
   await stampLeave(page);
+  // The first Back's slide lasts until the second Back is made.
+  if (!afterLeave) await holdSlides(page);
   await pressBack(page);
-  if (afterLeave) {
+  if (!afterLeave) await slideHeld(page);
+  else {
     await expect.poll(() => heldLeaves(page)).toBe(1);
     await expect(page.locator(LIST_LAYER)).toBeVisible();
   }
   await secondBack(page);
   await expect(page.locator(HOME_LAYER)).toBeVisible();
   await expect(page.locator('[data-stack-layer="articleList"]')).toHaveCount(0);
+  if (!afterLeave) await releaseSlides(page);
   await expect.poll(() => heldLeaves(page)).toBe(1);
   expect(await sentLeaves(page)).toHaveLength(1);
 }
@@ -101,9 +106,10 @@ for (const [name, secondBack, afterLeave] of [
     await dashboardVisible(page);
     await expect(page.locator(HOME_LAYER)).toHaveCount(0, { timeout: 10000 });
     await waitFed(page, homeArticle.steps.length);
-    // One leave per level, in order: the article's while the list showed, then
-    // the list's while the dashboard showed.
-    expect(await sentLeaves(page)).toEqual([['articleList'], ['home']]);
+    // One leave per level, in order: the article's while the list showed, or,
+    // the second Back made before the slide let it go, the dashboard already;
+    // then the list's while the dashboard showed.
+    expect(await sentLeaves(page)).toEqual([[afterLeave ? 'articleList' : 'home'], ['home']]);
     if (beforeEnter !== undefined) {
       expect(await page.evaluate(() => window.__keys.filter(([key]) => key === 'Enter'))).toEqual([['Enter', true]]);
       expect((await sentSince(page, beforeEnter)).join('')).not.toContain('\r');

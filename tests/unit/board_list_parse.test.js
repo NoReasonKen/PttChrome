@@ -113,6 +113,14 @@ describe("parseBoardListNum", () => {
 
     test("沒有板名的列（分隔線／表頭／空列）回 空字串", () => {
       expect(parseBoardListName(lineRow(3))).toBe("");
+      // A number of two digits or more must not lend its last digit as a name.
+      expect(parseBoardListName(lineRow(40))).toBe("");
+      expect(parseBoardListName(lineRow(120))).toBe("");
+      // `t` tags a separator too: board.c prints 'D' in the mark column.
+      expect(parseBoardListName(lineRow(40).replace("40  ", "40 D"))).toBe("");
+      // A row drawn with its number only, as one PTT is still to fill.
+      expect(parseBoardListName("     12")).toBe("");
+      expect(parseBoardListName(">    12   ")).toBe("");
       expect(parseBoardListName("")).toBe("");
       expect(parseBoardListName(HEADER_NUM)).toBe("");
     });

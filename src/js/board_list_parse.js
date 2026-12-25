@@ -115,8 +115,9 @@ export function isBoardListFolderRow(text) {
 // 回 '' ＝這一列沒有板名（分隔線列／空白列）——比對時兩邊都是 '' 仍算相符，
 // 判定的重量落在有板名的那些列上。
 export function parseBoardListName(text) {
-  if (!text) return '';
-  const m = /^[\s>]*\d+[^A-Za-z0-9_]*([A-Za-z0-9_][A-Za-z0-9_-]*)/.exec(text);
+  if (!text || isBoardListSeparatorRow(text)) return '';
+  // `(?!\d)`: a number without a name after it does not lend its last digit.
+  const m = /^[\s>]*\d+(?!\d)[^A-Za-z0-9_]*([A-Za-z0-9_][A-Za-z0-9_-]*)/.exec(text);
   return m ? m[1] : '';
 }
 

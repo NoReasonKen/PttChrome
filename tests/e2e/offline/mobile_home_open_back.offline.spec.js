@@ -249,9 +249,11 @@ test('a tap on the dashboard a Back showed while a board opened opens that board
   await androidBack(page);
   const layerButton = page.locator('[data-stack-layer="home"] [data-home-board="Plain"]').first();
   await expect(layerButton).toBeVisible();
-  // Once the slide has ended, as for any Back: the stack takes the revealed
-  // dashboard's taps from then on.
-  await expect.poll(() => page.evaluate(() => !!window.__app.navigationStack.handoff)).toBe(true);
+  // Once the page left has slid clear of the button.
+  await expect.poll(() => page.evaluate(() => {
+    const { handoff } = window.__app.navigationStack;
+    return !!handoff && !handoff.leavingBar;
+  })).toBe(true);
   await tapAt(page, layerButton);
   await releasePtt(page);
   await expect.poll(() => pttWhere(page), { timeout: 15000 }).toEqual(expect.objectContaining({ surface: 'articleList', board: 'Plain' }));

@@ -276,6 +276,8 @@ test('the login page has an ordinary login\'s chrome until it has slid away, not
   stack.handoff.toolbar = { ...EMPTY_TOOLBAR_CONTEXT, post: true };
   expect(stack.toolbarContext().post).toBe(true);
   disconnect();
+  // The comment bar goes with the connection.
+  expect(refreshed.splice(0)).toEqual(['commentBar']);
   core.conn = Object.assign(new EventTarget(), { isConnected: true });
   stack.loginShown();
   expect(refreshed).toEqual(['context', 'commentBar']);
