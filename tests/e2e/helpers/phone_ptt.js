@@ -1300,7 +1300,9 @@ async function stopHandoffLimit(page) {
       stack.begin = begin;
       const sent = begin.apply(this, args);
       if (this.handoff) {
-        this.handoff.sentAt = performance.now() + 600000;
+        // Also once PTT is sent the Back after the page's slide, which counts
+        // the bound afresh.
+        Object.defineProperty(this.handoff, 'sentAt', { get: () => performance.now(), set() {} });
         this.handoff.step();
       }
       return sent;

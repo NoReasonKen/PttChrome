@@ -12,6 +12,7 @@ import { setUsable, STACK_NOTICE_MS } from './stack_layer';
 import { PAGE } from './page_stack';
 
 const BOARD_ENTRY = '[data-home-board], [data-home-recent]';
+const REFRESH = '[data-home-refresh]';
 // The buttons that open a page of their own, and the dashboard's method.
 const PAGE_ENTRIES = {
   '[data-home-mail]': 'openMail',
@@ -95,8 +96,11 @@ export class StackHomeLayer {
     setUsable(this.el, false);
   }
 
-  // The board, or the page's button (#474), a tap on `target` chooses, or null.
+  // The board, the page's button (#474) or 更新 (#471) a tap on `target`
+  // chooses, or null.
   tapOf(target) {
+    const update = target.closest?.(REFRESH);
+    if (update) return update.disabled ? null : { refresh: true };
     const entry = target.closest?.(BOARD_ENTRY);
     if (entry) return { board: boardOf(entry) };
     const button = Object.keys(PAGE_ENTRIES).find(selector => target.closest?.(selector));

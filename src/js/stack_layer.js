@@ -9,6 +9,13 @@ export const STACK_NOTICE_MS = 4000;
 // Input on a usable layer stays on the layer; nothing reaches the terminal.
 export const LOCAL_INPUT = ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'contextmenu', 'dblclick'];
 
+// Whether `target` is in a link the browser opens by itself. An in-app link's
+// href is only a placeholder (link_segment.js).
+export function opensInBrowser(target) {
+  const link = target.closest?.('a[href]');
+  return !!link && link.getAttribute('href') !== '#';
+}
+
 // Keep input on a usable layer from reaching the terminal. A link in the copy
 // still opens, as on the screen it copies: it needs no PTT, so it also works on
 // a page kept over a disconnect (#469).

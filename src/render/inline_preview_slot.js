@@ -76,10 +76,18 @@ import {
 
 const callbacks = new WeakMap();
 const previewHrefs = new WeakMap();
+// slot node → its play() (createInlinePreviewSlot).
+const players = new WeakMap();
 
 // Gallery discovery reads slot identity without mounting off-screen previews.
 export function inlinePreviewHref(node) {
   return previewHrefs.get(node);
+}
+
+// Start the video of a slot's embed card, as a tap on its cover does (#471). A
+// slot whose preview is not mounted yet starts it once it is.
+export function playInlinePreview(node) {
+  players.get(node)?.();
 }
 // root → { root, near, far }。實務上只有一個 `.main`；root 為 null（找不到捲動容器，
 // 例如 unit 測試直接掛在 body）走隱式 root，行為等同沒有捲動容器的頁面。
@@ -261,8 +269,14 @@ export function createInlinePreviewSlot(href, sizeMode = "normal") {
     // { w, h }：媒體原尺寸，真圖還沒佔到版面時拿來擺同比例的替身盒。
     aspect: memo ? memo.aspect : null,
     sizeMode,
+    play: false,
     destroyed: false,
   };
+  players.set(node, () => {
+    if (state.destroyed) return;
+    state.play = true;
+    if (state.mounted) render();
+  });
   // 兩個 observer 各自回報一半的事實，合起來才是決策輸入。
   const facts = { mounted: !supported, near: false, far: false };
   // 所在的長頁分塊（render/screen_chunk.js）回報的「塊已離開卸載邊界」。閉塊
@@ -444,16 +458,21 @@ export function createInlinePreviewSlot(href, sizeMode = "normal") {
     rememberSize(href, state.pinned, state.aspect);
   }
 
-  function mount() {
-    if (state.mounted || state.destroyed) return;
-    state.mounted = true;
+  function render() {
     renderInto(
       content,
       React.createElement(ImagePreviewer, {
         request: requestPreview(href),
         component: ImagePreviewer.Inline,
+        play: state.play,
       }),
     );
+  }
+
+  function mount() {
+    if (state.mounted || state.destroyed) return;
+    state.mounted = true;
+    render();
     // 替身盒**不在這裡拿掉**：真圖佔到版面之前它還得繼續頂著（見 syncGhost）。
     syncGhost();
     applyFloorHeight();
@@ -463,6 +482,8 @@ export function createInlinePreviewSlot(href, sizeMode = "normal") {
   function unmount() {
     if (!state.mounted) return;
     state.mounted = false;
+    // Back in view it is a cover again, as after a tap on the cover.
+    state.play = false;
     unmountFrom(content);
     // 圖沒了，按鈕就沒有對象可指（純 JS 渲染鏈要自己收生命週期）。灰階**態**仍留在
     // module 級的 grayHrefs 裡 ⇒ 捲回來重新掛載時圖還是灰的。
