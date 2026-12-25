@@ -85,9 +85,7 @@ test.describe('the online user list in easy reading', () => {
   test('a number jump selects that user', async ({ page }) => {
     await bootUserList(page, { count: 60 });
     await enterUserList(page);
-    await ptt.sendKey(page, '5');
-    await page.locator('[data-list-input]').fill('50');
-    await page.locator('[data-list-input]').press('Enter');
+    await ptt.jumpToNumber(page, '50');
     await expect.poll(async () => (await selected(page))?.num).toBe('50');
     await userListActive(page);
     expect((await selected(page)).id).toBe('user050');

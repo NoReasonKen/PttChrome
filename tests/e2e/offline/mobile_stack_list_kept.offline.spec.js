@@ -324,9 +324,7 @@ const shownNow = async (page, num) => (await cards(page)).find(c => c.num === St
 test('a number jump beyond the rows loaded shows PTT\'s list now', async ({ page }) => {
   await readReply(page);
   await back(page);
-  await ptt.sendKey(page, '1');
-  await page.locator('[data-list-input]').fill('100');
-  await page.locator('[data-list-input]').press('Enter');
+  await ptt.jumpToNumber(page, '100');
   await expect.poll(async () => (await shownNow(page, 100))?.push).toBe('20');
   await listActive(page);
   expect(await shownNow(page, 100)).toMatchObject({ selected: true });
@@ -340,9 +338,7 @@ test('a number jump within the rows loaded keeps every row as it was and selects
   await back(page);
   await expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle)).toBe(true);
   const from = await page.evaluate(() => window.__threadSent.length);
-  await ptt.sendKey(page, '1');
-  await page.locator('[data-list-input]').fill('1182');
-  await page.locator('[data-list-input]').press('Enter');
+  await ptt.jumpToNumber(page, '1182');
   await expect.poll(async () => (await shownNow(page, 1182))?.selected).toBe(true);
   await listActive(page);
   expect((await page.evaluate(from => window.__threadSent.slice(from), from)).join('')).not.toContain('1182');

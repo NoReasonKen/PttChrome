@@ -63,6 +63,21 @@ async function sendKey(page, key) {
   await page.keyboard.press(key);
 }
 
+// Jump to a number on an easy-reading list: the first digit opens the number
+// box, which a timer of the app then focuses, putting the caret at the end.
+// Filling before that timer ran could let it move the caret between fill()'s
+// select and insert, appending the number to the digit (`50` became `550`),
+// so wait for the focus first.
+async function jumpToNumber(page, number) {
+  const digits = String(number);
+  await sendKey(page, digits[0]);
+  const box = page.locator('[data-list-input]');
+  await expect(box).toBeFocused();
+  await box.fill(digits);
+  await expect(box).toHaveValue(digits);
+  await box.press('Enter');
+}
+
 // --- 連線健檢（live e2e preflight）---------------------------------------
 //
 // 沒有這層時，「PTT 維護中／ws.ptt.cc 不可達」與「本專案 code 壞了」的症狀一模一樣：
@@ -711,6 +726,7 @@ module.exports = {
   waitForScreen,
   typeLine,
   sendKey,
+  jumpToNumber,
   login,
   waitBbsConnected,
   describeConnectFailure,
