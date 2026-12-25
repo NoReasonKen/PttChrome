@@ -454,6 +454,24 @@ describe("A 類鍵（凍結交易）：全程不切原生", () => {
     expect(h.enqueued.at(-1).kind).toBe("list-retry");
   });
 
+  // frozen_wait.js, shared with the board list (board_list_session.test.js).
+  test("a command PTT is answering is not stopped by the frozen watchdog", () => {
+    const h = activeSession();
+    h.s._serverNum = 42;
+    h.s.onKeyDown(keyEvent("t"));
+    h.s._queue.inFlightKind = "native-inplace";
+    let pending = true;
+    h.s._termBuf.hasPendingServerFrame = () => pending;
+    vi.advanceTimersByTime(2600);
+    expect(h.s.failed()).toBe(false); // the answer has come, not settled yet
+    pending = false;
+    h.s._lastServerActivityAt = performance.now(); // it settles
+    vi.advanceTimersByTime(2400);
+    expect(h.s.failed()).toBe(false);
+    vi.advanceTimersByTime(2500);
+    expect(h.s.failed()).toBe(true); // then silence
+  });
+
   test("Ctrl combos (incl. Ctrl-C ClearTagList) are never in-place keys: they stay unsupported (Ctrl-P is compose-post)", () => {
     // Ctrl-C 是 FULLUPDATE 但**只重畫當前那一頁** ⇒ 緩衝裡其他頁的 tag 標記會
     // 殘留，所以刻意不進 INPLACE_KEYS。結構上由 _classifyKey 的 e.ctrlKey 分支

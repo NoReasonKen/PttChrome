@@ -48,6 +48,39 @@
 //     so callers that cannot tell (unit tests, future embedders) are
 //     unaffected.
 //
+// Owed redraws. PTT answers every \f with exactly one screen clear, in the
+// order it reads the keys, and no ordinary answer carries a clear (protocol
+// §6). On a slow link a command often ends by its own answer while the redraw
+// its probe asked for is still on the way. That redraw shows the old screen,
+// and the next command must not take it for its answer (a page key would read
+// "the cursor did not move" as the end of the list). So the queue counts:
+//   1. noteSent sees every byte sent to PTT, whoever sent it. Each \f is owed
+//      one more clear than PTT has sent or owes already.
+//   2. A command notes at its send how many clears PTT must have sent by the
+//      time it has answered: those owed before it, plus one if the command
+//      ends in its own \f. A settle with fewer clears shows an older screen.
+//      It proves the link is alive and nothing else.
+//   3. A command without its own \f has one more doubt: the settle that brings
+//      the last owed clear may show the old redraw alone. It decides nothing
+//      when the screen reads as it did at the send, when an earlier command
+//      went unanswered (its late answer may be what is shown), or when the
+//      command would read it as "nothing moved" (result.edge). The command's
+//      own answer, or its probe's, decides then. If the probe is out already,
+//      the clear may have been the probe's own, so one more probe may follow.
+//      A screen that satisfies the command and is doubted only for an earlier
+//      command's late answer probes at once: answers held up on the way come
+//      as one screen, the command's own among them, and nothing else follows.
+//   4. PTT can throw a \f away (it empties its input at a few prompts), and the
+//      count then stays one short. An owed redraw only repeats the screen that
+//      was there at the send. So a screen that reads otherwise and satisfies
+//      the command is its answer, whatever the count says; every \f before it
+//      has been read or lost. A redraw lost thus holds up one command at most.
+//   5. A command that gives up does not cancel what it is owed: on a link
+//      slower than its deadlines the redraw is still coming. A clear still owed
+//      REDRAW_LOST_MS after the last \f is not awaited any more, and neither is
+//      anything asked on an earlier connection.
+// Without opts.serverClears none of this applies.
+//
 // Zero dependencies: send and the timer functions are injected so unit tests
 // drive it with vitest fake timers and the app binds it to conn.send.
 
@@ -57,6 +90,8 @@
 const MAX_PROBE_EXTENSIONS = 1;
 const PROCESSING_RECHECK_MS = 50;
 const PROCESSING_GRACE_MS = 500;
+// Longer than PTT's answer takes on a link the commands' own deadlines survive.
+const REDRAW_LOST_MS = 5000;
 
 export function CommandQueue(opts) {
   this._send = opts.send;
@@ -104,6 +139,17 @@ export function CommandQueue(opts) {
   // Read-only processing state for server data newer than the last frame
   // evaluated by this command. Local repaints must not count as a response.
   this._hasPendingServerFrame = opts.hasPendingServerFrame || null;
+  // Optional: the screen clears received so far (TermBuf.serverClears, also in
+  // each settle snapshot) and the current screen as a comparable value. See
+  // "Owed redraws" in the header.
+  this._serverClears = opts.serverClears || null;
+  this._screen = opts.screen || null;
+  // The clear count once PTT has answered every \f sent so far.
+  this._clearsDue = 0;
+  this._redrawAskedAt = 0;
+  // The last command was given up while a redraw was owed: what the redraw
+  // will show is not known.
+  this._answerLost = false;
   this._inFlight = null;
   this._pending = [];
   this._softTimer = null;
@@ -179,9 +225,20 @@ CommandQueue.prototype = {
     }
     if (snapshot && typeof snapshot.serverWrites === 'number')
       cmd._evaluatedWrites = Math.max(cmd._evaluatedWrites ?? 0, snapshot.serverWrites);
+    const owed = this._beforeOwedClears(cmd, snapshot);
+    if (owed && !this._reshaped(cmd, snapshot)) return this._awaitMore('redraw-owed', cmd);
     const result = cmd.expect(snapshot, facts);
+    if (owed && (!result || result.edge)) return this._awaitMore('redraw-owed', cmd);
+    if (!owed && this._mayBeOwedRedraw(cmd, result)) {
+      cmd._probeAgain = cmd._probed;
+      this._awaitMore('redraw-only', cmd);
+      if (result && !result.edge && cmd._screenAtSend === null && cmd.probe !== false) this._timedOut(cmd);
+      return null;
+    }
     if (result) {
       this._emit('done', cmd);
+      if (owed) this._forgetLostRedraws(cmd, snapshot);
+      this._answerLost = false;
       this._finish();
       if (cmd.onDone) cmd.onDone(result);
       this._maybeSendNext();
@@ -207,10 +264,81 @@ CommandQueue.prototype = {
     // probed, extend by the PROBE window only: falling back to the full soft
     // window here would hand a wedged command a fresh budget, which is exactly
     // what the hard timer exists to prevent.
-    this._emit('settle-pending', cmd);
+    return this._awaitMore('settle-pending', cmd);
+  },
+
+  _awaitMore: function(why, cmd) {
+    this._emit(why, cmd);
     if (!cmd._processingGrace)
-      this._armSoft(cmd, cmd._probed ? cmd.probeTimeoutMs || 2000 : undefined);
+      this._armSoft(cmd, cmd._probed && !cmd._probeAgain ? cmd.probeTimeoutMs || 2000 : undefined);
     return null;
+  },
+
+  // Every byte sent to PTT, by anyone (App: conn.onDataSent).
+  noteSent: function(bytes) {
+    if (!this._serverClears) return;
+    const redraws = redrawsAskedBy(bytes);
+    if (!redraws) return;
+    this._clearsDue = this._clearsOwed() + redraws;
+    this._redrawAskedAt = Date.now();
+  },
+
+  // A new connection owes nothing asked on the last one.
+  forgetOwedRedraws: function() {
+    this._clearsDue = 0;
+    this._answerLost = false;
+  },
+
+  // The clear count PTT reaches by answering every \f sent so far.
+  _clearsOwed: function() {
+    const seen = this._serverClears();
+    if (Date.now() - this._redrawAskedAt > REDRAW_LOST_MS) return seen;
+    return Math.max(this._clearsDue, seen);
+  },
+
+  _noteClearsNeeded: function(cmd, keys) {
+    cmd._needClears = null;
+    cmd._screenAtSend = null;
+    cmd._doubtsRedraw = false;
+    cmd._probeAgain = false;
+    if (!this._serverClears) return;
+    const seen = this._serverClears();
+    const owed = this._clearsOwed();
+    const own = redrawsAskedBy(keys);
+    cmd._needClears = owed + own;
+    // At least its own redraw has to have come.
+    cmd._leastClears = seen + own;
+    if (owed <= seen) this._answerLost = false;
+    else {
+      // null = not known what an owed redraw will show.
+      cmd._screenAtSend = this._answerLost || !this._screen ? null : this._screen();
+      cmd._doubtsRedraw = !own;
+    }
+  },
+
+  _beforeOwedClears: function(cmd, snapshot) {
+    const clears = snapshot && snapshot.serverClears;
+    return cmd._needClears != null && typeof clears === 'number' && clears < cmd._needClears;
+  },
+
+  // Another screen than the one an owed redraw repeats.
+  _reshaped: function(cmd, snapshot) {
+    return cmd._screenAtSend !== null && snapshot.serverClears >= cmd._leastClears &&
+      cmd._screenAtSend !== this._screen();
+  },
+
+  // A command answered with clears still missing: they are lost. With a \f of
+  // its own the count cannot tell which one is, and the debt stays (it holds
+  // up no command that changes the screen).
+  _forgetLostRedraws: function(cmd, snapshot) {
+    if (cmd._doubtsRedraw) this._clearsDue -= cmd._needClears - snapshot.serverClears;
+  },
+
+  // Asked once, of the settle that brings the last owed clear.
+  _mayBeOwedRedraw: function(cmd, result) {
+    if (!cmd._doubtsRedraw) return false;
+    cmd._doubtsRedraw = false;
+    return cmd._screenAtSend === null || cmd._screenAtSend === this._screen() || !!(result && result.edge);
   },
 
   // A FOREGROUND transaction is queued behind a background command: cut the
@@ -241,7 +369,7 @@ CommandQueue.prototype = {
     const cmd = this._inFlight;
     const wasBusy = !!cmd || this._pending.length > 0;
     if (cmd) this._emit('flush', cmd);
-    this._finish();
+    this._abandon();
     this._pending = [];
     // opt-in only (see cmd.onFlushed): everyone else keeps the silent contract.
     if (cmd && cmd.onFlushed) cmd.onFlushed();
@@ -280,7 +408,7 @@ CommandQueue.prototype = {
     const cmd = this._inFlight;
     if (!cmd || (cmd.kind || '').indexOf(prefix) !== 0) return;
     this._emit('flush', cmd);
-    this._finish();
+    this._abandon();
     if (cmd.onFlushed) cmd.onFlushed();
     this._maybeSendNext();
     this._maybeIdle();
@@ -295,7 +423,7 @@ CommandQueue.prototype = {
     const cmd = this._inFlight;
     if (!cmd || cmd.owner !== owner) return;
     this._emit('flush', cmd);
-    this._finish();
+    this._abandon();
     if (cmd.onFlushed) cmd.onFlushed();
     this._maybeSendNext();
     this._maybeIdle();
@@ -353,7 +481,9 @@ CommandQueue.prototype = {
     // queued command may touch shared state — a command dropped by flush() while
     // still pending must never have run it.
     if (cmd.onSend) cmd.onSend();
-    this._send(cmd.fullRepaint ? cmd.keys + '\f' : cmd.keys);
+    const keys = cmd.fullRepaint ? cmd.keys + '\f' : cmd.keys;
+    this._noteClearsNeeded(cmd, keys);
+    this._send(keys);
   },
 
   _predatesSend: function(cmd, snapshot) {
@@ -397,7 +527,7 @@ CommandQueue.prototype = {
           if (this._inFlight !== cmd) return;
           this._emit('processing-exhausted', cmd);
           this._emit('fail', cmd);
-          this._finish();
+          this._abandon();
           if (cmd.onFail) cmd.onFail('timeout');
           this._maybeSendNext();
           this._maybeIdle();
@@ -409,8 +539,9 @@ CommandQueue.prototype = {
       }
       return;
     }
-    if (cmd.probe !== false && !cmd._probed) {
+    if (cmd.probe !== false && (!cmd._probed || (cmd._probeAgain && !hard))) {
       cmd._probed = true;
+      cmd._probeAgain = false;
       cmd._probeWrites = this._serverWrites ? this._serverWrites() : null;
       // SOFT only: re-arming hard here would grant a second full hard window
       // (2×hard worst case). The hard timer armed at send stays the absolute
@@ -421,7 +552,7 @@ CommandQueue.prototype = {
       return;
     }
     this._emit('fail', cmd);
-    this._finish();
+    this._abandon();
     if (cmd.onFail) cmd.onFail('timeout');
     this._maybeSendNext();
     this._maybeIdle();
@@ -454,6 +585,12 @@ CommandQueue.prototype = {
     });
   },
 
+  // The command ends without its answer, which may still come.
+  _abandon: function() {
+    if (this._inFlight) this._answerLost = true;
+    this._finish();
+  },
+
   _finish: function() {
     this._clearTimeout(this._softTimer);
     this._clearTimeout(this._hardTimer);
@@ -464,3 +601,7 @@ CommandQueue.prototype = {
     this._inFlight = null;
   }
 };
+
+function redrawsAskedBy(bytes) {
+  return String(bytes).split('\f').length - 1;
+}

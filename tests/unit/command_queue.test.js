@@ -800,3 +800,306 @@ describe("CommandQueue", () => {
     expect(fail).toHaveBeenCalledWith("timeout");
   });
 });
+
+// PTT answers every \f with one screen clear and no ordinary key with one, so
+// a redraw still on the way when its command ended is known to be owed
+// (command_queue's header, "Owed redraws").
+describe('redraws PTT still owes', () => {
+  const BUDGET = { timeoutMs: 250, probeTimeoutMs: 600, hardTimeoutMs: 1200 };
+  let writes, clears, screen, sent, q;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    writes = 0;
+    clears = 0;
+    screen = 'page 2';
+    sent = [];
+    q = new CommandQueue({
+      send: keys => {
+        sent.push(keys);
+        q.noteSent(keys);
+      },
+      serverWrites: () => writes,
+      serverClears: () => clears,
+      screen: () => screen,
+      isCompleteFrame: facts => !!facts.full,
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  // One settle: the screen PTT shows now, and how many redraws came with it.
+  const settle = (shown, redraws = 0) => {
+    writes++;
+    clears += redraws;
+    screen = shown;
+    return q.onSettle({ serverWrites: writes, serverClears: clears }, { shown, full: redraws > 0 });
+  };
+  // A page key as the lists read it: the page kept is the list's end.
+  const pageKey = (from, onDone, onFail) => ({
+    ...BUDGET,
+    keys: 'P',
+    kind: 'page',
+    expect: (s, f) => (f.shown === from ? { edge: true } : { shown: f.shown }),
+    onDone,
+    onFail,
+  });
+  // A command whose answer arrives just after its probe went out: it is done,
+  // and the probe's redraw is still on the way.
+  const leaveOneOwed = () => {
+    q.enqueue({ ...BUDGET, keys: 'A', kind: 'first', expect: (s, f) => f.shown === 'page 2' });
+    vi.advanceTimersByTime(250);
+    expect(sent).toEqual(['A', '\f']);
+    expect(settle('page 2')).toBe('done');
+    sent.length = 0;
+  };
+
+  test('the owed redraw arrives first: it is not the answer', () => {
+    leaveOneOwed();
+    const done = vi.fn();
+    q.enqueue(pageKey('page 2', done));
+    expect(settle('page 2', 1)).toBe(null);
+    expect(done).not.toHaveBeenCalled();
+    expect(settle('page 1')).toBe('done');
+    expect(done).toHaveBeenCalledWith({ shown: 'page 1' });
+    expect(sent).toEqual(['P']);
+  });
+
+  test('the owed redraw arrives in one frame with the answer: done at once', () => {
+    leaveOneOwed();
+    const done = vi.fn();
+    q.enqueue(pageKey('page 2', done));
+    expect(settle('page 1', 1)).toBe('done');
+    expect(done).toHaveBeenCalledWith({ shown: 'page 1' });
+    expect(sent).toEqual(['P']);
+  });
+
+  test('at the real end only the owed redraw arrives: the probe confirms it', () => {
+    leaveOneOwed();
+    const done = vi.fn();
+    q.enqueue(pageKey('page 2', done));
+    expect(settle('page 2', 1)).toBe(null);
+    vi.advanceTimersByTime(250);
+    expect(sent).toEqual(['P', '\f']);
+    expect(settle('page 2', 1)).toBe('done');
+    expect(done).toHaveBeenCalledWith({ edge: true });
+  });
+
+  test('the first end reading stays one frame when nothing is owed', () => {
+    const done = vi.fn();
+    q.enqueue(pageKey('page 2', done));
+    expect(settle('page 2')).toBe('done');
+    expect(done).toHaveBeenCalledWith({ edge: true });
+  });
+
+  test('a command with its own redraw waits for that one', () => {
+    leaveOneOwed();
+    const done = vi.fn();
+    // Any list screen satisfies it, the old one included.
+    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: () => true, onDone: done });
+    expect(sent).toEqual(['J\f']);
+    expect(settle('page 2', 1)).toBe(null);
+    expect(settle('page 9', 1)).toBe('done');
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  test('an owed redraw is no verdict on a probed command', () => {
+    leaveOneOwed();
+    const done = vi.fn(), fail = vi.fn();
+    q.enqueue({ ...BUDGET, keys: '\r', kind: 'open', expect: (s, f) => f.shown === 'article', onDone: done, onFail: fail });
+    vi.advanceTimersByTime(250);
+    expect(settle('page 2', 1)).toBe(null);
+    expect(fail).not.toHaveBeenCalled();
+    expect(settle('article')).toBe('done');
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  test('a flush keeps the debt, and what the owed redraw shows is not known', () => {
+    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: (s, f) => f.shown === 'page 9' });
+    q.flush();
+    const done = vi.fn();
+    q.enqueue({ ...BUDGET, keys: 'L', kind: 'leave', expect: (s, f) => f.shown !== 'page 2', onDone: done });
+    // The flushed jump's landing, with its redraw: a new screen, but not L's.
+    expect(settle('page 9', 1)).toBe(null);
+    expect(done).not.toHaveBeenCalled();
+    expect(settle('menu')).toBe('done');
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  // Answers held up on the way arrive in one screen: a jump given up, its
+  // probe's, and that of the leave sent meanwhile.
+  test('late answers and the command\'s own in one screen: PTT is asked again at once', () => {
+    const done = vi.fn();
+    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: (s, f) => f.shown === 'page 9' });
+    q.enqueue({ timeoutMs: 3000, keys: 'L', kind: 'leave', expect: (s, f) => f.shown === 'menu', onDone: done });
+    vi.advanceTimersByTime(250 + 600);
+    expect(sent).toEqual(['J\f', '\f', 'L']);
+    // It may as well be the jump's late answer, so it is not taken yet.
+    expect(settle('menu', 2)).toBe(null);
+    expect(sent).toEqual(['J\f', '\f', 'L', '\f']);
+    expect(settle('menu', 1)).toBe('done');
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  test('late answers without the command\'s own: PTT is not asked early', () => {
+    const done = vi.fn();
+    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: (s, f) => f.shown === 'page 9' });
+    q.enqueue({ timeoutMs: 3000, keys: 'L', kind: 'leave', expect: (s, f) => f.shown === 'menu', onDone: done });
+    vi.advanceTimersByTime(250 + 600);
+    expect(settle('page 9', 2)).toBe(null);
+    vi.advanceTimersByTime(2900);
+    expect(sent).toEqual(['J\f', '\f', 'L']);
+    expect(settle('menu')).toBe('done');
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  test('a command that timed out leaves its redraws owed', () => {
+    const fail = vi.fn(), done = vi.fn();
+    q.enqueue({ ...pageKey('page 2', null, fail) });
+    vi.advanceTimersByTime(250 + 600);
+    expect(fail).toHaveBeenCalledWith('timeout');
+    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: () => true, onDone: done });
+    expect(settle('page 1', 1)).toBe(null);
+    expect(settle('page 2', 1)).toBe('done');
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  test('a redraw the reader or another module asked for is owed too', () => {
+    q.noteSent('x');
+    q.noteSent('\f');
+    const done = vi.fn();
+    q.enqueue(pageKey('page 2', done));
+    expect(settle('page 2', 1)).toBe(null);
+    expect(settle('page 1')).toBe('done');
+    expect(done).toHaveBeenCalledWith({ shown: 'page 1' });
+  });
+
+  test('a new connection owes nothing', () => {
+    leaveOneOwed();
+    q.forgetOwedRedraws();
+    const done = vi.fn();
+    q.enqueue(pageKey('page 2', done));
+    expect(settle('page 1')).toBe('done');
+    expect(done).toHaveBeenCalledWith({ shown: 'page 1' });
+  });
+
+  // PTT itself, `rtt` ms away: it reads the keys in order, answers each send
+  // once, with one clear a \f, and says nothing to keys that change nothing.
+  // `P` pages up (page 1 is the end), `J` jumps back to page 9. `lose` throws
+  // away everything in the sends it names, as PTT does with typed-ahead input.
+  const connectPtt = (rtt, { page = 9, lose = () => false } = {}) => {
+    let at = page;
+    screen = 'page ' + at;
+    let n = 0;
+    q._send = keys => {
+      sent.push(keys);
+      q.noteSent(keys);
+      if (lose(n++, keys)) return;
+      const before = at;
+      if (keys[0] === 'P') at = Math.max(1, at - 1);
+      if (keys[0] === 'J') at = 9;
+      const redraws = keys.split('\f').length - 1;
+      const shown = 'page ' + at;
+      if (redraws || at !== before) setTimeout(() => settle(shown, redraws), rtt);
+    };
+  };
+  // One command, as the lists send it: how it ended, and after how long.
+  const run = (key, fullRepaint = false) => {
+    const start = Date.now();
+    const end = {};
+    const finish = how => { end.how = how; end.ms = Date.now() - start; };
+    let from;
+    q.enqueue({
+      ...BUDGET, keys: key, kind: key, fullRepaint,
+      onSend: () => { from = screen; },
+      expect: (s, f) => (key === 'J' ? f.shown === 'page 9' : f.shown === from ? { edge: true } : { shown: f.shown }),
+      onDone: r => finish(r.edge ? 'edge' : 'done'),
+      onFail: finish,
+    });
+    return end;
+  };
+
+  for (const fullRepaint of [false, true]) {
+    for (const [what, lose] of [
+      ['a probe', (n, keys) => n === 1 && keys === '\f'],
+      ['a command and its probe', n => n < 2],
+    ]) {
+      test(`${what} PTT threw away: at most one later ${fullRepaint ? 'full redraw' : 'bare'} command waits for a probe`, () => {
+        // The first probe goes out at 250 ms, before the answer.
+        connectPtt(260, { lose });
+        run('P');
+        vi.advanceTimersByTime(1000);
+        const RTT = 60;
+        connectPtt(RTT, { page: Number(screen.slice(5)) });
+        const ends = [];
+        for (let i = 0; i < 3; i++) {
+          ends.push(run('P', fullRepaint));
+          vi.advanceTimersByTime(1000);
+        }
+        expect(ends.map(e => e.how)).toEqual(['done', 'done', 'done']);
+        const late = ends.filter(e => e.ms > RTT);
+        expect(late.length).toBeLessThanOrEqual(1);
+        // One probe window; two when the lost command's answer may still come.
+        for (const e of late) expect(e.ms).toBeLessThanOrEqual(2 * 250 + 3 * RTT);
+      });
+    }
+  }
+
+  test('the real end is still confirmed after PTT threw a redraw away', () => {
+    connectPtt(260, { page: 3, lose: n => n === 1 });
+    run('P');
+    vi.advanceTimersByTime(1000);
+    connectPtt(60, { page: 2 });
+    const ends = [];
+    for (let i = 0; i < 3; i++) {
+      ends.push(run('P'));
+      vi.advanceTimersByTime(1000);
+    }
+    expect(ends.map(e => e.how)).toEqual(['done', 'edge', 'edge']);
+  });
+
+  for (const rtt of [30, 100, 260, 300, 400, 600, 1000, 1500]) {
+    test(`PTT ${rtt} ms away, commands back to back: no page is read as the end`, () => {
+      connectPtt(rtt);
+      const hows = [];
+      for (let i = 0; i < 12; i++) {
+        const end = run(i % 4 === 3 ? 'J' : 'P', i % 4 === 3);
+        while (!end.how) vi.advanceTimersByTime(1);
+        expect(end.how, `command ${i}`).not.toBe('edge');
+        hows.push(end.how);
+      }
+      if (rtt <= 400) expect(new Set(hows)).toEqual(new Set(['done']));
+      if (rtt <= 100) expect(sent.join('')).toBe('PPPJ\f'.repeat(3));
+    });
+  }
+
+  // Slower than the commands' own deadlines: a debt outlives the command that
+  // left it, so it is not dropped when that command gives up.
+  test('a redraw later than the command that asked for it is still owed', () => {
+    connectPtt(1000);
+    const first = run('P');
+    vi.advanceTimersByTime(850);
+    expect(first.how).toBe('timeout');
+    const second = run('P');
+    vi.advanceTimersByTime(3000);
+    expect(second.how).not.toBe('edge');
+  });
+
+  test('a redraw owed for five seconds is given up', () => {
+    leaveOneOwed();
+    vi.advanceTimersByTime(5001);
+    const done = vi.fn();
+    q.enqueue(pageKey('page 2', done));
+    expect(settle('page 2')).toBe('done');
+    expect(done).toHaveBeenCalledWith({ edge: true });
+  });
+
+  test('a clear nobody asked for pays no later redraw', () => {
+    settle('login', 1);
+    settle('page 2', 1);
+    const done = vi.fn();
+    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: () => true, onDone: done });
+    expect(settle('page 2')).toBe(null);
+    expect(settle('page 9', 1)).toBe('done');
+    expect(done).toHaveBeenCalledOnce();
+  });
+});

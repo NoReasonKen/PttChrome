@@ -120,6 +120,8 @@ Each prefetch of article-list easy reading is two legs, "anchor number jump → 
 - `search_num`'s clamping lets the same leg probe the edge: **jumping down by one and staying put means the end of the list**
   (`boardListFetchVerdict`), with no second leg and no handling of §2.1's wrap.
 - One round-trip (the article list needs two when not chaining).
+- A jump PTT does not answer in time says nothing about the end: no edge is set, and the reader's next scroll toward that end reads once
+  more (`src/js/unanswered_read.js`, shared with the article list; [easy-reading-list.md](easy-reading-list.md), "A page read without an answer").
 
 The cost: number-jump legs always use `fullRepaint` (appending `\f`). When the target is on the same page as the real cursor, PTT sends nothing,
 and `term_buf` only starts the settle timer on activity (protocol §6, the same as every number-jump leg of `list_session`).

@@ -84,6 +84,8 @@ import { recordFor, boardListRecordMatches } from './reading_record';
 import { PAGE } from './page_stack';
 import { OpenOwner } from './open_owner';
 import { reachStep, stepStop } from './serialized_step';
+import { FROZEN_WATCHDOG_MS, answerWaitMs } from './frozen_wait';
+import { UnansweredRead } from './unanswered_read';
 
 // 待還原捲動錨（_pendingViewport）的壽命與往回補頁的上限（同 list_session）。
 const PENDING_VIEWPORT_MAX_MS = 10000;
@@ -103,8 +105,6 @@ const PREFETCH_HARD_MS = 1500;
 // passthrough／開文／離開這類「畫面已經是原生鏡像或即將換頁」的命令：窗開大一點，
 // 它們沒有凍住任何東西，提早收掉只會讓 functionMode 提前結束吸收（同 list_session）。
 const NATIVE_PASSTHROUGH_MS = 3000;
-// 凍結畫面的絕對後盾：任何一條回呼沒跑到都不能讓畫面永遠凍住 ＋ 永遠吞鍵。
-const FROZEN_WATCHDOG_MS = 2500;
 // 非導覽操作結束後自動切回平滑捲動。兩個常數
 // 的取值與理由完全同 list_session.js，那裡有完整說明（RESUME_QUIET_MS 不是體感
 // 旋鈕，它堵的是「一個回應 settle 兩次」那個洞；RESUME_GRACE_MS 擋回復後的殘餘幀）。
@@ -336,6 +336,7 @@ export function BoardListSession(core, view, termBuf, queue) {
   this._scrollFrac = 0;
   this._edgeUp = false;
   this._edgeDown = false;
+  this._unanswered = new UnansweredRead();
   this._fillPages = 0;
   this._fillTarget = 0;
   this._frozenWatchdog = null;
@@ -812,6 +813,7 @@ BoardListSession.prototype = {
     return {
       ...position, buffer, newflag: this._newflag,
       edgeUp: this._edgeUp, edgeDown: this._edgeDown,
+      unansweredUp: this._unanswered.up, unansweredDown: this._unanswered.down,
       fillTarget: this._fillTarget, fillPages: this._fillPages
     };
   },
@@ -871,7 +873,7 @@ BoardListSession.prototype = {
     if (!p || !p.adopted) return;
     if (this.state !== 'active' || this._renderMode !== 'buffer') return;
     const pos = this._posOfNum(p.topNum);
-    if (pos !== -1 && (this._edgeDown || pos * rowH + p.scrollFrac <= maxScrollTop)) {
+    if (pos !== -1 && (this._edgeDown || this._unanswered.down || pos * rowH + p.scrollFrac <= maxScrollTop)) {
       this._topNum = p.topNum;
       this._scrollFrac = p.scrollFrac;
       this._landingLastNum = null;
@@ -891,11 +893,11 @@ BoardListSession.prototype = {
     if (!nums.length) return 0;
     const pos = this._posOfNum(p.topNum);
     if (pos === -1) {
-      if (p.topNum < nums[0]) return this._edgeUp ? 0 : -1;
-      return this._edgeDown ? 0 : 1;
+      if (p.topNum < nums[0]) return this._edgeUp || this._unanswered.up ? 0 : -1;
+      return this._edgeDown || this._unanswered.down ? 0 : 1;
     }
     // 在緩衝裡但下方不足一個視口：往下補到捲得到為止。
-    if (!this._edgeDown && nums.length - pos < this._bodyRows()) return 1;
+    if (!this._edgeDown && !this._unanswered.down && nums.length - pos < this._bodyRows()) return 1;
     return 0;
   },
 
@@ -1681,6 +1683,7 @@ BoardListSession.prototype = {
     this._queue.flushPendingKind(BRD_CMD_PREFIX + 'fetch');
     this._expediteBackground();
     this._walk = { target: target, pages: 0 };
+    this._unanswered.answered(1); // the reader asks: read on from here
     this._prunePivotOverride = null;
     this._setLoading(true);
     this._continueWalk();
@@ -1691,7 +1694,7 @@ BoardListSession.prototype = {
     if (!w) return;
     const nums = this._termBuf.brdListLineNums || [];
     const last = nums.length ? nums[nums.length - 1] : null;
-    if (last == null || this._edgeDown || last >= w.target || w.pages >= WALK_MAX_PAGES) {
+    if (last == null || this._edgeDown || this._unanswered.down || last >= w.target || w.pages >= WALK_MAX_PAGES) {
       this._stopWalk();
       if (last == null) return;
       const at = this._posOfNum(w.target);
@@ -1855,6 +1858,8 @@ BoardListSession.prototype = {
     this._scrollFrac = page.scrollFrac;
     this._edgeUp = page.edgeUp;
     this._edgeDown = page.edgeDown;
+    this._unanswered.up = !!page.unansweredUp;
+    this._unanswered.down = !!page.unansweredDown;
     this._fillTarget = page.fillTarget;
     this._fillPages = page.fillPages;
     this._landingLastNum = null;
@@ -2019,7 +2024,13 @@ BoardListSession.prototype = {
     const px = screen.getListScrollTop();
     const atEdge = dir < 0 ? px <= 0 : px >= this._maxScrollTop() - 1;
     if (!atEdge) return;
+    this._unanswered.noteScroll();
     this._maybeDemand(dir);
+  },
+
+  // list_end_drag.js: a finger drags the list past the end it stands at.
+  onDragAtEnd: function(dir) {
+    if (this._unanswered.stops(dir)) this.onWheelAtEdge(dir);
   },
 
   onDomScroll: function() {
@@ -2050,6 +2061,7 @@ BoardListSession.prototype = {
     this._scrollAnimSettled(px);
     this.captureScrollAnchor();
     if (!dir) return;
+    this._unanswered.noteScroll();
     this._maybeDemand(dir);
   },
 
@@ -2107,6 +2119,7 @@ BoardListSession.prototype = {
     this._termBuf.brdListLineNums = [];
     this._edgeUp = false;
     this._edgeDown = false;
+    this._unanswered.reset();
     this._fillPages = 0;
     this._newflag = false;
     this._walk = null;
@@ -2142,8 +2155,8 @@ BoardListSession.prototype = {
     if (!len) return;
     const shortWindow = len < this._viewportTopPos() + this._bodyRows();
     if (!shortWindow && len >= this._fillTarget) return;
-    if (!this._edgeDown) this._enqueueFetch(1, 'fill');
-    else if (!this._edgeUp) this._enqueueFetch(-1, 'fill');
+    if (!this._edgeDown && !this._unanswered.down) this._enqueueFetch(1, 'fill');
+    else if (!this._edgeUp && !this._unanswered.up) this._enqueueFetch(-1, 'fill');
   },
 
   // 往行進方向保留兩頁緩衝（一頁太晚：抓取到使用者撞到邊界才開始）。
@@ -2151,6 +2164,7 @@ BoardListSession.prototype = {
     if (this.state !== 'active' || !this._queue.idle) return;
     const len = this._sequenceLength();
     if (!len) return;
+    if (!this._unanswered.letsScrollRead(direction)) return;
     const top = this._viewportTopPos();
     const B = this._bodyRows();
     if (direction < 0 && top < 2 * B && !this._edgeUp) this._enqueueFetch(-1, 'key');
@@ -2181,6 +2195,7 @@ BoardListSession.prototype = {
     }
     const self = this;
     let landed = null;
+    this._unanswered.noteRead();
     this._queue.enqueue({
       keys: String(target) + '\r',
       kind: BRD_CMD_PREFIX + (dir < 0 ? 'fetch-up' : 'fetch-down'),
@@ -2202,6 +2217,7 @@ BoardListSession.prototype = {
       hardTimeoutMs: PREFETCH_HARD_MS,
       onDone: function() {
         self._serverNum = landed;
+        self._unanswered.answered(dir);
         const v = boardListFetchVerdict({ base: base, landed: landed, dir: dir });
         if (v.edge) {
           if (dir < 0) self._edgeUp = true;
@@ -2221,14 +2237,14 @@ BoardListSession.prototype = {
           self._maybeFill();
         } else self._maybeFill();
       },
-      // 背景抓頁失敗是良性的：當作到邊、停止往那個方向抓（使用者照樣捲得動
-      // 已有的內容），永遠不切模式。
-      onFail: function() {
+      // 背景抓頁沒等到回應是良性的：停止往那個方向抓（使用者照樣捲得動已有的
+      // 內容），永遠不切模式；**不是**到邊，下次捲到那一端再抓一次
+      // （unanswered_read.js）。
+      onFail: function(reason) {
         self._serverNum = null;
-        if (dir < 0) {
-          self._edgeUp = true;
-          self._syncReserveTarget();
-        } else self._edgeDown = true;
+        self._unanswered.stop(dir);
+        if (dir < 0) self._syncReserveTarget();
+        self._core.debugRecorder?.log('boardList.unansweredRead', { dir: dir, reason: reason });
         if (self._walk) self._continueWalk();
       }
     });
@@ -2246,7 +2262,9 @@ BoardListSession.prototype = {
     this._forceRedraw();
   },
 
-  _armFrozenWatchdog: function() {
+  // 凍結畫面的絕對後盾：任何一條回呼沒跑到都不能讓畫面永遠凍住 ＋ 永遠吞鍵。
+  // PTT 正在回應我們的命令時不收，等到它最後一次回應後 FROZEN_WATCHDOG_MS（frozen_wait.js）。
+  _armFrozenWatchdog: function(ms = FROZEN_WATCHDOG_MS) {
     const self = this;
     if (this._frozenWatchdog) clearTimeout(this._frozenWatchdog);
     this._frozenWatchdog = null;
@@ -2254,9 +2272,12 @@ BoardListSession.prototype = {
     this._frozenWatchdog = setTimeout(function() {
       self._frozenWatchdog = null;
       if (self._openLeft()) return;
-      if (self._renderMode === 'frozen' || self.state === 'opening')
-        self._fail('指令逾時');
-    }, FROZEN_WATCHDOG_MS);
+      if (self._renderMode !== 'frozen' && self.state !== 'opening') return;
+      const wait = isBoardListCommandKind(self._queue.inFlightKind)
+        ? answerWaitMs(self._termBuf, self._lastServerActivityAt) : 0;
+      if (wait > 0) self._armFrozenWatchdog(wait);
+      else self._fail('指令逾時');
+    }, ms);
   },
 
   // Whether PTT's cursor is known to be on the selected board, so a key that
@@ -2936,6 +2957,7 @@ BoardListSession.prototype = {
   noteEvicted: function(direction) {
     if (direction < 0) this._edgeUp = false;
     else this._edgeDown = false;
+    this._unanswered.answered(direction);
   },
 
   // ---- 導覽 ------------------------------------------------------------------
@@ -2987,6 +3009,7 @@ BoardListSession.prototype = {
       })
     );
     this._forceRedraw();
+    this._unanswered.noteScroll();
     this._maybeDemand(op === 'up' || op === 'pgup' || op === 'home' ? -1 : 1);
   },
 
@@ -3123,7 +3146,7 @@ BoardListSession.prototype = {
     const first = bufferEdgeNum(this._termBuf.brdListLineNums || [], -1);
     screen.setListReserveTarget(
       listReservePx({
-        edgeUp: this._atTopEdge(),
+        edgeUp: this._atTopEdge() || this._unanswered.up,
         bodyRows: this._bodyRows(),
         rowH: rowH,
         rowsAbove: first > 0 ? first - 1 : null

@@ -1,0 +1,8 @@
+# Which answer of PTT completes which command, and lists on a slow line.
+src/js/command_queue.js
+src/js/frozen_wait.js
+src/js/list_end_drag.js
+src/js/unanswered_read.js
+
+tests/e2e/offline/mobile_list_help_kept.offline.spec.js
+tests/e2e/offline/mobile_list_slow_ptt.offline.spec.js
