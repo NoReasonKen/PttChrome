@@ -206,9 +206,24 @@ export const staleTrialRefs = (refs, slug) => refs.filter(ref =>
 export const trialMessage = ({ slug, tree, checks, offlineSpecs, stressedSpecs }) =>
   JSON.stringify({ version: 1, slug, tree, checks, offlineSpecs, stressedSpecs });
 
-function failureMessage(repo, trial, found, expected, io) {
-  const lines = expected.filter(({ name }) => !found.some(job => job.name === name)).map(({ name }) => `${name}: did not run`);
-  for (const job of found.filter(item => item.conclusion !== "success")) {
+const trialWorkflow = ".github/workflows/trial.yml";
+const failureHeading = "Trial run failed on GitHub; no validation receipt was saved.";
+const collectCommand = runId => `yarn verify:commit --collect ${runId}`;
+const finished = conclusion => conclusion === "success" || conclusion === "skipped";
+// A job that has ended and did not pass, whether or not its run has ended.
+const jobFailed = job => job.status === "completed" && !finished(job.conclusion);
+
+// The answer of `gh api`, or null when GitHub cannot tell.
+function apiQuery(root, resource, io) {
+  const result = io.run("gh", ["api", resource], { cwd: root });
+  try { return result.status === 0 ? JSON.parse(result.stdout) : null; } catch { return null; }
+}
+const listJobs = (root, repo, runId, io) => apiQuery(root, `repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, io)?.jobs || null;
+
+// One line for each failed test of the jobs, or for the step that failed when there is none.
+function jobFailures(repo, failed, io) {
+  const lines = [];
+  for (const job of failed) {
     const answer = io.run("gh", ["api", `repos/${repo}/check-runs/${job.id}/annotations?per_page=50`]);
     let errors = [];
     try { errors = JSON.parse(answer.stdout); } catch { /* only the step is known */ }
@@ -217,18 +232,59 @@ function failureMessage(repo, trial, found, expected, io) {
       lines.push(`${job.name}: ${title ? `${title} - ` : ""}${firstError(message)}`.slice(0, 300));
     }
     if (!errors.length) {
-      const step = job.steps?.find(item => item.conclusion && !["success", "skipped"].includes(item.conclusion));
+      const step = job.steps?.find(item => item.conclusion && !finished(item.conclusion));
       lines.push(`${job.name}: ${job.conclusion}${step ? ` at step "${step.name}"` : ""}`);
     }
   }
-  if (trial.conclusion === "cancelled") lines.push("The run was cancelled; a newer trial of the same branch replaces an older one.");
-  return ["Trial run failed on GitHub; no validation receipt was saved.", ...lines.map(line => `  ${line}`),
+  return lines.map(line => `  ${line}`);
+}
+
+// The report of an ended run. `expected` are the jobs that had to run.
+function failureMessage(repo, trial, found, expected, io) {
+  const missing = expected.filter(({ name }) => !found.some(job => job.name === name)).map(({ name }) => `  ${name}: did not run`);
+  // A skipped job that nothing expected, such as the matrix of an empty selection, is no failure.
+  const failed = found.filter(job => job.conclusion !== "success" &&
+    (job.conclusion !== "skipped" || expected.some(({ name }) => name === job.name)));
+  const cancelled = trial.conclusion === "cancelled"
+    ? ["  The run was cancelled; a newer trial of the same branch replaces an older one."] : [];
+  return [failureHeading, ...missing, ...jobFailures(repo, failed, io), ...cancelled,
     `Logs: gh run view ${trial.id} --repo ${repo} --log-failed`].join("\n");
 }
 
+// The report of a run that goes on after a job failed. `gh run view --log-failed` refuses until
+// the run ends; the log and the artifact of an ended job can be read before.
+function earlyFailureMessage(root, repo, trial, failed, running, io) {
+  const uploaded = apiQuery(root, `repos/${repo}/actions/runs/${trial.id}/artifacts?per_page=100`, io)?.artifacts || [];
+  const help = failed.flatMap(job => {
+    const artifact = `trial-${job.name}-attempt-${trial.run_attempt || 1}`;
+    return [`Log of ${job.name}: gh api --allow-escape-sequences repos/${repo}/actions/jobs/${job.id}/logs > trial-${job.id}.log`,
+      ...(uploaded.some(item => item.name === artifact)
+        ? [`Artifact of ${job.name}: gh run download ${trial.id} --repo ${repo} -n ${artifact} -D trial-${job.id}`] : [])];
+  });
+  return [failureHeading, ...jobFailures(repo, failed, io),
+    `Still running: ${running.join(", ")}. The run goes on: ${trial.html_url}`,
+    ...help,
+    `Every failure, once the run ends (this also deletes the trial ref): ${collectCommand(trial.id)}`,
+    "A new trial of this branch on GitHub cancels the jobs still running and needs no collecting first."].join("\n");
+}
+
+// Waits for the next answer about a run that has not ended, until `deadline` (io.now()).
+// `failures` counts the polls in a row that GitHub did not answer. `gaveUp` ends the message.
+async function pollRun(root, repo, trial, { deadline, failures, gaveUp }, io) {
+  if (io.now() > deadline) {
+    throw new Error(`The trial run did not finish within ${trialTiming.deadlineMs / 60_000} minutes: ${trial.html_url}. ${gaveUp}`);
+  }
+  const latest = apiQuery(root, `repos/${repo}/actions/runs/${trial.id}`, io);
+  const count = latest ? 0 : failures + 1;
+  if (count > maxFailedPolls) throw new Error(`GitHub stopped answering about ${trial.html_url}. ${gaveUp}`);
+  return { trial: latest ? { ...trial, ...latest } : trial, answered: Boolean(latest), failures: count };
+}
+
 // Runs the plan's staged tree on GitHub: one neutral commit on the published base, pushed to a
-// temporary ref. Resolves with { runId, url } once every job in `jobs` succeeded. Every way out,
-// a closed terminal or an interrupt included, deletes the ref and cancels an unfinished run.
+// temporary ref. Resolves with { runId, url } once every job in `jobs` succeeded.
+// A job that fails while others have not ended is reported at once: the run and its ref are then
+// left for them, and collectTrial (or the next trial of the branch) deletes the ref. Every other
+// way out, a closed terminal or an interrupt included, deletes the ref and cancels an unfinished run.
 export async function runTrial(root, plan, jobs, io = trialIo) {
   const run = (command, args, options) => io.run(command, args, { cwd: root, ...options });
   const need = (command, args, options) => {
@@ -237,10 +293,6 @@ export async function runTrial(root, plan, jobs, io = trialIo) {
     return result.stdout.trim();
   };
   const push = (...args) => ["push", "--no-follow-tags", "origin", ...args];
-  const query = resource => {
-    const result = run("gh", ["api", resource]);
-    try { return result.status === 0 ? JSON.parse(result.stdout) : null; } catch { return null; }
-  };
   const repo = originRepo(root, io);
   const base = need("git", ["merge-base", "HEAD", baseBranch]);
   const refs = need("git", ["ls-remote", "--heads", "origin", "refs/heads/trial/*"]).split("\n")
@@ -256,8 +308,8 @@ export async function runTrial(root, plan, jobs, io = trialIo) {
   const ref = trialRef(plan.slug, plan.tree);
 
   let trial = null;
-  const findRun = () => query(`repos/${repo}/actions/runs?head_sha=${commit}`)?.workflow_runs
-    ?.find(item => item.path === ".github/workflows/trial.yml") || null;
+  const findRun = () => apiQuery(root, `repos/${repo}/actions/runs?head_sha=${commit}`, io)?.workflow_runs
+    ?.find(item => item.path === trialWorkflow) || null;
   let cleaned = false;
   const cleanUp = () => {
     if (cleaned) return;
@@ -275,25 +327,33 @@ export async function runTrial(root, plan, jobs, io = trialIo) {
   try {
     need("git", push(`${commit}:refs/heads/${ref}`));
     const started = io.now();
-    let failedPolls = 0;
+    let failures = 0;
     while (trial?.status !== "completed") {
-      if (io.now() - started > trialTiming.deadlineMs) {
-        throw new Error(`The trial run did not finish within ${trialTiming.deadlineMs / 60_000} minutes: ${trial?.html_url}. No validation receipt was saved.`);
-      }
       if (!trial) {
         trial = findRun();
         if (trial) io.log(`Trial run on GitHub: ${trial.html_url}`);
         else if (io.now() - started > trialTiming.appearMs) throw new TrialUnavailable("no trial workflow run started");
       } else {
-        const latest = query(`repos/${repo}/actions/runs/${trial.id}`);
-        if (latest) trial = { ...trial, ...latest };
-        failedPolls = latest ? 0 : failedPolls + 1;
-        if (failedPolls > maxFailedPolls) throw new Error(`GitHub stopped answering about ${trial.html_url}. No validation receipt was saved.`);
+        const poll = await pollRun(root, repo, trial,
+          { deadline: started + trialTiming.deadlineMs, failures, gaveUp: "No validation receipt was saved." }, io);
+        ({ trial, failures } = poll);
+        if (poll.answered && trial.status !== "completed") {
+          const found = listJobs(root, repo, trial.id, io) || [];
+          const failed = found.filter(jobFailed);
+          const unfinished = found.filter(job => job.status !== "completed").map(job => job.name);
+          // With nothing left to run, the run ends by itself and is reported as a whole below.
+          if (failed.length && unfinished.length) {
+            const listed = jobs.map(({ name }) => name).filter(name => !found.some(job => job.name === name));
+            const message = earlyFailureMessage(root, repo, trial, failed, [...unfinished, ...listed], io);
+            cleaned = true; // the jobs still to start check out the ref
+            throw new Error(message);
+          }
+        }
       }
       if (trial?.status !== "completed") await io.wait(trialTiming.pollMs);
     }
     // A run passes with a skipped job, so each expected job must have succeeded itself.
-    const found = query(`repos/${repo}/actions/runs/${trial.id}/jobs?per_page=100`)?.jobs || [];
+    const found = listJobs(root, repo, trial.id, io) || [];
     const passed = trial.conclusion === "success" &&
       jobs.every(({ name }) => found.some(job => job.name === name && job.conclusion === "success"));
     if (!passed) throw new Error(failureMessage(repo, trial, found, jobs, io));
@@ -302,4 +362,39 @@ export async function runTrial(root, plan, jobs, io = trialIo) {
     cleanUp();
     for (const [signal, handler] of interrupted) io.signals.off(signal, handler);
   }
+}
+
+// Waits for a run that runTrial left going and reports every failed job of it. It reads nothing
+// of the checkout's content and saves no receipt. An interrupt leaves the run and its ref alone.
+export async function collectTrial(root, runId, io = trialIo) {
+  if (!/^[1-9]\d*$/.test(runId || "")) throw new Error("Use --collect <run id>, with the numeric id of a trial run.");
+  const repo = originRepo(root, io);
+  let trial = apiQuery(root, `repos/${repo}/actions/runs/${runId}`, io);
+  if (!trial) throw new Error(`GitHub shows no run ${runId} in ${repo}: check the id and the connection.`);
+  if (trial.path !== trialWorkflow || !trial.head_branch?.startsWith("trial/")) {
+    throw new Error(`Run ${runId} is not a trial run of ${repo}.`);
+  }
+  const again = `The run is left as it is; collect again: ${collectCommand(trial.id)}`;
+  const deadline = io.now() + trialTiming.deadlineMs;
+  let failures = 0;
+  while (trial.status !== "completed") {
+    await io.wait(trialTiming.pollMs);
+    ({ trial, failures } = await pollRun(root, repo, trial, { deadline, failures, gaveUp: again }, io));
+  }
+  const found = listJobs(root, repo, trial.id, io);
+  if (!found) throw new Error(`GitHub did not list the jobs of ${trial.html_url}. ${again}`);
+  const passed = trial.conclusion === "success" && found.every(job => finished(job.conclusion));
+  const message = passed ? null : failureMessage(repo, trial, found, [], io);
+  // A newer trial of the same tree uses the same ref name: delete only this run's commit.
+  const ref = `refs/heads/${trial.head_branch}`;
+  const listed = io.run("git", ["ls-remote", "--heads", "origin", ref], { cwd: root });
+  let removed = listed;
+  if (listed.status === 0 && listed.stdout.split(/\s/)[0] === trial.head_sha) {
+    removed = io.run("git", ["push", "--no-follow-tags", "origin", "--delete", ref], { cwd: root });
+  }
+  if (removed.status !== 0 && !/remote ref does not exist/.test(removed.stderr)) {
+    io.log(`Could not delete ${trial.head_branch} on origin; the next trial of this branch does.`);
+  }
+  if (message) throw new Error(message);
+  io.log(`Every job of ${trial.html_url} passed. No validation receipt was saved: run yarn verify:commit again for one.`);
 }

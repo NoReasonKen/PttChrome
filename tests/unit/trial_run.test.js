@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { choosePlace, githubSeconds, planSeconds, queueWait, readQueue, repositoryJobs, runTrial, specSeconds,
+import { choosePlace, collectTrial, githubSeconds, planSeconds, queueWait, readQueue, repositoryJobs, runTrial, specSeconds,
   splitTrial, staleTrialRefs, trialMessage, trialRef, trialTiming, TrialUnavailable } from "../../scripts/trial-run.mjs";
 
 const tree = "0123456789abcdef0123456789abcdef01234567";
@@ -141,7 +141,10 @@ describe("refs on origin", () => {
 });
 
 // A fake origin and Actions run. `answer` may override a call by returning a result.
-function fakeIo({ answer = () => undefined, onWait = () => {}, conclusion = "success", jobs = ["plan", "unit"], failing = [] } = {}) {
+// The run completes after a minute, and so do the jobs named in `running`; the others have
+// completed from the start.
+function fakeIo({ answer = () => undefined, onWait = () => {}, conclusion = "success", jobs = ["plan", "unit"], failing = [],
+  running = [], artifacts = [] } = {}) {
   const calls = [];
   const io = {
     calls, lines: [], exits: [], clock: 0, refs: new Set(["trial/claude/topic-aaaaaaaaaaaa", "trial/claude/other-bbbbbbbbbbbb"]),
@@ -158,7 +161,10 @@ function fakeIo({ answer = () => undefined, onWait = () => {}, conclusion = "suc
       if (custom) return custom;
       if (text.startsWith("git remote get-url")) return ok("https://github.com/owner/repo.git\n");
       if (text.startsWith("git merge-base")) return ok("base\n");
-      if (text.startsWith("git ls-remote")) return ok([...io.refs].map(ref => `sha\trefs/heads/${ref}`).join("\n"));
+      if (text.startsWith("git ls-remote")) {
+        const wanted = args.at(-1).replace("refs/heads/", "");
+        return ok([...io.refs].filter(ref => wanted === "trial/*" || ref === wanted).map(ref => `trialcommit\trefs/heads/${ref}`).join("\n"));
+      }
       if (text.startsWith("git commit-tree")) return ok("trialcommit\n");
       if (text.startsWith("git push")) {
         for (const arg of args) {
@@ -172,11 +178,16 @@ function fakeIo({ answer = () => undefined, onWait = () => {}, conclusion = "suc
       }
       if (/\/actions\/runs\/77$/.test(text)) {
         const done = io.clock >= 60000;
-        return ok(JSON.stringify({ id: 77, status: done ? "completed" : "in_progress", conclusion: done ? conclusion : null }));
+        return ok(JSON.stringify({ id: 77, status: done ? "completed" : "in_progress", conclusion: done ? conclusion : null,
+          path: ".github/workflows/trial.yml", head_branch: trialRef("claude/topic", tree), head_sha: "trialcommit",
+          run_attempt: 1, html_url: "https://example.invalid/77" }));
       }
       if (text.includes("/actions/runs/77/jobs")) {
-        return ok(JSON.stringify({ jobs: jobs.map((name, index) => ({ id: 100 + index, name, status: "completed",
-          conclusion: failing.includes(name) ? "failure" : "success", steps: [{ name: "Run", conclusion: failing.includes(name) ? "failure" : "success" }] })) }));
+        return ok(JSON.stringify({ jobs: jobs.map((name, index) => {
+          if (running.includes(name) && io.clock < 60000) return { id: 100 + index, name, status: "in_progress", conclusion: null, steps: [] };
+          const result = failing.includes(name) ? "failure" : "success";
+          return { id: 100 + index, name, status: "completed", conclusion: result, steps: [{ name: "Run", conclusion: result }] };
+        }) }));
       }
       if (text.includes("/annotations")) {
         return ok(JSON.stringify([
@@ -185,6 +196,7 @@ function fakeIo({ answer = () => undefined, onWait = () => {}, conclusion = "suc
           { annotation_level: "failure", title: "", message: "Process completed with exit code 1." },
           { annotation_level: "warning", title: "w", message: "noise" }]));
       }
+      if (text.includes("/actions/runs/77/artifacts")) return ok(JSON.stringify({ artifacts: artifacts.map(name => ({ name })) }));
       if (text.startsWith("gh run cancel")) return ok();
       throw new Error(`Unexpected call: ${text}`);
     },
@@ -269,6 +281,117 @@ describe("running on GitHub", () => {
     await vi.waitFor(() => expect(io.exits).toEqual([code]));
     expect(io.calls.some(call => call.text === "gh run cancel 77 --repo owner/repo")).toBe(true);
     expect([...io.refs]).toEqual(["trial/claude/other-bbbbbbbbbbbb"]);
+  });
+});
+
+describe("a job that fails while others run", () => {
+  const names = ["plan", "unit", "offline-1", "stress-1"];
+  const early = { conclusion: "failure", jobs: names, failing: ["offline-1"], running: ["unit", "stress-1"] };
+  const expected = jobsOf("unit", "offline-1", "stress-1");
+  const failureOf = io => runTrial("root", emptyPlan, expected, io).then(() => null, caught => caught);
+  const cancelled = io => io.calls.some(call => call.text.startsWith("gh run cancel"));
+
+  test("ends the wait at once, naming the failure, the running jobs and how to collect them", async () => {
+    const io = fakeIo({ ...early, artifacts: ["trial-offline-1-attempt-1"] });
+    const error = await failureOf(io);
+    expect(io.clock).toBe(trialTiming.pollMs);
+    expect(error).not.toBeInstanceOf(TrialUnavailable);
+    expect(error.message).toContain("offline-1: tests/unit/a.test.js > adds up - AssertionError: expected 1 to be 2");
+    expect(error.message).toContain("Still running: unit, stress-1.");
+    expect(error.message).not.toContain("did not run");
+    expect(error.message).not.toContain("--log-failed");
+    expect(error.message).toContain("gh api --allow-escape-sequences repos/owner/repo/actions/jobs/102/logs");
+    expect(error.message).toContain("gh run download 77 --repo owner/repo -n trial-offline-1-attempt-1");
+    expect(error.message).toContain("yarn verify:commit --collect 77");
+    expect(error.message).toContain("cancels the jobs still running");
+  });
+
+  test("leaves the run going and its ref on origin", async () => {
+    const io = fakeIo(early);
+    const error = await failureOf(io);
+    expect(error.message).not.toContain("gh run download");
+    expect(cancelled(io)).toBe(false);
+    expect(trialRefs(io)).toEqual([trialRef("claude/topic", tree)]);
+    expect(io.signals.eventNames()).toEqual([]);
+  });
+
+  test("a new trial then removes the ref it left", async () => {
+    const first = fakeIo(early);
+    await failureOf(first);
+    const second = fakeIo();
+    second.refs = first.refs;
+    await runTrial("root", { ...emptyPlan, tree: tree.replaceAll("0", "f") }, jobsOf("unit"), second);
+    expect(trialRefs(second)).toEqual([]);
+  });
+
+  test("as the last job it is reported with the whole run, which is cleaned up", async () => {
+    const io = fakeIo({ conclusion: "failure", jobs: names, failing: ["offline-1"] });
+    const error = await failureOf(io);
+    expect(io.clock).toBeGreaterThanOrEqual(60000);
+    expect(error.message).toContain("gh run view 77 --repo owner/repo --log-failed");
+    expect(error.message).not.toContain("--collect");
+    expect(trialRefs(io)).toEqual([]);
+  });
+
+  test("a failed jobs query does not end the wait", async () => {
+    let failures = 1;
+    const io = fakeIo({ ...early, answer: text => text.includes("/77/jobs") && failures-- > 0 ? { status: 1, stdout: "", stderr: "timeout" } : undefined });
+    const error = await failureOf(io);
+    expect(io.clock).toBe(2 * trialTiming.pollMs);
+    expect(error.message).toContain("--collect 77");
+  });
+});
+
+describe("collecting a trial run", () => {
+  const ref = trialRef("claude/topic", tree);
+  const collecting = options => {
+    const io = fakeIo({ conclusion: "failure", jobs: ["plan", "unit", "stress-1", "rest"], ...options });
+    io.refs.add(ref);
+    return io;
+  };
+  const changesNothing = io => expect(io.calls.filter(call => /^git push|^gh run cancel/.test(call.text))).toEqual([]);
+
+  test("waits for the run, reports every failed job and deletes its ref", async () => {
+    const io = collecting({ failing: ["unit", "stress-1"], running: ["stress-1"] });
+    const error = await collectTrial("root", "77", io).catch(caught => caught);
+    expect(io.clock).toBeGreaterThanOrEqual(60000);
+    expect(error.message).toContain("unit: tests/unit/a.test.js > adds up");
+    expect(error.message).toContain("stress-1: [offline]");
+    expect(error.message).toContain("gh run view 77 --repo owner/repo --log-failed");
+    expect(trialRefs(io)).toEqual(["trial/claude/topic-aaaaaaaaaaaa"]);
+  });
+
+  test("a run that passed is only announced: collecting makes no receipt", async () => {
+    const io = collecting({ conclusion: "success" });
+    await expect(collectTrial("root", "77", io)).resolves.toBeUndefined();
+    expect(io.lines.join("\n")).toContain("No validation receipt was saved");
+    expect(trialRefs(io)).not.toContain(ref);
+  });
+
+  test.each([
+    ["a malformed id", "77/jobs", {}, "numeric id"],
+    ["no id", undefined, {}, "numeric id"],
+    ["an id this repository does not have", "78", { answer: text => /\/runs\/78$/.test(text) && { status: 1, stdout: "", stderr: "HTTP 404" } }, "no run 78"],
+    ["a run of another workflow", "77", { answer: text => /\/runs\/77$/.test(text) && { status: 0, stderr: "",
+      stdout: JSON.stringify({ id: 77, status: "completed", path: ".github/workflows/test.yml", head_branch: "trial/x" }) } }, "not a trial run"],
+    ["a run of a branch outside trial/", "77", { answer: text => /\/runs\/77$/.test(text) && { status: 0, stderr: "",
+      stdout: JSON.stringify({ id: 77, status: "completed", path: ".github/workflows/trial.yml", head_branch: "dev" }) } }, "not a trial run"],
+  ])("refuses %s", async (_, id, options, message) => {
+    const io = collecting(options);
+    await expect(collectTrial("root", id, io)).rejects.toThrow(message);
+    changesNothing(io);
+  });
+
+  test("keeps a ref that a newer trial has pushed under the same name", async () => {
+    const io = collecting({ answer: text => text.startsWith("git ls-remote") && { status: 0, stdout: `newer\trefs/heads/${ref}`, stderr: "" } });
+    await collectTrial("root", "77", io).catch(() => {});
+    changesNothing(io);
+  });
+
+  test("a jobs list GitHub does not give leaves the ref for another try", async () => {
+    const io = collecting({ answer: text => text.includes("/77/jobs") && { status: 1, stdout: "", stderr: "timeout" } });
+    await expect(collectTrial("root", "77", io)).rejects.toThrow("--collect 77");
+    changesNothing(io);
   });
 });
 
