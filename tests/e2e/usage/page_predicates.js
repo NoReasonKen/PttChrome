@@ -33,6 +33,9 @@ const homeTopBoardIs = board => {
   return !!h && h.boards.length > 0 && h.boards[0] === board;
 };
 
+// The page a Back revealed shows at the point `at`.
+const layerAt = at => !!document.elementFromPoint(at.x, at.y)?.closest('[data-stack-layer]');
+
 // The page on top shows `text` (an article's body).
 const pageShows = text => window.__pageSees().includes(text);
 
@@ -66,4 +69,4 @@ const choicesShown = labels => {
   return labels.every(shown);
 };
 
-module.exports = { readerHasRow, readerTopRowIs, readerHasRowMatching, homeTopBoardIs, pageShows, pageLacks, alertShown, hintShown, hintSays, choicesShown };
+module.exports = { readerHasRow, readerTopRowIs, readerHasRowMatching, homeTopBoardIs, layerAt, pageShows, pageLacks, alertShown, hintShown, hintSays, choicesShown };

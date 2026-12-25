@@ -20,9 +20,12 @@
 //
 // 回傳擋下的原因（null＝可送）；history_back_guard 擋下時寫進 debugRecorder，
 // 下一次「有時失效」的錄製檔可以直接看出是哪一道。
-export function navKeyBlockReason(core) {
+//
+// `overModal`: the key was accepted before the sheet now open came up (a Back
+// PTT is still to be sent, stack_handoff.js), so the sheet does not hold it.
+export function navKeyBlockReason(core, { overModal = false } = {}) {
   if (!core) return 'noCore';
-  if (core.modalShown) return 'modal';
+  if (core.modalShown && !overModal) return 'modal';
   // The home dashboard refuses PTT's own keys over the main menu (#191); a
   // synthesized ← would only flash its unsupported-key hint. Blocking here lets
   // Back take its escape branch instead. A sheet open at home is 'modal' first.
@@ -42,6 +45,6 @@ export function navKeyBlockReason(core) {
   return null;
 }
 
-export function navKeyAllowed(core) {
-  return navKeyBlockReason(core) === null;
+export function navKeyAllowed(core, options) {
+  return navKeyBlockReason(core, options) === null;
 }
