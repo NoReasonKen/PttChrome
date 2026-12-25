@@ -26,6 +26,8 @@ const SIZE = 3000;
 
 async function scrollPages(page, dy) {
   const from = await leaving(page);
+  // swipes-ok: only a scrolled list to open help from; the check below is that
+  // the top row moved at all.
   for (let i = 0; i < 3; i++) {
     await swipeList(page, dy);
     await listRests(page);

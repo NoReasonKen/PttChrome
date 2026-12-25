@@ -39,6 +39,7 @@ const HOME = { home: { favorites: FAVORITES }, boardSize: 30, latency: LATENCY_M
 
 async function bootOnList(page) {
   await bootPhonePtt(page, WORLD);
+  // swipes-ok: only a scrolled list to come back to, however far.
   for (let i = 0; i < 2; i++) {
     await swipeList(page, 500);
     await listRests(page);
