@@ -1424,6 +1424,28 @@ async function swipeList(page, dy, { steps = 12 } = {}) {
 }
 const flingList = (page, dy) => swipeList(page, dy, { steps: 3 });
 
+// Swipe the list by `dy` until `until()` holds, the list at rest after each
+// swipe. A swipe's length depends on the machine, so a counted number of swipes
+// may stop short of what a test waits for. A list at rest may still be waiting
+// for PTT: a condition on rows PTT has yet to send waits for `quiet` first, or
+// the swipes run out before they arrive. Returns how many swipes it took;
+// throws after `max` of them, naming `what` was awaited and what the list held.
+async function swipeUntil(page, dy, until, what, { max = 10 } = {}) {
+  let swipes = 0;
+  while (!(await until())) {
+    if (swipes === max) {
+      const rows = await shownRows(page);
+      throw new Error(`${what}: not after ${max} swipes of ${dy} px. The list held ${rows.length} rows, ` +
+        `${JSON.stringify(rows[0])} to ${JSON.stringify(rows.at(-1))}, ` +
+        `scrolled to ${Math.round(await scrollTop(page))} px with ${JSON.stringify(await topRow(page))} on top`);
+    }
+    await swipeList(page, dy);
+    await listRests(page);
+    swipes++;
+  }
+  return swipes;
+}
+
 // The list's scroll position.
 const scrollTop = page => page.locator(VIEW).evaluate(v => v.scrollTop);
 
@@ -1760,7 +1782,7 @@ module.exports = {
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
   setLatency, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
-  tapCard, swipeList, flingList, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
+  tapCard, swipeList, flingList, swipeUntil, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,
   homeQuiet, pageSees, homeSees, tapCardPart, tapAt, flingFast, androidScrollWrites, droppedScrollWrites, swipeBack
 };
