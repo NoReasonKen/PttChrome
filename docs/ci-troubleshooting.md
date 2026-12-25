@@ -23,7 +23,7 @@ possible secret representation.
 - **nightly `PTT Source Screens`（`.github/workflows/ptt-src-screens.yml`）**：每天用 upstream pttbbs HEAD 的原始碼產生畫面
   （`tools/ptt-src-screens/`，不架站）餵給本專案的解析器。紅了開／續寫 issue「PTT 原始碼畫面檢查失敗」（label `ptt-src-screens`，
   不會啟動任何人，session 從 open 的 issue 清單找；去重規則同 flaky hunt）。`generate` job 紅＝upstream 改了 driver 用到的 API：修 `tools/ptt-src-screens/driver.c`（與 `generate.sh`），再依 `docs/ptt-src-screens.md` 的 "Screens upstream no longer draws" 重新產生，重產前先把 app 在 PTT 上仍須讀懂的畫面的舊 fixture 複製到 `tests/unit/fixtures/ptt_src_screens_legacy/`；`check` job 紅＝解析器判錯。
-  全綠但畫面與 repo 的 fixture 不同 ⇒ 低優先 issue「PTT 原始碼畫面有變動」（低優先，更新 fixture 即可）。
+  全綠但畫面與 repo 的 fixture 不同 ⇒ 低優先 issue「PTT 原始碼畫面有變動」（更新 fixture 即可）。
   只有 PR 觸發的 run 算進 `yarn ci:status`（schedule／dispatch 的 run 與 flaky hunt 同為 `isSideRun`，連結論都不進）；
   有 paths 過濾 ⇒ 不可加進 required checks。完整說明見 `docs/ptt-src-screens.md`。
 - **deploy job 偶發 `actions/deploy-pages@v5` timeout**：Pages 服務端卡在 `deployment_in_progress`，輪詢約 76s 後 `##[error]Timeout reached, aborting!` 並取消部署 → **測試/build 全綠但 run 紅、站台停在舊 commit**。屬 Pages 基礎設施問題，非本專案 code。判準：該 run 只有 `deploy` 一個 job 紅、`test-*`／`build` 全綠。處置：重跑失敗 job（`POST /repos/{o}/{r}/actions/runs/{id}/rerun-failed-jobs`；`ci:status --rerun-failed` 目前只認 integration flaky，不會自動重跑它）。**事後必須確認 `github-pages` 環境最新一筆 deployment 的 sha 是本次 commit 且 state=success**，否則站台仍是舊版。
