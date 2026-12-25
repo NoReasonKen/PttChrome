@@ -26,8 +26,9 @@
 // (docs/article-swipe-drawer-spec.md, "Pages in the stack"). Then add it to the
 // lists below with what it holds underneath.
 //
-// Not checked here: the App Bar moving with the swipe. The pages over easy
-// reading leave by OverListPage's own swipe, which moves the page alone.
+// The App Bar moves with every page built on OverListPage (over_list_motion.js,
+// #451): tests/unit/over_list_page.test.js and
+// tests/e2e/offline/mobile_over_list_app_bar.offline.spec.js.
 import fs from "node:fs";
 import path from "node:path";
 import { screenPages } from "../../src/js/input_page";

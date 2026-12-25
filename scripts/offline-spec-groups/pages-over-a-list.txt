@@ -1,0 +1,13 @@
+src/js/article_movie.js
+src/js/board_notes.js
+src/js/over_list_motion.js
+src/js/over_list_page.js
+src/js/poll_results.js
+src/js/screen_page.js
+src/js/user_query.js
+
+tests/e2e/offline/mobile_article_movie.offline.spec.js
+tests/e2e/offline/mobile_author_query.offline.spec.js
+tests/e2e/offline/mobile_board_notes.offline.spec.js
+tests/e2e/offline/mobile_over_list_app_bar.offline.spec.js
+tests/e2e/offline/mobile_poll_results.offline.spec.js

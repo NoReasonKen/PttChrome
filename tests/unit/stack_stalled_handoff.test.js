@@ -244,3 +244,22 @@ test('the handoff speaks for the page left until PTT shows the page below', () =
   other.handoff.presentedAt = performance.now();
   expect(other.handoff.speaksForPageLeft()).toBe(false);
 }));
+
+// PTT reached its main menu after the bound: the dashboard presented itself
+// then, and does not again when a retry finds PTT there (#471).
+test('a retried dashboard already showing under the layer takes over at once and runs the refresh', () => withTimers(() => {
+  const { core, stack, home, sends } = setup();
+  Object.assign(core.buf, { pageState: 1 });
+  core.buf.dispatchEvent(new Event('screenSettled'));
+  stack.backDuringHandoff();
+  expect(stack.shownLayer()).toBe(home);
+  home.alignReal = () => sends.push('aligned');
+  core.homeDashboard = { rootElement: () => ({}) };
+  expect(stack.retryStalled(() => sends.push('refreshed'))).toBe(true);
+  expect(core.aidNavigation.runs[0].address).toEqual({ kind: ADDRESS.HOME });
+  core.aidNavigation.runs[0].onEnd({ ok: true });
+  vi.advanceTimersByTime(1000);
+  expect(stack.handingOff).toBe(false);
+  // The dashboard stays where the reader had it.
+  expect(sends).toEqual(['back', 'aligned', 'finish', 'refreshed']);
+}));

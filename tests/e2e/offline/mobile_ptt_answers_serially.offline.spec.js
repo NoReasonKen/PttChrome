@@ -4,10 +4,11 @@
 // it takes in all, and nothing says it failed. Only PTT's silence ends a wait
 // (src/js/ptt_line.js).
 const { test, expect } = require('@playwright/test');
+const { waitRectStable } = require('../helpers/layout');
 const { startTrace, attachTrace } = require('../helpers/debug_trace');
 const {
   MAIN, bootPhonePtt, homeQuiet, cardWith, boardCard, tapCard, tapAt, swipeList, swipeUntil, scrollToEnd, topRow, shownRows,
-  appBar, quiet, androidBack, setLatency, setSerial, holdPtt, releasePtt, sentCount, sentSince, pttWhere, readerSees, expectContiguous
+  appBar, quiet, androidBack, setLatency, setSerial, setDelivery, visibleRows, holdPtt, releasePtt, sentCount, sentSince, pttWhere, readerSees, expectContiguous
 } = require('../helpers/phone_ptt');
 
 const PINNED = ['[公告] pinned one', '[公告] pinned two'];
@@ -96,6 +97,57 @@ test('PTT takes 1 s for each answer: a board opens from a board list, and PTT fo
   expect((await pttWhere(page)).surface).toBe('boardList');
   expect((await appBar(page)).title).not.toBe('Large');
   expect(await hints(page)).toEqual([]);
+});
+
+// A phone's Wi-Fi asleep between beacons: PTT answers at once, but its data
+// reaches the phone about once a second, all that came since together.
+const BEACONS = [1024, 1024, 922];
+const queueKind = page => page.evaluate(() => window.__app.commandQueue.inFlightKind);
+const failedSteps = page => page.evaluate(() => window.__trace.filter(({ tag }) => tag === 'queue.fail' || tag === 'pttLine.gaveUp'));
+
+test('data reaches the phone once a second: an article tapped while older ones load opens, and Back shows the list as left', async ({ page }) => {
+  await boot(page, LARGE);
+  await setDelivery(page, BEACONS);
+  // A short swipe back stops the list moving, while the load goes on.
+  await expect.poll(async () => {
+    await swipeList(page, 600);
+    if (!await queueKind(page)) return null;
+    await swipeList(page, -40);
+    await waitRectStable(page, `${MAIN} .listBodyView > .listCard`);
+    return queueKind(page);
+  }, { message: 'the list is still while older articles load', intervals: [0], timeout: 60000 }).toMatch(/^prefetch/);
+  const rows = await visibleRows(page);
+  const id = Number(/Large topic (\d+)/.exec(rows[Math.floor(rows.length / 2)])[1]);
+  const left = await topRow(page);
+  await tapCard(page, cardWith(page, `Large topic ${id}`));
+  await articleShows(page, id);
+  await quiet(page);
+  await androidBack(page);
+  await expect(cardWith(page, `Large topic ${id}`)).toBeVisible();
+  expect(await topRow(page), 'the list is where the reader left it').toEqual(left);
+  await quiet(page);
+  expect(await topRow(page), 'it stays there once PTT has followed').toEqual(left);
+  expectContiguous(await shownRows(page));
+  expect(await hints(page)).toEqual([]);
+  expect(await failedSteps(page)).toEqual([]);
+});
+
+test('data reaches the phone once a second: scrolling up and down keeps loading older articles', async ({ page }) => {
+  await boot(page, LARGE);
+  await setDelivery(page, BEACONS);
+  // swipes-ok: three loads, each awaited; the swipes go on while one is on its way
+  for (let load = 1; load <= 3; load++) {
+    const oldest = Number((await shownRows(page))[0].num);
+    await expect.poll(async () => {
+      await swipeList(page, 600);
+      await swipeList(page, -100);
+      return Number((await shownRows(page))[0].num);
+    }, { message: 'older articles are in the list', intervals: [0], timeout: 25000 }).toBeLessThan(oldest);
+  }
+  await quiet(page);
+  expectContiguous(await shownRows(page));
+  expect(await hints(page)).toEqual([]);
+  expect(await failedSteps(page)).toEqual([]);
 });
 
 // A far-away PTT: 3 s for each answer, however many are on the way. A Back from

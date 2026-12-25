@@ -975,12 +975,23 @@ function pttModel(opts) {
     // which answers overlap.
     const now = performance.now();
     state.answeredAt = Math.max(now, state.serial ? state.answeredAt || 0 : 0) + (state.serial || state.latency);
-    setTimeout(() => (state.hold ? state.held.push(data) : app.onData(data)), state.answeredAt - now);
+    if (state.delivery) return deliver(data, state.answeredAt);
+    setTimeout(() => arrive(data), state.answeredAt - now);
   };
+  const arrive = data => (state.hold ? state.held.push(data) : app.onData(data));
+  // The phone gets data only at the moments of `delivery`: the answers PTT gave
+  // since the last one come together, in PTT's order.
+  function deliver(data, answeredAt) {
+    const { moments, periods, onTheWay } = state.delivery;
+    while (moments.at(-1) < answeredAt) moments.push(moments.at(-1) + periods[moments.length % periods.length]);
+    onTheWay.push(data);
+    setTimeout(() => arrive(onTheWay.shift()), moments.find(at => at >= answeredAt) - performance.now());
+  }
   window.__phonePtt = {
     state, boards, boardOf, aidOf,
     setLatency: ms => { state.latency = ms; },
     setSerial: ms => { state.serial = ms; },
+    setDelivery: periods => { state.delivery = { periods, moments: [performance.now()], onTheWay: [] }; },
     setFavorites: rows => { opts.home.favorites = rows; },
     // A new connection after a login: PTT is on the main menu, nothing opened,
     // and it asks each poll question again (bnote_lastbid is per connection).
@@ -1215,6 +1226,10 @@ const setLatency = (page, ms) => page.evaluate(ms => { window.__phonePtt.setLate
 // PTT takes `ms` for each answer and gives them one after the other.
 const setSerial = (page, ms) => page.evaluate(ms => { window.__phonePtt.setSerial(ms); }, ms);
 
+// Data reaches the phone only at moments `periods` ms apart (taken in turn), as
+// over a Wi-Fi that sleeps between beacons; what the app sends goes out at once.
+const setDelivery = (page, periods) => page.evaluate(periods => { window.__phonePtt.setDelivery(periods); }, periods);
+
 // 原生我的最愛 holds these boards from now on (`home` worlds).
 const setFavorites = (page, rows) => page.evaluate(rows => { window.__phonePtt.setFavorites(rows); }, rows);
 
@@ -1316,7 +1331,9 @@ async function stopHandoffLimit(page) {
       stack.begin = begin;
       const sent = begin.apply(this, args);
       if (this.handoff) {
-        this.handoff.sentAt = performance.now() + 600000;
+        // Also once PTT is sent the Back after the page's slide, which counts
+        // the bound afresh.
+        Object.defineProperty(this.handoff, 'sentAt', { get: () => performance.now(), set() {} });
         this.handoff.step();
       }
       return sent;
@@ -1796,7 +1813,7 @@ async function swipeBack(page) {
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
-  setLatency, setSerial, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
+  setLatency, setSerial, setDelivery, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, swipeUntil, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,

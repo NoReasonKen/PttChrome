@@ -10,7 +10,7 @@ import { MAIL_LIST_KEY, USER_LIST_KEY, isUserListKey, sameBoard } from './screen
 import { handoffStep, PAGE, HANDOFF_IDLE_MS, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS, NO_ROUTE_BACK } from './page_stack';
 import { ARTICLE_TAP_SLOP } from './article_horizontal_gesture';
 import { i18n } from './i18n';
-import { STACK_NOTICE_MS, LOCAL_INPUT, stopLocal } from './stack_layer';
+import { STACK_NOTICE_MS, LOCAL_INPUT, opensInBrowser, stopLocal } from './stack_layer';
 import { searchGateFacts, searchKindOfKey, withBoardJump } from './article_search';
 import { isFullBoardListFrame } from './search_results_screen';
 import { homeKeyAction } from './home_dashboard';
@@ -521,6 +521,10 @@ export class Handoff {
     // the dashboard presents itself.
     if (this.target === PAGE.ARTICLE) this.pagePresented(PAGE.ARTICLE);
     else this.step();
+    // The dashboard may already show and not present itself again: PTT reached
+    // its main menu late, or while it was being brought there.
+    if (this.target === PAGE.HOME && !this.ended && this.presentedAt == null && this.core.homeDashboard?.rootElement?.())
+      this.pagePresented(PAGE.HOME);
   }
 
   // ---- Kept across a reconnect (#348) ----
@@ -651,10 +655,6 @@ export class Handoff {
         return void this.notFollowed('notArrived');
       }
       this.resume();
-      // The dashboard PTT stopped on may already show, presented while PTT
-      // was being brought.
-      if (this.target === PAGE.HOME && !this.ended && this.presentedAt == null && core.homeDashboard?.rootElement?.())
-        this.pagePresented(PAGE.HOME);
     });
     if (!started && this.routing === routing) {
       this.routing = null;
@@ -820,17 +820,26 @@ export class Handoff {
   // page left slides away, the browser's own click can go to whatever is there
   // by then, or not come at all. One that began on the page left acts on
   // nothing. A tap that only stops the list's fling is left to the browser,
-  // which sends no click for it.
+  // which sends no click for it. What asks PTT nothing acts at once (#471): an
+  // image opens the viewer, and a link the browser opens is left to it.
   bindLayer() {
     const layer = this.layer;
     const listen = (target, type, fn, options) => {
       target.addEventListener(type, fn, options);
       this.layerListeners.push(() => target.removeEventListener(type, fn, options));
     };
-    // Remembered by identity, like any other action.
+    // Remembered by identity, like any other action. The dashboard's 更新 is
+    // the page's refresh (screen_refresh.js), as a pull on it is; without a
+    // connection it is answered as any other action.
     const tap = target => {
       const id = layer.tapOf(target);
-      if (id) this.whenReady(() => layer.openTapped(this.core, id));
+      if (id?.refresh && this.core.conn?.isConnected) this.core.homeDashboard.refresh('button');
+      else if (id) {
+        // With no take-over near, what needs nothing from PTT runs in the
+        // revealed page itself, also when it was remembered before.
+        const here = () => !this.ended && this.layer === layer && !this.takesActions() && !!layer.openHere?.(id);
+        if (!here()) this.remember({ run: () => layer.openTapped(this.core, id), drop: () => here() || this.notRun() });
+      }
       return !!id;
     };
     // The finger that may be tapping, with what it went down on.
@@ -845,12 +854,12 @@ export class Handoff {
       },
       pointerup: event => {
         const c = contact;
-        if (!c || c.id !== event.pointerId || c.stopsFling || c.target.closest?.('a[href]') ||
+        if (!c || c.id !== event.pointerId || c.stopsFling || opensInBrowser(c.target) ||
             event.timeStamp - c.t > TAP_MS || Math.hypot(event.clientX - c.x, event.clientY - c.y) > ARTICLE_TAP_SLOP) return;
         contact = null;
         // The click still to come would land on the real page, once it has
         // taken over.
-        if (tap(c.target)) this.core.articleGestures?.skipClick?.();
+        if (layer.openImage?.(this.core, c.target) || tap(c.target)) this.core.articleGestures?.skipClick?.();
       },
       pointercancel: () => { contact = null; },
       contextmenu: () => { contact = null; },
@@ -861,9 +870,22 @@ export class Handoff {
         else if (c?.id === event.pointerId) tap(c.target);
       }
     };
+    // The copy of the page has its renderer's own handlers under these: a
+    // control the layer remembers a tap on must not act in the copy as well.
+    listen(layer.el, 'click', event => {
+      if (!layer.tapOf(event.target)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      take.click(event);
+    }, true);
     for (const type of [...LOCAL_INPUT, 'pointercancel']) listen(layer.el, type, event => {
       stopLocal(event);
       take[type]?.(event);
+    });
+    // An image activated in the copy by a click (screen.js), as with a mouse.
+    listen(layer.el, 'previewimage', event => {
+      event.stopPropagation();
+      layer.showImage?.(this.core, event.detail);
     });
     const touches = event => {
       this.touches = event.touches.length;
@@ -1046,7 +1068,7 @@ export class Handoff {
     const core = this.core;
     this.mark('end', { how });
     if (this.action) this.diagAction(how === 'presented' ? 'run' : 'dropped', { reason: how, keys: this.action.sends?.length || 0 });
-    const listRefresh = this.action?.refresh && this.shownTarget() !== PAGE.ARTICLE;
+    const listRefresh = this.action?.refresh && ![PAGE.ARTICLE, PAGE.HOME].includes(this.shownTarget());
     if (how === 'presented' && this.layer && !listRefresh) this.layer.alignReal(core);
     this.cleanup();
     core.view.setListLoading?.(false, PENDING_OWNER);

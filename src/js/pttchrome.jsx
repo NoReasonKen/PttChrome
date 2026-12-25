@@ -19,6 +19,7 @@ import { ThreadJump } from './thread_jump';
 import { HeaderlessReopen } from './headerless_reopen';
 import { ArticleHold } from './article_hold';
 import { needsAidBoardChoice } from './aid_board_choice';
+import { refuseAidLink } from './aid_jump';
 import { ScreenRefresh } from './screen_refresh';
 import { ReadingRecord } from './reading_record';
 import { ReconnectResume, isResumeToastTarget } from './reconnect_resume';
@@ -1370,11 +1371,12 @@ App.prototype.openWhereAmI = noop;
 
 // AID 連結點擊。board＝連結自己帶的看板（後綴／轉錄標頭），沒有就先問使用者。
 App.prototype.onAidClick = function(aid, board) {
+  // Every link jump from an article passes here; the app's own jumps do not.
+  if (refuseAidLink(this)) return;
   const current = this.view._articleBoard;
   if (
     needsAidBoardChoice({
       explicitBoard: board,
-      navigating: this.aidNavigation.active,
       startedEasyReading: this.buf.startedEasyReading
     }) &&
     this.openAidBoardChoice(aid, current)
