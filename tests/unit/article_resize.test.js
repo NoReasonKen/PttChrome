@@ -322,6 +322,13 @@ describe('Article resize ownership', () => {
     expect(h.sent).toEqual([]);
   });
 
+  test('a resize does not reopen an article PTT has been asked to leave', () => {
+    const h = makeReader();
+    h.core.backPause = { awaitingAnswer: true };
+    h.resize.request(80, 40);
+    expect(h.sent).toEqual([]);
+  });
+
   test('a pending resize permits recovery of an existing unanswered PageDown', () => {
     const h = makeReader();
     h.reader._inFlightSig = '1~23';
