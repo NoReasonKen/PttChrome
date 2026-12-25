@@ -81,6 +81,23 @@
   text-align: left;
 }
 
+/* Under a page over easy reading as it slides (over_list_motion.js): above
+   what is under the page and its App Bar (150), below the page raised to
+   slide (152). */
+.overListUnderlay {
+  position: fixed;
+  inset: 0 0 var(--term-bottom-inset, 0px);
+  z-index: 151;
+  pointer-events: none;
+}
+
+.overListUnderArea {
+  position: absolute;
+  inset: var(--term-top-inset, 0px) 0 0;
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
 /* A page that leaves cannot scroll (stack_motion.js#freezeScroll). */
 .stackLeaving,
 .stackLeaving :is(.listBodyView, .homeDashboard) {
@@ -90,6 +107,10 @@
 .stackMoving {
   will-change: translate;
   background-color: var(--mobile-chrome-background);
+}
+
+.stackMoving:is(.screenPage, .userQueryPage) {
+  background-color: black;
 }
 
 /* PTT's login screens on top after a reconnect (#348) look as an ordinary

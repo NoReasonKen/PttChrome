@@ -8,8 +8,11 @@
 // the list's own area, follows the window's geometry, takes the keyboard's
 // keys first (a window listener in the capture phase, the keypad's sticky
 // Ctrl applied first), keeps taps on it away from the terminal, and a swipe
-// right leaves it. What the page shows, which keys it answers and what
-// leaving tells PTT stay with its owner.
+// right leaves it. On a phone its App Bar moves with it, over the App Bar of
+// what is under it (over_list_motion.js, #451). What the page shows, which
+// keys it answers and what leaving tells PTT stay with its owner.
+import { flushSync } from 'react-dom';
+import { LeavingPage, OverListMotion } from './over_list_motion';
 import { slideDuration } from './stack_motion';
 import { ArticleHorizontalGesture } from './article_horizontal_gesture';
 import { inputPage } from './input_page';
@@ -38,6 +41,11 @@ export class OverListPage {
     this._swipe = null;
     this._onKey = null;
     this._onResize = null;
+    // The page's motion while it slides in, is dragged or slides back
+    // (OverListMotion); null at rest.
+    this._motion = null;
+    // The App Bar of what is under the page.
+    this._below = null;
     const el = document.createElement('div');
     el.className = className + ' nomouse_command';
     el.setAttribute('data-' + marker + '-page', '');
@@ -53,19 +61,18 @@ export class OverListPage {
     const main = this.view && this.view.mainDisplay;
     if (!main || !main.parentNode) return false;
     const page = this.el;
+    this._below = this.view.bbscore?._screenContext?.appBar || null;
     this._onPlaced = onPlaced || null;
     this.place();
     for (const type of MOUSE_INPUT) page.addEventListener(type, (e) => e.stopPropagation());
     this._bindSwipe(page);
     main.parentNode.appendChild(page);
     if (this._onPlaced) this._onPlaced();
-    const ms = slideDuration();
-    if (ms) {
-      page.style.translate = '100% 0';
-      page.getBoundingClientRect();
-      page.style.transition = `translate ${ms}ms ease-out`;
-      page.style.translate = '0 0';
-    }
+    if (slideDuration()) this._move().slideIn();
+    // The App Bar moves from the first frame on, so its title is the page's by
+    // then: React would render it in a later task, a frame too late.
+    const core = this.view.bbscore;
+    flushSync(() => core?._refreshScreenContext?.());
     this._onResize = () => {
       this.place();
       if (this._onPlaced) this._onPlaced();
@@ -108,19 +115,32 @@ export class OverListPage {
     Object.assign(this.el.style, { left: r.left + 'px', width: r.width + 'px' });
   }
 
-  // A swipe right leaves the page; a swipe left does nothing (no drawer).
-  _bindSwipe(page) {
-    page.addEventListener('pointerdown', (e) => {
-      if (!e.isPrimary || e.pointerType === 'mouse' || !this._canSwipe()) return;
+  // The page's motion, begun where the page is at rest.
+  _move() {
+    this._motion ||= new OverListMotion(this.el, this._below, {
+      onUnder: (area) => this._bindSwipe(area),
+      onEnd: () => { this._motion = null; }
+    });
+    return this._motion;
+  }
+
+  // A swipe right leaves the page; a swipe left does nothing (no drawer). A
+  // finger that comes down while the page slides to its place finds it there
+  // (#459). `target`: the page, or the strip beside it while it moves.
+  _bindSwipe(target) {
+    target.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || e.pointerType === 'mouse') return;
+      this._motion?.land();
+      if (!this._canSwipe()) return;
       this._swipe = {
         id: e.pointerId,
         gesture: new ArticleHorizontalGesture({
-          width: page.getBoundingClientRect().width || window.innerWidth,
+          width: this.el.getBoundingClientRect().width || window.innerWidth,
           opened: false, allowExit: true, allowOpen: false, x: e.clientX, y: e.clientY, t: e.timeStamp
         })
       };
     });
-    page.addEventListener('pointermove', (e) => {
+    target.addEventListener('pointermove', (e) => {
       const s = this._swipe;
       if (!s || s.id !== e.pointerId) return;
       const snap = s.gesture.move(e.clientX, e.clientY, e.timeStamp);
@@ -128,29 +148,28 @@ export class OverListPage {
         this._swipe = null;
         return;
       }
-      if (snap.operation === 'exit') {
-        page.style.transition = '';
-        page.style.translate = snap.distance + 'px 0';
-      }
+      if (snap.operation !== 'exit') return;
+      const motion = this._move();
+      if (!motion.held) motion.hold();
+      motion.dragTo(snap.distance);
     });
     const end = (e, canceled) => {
       const s = this._swipe;
       if (!s || s.id !== e.pointerId) return;
       this._swipe = null;
       const r = s.gesture.release(e.timeStamp, canceled);
-      if (r.exit) return void this._onSwipeLeave();
-      if (s.gesture.operation !== 'exit') return;
-      const ms = slideDuration();
-      page.style.transition = ms ? `translate ${ms}ms ease-out` : '';
-      page.style.translate = '0 0';
+      if (r.exit) this._onSwipeLeave();
+      // Let go short, or its owner keeps it (PTT cannot be left now).
+      this._motion?.slideBack();
     };
-    page.addEventListener('pointerup', (e) => end(e, false));
-    page.addEventListener('pointercancel', (e) => end(e, true));
+    target.addEventListener('pointerup', (e) => end(e, false));
+    target.addEventListener('pointercancel', (e) => end(e, true));
   }
 
-  // Take the page away. slide: it slides out over the list, which shows at
-  // once under it; otherwise it goes at once.
-  close(slide) {
+  // Take the page away. slide: it slides out, from where it is, over the list,
+  // which shows at once under it; otherwise it goes at once. `onGone` runs once
+  // it is off the screen: until then it keeps what it shows.
+  close(slide, onGone = () => {}) {
     if (this._onKey) window.removeEventListener('keydown', this._onKey, true);
     this._onKey = null;
     if (this._onResize) window.removeEventListener('resize', this._onResize);
@@ -161,10 +180,13 @@ export class OverListPage {
     page.removeAttribute('data-' + this._marker + '-page');
     page.setAttribute('data-' + this._marker + '-leaving', '');
     page.inert = true;
-    const ms = slide ? slideDuration() : 0;
-    if (!ms) return void page.remove();
-    page.style.transition = `translate ${ms}ms ease-in`;
-    page.style.translate = '100% 0';
-    setTimeout(() => page.remove(), ms);
+    const at = this._motion ? this._motion.hold() : 0;
+    this._motion?.end();
+    const gone = () => {
+      page.remove();
+      onGone();
+    };
+    if (slide && slideDuration()) new LeavingPage(page, at, gone);
+    else gone();
   }
 }
