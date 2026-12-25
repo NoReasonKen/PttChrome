@@ -4,9 +4,26 @@
 // page, so any spec that crosses such a screen reports it
 // (docs/offline-replay-testing.md, "Page guards").
 //
-// Signal: a frame TermView draws on the grid (_gridRender, not the list
-// easy-reading window) reaches paint visible and uncovered, while the
+// Signal: PTT's grid reaches paint visible and uncovered, while the
 // easy-reading pref is on and after the main menu has been seen once (login).
+// Two things draw it:
+//   the terminal   a frame TermView draws on the grid (_gridRender, not the
+//                  list easy-reading window).
+//   a page         any other screen the shared renderer draws (render/screen.js
+//                  ScreenController, reached through term_ui.renderScreen)
+//                  without an easy-reading presentation: neither the list
+//                  window (enhance.listScroll) nor the article's long page
+//                  (enhance.stableRows). A page showing PTT's screen
+//                  (screen_page.js) is one, and a new page is reported without
+//                  a change here. Its hit is { surface: 'page', page, label,
+//                  title }: page is the kind on its root (data-stack-layer),
+//                  label its accessible name, title its first row with text.
+// A stack layer or a cover copies a frame TermView drew. A copy of an
+// easy-reading article or list keeps that frame's presentation and is no hit; a
+// copy of a grid frame is judged as that frame (its login state, its facts, so
+// its allowed issue) and adds no hit of its own.
+// Not seen: PTT's text put on a page by other means than the shared renderer,
+// and a copy that is inert (hit testing skips it).
 //
 // What a hit does (NATIVE_GRID_GUARD overrides the default):
 //   fail (default on offline-mobile): a hit outside ALLOWED fails the test softly.
@@ -90,13 +107,17 @@ function pageGuard({ tag, log, diagnostics }) {
     const view = app && app.view;
     if (!view || view.__nativeGridHooked) return;
     view.__nativeGridHooked = true;
-    // The last rendered frame: its overrides, and whether it drew the native grid.
+    // The overrides of the terminal's last rendered frame.
     let latest;
-    // The screen facts of that frame, read when it was drawn: PTT's next data
-    // can land before the guard's tick, and the tick must judge the frame that
-    // was painted, not the terminal buffer a later frame has begun to fill.
-    let facts = null;
-    let onGrid = false;
+    // The grids drawn and not judged yet: an element (the terminal's `.main`,
+    // a page's screen root) -> the facts of its last frame, read when it was
+    // drawn: PTT's next data can land before the guard's tick, and the tick
+    // must judge the frame that was painted, not the terminal buffer a later
+    // frame has begun to fill.
+    const drawn = new Map();
+    // The terminal's grid frames by their changedRows (a new array for each
+    // frame, which a layer's copy of the frame carries in its options).
+    const terminalFrames = new WeakMap();
     let armed = false;
     // A closed connection logs in again: its login screens come before the main
     // menu. The close can land after the next login prompt, so the prompt
@@ -125,34 +146,80 @@ function pageGuard({ tag, log, diagnostics }) {
         if (buf.getRowText(0, 0, buf.cols).includes('主功能表')) state.loggedIn = true;
         else if (state.loggedIn && loginPrompt(buf)) state.loggedIn = false;
         latest = overrides;
-        onGrid = this._gridRender && !(overrides && overrides.listScroll);
-        facts = onGrid ? frameFacts(overrides) : null;
+        hookPages(view.componentScreen);
+        const facts = this._gridRender && !(overrides && overrides.listScroll) ? frameFacts(overrides) : null;
+        if (facts && overrides && overrides.changedRows)
+          terminalFrames.set(overrides.changedRows, { facts, loggedIn: state.loggedIn });
         if (diagnostics) record('render', snapshot(app, view, overrides));
-        if (onGrid) schedule();
+        watch(view.mainDisplay, facts);
       } catch (e) {
         report({ guardError: String(e) });
       }
       return result;
     };
 
+    // Every other screen the shared renderer draws: the terminal's own screen
+    // gives its class, so src/ needs no marker.
+    function hookPages(screen) {
+      const proto = screen && Object.getPrototypeOf(screen);
+      if (!proto || proto.__nativeGridHooked || !proto.update || !proto.release) return;
+      proto.__nativeGridHooked = true;
+      const { update, release } = proto;
+      proto.update = function() {
+        const result = update.apply(this, arguments);
+        try {
+          if (this.screenRoot !== view.screenRoot) watch(this.screenRoot, pageFacts(this));
+        } catch (e) {
+          report({ guardError: String(e) });
+        }
+        return result;
+      };
+      proto.release = function() {
+        drawn.delete(this.screenRoot);
+        return release.apply(this, arguments);
+      };
+    }
+
     // Judge what reaches paint: the first task after a frame sees the DOM as
     // painted. A grid frame is checked every frame until it shows or another
     // frame replaces it, because a cover (the home dashboard, a page-stack
-    // layer) can lift without a new render.
-    function schedule() {
+    // layer) can lift without a new render. `facts`: null for a frame that is
+    // no grid.
+    function watch(root, facts) {
+      if (!facts) return void drawn.delete(root);
+      drawn.set(root, facts);
       if (armed) return;
       armed = true;
       const tick = () => requestAnimationFrame(() => setTimeout(() => {
-        try {
-          if (!onGrid) armed = false;
-          else if (check(latest)) armed = false;
-        } catch (e) {
-          armed = false;
-          report({ guardError: String(e) });
+        for (const [shownRoot, shownFacts] of drawn) {
+          try {
+            if (check(shownRoot, shownFacts)) drawn.delete(shownRoot);
+          } catch (e) {
+            drawn.delete(shownRoot);
+            report({ guardError: String(e) });
+          }
         }
+        armed = drawn.size > 0;
         if (armed) tick();
       }, 0));
       tick();
+    }
+
+    // The facts of a grid drawn on a page, or null when what it drew is no hit.
+    function pageFacts(screen) {
+      const enhance = screen.props.enhance || {};
+      if (enhance.listScroll || enhance.stableRows) return null;
+      const copied = enhance.changedRows && terminalFrames.get(enhance.changedRows);
+      if (copied) return copied.loggedIn ? copied.facts : null;
+      const root = screen.screenRoot;
+      const label = root.closest('[aria-label]');
+      const rows = [...root.querySelectorAll('[type="bbsrow"]')].map(row => row.textContent.trim());
+      return {
+        surface: 'page',
+        page: root.getAttribute('data-stack-layer') || root.id || root.className || null,
+        label: label ? label.getAttribute('aria-label') : null,
+        title: (rows.find(Boolean) || '').replace(/\s+/g, ' ').slice(0, 40),
+      };
     }
 
     function frameFacts(overrides) {
@@ -174,12 +241,12 @@ function pageGuard({ tag, log, diagnostics }) {
       };
     }
 
-    function check(overrides) {
-      if (diagnostics) record('paint', snapshot(app, view, overrides));
+    function check(root, facts) {
+      if (diagnostics) record('paint', snapshot(app, view, latest));
       const prefs = window.__readPrefs ? window.__readPrefs() : null;
       // Done (true) unless the frame is covered: a pref change or login redraws.
       if (!state.loggedIn || !prefs || !prefs.enableEasyReading) return true;
-      if (!shown()) return false;
+      if (!shown(root)) return false;
       report({
         ...facts,
         ...(diagnostics ? { diagnostics: { timeline: [...timeline] } } : {}),
@@ -203,13 +270,13 @@ function pageGuard({ tag, log, diagnostics }) {
     return false;
   }
 
-  // The terminal grid is visible and on top: not hidden, and not covered by the
-  // home dashboard or a page-stack layer (the same test as the #169 entry specs).
-  function shown() {
-    const main = document.querySelector('.main:not([data-stack-layer])');
-    const content = main && main.querySelector('#mainContainer');
+  // A grid is visible and on top: not hidden, and not covered by the home
+  // dashboard, a page-stack layer or another page (the same test as the #169
+  // entry specs). `root`: the terminal's `.main`, or a page's screen root.
+  function shown(root) {
+    const content = root.querySelector('#mainContainer');
     if (!content || !content.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
-    const rect = main.getBoundingClientRect();
+    const rect = root.getBoundingClientRect();
     const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
     const bar = document.getElementById('mobileAppBar');
     const toolbar = document.querySelector('.mobileToolbarBar');
@@ -218,13 +285,17 @@ function pageGuard({ tag, log, diagnostics }) {
     if (!(right > left && bottom > top)) return false;
     return [0.25, 0.5, 0.75].some((f) => {
       const hit = document.elementFromPoint((left + right) / 2, top + (bottom - top) * f);
-      return !!hit && main.contains(hit) && !hit.closest('#homeDashboard, [data-stack-layer]');
+      if (!hit || !root.contains(hit)) return false;
+      const cover = hit.closest('#homeDashboard, [data-stack-layer]');
+      return !cover || cover.contains(root);
     });
   }
 
   function report(hit) {
     const identity = { ...hit };
     delete identity.diagnostics;
+    // A page is one hit however many screens it shows (a movie's frames).
+    if (identity.surface === 'page') delete identity.title;
     const key = JSON.stringify(identity);
     if (seen.has(key)) return;
     seen.add(key);
@@ -274,6 +345,14 @@ const ALLOWED = [
     match: (hit, where) => hit.title === '本看板正在進行以下投票：' &&
       where?.spec === 'offline/mobile_loading_swipe_back.offline.spec.js' &&
       where.test.startsWith("PTT slow past a board's entry screen (its poll question, opened from the home dashboard)") },
+  // Pages that show PTT's own 80-column screen (screen_page.js), each by its
+  // kind: easy reading gives their content no presentation of its own yet.
+  { issue: '#546', why: "the poll results page shows PTT's pager",
+    match: (hit) => hit.surface === 'page' && hit.page === 'pollResults' },
+  { issue: '#547', why: "an article's animation plays on PTT's own screen",
+    match: (hit) => hit.surface === 'page' && hit.page === 'articleMovie' },
+  { issue: '#547', why: "the board entry screen page shows PTT's own screen",
+    match: (hit) => hit.surface === 'page' && hit.page === 'boardNotes' },
 ];
 
 function allowedIssue(hit, where) {

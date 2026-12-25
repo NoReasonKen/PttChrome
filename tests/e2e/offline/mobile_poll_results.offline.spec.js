@@ -17,7 +17,9 @@ const { bootNestedShortcutSearch, waitList, tapCard, waitArticle, hinted } = req
 const { recordHints } = require('../helpers/stack_routes');
 
 const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
-const guardHits = (page) => page.evaluate(() => window.__nativeGridGuard.hits);
+// The terminal's own grid. The page itself shows PTT's screen: a known hit of
+// its own (#546, mobile_native_grid_guard.offline.spec.js).
+const guardHits = (page) => page.evaluate(() => window.__nativeGridGuard.hits.filter((hit) => hit.surface !== 'page'));
 const pollPage = (page) => page.locator('[data-board-notes-page]');
 const markSent = (page) => page.evaluate(() => { window.__sentMark = window.__gestureSent.length; });
 const sentSinceMark = (page) => page.evaluate(() =>
