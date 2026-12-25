@@ -836,6 +836,12 @@ EasyReading.prototype._clearWatchdog = function() {
 // sends at most one key. See nextPageDownDecision for the pmore invariants behind it.
 EasyReading.prototype._maybeSendPageDown = function(keys, recovery) {
   if (this._core?.listResize?.active) return 'blocked';
+  // Not postponed again: the page it was for is being left.
+  if (leavingArticle(this._core)) {
+    this._deferredPageDownKeys = null;
+    this._clearWatchdog();
+    return 'left';
+  }
   if (this._core.articleResize?.pump()) return 'blocked';
   if (this._core.articleResize?.pending && !this._reverse &&
       (!recovery || this._inFlightSig == null || this._currentPageSignature() !== this._inFlightSig)) {
@@ -1948,7 +1954,20 @@ EasyReading.prototype.stopEasyReading = function() {
   this.sendCommandAfterUpdate = 'skipOne';
 };
 
+// PTT has been asked to leave the article shown and has not answered. What easy
+// reading still wants for that article (the next page, a retry, a seek back) is
+// dropped, not postponed: PTT would take the key on the page it goes to. Asked
+// of the line, not of each Back, so every way out counts: a key, Android Back, a
+// swipe, a click. The reader's own keys do not ask it (_sendReaderKey).
+const leavingArticle = core => !!core.backPause?.awaitingAnswer;
+
+// A key easy reading sends for the article on its own.
 EasyReading.prototype._send = function(data) {
+  if (leavingArticle(this._core)) return false;
+  return this._sendReaderKey(data);
+};
+
+EasyReading.prototype._sendReaderKey = function(data) {
   // **有序列化交易在飛時，好讀模式一個 byte 都不准送。**
   //
   // CommandQueue 的整個設計前提是「同時只有一個鍵在線上，回應由畫面內容判定」
@@ -2030,7 +2049,7 @@ EasyReading.prototype.resizeContext = function() {
   return {
     board: view._articleBoard,
     line: Math.max(1, view._accEndRow || status?.rowIndexEnd || 1),
-    ready: !!(!this._wireBusy() && !this._reverse && sig &&
+    ready: !!(!this._wireBusy() && !leavingArticle(this._core) && !this._reverse && sig &&
       buf.cur_x === buf.cols - 1 && buf.cur_y === buf.rows - 1 &&
       view._lastAccumulatedSig === sig &&
       (this._inFlightSig == null || this._inFlightSig !== sig)),
@@ -2306,18 +2325,18 @@ EasyReading.prototype._onKeyDown = function(e) {
     switch (e.key) {
       case 'Backspace':
       case 'ArrowUp':
-        this._send('\x1b[D\x1b[A\x1b[C');
+        this._sendReaderKey('\x1b[D\x1b[A\x1b[C');
         stop = true;
         break;
       case 'ArrowDown':
-        this._send('\x1b[D\x1b[B\x1b[C');
+        this._sendReaderKey('\x1b[D\x1b[B\x1b[C');
         stop = true;
         break;
     }
   } else if (ctrlLetterOf(e) === 'h') {
     // ^H ＝ 上一篇（pmore.c:2678 的 mf_viewedNone → READ_PREV）。Ctrl 版與 Alt 版
     // 同路，理由見 ctrlLetterOf 上方。
-    this._send('\x1b[D\x1b[A\x1b[C');
+    this._sendReaderKey('\x1b[D\x1b[A\x1b[C');
     stop = true;
   }
   if (stop)

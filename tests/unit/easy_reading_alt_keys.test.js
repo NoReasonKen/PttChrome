@@ -76,7 +76,7 @@ function makeEasyReading({ scrollTop = 500 } = {}) {
       chh: 20,
     },
     _termBuf: { rows: 24 },
-    _send: (d) => sent.push(d),
+    _sendReaderKey: (d) => sent.push(d),
     _scrollBy: EasyReading.prototype._scrollBy,
     _onKeyDownProcessUI: () => {}, // UI 那層另有守護，這裡只看 ctrl/alt 分支
     leaveCurrentPost: () => {
