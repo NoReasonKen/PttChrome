@@ -432,6 +432,10 @@ offline spec 的每個 `waitForTimeout` 都要在同行或緊鄰上方註解寫 
 | 裝置端 AI「沒有推論」／「推論都回來了」 | `helpers/replay.js#aiTaskStats`（`screen.js#aiTaskStats`）：沒推論＝`runs === 0`（任務只在 render 裡同步啟動）；回來了＝`runs > 0 && inFlight === 0` |
 | 時間語意（閃爍等 `setInterval`） | `page.clock`：開機**前** `install()`（之後才建的 timer 才歸它管）、取樣時 `pauseAt`＋逐拍 `runFor`、取完 `resume()`（範例 `offline/blink_cursor.offline.spec.js`） |
 
+### 列表數字框只由 `jumpToNumber` 填（守護 `tests/unit/e2e_number_box.test.js`）
+
+test 不得自己把文字寫進 `[data-list-input]`（app 的計時器稍後才 focus 它，`50` 會變 `550`），用 `helpers/ptt.js#jumpToNumber`；讀值、在框內按鍵可以。
+
 ### 好讀累積與行內預覽的等待（live 開圖，`core.spec.js`）
 
 規則（守護 `tests/unit/e2e_live_wait_contract.test.js`，純靜態掃描）。由來：2026-08 舊 live 開圖
