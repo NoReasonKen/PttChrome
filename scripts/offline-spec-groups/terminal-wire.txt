@@ -1,8 +1,17 @@
 # Bytes to and from PTT: charset, terminal parsing and replies.
 src/js/ansi_parser.js
 src/js/telnet.js
+src/js/vtkbd_send_state.js
+src/js/websocket.js
 src/js/wire_charset.js
 
+tests/e2e/offline/alt_ctrl_keys.offline.spec.js
+tests/e2e/offline/connect_failure.offline.spec.js
+tests/e2e/offline/easy-reading.offline.spec.js
+tests/e2e/offline/harness.offline.spec.js
 tests/e2e/offline/mobile_compose.offline.spec.js
 tests/e2e/offline/mobile_mail_compose.offline.spec.js
+tests/e2e/offline/mouse_report.offline.spec.js
+tests/e2e/offline/screen_sanity.offline.spec.js
+tests/e2e/offline/term_size.offline.spec.js
 tests/e2e/offline/utf8_wire.offline.spec.js

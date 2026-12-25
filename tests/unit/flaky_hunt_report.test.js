@@ -1,19 +1,38 @@
 // Flaky Hunt 紅了之後對 issue 的決策（scripts/flaky-hunt-report.mjs）。
 //
-// routine「fix Nightly flaky hunt 失敗」的 trigger 是「Issue opened、標題＝ISSUE_TITLE、作者
-// github-actions[bot]」⇒ 每新開一個 issue 就起一個 Claude session。session 修完會手動 dispatch
-// Flaky Hunt 驗證；PR 帶 `Fixes #N` 的話 merge 時 issue 已被關。舊版 report「沒有 open 的就新開」
-// ⇒ 驗證 run 還紅就再 fire 一個 session，一路連鎖。這裡鎖住：只有 schedule 能新開。
+//
+// One tracker, not several: only a schedule run on the head of dev, with none open, opens one.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { decideReport, renderBody, renderFailures, loadFailures, mergeIssues, ISSUE_TITLE } from "../../scripts/flaky-hunt-report.mjs";
+import {
+  decideReport,
+  renderBody,
+  renderFailures,
+  loadFailures,
+  mergeIssues,
+  findCutOffJobs,
+  jobLabel,
+  nightOf,
+  testEntries,
+  recordNight,
+  fitList,
+  parseList,
+  renderList,
+  fixPrsToCheck,
+  updateIssueBody,
+  newIssueBody,
+  LIST_START,
+  LIST_END,
+  MAX_BODY,
+  ISSUE_TITLE,
+} from "../../scripts/flaky-hunt-report.mjs";
 
 const open = (number) => ({ number, title: ISSUE_TITLE, state: "OPEN", closedAt: null });
 const closed = (number, closedAt) => ({ number, title: ISSUE_TITLE, state: "CLOSED", closedAt });
 
 describe("decideReport", () => {
-  test("schedule、沒有 open issue ⇒ 新開（觸發 routine）", () => {
+  test("schedule、沒有 open issue ⇒ 新開", () => {
     expect(decideReport({ event: "schedule", issues: [] })).toEqual({ kind: "create" });
     expect(decideReport({ event: "schedule", issues: [closed(7, "2026-10-12T00:00:00Z")] })).toEqual({
       kind: "create",
@@ -73,7 +92,7 @@ test("dispatch 的留言講明沒開新 issue 的理由", () => {
   expect(body).toContain("- run: u");
 });
 
-test("body 帶 ref 一行（routine 判斷「只處理 dev」不用點進 run）", () => {
+test("body 帶 ref 一行（看得出是不是 dev 不用點進 run）", () => {
   const body = renderBody({ event: "schedule", date: "d", runUrl: "u", sha: "s", headSha: "s", ref: "refs/heads/dev", results: "r", repeat: "10" });
   expect(body).toContain("- ref: refs/heads/dev");
   expect(body).not.toContain("已非 dev HEAD");
@@ -169,5 +188,166 @@ describe("留言帶失敗的 test（不必下載 job log）", () => {
     expect(report).toContain("pattern: flaky-failures-*");
     expect(report).toContain("FAILURES_DIR: flaky-failures");
     expect(report).toContain("continue-on-error: true");
+  });
+});
+
+describe("a job cut off by its time limit", () => {
+  const job = (name, conclusion) => ({ id: name, name, conclusion });
+  const timeout = [{ message: "The job has exceeded the maximum execution time of 2h0m0s" }];
+  const cancelled = [{ message: "The operation was canceled." }];
+
+  test("only the timeout annotation counts; a job a person cancelled does not", () => {
+    const jobs = [
+      job("gate", "success"),
+      job("e2e-offline-repeat (2, 12)", "cancelled"),
+      job("e2e-offline-repeat (3, 12)", "cancelled"),
+      job("unit-repeat", "failure"),
+    ];
+    const annotations = { "e2e-offline-repeat (2, 12)": [...timeout, ...cancelled], "e2e-offline-repeat (3, 12)": cancelled };
+    expect(findCutOffJobs(jobs, (j) => annotations[j.id] || [])).toEqual(["e2e-offline shard 2/12"]);
+  });
+
+  test("labels name the suite and shard", () => {
+    expect(jobLabel("e2e-adverse-repeat (offline-slow, 8, 1, 2)")).toBe("e2e-adverse offline-slow shard 1/2");
+    expect(jobLabel("e2e-usage-repeat (1, 1)")).toBe("e2e-usage shard 1/1");
+    expect(jobLabel("android-repeat (chrome)")).toBe("android chrome");
+    expect(jobLabel("integration-repeat")).toBe("integration");
+  });
+
+  const args = { event: "schedule", date: "d", runUrl: "u", sha: "s", headSha: "s", ref: "r", results: "x", repeat: "10" };
+
+  test("the comment names it and does not call it a test failure", () => {
+    const body = renderBody({ ...args, cutOff: ["e2e-offline shard 2/12"], failed: false });
+    expect(body).toContain("- e2e-offline shard 2/12");
+    expect(body).toContain("not a test failure");
+    expect(body).toContain("No test is known to have failed.");
+    expect(body).not.toContain("偶發紅");
+  });
+
+  test("with failures from the cut-off shard, they are listed too", () => {
+    const failures = [{ kind: "playwright", suite: "e2e-offline", project: "offline", file: "a.spec.js", line: 1, title: "t" }];
+    const body = renderBody({ ...args, cutOff: ["e2e-offline shard 2/12"], failed: false, failures });
+    expect(body).toContain("**失敗的測試**");
+    expect(body).not.toContain("No test is known to have failed.");
+  });
+});
+
+describe("unresolved list in the tracker body", () => {
+  const failure = (title, over = {}) => ({
+    kind: "playwright",
+    suite: "e2e-offline",
+    project: "offline",
+    file: "tests/e2e/offline/a.offline.spec.js",
+    line: 10,
+    title,
+    ...over,
+  });
+  const entries = (...titles) => testEntries(titles.map((t) => failure(t)));
+  const night = (n, run = `https://x/runs/${n}`) => ({ night: n, runUrl: run });
+  const bodyWith = (rows, { before = "Owner notes\r\n\r\n", after = "\r\n\r\n## Decisions  \r\nkept\r\n" } = {}) =>
+    before + renderList({ preamble: ["## Unresolved flaky tests", ""], rows, omitted: 0 }, "\r\n") + after;
+  const rowsOf = (body) =>
+    parseList(body.slice(body.indexOf(LIST_START) + LIST_START.length + 2, body.indexOf(LIST_END) - 2)).rows;
+  const rows = (...titles) => recordNight([], entries(...titles), night("2026-12-01"));
+
+  test("nights are named after the UTC 21:00 window", () => {
+    expect(nightOf("2026-12-10T21:17:00Z")).toBe("2026-12-11");
+    expect(nightOf("2026-12-11T09:17:00Z")).toBe("2026-12-11");
+  });
+
+  test("one entry per test, without its line number", () => {
+    expect(testEntries([failure("g › t"), failure("g › t", { line: 99 })])).toHaveLength(1);
+    expect(testEntries([failure("g > t", { kind: "vitest", project: "" })])[0]).toMatchObject({ project: "-", title: "g › t" });
+  });
+
+  test("outside the block every byte is kept", () => {
+    const body = bodyWith(rows("one"));
+    const { body: next } = updateIssueBody(body, entries("two"), night("2026-12-02"));
+    expect(next.slice(0, next.indexOf(LIST_START))).toBe("Owner notes\r\n\r\n");
+    expect(next.slice(next.indexOf(LIST_END) + LIST_END.length)).toBe("\r\n\r\n## Decisions  \r\nkept\r\n");
+    expect(next).not.toMatch(/[^\r]\n/);
+    expect(rowsOf(next).map((r) => r.title)).toEqual(["one", "two"]);
+  });
+
+  test("the same night counts once; a later night counts and moves the link", () => {
+    const body = bodyWith(rows("one"));
+    const same = updateIssueBody(body, entries("one"), night("2026-12-01", "https://x/runs/again")).body;
+    expect(rowsOf(same)[0]).toMatchObject({ nights: 1, run: "https://x/runs/again" });
+    const later = updateIssueBody(same, entries("one"), night("2026-12-05")).body;
+    expect(rowsOf(later)[0]).toMatchObject({ nights: 2, first: "2026-12-01", last: "2026-12-05", run: "https://x/runs/2026-12-05" });
+  });
+
+  test("a person's notes under a row and the fix PR survive", () => {
+    const body = bodyWith([{ ...rows("one")[0], done: true, note: " fix #12", extra: ["  - cause: a race"] }]);
+    const next = updateIssueBody(body, entries("two"), night("2026-12-02")).body;
+    expect(next).toContain("fix #12\r\n  - cause: a race\r\n- [ ] ");
+  });
+
+  test.each([
+    ["the fix is in the commit", true, false],
+    ["it cannot be told", null, false],
+    ["the fix is not in the commit", false, true],
+  ])("a ticked test that fails again when %s", (_, has, staysTicked) => {
+    const body = bodyWith([{ ...rows("one")[0], done: true, note: " fix #12" }]);
+    expect(fixPrsToCheck(body, entries("one"))).toEqual([12]);
+    const hasFix = vi.fn(() => has);
+    const [row] = rowsOf(updateIssueBody(body, entries("one"), { ...night("2026-12-09"), hasFix }).body);
+    expect(hasFix).toHaveBeenCalledWith(12);
+    expect(row).toMatchObject({ done: staysTicked, last: "2026-12-09", nights: 2 });
+    expect(row.note).toBe(staysTicked ? " fix #12" : " fix #12 (seen again 2026-12-09)");
+  });
+
+  test("ticked without a fix PR ⇒ unticked", () => {
+    const [row] = recordNight([{ ...rows("one")[0], done: true }], entries("one"), { ...night("2026-12-09"), hasFix: () => false });
+    expect(row.done).toBe(false);
+  });
+
+  test.each([
+    ["no markers", "plain body"],
+    ["a marker missing", `${LIST_START}\nx`],
+    ["markers in the wrong order", `${LIST_END}\n${LIST_START}`],
+    ["two blocks", `${LIST_START}\n${LIST_END}\n${LIST_START}\n${LIST_END}`],
+    ["a task line that is not a row", `${LIST_START}\n- [ ] edited by hand\n${LIST_END}`],
+  ])("leaves the body alone: %s", (_, body) => {
+    const update = updateIssueBody(body, entries("one"), night("2026-12-02"));
+    expect(update.body).toBeUndefined();
+    expect(update.problem).toBeTruthy();
+  });
+
+  test("a marker quoted in prose is not a marker", () => {
+    const body = bodyWith(rows("one"), { before: `The block sits between \`${LIST_START}\` markers.\r\n` });
+    expect(updateIssueBody(body, entries("one"), night("2026-12-02")).body).toContain("markers.\r\n");
+  });
+
+  test("over the size limit: oldest ticked rows go first, then unticked ones with a count", () => {
+    const row = (title, last, done) => ({ ...rows(title)[0], last, done });
+    const list = { preamble: [], omitted: 0, rows: [row("open-old", "2026-12-01", false), row("done-new", "2026-12-05", true), row("done-old", "2026-12-02", true), row("open-new", "2026-12-06", false)] };
+    const full = renderList(list).length;
+    const oneLess = fitList(list, full - 1);
+    expect(oneLess).not.toContain("done-old");
+    expect(oneLess).toContain("done-new");
+    expect(oneLess).not.toContain("not listed");
+    const tight = fitList(list, renderList({ ...list, rows: [list.rows[3]], omitted: 1 }).length);
+    expect(tight).not.toContain("done-");
+    expect(tight).not.toContain("open-old");
+    expect(tight).toContain("open-new");
+    expect(tight).toContain("_1 unticked test is not listed");
+    expect(parseList(tight.slice(LIST_START.length + 1, -LIST_END.length - 1)).omitted).toBe(1);
+    expect(fitList(list, 10)).toBeNull();
+  });
+
+  test("an update stays under GitHub's limit, or leaves the body alone", () => {
+    const many = entries(...Array.from({ length: 400 }, (_, i) => `test ${i} ${"x".repeat(100)}`));
+    const { body } = updateIssueBody(bodyWith([]), many, night("2026-12-02"));
+    expect(body.length).toBeLessThanOrEqual(MAX_BODY);
+    expect(body).toContain("not listed");
+    expect(updateIssueBody(bodyWith([], { after: "y".repeat(MAX_BODY) }), many, night("2026-12-02")).problem).toBeTruthy();
+  });
+
+  test("a new tracker gets the block first", () => {
+    const body = newIssueBody("comment text", entries("one"), night("2026-12-02"));
+    expect(body.startsWith(`${LIST_START}\n## Unresolved flaky tests`)).toBe(true);
+    expect(body.endsWith(`${LIST_END}\n\ncomment text`)).toBe(true);
+    expect(updateIssueBody(body, entries("one"), night("2026-12-03")).body).toContain("nights 2");
   });
 });

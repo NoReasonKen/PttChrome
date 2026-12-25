@@ -1,0 +1,5 @@
+# The list beside the article on a wide screen.
+src/js/shown_list.js
+src/js/split_reader.js
+
+tests/e2e/offline/split_reader.offline.spec.js

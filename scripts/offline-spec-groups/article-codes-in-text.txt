@@ -1,0 +1,9 @@
+# Article codes found in an article's text.
+src/js/aid_codec.js
+src/js/aid_parse.js
+src/js/aid_wrap.js
+
+tests/e2e/offline/aid_jump.offline.spec.js
+tests/e2e/offline/aid_wrap.offline.spec.js
+tests/e2e/offline/article_link_menu.offline.spec.js
+tests/e2e/offline/url-fragment-aid.offline.spec.js

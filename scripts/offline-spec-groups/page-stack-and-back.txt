@@ -1,0 +1,27 @@
+# Back reveals the page left, and PTT follows: from each kind of page, while a page still
+# opens, twice in a row, and when PTT goes elsewhere or does not answer.
+src/js/navigation_stack.js
+src/js/page_stack.js
+src/js/stack_handoff.js
+
+tests/e2e/offline/mobile_back_pause.offline.spec.js
+tests/e2e/offline/mobile_list_open_back.offline.spec.js
+tests/e2e/offline/mobile_next_article_back.offline.spec.js
+tests/e2e/offline/mobile_pinned_only_page.offline.spec.js
+tests/e2e/offline/mobile_revealed_context_menu.offline.spec.js
+tests/e2e/offline/mobile_stack_article_list.offline.spec.js
+tests/e2e/offline/mobile_stack_back_queue.offline.spec.js
+tests/e2e/offline/mobile_stack_board_folder.offline.spec.js
+tests/e2e/offline/mobile_stack_board_reveal.offline.spec.js
+tests/e2e/offline/mobile_stack_in_place.offline.spec.js
+tests/e2e/offline/mobile_stack_invalidation.offline.spec.js
+tests/e2e/offline/mobile_stack_layer_actions.offline.spec.js
+tests/e2e/offline/mobile_stack_list_kept.offline.spec.js
+tests/e2e/offline/mobile_stack_list_native_return.offline.spec.js
+tests/e2e/offline/mobile_stack_list_search.offline.spec.js
+tests/e2e/offline/mobile_stack_not_followed.offline.spec.js
+tests/e2e/offline/mobile_stack_reconnect.offline.spec.js
+tests/e2e/offline/mobile_stack_search_results.offline.spec.js
+tests/e2e/offline/mobile_stack_search_source.offline.spec.js
+tests/e2e/offline/mobile_stack_tap.offline.spec.js
+tests/e2e/offline/mobile_twin_articles.offline.spec.js

@@ -1,0 +1,9 @@
+# The dashboard kept under the page opened from it, and shown again by Back.
+src/js/home_dashboard.js
+src/js/stack_home_layer.js
+
+tests/e2e/offline/mobile_home_open_back.offline.spec.js
+tests/e2e/offline/mobile_home_open_during_read.offline.spec.js
+tests/e2e/offline/mobile_home_page_open_back.offline.spec.js
+tests/e2e/offline/mobile_stack_back_queue.offline.spec.js
+tests/e2e/offline/mobile_stack_board_reveal.offline.spec.js

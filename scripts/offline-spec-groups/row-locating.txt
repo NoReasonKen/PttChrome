@@ -1,3 +1,4 @@
+src/js/board_identity.js
 src/js/page_route.js
 
 tests/e2e/offline/mobile_article_open_locate.offline.spec.js

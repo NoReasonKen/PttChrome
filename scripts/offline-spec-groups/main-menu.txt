@@ -1,0 +1,6 @@
+# PTT's menus: the buttons drawn for them and the clicks they take.
+src/js/menu_items.js
+src/render/menu_card.js
+
+tests/e2e/offline/main_menu.offline.spec.js
+tests/e2e/offline/mobile_main_menu.offline.spec.js
