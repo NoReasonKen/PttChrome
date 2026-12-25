@@ -1,0 +1,12 @@
+# The browser's and Android's Back.
+src/js/history_back_guard.js
+src/js/self_navigation.js
+
+tests/e2e/offline/deep_link_landing.offline.spec.js
+tests/e2e/offline/mobile_back_after_reload.offline.spec.js
+tests/e2e/offline/mobile_dialog_back.offline.spec.js
+tests/e2e/offline/mobile_home_dashboard.offline.spec.js
+tests/e2e/offline/mobile_home_page_open_back.offline.spec.js
+tests/e2e/offline/mobile_list_open_back.offline.spec.js
+tests/e2e/offline/mobile_stack_back_queue.offline.spec.js
+tests/e2e/offline/swipe_back.offline.spec.js

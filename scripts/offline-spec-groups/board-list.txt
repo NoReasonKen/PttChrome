@@ -1,0 +1,21 @@
+# Board lists: the favorites, all boards by class, a class group, the hot boards. Reading on,
+# switches, opening a board or a group, and Back to the list.
+src/js/board_list_parse.js
+src/js/board_list_session.js
+
+tests/e2e/offline/board_list.offline.spec.js
+tests/e2e/offline/home_dashboard.offline.spec.js
+tests/e2e/offline/mobile_board_groups.offline.spec.js
+tests/e2e/offline/mobile_board_list_toggles.offline.spec.js
+tests/e2e/offline/mobile_board_open_back.offline.spec.js
+tests/e2e/offline/mobile_easy_reading_entry.offline.spec.js
+tests/e2e/offline/mobile_hot_board_refresh.offline.spec.js
+tests/e2e/offline/mobile_keypad_view.offline.spec.js
+tests/e2e/offline/mobile_list_failures.offline.spec.js
+tests/e2e/offline/mobile_list_help_kept.offline.spec.js
+tests/e2e/offline/mobile_list_page_keys_late_frame.offline.spec.js
+tests/e2e/offline/mobile_list_slow_ptt.offline.spec.js
+tests/e2e/offline/mobile_stack_board_folder.offline.spec.js
+tests/e2e/offline/mobile_stack_board_reveal.offline.spec.js
+tests/e2e/offline/mobile_stack_entry.offline.spec.js
+tests/e2e/offline/stack_scenarios.offline.spec.js

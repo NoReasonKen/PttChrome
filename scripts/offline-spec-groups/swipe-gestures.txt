@@ -1,0 +1,9 @@
+# The swipes that leave a page or open the article's drawer.
+src/js/article_gestures.js
+src/js/article_horizontal_gesture.js
+
+tests/e2e/offline/mobile_article_gestures.offline.spec.js
+tests/e2e/offline/mobile_board_list_swipe.offline.spec.js
+tests/e2e/offline/mobile_gesture_latency.offline.spec.js
+tests/e2e/offline/mobile_gesture_start.offline.spec.js
+tests/e2e/offline/mobile_list_swipe.offline.spec.js

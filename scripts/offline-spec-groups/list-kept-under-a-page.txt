@@ -1,0 +1,12 @@
+# A list kept as a layer under the page opened from it.
+src/js/stack_layer.js
+src/js/stack_list_layer.js
+src/js/stack_list_page.js
+
+tests/e2e/offline/mobile_debug_home.offline.spec.js
+tests/e2e/offline/mobile_stack_article_list.offline.spec.js
+tests/e2e/offline/mobile_stack_board_reveal.offline.spec.js
+tests/e2e/offline/mobile_stack_in_place.offline.spec.js
+tests/e2e/offline/mobile_stack_layer_actions.offline.spec.js
+tests/e2e/offline/mobile_stack_list_kept.offline.spec.js
+tests/e2e/offline/mobile_stack_list_native_return.offline.spec.js
