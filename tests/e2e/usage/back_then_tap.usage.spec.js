@@ -89,13 +89,6 @@ for (const way of WAYS) {
     await anotherBoard(page, LATENCY_MS, BOUNDS.OPEN_MS);
   });
   test(`the same, PTT slow: ${way.name} from a board, and another board tapped at once`, async ({ page }) => {
-    // Known bug, part of #446: opening a board from a board list, the app asks
-    // PTT for its cursor's page a second time after 250 ms, and takes that late
-    // redraw for the board's own page. The board list is then kept as the page
-    // on screen and never becomes the page below, so Back has none to show.
-    // Fails at "the page below shows within 1000 ms" until a late
-    // redraw no longer ends the open; then remove this mark.
-    test.fail();
     await anotherBoard(page, SLOW_MS, SLOW_OPEN_MS);
   });
 }
