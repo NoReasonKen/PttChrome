@@ -26,6 +26,8 @@ const selected = page => page.locator(MAIN).first().evaluate(main => {
 const place = async page => ({ top: await topRow(page), rows: await visibleRows(page), selected: await selected(page) });
 
 async function scrollPages(page, dy) {
+  // swipes-ok: only a list moved away from where it opened, for help to leave as
+  // it was, however far.
   for (let i = 0; i < 2; i++) {
     await swipeList(page, dy);
     await listRests(page);
