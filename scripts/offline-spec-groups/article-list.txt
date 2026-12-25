@@ -1,0 +1,28 @@
+# An easy-reading article list: its rows, cards, selection, reading on, failures and PTT's
+# messages. The mail list and the online user list are the same session. The digest is left
+# to digest.txt: its spec takes minutes and shares this code.
+src/js/list_render_owner.js
+src/js/list_session.js
+src/js/list_window.js
+src/render/list_card.js
+
+tests/e2e/offline/easy-reading-list.offline.spec.js
+tests/e2e/offline/list_cursor_behind_read.offline.spec.js
+tests/e2e/offline/list_mark_read.offline.spec.js
+tests/e2e/offline/mobile_list_cards.offline.spec.js
+tests/e2e/offline/mobile_list_failures.offline.spec.js
+tests/e2e/offline/mobile_list_fling_top.offline.spec.js
+tests/e2e/offline/mobile_list_held_rows.offline.spec.js
+tests/e2e/offline/mobile_list_help_kept.offline.spec.js
+tests/e2e/offline/mobile_list_open_back.offline.spec.js
+tests/e2e/offline/mobile_list_open_verify.offline.spec.js
+tests/e2e/offline/mobile_list_ptt_messages.offline.spec.js
+tests/e2e/offline/mobile_list_rotation.offline.spec.js
+tests/e2e/offline/mobile_list_slow_ptt.offline.spec.js
+tests/e2e/offline/mobile_mail_easy_reading.offline.spec.js
+tests/e2e/offline/mobile_refresh.offline.spec.js
+tests/e2e/offline/mobile_stack_article_list.offline.spec.js
+tests/e2e/offline/mobile_stack_list_kept.offline.spec.js
+tests/e2e/offline/mobile_stack_list_search.offline.spec.js
+tests/e2e/offline/mobile_user_list.offline.spec.js
+tests/e2e/offline/scenario_navigation.offline.spec.js

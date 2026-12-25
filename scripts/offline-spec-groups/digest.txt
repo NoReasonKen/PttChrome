@@ -1,0 +1,5 @@
+# A board's digest (its gem area), and the jump from an item to the post it copies.
+src/js/aid_navigation.js
+src/js/gem_list.js
+
+tests/e2e/offline/mobile_gem_digest.offline.spec.js

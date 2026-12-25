@@ -1,0 +1,9 @@
+# What the App Bar and the bottom toolbar show for each page.
+src/js/mobile_app_bar.js
+src/js/mobile_toolbar.js
+
+tests/e2e/offline/mobile_app_bar.offline.spec.js
+tests/e2e/offline/mobile_bar_title_guard.offline.spec.js
+tests/e2e/offline/mobile_poll_app_routed.offline.spec.js
+tests/e2e/offline/mobile_run_page_bars.offline.spec.js
+tests/e2e/offline/mobile_toolbar.offline.spec.js

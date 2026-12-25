@@ -1,0 +1,7 @@
+# Deleted and blacklisted rows: shown, skipped, never opened.
+src/js/list_row_filter.js
+
+tests/e2e/offline/blacklist_quick_add.offline.spec.js
+tests/e2e/offline/mobile_compose_post_return.offline.spec.js
+tests/e2e/offline/next_article.offline.spec.js
+tests/e2e/offline/unread_jump.offline.spec.js
