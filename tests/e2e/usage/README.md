@@ -96,7 +96,9 @@ PTT in one world:
   position) use `swipeUntil(page, dy, until, what, { max })`, which swipes
   until `until()` holds, never a counted number of swipes. A condition on rows
   PTT has yet to send awaits `quiet(page)` first: a list at rest may still be
-  waiting for them.
+  waiting for them. It can also fling further than `dy`: where the next step
+  needs a row near the start to stay on screen, pass
+  `swipeList(page, dy, { restMs: 100 })`, the finger resting before it lifts.
 - Android's WebView: `androidScrollWrites(page)` makes the page drop a write
   to a list's scroll position made within 60 ms of the list's last scroll
   event once the reader has touched the screen, the way the Android
