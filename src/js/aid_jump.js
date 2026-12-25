@@ -11,6 +11,18 @@ import { serializedOpHint } from './serialized_op_gate';
 import { HINT_ERROR } from './status_hint';
 import { i18n } from './i18n';
 
+// A code link tapped in an article, and the board sheet's choice that follows
+// one: one operation on PTT at a time (#533). While another waits for PTT, the
+// jump's keys would land among its keys, so nothing starts and the reader is
+// told what is running. Returns true when refused.
+export function refuseAidLink(core) {
+  // The link copy's `Q` is named by no predicate of serializedOpHint: only the
+  // article it holds shows that it runs.
+  const busy = serializedOpHint(core) || (core.articleHold?.running ? i18n('searchModal_busy') : null);
+  if (busy) flash(core, busy);
+  return !!busy;
+}
+
 // What a reader typed or pasted: `#AID`, `AID`, `#AID (Board)`, `Board #AID`.
 // A bare code must start with a digit (every current AID does: the first
 // character is the high digit of a time-based number), so an ordinary

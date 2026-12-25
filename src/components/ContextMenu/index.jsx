@@ -37,7 +37,7 @@ const LiveHelperModal = lazy(() => import("./LiveHelperModal"));
 const LongPushModal = lazy(() => import("./LongPushModal"));
 import { pixivLookupAvailable } from "../../js/pixiv_lookup";
 import { currentBoardOption } from "../../js/aid_board_choice";
-import { startAidJump } from "../../js/aid_jump";
+import { refuseAidLink, startAidJump } from "../../js/aid_jump";
 import AidJumpModal from "./AidJumpModal";
 import DebugRecordNotice from "../DebugRecordNotice";
 import MobileToolbar from "../MobileToolbar";
@@ -1387,6 +1387,8 @@ export const ContextMenu = ({ pttchrome }) => {
   const onAidChoiceCurrent = useCallback(
     (choice) => {
       update({ aidChoice: null });
+      // The app's own work can have started under the sheet (#533).
+      if (refuseAidLink(pttchrome)) return;
       if (choice && choice.currentBoard)
         pttchrome.aidNavigation.start(choice.aid, choice.currentBoard);
     },
@@ -1402,6 +1404,7 @@ export const ContextMenu = ({ pttchrome }) => {
           HINT_ERROR,
         );
       update({ aidChoice: null });
+      if (refuseAidLink(pttchrome)) return;
       const started = pttchrome.aidNavigation.preparePicked(
         choice.aid,
         (token) => {

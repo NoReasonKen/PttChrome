@@ -8,6 +8,7 @@ import {
 } from "../../src/js/aid_board_choice";
 // 檔案層級 import（理由見 bell.test.js）。
 import { App } from "../../src/js/pttchrome";
+import { i18n, setupI18n } from "../../src/js/i18n";
 
 describe("needsAidBoardChoice", () => {
   test("沒有看板 ＋ 好讀開著 ＋ 沒有導航在跑 ⇒ 問", () => {
@@ -17,10 +18,7 @@ describe("needsAidBoardChoice", () => {
   test("連結自己帶看板 ⇒ 不問（一鍵直跳）", () => {
     expect(needsAidBoardChoice({ explicitBoard: "Browsers", startedEasyReading: true })).toBe(false);
   });
-  test("跳轉反正不會發生（導航中／好讀沒開）⇒ 不問", () => {
-    expect(
-      needsAidBoardChoice({ explicitBoard: null, navigating: true, startedEasyReading: true }),
-    ).toBe(false);
+  test("跳轉反正不會發生（好讀沒開）⇒ 不問", () => {
     expect(needsAidBoardChoice({ explicitBoard: null, startedEasyReading: false })).toBe(false);
     expect(needsAidBoardChoice(null)).toBe(false);
   });
@@ -34,6 +32,8 @@ test("currentBoardOption：只有合法板名才能選「本版」", () => {
 });
 
 describe("App.onAidClick", () => {
+  beforeAll(() => setupI18n());
+
   const makeApp = (over = {}) => ({
     view: { _articleBoard: "ask" },
     buf: { startedEasyReading: true },
@@ -60,6 +60,35 @@ describe("App.onAidClick", () => {
     const app = makeApp({ openAidBoardChoice: () => undefined });
     App.prototype.onAidClick.call(app, "1abcdEFG", null);
     expect(app.aidNavigation.start).toHaveBeenCalledWith("1abcdEFG", "ask");
+  });
+
+  // Another operation waits for PTT (#533): the jump's keys would land among
+  // its keys, so the tap only says what is running, whatever its board.
+  test.each([
+    ["the article information", { postInfo: { busy: true } }, "postInfo_busy"],
+    ["the animation", { articleMovie: { busy: true } }, "articleMovie_busy"],
+    ["a drawer search", { articleShortcutSearch: { active: true } }, "articleShortcutSearch_busy"],
+    ["a same-thread jump", { threadJump: { active: true } }, "threadJump_busy"],
+    ["a held article", { articleHold: { held: true } }, "articleHold_keys"],
+    // The link copy's Q is no part of serializedOpHint: the article hold is.
+    ["an article operation", { articleHold: { running: "deepLinkCopy" } }, "searchModal_busy"],
+  ])("%s waits ⇒ a hint, no jump and no board sheet", (_, waiting, key) => {
+    for (const board of ["Browsers", null]) {
+      const app = makeApp(waiting);
+      app.view.flashListHint = vi.fn();
+      App.prototype.onAidClick.call(app, "1abcdEFG", board);
+      expect(app.view.flashListHint.mock.calls[0][0]).toBe(i18n(key));
+      expect(app.openAidBoardChoice).not.toHaveBeenCalled();
+      expect(app.aidNavigation.start).not.toHaveBeenCalled();
+    }
+  });
+
+  test("a second link during a code jump ⇒ a hint, not silence", () => {
+    const app = makeApp({ aidNavigation: { active: true, opHint: null, start: vi.fn() } });
+    app.view.flashListHint = vi.fn();
+    App.prototype.onAidClick.call(app, "1abcdEFG", "Browsers");
+    expect(app.view.flashListHint.mock.calls[0][0]).toBe("AID 跳文中，請稍候…");
+    expect(app.aidNavigation.start).not.toHaveBeenCalled();
   });
 
   test("App.prototype 預設 noop（合約：回 falsy）", () => {
