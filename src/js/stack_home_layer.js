@@ -107,6 +107,15 @@ export class StackHomeLayer {
     return button ? { open: PAGE_ENTRIES[button] } : null;
   }
 
+  // What a tap on `target` opens (Handoff.remember's `opens`): a board and
+  // the board groups have a loading page, the mailbox and the online users
+  // not (HomeDashboard._openPage). 更新 opens nothing.
+  opensOf(target) {
+    const { board, open, refresh } = this.tapOf(target);
+    if (refresh) return null;
+    return board != null || open === 'openBoardGroups' ? 'page' : 'result';
+  }
+
   // Put the real dashboard at this layer's reading position. It is also the
   // position a pending restore of the dashboard returns to, since the reader
   // has used this layer since then.

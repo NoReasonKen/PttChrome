@@ -159,37 +159,54 @@ test('a Back after a tap on the revealed dashboard replaces the tap, though noth
   expect((await sentSince(page, before)).join('')).not.toContain('s');
 });
 
-// Tap Fav2 on the revealed dashboard; once the real one is shown (a finger
-// holds the swap), change it with `alter`, then swap. `opens`: the tap opens
-// the board, whose loading page keeps a copy of the dashboard under it.
-async function tapRevealedThen(page, alter, { opens = false } = {}) {
+// Tap Fav2 on the revealed dashboard: its board slides in over it (#540). The
+// real dashboard is changed as it comes to show, and takes over only once it is:
+// `alter` sets `window.__alter`, which returns whether the change took.
+async function tapRevealedThen(page, alter) {
   const release = await revealDashboard(page);
-  const fav = page.locator(`${HOME_LAYER} [data-home-board="Fav2"]`);
-  await fav.tap();
-  const box = await fav.boundingBox();
-  const contact = await beginArticleTouch(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
-  await release();
-  await page.waitForFunction(() => window.__app.homeDashboard.state.visible === true);
-  await page.evaluate(alter);
+  await page.locator(`${HOME_LAYER} [data-home-board="Fav2"]`).tap();
+  await expect(page.locator('.stackEntryLoading').first()).toBeAttached();
   const before = await sentCount(page);
-  await contact.release({ cancel: true });
-  if (opens) await expect(page.locator('.stackEntryLoading').first()).toBeAttached();
-  else await expect(page.locator(HOME_LAYER)).toHaveCount(0, { timeout: 10000 });
+  await page.evaluate(alter);
+  await page.evaluate(() => {
+    const stack = window.__app.navigationStack;
+    const presented = stack.pagePresented;
+    let args = null;
+    const takeOver = () => {
+      if (!window.__alter()) return requestAnimationFrame(takeOver);
+      stack.pagePresented = presented;
+      presented.apply(stack, args);
+    };
+    stack.pagePresented = (...now) => {
+      const waiting = args;
+      args = now;
+      if (!waiting) takeOver();
+    };
+  });
+  await release();
   return before;
 }
 
 test('a board tapped on the revealed dashboard but gone from the real one gives a notice and opens nothing', async ({ page }) => {
   const before = await tapRevealedThen(page, () => {
-    const home = window.__app.homeDashboard;
-    home._set({ boards: home.state.boards.filter(b => b.name !== 'Fav2') });
+    window.__alter = () => {
+      const home = window.__app.homeDashboard;
+      home._set({ boards: home.state.boards.filter(b => b.name !== 'Fav2') });
+      return true;
+    };
   });
   await expect(page.locator('.ListHint')).toHaveText('That board is no longer in the list');
+  await expect(page.locator('.stackEntryLoading'), 'the board\'s page slid back out').toHaveCount(0);
+  await expect(page.locator(HOME_LAYER)).toHaveCount(0);
   await page.waitForTimeout(1000); // sleep-ok: proves no board search is sent afterwards
   expect((await sentSince(page, before)).join('')).not.toContain('s');
 });
 
 test('a board tapped on the revealed dashboard while the real one reads 好讀我的最愛 stops the read, and searches only from the main menu', async ({ page }) => {
-  const before = await tapRevealedThen(page, () => { window.__readStarted = window.__app.homeDashboard.fetchFavorites(); }, { opens: true });
+  const before = await tapRevealedThen(page, () => {
+    window.__alter = () => (window.__readStarted = window.__app.homeDashboard.fetchFavorites());
+  });
+  await expect.poll(() => page.evaluate(() => window.__app.navigationStack.handingOff || window.__app.homeDashboard.state.fetching)).toBe(false);
   const read = await page.evaluate(() => ({ started: window.__readStarted, fetching: window.__app.homeDashboard.state.fetching }));
   expect(read).toEqual({ started: true, fetching: false });
   await page.waitForTimeout(1000); // sleep-ok: proves no board search is sent before PTT answers the read
