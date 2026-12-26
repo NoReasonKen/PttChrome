@@ -1,6 +1,9 @@
 // PageHold (src/js/page_hold.js): which page or sheet holds PTT, asking it to
 // leave once, and telling the one run that waits when PTT is on the page below.
+import { STEP_MAX_MS } from '../../src/js/command_queue';
 import { PageHold } from '../../src/js/page_hold';
+import { SILENCE_MS } from '../../src/js/ptt_line';
+import { countedQueue } from './helpers/ptt_line';
 
 // A page as the controllers present themselves: `leave` says what dismiss()
 // does to it.
@@ -16,7 +19,10 @@ function fakePage(phase = 'shown', leave = p => { p.phase = 'leaving'; }) {
 
 function setup(parts = {}) {
   const settle = [];
+  const commandQueue = countedQueue({ send: () => {} });
   const core = {
+    commandQueue,
+    pttLine: commandQueue._line,
     buf: { addEventListener: (type, fn) => { if (type === 'screenSettled') settle.push(fn); } },
     listSession: { state: 'functionMode' },
     boardListSession: { state: 'idle' },
@@ -198,15 +204,82 @@ describe('PTT does not answer', () => {
     expect(h.answers).toEqual([false]);
   });
 
-  test('a page without a limit of its own', async () => {
-    const page = fakePage();
-    const h = setup({ helpMenu: page });
+  // The help's way out has no command on the queue.
+  describe('a page without an end of its own', () => {
+    const leaving = () => {
+      const page = fakePage();
+      const h = setup({ helpMenu: page });
+      h.hold.leave(h.done);
+      return { page, h };
+    };
+
+    test('PTT silent', async () => {
+      const { page, h } = leaving();
+      vi.advanceTimersByTime(SILENCE_MS - 1);
+      expect(h.answers).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(h.answers).toEqual([false]);
+      await h.backBelow(page);
+      expect(h.answers).toEqual([false]);
+    });
+
+    test('a PTT that keeps sending is waited for, however long it takes', async () => {
+      const { page, h } = leaving();
+      for (let i = 0; i < 5; ++i) {
+        vi.advanceTimersByTime(4000);
+        h.core.pttLine.noteReceived();
+      }
+      expect(h.answers).toEqual([]);
+      await h.backBelow(page);
+      expect(h.answers).toEqual([true]);
+      vi.advanceTimersByTime(STEP_MAX_MS * 2);
+      expect(h.answers).toEqual([true]);
+    });
+
+    test('a PTT that only ever sends something else', () => {
+      const { h } = leaving();
+      for (let ms = 1000; ms < STEP_MAX_MS; ms += 1000) {
+        vi.advanceTimersByTime(1000);
+        h.core.pttLine.noteReceived();
+      }
+      expect(h.answers).toEqual([]);
+      vi.advanceTimersByTime(1000);
+      expect(h.answers).toEqual([false]);
+    });
+  });
+
+  // The page's own message and the run's answer come together: a page whose
+  // command still waits is not given up before it.
+  test('a command of the page ends the wait, not the clock beside it', async () => {
+    const page = fakePage('typing');
+    const h = setup({ userQuery: page });
+    const { commandQueue } = h.core;
+    const step = onFail => commandQueue.enqueue({ keys: 'x', kind: 'user-query', expect: () => false, onFail });
+    step(() => step(() => {
+      page.phase = 'idle';
+      h.core.listSession.state = 'active';
+      h.hold.changed();
+    }));
     h.hold.leave(h.done);
-    vi.advanceTimersByTime(19999);
+    vi.advanceTimersByTime(SILENCE_MS * 2 - 1);
+    await tick();
     expect(h.answers).toEqual([]);
     vi.advanceTimersByTime(1);
+    await tick();
     expect(h.answers).toEqual([false]);
-    await h.backBelow(page);
+  });
+
+  test('an article being read again under the page ends the wait itself', async () => {
+    const page = fakePage('article');
+    const articleHold = { holding: true, held: false };
+    const h = setup({ postInfo: page, articleHold, listSession: { state: 'suspended' } });
+    h.hold.leave(h.done);
+    page.phase = 'idle';
+    vi.advanceTimersByTime(SILENCE_MS + 100);
+    expect(h.answers).toEqual([]);
+    articleHold.held = true;
+    h.hold.changed();
+    await tick();
     expect(h.answers).toEqual([false]);
   });
 });

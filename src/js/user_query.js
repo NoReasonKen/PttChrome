@@ -322,12 +322,14 @@ export class UserQuery {
   // does the list take its frame back. When that cannot be sent, or is not
   // answered either: _gaveUp, with the hint. Over the
   // article list (#254) Enter opens an article, so the key goes out only while
-  // PTT shows the query screen or the alert.
-  _fail() {
+  // PTT shows the query screen or the alert. A leave PTT never answered gets no
+  // second key: the first is still on its way to PTT.
+  _fail(reason) {
     if (this.phase === 'idle') return;
     const text = this._alert ? i18n('userQuery_flood') : i18n('userQuery_failed');
     const core = this.core;
-    const waiting = ['typing', 'alert', 'leaving'].includes(this.phase) && !this._recovering &&
+    const keyOnTheWay = this.phase === 'leaving' && reason === 'timeout';
+    const waiting = !keyOnTheWay && ['typing', 'alert', 'leaving'].includes(this.phase) && !this._recovering &&
       !this._listShown() && (this._source !== 'author' || isUserQueryScreen(core.buf) ||
         !!userQueryAlert(screenTexts(core.buf)));
     if (waiting) {
@@ -452,7 +454,7 @@ export class UserQuery {
       kind: 'user-query-leave',
       expect: () => this._listShown(),
       onDone: () => queueMicrotask(() => this._backOnList('cancel')),
-      onFail: () => this._fail()
+      onFail: reason => this._fail(reason)
     });
     if (!sent) this._fail();
     return true;

@@ -782,6 +782,11 @@ describe("a page over easy reading holds PTT", () => {
     h.sheets = 0;
     h.core.holdBusy = on => h.busy.push(on);
     h.core.dismissTopSheet = () => { h.sheets++; };
+    h.backs = [];
+    h.core.registerSheetDismiss = fn => {
+      h.backs.push(fn);
+      return () => h.backs.splice(h.backs.indexOf(fn), 1);
+    };
     h.core.pageHold = {
       held: true,
       leave(done) { if (this.held) h.waiting = done; return this.held; },
@@ -864,6 +869,30 @@ describe("a page over easy reading holds PTT", () => {
     expect(h.ctl.hasPending()).toBe(false);
     h.arriveAtMainMenu();
     expect(h.nav.externalCalls).toEqual([]);
+  });
+
+  test("Back gives the link up, with nothing said; the Back after it is the page's", () => {
+    const h = overPage();
+    h.ctl.request(TARGET);
+    h.ctl.request(SECOND);
+    expect(h.backs).toHaveLength(1);
+    h.backs[0]();
+    expect(h.waiting).toBeNull();
+    expect(h.busy).toEqual([true, false]);
+    expect(h.backs).toEqual([]);
+    expect(h.hints).toEqual([]);
+    expect(h.ctl.hasPending()).toBe(false);
+    h.settle();
+    expect(h.nav.externalCalls).toEqual([]);
+  });
+
+  test("a wait that ends lets go of Back", () => {
+    for (const end of [h => h.left(true), h => h.left(false), h => h.ctl.reset()]) {
+      const h = overPage();
+      h.ctl.request(TARGET);
+      end(h);
+      expect(h.backs).toEqual([]);
+    }
   });
 
   test("a link kept until the login waits for the page as well", () => {

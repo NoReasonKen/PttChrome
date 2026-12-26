@@ -32,6 +32,7 @@ export function DeepLinkController(core, view, termBuf) {
   this._pending = null;
   // A target waits for a page to let go of PTT (_afterPage), in memory only.
   this._leavingPage = false;
+  this._offBack = null;
   // 這次連線看過主功能表了嗎（＝登入完成）。斷線時由 reset() 清掉。
   this._loggedIn = false;
   if (termBuf && termBuf.addEventListener)
@@ -79,7 +80,8 @@ DeepLinkController.prototype = {
   // A page or a sheet holds PTT: it leaves first, with the progress bar shown,
   // and the jump starts from the page below. A page that could not leave stays
   // or comes back with its own rules, and the target is dropped with one
-  // message: nothing opens by itself later. A second target replaces the first.
+  // message: nothing opens by itself later. A second target replaces the first,
+  // and a Back gives the target up.
   _afterPage: function(target, link) {
     const waits = !!this._core.pageHold?.leave(left => {
       this._endWait();
@@ -90,6 +92,7 @@ DeepLinkController.prototype = {
     if (waits && !this._leavingPage) {
       this._leavingPage = true;
       this._core.holdBusy?.(true);
+      this._offBack = this._core.registerSheetDismiss?.(() => this._giveUp());
     }
     return waits;
   },
@@ -97,7 +100,14 @@ DeepLinkController.prototype = {
   _endWait: function() {
     if (!this._leavingPage) return;
     this._leavingPage = false;
+    this._offBack?.();
+    this._offBack = null;
     this._core.holdBusy?.(false);
+  },
+
+  _giveUp: function() {
+    this._core.pageHold?.cancel();
+    this._endWait();
   },
 
   // 斷線：pttbbs 的 session（含每個板的游標）沒了，待跳目標也該一起丟——重連
@@ -105,8 +115,7 @@ DeepLinkController.prototype = {
   reset: function() {
     this._pending = null;
     this._loggedIn = false;
-    this._core.pageHold?.cancel();
-    this._endWait();
+    this._giveUp();
   },
 
   // A target that waits for the login, or for a page to let go of PTT.

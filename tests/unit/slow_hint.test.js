@@ -179,6 +179,7 @@ describe("whether the reader waits", () => {
     ["an action on that page", { kind: "leave-board", navigationStack: { handoff: { layer: {}, presentedAt: null, action: {} } } }, true],
     ["a retry of that page", { kind: "aid-search", navigationStack: { handoff: { layer: {}, presentedAt: null, retrying: {} } } }, true],
     ["a Back with no page to show", { kind: "leave-board", navigationStack: { handoff: { layer: null, presentedAt: null } } }, true],
+    ["a link, while the page over the list leaves without a command", { pageHold: { waiting: true } }, true],
     ["a reconnect's way back", { kind: "aid-search", aidNavigation: { resumesByItself: () => true } }, false],
     ["the dashboard's own favorites read", { kind: "home-fav-page", homeDashboard: { readsUnasked: () => true } }, false],
     ["the favorites the reader refreshes", { kind: "home-fav-page", homeDashboard: { readsUnasked: () => false } }, true]
