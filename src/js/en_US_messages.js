@@ -2590,9 +2590,6 @@ export const en_US = {
   "hint_easyReadingUseBrowserFind": {
     "message": "In easy reading, press %s to search with the browser"
   },
-  "easyReading_silent": {
-    "message": "PTT did not answer with the rest of the article. Pull down to refresh and read on."
-  },
   "reading_stopped": {
     "message": "PTT did not answer. Refresh to read on."
   },

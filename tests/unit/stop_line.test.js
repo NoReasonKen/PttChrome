@@ -37,7 +37,7 @@ describe("the line itself", () => {
     expect([...root.children]).toEqual([a, b]);
   });
 
-  test("is in view only when all of it is", () => {
+  test("is in view only when all it says is", () => {
     const root = mounted();
     root.innerHTML = '<div style="height:380px"></div>';
     const line = createStopLine();
@@ -47,6 +47,9 @@ describe("the line itself", () => {
     expect(line.inView({ top: 0, bottom: 2000 })).toBe(true);
     root.scrollTop = 0;
     expect(line.inView({ top: 390, bottom: 2000 })).toBe(false);
+    // The blank below the words may be covered.
+    const { bottom } = root.lastChild.getBoundingClientRect();
+    expect(line.inView({ top: 0, bottom: bottom - 2 })).toBe(true);
   });
 
   test("is no part of what the reader selects", () => {

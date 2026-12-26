@@ -224,6 +224,7 @@ function pagingHarness({
     _answerSilent: EasyReading.prototype._answerSilent,
     _askedAgain: EasyReading.prototype._askedAgain,
     _maybeSendPageDown: EasyReading.prototype._maybeSendPageDown,
+    holdsRows: EasyReading.prototype.holdsRows,
     _healAtLine: EasyReading.prototype._healAtLine,
     _seekLine: EasyReading.prototype._seekLine,
     _realignAfterSeek: EasyReading.prototype._realignAfterSeek,

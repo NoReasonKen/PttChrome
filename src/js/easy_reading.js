@@ -854,7 +854,7 @@ EasyReading.prototype._answerSilent = function() {
   this._heldRows = this._termBuf.pageLines;
   this._drawHeldRows();
   if (waits && !this._view?.stopLineInView?.())
-    this._view?.flashListHint?.(i18n('easyReading_silent'), 4000, HINT_ERROR);
+    this._view?.flashListHint?.(i18n('reading_stopped'), 4000, HINT_ERROR);
 };
 
 // The rows loaded, with the line where they stop or without it.
