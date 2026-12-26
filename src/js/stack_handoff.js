@@ -73,7 +73,11 @@ export class Handoff {
     this.left = left;
     this.layer = revealed?.layer || null;
     this.level = level;
+    // The kind of page the reader sees.
     this.target = revealed?.page.kind || (level === PAGE.ARTICLE ? PAGE.ARTICLE_LIST : null);
+    // The kind of page PTT is to present: the page revealed, or for one the app
+    // holds by itself, the page of PTT's it lies over (`page.rest`, #546).
+    this.expects = revealed?.page.rest || this.target;
     this.id = revealed?.page.id;
     this.results = !!revealed?.page.results;
     this.board = board;
@@ -572,11 +576,11 @@ export class Handoff {
     if (run) this.remember({ run, refresh: true });
     // An article is verified by its code, which the route proved; a list or
     // the dashboard presents itself.
-    if (this.target === PAGE.ARTICLE) this.pagePresented(PAGE.ARTICLE);
+    if (this.expects === PAGE.ARTICLE) this.pagePresented(PAGE.ARTICLE);
     else this.step();
     // The dashboard may already show and not present itself again: PTT reached
     // its main menu late, or while it was being brought there.
-    if (this.target === PAGE.HOME && !this.ended && this.presentedAt == null && this.core.homeDashboard?.rootElement?.())
+    if (this.expects === PAGE.HOME && !this.ended && this.presentedAt == null && this.core.homeDashboard?.rootElement?.())
       this.pagePresented(PAGE.HOME);
   }
 
@@ -836,6 +840,7 @@ export class Handoff {
     const last = this.lastLeg();
     const leg = {
       level: left.kind, target: revealed?.page.kind || null, id: revealed?.page.id,
+      expects: revealed?.page.rest || revealed?.page.kind || null,
       address: revealed?.page.address || null,
       results: !!revealed?.page.results,
       board: (revealed?.page.kind === PAGE.ARTICLE_LIST && revealed.page.board) || revealed?.jumpBack?.board || left.board,
@@ -1030,8 +1035,8 @@ export class Handoff {
     const core = this.core;
     if (this.deferred || this.stalled || this.followTimer != null || this.presentedAt != null) return;
     // Search backtracking stopped on the board list instead of the article.
-    if (this.target === PAGE.ARTICLE && kind === PAGE.ARTICLE_LIST) return this.end('unexpected');
-    if (this.target && kind !== this.target) {
+    if (this.expects === PAGE.ARTICLE && kind === PAGE.ARTICLE_LIST) return this.end('unexpected');
+    if (this.expects && kind !== this.expects) {
       // An article list presents itself again while it is being left; any
       // other page is PTT leaving the route the stack describes.
       if (kind === PAGE.ARTICLE_LIST || kind === PAGE.ARTICLE) return;
@@ -1040,12 +1045,10 @@ export class Handoff {
     if (kind === PAGE.ARTICLE) {
       // A title edit changes the header-derived identity. The verified AID
       // used by search backtracking still names the same source.
-      const post = this.targetPost && core.aidNavigation?.currentPostAid?.();
-      const verified = post?.aid && post.aid === this.targetPost.aid && sameBoard(post.board, this.targetPost.board);
-      if (!verified && openArticleKey(core) !== this.id) return this.end('unexpected');
+      if (!this._onTargetPost() && openArticleKey(core) !== this.id) return this.end('unexpected');
       if (!this.legs.length) this.layer?.beginComparison?.(core);
     }
-    if (kind === PAGE.ARTICLE_LIST && this.target) {
+    if (kind === PAGE.ARTICLE_LIST && this.expects) {
       if (core.buf.pageState !== 2 || core.listSession?.state !== 'active') return;
       // A list that has not read its board yet, as after rebuilt search
       // results, presents itself again once it has.
@@ -1057,6 +1060,12 @@ export class Handoff {
       this.coverListLegs(board);
     }
     this.answered({ kind });
+  }
+
+  // Whether PTT shows the article expected, proved by its code.
+  _onTargetPost() {
+    const post = this.targetPost && this.core.aidNavigation?.currentPostAid?.();
+    return !!post?.aid && post.aid === this.targetPost.aid && sameBoard(post.board, this.targetPost.board);
   }
 
   // A screen settled: it ends the handoff when it is PTT's answer and
@@ -1080,7 +1089,7 @@ export class Handoff {
     }
     const pageState = core.buf.pageState;
     if (this.jumpBack && (core.aidNavigation?.active || core.listRoute?.active)) return;
-    if (!this.target) {
+    if (!this.expects) {
       // The page being left until a session presents its page; any other
       // screen is PTT's answer.
       if (this.level === PAGE.ARTICLE && pageState === 3 && openArticleKey(core) === this.identity) return;
@@ -1088,12 +1097,15 @@ export class Handoff {
       if (pageState === 2 && core.buf.listRenderOwner === leaving) return;
       return this.end('presented');
     }
-    if (this.target === PAGE.ARTICLE) {
+    if (this.expects === PAGE.ARTICLE) {
       // Search backtracking reopens the article by its code, through screens
       // of its own, and presents it.
       if (core.articleShortcutSearch?.active || core.aidNavigation?.active) return;
       if (pageState === 3 && openArticleKey(core) === this.id) return;
-    } else if (this.target === PAGE.ARTICLE_LIST) {
+      // A page the app holds over an article has no header of its own: that
+      // article is known by its code.
+      if (this.target !== this.expects && pageState === 3 && this._onTargetPost()) return;
+    } else if (this.expects === PAGE.ARTICLE_LIST) {
       if (pageState === 3 && openArticleKey(core) === this.identity) return;
       if (pageState === 2 && easyReadingOn(readValuesWithDefault())) return;
     } else if (pageState === 1 || pageState === 2) {

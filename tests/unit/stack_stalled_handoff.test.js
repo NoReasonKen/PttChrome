@@ -6,6 +6,7 @@ import { PAGE } from '../../src/js/page_stack';
 import { setupI18n, i18n } from '../../src/js/i18n';
 import { ScreenRefresh } from '../../src/js/screen_refresh';
 import { ADDRESS } from '../../src/js/page_address';
+import { OWNER_ARTICLE_LIST } from '../../src/js/list_render_owner';
 
 beforeAll(() => setupI18n());
 
@@ -262,4 +263,126 @@ test('a retried dashboard already showing under the layer takes over at once and
   expect(stack.handingOff).toBe(false);
   // The dashboard stays where the reader had it.
   expect(sends).toEqual(['back', 'aligned', 'finish', 'refreshed']);
+}));
+
+// A page the app holds by itself (#546): the reader sees that page, and PTT
+// is on the page of its own the page lies over (`rest`).
+const POST = { board: 'Test', aid: '1abcDEFG' };
+
+function setupOwnPage(rest, { pages, captured, level = PAGE.ARTICLE, follow } = {}) {
+  const base = setup();
+  const { core, stack } = base;
+  // The Back of setup() is over: these cases make their own.
+  stack.handoff.final = true;
+  stack._end('unexpected');
+  const page = Object.assign(fakeLayer('page'), { alignReal: vi.fn() });
+  const own = { kind: 'x', rest, board: 'Test', layer: true, address: listAddress };
+  Object.assign(core, {
+    listSession: { state: 'active', _boardName: 'Test', listPresented: () => {} },
+    aidNavigation: { ...core.aidNavigation, currentPostAid: vi.fn(() => null) }
+  });
+  Object.assign(core.buf, { pageState: 3, listRenderOwner: OWNER_ARTICLE_LIST });
+  stack.stack = { pages: pages?.(own) || [own, { kind: PAGE.ARTICLE, board: 'Test', id: 'Test\nk' }] };
+  stack.captured = captured?.(page) || [{ kind: 'x', board: 'Test', layer: page, post: POST }];
+  base.sends.length = 0;
+  base.logs.length = 0;
+  base.hints.length = 0;
+  stack.begin({
+    level, send: () => { base.sends.push('back'); return true; },
+    follow: follow || (kind => { base.sends.push('follow ' + kind); return true; }), reveal: () => {},
+    finish: () => base.sends.push('finish'), cancel: () => {}
+  });
+  const presents = (kind, board) => {
+    core.buf.pageState = kind === PAGE.ARTICLE_LIST ? 2 : 3;
+    core.listSession._boardName = board;
+    stack.pagePresented(kind);
+    core.buf.dispatchEvent(new Event('screenSettled'));
+  };
+  return { ...base, page, presents };
+}
+
+test('a page of the app is reached once PTT presents the list it lies over', () => withTimers(() => {
+  const { stack, page, sends, logs, presents } = setupOwnPage(PAGE.ARTICLE_LIST);
+  expect(stack.handoff.shownTarget()).toBe('x');
+  // PTT's list is not the page shown: the list takes no rows of its layer.
+  expect(stack.keptListLayer('Test')).toBe(null);
+  expect(stack.handoff.showsLayerOf(PAGE.ARTICLE_LIST)).toBe(false);
+  presents(PAGE.ARTICLE_LIST, 'Test');
+  vi.advanceTimersByTime(1000);
+  expect(stack.handingOff).toBe(false);
+  expect(page.alignReal).toHaveBeenCalledOnce();
+  expect(sends).toEqual(['back', 'finish']);
+  expect(bugs(logs)).toEqual([]);
+}));
+
+test('a page of the app stays as one PTT did not follow when another board\'s list comes', () => withTimers(() => {
+  const { stack, page, sends, logs, presents } = setupOwnPage(PAGE.ARTICLE_LIST);
+  presents(PAGE.ARTICLE_LIST, 'Other');
+  vi.advanceTimersByTime(1000);
+  expect(stack.stalledLayer).toBe(true);
+  expect(stack.shownLayer()).toBe(page);
+  expect(bugs(logs)).toEqual(['unexpectedAnswer']);
+  expect(sends).toEqual(['back']);
+}));
+
+test('a page of the app over an article is reached by that article\'s code, not another\'s', () => withTimers(() => {
+  const reached = setupOwnPage(PAGE.ARTICLE);
+  reached.core.aidNavigation.currentPostAid.mockReturnValue(POST);
+  reached.core.buf.dispatchEvent(new Event('screenSettled'));
+  expect(reached.stack.stalledLayer).toBe(false);
+  reached.presents(PAGE.ARTICLE, 'Test');
+  vi.advanceTimersByTime(1000);
+  expect(reached.stack.handingOff).toBe(false);
+  expect(bugs(reached.logs)).toEqual([]);
+
+  const other = setupOwnPage(PAGE.ARTICLE);
+  other.core.aidNavigation.currentPostAid.mockReturnValue({ board: 'Test', aid: '1zzzZZZZ' });
+  other.presents(PAGE.ARTICLE, 'Test');
+  vi.advanceTimersByTime(1000);
+  expect(other.stack.stalledLayer).toBe(true);
+  expect(other.stack.shownLayer()).toBe(other.page);
+
+  const list = setupOwnPage(PAGE.ARTICLE);
+  list.presents(PAGE.ARTICLE_LIST, 'Test');
+  vi.advanceTimersByTime(1000);
+  expect(list.stack.stalledLayer).toBe(true);
+}));
+
+// Article -> page of the app -> list -> dashboard, three Backs before PTT
+// answers the first: PTT is sent each in turn, from the page it shows.
+test('quick Backs through a page of the app are followed one by one', () => withTimers(() => {
+  const list = fakeLayer('list');
+  const home = Object.assign(fakeLayer('home'), { alignReal: () => {} });
+  const { core, stack, page, sends, logs, presents } = setupOwnPage(PAGE.ARTICLE_LIST, {
+    pages: own => [
+      { kind: PAGE.HOME, board: 'Test', layer: true, address: { kind: ADDRESS.HOME } },
+      { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: true, address: listAddress },
+      own, { kind: PAGE.ARTICLE, board: 'Test', id: 'Test\nk' }
+    ],
+    captured: layer => [
+      { kind: PAGE.HOME, board: 'Test', layer: home }, { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: list },
+      { kind: 'x', board: 'Test', layer }
+    ]
+  });
+  expect(stack.shownLayer()).toBe(page);
+  stack.backDuringHandoff();
+  expect(stack.shownLayer()).toBe(list);
+  stack.backDuringHandoff();
+  expect(stack.shownLayer()).toBe(home);
+  expect(sends).toEqual(['back']);
+  presents(PAGE.ARTICLE_LIST, 'Test');
+  vi.advanceTimersByTime(50);
+  expect(sends).toEqual(['back', 'follow x']);
+  expect(stack.handoff.legs).toHaveLength(1);
+  // PTT is on the list already (nothing was to be sent for the page).
+  presents(PAGE.ARTICLE_LIST, 'Test');
+  vi.advanceTimersByTime(50);
+  expect(sends).toEqual(['back', 'follow x', 'follow ' + PAGE.ARTICLE_LIST]);
+  expect(stack.shownLayer()).toBe(home);
+  core.buf.pageState = 1;
+  stack.pagePresented(PAGE.HOME);
+  vi.advanceTimersByTime(1000);
+  expect(stack.handingOff).toBe(false);
+  expect(sends.at(-1)).toBe('finish');
+  expect(bugs(logs)).toEqual([]);
 }));
