@@ -3514,7 +3514,7 @@ describe("failure over an easy-reading article", () => {
     expect(hold.hold).toHaveBeenCalledTimes(1);
     const { source, text } = hold.hold.mock.calls[0][0];
     expect(source).toBe("aidNavigation");
-    expect(text).toMatch(/^重新整理失敗：找不到文章 #1gKF7GO4.*，下拉重新整理以重試。$/);
+    expect(text).toMatch(/^重新整理失敗：找不到文章 #1gKF7GO4.*，重新整理以重試。$/);
     expect(text).not.toMatch(/原生/);
     expect(h.hints.some(m => m.includes("原生"))).toBe(false);
   });
@@ -3525,7 +3525,7 @@ describe("failure over an easy-reading article", () => {
     h.nav.start("1gIeu-3A", "Android");
     h.queue.flush();
     expect(h.nav.active).toBe(false);
-    expect(hold.hold.mock.calls[0][0].text).toMatch(/^AID 跳文失敗：.*，下拉重新整理以重試。$/);
+    expect(hold.hold.mock.calls[0][0].text).toMatch(/^AID 跳文失敗：.*，重新整理以重試。$/);
   });
 
   // A page kept over a disconnect is brought again after the reconnect (#348):

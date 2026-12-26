@@ -1103,8 +1103,8 @@ const INPLACE_KEYS = '=\\]+[-<,.>{}t';
 
 // 切原生時提示語的尾巴：做完就回來。每一處切原生的 hint 都用這一句，不要再各自寫死字串。
 const NATIVE_RESUME_HINT = '（操作完成後自動恢復好讀）';
-const RETRY_HINT = '，下拉重新整理以重試';
-const FAILED_KEY_HINT = '列表操作失敗：下拉重新整理以重試';
+const RETRY_HINT = '，重新整理以重試';
+const FAILED_KEY_HINT = '列表操作失敗：重新整理以重試';
 // PTT's row of the number chosen in a gem directory has another title (#325).
 // The owner of the commands the list session queues: leaving the list
 // releases only these (_cleanup).

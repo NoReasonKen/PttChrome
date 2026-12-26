@@ -101,7 +101,7 @@ test('an open PTT never answers slides back out over the list, with a notice', a
   await sampleEntryFrames(page);
   await page.locator(ARTICLE_CARD).first().tap();
   // The list stays on its page with a notice (#158).
-  await expect.poll(() => recordedHints(page), { timeout: 10000 }).toContain('開啟文章失敗，下拉重新整理以重試');
+  await expect.poll(() => recordedHints(page), { timeout: 10000 }).toContain('開啟文章失敗，重新整理以重試');
   await expect(page.locator('[data-stack-entry-underlay], [data-stack-layer]')).toHaveCount(0);
   expectSlidBackOut(await sampledFrames(page), page.viewportSize().width);
 });
@@ -137,7 +137,7 @@ test('a board PTT does not enter from a board list slides back out over the boar
   await sampleEntryFrames(page);
   await ptt.sendKey(page, 'Enter');
   // The board list stays on its page with a notice (#158).
-  await expect.poll(() => recordedHints(page), { timeout: 10000 }).toContain('進入看板逾時，下拉重新整理以重試');
+  await expect.poll(() => recordedHints(page), { timeout: 10000 }).toContain('進入看板逾時，重新整理以重試');
   await expect(page.locator('[data-stack-entry-underlay], [data-stack-layer]:not([data-stack-parked])')).toHaveCount(0);
   expectSlidBackOut(await sampledFrames(page), page.viewportSize().width);
 });
