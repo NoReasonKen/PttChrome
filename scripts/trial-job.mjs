@@ -27,12 +27,12 @@ export function runSpec(root, selection, stress, spawn = spawnSync) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "trial-report-"));
   const report = path.join(folder, "report.json");
   const name = path.basename(selection.spec, ".offline.spec.js");
-  const reporting = (command, args, options) => (args.includes("test")
-    ? spawn(command, [...args, "--reporter=list,github,json", `--output=test-results/${name}`],
+  const reporting = (command, args, options) => (args.includes("test") && !args.includes("--list")
+    ? spawn(command, [...args, `--output=test-results/${name}`],
       { ...options, env: { ...options.env, PLAYWRIGHT_JSON_OUTPUT_FILE: report } })
     : spawn(command, args, options));
   try {
-    runOfflineSpec(root, selection, reporting, process.env, stress);
+    runOfflineSpec(root, selection, reporting, process.env, stress, ["list", "github", "json"]);
     const { expected = 0, flaky = 0 } = JSON.parse(fs.readFileSync(report, "utf8")).stats;
     if (expected + flaky < (stress ? stress.repeatEach : 1)) throw new StepFailed(`Only ${expected + flaky} tests ran.`);
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
@@ -61,7 +61,8 @@ export function runJob(root, job, { check = runCheck, spec = runSpec, log = cons
     log("::endgroup::");
     log(`${error ? "FAILED" : "passed"} ${name} (${Math.round((Date.now() - started) / 1000)} s)`);
     if (!error) return;
-    annotate(`${name}: ${error.message}`);
+    // The stress reporter has already annotated a run it saw stop.
+    if (!error.announced) annotate(`${name}: ${error.message}`);
     throw error;
   });
   for (const { name } of skipped) annotate(`${name}: skipped, because the app does not build`);

@@ -1,5 +1,7 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { collectTrial, routeTrial, runTrial, specWeights, splitTrial, TrialUnavailable } from "./trial-run.mjs";
@@ -124,7 +126,22 @@ export function requiredOfflineSpecs(root) {
 // without retries before it can be committed: the same pin, workers and retries that
 // scripts/stress-spec.local.sh and the queue's PIN=0 use (taskset -c <cpu>).
 // Only the touched spec files are stressed, not specs that depend on a touched helper.
-export const specStress = { cpu: "0", workers: 4, repeatEach: 3, maxSpecs: 5, timeoutMinutes: 20 };
+// The time limit grows with the file: `secondsPerTest` of wall time for each test x repeat,
+// with `timeoutMinutes` as the floor. On a slow GitHub runner a test took up to 8.8 s of it
+// (mostly 5 to 6 s; trial runs 51906325087 and 51925987019). `fallbackMinutes` is the limit
+// when Playwright cannot list the tests.
+export const specStress = {
+  cpu: "0", workers: 4, repeatEach: 3, maxSpecs: 5, timeoutMinutes: 20, secondsPerTest: 12, fallbackMinutes: 60,
+};
+const listTimeoutMs = 2 * 60_000;
+// How long after Playwright's own limit a run that did not stop is killed.
+export const stressKillGraceMs = 3 * 60_000;
+const progressReporter = path.join(import.meta.dirname, "stress-progress-reporter.cjs");
+const { timeLimitMessage } = createRequire(import.meta.url)(progressReporter);
+
+export const stressLimitMinutes = (tests, stress) => (tests
+  ? Math.max(stress.timeoutMinutes, Math.ceil(tests * stress.secondsPerTest / 60))
+  : stress.fallbackMinutes);
 const changeKinds = { A: "added", C: "copied", M: "changed", R: "renamed" };
 
 // `entries` are { status, file } pairs from the staged diff (A, C, M or R, the new path).
@@ -331,8 +348,20 @@ export function runSteps(steps, run, { limitMinutes = Infinity, now = () => perf
 const playwrightOptions = (project, stress) => [`--project=${project}`, "--retries=0",
   ...(stress ? [`--workers=${stress.workers}`, `--repeat-each=${stress.repeatEach}`] : [])];
 
-// `stress` ({ cpu, workers, repeatEach, timeoutMinutes }) repeats the spec pinned to `cpu` (null: unpinned).
-export function runOfflineSpec(root, selection, spawn = spawnSync, environment = process.env, stress = null) {
+// How many tests Playwright would run, repeats included, or null when it cannot tell.
+function countTests(root, env, args, spawn) {
+  const result = spawn(process.execPath, [...args, "--list", "--reporter=list"], {
+    cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: listTimeoutMs, maxBuffer: 64 * 1024 * 1024,
+  });
+  const total = result.status === 0 && /^Total: (\d+) tests? in \d+ files?/m.exec(result.stdout || "");
+  return total ? Number(total[1]) || null : null;
+}
+
+const readProgress = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; } };
+
+// `stress` (specStress with its `cpu`, null: unpinned) repeats the spec pinned to one CPU.
+// `reporters` replaces the reporters of playwright.config.js.
+export function runOfflineSpec(root, selection, spawn = spawnSync, environment = process.env, stress = null, reporters = null) {
   assertOfflineSpecs(root, [selection]);
   const env = { ...environment, PTT_E2E_FRESH_SERVER: "1" };
   // playwright.config.js and tests/e2e/global-setup.js: the dev server runs outside the pin
@@ -340,12 +369,10 @@ export function runOfflineSpec(root, selection, spawn = spawnSync, environment =
   if (stress) env.PTT_E2E_STRESS = "1";
   // Only the real shared queue authorizes a linked checkout to use port 8080.
   if (queueScript(root) && env.WHEN_IDLE_HELD === "1") env.ALLOW_WORKTREE_E2E = "1";
-  const invoke = (args, pinned = null, timeout = undefined) => {
+  const invoke = (args, pinned = null, options = {}) => {
     const [command, commandArgs] = pinned === null ? [process.execPath, args] : ["taskset", ["-c", pinned, process.execPath, ...args]];
-    const result = spawn(command, commandArgs, { cwd: root, env, stdio: "inherit", timeout, killSignal: "SIGTERM" });
-    if (result.error?.code === "ETIMEDOUT") {
-      throw new StepFailed(`Offline stress run of ${selection.spec} exceeded ${stress.timeoutMinutes} minutes.`);
-    }
+    const result = spawn(command, commandArgs, { cwd: root, env: options.env || env, stdio: "inherit", timeout: options.timeout, killSignal: "SIGKILL" });
+    options.after?.(result);
     if (result.error?.code === "ENOENT" && command === "taskset") {
       throw new Error("taskset (util-linux) is required to pin the offline stress run to one CPU.");
     }
@@ -361,9 +388,37 @@ export function runOfflineSpec(root, selection, spawn = spawnSync, environment =
     "test", `^${file}$`, ...playwrightOptions(selection.project, stress)];
   cleanup();
   try {
-    if (stress) invoke(args, stress.cpu, stress.timeoutMinutes * 60 * 1000);
-    else invoke(args);
+    if (stress) runStress(root, selection, { env, args, stress, reporters: reporters || ["list"], spawn, invoke });
+    else invoke(reporters ? [...args, `--reporter=${reporters.join(",")}`] : args);
   } finally { cleanup(); }
+}
+
+// Playwright stops itself at the limit (--global-timeout): it ends its workers before the dev
+// server, so no test fails for a missing server. The kill is for a run that does not stop.
+function runStress(root, selection, { env, args, stress, reporters, spawn, invoke }) {
+  const tests = countTests(root, env, args, spawn);
+  const limit = stressLimitMinutes(tests, stress);
+  console.log(tests
+    ? `Time limit of the stress run: ${limit} min for ${tests} tests.`
+    : `Could not count the tests of ${selection.spec}; the time limit of its stress run is ${limit} min.`);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "stress-progress-"));
+  const progressFile = path.join(folder, "progress.json");
+  const started = performance.now();
+  try {
+    invoke([...args, `--global-timeout=${limit * 60_000}`, `--reporter=${[progressReporter, ...reporters].join(",")}`], stress.cpu, {
+      timeout: limit * 60_000 + stressKillGraceMs,
+      env: { ...env, PTT_E2E_PROGRESS: progressFile, PTT_E2E_PROGRESS_SPEC: selection.spec, PTT_E2E_PROGRESS_LIMIT: String(limit) },
+      after: result => {
+        const progress = readProgress(progressFile);
+        const announced = progress.status === "timedout";
+        if (!announced && result.error?.code !== "ETIMEDOUT") return;
+        const minutes = (performance.now() - started) / 60_000;
+        const error = new StepFailed(timeLimitMessage({ ...progress, spec: selection.spec, limit, minutes }));
+        // `announced`: the reporter printed it, as an annotation on GitHub.
+        throw Object.assign(error, { timeLimit: true, announced });
+      },
+    });
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 }
 
 function execute(root, args) {
@@ -392,7 +447,8 @@ function rerunCommand(root, [script, project, spec]) {
 
 function failureReport(root, { failed, skipped, late, stopped }) {
   const names = list => list.map(step => step.name).join(", ");
-  const lines = [];
+  // A stopped stress run first: the failures printed after its stop are no results.
+  const lines = failed.filter(({ error }) => error.timeLimit).map(({ error }) => error.message);
   if (stopped) {
     lines.push(`Validation stopped at ${stopped.step.name}: ${stopped.error.message}`);
     if (stopped.left.length) lines.push(`Not run: ${names(stopped.left)}`);

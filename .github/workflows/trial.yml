@@ -64,8 +64,10 @@ jobs:
     if: needs.plan.outputs.jobs != '[]'
     name: ${{ matrix.job.name }}
     runs-on: ubuntu-latest
-    # One stressed spec may take 20 minutes; runTrial itself stops waiting after 60.
-    timeout-minutes: 50
+    # A stressed spec has its own limit, 20 minutes or more with its test count
+    # (stressLimitMinutes in scripts/verify-commit.mjs), and a job may hold five of them.
+    # runTrial itself stops waiting after 135.
+    timeout-minutes: ${{ matrix.job.stressedSpecs && 120 || 50 }}
     strategy:
       fail-fast: false
       matrix:
