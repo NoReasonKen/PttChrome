@@ -4,6 +4,10 @@
 // URL 怎麼解析在 deep_link.js（純函式）；怎麼跳在 aid_navigation.js。這裡只管
 // 兩件事：**什麼時候可以跳**，以及**該用哪個入口跳**。
 //
+// A page or a sheet that holds PTT on a screen of its own (投票結果, 動畫, 查詢
+// 使用者, the help...) leaves by its own way out first; the jump starts once PTT
+// stands on the page below (page_hold.js, #560).
+//
 // 待跳目標刻意只放在記憶體（不落 localStorage）：重整頁面就該忘掉它。一個
 // 幾分鐘前貼的連結在使用者早就跑去別的地方以後才突然把畫面搶走，比讓他再點一
 // 次連結糟糕得多。
@@ -17,6 +21,8 @@ import { buildDeepLink, stripDeepLink } from './deep_link';
 import { parseStatusRow } from './string_util';
 import { HINT_ERROR } from './status_hint';
 import { recordFor } from './reading_record';
+import { i18n } from './i18n';
+import { reportBug } from './bug_event';
 
 export function DeepLinkController(core, view, termBuf) {
   this._core = core;
@@ -24,6 +30,9 @@ export function DeepLinkController(core, view, termBuf) {
   this._termBuf = termBuf;
   // { board, aid } | null — 等登入的目標，只在記憶體。
   this._pending = null;
+  // A target waits for a page to let go of PTT (_afterPage), in memory only.
+  this._leavingPage = false;
+  this._offBack = null;
   // 這次連線看過主功能表了嗎（＝登入完成）。斷線時由 reset() 清掉。
   this._loggedIn = false;
   if (termBuf && termBuf.addEventListener)
@@ -32,7 +41,8 @@ export function DeepLinkController(core, view, termBuf) {
 
 DeepLinkController.prototype = {
   // 外部入口（啟動時的 URL、hashchange、PWA launchQueue、其他分頁的交接）。
-  // 回傳 'navigating'（已經開跳）或 'pending'（收下了，等登入）。
+  // 回傳 'navigating'（已經開跳）、'leaving'（等蓋在上面的頁離開 PTT）、
+  // 'pending'（收下了，等登入）或 'held'（文章被拿住，要先重新整理；連結丟掉）。
   //
   // opts.source === 'handoff'：**別的分頁**把連結交給我們（deep_link_entry 的
   // serveHandoff）。那代表使用者的眼睛在另一個分頁上，這個分頁得主動出聲；其餘
@@ -51,11 +61,53 @@ DeepLinkController.prototype = {
     if (opts && opts.source === 'handoff' && this._view &&
         this._view.notifyDeepLinkHandoff)
       this._view.notifyDeepLinkHandoff(target);
-    if (this._canNavigate()) {
-      this._pending = null;
-      return this._dispatch(target, !(opts && opts.source === 'app')) ? 'navigating' : this._hold(target);
+    return this._start(target, !(opts && opts.source === 'app'));
+  },
+
+  _start: function(target, link) {
+    if (!this._canNavigate()) return this._hold(target);
+    this._pending = null;
+    // An article held after a failure takes only a refresh (article_hold.js): a
+    // jump would run under it, unseen.
+    if (this._core.articleHold?.held) {
+      this._hint(i18n('deepLink_heldArticle'), 4000, HINT_ERROR);
+      return 'held';
     }
-    return this._hold(target);
+    if (this._afterPage(target, link)) return 'leaving';
+    return this._dispatch(target, link) ? 'navigating' : this._hold(target);
+  },
+
+  // A page or a sheet holds PTT: it leaves first, with the progress bar shown,
+  // and the jump starts from the page below. A page that could not leave stays
+  // or comes back with its own rules, and the target is dropped with one
+  // message: nothing opens by itself later. A second target replaces the first,
+  // and a Back gives the target up.
+  _afterPage: function(target, link) {
+    const waits = !!this._core.pageHold?.leave(left => {
+      this._endWait();
+      if (left) return void this._start(target, link);
+      reportBug(this._core, 'deepLink', 'pageDidNotLeave');
+      this._hint(i18n(this._core.articleHold?.held ? 'deepLink_heldArticle' : 'deepLink_notOpened'), 4000, HINT_ERROR);
+    });
+    if (waits && !this._leavingPage) {
+      this._leavingPage = true;
+      this._core.holdBusy?.(true);
+      this._offBack = this._core.registerSheetDismiss?.(() => this._giveUp());
+    }
+    return waits;
+  },
+
+  _endWait: function() {
+    if (!this._leavingPage) return;
+    this._leavingPage = false;
+    this._offBack?.();
+    this._offBack = null;
+    this._core.holdBusy?.(false);
+  },
+
+  _giveUp: function() {
+    this._core.pageHold?.cancel();
+    this._endWait();
   },
 
   // 斷線：pttbbs 的 session（含每個板的游標）沒了，待跳目標也該一起丟——重連
@@ -63,10 +115,12 @@ DeepLinkController.prototype = {
   reset: function() {
     this._pending = null;
     this._loggedIn = false;
+    this._giveUp();
   },
 
+  // A target that waits for the login, or for a page to let go of PTT.
   hasPending: function() {
-    return !!this._pending;
+    return !!this._pending || this._leavingPage;
   },
 
   _hold: function(target) {
@@ -301,6 +355,10 @@ DeepLinkController.prototype = {
     // 誤送都會打亂 CommandQueue 正在等的那一幀。它自己也是看到主功能表才收
     // 手，但我們可能比它的下一次輪詢更早離開主功能表，所以這裡明講。
     if (this._core.autoLogin && this._core.autoLogin.stop) this._core.autoLogin.stop();
+    // A sheet that holds no PTT screen (the help once PTT has left it, 看板資訊
+    // once read) goes, as it does for a link that navigates
+    // (history_back_guard#onLink): the linked article is on top.
+    if (link) this._core.dismissTopSheet?.();
     // 人正在看某篇文章（既有分頁收到連結）→ 走一般的 start()：它會按 Q 問出
     // 本篇 AID 當錨點，跳完就有「← 返回原文」可按。原生 pmore（好讀關著）也算：
     // 狀態列證明是 pager、看得出看板。其餘（列表、主功能表…）用 startExternal：
@@ -336,7 +394,7 @@ DeepLinkController.prototype = {
     const target = this._pending;
     this._pending = null;
     // 開不成（跳轉正在進行中之類）就放回去，下一次 settle 再試。
-    if (!this._dispatch(target)) this._pending = target;
+    if (!this._afterPage(target, true) && !this._dispatch(target)) this._pending = target;
   }
 };
 

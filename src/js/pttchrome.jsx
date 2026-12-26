@@ -48,6 +48,7 @@ import { inputPage } from './input_page';
 import { WhereAmI } from './whereami';
 import { installToolbarDiagnostics, logToolbarContext } from './toolbar_diag';
 import { DeepLinkController } from './deep_link_controller';
+import { PageHold } from './page_hold';
 import { AutoLogin } from './auto_login';
 import { LIST_TITLE_COL_START, parseBlacklist, parseTitleBlacklist, shouldClearArticleContextOnSettle } from './comment_parse';
 import { MouseButtonTracker } from './mouse_button_tracker';
@@ -332,6 +333,8 @@ export const App = function() {
   this.view.onJumpToNewComments = (row) => {
     if (this.easyReading) this.easyReading.scrollToArticleRow(row);
   };
+  // Whether a page or a sheet holds PTT, and when it has let go (page_hold.js).
+  this.pageHold = new PageHold(this);
   // Deep link (外部連結 #<Board>/<AID>) → 同一套 AID 跳轉。目標可能比登入先到，
   // 所以排程權在 controller 手上，不在 URL 解析那邊。
   this.deepLinkController = new DeepLinkController(this, this.view, this.buf);

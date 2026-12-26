@@ -986,6 +986,7 @@ export const ContextMenu = ({ pttchrome }) => {
       if (onLayer)
         pttchrome.navigationStack.whenReady(() => onLayer(pttchrome, state), {
           lost: MARK_READ_KEYS.has(eventKey) ? "markRead" : null,
+          request: eventKey + " " + state.layerEntry.id,
         });
       else menuHandlerByEventKey[eventKey](pttchrome, state);
       event.stopPropagation();
