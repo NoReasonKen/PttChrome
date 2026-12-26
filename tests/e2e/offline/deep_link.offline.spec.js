@@ -6,6 +6,7 @@
 // 清乾淨（F5 不重跳），以及整條路徑不炸。
 const { test, expect } = require('@playwright/test');
 const { installReplay, installOfflineNetwork } = require('../helpers/replay');
+const { traceContext } = require('../helpers/ptt_trace');
 
 const AID = '1gIeu-3A';
 
@@ -67,8 +68,8 @@ test.describe('deep link', () => {
   // 跨分頁交接（BroadcastChannel）。必須是**同一個 BrowserContext** 的兩個
   // page：BroadcastChannel 只在同 origin＋同 profile 之間廣播，Playwright 每個
   // context 是獨立 profile，分開開就永遠收不到。
-  test('既有分頁接手：新分頁不連線，只顯示提示', async ({ browser }) => {
-    const context = await browser.newContext({ baseURL: 'http://localhost:8080' });
+  test('既有分頁接手：新分頁不連線，只顯示提示', async ({ browser }, testInfo) => {
+    const context = await traceContext(await browser.newContext({ baseURL: 'http://localhost:8080' }), testInfo);
     try {
       const existing = await context.newPage();
       await installReplay(existing);
@@ -105,8 +106,8 @@ test.describe('deep link', () => {
   //
   // 預設 context 沒有通知權限 —— 那正是要驗的常態路徑：系統通知拿不到，但標題
   // 閃爍與頁內橫幅照常，而且整段不可以 throw。
-  test('既有分頁接手：標題閃爍 + 頁內橫幅，切回來就停', async ({ browser }) => {
-    const context = await browser.newContext({ baseURL: 'http://localhost:8080' });
+  test('既有分頁接手：標題閃爍 + 頁內橫幅，切回來就停', async ({ browser }, testInfo) => {
+    const context = await traceContext(await browser.newContext({ baseURL: 'http://localhost:8080' }), testInfo);
     const errors = [];
     try {
       const existing = await context.newPage();
@@ -163,11 +164,11 @@ test.describe('deep link', () => {
     }
   });
 
-  test('授權通知的情況下同樣不炸', async ({ browser }) => {
-    const context = await browser.newContext({
+  test('授權通知的情況下同樣不炸', async ({ browser }, testInfo) => {
+    const context = await traceContext(await browser.newContext({
       baseURL: 'http://localhost:8080',
       permissions: ['notifications']
-    });
+    }), testInfo);
     const errors = [];
     try {
       const existing = await context.newPage();
