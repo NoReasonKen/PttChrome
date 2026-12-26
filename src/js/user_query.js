@@ -3,7 +3,7 @@
 // PTT's query (talk.c#t_query, `Q` on the user list) asks for an ID, draws the
 // user's query screen over the list and waits for a key; after that key it
 // draws the list again, after a sleep when another query came shortly before
-// (see QUERY_STEP_BUDGET). Easy reading presents the query screen as a page
+// (at most 2 s: talk.c#my_query). Easy reading presents the query screen as a page
 // of its own, stacked over the list: the list stays on screen under it, held (term_view's held branch draws none of PTT's frames
 // while `holding`), and comes back at once when the page is dismissed.
 //
@@ -52,11 +52,6 @@ import {
 // sheet accepts a prefix, which PTT completes.
 export const USER_QUERY_ID_RE = /^[A-Za-z][A-Za-z0-9]{0,11}$/;
 const HINT_MS = 3000;
-// The answer to ID + Enter, and to the space leaving the page. After the key
-// PTT sleeps before it draws the list, only when the previous query ended
-// shortly before (talk.c#my_query): 2 s if that was under 1 s earlier, 1 s if
-// under 2 s earlier, none otherwise. The budget covers the longest sleep.
-const QUERY_STEP_BUDGET = { timeoutMs: 4000, probeTimeoutMs: 3000, hardTimeoutMs: 10000 };
 const KEY_DISMISS = ' ';
 // Named keys the keyboard types that the page refuses with the hint (the
 // keypad's are all refused); the other named keys (F5...) are the browser's.
@@ -227,7 +222,6 @@ export class UserQuery {
       {
         keys: this._id + '\r',
         kind: 'user-query',
-        ...QUERY_STEP_BUDGET,
         expect: () => queryAnswer(core.buf, () => this._listShown()),
         onDone: (answer) => this._answered(answer),
         onFail: () => this._fail()
@@ -265,7 +259,6 @@ export class UserQuery {
       {
         keys: '\x11',
         kind: 'author-query',
-        ...QUERY_STEP_BUDGET,
         expect: () => queryAnswer(core.buf, () => this._listShown()),
         onDone: (answer) => this._answered(answer),
         onFail: () => this._fail()
@@ -311,7 +304,6 @@ export class UserQuery {
     const sent = core.listSession.continueUserQuery({
       keys: KEY_DISMISS,
       kind: 'user-query-alert',
-      ...QUERY_STEP_BUDGET,
       expect: () => {
         const a = queryAnswer(core.buf, () => this._listShown());
         // The alert still up (its own redraw) is not an answer.
@@ -344,7 +336,6 @@ export class UserQuery {
       const sent = core.listSession?.continueUserQuery?.({
         keys: this.phase === 'leaving' ? KEY_DISMISS : '\r',
         kind: 'user-query-recover',
-        ...QUERY_STEP_BUDGET,
         expect: () => this._listShown(),
         onDone: () => queueMicrotask(() => this._backOnList('fail', text, HINT_ERROR)),
         onFail: () => this._gaveUp(text)
@@ -459,7 +450,6 @@ export class UserQuery {
     const sent = core.listSession.continueUserQuery({
       keys: KEY_DISMISS,
       kind: 'user-query-leave',
-      ...QUERY_STEP_BUDGET,
       expect: () => this._listShown(),
       onDone: () => queueMicrotask(() => this._backOnList('cancel')),
       onFail: () => this._fail()

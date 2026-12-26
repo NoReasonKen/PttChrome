@@ -34,7 +34,7 @@ function inlineAttachments(src) {
 
 describe("e2e diagnostics are attached as files", () => {
   test("the scan covers the specs and helpers", () => {
-    expect(files).toContain("helpers/debug_trace.js");
+    expect(files).toContain("helpers/ptt_trace.js");
     expect(files.filter((f) => f.startsWith("offline/")).length).toBeGreaterThanOrEqual(25);
     expect(files.filter((f) => f.startsWith("usage/")).length).toBeGreaterThan(0);
   });

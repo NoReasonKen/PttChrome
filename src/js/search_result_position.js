@@ -1,4 +1,3 @@
-import { SLOW_STEP_BUDGET } from './aid_navigation';
 import { beginInFlight } from './article_search';
 import { pageArticleNums } from './comment_parse';
 import { listModeOf } from './list_session';
@@ -24,7 +23,7 @@ export function restoreSearchResultPosition(core, search, saved, done) {
     if (finished) return;
     beginInFlight(core);
     core.commandQueue.enqueue({
-      ...SLOW_STEP_BUDGET, fullRepaint: true, keys, kind,
+      fullRepaint: true, keys, kind,
       expect: (snapshot, facts) => searchResultsLanded(facts, search.board) ? facts : false,
       onDone: facts => { if (!finished) onDone(facts); },
       onFail: () => finish({ interrupted: true }),

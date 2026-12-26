@@ -1,11 +1,10 @@
 // PTT redraws while the article a Back leaves slides away (#433,
 // docs/next-article.md "Back during the open"). The app looks for the row to
-// open with a jump, and asks PTT to draw the screen again when no answer has
-// come for a moment (command_queue.js, the probe): on a slow line both answers
-// arrive, one after the other. The first ends the open the reader left; the
-// second may arrive just as the slide ends, when the app reads which list PTT
-// shows. PTT is on the list the reader came from all along, so the list takes
-// over, PTT is asked for no page and no "PTT did not follow" message shows.
+// open with a jump. Its answer ends the open the reader left, and PTT may draw
+// the same screen again (the redraw of an earlier request, on a slow line) just
+// as the slide ends, when the app reads which list PTT shows. PTT is on the
+// list the reader came from all along, so the list takes over, PTT is asked for
+// no page and no "PTT did not follow" message shows.
 //
 // The controlled PTT of helpers/thread_jump.js, its answers held back. The late
 // answer is delivered in the task that ends the slide, before the app reads
@@ -13,9 +12,8 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootThreadBoard, listActive, sent } = require('../helpers/thread_jump');
-const { revealArticleDrawer, beginArticleTouch } = require('../helpers/article_gestures');
+const { revealArticleDrawer, beginArticleTouch, noteSlideEnds } = require('../helpers/article_gestures');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
-const { startTrace, attachTrace } = require('../helpers/debug_trace');
 
 const MAIN = '.main:not([data-stack-layer])';
 const NOT_FOLLOWED = /PTT 沒有跟著|PTT did not follow/;
@@ -83,19 +81,18 @@ async function endsOnList(page, list, sentBefore) {
 // Reading the board, an article and its author's results takes most of the
 // default minute on a loaded runner, before the Back these cases are about.
 test.describe.configure({ timeout: 120000 });
-test.afterEach(({ page }, testInfo) => attachTrace(page, testInfo));
 
 for (const [listName, list] of Object.entries(LISTS)) {
   test(`Back while the next article opens from ${listName}: PTT's second answer arrives as the slide ends`, async ({ page }) => {
     await list.read(page);
     await idle(page);
     await recordHints(page);
-    await startTrace(page);
+    await noteSlideEnds(page);
     await asSlideEnds(page);
-    // One step in the page, as the open gives up on a key about a second after
-    // sending it: PTT's answers are let through until the row's jump, and that
-    // one and the redraw asked for after it are held; then the Back, the jump's
-    // answer, and the redraw as the slide ends.
+    // One step in the page, as the open gives up on a key PTT leaves without an
+    // answer: PTT's answers are let through until the row's jump, and that one
+    // is held; then the Back, the jump's answer, and the redraw as the slide
+    // ends.
     const sentBefore = await page.evaluate(async () => {
       const app = window.__app;
       const deliver = app.onData.bind(app);
@@ -107,8 +104,8 @@ for (const [listName, list] of Object.entries(LISTS)) {
       window.__late = () => { while (held.length) deliver(held.shift()); };
       app.nextArticle.openFromPull();
       const until = async met => { while (!met()) await new Promise(resolve => requestAnimationFrame(resolve)); };
-      await until(() => held.length === 2);
-      if (keys[keys.length - 1] !== '\f') throw new Error('no redraw was asked for: ' + JSON.stringify(keys.slice(from)));
+      await until(() => held.length === 1);
+      held.push(window.__threadServer.frame());
       window.history.back();
       await until(() => app.articleGestures.exitUnderlay);
       app.onData = deliver;
@@ -128,7 +125,7 @@ test('a swipe right on the next article\'s veil: PTT\'s second answer arrives as
   await list.read(page);
   await idle(page);
   await recordHints(page);
-  await startTrace(page);
+  await noteSlideEnds(page);
   await asSlideEnds(page);
   const sentBefore = await page.evaluate(async () => {
     const app = window.__app;
@@ -140,7 +137,8 @@ test('a swipe right on the next article\'s veil: PTT\'s second answer arrives as
     app.onData = data => (jumped() < 0 ? deliver(data) : held.push(data));
     window.__late = () => { app.onData = deliver; while (held.length) deliver(held.shift()); };
     app.nextArticle.openFromPull();
-    while (held.length < 2) await new Promise(resolve => requestAnimationFrame(resolve));
+    while (!held.length) await new Promise(resolve => requestAnimationFrame(resolve));
+    held.push(window.__threadServer.frame());
     const leaving = () => {
       if (!app.articleGestures.exitUnderlay) return void requestAnimationFrame(leaving);
       deliver(held.shift());
@@ -166,7 +164,7 @@ test('Back from an article held after its next one was gone: a redraw arrives as
     for (const a of window.__threadServer.articles) if (a.num > 1185) a.author = 'erin';
   });
   await recordHints(page);
-  await startTrace(page);
+  await noteSlideEnds(page);
   await asSlideEnds(page);
   await page.evaluate(() => { window.__app.nextArticle.openFromPull(); });
   await expect.poll(() => page.evaluate(() => window.__app.articleHold.held && !window.__app.nextArticle.opening)).toBe(true);

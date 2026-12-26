@@ -31,8 +31,6 @@ export const WHEREAMI_KEYS = [23, 25];
 // The only key that answers the pause (screen_dismiss.KEY_DISMISS; not
 // imported: the same string, and this module loads before aid_navigation).
 const KEY_DISMISS = ' ';
-// As board_info.js: a silent PTT is asked where it is after 700 ms.
-const BUDGET = { timeoutMs: 700, probeTimeoutMs: 700, hardTimeoutMs: 3000 };
 
 export class WhereAmI {
   constructor(core) {
@@ -98,7 +96,6 @@ export class WhereAmI {
       {
         keys: String.fromCharCode(WHEREAMI_KEYS.includes(code) ? code : 23),
         kind: 'whereami',
-        ...BUDGET,
         // PTT draws the screen with its pause; the list again means a list
         // without a board (`bid` 0: whereami does nothing).
         expect: (snapshot, facts) => {
@@ -130,7 +127,6 @@ export class WhereAmI {
     const sent = ls.continueUserQuery({
       keys: KEY_DISMISS,
       kind: 'whereami-dismiss',
-      ...BUDGET,
       expect: () => ls.showsHeldList(),
       onDone: () => queueMicrotask(() => this._backOnList(where ? 'done' : 'fail', text, level)),
       onFail: () => this._backOnList('fail', i18n('whereAmI_failed'), HINT_ERROR)

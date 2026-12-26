@@ -100,7 +100,6 @@ export function harness(opts) {
         kind: handlers.kind,
         fullRepaint: false,
         probe: false,
-        timeoutMs: 2500,
         onFlushed: handlers.onFlushed,
         expect: (snap, facts) =>
           /文章代碼|按任意鍵/.test(facts.rowTexts.join(BAR))

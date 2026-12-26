@@ -12,7 +12,7 @@ import { renderOverlayRow, renderScreen } from './term_ui';
 import { i18n } from './i18n';
 import { setTimer, TRACE } from './util';
 import { textCellWidth, parseStatusRow, statusSignature, normalizePasteText, parseStatusUserid } from './string_util';
-import { rowToText, cloneRow, articleContextFromScreen, findPageOverlap, resolvePageOverlap, decideAccumulateBranch, classifyPageTransition, decideReverseBranch, resolveJoinOverlap, locateScreenInPage, pageArticleNums, isPinnedListRow, parseListArticleNumLoose, hasServerCursorMark } from './comment_parse';
+import { rowToText, cloneRow, articleContextFromScreen, decideReverseBranch, resolveJoinOverlap, locateScreenInPage, pageArticleNums, isPinnedListRow, parseListArticleNumLoose, hasServerCursorMark } from './comment_parse';
 import { mergeListPage, flattenListBuffer, evictListBuffer, listGrowthDir, listNumRange, pinnedRowKey, MAX_LIST_ROWS, isLastReadStyledListRow, normalizeLastReadListRow, paintLastReadListRow, subjectOfListRow, readListRow } from './list_session';
 import { labelListCursor, pruneListToSegment, LIST_HEADER_ROWS } from './list_window';
 import { HeldList } from './held_list';
@@ -25,11 +25,12 @@ import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { cursorOffsets, paintedRowsAreBufRows } from './cursor_anchor';
 import { offsetTopWithin } from './scroll_anchor';
 import { internRow } from './term_char_intern';
+import { joinPage, pagerScreen } from './pager_join';
 import { readSelectionText, renderChunksAround, rowsFromScrollTop } from '../render/screen_chunk';
 import { cursorGeomSample } from './debug_recorder';
 import { isDocumentForeground } from './notification_gate';
 import { serializedOpHint } from './serialized_op_gate';
-import { hintColors, shouldShowHint } from './status_hint';
+import { isErrorHint, hintColors, shouldShowHint } from './status_hint';
 import { isPushKey, pushGateFacts, shouldInterceptPushKey } from './long_push_gate';
 import { tryOpenSearchModal } from './article_search';
 import { isRefreshKeyEvent } from './screen_refresh';
@@ -917,6 +918,12 @@ TermView.prototype = {
   },
 
   redraw: function(force) {
+    // pmore's question, held back from every page until PTT's answer to it
+    // (movie_question.js, #551): the next frame draws the whole screen.
+    if (this.buf.movieQuestion?.holding) {
+      this._heldFrame = this._frameKept = true;
+      return;
+    }
     // The first frame after app-driven navigation held the page redraws the
     // whole screen PTT shows now.
     var held = this._navigationHeld();
@@ -2093,7 +2100,7 @@ TermView.prototype = {
     this.mainDisplay.style.textAlign = 'left';
     this.mainDisplay.style.width = mainWidth;
     this.mainDisplay.style.height = (this.chh * this.buf.rows + 10) + 'px';
-    this._setDrawingCell();
+    this.drawingCols = this._setDrawingCell(this.mainDisplay);
     if (this.reflow) {
       // Terminal rows can stay unchanged until an outstanding PageDown settles.
       // The local reading viewport must still fit the newly available area.
@@ -2169,24 +2176,24 @@ TermView.prototype = {
     if (widthChanged || previewHeightChanged) this.componentScreen.notifyLayoutChanged();
   },
 
-  // Drawing blocks (#295): on the article, the columns a row may have before it
-  // wraps at the reading size, and the cell a block is drawn at, PTT's 80 columns
-  // fitting the page width (js/drawing_block.js#drawingGeometry). The cell is
-  // written as text undoing the page's text scaling, as the reading size is.
-  _setDrawingCell: function() {
-    var style = this.mainDisplay.style;
+  // Drawing blocks (#295): on a reading page, `root` the element that holds its rows,
+  // the cell a block is drawn at, PTT's 80 columns fitting the page width
+  // (js/drawing_block.js#drawingGeometry). The cell is written as text undoing the
+  // page's text scaling, as the reading size is. Returns the columns a row may have
+  // before it wraps at the reading size, null when the page does not wrap its rows.
+  _setDrawingCell: function(root) {
+    var style = root.style;
     var g = this.reflow && this.reflowWidth > 0
       ? drawingGeometry({ width: this.reflowWidth, readingPx: this.chh, dpr: window.devicePixelRatio || 1 })
       : null;
     if (!g || !(g.cellPx > 0)) {
-      this.drawingCols = null;
       style.removeProperty('--drawing-cell');
       style.removeProperty('--drawing-text');
-      return;
+      return null;
     }
-    this.drawingCols = g.fitCols;
     style.setProperty('--drawing-cell', g.cellPx + 'px');
     style.setProperty('--drawing-text', this.textFontPx(g.cellPx) + 'px');
+    return g.fitCols;
   },
 
   // 字級不變、只重排位置（手機軟鍵盤開關）。走 setTermFontSize 而不是只改
@@ -2706,6 +2713,41 @@ TermView.prototype = {
   // showStatusHints 控制；省略＝一般提示，關掉 showStatusHints 就不顯示。
   flashListHint: function(msg, ms, level) {
     if (!shouldShowHint(level, this.showStatusHints)) return;
+    // A failure, or what came of the wait, takes the place of a held hint for
+    // good (holdListHint).
+    if (this._heldHint && (isErrorHint(level) || !this._heldHint.waits())) this._heldHint = null;
+    this._paintListHint(msg, level);
+    if (this._listHintTimer) clearTimeout(this._listHintTimer);
+    this._listHintUntil = Date.now() + (ms || 1800);
+    this._listHintTimer = setTimeout(() => {
+      if (this._heldHint) this._paintListHint(this._heldHint.msg);
+      else this._listHintEl.style.opacity = '0';
+    }, ms || 1800);
+    // Hints waiting their turn (flashListHintNext) follow this one.
+    if (this._nextHints && this._nextHints.length) this._scheduleNextHint();
+  },
+
+  // A plain hint that stays until the function returned is called. One flashed
+  // while `waits()` holds shows its time and this one comes back; one that comes
+  // once nothing waits any more ("refreshed") ends it, as a failure does. A
+  // failure already on screen is not cut short.
+  holdListHint: function(msg, waits = () => true) {
+    if (!shouldShowHint(null, this.showStatusHints)) return () => {};
+    var held = this._heldHint = { msg: msg, waits: waits };
+    var el = this._listHintEl;
+    if (!((this._listHintUntil || 0) > Date.now() && isErrorHint(el.dataset.level))) {
+      clearTimeout(this._listHintTimer);
+      this._listHintUntil = 0;
+      this._paintListHint(msg);
+    }
+    return () => {
+      if (this._heldHint !== held) return;
+      this._heldHint = null;
+      if ((this._listHintUntil || 0) <= Date.now()) this._listHintEl.style.opacity = '0';
+    };
+  },
+
+  _paintListHint: function(msg, level) {
     var el = this._listHintEl;
     if (!el) {
       el = document.createElement('div');
@@ -2727,13 +2769,6 @@ TermView.prototype = {
     el.dataset.level = level || 'info';
     el.textContent = msg;
     el.style.opacity = '1';
-    if (this._listHintTimer) clearTimeout(this._listHintTimer);
-    this._listHintUntil = Date.now() + (ms || 1800);
-    this._listHintTimer = setTimeout(function() {
-      el.style.opacity = '0';
-    }, ms || 1800);
-    // Hints waiting their turn (flashListHintNext) follow this one.
-    if (this._nextHints && this._nextHints.length) this._scheduleNextHint();
   },
 
   // The same hint, shown once the one on screen has had its time, never
@@ -2792,6 +2827,11 @@ TermView.prototype = {
       this._listLoadingEl = el;
     }
     if (el) el.style.display = on ? 'block' : 'none';
+  },
+
+  // Whether `owner` holds the loading indicator on.
+  isListLoading: function(owner) {
+    return !!this._listLoadingOwners && this._listLoadingOwners.has(owner);
   },
 
   // Persistent (non-fading) overlay line for T2 parameter collection (`v`
@@ -3407,10 +3447,10 @@ TermView.prototype = {
 
   // Accumulate the easy-reading scroll page into buf.pageLines (pure JS, no DOM).
   // Called only for article pages (pageState 3) from redraw; the actual draw is done
-  // by the caller via _renderScreenLines(buf.pageLines). Cross-page de-dup sizes the
-  // overlap from PTT's status-line row numbers ("目前顯示: 第 S~E 行") when available,
-  // with row-CONTENT comparison (findPageOverlap) as cross-check / fallback — see
-  // comment_parse.resolvePageOverlap and docs/enhanced-addon.md.
+  // by the caller via _renderScreenLines(buf.pageLines). What the screen is to the rows
+  // read so far, and the rows after it, are pager_join.joinPage's answer; here is what an
+  // article does with it: reverse reading, the jump-back landing, the over copy, the
+  // footer mirror, the instance id and the flags on buf.
   accumulatePageLines: function() {
     // The bottom status-row overlay (#easyReadingLastRow) sits over the last grid row
     // (main.css: margin-top -(1em+10px), since `.main` is chh*rows+10 tall). Reserve one line of bottom padding so the article's last line can
@@ -3422,29 +3462,14 @@ TermView.prototype = {
     // hideEasyReadingOverlays clears the padding again when we return to a list/menu.
     // 1em＋10px：footer 疊在格線最後一列，下面還有 `.main` 多出的 10px（main.css #easyReadingLastRow）。
     if (this.mainContainer) this.mainContainer.style.paddingBottom = 'calc(1em + 10px)';
-    // parseStatusRow gates this to an article reading page AND supplies the absolute
-    // row numbers (rowIndexStart/End) that drive de-duplication — see resolvePageOverlap.
-    var lastRowText = this.buf.getRowText(this.buf.rows-1, 0, this.buf.cols);
-    var result = parseStatusRow(lastRowText);
-    // COMPLETE-RESPONSE GATE (pmore invariant P6, docs/pttbbs-screen-protocol.md §13).
-    // pfterm ends every server response with a cursor park at (rows-1, cols-1)
-    // (fterm_rawcursor → fterm_rawmove_opt), and it patches the footer per CELL — so a
-    // half-painted frame still shows the PREVIOUS page's "第 S~E 行". Accumulating off
-    // such a frame writes a stale rowIndexEnd into _accEndRow, and every later overlap
-    // is then measured from a wrong baseline (that drift is exactly what forced
-    // resolvePageOverlap to grow its 0.5 match-ratio guard). Gate instead: only a frame
-    // whose cursor is parked is a complete response. Incomplete frames fall through to
-    // render-only below (pageLines untouched → the view simply keeps showing the last
-    // accumulated state, no flicker). Same predicate the paging state machine uses
-    // (easy_reading.nextEasyReadingRowState), so both agree on what "settled" means.
-    var complete = this.buf.cur_y === this.buf.rows - 1 &&
-                   this.buf.cur_x === this.buf.cols - 1;
+    var screen = pagerScreen(this.buf);
+    var result = screen.status;
     // An article kept over PTT's edited copy (StackArticleLayer._adopt, #126):
     // the shown rows are not what PTT's pager accumulated. The page PTT already
     // accounted for adds nothing; any other page rebuilds from PTT's copy first.
     var over = this._showsOverCopy;
     if (over && this.buf.pageLines !== over.shown) over = this._showsOverCopy = null;
-    if (over && complete && result) {
+    if (over && screen.complete && result) {
       if (statusSignature(result) === this._lastAccumulatedSig) {
         this._mirrorStatusRowToFooter();
         return;
@@ -3452,55 +3477,22 @@ TermView.prototype = {
       this.buf.pageLines = over.copy;
       this._showsOverCopy = null;
     }
-    var newRows = this.buf.lines.slice(0, -1); // drop the status row
-    // Only the last `newRows.length` accumulated rows can overlap, so map just
-    // the tail to text (keeps it O(screen), not O(article)).
-    var accTail = null, newTexts = null, maxK = 0, kContent = 0, headerChanged = false;
     // A gap seek (':N\r') is in flight — see EasyReading._healAtLine. prevPageState may
-    // have been poisoned by the goto prompt's frame, so it must not gate the overlap
-    // precompute either: without accTail/kContent, resolvePageOverlap loses its content
-    // cross-check exactly on the frame that needs it most.
+    // have been poisoned by the goto prompt's frame.
     var healing = !!this.buf.easyReadingHealInFlight;
-    if (complete && (this.buf.prevPageState == 3 || healing) && result && this.buf.pageLines.length) {
-      accTail = this.buf.pageLines.slice(-newRows.length).map(rowToText);
-      newTexts = newRows.map(rowToText);
-      maxK = Math.min(accTail.length, newTexts.length);
-      kContent = findPageOverlap(accTail, newTexts);
-      // Article identity for the self-heal: accumulated first row (作者 header)
-      // vs this screen's first row — both non-blank and DIFFERENT ⇒ another
-      // article's first page (a half-painted repaint of the same first page has
-      // an equal or blank head and must not restart accumulation).
-      var accHead = rowToText(this.buf.pageLines[0]).replace(/\s+$/, '');
-      var newHead = (newTexts[0] || '').replace(/\s+$/, '');
-      headerChanged = accHead !== '' && newHead !== '' && accHead !== newHead;
-    }
-    // rebuild vs append vs skip lives in a pure function (unit-guarded): the sticky
-    // buf.easyReadingPendingReset ([ ]/leaveCurrentPost) is only consumed on a
-    // confirmed first article page, and a first page with zero content overlap
-    // plus a changed header self-heals to rebuild — both defend the
-    // same-title-jump pile-up race (prevPageState=0 eaten by a stale frame →
-    // new article concatenated under the old one). See decideAccumulateBranch.
-    // P1 check (classifyPageTransition): 'gap' == statusStart ran PAST accEndRow, which
-    // a single PageDown can never produce ⇒ a whole screen was swallowed (typeahead
-    // skip, P4) and its text is gone for good. Don't append a hole — flag it and let
-    // EasyReading._healFromTop re-read the article from the top.
-    var transition = classifyPageTransition({
-      accEndRow: this._accEndRow,
-      statusStart: result ? result.rowIndexStart : null,
-      statusEnd: result ? result.rowIndexEnd : null
-    });
-    var branch = decideAccumulateBranch({
-      complete: complete,
-      prevPageState: this.buf.prevPageState,
+    // The sticky buf.easyReadingPendingReset ([ ]/leaveCurrentPost) is only consumed on a
+    // confirmed first article page (below): prevPageState=0 alone can be eaten by a stale
+    // frame, and the new article was then joined under the old one.
+    var joined = joinPage({
+      rows: this.buf.pageLines,
+      endLine: this._accEndRow,
+      sig: this._lastAccumulatedSig
+    }, screen, {
+      prevWasPage: this.buf.prevPageState == 3,
       pendingReset: !!this.buf.easyReadingPendingReset,
-      statusStart: result ? result.rowIndexStart : null,
-      kContent: kContent,
-      hasAcc: this.buf.pageLines.length > 0,
-      headerChanged: headerChanged,
-      transition: transition,
-      healInFlight: healing,
-      rowsUnknown: !!(result && result.rowsUnknown)
+      healing: healing
     });
+    var branch = joined.branch;
     // 反向讀取（End）期間，forward 的 gap／seekBack／append 判定都不適用（往上讀的
     // 每一頁在 forward 眼裡都是 'backward'）。只有 rebuild（換文章）與 P6 的 skip
     // 維持原本的優先序：換文章防線必須贏過一切。
@@ -3509,14 +3501,16 @@ TermView.prototype = {
         this.clearReverse('dropped');
       } else {
         if (branch !== 'skip' && result)
-          this._accumulateReverse(result, newRows);
+          this._accumulateReverse(result, screen.rows);
         this._mirrorStatusRowToFooter();
         return;
       }
     }
     if (branch === 'gap') {
-      // Lost page. Leave pageLines untouched (a hole is worse than a stale tail) and
-      // raise the flag EasyReading consumes on the next viewUpdate/settle.
+      // Lost page (pmore invariant P1, comment_parse.classifyPageTransition): PTT will
+      // not send its text again by itself. Leave pageLines untouched (a hole is worse than
+      // a stale tail) and raise the flag EasyReading consumes on the next
+      // viewUpdate/settle (_healGap).
       console.log('easy reading: lost page, acc ends at ' + this._accEndRow +
                   ' but screen starts at ' + result.rowIndexStart);
       this.buf.easyReadingGapDetected = true;
@@ -3533,10 +3527,9 @@ TermView.prototype = {
       // scrolls there and re-aligns PTT's pointer to _accEndRow in one round trip
       // (_realignAfterSeek). Not found ⇒ do nothing: later PageDown frames stay
       // 'backward' (no-op) until they catch up with _accEndRow — slow but idempotent.
-      var pageTexts = this.buf.pageLines.map(rowToText);
       var landingRow = locateScreenInPage({
-        pageTexts: pageTexts,
-        screenTexts: newTexts || newRows.map(rowToText),
+        pageTexts: this.buf.pageLines.map(rowToText),
+        screenTexts: screen.rows.map(rowToText),
         hintIndex: result.rowIndexStart - 1
       });
       // 已有一筆還沒 realign 的就不覆蓋（同一個落地畫面被強制重繪再進來一次）；
@@ -3548,48 +3541,22 @@ TermView.prototype = {
       return;
     }
     if (branch === 'append') {
-      // Same article, paged down: append only the genuinely new tail. PTT re-shows
-      // the previous screen's bottom at the top of the new one; resolvePageOverlap
-      // measures that overlap so we skip re-adding it.
-      // Primary overlap = status-line row numbers (exact regardless of paint state, so
-      // a half-painted frame can't shrink k → no duplicate block). findPageOverlap's
-      // content result is the cross-check / fallback + drift guard. this._accEndRow is
-      // the article-line number of pageLines' last row (prev screen's rowIndexEnd).
-      var beginIndex = resolvePageOverlap({
-        accEndRow: this._accEndRow,
-        statusStart: result.rowIndexStart,
-        kContent: kContent,
-        maxK: maxK,
-        accTail: accTail || [],
-        newTexts: newTexts || newRows.map(rowToText)
-      });
-      // Snapshot the new tail (internRow ＝ cloneRow 的共用化版本：同字同屬性的格子
-      // 共用一個凍結物件，見 term_char_intern.js). pageLines is BOTH the render
-      // source (<Screen lines={pageLines}>) and the selection source (getText reads
-      // it, incl. ANSI colours). It keeps the FULL rows even for blacklisted ones,
+      // Same article, paged down: only the genuinely new tail was added. pageLines is BOTH
+      // the render source (<Screen lines={pageLines}>) and the selection source (getText
+      // reads it, incl. ANSI colours). It keeps the FULL rows even for blacklisted ones,
       // so copy still has the original text — the blacklist drop happens only at
       // render time (Screen dropHidden). A forced redraw (pref/pusher toggle)
-      // re-enters here with the same screen; kStatus then equals maxK so beginIndex ==
-      // newRows.length and nothing is double-appended.
-      var pageOffset = this.buf.pageLines.length - beginIndex;
-      this.buf.pageLines = this.buf.pageLines.concat(newRows.slice(beginIndex).map(internRow));
-      this._rememberArticlePage(result, pageOffset);
-      // Advance the tracked article-line position to this screen's end.
-      this._accEndRow = result.rowIndexEnd;
-      this._lastAccumulatedSig = statusSignature(result);
+      // re-enters here with the same screen, which adds nothing.
+      // A status row without line numbers ends the page index (_rememberArticlePage) and
+      // leaves _accEndRow null; the signature is still kept, or the settle's repaint
+      // would replay this frame forever.
+      this.buf.pageLines = joined.rows;
+      this._rememberArticlePage(result, joined.offset);
+      this._accEndRow = joined.endLine;
+      this._lastAccumulatedSig = joined.sig;
       // The gap seek landed and its rows are spliced in — drop the gate.
       if (healing) this.buf.easyReadingHealInFlight = false;
       // PTT's pointer is back on the accumulated tail: any seekBack is settled.
-      this.buf.easyReadingSeekBack = null;
-    } else if (branch === 'appendByContent') {
-      // 狀態列沒有行號（pmore override_msg／oldstatusbar，見 parseStatusRow）：只能靠
-      // 內容重疊去重。行號追蹤在這一頁斷開（_accEndRow = null），下一張有行號的頁由
-      // classifyPageTransition 判 'restart' → append，resolvePageOverlap 走內容，
-      // 再把 _accEndRow 接回它的 E。簽章仍要記，否則 settle 的補畫會一直重放這一幀。
-      this.buf.pageLines = this.buf.pageLines.concat(newRows.slice(kContent).map(internRow));
-      this._articlePageIndex = null;
-      this._accEndRow = null;
-      this._lastAccumulatedSig = statusSignature(result);
       this.buf.easyReadingSeekBack = null;
     } else if (branch === 'rebuild') {
       // First page of a (new) article: restart the accumulated page as this whole
@@ -3607,15 +3574,12 @@ TermView.prototype = {
       // New article (or re-entry into the same article): bump the instance id so
       // Screen resets the enlarge-images toggle back to default small images.
       ++this._articleInstanceId;
-      this.buf.pageLines = newRows.map(internRow);
+      this.buf.pageLines = joined.rows;
       this._articlePageIndex = result?.rowIndexStart === 1
         ? { cols: this.buf.cols, rows: this.buf.rows, pages: [] } : null;
-      this._rememberArticlePage(result, 0);
-      // Seed overlap tracking from this first screen's status row (null if it's a
-      // transient non-article frame — resolvePageOverlap then falls back to content).
-      this._accEndRow = result ? result.rowIndexEnd : null;
-      this._lastAccumulatedSig =
-        statusSignature(result);
+      this._rememberArticlePage(result, joined.offset);
+      this._accEndRow = joined.endLine;
+      this._lastAccumulatedSig = joined.sig;
     }
     // branch === 'skip': transient half-painted frame while continuing — leave the
     // accumulated page untouched (footer mirror below still guards itself).

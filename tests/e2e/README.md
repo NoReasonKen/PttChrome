@@ -235,6 +235,7 @@ debug 時想即時看到 page console / pageerror：設環境變數 `$env:E2E_EC
 ## 失敗產物
 
 - `test-results/.../test-failed-1.png`、`video.webm`：失敗當下畫面/錄影
+- `test-results/.../ptt-trace.txt`（offline／usage）：app 做了什麼（按鍵、PTT 回應、列表狀態）的時間軸，讀法見 [docs/test-reproduction-tools.md](../../docs/test-reproduction-tools.md#read-what-the-app-did-in-a-failed-test)
 - `playwright-report/`：HTML 報告（`npx playwright show-report`）
 - console 紀錄會印在測試輸出（含 app 內 `console.log`，如 easy_reading 的 page state）
 

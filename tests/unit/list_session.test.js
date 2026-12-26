@@ -7,6 +7,7 @@
 import { i18n } from "../../src/js/i18n";
 import fixture from "./fixtures/replay/cchat-list.page.json";
 import { CommandQueue } from "../../src/js/command_queue";
+import { countedQueue } from "./helpers/ptt_line";
 import {
   ListSession,
   bufferEdgeNum,
@@ -150,6 +151,7 @@ describe("classifyListScreen", () => {
 
   // ASCII 動畫文章的第一頁：pmore.c PMORE_MSG_MOVIE_DETECTED 畫在 b_lines，取代狀態列。
   // 修前判成 prompt ⇒ 開文交易等不到 'article'，一路等到逾時。
+  // 只有好讀關著時會走到這裡（movie_question.js）。
   test("ASCII 動畫詢問列 → article（開文落地）", () => {
     const rows = listRows.slice();
     rows[0] = " 作者  someone (某人)                                    看板  C_Chat";
@@ -1402,7 +1404,7 @@ describe("leaving the list for a menu", () => {
     const queue = new CommandQueue({ send: (keys) => sent.push(keys), serverWrites: () => 0 });
     s._queue = queue;
     const flushed = vi.fn();
-    queue.enqueue({ keys: " ", kind: "mail-jump-empty", timeoutMs: 1000, expect: () => true, onFlushed: flushed });
+    queue.enqueue({ keys: " ", kind: "mail-jump-empty", expect: () => true, onFlushed: flushed });
     s._enqueuePrefetch(true, "fill");
     expect(queue.hasKind("prefetch")).toBe(true);
     s._dispatch({ type: "settle", kind: "menu", boardNameMatch: false, inFlightKind: queue.inFlightKind, hasNumberedRow: false }, null);
@@ -1587,40 +1589,39 @@ describe("prefetch anchor response ownership", () => {
     const { s } = demandSession({ numStart: 1233, count: 3 });
     const sent = [];
     let writes = 0;
-    const queue = new CommandQueue({
+    const queue = countedQueue({
       send: (keys) => sent.push(keys),
       serverWrites: () => writes,
     });
+    const settle = (facts, clears) => {
+      writes++;
+      return queue.onSettle({ ...queue.pttShows({ clears }), serverWrites: writes }, facts);
+    };
     s._queue = queue;
     s._selectedNum = 1233;
     s._serverNum = 1235;
 
     queue.enqueue({
-      keys: "A", kind: "previous", timeoutMs: 250,
+      keys: "A", kind: "previous", askRedrawSoon: true,
       expect: (_, facts) => facts.previousDone,
     });
     s._enqueuePrefetch(true, "fill");
     vi.advanceTimersByTime(250); // A asks for a redraw before its original answer.
     expect(sent).toEqual(["A", "\f"]);
-    writes = 1;
-    queue.onSettle({ serverWrites: writes }, { previousDone: true });
+    settle({ previousDone: true }, 0);
     expect(sent.at(-1)).toBe("1233\r\f");
 
-    // A's late redraw is received before B's probe, but settles afterward.
-    writes = 2;
-    vi.advanceTimersByTime(250);
     const landed = (cursorRowNum) => ({
       kind: "clean-list", cursorRowNum, curX: 0, curY: 3, rows: 24,
     });
-    expect(queue.onSettle({ serverWrites: writes }, landed(1235))).toBeNull();
+    // A's late redraw: one clear, while the anchor has asked for another.
+    expect(settle(landed(1235), 1)).toBeNull();
     expect(queue.inFlightKind).toBe("prefetch-anchor-up");
     expect(s._serverNum).toBe(1235);
 
-    writes = 3;
-    expect(queue.onSettle({ serverWrites: writes }, landed(1233))).toBe("done");
+    expect(settle(landed(1233), 1)).toBe("done");
     expect(sent.at(-1)).toBe("\x1b[5~");
-    writes = 4;
-    queue.onSettle({ serverWrites: writes }, landed(1233));
+    settle(landed(1233), 0);
     expect(queue.idle).toBe(true);
     expect(s._serverNum).toBe(s._selectedNum);
 
@@ -1987,7 +1988,7 @@ describe("v5 確定性交易（timeout=探針觸發，非訊號；jump 腿維持
     ).toBe(false);
   });
 
-  test("翻頁腿：短固定 timeout（250ms）觸發 queue 探針；探針幀游標未動＝內容判到邊", () => {
+  test("翻頁腿：250ms 沉默就要一次重畫；重畫後游標未動＝內容判到邊", () => {
     const { s, enqueued } = demandSession({ count: 60 });
     s._topNum = 110;
     s._selectedNum = 115;
@@ -1995,10 +1996,10 @@ describe("v5 確定性交易（timeout=探針觸發，非訊號；jump 腿維持
     const page = enqueued[1];
     expect(page.kind).toBe("prefetch-down");
     // 翻頁腿刻意不掛 \f：有動的翻頁本來就確定性回應，附 \f 只是流量×2；
-    // 板尾零回應那條由短探針窗負責（與跳號腿的取捨不同，勿順手補齊）。
+    // 板尾零回應那條由 askRedrawSoon 負責（與跳號腿的取捨不同，勿順手補齊）。
     expect(page.fullRepaint).toBeUndefined();
-    expect(page.timeoutMs).toBe(250); // 舊 RTT 自適應（不變量 7）退役
-    // 探針全幅畫面（feeter 在）上游標仍在錨點 → {edge}（確定性到邊）。
+    expect(page.askRedrawSoon).toBe(true);
+    // 重畫的全幅畫面（feeter 在）上游標仍在錨點 → {edge}（確定性到邊）。
     expect(page.expect(null, factsWithCursor(159))).toEqual(
       expect.objectContaining({ edge: true })
     );
@@ -2149,7 +2150,7 @@ describe("被完成指令消費的 settle 不得誤降級（2026-07-14 錄製檔
     expect(sent[1]).toBe("\x1b[6~");
     expect(s.state).toBe("active"); // page 腿 in flight → transient stay
 
-    // 板尾零回應 → soft timeout（CMD_PROBE_AFTER_MS）→ \f 探針
+    // 板尾零回應 → 沉默後要一次重畫（askRedrawSoon）
     vi.advanceTimersByTime(801);
     expect(sent[2]).toBe("\f");
 
@@ -2167,12 +2168,12 @@ describe("被完成指令消費的 settle 不得誤降級（2026-07-14 錄製檔
     expect(banners).toEqual([]); // 無「畫面偏離列表格式」banner
   });
 
-  test("背景 prefetch 在線時開文：凍結不得等滿 prefetch 的 soft timeout（偶發長凍結）", async () => {
+  test("背景 prefetch 在線時開文：prefetch 一有答案就讓路，不必再等（偶發長凍結）", async () => {
     // 使用者回報：快速連按翻頁後馬上按 Enter 開文 → 畫面停住、顯示「開啟文章中／
     // 讀取中」，過一陣子才復原（常以「已切至原生模式」收場）。原因＝_beginOpen
-    // 立刻 frozen＋吞鍵，但交易只是排進 pending：得等 in-flight 的 prefetch anchor
-    // 走完自己的 soft(4000)/hard(10000) 才送出第一個 byte。修法＝queue.expedite：
-    // 立刻催出 \f 探針（零副作用、必有回應）→ 幾百毫秒內讓路。
+    // 立刻 frozen＋吞鍵，但交易只是排進 pending：跳號原地不動時 PTT 零回應，
+    // in-flight 的 prefetch anchor 要等滿自己的逾時。修法＝anchor 自帶 \f：PTT 必有
+    // 一幀回答它，那一幀一到就讓路，不必再向 PTT 多要一次重畫。
     vi.useFakeTimers();
     const sent = [];
     const queue = new CommandQueue({ send: (k) => sent.push(k) });
@@ -2226,10 +2227,10 @@ describe("被完成指令消費的 settle 不得誤降級（2026-07-14 錄製檔
     expect(s.state).toBe("opening");
     expect(s._renderMode).toBe("frozen"); // 畫面已凍結、鍵被吞
 
-    vi.advanceTimersByTime(300); // 修前：要等到 4000ms 才有動靜
-    expect(sent).toEqual([String(base) + "\r\f", "\f"]);
+    vi.advanceTimersByTime(300);
+    expect(sent).toEqual([String(base) + "\r\f"]);
 
-    // 探針幀＝anchor 的落點 → anchor 完成 → 開文交易立刻上線。
+    // PTT 的回答＝anchor 的落點 → anchor 完成 → 開文交易立刻上線。
     termBuf.settleSnapshot = {
       changedRows: new Set([5, 23]),
       cursorMoved: true,

@@ -91,6 +91,10 @@ for (const [name, secondBack, afterLeave] of [
         await page.keyboard.press('Enter');
         expect(await page.evaluate(() => window.__keys.filter(([key]) => key === 'Enter'))).toEqual([['Enter', true]]);
         expect(await sentSince(page, beforeEnter)).toEqual([]);
+        // The article Enter opens has its loading page in; this Back gives it
+        // up and the list stays (#540).
+        await pressBack(page);
+        await expect(page.locator(LIST_LAYER)).toBeVisible();
       }
       await secondBack(page);
     }, afterLeave);

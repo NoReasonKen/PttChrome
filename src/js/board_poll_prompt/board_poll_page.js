@@ -36,7 +36,7 @@ import { i18n } from '../i18n';
 import { HINT_ERROR } from '../status_hint';
 import { reportBug } from '../bug_event';
 import { OverListPage } from '../over_list_page';
-import { ScreenPage, STEP_BUDGET, screenFacts, screenPageKeyBytes } from '../screen_page';
+import { ScreenPage, screenFacts, screenPageKeyBytes } from '../screen_page';
 import { boardNoteDecision } from '../board_note_skip';
 import { pollQuestion } from '../board_poll';
 import {
@@ -329,7 +329,6 @@ export class BoardPoll {
     const step = {
       keys,
       kind: 'board-poll',
-      ...STEP_BUDGET,
       expect: (snapshot, facts) => (this._landed(facts) ? { landed: true } : false),
       onDone: () => {
         if (done) return;

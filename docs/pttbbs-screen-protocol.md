@@ -422,10 +422,10 @@ row0 是各自的標題（`【工具程式】`、`(U)ser 個人設定區`…）�
 - **零回應跳號：跳號到真游標「已經所在」的那一列 ⇒ 畫面零增量 ⇒ server 不送任何格子**（PTT 只送畫面差異，可重現，不是抽風）。⇒ client 端所有 `<數字>\r` 交易一律尾附 `\f`（`src/js/list_session.js` 的跳號腿、`docs/easy-reading-list.md` 不變量 7g）；任何「目標可能等於現況」的鍵（End 於底端、Home 於頂端）都屬同一類。
 - **一個 `\f` 恰好一次清畫面**：`redrawwin()` → `pfterm.c#fterm_rawclear` 當場把 `ESC[H ESC[2J` 寫進輸出緩衝。一般按鍵的回應只送差異格子，**不帶清畫面**。例外：登入、改視窗大小、`user.c` 個人資料畫面。錄製檔逐步核對：送一個 `\f` 的 24 步各有一次，沒送的 12 步都沒有。
 - **重繪被 typeahead 跳過時，清畫面仍在**：`refresh()` 見到後面還有按鍵就提前返回，但 `ESC[H ESC[2J` 已在緩衝裡，會排在下一段輸出的最前面。次數不會少。
-- **`\f` 依序處理**：它的重繪一定排在先送的按鍵的回應之後、後送的按鍵的回應之前。所以數清畫面次數就知道一幀是哪個按鍵之前的畫面（`command_queue.js` 標頭 "Owed redraws"）。
-- **`\f` 可能被丟掉**：只有 `vkey_purge()` 會清掉還沒讀的輸入（`psb.c` 的 `h`、驗證碼、聊天、彩券、`wait_penalty`、bbslua）。client 看到和送出時不同、又符合等待條件的畫面，就知道那次重繪已經處理過或被丟掉，不再等它；沒有這種畫面時，最後一個 `\f` 之後 5 秒就不再等。
+- **`\f` 依序處理**：它的重繪一定排在先送的按鍵的回應之後、後送的按鍵的回應之前。所以數清畫面次數就知道一幀是哪個按鍵之前的畫面（`src/js/ptt_line.js` 標頭 "Screen clears"）。
+- **`\f` 可能被丟掉**：只有 `vkey_purge()` 會清掉還沒讀的輸入（`psb.c` 的 `h`、驗證碼、聊天、彩券、`wait_penalty`、bbslua）。client 看到和送出時不同、又符合等待條件的畫面，就知道那次重繪已經處理過或被丟掉，不再等它；沒有這種畫面時，PTT 在最後一個 `\f` 之後送過東西、又沉默 4.5 秒，就不再等；一直沒送過東西的 PTT 只是慢，仍然欠著。
 - `\f` 不取代 settle：全幅重繪仍拆包（OBUFSIZE 3072），settle 判「何時看」、`\f` 保證「必有得看」。
-- **`redrawwin` 重繪的是 server 虛擬螢幕「現狀」，不會推進畫面狀態**——舊版跳號完成後底列本來就空，`跳號+\f` 的全幅重繪底列**仍空** ⇒ jump 落點判定必須維持 park 指紋（§4/§5），不可改等 clean-list。`\f` 的真實價值＝**零回應情境的確定性化**：timeout 探針、相對命令 miss（`鍵+\f` 保證有回應）。
+- **`redrawwin` 重繪的是 server 虛擬螢幕「現狀」，不會推進畫面狀態**——舊版跳號完成後底列本來就空，`跳號+\f` 的全幅重繪底列**仍空** ⇒ jump 落點判定必須維持 park 指紋（§4/§5），不可改等 clean-list。`\f` 的真實價值＝**零回應情境的確定性化**：沉默後的探針、相對命令 miss（`鍵+\f` 保證有回應）。
 
 ## 6.1 「等一個按鍵」的三種畫面：指紋與收尾鍵（2026-09 CONFIRMED）
 
@@ -576,6 +576,15 @@ are for the dormant poll prompt (`src/js/board_poll_prompt/`, `docs/board-poll-p
   with easy reading off.
 
 ### An article's animation (`p` in the pager, #300)
+
+**As it opens** (#551; CONFIRMED by reading `pmore.c`, no live recording): an article whose first
+page has pmore's movie header is drawn with 「★ 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/n]」 on the last
+row in place of the status row, and pmore waits for one key. `n`, `q`, ↑ and ← show the article as text
+(the key is used up: ← does not leave), any other key plays it; Ctrl-L only repaints the question. It is
+asked at every fresh open, never by the pager of an entry screen
+(`PMORE_AUTO_EXIT`). After it the status row is drawn, and `p` plays without a speed question.
+Client rule (`src/js/movie_question.js`): with easy reading on, exactly that row is answered with `n`, once
+per question, and its screen is held back from everything that reads PTT's screens.
 
 `p` and `P` in pmore's pager (`pmore_cmds[]`: 「播放動畫」, `pmore_cmd_movie`; a mail is read by
 the same pager) play the article as a movie (CONFIRMED by reading `pmore.c`, no live recording):

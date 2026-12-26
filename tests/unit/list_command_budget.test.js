@@ -1,19 +1,20 @@
-// 列表好讀的機器鍵預算與 \f 契約（2026-08-25 回報：開文偶發整畫面凍結四秒）。
+// 列表好讀的機器鍵與 \f 契約（2026-08-25 回報：開文偶發整畫面凍結四秒）。
 //
 // 症狀根因：`open-jump` 送 `2381\r` 給 server，而真游標**早就停在 2381**（前一輪
 // prefetch 的錨定腿剛跳過去）⇒ 畫面零差異 ⇒ server 回 0 bytes ⇒ term_buf 的
 // settle timer 只在 server 有活動時才計時 ⇒ 沒有 settle ⇒ expect 永不被評估 ⇒
-// 只能苦等 4000ms 軟逾時的 \f 探針。整段期間畫面凍結、吞鍵。
-// 實錄：同號跳躍一次有回應、一次零回應。
+// 只能苦等逾時。整段期間畫面凍結、吞鍵。實錄：同號跳躍一次有回應、一次零回應。
 //
-// 兩條契約在這裡守：
+// 契約：
 //   1. keys 形如 `<數字>\r` 的每一腿都必須 `fullRepaint: true`——跳號的裸回應可以
 //      是空的，附 \f 才保證「必有一幀可判」（protocol §6）。
-//   2. 會凍住畫面的前景交易一律用快速失敗預算（250/600/1200）：PTT 正常 RTT 約
-//      90ms，超過這個量級的沉默寧可降級回原生，不要凍畫面空等。
+//   2. 其餘不帶 \f 的腿標 `askRedrawSoon`：PTT 一沉默就要一次重畫。
+//   3. 沒有一腿自帶時限：PTT 慢不是失敗，何時放棄只看 PTT 的沉默（ptt_line.js）。
 //
-// 這是**表格式**守護：新增一條腿卻忘了掛 \f／忘了套預算，這裡就會紅。
-import { CommandQueue } from "../../src/js/command_queue";
+// 這是**表格式**守護：新增一條腿卻忘了，這裡就會紅。
+import { ASK_REDRAW_MS } from "../../src/js/command_queue";
+import { SILENCE_MS } from "../../src/js/ptt_line";
+import { countedQueue } from "./helpers/ptt_line";
 import { ListSession } from "../../src/js/list_session";
 
 // listLines 只需要能被 rowToText 讀：一列 = TermChar-like 陣列。
@@ -163,7 +164,7 @@ function collectLegs() {
     push("open-pinned", enqueued);
   }
   // 置底列選取的 cursor-relative 入口：共用 _enqueuePinnedCursorSync 的三腿，
-  // 走完後才排上各自的鍵（list_pinned_cursor_sync.test.js 守行為，這裡守預算）。
+  // 走完後才排上各自的鍵（list_pinned_cursor_sync.test.js 守行為，這裡守 \f）。
   for (const [label, run] of [
     ["passthrough-pinned", (s) => s._beginPassthroughBytes("c")],
     ["inplace-pinned", (s) => s._beginInplaceTransaction("t")],
@@ -185,7 +186,7 @@ function collectLegs() {
   return legs;
 }
 
-describe("列表好讀：機器鍵的 \\f 契約與快速失敗預算", () => {
+describe("列表好讀：機器鍵的 \\f 契約", () => {
   const legs = collectLegs();
 
   test("每個入口點都真的排了指令（收集器本身別靜默失效）", () => {
@@ -253,37 +254,29 @@ describe("列表好讀：機器鍵的 \\f 契約與快速失敗預算", () => {
     expect(page.cmd.fullRepaint).toBeUndefined();
   });
 
-  test("會凍畫面的前景交易一律 250/600/1200", () => {
-    const background = new Set(["prefetch-anchor-down", "prefetch-down"]);
-    const longLived = new Set(["native-key", "native-paste", "native-input"]);
+  test("沒有一腿自帶時限；不帶 \\f 的腿一沉默就要重畫", () => {
     for (const { label, cmd } of legs) {
-      if (background.has(cmd.kind) || longLived.has(cmd.kind)) continue;
-      expect([label, cmd.kind, cmd.timeoutMs]).toEqual([label, cmd.kind, 250]);
-      expect([label, cmd.kind, cmd.probeTimeoutMs]).toEqual([label, cmd.kind, 600]);
-      expect([label, cmd.kind, cmd.hardTimeoutMs]).toEqual([label, cmd.kind, 1200]);
+      const limits = Object.keys(cmd).filter((key) => /timeout/i.test(key));
+      expect([label, cmd.kind, limits]).toEqual([label, cmd.kind, []]);
+      expect([label, cmd.kind, !!cmd.askRedrawSoon]).toEqual([label, cmd.kind, !cmd.fullRepaint]);
     }
+    expect([...new Set(legs.filter((l) => !l.cmd.fullRepaint).map((l) => l.cmd.kind))].sort()).toEqual([
+      "inplace-pinned-step",
+      "leave-board",
+      "leave-pinned-step",
+      "native-pinned-step",
+      "open-enter",
+      "open-pinned-step",
+      "prefetch-down",
+    ]);
   });
 
-  test("背景 prefetch：同樣快速探針，hard 稍寬（它不綁架任何人）", () => {
-    for (const kind of ["prefetch-anchor-down", "prefetch-down"]) {
-      const cmd = legs.find((l) => l.cmd.kind === kind).cmd;
-      expect([kind, cmd.timeoutMs, cmd.probeTimeoutMs, cmd.hardTimeoutMs]).toEqual([
-        kind,
-        250,
-        600,
-        1500,
-      ]);
-    }
-  });
-
-  test("native-key／native-input 例外：維持長窗（不凍畫面，只撐住 functionMode 的吸收）", () => {
+  // 2026-09-03 起**一律尾附 \f**：PTT 完全忽略某個鍵時（無權限、MODE_SELECT 下的
+  // Ctrl-D…）是零 byte 零 settle，使用者會盯著原生畫面空等到放棄，「操作完成後自動
+  // 回好讀」也無從觸發。\f 保證必有一幀（協定 §6：igetch 全域攔截）。
+  test("native-key／native-input 尾附 \\f", () => {
     for (const kind of ["native-key", "native-input"]) {
       const cmd = legs.find((l) => l.cmd.kind === kind).cmd;
-      expect([kind, cmd.timeoutMs]).toEqual([kind, 3000]);
-      // 2026-09-03 起**一律尾附 \f**：PTT 完全忽略某個鍵時（無權限、MODE_SELECT
-      // 下的 Ctrl-D…）是零 byte 零 settle，命令只能等滿 3000ms 才 timeout ⇒ 使用者
-      // 盯著原生畫面發呆 3 秒，「操作完成後自動回好讀」也無從觸發。\f 保證必有
-      // 一幀（協定 §6：igetch 全域攔截，getdata/vgets/pmore/編輯器一律吃這條）。
       expect([kind, cmd.fullRepaint]).toEqual([kind, true]);
     }
   });
@@ -292,7 +285,7 @@ describe("列表好讀：機器鍵的 \\f 契約與快速失敗預算", () => {
 // ---------------------------------------------------------------------------
 // 症狀級重現：真 CommandQueue 全鏈，server 對跳號**完全不回應**。
 // 修前：4000ms 才送探針、4094ms 才收腿（錄製檔實測）。修後：跳號自帶 \f，一個
-// 往返就有答案；就算連 \f 的回應都掉了，250ms 就會再問一次。
+// 往返就有答案，不必另外再問。
 // ---------------------------------------------------------------------------
 describe("零回應跳號不得凍住畫面", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -300,7 +293,7 @@ describe("零回應跳號不得凍住畫面", () => {
 
   const openWithRealQueue = () => {
     const sent = [];
-    const queue = new CommandQueue({ send: (k) => sent.push(k) });
+    const queue = countedQueue({ send: (k) => sent.push(k) });
     const { s } = makeSession({ queue });
     s._selectedNum = 115;
     // 走真正的鍵盤入口：state 轉 opening 由 reducer 負責，_beginOpen 只是執行者，
@@ -309,31 +302,26 @@ describe("零回應跳號不得凍住畫面", () => {
     return { s, queue, sent };
   };
 
-  test("open-jump 帶 \\f 送出；server 全程不回時 250ms 內就再探一次，不是 4000ms", () => {
-    const { s, sent } = openWithRealQueue();
+  test("open-jump 帶 \\f 送出，自己的重畫落在目標序號 → 立刻收腿並送 Enter", () => {
+    const { s, queue, sent } = openWithRealQueue();
     expect(s._renderMode).toBe("frozen"); // 畫面凍住了，所以每一毫秒都算數
     expect(sent).toEqual(["115\r\f"]); // 跳號腿自帶全幅重繪
-
-    // server 一個 byte 都沒回（term_buf 因此不會 settle）。
-    vi.advanceTimersByTime(249);
-    expect(sent).toHaveLength(1);
-    vi.advanceTimersByTime(2);
-    expect(sent).toEqual(["115\r\f", "\f"]); // 修前要等到 4000ms
-  });
-
-  test("探針的全幅幀落在目標序號 → 立刻收腿並送 Enter", () => {
-    const { queue, sent } = openWithRealQueue();
-    vi.advanceTimersByTime(250); // 探針
-    queue.onSettle({}, parkFacts(115));
-    expect(sent).toEqual(["115\r\f", "\f", "\r"]); // open-enter 已上線
+    queue.onSettle(queue.pttShows(), parkFacts(115));
+    expect(sent).toEqual(["115\r\f", "\r"]); // open-enter 已上線
     expect(queue.inFlightKind).toBe("open-enter");
   });
 
-  test("連探針都沒回應：850ms 內就判定失敗、停在原頁，不再空等", () => {
+  test("PTT 說過話但自己的重畫沒來（\\f 被丟掉）→ 沉默後再要一次", () => {
+    const { queue, sent } = openWithRealQueue();
+    queue.onSettle(queue.pttShows({ late: true }), parkFacts(107));
+    vi.advanceTimersByTime(ASK_REDRAW_MS);
+    expect(sent).toEqual(["115\r\f", "\f"]);
+  });
+
+  test("PTT 全程沉默：沉默滿上限之前就停在原頁，不空等", () => {
     const { s } = openWithRealQueue();
     expect(s.state).toBe("opening");
-
-    vi.advanceTimersByTime(250 + 600 + 1);
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(s.state).not.toBe("opening"); // _openFailed → 停在原頁（#158）
     expect(s.failed()).toBe(true);
   });

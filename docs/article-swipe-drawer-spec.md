@@ -154,12 +154,15 @@ The page stays the layer's until the reader asks PTT for its data anew, which sp
 Scrolling for more rows, opening an article and the list's in-place keys do not; tagging shows PTT's rendering of the tagged row only.
 The revealed list can be used from the moment Back is made, before PTT has caught up ([#124](https://github.com/NoReasonKen/PttChrome/issues/124)): a long press on one of its rows opens the context menu at once, for that row and without the article's items or paste.
 A tap on a row, and a menu action that goes through PTT or the list (blacklisting the author, marking read up to the row, marking a board read), is remembered with the progress bar showing; the last one wins, and it runs once the real list takes over, on the same row found by identity (its row identity, with its number telling apart look-alike rows such as deleted articles), or gives a notice when that row is gone.
+A tap that opens an article, a board, a folder or a class slides that page in at once, blank, over the revealed page ([#540](https://github.com/NoReasonKen/PttChrome/issues/540)), as a tap on the real page does; see "A page opened before PTT has followed" below.
 Copying and the other menu items run at once.
 A refresh (pull, toolbar or F5) replaces the remembered action and refreshes the real list once it takes over, at PTT's position instead of the layer's.
-A handoff PTT does not follow drops a remembered action with the notice 「PTT 尚未就緒，操作未執行」 (see the end of this paragraph).
+A handoff PTT does not follow drops a remembered action, which its message says too (see the end of this paragraph).
 When PTT's answer to Back lists articles newer than the newest the list holds, a brief text-only notice "有新文章" shows once for that page, for the stack notice duration ([#128](https://github.com/NoReasonKen/PttChrome/issues/128)); detection sends PTT nothing, and search results and the home dashboard never show it.
 ←, system Back and the toolbar's ← reveal the layer the same way when it exists.
 A Back made while PTT still answers an earlier one shows the next lower page at once, its live layer or the dark fallback, and PTT follows the Backs in order in the background ([#125](https://github.com/NoReasonKen/PttChrome/issues/125)): each page PTT passes on the way is sent the next Back as soon as it shows, unseen, and a tap or a remembered action on the page shown runs once PTT has caught up.
+A Back after a remembered action that opens something (a row, a code link, a search, a sheet with PTT's answer) gives that action up and stays on the page; after one that opens nothing (a refresh, a menu action, a number or unread jump, a reading key, a comment) it leaves the page ([#540](https://github.com/NoReasonKen/PttChrome/issues/540)).
+What was given up goes without a word, except a comment or a mark read, which a message names as not sent or not run.
 A Back on the bottom page, or over the dark fallback, sends nothing more.
 A swipe right on the revealed page is such a Back too: the page and its App Bar slide away over the page that Back shows, without waiting for PTT, and a released swipe that does not commit leaves the page as it was; the real page does not take over during the swipe.
 A committed swipe counts as its Back the moment it is released: a Back or another swipe made while it still slides away reveals the page below the one it revealed, so no Back is lost.
@@ -177,7 +180,7 @@ A code link tapped there is not kept and the message is repeated; 「更新」 o
 A drawer action, a toolbar action and a keypad key that go to PTT wait for the real page with the progress bar showing; keys made one after another all run, in order, and any other action replaces the remembered one.
 ← from the keypad or toolbar is a Back made meanwhile, even while PTT is still busy reopening the page.
 When PTT answers with a different page than the revealed one, or gives no answer within 5 s, PTT did not follow ([#346](https://github.com/NoReasonKen/PttChrome/issues/346)): the revealed page stays shown, a message says so, the event is logged as a bug, and every layer below it is kept.
-A remembered action is dropped with the notice 「PTT 尚未就緒，操作未執行」.
+A remembered action is dropped, and that one message says so too: 「PTT 沒有回應，剛才的操作未執行，下拉可重試」, or 「PTT 沒有跟著回到這一頁，…」 when PTT answered with another page. It names a comment or a mark read that was lost.
 PTT is not on the page shown, so nothing guessed is sent for it: a tap, a key or a menu action on it sends PTT nothing and repeats the message.
 A Back still reveals the next layer below at once, and sends nothing either, since PTT's own Back from a screen it was not verified on may not lead to that layer; that layer is in the same state, with the same message.
 A Back from the last layer, with none below it, lets PTT's own page take over.
@@ -247,6 +250,28 @@ A failed open, including PTT showing that page again, slides the new page back o
 With article-list easy reading off, a board's article list is not stacked and opens as before.
 Back or a new contact on a page PTT has answered ends its slide in place.
 A swipe right begun then leaves that page, also where the finger comes down beside the page's edge, on the strip it has yet to cover: what the finger is on is looked up once the page is in its place.
+
+**A page opened before PTT has followed** ([#540](https://github.com/NoReasonKen/PttChrome/issues/540)).
+A tap on a revealed page's row or board while PTT still follows the Back slides the page in at once, blank, as a tap on the real page does.
+It waits for PTT twice, first for the Back and then for the open, and does not move in between; the reader sees one wait.
+Only a page the reader can expect comes in so: an article from an article list, a board, folder or class from a board list, a board or 分組討論區 from the dashboard.
+A row that opens nothing, a code link, a user, a mailbox and a digest directory have the progress bar only.
+`Handoff.action.opens` is the one record of it: `ArticleGestures.syncAhead` brings the page in for a remembered action that opens a page and sends it back out when that action is replaced or dropped.
+
+| During the first wait | The reader sees |
+|---|---|
+| Back, or a swipe right on the blank page | the page slides out and the page below stays, as it was; PTT is sent nothing for the open and goes on following |
+| a second Back | the page below leaves too, at once, also while the blank page still slides out |
+| the row is gone, or refused, once PTT is there | the page slides back out with the notice of that open |
+| PTT gives no answer within the bound (5 s), or another page | the page slides back out over the page PTT did not follow, and one message says that and that the action did not run |
+| PTT is several pages behind | one blank page until PTT has followed every Back |
+| the connection is lost | the page slides back out, the open is dropped with its notice, and the page below waits for the reconnect |
+| another remembered action, or a dialog opened from the toolbar | the page slides back out; the last choice wins |
+| the page left still slides away | that page leaves first, then the blank page comes in |
+
+On a page PTT did not follow, no blank page comes in: the message says so, until a retry or a reconnect is bringing PTT there.
+Once the open has started, the page is the one described above, and the rules below apply.
+
 A Back while a page opened from a board list (a board, a 目錄 folder, a class group or a 分類看板 root row) still loads ([#450](https://github.com/NoReasonKen/PttChrome/issues/450)) shows that board list again at once, as its live layer, whatever PTT is doing: the blank page slides back out, the open sends nothing more of its own (no Enter after the Back; a board's notes, pause screen and poll question are still answered with their checked keys), and PTT follows once the open settles.
 With no Enter sent PTT never left the list, and nothing is sent; once PTT shows the opened page and its session presents it, PTT's own Back from that page is sent; an open that fails, or PTT silent for the handoff bound (5 s), leaves the board list as a layer PTT did not follow, with its message.
 Meanwhile taps on the revealed list are remembered and further Backs reveal the pages below, as during any Back; nothing of the board left (its poll hint, the board list's busy or timeout message) shows over it.

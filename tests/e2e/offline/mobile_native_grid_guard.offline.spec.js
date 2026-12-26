@@ -47,9 +47,10 @@ const showNewPage = (page, { covered = false, terminalFrame = false } = {}) => p
     opts.terminalFrame ? { ...view.componentScreen.props.enhance, debugRecordButton: false } : { pageState: 0 });
 }, { covered, terminalFrame });
 
-// The easy-reading article list of the controlled PTT, at rest.
+// The easy-reading article list of the controlled PTT, at rest; Alpha is an
+// article PTT takes for an animation.
 async function atList(page) {
-  await bootNestedShortcutSearch(page, { startAtMain: true });
+  await bootNestedShortcutSearch(page, { startAtMain: true, movies: ['Alpha'] });
   await ptt.applyPrefs(page, { enableEasyReading: true, easyReadingListPrefetchCount: 0 });
   await page.evaluate(() => {
     const server = window.__shortcutServer;
@@ -200,7 +201,7 @@ test.describe('native grid guard', () => {
       if (article) {
         await tapCard(page, 'Alpha topic');
         await waitArticle(page, 'Alpha');
-        await page.waitForFunction(() => window.__app.articleMovie.available());
+        await page.waitForFunction(() => window.__app.articleMovie.offered());
       }
       expect(await hits(page)).toEqual([]);
       await openFromMore(page, key);

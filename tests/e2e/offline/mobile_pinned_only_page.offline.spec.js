@@ -18,7 +18,7 @@
 const { test, expect } = require('@playwright/test');
 const {
   bootPhonePtt, readerSees, pageSees, homeSees, appBar, tapAt, tapCard, cardWith, pttWhere, quiet, swipeList, listRests, scrollToEnd, scrollToTop,
-  topRow, pullToRefresh, holdFrom, stopLimits, heldAnswers, releasePtt, ANY_LAYER, MAIN
+  topRow, pullToRefresh, holdFrom, stopLimits, heldAnswers, releasePtt, ANY_LAYER, ON_TOP, MAIN
 } = require('../helpers/phone_ptt');
 const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 
@@ -115,9 +115,11 @@ async function missNotice(page, aid) {
 // and how far it is scrolled, and the row marked as selected.
 async function listSeen(page) {
   const { rows, title, blank } = await readerSees(page);
-  const root = await page.evaluate(sel => !!document.querySelector(sel), ANY_LAYER) ? ANY_LAYER : MAIN;
-  const selected = await page.locator(`${root} .listCard`).filter({ has: page.locator('.listCardCursor', { hasText: '>' }) }).allInnerTexts();
-  return { rows, title, blank, top: await topRow(page, root), selected: selected.map(t => t.replace(/\s+/g, ' ')) };
+  const selected = await page.locator(ON_TOP).evaluateAll((roots, layer) => {
+    const list = roots.find(el => el.matches(layer)) || roots[0];
+    return [...list.querySelectorAll('.listCard')].filter(c => c.querySelector('.listCardCursor')?.textContent.includes('>')).map(c => c.innerText);
+  }, ANY_LAYER);
+  return { rows, title, blank, top: await topRow(page, ON_TOP), selected: selected.map(t => t.replace(/\s+/g, ' ')) };
 }
 async function seesList(page, board, text = `${board} topic`) {
   await expect.poll(async () => {
@@ -155,8 +157,7 @@ async function leaveFullOnStars(page) {
 async function opensAndReturns(page, board) {
   const row = (await readerSees(page)).rows.find(r => r.includes(`${board} topic`));
   const id = Number(/topic (\d+)/.exec(row)[1]);
-  const shown = await page.evaluate(sel => !!document.querySelector(sel), ANY_LAYER) ? ANY_LAYER : MAIN;
-  await page.locator(`${shown} .listCard`).filter({ hasText: new RegExp(`topic ${id}(?!\\d)`) }).first().locator('.listCardBody').tap();
+  await page.locator(`${MAIN} .listCard, ${ANY_LAYER} .listCard`).filter({ hasText: new RegExp(`topic ${id}(?!\\d)`) }).first().locator('.listCardBody').tap();
   await expect.poll(() => pageSees(page), { timeout: 15000 }).toMatch(new RegExp(`Body of article ${id}\\b`));
   await pttOn(page, 'article', board);
   await settled(page);

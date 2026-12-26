@@ -10,6 +10,7 @@ import { pageArticleNums } from "../../src/js/comment_parse";
 import { rowIdentity } from "../../src/js/row_identity";
 import { placeOf } from "../../src/js/article_position";
 import { recordedPttPort } from "./helpers/recorded_ptt_port";
+import { stillLine } from "./helpers/ptt_line";
 import { screenAt } from "./helpers/src_screens";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import aidMissFx from "./fixtures/ptt_src_screens/aid_miss.json";
@@ -634,7 +635,7 @@ describe("PageRoute.locate over the real command queue", () => {
   it("sends the caller's act right after the confirmation, ahead of commands queued meanwhile", () => {
     const was = results(65605);
     const wire = [];
-    const queue = new CommandQueue({ send: keys => wire.push(keys), setTimeout: () => 0, clearTimeout: () => {} });
+    const queue = new CommandQueue({ line: stillLine(), send: keys => wire.push(keys) });
     const buf = { rows: ROWS, cols: 80, cur_y: 0, pageState: 2, getRowText: () => "" };
     const route = new PageRoute(commandQueuePort({ queue, buf, post: () => null, connected: () => true }));
     const background = keys => ({ keys, kind: "prefetch-down", expect: (snap, facts) => facts.answer === keys });
@@ -675,7 +676,7 @@ describe("PageRoute.locate over the real command queue", () => {
   it("a queued step another owner's flush dropped holds no later run back", () => {
     const was = results(65605);
     const wire = [];
-    const queue = new CommandQueue({ send: keys => wire.push(keys), setTimeout: () => 0, clearTimeout: () => {} });
+    const queue = new CommandQueue({ line: stillLine(), send: keys => wire.push(keys) });
     const buf = { rows: ROWS, cols: 80, cur_y: 0, pageState: 2, getRowText: () => "" };
     const route = new PageRoute(commandQueuePort({ queue, buf, post: () => null, connected: () => true }));
     queue.enqueue({ keys: "A", kind: "prefetch-down", expect: (snap, facts) => facts.answer === "A" });

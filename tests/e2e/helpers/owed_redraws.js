@@ -1,6 +1,6 @@
 // PTT clears the screen once for every Ctrl-L it reads, before its next answer
 // at the latest (docs/pttbbs-screen-protocol.md §6), and the app counts on it
-// (src/js/command_queue.js, "Owed redraws"). Most controlled PTTs hold recorded
+// (src/js/ptt_line.js, "Screen clears"). Most controlled PTTs hold recorded
 // or hand-drawn screens that know nothing of the app's Ctrl-Ls, so the harness
 // pays for them: data that brings fewer clears than Ctrl-Ls sent since the last
 // data gets the missing ones first, followed by the screen as it was drawn.

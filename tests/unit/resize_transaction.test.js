@@ -1,10 +1,8 @@
-import {
-  RESIZE_TIMEOUT_MS, resizeDeadline, coalesceResize, resizePhase,
-} from '../../src/js/resize_transaction';
+import { coalesceResize, resizePhase } from '../../src/js/resize_transaction';
 
 function makePhase(overrides = {}) {
   const core = { buf: { cols: 80, rows: 4 } };
-  const command = { cols: 80, rows: 4, deadline: resizeDeadline() };
+  const command = { cols: 80, rows: 4 };
   const isCurrent = vi.fn(() => true);
   const accept = vi.fn(() => true);
   const options = { core, command, isCurrent, accept, ...overrides };
@@ -14,33 +12,9 @@ function makePhase(overrides = {}) {
 const snapshot = (...rows) => ({ changedRows: new Set(rows) });
 
 describe('Resize transaction helpers', () => {
-  beforeEach(() => vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] }));
-  afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
-
-  test('starts a six-second deadline from the current monotonic time', () => {
-    vi.advanceTimersByTime(1250);
-    expect(RESIZE_TIMEOUT_MS).toBe(6000);
-    expect(resizeDeadline()).toBe(performance.now() + 6000);
-  });
-
-  test('uses the remaining shared deadline for both phase timeouts', () => {
-    const h = makePhase();
-    expect(h.phase).toMatchObject({
-      fullRepaint: true, probe: false, timeoutMs: 6000, hardTimeoutMs: 6000,
-    });
-    vi.advanceTimersByTime(2100);
-    const next = resizePhase(h.core, h.command, h.isCurrent, h.accept);
-    expect(next.timeoutMs).toBe(3900);
-    expect(next.hardTimeoutMs).toBe(3900);
-    expect(h.phase.timeoutMs).toBe(6000);
-  });
-
-  test.each([6000, 7000])('keeps a minimum one-millisecond budget after %i milliseconds', elapsed => {
-    const h = makePhase();
-    vi.advanceTimersByTime(elapsed);
-    const next = resizePhase(h.core, h.command, h.isCurrent, h.accept);
-    expect(next.timeoutMs).toBe(1);
-    expect(next.hardTimeoutMs).toBe(1);
+  // A probe's redraw would come at the size the resize is leaving.
+  test('asks for the whole screen once and never for another redraw', () => {
+    expect(makePhase().phase).toMatchObject({ fullRepaint: true, probe: false });
   });
 
   test('waits for all distinct rows across split settles before checking the screen', () => {

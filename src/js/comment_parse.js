@@ -32,6 +32,12 @@ export function rowToText(chars) {
   return text;
 }
 
+// The rows pmore heads an article with (作者, 標題, 時間), as one text: which
+// article a first page is, a headerless one included.
+export function articleHeaderText(lines) {
+  return lines.slice(0, 3).map(row => rowToText(row).trimEnd()).join('\n');
+}
+
 // A PTT comment line looks like: "推 userid: text ...   MM/DD HH:MM"
 // (噓 / → for boo / arrow). userid starts with a letter then alphanumerics, ≥2
 // chars (mirrors official go-bbs `[a-zA-Z][a-zA-Z0-9]+` + the PTT account rule —
@@ -410,7 +416,11 @@ const ARTICLE_TIME_RE = /^\s*時間[:：]?\s+(\S.*?)\s*$/;
 
 // laterRows: the header rows after the title (時間, and 轉信 when present).
 export function articleContextFromScreen(row0, row1, status, laterRows) {
-  const header = parseArticleHeader(row0);
+  // PTT draws an article's own header at line 1 only: a later page can start on
+  // a quoted one (a forwarded article). An unread status row decides nothing.
+  const atTop = !status ||
+    (status.rowIndexStart != null ? status.rowIndexStart === 1 : status.pageIndex === 1);
+  const header = atTop ? parseArticleHeader(row0) : null;
   if (header) {
     const by = ARTICLE_BYLINE_RE.exec(row0);
     let time = null;
@@ -429,9 +439,7 @@ export function articleContextFromScreen(row0, row1, status, laterRows) {
       time: time
     };
   }
-  if (!status) return null;
-  const atTop = status.rowIndexStart != null ? status.rowIndexStart === 1 : status.pageIndex === 1;
-  return atTop ? { ...NO_ARTICLE_CONTEXT } : null;
+  return status && atTop ? { ...NO_ARTICLE_CONTEXT } : null;
 }
 
 // A list row as the identity of the article it opens (#77): a first page

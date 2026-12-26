@@ -27,7 +27,7 @@ import {
 } from './screen_titles';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { recordFor } from './reading_record';
-import { SLOW_STEP_BUDGET, postInfoQueryStep } from './aid_navigation';
+import { postInfoQueryStep } from './aid_navigation';
 import {
   candidateSearchResults, recordSearchResults, clearSearchResultsContext,
   readSearchResultsContext, MAX_SEARCH_RESULTS_FILTERS
@@ -313,7 +313,6 @@ export function buildSearchSteps(kind, text, cb) {
     const direct = {
       keys: key,
       kind: 'search-direct',
-      ...SLOW_STEP_BUDGET,
       expect: function(snapshot, facts) {
         return directFilterLanded(kind, facts || {});
       },
@@ -351,9 +350,6 @@ export function buildSearchSteps(kind, text, cb) {
       // list_session._beginTextPassthrough）。
       keys: ansiHalfColorConv(u2b(value)) + '\r',
       kind: 'search-submit',
-      // 搜尋要等 server 的搜尋服務（read.c#select_read → search_predicates_window）、
-      // 看板搜尋是進板 ⇒ 不是一般按鍵的回應速度。
-      ...SLOW_STEP_BUDGET,
       // 落地＝prompt 消失：結果列表（NEWDIRECT）、找不到的 vmsg、進板都會蓋掉它
       // （getdata／namecomplete 收到 Enter 一定返回，name.c#nc_cb_peek）。打字回顯的
       // 那一幀 prompt 還在，不能當落地——列表好讀的落地即回好讀就是拿這一幀判落點。
@@ -698,7 +694,7 @@ export function submitSearch(core, kind, text, cb) {
     easyReadingOn(readValuesWithDefault()) && core.connectedUrl?.easyReadingSupported
     ? knownBoardEntryKeys(facts, text) : null;
   const built = batch ? [{
-    keys: batch, kind: 'board-open-known', fullRepaint: true, ...SLOW_STEP_BUDGET,
+    keys: batch, kind: 'board-open-known', fullRepaint: true,
     ...callbacks,
     expect: (snapshot, landing) => {
       const classified = classifyListScreen(landing);
@@ -977,10 +973,6 @@ export function submitSerializedSteps(core, built, opts) {
       kind: step.kind,
       // 預設只有第一步補 \f；步驟自己指定時照它（unread_jump 每一步都要）。
       fullRepaint: 'fullRepaint' in step ? step.fullRepaint : i === 0,
-      // 步驟自帶的預算（沒給＝佇列預設）。
-      timeoutMs: step.timeoutMs,
-      probeTimeoutMs: step.probeTimeoutMs,
-      hardTimeoutMs: step.hardTimeoutMs,
       expect:
         step.expect ||
         function() {

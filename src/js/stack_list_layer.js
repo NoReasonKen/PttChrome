@@ -9,7 +9,10 @@ import { KeptListPage } from './stack_list_page';
 import { i18n } from './i18n';
 import { PAGE } from './page_stack';
 import { mobileFillLayout } from './mobile_layout';
-import { boardMarkReadTargetOfText } from './board_list_parse';
+import { screenBox } from './stack_motion';
+import { boardMarkReadTargetOfText, isBoardListBlockedRow, isBoardListSeparatorRow } from './board_list_parse';
+import { isUnopenableListText } from './list_row_filter';
+import { parseGemListRow } from './gem_list';
 
 // Layout sizes that differ by less than a pixel are the same size: the
 // layout reports sub-pixel drift (411.99997 / 412.00003) between frames.
@@ -93,8 +96,8 @@ export class StackListLayer extends ScreenCopyLayer {
     const frame = screen && screen.props;
     const listScroll = frame && frame.enhance && frame.enhance.listScroll;
     if (!listScroll || listScroll.kind !== kind || !screen.hasListViewport()) return null;
-    const main = view.mainDisplay;
-    const rect = main.getBoundingClientRect();
+    // Where the list is drawn: its loading page may still slide in on it (#540).
+    const rect = screenBox(view.mainDisplay);
     if (!rect.width || !rect.height) return null;
     return new StackListLayer(view, rect, screen, new KeptListPage(frame, session));
   }
@@ -103,6 +106,9 @@ export class StackListLayer extends ScreenCopyLayer {
     const frame = listPage.frame;
     const kind = frame.enhance.listScroll.kind;
     super(view, kind === 'board' ? PAGE.BOARD_LIST : PAGE.ARTICLE_LIST);
+    // The loading page of a row tapped before PTT was back may be on the real
+    // screen by now (#540): the copy shows the list, in its place.
+    this.el.classList.remove('stackMoving', 'stackEntryLoading');
     // The page this layer shows, the one copy the real list takes over again.
     this.listPage = listPage;
     // Keep this unchanged between parking and an inert drag reveal: changing
@@ -322,6 +328,28 @@ export class StackListLayer extends ScreenCopyLayer {
     if (!this.screen) return null;
     const card = target.closest?.('.listCardBody') && target.closest('.listCard');
     return card ? cardIdentity(card) : null;
+  }
+
+  // What a tap on `target` opens (Handoff.remember's `opens`).
+  opensOf(target) {
+    return this._opensLine(target.closest('.listCard').querySelector('.listCardBody').dataset.row);
+  }
+
+  // The same for the entry shown selected, which Enter opens.
+  opensSelected() {
+    return this._opensLine(this.listPage.selectedRow());
+  }
+
+  // An article, a mail, a gem item, a board, a folder or a class: a page the
+  // reader can expect. A row the list refuses by itself opens nothing.
+  _opensLine(row) {
+    const line = this.frame.lines[row];
+    if (!line) return null;
+    const text = rowToText(line);
+    if (this.kind === 'board') return isBoardListSeparatorRow(text) || isBoardListBlockedRow(text) ? null : 'page';
+    if (isUnopenableListText(text, this.view.blacklist, this.view.titleBlacklist)) return null;
+    const cards = this.frame.enhance.listCards;
+    return cards === 'user' || (cards === 'gem' && parseGemListRow(line)?.dir) ? 'result' : 'page';
   }
 
   // Open the remembered entry on the real list PTT now shows. It runs after

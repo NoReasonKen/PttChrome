@@ -77,10 +77,6 @@ export const ARM_MS = 8000;
 // 一次進板最多代按幾鍵：多頁 pager ← ＋ pressanykey 空白＝2，留餘裕。
 export const MAX_ROUNDS = 4;
 
-const STEP_PROBE_AFTER_MS = 700;
-const STEP_PROBE_WINDOW_MS = 700;
-const STEP_HARD_MS = 3000;
-
 // pmore.c:163-169 的三種動畫 footer。「暫停播放動畫，請按任意鍵繼續或 q 中斷」也含
 // 「請按任意鍵繼續」——但那裡按任意鍵是**繼續播**，所以動畫判定必須排在 pressanykey 前。
 const MOVIE_FOOTER_RE = /動畫播放中|暫停播放動畫/;
@@ -364,9 +360,6 @@ BoardNoteSkip.prototype = {
       keys: d.key,
       kind: 'board-note-skip',
       fullRepaint: true,
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       onSend: function() {
         self._ownSend = true;
       },

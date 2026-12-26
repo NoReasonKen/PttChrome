@@ -360,9 +360,11 @@ test('two code links tapped on the revealed article: the last one opens', async 
   expect(await refusals(page)).toEqual([]);
 });
 
-test('a code link tapped, then a further Back: the article is left and nothing opens', async ({ page }) => {
+test('a code link tapped, then a Back: the article stays and nothing opens; a further Back leaves it', async ({ page }) => {
   await revealSource(page);
   await tapControl(page, 'the second code link');
+  await androidBack(page);
+  await expect(page.locator(ARTICLE)).toBeVisible();
   await androidBack(page);
   await expect(page.locator(LIST)).toBeVisible();
   await releasePtt(page);
@@ -493,7 +495,7 @@ test('更新 tapped on the revealed dashboard reads the favorites once PTT is ba
   expect(await refusals(page)).toEqual([]);
 });
 
-test('更新, then a board on the revealed dashboard: the board opens; a board, then 更新: the favorites are read', async ({ page }) => {
+test('更新, then a board on the revealed dashboard: the board opens; a board given up, then 更新: the favorites are read', async ({ page }) => {
   await revealHome(page);
   await setFavorites(page, ['Added', ...HOME.home.favorites]);
   await tapAt(page, refresh(page));
@@ -506,7 +508,12 @@ test('更新, then a board on the revealed dashboard: the board opens; a board, 
   await androidBack(page);
   await expect(page.locator(HOME_LAYER)).toBeVisible();
   await slidOut(page);
+  // The board's page is over the dashboard from the tap on; a Back gives it up.
   await tapAt(page, page.locator(`${HOME_LAYER} [data-home-board="Plain"]`));
+  await expect.poll(() => page.evaluate(() => window.__readerSees().blank), 'the board\'s page is in').toBe(true);
+  await slidOut(page);
+  await androidBack(page);
+  await slidOut(page);
   await tapAt(page, refresh(page));
   await releasePtt(page);
   await expect.poll(() => homeBoards(page), { timeout: 20000 }).toEqual(['Added', ...HOME.home.favorites]);

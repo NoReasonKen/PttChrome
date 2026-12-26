@@ -148,3 +148,123 @@ test('a page sliding out after a failed open cannot be held', () => {
   entry.failed({ destroy: vi.fn() });
   expect(entry.hold()).toBe(null);
 });
+
+// The loading page of an open that waits for PTT to follow a Back (#540): it
+// comes in on the surfaces the page left has slid away, over the page Back
+// revealed, and starts the open itself only once PTT is there.
+function openAhead() {
+  const root = document.createElement('div');
+  const main = document.createElement('div');
+  main.style.zIndex = '152';
+  main.classList.add('stackMoving', 'stackLeaving');
+  const underlay = document.createElement('div');
+  root.append(main, underlay);
+  document.body.appendChild(root);
+  const core = {
+    view: { mainDisplay: main, setListLoading: vi.fn() },
+    buf: { pageState: 2, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+  };
+  const layer = { show: vi.fn(), hide: vi.fn(), destroy: vi.fn() };
+  const surfaces = [{ node: main, translate: '', transition: '', zIndex: '' }];
+  mounted = { root, main, core, underlay, layer, ended: false };
+  mounted.entry = new StackEntry(core, null, () => { mounted.ended = true; }, { surfaces });
+  return mounted;
+}
+const listPage = () => ({ kind: PAGE.ARTICLE_LIST, title: 'Board', layer: { show: vi.fn(), prepare: vi.fn(), hide: vi.fn(), destroy: vi.fn() } });
+
+test('a page waiting for PTT to follow a Back slides in blank, and PTT\'s screens and silence are not its answer', () => {
+  const { entry, main, core } = openAhead();
+  expect(at(main)).toBe(0);
+  expect(entry.waiting).toBe(true);
+  expect(main.classList.contains('stackEntryLoading')).toBe(true);
+  expect(core.view.setListLoading).toHaveBeenLastCalledWith(true, 'stackEntry');
+  expect(core.buf.addEventListener).not.toHaveBeenCalled();
+  entry.answered();
+  entry.failed({ destroy: vi.fn() });
+  entry.land();
+  entry.restartBound();
+  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS * 3);
+  expect(entry.waiting).toBe(true);
+  expect(at(main)).toBe(0);
+  expect(mounted.ended).toBe(false);
+});
+
+test('once PTT is there the same page goes on as the open\'s loading page, over the page it is opened from', () => {
+  const { entry, main, underlay, layer } = openAhead();
+  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS * 2);
+  entry.keepBelow(underlay, layer);
+  expect(layer.show).toHaveBeenLastCalledWith(false);
+  expect(underlay.isConnected).toBe(true);
+  const from = listPage();
+  const owner = {};
+  entry.goOn(from, owner);
+  expect(entry.loading).toBe(true);
+  expect(entry.owner).toBe(owner);
+  expect(at(main), 'it never moves').toBe(0);
+  expect(main.classList.contains('stackEntryLoading')).toBe(true);
+  expect(underlay.isConnected).toBe(false);
+  expect(layer.destroy).toHaveBeenCalledOnce();
+  expect(entry.underlay.isConnected).toBe(true);
+  expect(from.layer.show).toHaveBeenLastCalledWith(false);
+  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS - 1);
+  expect(entry.loading, 'the bound counts from the open').toBe(true);
+  entry.answered();
+  expect(mounted.ended).toBe(true);
+  expect(main.classList.contains('stackMoving')).toBe(false);
+  expect(from.layer.prepare).toHaveBeenCalledOnce();
+});
+
+test('an open that goes on while its page still slides in lets it finish', () => {
+  const { entry, main, underlay, layer } = openAhead();
+  entry.keepBelow(underlay, layer);
+  entry.goOn(listPage());
+  entry.answered();
+  expect(mounted.ended).toBe(false);
+  expect(main.classList.contains('stackEntryLoading'), 'the answer shows as it slides on').toBe(false);
+  vi.advanceTimersByTime(SLIDE);
+  expect(mounted.ended).toBe(true);
+});
+
+test('an open given up while PTT follows slides its page out, and leaves the surfaces off screen for the Back', () => {
+  const { entry, main, underlay, layer, core } = openAhead();
+  vi.advanceTimersByTime(SLIDE);
+  entry.withdraw();
+  expect(entry.waiting).toBe(false);
+  expect(entry.withdrawn).toBe(true);
+  expect(at(main)).toBe(window.innerWidth);
+  expect(mounted.ended).toBe(false);
+  entry.end();
+  expect(mounted.ended).toBe(true);
+  expect(at(main)).toBe(window.innerWidth);
+  expect(main.classList.contains('stackMoving'), 'the Back still holds them').toBe(true);
+  expect(main.classList.contains('stackEntryLoading')).toBe(false);
+  expect(core.view.setListLoading).toHaveBeenLastCalledWith(false, 'stackEntry');
+  expect(underlay.isConnected).toBe(true);
+  expect(layer.hide).not.toHaveBeenCalled();
+});
+
+test('one given up once PTT is there shows the real page when it is out', () => {
+  const { entry, main, underlay, layer } = openAhead();
+  entry.withdraw();
+  entry.keepBelow(underlay, layer);
+  expect(at(main), 'it goes on sliding out').toBe(window.innerWidth);
+  entry.end();
+  expect(main.classList.contains('stackMoving')).toBe(false);
+  expect(main.style.translate).toBe('');
+  expect(underlay.isConnected).toBe(false);
+  expect(layer.destroy).toHaveBeenCalledOnce();
+});
+
+test('an open given up under the finger slides its page out once it lifts; one sliding out can come back', () => {
+  const { entry, main } = openAhead();
+  entry.hold();
+  entry.dragTo(70);
+  entry.withdraw();
+  expect(at(main)).toBe(70);
+  entry.letGo();
+  expect(at(main)).toBe(window.innerWidth);
+  expect(entry.hold()).toBe(null);
+  entry.comeBack();
+  expect(entry.waiting).toBe(true);
+  expect(at(main)).toBe(0);
+});

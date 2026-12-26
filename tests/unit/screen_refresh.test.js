@@ -15,7 +15,6 @@ import {
 import { DEFAULT_PREFS } from "../../src/js/pref_storage";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { OWNER_ARTICLE_LIST } from "../../src/js/list_render_owner";
-import { SLOW_STEP_BUDGET } from "../../src/js/aid_navigation";
 import { UNSUPPORTED_REFRESH_HINT } from "../../src/js/unsupported_hint";
 
 const ROWS = 24;
@@ -184,9 +183,6 @@ describe("送出序列", () => {
     expect(steps[1].expect(null, { kind: "clean-list", boardName: "Test" })).toBe(true);
     expect(steps[1].expect(null, { kind: "clean-list", boardName: "Other" })).toBe(false);
     expect(steps[1].expect(null, { kind: "prompt", boardName: "Test" })).toBe(false);
-    // 第二步是進板（enter_board 讀 .DIR）：預算同 AID 跳文的進板那一步。凍結交易預設的
-    // 250/600/1200 會讓伺服器靜默 850ms 就被判逾時。
-    expect(steps[1]).toMatchObject(SLOW_STEP_BUDGET);
   });
 
   test("看板列表：/ → 關鍵字 prompt → ⏎；熱門看板的拒絕訊息也接得住並回報 hot", () => {

@@ -5,7 +5,12 @@
 // command in flight has limits of its own, so while PTT is answering it those
 // decide. Stopping a leave whose answer had come, on a slow link or a busy
 // phone, left PTT on the page Back revealed and that page waiting for it.
-export const FROZEN_WATCHDOG_MS = 2500;
+//
+// It is the net behind a command's own end: PTT silent for SILENCE_MS ends the
+// command first (ptt_line.js), so the reader gets that command's outcome.
+import { SILENCE_MS, TICK_MS } from './ptt_line';
+
+export const FROZEN_WATCHDOG_MS = SILENCE_MS + TICK_MS;
 
 // How much longer (ms) the freeze waits for the session's command in flight,
 // counted from PTT's last answer; 0 or less when the freeze has to end. An

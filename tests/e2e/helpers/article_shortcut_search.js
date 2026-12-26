@@ -4,6 +4,7 @@ const { bootOffline, waitScreenSettled, waitConnected } = require('./replay');
 const { bootGestureArticle, revealArticleDrawer, beginArticleTouch } = require('./article_gestures');
 const { nextFrames } = require('./real_input');
 const { MAIN, recordHints, recordedHints } = require('./stack_routes');
+const { traceNote } = require('./ptt_trace');
 
 // Controlled PTT boundary, derived from upstream read.c select_read,
 // read_cmd_quit, read_loader and bbs.c view_postinfo. The actual application,
@@ -203,13 +204,16 @@ const NESTED_ARTICLES = [
 // `headerlessDigest`: carol's Echo topic, last in the digest, is a file
 //   whose first line is no PTT header (`W作者: …`): PTT prints it as body
 //   text, so the item opens with no header, and gem.c's pager answers no Q.
+// `movies`: the articles, by body, pmore takes for a text movie: opened, one
+//   asks 「要開始播放嗎？ [Y/n]」 in place of its status row (`state.asking`);
+//   n, ↑, ← and q show the article, any other key plays it.
 // `ptList`: screens behave as PTT's do where the default server simplifies: a
 //   list's footer names its keys, (y)回應 among them, `s<board>` from a list
 //   lands on the board's full list, and the main menu has its title bar.
-async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = false, boardEntry = null, legacyCaptions = false, extraArticles = 0, digestExtras = false, leadingArticles = 0, homeMenu = false, dynamicRows = false, pinned = false, alphaLines = 0, urls = false, images = false, ptList = false, aidLinks = false, readMarks = false, mailbox = null, pushCounts = false, headerlessDigest = false } = {}) {
+async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = false, boardEntry = null, legacyCaptions = false, extraArticles = 0, digestExtras = false, leadingArticles = 0, homeMenu = false, dynamicRows = false, pinned = false, alphaLines = 0, urls = false, images = false, ptList = false, aidLinks = false, readMarks = false, mailbox = null, pushCounts = false, headerlessDigest = false, movies = [] } = {}) {
   if (startAtMain) await bootOffline(page, ptt);
   else await bootGestureArticle(page);
-  await installNestedServer(page, { surface: loggedIn || startAtMain ? 'main' : 'article', boardEntry, legacyCaptions, extraArticles, digestExtras, leadingArticles, homeMenu, dynamicRows, pinned, alphaLines, urls, images, ptList, aidLinks, readMarks, mailbox, pushCounts, headerlessDigest });
+  await installNestedServer(page, { surface: loggedIn || startAtMain ? 'main' : 'article', boardEntry, legacyCaptions, extraArticles, digestExtras, leadingArticles, homeMenu, dynamicRows, pinned, alphaLines, urls, images, ptList, aidLinks, readMarks, mailbox, pushCounts, headerlessDigest, movies });
   if (startAtMain) {
     await waitScreenSettled(page, { 0: '主功能表' });
     return;
@@ -296,8 +300,11 @@ async function installNestedServer(page, session) {
       // with 1; Ctrl-C clears it and the article comes back, Enter plays it).
       // A movie that ends or is stopped shows the article again, a long one
       // at `movieStopLine` (where its last frame was) or its top.
+      // A movie stays on its last frame while this is set, and ends once a test
+      // clears it: after the page has shown that frame.
+      movieHoldLast: false,
       articleMovie: 'movie', movieFrame: 0, movieFrames: 4, movieFrameMs: 300, movieChoices: [],
-      movieStopLine: null, movieAnswer: '',
+      movieStopLine: null, movieAnswer: '', movies: new Set(session.movies || []), asking: false,
       // Ctrl-W / Ctrl-Y on the list (bbs.c#whereami, #293): the board's place in
       // the class tree. `whereAmIFails`: the board has no bid and PTT does
       // nothing; `whereAmIGarbled`: a level's row reads as nothing PTT prints.
@@ -537,6 +544,7 @@ async function installNestedServer(page, session) {
       movieTimer = setTimeout(() => {
         movieTimer = null;
         if (state.surface !== 'articleMovie') return;
+        if (state.movieHoldLast && state.movieFrame >= state.movieFrames) return playMovie();
         if (state.movieFrame >= state.movieFrames) stopMovie();
         else state.movieFrame++;
         app.onData(frame());
@@ -605,6 +613,7 @@ async function installNestedServer(page, session) {
       if (state.surface === 'mailList') return mailFrame(termRows);
       if (state.surface === 'article') {
         rows = articleRows(state.open, termRows);
+        if (state.asking) rows[termRows - 1] = ' ★ 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/n]';
       } else if (state.surface === 'mailRead') {
         // A mail read from the mailbox list (mail.c#mail_read, pmore): its
         // header, its body and the pager's footer (helpers/mail_box.js).
@@ -901,6 +910,13 @@ async function installNestedServer(page, session) {
           : session.boardEntry === 'movie' ? 'boardMovie' : 'list';
     };
     const step = rest => {
+      if (state.asking) {
+        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
+        const key = sequence ? sequence[0] : rest[0];
+        state.asking = false;
+        if (!['n', 'q', '\x1b[A', '\x1b[D'].includes(key)) startMovie();
+        return rest.slice(key.length);
+      }
       if (state.surface === 'mailList') {
         const sequence = /^\x1b\[[0-9;]*[~A-Za-z]|^\d+\r/.exec(rest);
         const key = sequence ? sequence[0] : rest[0];
@@ -1188,6 +1204,7 @@ async function installNestedServer(page, session) {
         state.open = selected();
         state.surface = 'article';
         state.line = 1;
+        state.asking = state.movies.has(state.open.body);
       } else if (head === 'a' && state.surface === 'list' && !state.promptless) {
         state.surface = 'prompt';
         state.prompt = { kind: 'author', label: state.filter ? '增加條件 作者: ' : '搜尋作者: ' };
@@ -1288,15 +1305,19 @@ async function installNestedServer(page, session) {
       const responds = rest.length > 0 || bytes.includes('\f');
       if (session.dynamicRows && rest) state.applicationRows = state.terminalRows;
       // `keyFrameMs`: PTT redraws after each key of a send, as over a real
-      // connection, each redraw that long after the one before.
+      // connection, each redraw that long after the one before. Only the one
+      // that answers a \f begins with a screen clear, and the harness must not
+      // pay for it in the first (helpers/owed_redraws.js).
       if (state.keyFrameMs && !session.dynamicRows && !state.holdResponses && rest) {
+        window.__pttPaysRedraws = true;
+        const erased = Array.from({ length: 24 }, (_, row) => `\x1b[${row + 1};1H\x1b[2K`).join('');
         let at = 0;
+        const draw = screen => setTimeout(() => app.onData(screen), at += state.keyFrameMs);
         while (rest) {
           rest = step(rest);
-          const screen = frame();
-          at += state.keyFrameMs;
-          setTimeout(() => app.onData(screen), at);
+          draw(frame().replace('\x1b[2J', erased));
         }
+        if (bytes.includes('\f')) draw(frame());
         return;
       }
       while (rest) rest = step(rest);
@@ -1450,7 +1471,52 @@ async function tapShortcut(page, key) {
   await page.locator(`[data-article-shortcut="${key}"]`).tap();
 }
 
+// For a tap on a search result that does not open: puts into the failure trace
+// (helpers/ptt_trace.js) what decides where each tap goes and the list did not
+// say, at the time the browser delivered it. Its listeners are added before the
+// app's, which may consume the event; `boot` loads the app.
+async function noteSearchTaps(page, boot) {
+  await page.addInitScript(() => {
+    const note = event => {
+      const app = window.__app;
+      const target = event.target;
+      app?.debugRecorder?.log('tap.' + event.type, {
+        trusted: event.isTrusted, connected: target?.isConnected,
+        author: target?.closest?.('[data-list-author]')?.dataset.listAuthor,
+        layer: !!target?.closest?.('[data-stack-layer], .stackUnderlay'),
+        selectionCollapsed: window.getSelection().isCollapsed,
+        modal: app.modalShown, contextMenu: app.contextMenuShown,
+        page: app.buf.pageState, queue: app.commandQueue.inFlightKind, entry: app.articleGestures.entry?.state
+      });
+    };
+    for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'click']) window.addEventListener(type, note, true);
+  });
+  await boot();
+  await page.evaluate(() => {
+    const app = window.__app;
+    const onClick = app.listSession.onMouseClick;
+    app.listSession.onMouseClick = function (row, col) {
+      app.debugRecorder?.log('listClick', { row, col });
+      return onClick.call(this, row, col);
+    };
+  });
+}
+
+// Where the controlled PTT is when a test fails, and what the reader is shown:
+// call from an afterEach.
+async function noteSearchFailure(page, testInfo) {
+  if (testInfo.status === testInfo.expectedStatus) return;
+  const state = await page.evaluate(() => ({
+    surface: window.__shortcutServer?.state.surface,
+    article: window.__shortcutServer?.state.open?.body,
+    modal: window.__app.modalShown,
+    text: document.querySelector('.main:not([data-stack-layer]) #mainContainer')?.textContent.slice(0, 150)
+  })).catch(() => null);
+  if (state) traceNote(page, state);
+}
+
 module.exports = {
+  noteSearchTaps, noteSearchFailure,
   bootShortcutSearch, searchAuthor, nativeBack, openSearchResult, visibleText, waitSearchResults, hinted,
   bootNestedShortcutSearch, nestedSessionAfterLogin, waitArticle, waitList, waitIdle, waitListAtRest, tapShortcut, topLine, readToMiddle,
   tapCard, disconnectAndReconnect

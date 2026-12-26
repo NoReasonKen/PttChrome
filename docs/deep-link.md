@@ -400,26 +400,11 @@ lastRow=""                                    ← # prompt 清掉 footer，故 t
 傳遞鏈（`nav_history`／`aid_navigation`／`long_push_session`）只把它當數字傳，0 仍是「在頂端」。
 守護 `tests/unit/reading_position_preview.test.js`。
 
-## 每一步的等待預算
+## 每一步等多久
 
-軟逾時**不是失敗**：它送零副作用的 `\f` 探針逼出一張完整畫面讓 `expect` 重判
-（`command_queue._timedOut`），而且每一次 settle 都會把軟計時器重新上膛
-（`command_queue.onSettle`）⇒ 壓短只讓「判定」變快，不會誤殺還在傳的正確落地。
-常數在 `aid_navigation.js` 頂部。
-
-| 步驟 | kind | soft | probe | hard |
-|---|---|---|---|---|
-| 退回主功能表（←） | `aid-escape` | 700 | 700 | 3000 |
-| 問本篇 AID（Q） | `aid-post-info` | 700 | 700 | 3000 |
-| 換板（`s<board>⏎`） | `aid-board-jump` | **1500** | 700 | **5000** |
-| 關進板畫面（←） | `aid-board-enter` | 700 | 700 | 3000 |
-| AID 搜尋（`#<aid>⏎`） | `aid-search` | 700 | 700 | 3000 |
-| 開文（⏎） | `aid-open` | 700 | 700 | 3000 |
-
-換板放寬一級：server 要開該板的 `.DIR`、可能還要畫整張進板畫面。
-進度橫幅 `PROGRESS_HINT_MS = 8000`，與最壞總時長（約 9s）相稱。
-`long_push_session` **不**共用這組（5000/12000）：它寫進公開看板，送錯遠比失敗嚴重，
-逾時直接失敗是刻意的（`docs/long-push.md`）。
+每一步都等到 PTT 回答為止；PTT 完全沉默 4.5 秒才算失敗（`docs/easy-reading-list.md` 7b，
+`src/js/ptt_line.js`）。步驟不自帶時限：換板要開 `.DIR`、可能還要畫整張進板畫面，慢也不算失敗。
+進度橫幅 `PROGRESS_HINT_MS = 8000`。
 
 ## 複製連結（分享端）
 

@@ -1,141 +1,159 @@
 // CommandQueue guards (v4 principle C): single in-flight serialization,
-// content-decided completion, settle-re-armed soft timeout, absolute hard cap,
-// silent flush. All timing via vitest fake timers.
-import { CommandQueue } from "../../src/js/command_queue";
+// content-decided completion, the three ends of a command (answered, refused at
+// its own screen clear, lost by PTT's silence), silent flush. The silence itself
+// is ptt_line's (ptt_line.test.js). All timing via vitest fake timers.
+import { CommandQueue, STEP_MAX_MS, ASK_REDRAW_MS, ASK_SOON_MS } from "../../src/js/command_queue";
+import { PttLine, SILENCE_MS, TICK_MS } from "../../src/js/ptt_line";
+import { countedQueue } from "./helpers/ptt_line";
 
-describe('pending server frame deadlines', () => {
+describe('received frames the page has not shown yet', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
-  test('waits for a received frame before probing', () => {
-    let writes = 0;
-    const sent = [], done = vi.fn();
-    const q = new CommandQueue({ send: k => sent.push(k), serverWrites: () => writes,
+  let writes, sent, done, fail, line, q;
+  beforeEach(() => {
+    writes = 0;
+    sent = [];
+    done = vi.fn();
+    fail = vi.fn();
+    line = new PttLine();
+    q = new CommandQueue({ line, send: k => sent.push(k), serverWrites: () => writes,
       hasPendingServerFrame: after => writes > after });
-    q.enqueue({ keys: 'A', expect: (s, f) => f.ok, timeoutMs: 250, hardTimeoutMs: 1200, onDone: done });
-    writes++;
+  });
+  const receive = () => { writes++; line.noteReceived(); };
+  const bare = { keys: 'A', askRedrawSoon: true, expect: (s, f) => f.ok };
+  const command = more => q.enqueue({ ...bare, onDone: done, onFail: fail, ...more });
+
+  test('no redraw is asked for while a received frame waits', () => {
+    command();
+    receive();
     vi.advanceTimersByTime(950);
     expect(sent).toEqual(['A']);
     q.onSettle({ serverWrites: writes }, { ok: true });
     expect(done).toHaveBeenCalledOnce();
   });
-  test('hard deadline grants one bounded processing grace', () => {
-    let writes = 0;
-    const fail = vi.fn();
-    const q = new CommandQueue({ send: () => {}, serverWrites: () => writes,
-      hasPendingServerFrame: after => writes > after });
-    q.enqueue({ keys: 'A', expect: () => false, timeoutMs: 250, hardTimeoutMs: 1200, onFail: fail });
-    writes++;
-    vi.advanceTimersByTime(1699);
+  test('a give-up grants one bounded processing grace', () => {
+    command();
+    receive();
+    vi.advanceTimersByTime(SILENCE_MS + 499);
     q.expedite(1);
     expect(fail).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(fail).toHaveBeenCalledWith('timeout');
   });
-  test('a frame can settle during hard grace and cancels the deadline', () => {
-    let writes = 0;
-    const done = vi.fn(), fail = vi.fn();
-    const q = new CommandQueue({ send: () => {}, serverWrites: () => writes,
-      hasPendingServerFrame: after => writes > after });
-    q.enqueue({ keys: 'A', expect: (s, f) => f.ok, timeoutMs: 250, hardTimeoutMs: 1200, onDone: done, onFail: fail });
-    writes++;
-    vi.advanceTimersByTime(1350);
+  test('a frame can settle during the grace and cancels the give-up', () => {
+    command();
+    receive();
+    vi.advanceTimersByTime(SILENCE_MS + 150);
     q.onSettle({ serverWrites: writes }, { ok: true });
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(60000);
     expect(done).toHaveBeenCalledOnce();
     expect(fail).not.toHaveBeenCalled();
   });
-  test('evaluated data does not delay a probe', () => {
-    let writes = 0;
-    const sent = [];
-    const q = new CommandQueue({ send: k => sent.push(k), serverWrites: () => writes,
-      hasPendingServerFrame: after => writes > after });
-    q.enqueue({ keys: 'A', expect: () => false, timeoutMs: 250 });
-    writes++;
+  test('evaluated data does not delay the redraw request', () => {
+    command();
+    receive();
     q.onSettle({ serverWrites: writes }, {});
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(ASK_SOON_MS);
     expect(sent).toEqual(['A', '\f']);
   });
-  test('a flushed processing wait cannot fail the next command', () => {
-    let writes = 0;
-    const fail = vi.fn();
-    const q = new CommandQueue({ send: () => {}, serverWrites: () => writes,
-      hasPendingServerFrame: after => writes > after });
-    q.enqueue({ keys: 'A', expect: () => false, timeoutMs: 250, hardTimeoutMs: 1200 });
-    writes++;
-    vi.advanceTimersByTime(1250);
+  test('a flushed grace cannot fail the next command', () => {
+    command();
+    receive();
+    vi.advanceTimersByTime(SILENCE_MS + 50);
     q.flush();
-    q.enqueue({ keys: 'B', expect: () => false, timeoutMs: 3000, onFail: fail });
+    command({ keys: 'B', askRedrawSoon: false });
     vi.advanceTimersByTime(500);
     expect(fail).not.toHaveBeenCalled();
     expect(q.idle).toBe(false);
   });
-  test('a response pending after a probe completes without another key', () => {
-    let writes = 0;
-    const sent = [], done = vi.fn();
-    const q = new CommandQueue({ send: k => sent.push(k), serverWrites: () => writes,
-      hasPendingServerFrame: after => writes > after });
-    q.enqueue({ keys: 'A', expect: (s, f) => f.ok, timeoutMs: 250, probeTimeoutMs: 600, hardTimeoutMs: 1200, onDone: done });
-    vi.advanceTimersByTime(250);
-    writes++;
+  test('a response pending after the redraw request completes without another key', () => {
+    command();
+    vi.advanceTimersByTime(ASK_SOON_MS);
+    receive();
     vi.advanceTimersByTime(700);
     expect(sent).toEqual(['A', '\f']);
     q.onSettle({ serverWrites: writes }, { ok: true });
     expect(done).toHaveBeenCalledOnce();
   });
-  test('continuous unsatisfied frames cannot extend hard grace', () => {
-    let writes = 0;
-    const fail = vi.fn();
-    const q = new CommandQueue({ send: () => {}, serverWrites: () => writes,
-      hasPendingServerFrame: after => writes > after });
-    q.enqueue({ keys: 'A', expect: () => false, timeoutMs: 250, hardTimeoutMs: 1200, onFail: fail });
-    writes++;
-    vi.advanceTimersByTime(1250);
+  test('endless unsatisfied frames end at the net', () => {
+    q.enqueue({ keys: 'A', probe: false, expect: () => false, onFail: fail });
+    for (let t = 0; t < STEP_MAX_MS - 1000; t += 1000) {
+      vi.advanceTimersByTime(1000);
+      receive();
+      q.onSettle({ serverWrites: writes }, {});
+    }
+    expect(fail).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(fail).toHaveBeenCalledExactlyOnceWith('timeout');
+  });
+  test('frames during the net\'s own grace cannot extend it', () => {
+    q.enqueue({ keys: 'A', probe: false, expect: () => false, onFail: fail });
+    for (let t = 0; t < STEP_MAX_MS; t += 1000) {
+      receive();
+      vi.advanceTimersByTime(1000);
+    }
     q.onSettle({ serverWrites: writes }, {});
-    writes++;
-    vi.advanceTimersByTime(450);
-    expect(fail).toHaveBeenCalledWith('timeout');
-  });
-  test('a silent server keeps the ordinary probe and timeout budget', () => {
-    const sent = [], fail = vi.fn();
-    const q = new CommandQueue({ send: k => sent.push(k), serverWrites: () => 0,
-      hasPendingServerFrame: () => false });
-    q.enqueue({ keys: 'A', expect: () => false, timeoutMs: 250, probeTimeoutMs: 600, hardTimeoutMs: 1200, onFail: fail });
-    vi.advanceTimersByTime(250);
-    expect(sent).toEqual(['A', '\f']);
-    vi.advanceTimersByTime(600);
-    expect(fail).toHaveBeenCalledWith('timeout');
-  });
-  test('a processed unsatisfied probe response still produces a miss', () => {
-    let writes = 0;
-    const fail = vi.fn();
-    const q = new CommandQueue({ send: () => {}, serverWrites: () => writes,
-      hasPendingServerFrame: after => writes > after });
-    q.enqueue({ keys: 'A', expect: () => false, timeoutMs: 250, onFail: fail });
-    vi.advanceTimersByTime(250);
-    writes++;
-    expect(q.onSettle({ serverWrites: writes }, {})).toBe('miss');
-    expect(fail).toHaveBeenCalledWith('miss', {});
+    receive();
+    vi.advanceTimersByTime(500);
+    expect(fail).toHaveBeenCalledExactlyOnceWith('timeout');
   });
   test('an older snapshot cannot make evaluated data pending again', () => {
-    let writes = 0;
-    const sent = [];
-    const q = new CommandQueue({ send: k => sent.push(k), serverWrites: () => writes,
-      hasPendingServerFrame: after => writes > after });
-    q.enqueue({ keys: 'A', expect: () => false, timeoutMs: 250 });
-    writes = 2;
+    command();
+    receive();
+    receive();
     q.onSettle({ serverWrites: 2 }, {});
     q.onSettle({ serverWrites: 1 }, {});
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(ASK_SOON_MS);
     expect(sent).toEqual(['A', '\f']);
+  });
+});
+
+// PTT's first answer lacks the clear of the command's own Ctrl-L, and a busy page
+// takes it in late. Whenever that is, the redraw asked for next has its full time
+// to come: it used to be cut off when the command's fixed limit was near.
+describe('an answer without its clear, taken in late by a busy page', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  test.each([150, 600, 780, 800, 900, 940, 960, 1100])('at %i ms: the redraw asked for next completes the command', takenInAt => {
+    const sent = [], done = vi.fn(), fail = vi.fn();
+    let writes = 0, takenIn = 0;
+    const q = countedQueue({
+      send: k => sent.push(k), serverWrites: () => writes, isCompleteFrame: f => f.full,
+      hasPendingServerFrame: () => writes > takenIn
+    });
+    const settle = (shown, full) => q.onSettle({ ...shown, serverWrites: takenIn = writes }, { full });
+    q.enqueue({ keys: '3000\r', kind: 'jump', fullRepaint: true, expect: () => true, onDone: done, onFail: fail });
+
+    vi.advanceTimersByTime(100);
+    writes++;
+    const late = q.pttShows({ late: true });
+    vi.advanceTimersByTime(takenInAt - 100);
+    settle(late, false);
+    expect(done, 'the screen may be older than the command').not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(ASK_REDRAW_MS);
+    expect(sent).toEqual(['3000\r\f', '\f']);
+    vi.advanceTimersByTime(150);
+    writes++;
+    settle(q.pttShows({ clears: 1 }), true);
+    expect(done).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(60000);
+    expect(sent).toHaveLength(2);
+    expect(fail).not.toHaveBeenCalled();
   });
 });
 
 function makeQueue() {
   const sent = [];
-  const q = new CommandQueue({ send: k => sent.push(k) });
-  return { q, sent };
+  const line = new PttLine();
+  const q = new CommandQueue({ line, send: k => sent.push(k) });
+  return { q, sent, line };
 }
-const settleWith = (q, result) => q.onSettle({}, { __result: result });
+// The app's order: PTT's bytes reach the line, then the screen settles.
+const settleWith = (q, result) => {
+  q._line.noteReceived();
+  return q.onSettle({}, { __result: result });
+};
 const cmd = (keys, over = {}) => ({
   keys,
   kind: "test",
@@ -146,7 +164,7 @@ const cmd = (keys, over = {}) => ({
 describe("CommandQueue", () => {
 
   test("holds a command while in flight or queued, and not once a flush dropped it", () => {
-    const q = new CommandQueue({ send: () => {}, setTimeout: () => 0, clearTimeout: () => {} });
+    const q = new CommandQueue({ send: () => {} });
     const a = { keys: "A", expect: () => true };
     const b = { keys: "B", expect: () => true };
     q.enqueue(a);
@@ -193,8 +211,8 @@ describe("CommandQueue", () => {
     expect(settleWith(q, true)).toBe("done"); // 完成幀 → 消費
 
     q.enqueue(cmd("B", { onFail: vi.fn() }));
-    vi.advanceTimersByTime(3000); // 探針上線
-    expect(settleWith(q, false)).toBe("miss"); // 探針幀仍不符 → miss 也算消費
+    vi.advanceTimersByTime(ASK_REDRAW_MS); // 要了重畫
+    expect(settleWith(q, false)).toBe("miss"); // 自己的重畫仍不符 → miss 也算消費
   });
 
   test("fullRepaint appends \\f to the sent keys (v5 deterministic tail)", () => {
@@ -203,89 +221,138 @@ describe("CommandQueue", () => {
     expect(sent).toEqual(["123\r\f"]);
   });
 
-  test("timeout → \\f probe first; a truthy expect on the probed frame completes normally", () => {
-    const { q, sent } = makeQueue();
-    const done = vi.fn();
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 3000, onDone: done, onFail: fail }));
-    vi.advanceTimersByTime(2999);
-    expect(sent).toEqual(["A"]);
-    vi.advanceTimersByTime(1); // soft timeout → probe, not failure
-    expect(sent).toEqual(["A", "\f"]);
-    expect(fail).not.toHaveBeenCalled();
-    expect(q.inFlightKind).toBe("test"); // still in flight, awaiting the frame
-    settleWith(q, { edge: true }); // e.g. zero-response board edge, judged by content
-    expect(done).toHaveBeenCalledWith({ edge: true });
-    expect(fail).not.toHaveBeenCalled();
-    expect(q.idle).toBe(true);
+  describe("the three ends of a command", () => {
+    let fail, done;
+    beforeEach(() => { fail = vi.fn(); done = vi.fn(); });
+    const ending = (keys, over) => cmd(keys, { onDone: done, onFail: fail, ...over });
+
+    test("answered: a screen that satisfies expect, however slow PTT is on the way", () => {
+      const { q, sent } = makeQueue();
+      q.enqueue(ending("A", { fullRepaint: true }));
+      vi.advanceTimersByTime(4400);
+      expect(settleWith(q, true)).toBe("done");
+      vi.advanceTimersByTime(60000);
+      expect(done).toHaveBeenCalledOnce();
+      expect(fail).not.toHaveBeenCalled();
+      expect(sent).toEqual(["A\f"]);
+    });
+
+    test("refused: the screen of its own \\f says no, at once and without another key", () => {
+      const { q, sent } = makeQueue();
+      q.enqueue(ending("A", { fullRepaint: true }));
+      q.onSettle({}, { __result: false, kind: "clean-list" });
+      expect(fail).toHaveBeenCalledExactlyOnceWith("miss", { __result: false, kind: "clean-list" });
+      expect(sent).toEqual(["A\f"]);
+      expect(q.idle).toBe(true);
+    });
+
+    test("lost: PTT silent for 4.5 s; the next command runs", () => {
+      const { q, sent } = makeQueue();
+      q.enqueue(ending("A", { fullRepaint: true }));
+      q.enqueue(cmd("B"));
+      vi.advanceTimersByTime(SILENCE_MS - 1);
+      expect(fail).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(fail).toHaveBeenCalledExactlyOnceWith("timeout");
+      expect(sent).toEqual(["A\f", "B"]);
+    });
+
+    test("bytes that settle nothing keep a command alive", () => {
+      const { q, line } = makeQueue();
+      q.enqueue(ending("A", { fullRepaint: true }));
+      for (let i = 0; i < 5; i++) {
+        vi.advanceTimersByTime(4000);
+        line.noteReceived();
+      }
+      expect(fail).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(SILENCE_MS);
+      expect(fail).toHaveBeenCalledWith("timeout");
+    });
+
+    test("a PTT that keeps sending something else ends the command at the net", () => {
+      const { q } = makeQueue();
+      q.enqueue(ending("A", { probe: false }));
+      for (let t = 1000; t < STEP_MAX_MS; t += 1000) {
+        vi.advanceTimersByTime(1000);
+        settleWith(q, false);
+      }
+      expect(fail).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(fail).toHaveBeenCalledExactlyOnceWith("timeout");
+    });
+
+    test("the net grows with a long text, which PTT echoes while it reads it", () => {
+      const { q } = makeQueue();
+      q.enqueue(ending("x".repeat(10 * 1024), { probe: false }));
+      for (let t = 0; t < STEP_MAX_MS + 15000; t += 1000) {
+        vi.advanceTimersByTime(1000);
+        settleWith(q, false);
+      }
+      expect(fail).not.toHaveBeenCalled();
+    });
+
+    test("an ended command leaves no timer", () => {
+      const { q } = makeQueue();
+      q.enqueue(ending("A"));
+      settleWith(q, true);
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
-  test("probe frame arrives but expect stays falsy → onFail('miss', facts) — a real answer", () => {
-    const { q } = makeQueue();
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 3000, onFail: fail }));
-    vi.advanceTimersByTime(3000); // probe sent
-    q.onSettle({}, { __result: false, kind: "clean-list" });
-    expect(fail).toHaveBeenCalledWith("miss", { __result: false, kind: "clean-list" });
-    expect(q.idle).toBe(true);
-  });
+  describe("a command without a \\f of its own", () => {
+    for (const [askRedrawSoon, ms] of [[false, ASK_REDRAW_MS], [true, ASK_SOON_MS]])
+      test(`one redraw is asked for after ${ms} ms of silence, and its screen answers`, () => {
+        const { q, sent } = makeQueue();
+        const done = vi.fn();
+        q.enqueue(cmd("A", { askRedrawSoon, onDone: done }));
+        vi.advanceTimersByTime(ms - 1);
+        expect(sent).toEqual(["A"]);
+        vi.advanceTimersByTime(1);
+        expect(sent).toEqual(["A", "\f"]);
+        expect(q.inFlightKind).toBe("test"); // still in flight, awaiting the frame
+        settleWith(q, { edge: true }); // zero-response board edge, judged by content
+        expect(done).toHaveBeenCalledWith({ edge: true });
+      });
 
-  test("probe unanswered (second silent window) → onFail('timeout'); the next command runs", () => {
-    const { q, sent } = makeQueue();
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 3000, onFail: fail }));
-    q.enqueue(cmd("B"));
-    vi.advanceTimersByTime(3000); // probe
-    expect(fail).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(3000); // probe itself timed out → link dead
-    expect(fail).toHaveBeenCalledWith("timeout");
-    expect(sent).toEqual(["A", "\f", "B"]); // queue continues after a failure
-  });
+    test("no screen refuses it before the redraw it asked for", () => {
+      const { q } = makeQueue();
+      const fail = vi.fn();
+      q.enqueue(cmd("A", { onFail: fail }));
+      expect(settleWith(q, false)).toBeFalsy();
+      vi.advanceTimersByTime(ASK_REDRAW_MS);
+      expect(settleWith(q, false)).toBe("miss");
+      expect(fail).toHaveBeenCalledExactlyOnceWith("miss", { __result: false });
+    });
 
-  test("probe: false → timeout fails directly (no \\f sent)", () => {
-    const { q, sent } = makeQueue();
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 3000, probe: false, onFail: fail }));
-    vi.advanceTimersByTime(3000);
-    expect(fail).toHaveBeenCalledWith("timeout");
-    expect(sent).toEqual(["A"]);
-  });
+    test("every byte puts the request off", () => {
+      const { q, sent } = makeQueue();
+      q.enqueue(cmd("A"));
+      vi.advanceTimersByTime(1500);
+      settleWith(q, false);
+      vi.advanceTimersByTime(1500);
+      expect(sent).toEqual(["A"]);
+      vi.advanceTimersByTime(500);
+      expect(sent).toEqual(["A", "\f"]);
+    });
 
-  test("every settle re-arms the soft timeout (a slow response keeps itself alive)", () => {
-    const { q, sent } = makeQueue();
-    q.enqueue(cmd("A", { timeoutMs: 3000 }));
-    vi.advanceTimersByTime(2000);
-    settleWith(q, false); // activity at t=2s
-    vi.advanceTimersByTime(2000); // t=4s — old deadline (3s) must NOT have fired
-    expect(sent).toEqual(["A"]); // no probe yet
-    vi.advanceTimersByTime(1000); // t=5s = 2s + fresh 3s window → probe
-    expect(sent).toEqual(["A", "\f"]);
-  });
+    test("a PTT silent since the keys is given up after 4.5 s in all: the request adds nothing", () => {
+      const { q, sent } = makeQueue();
+      const fail = vi.fn();
+      q.enqueue(cmd("A", { onFail: fail }));
+      vi.advanceTimersByTime(SILENCE_MS);
+      expect(fail).toHaveBeenCalledWith("timeout");
+      expect(sent).toEqual(["A", "\f"]);
+    });
 
-  test("hard timeout caps a command that keeps re-arming via settles (probe, then fail)", () => {
-    const { q } = makeQueue();
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 3000, hardTimeoutMs: 10000, onFail: fail }));
-    for (let t = 0; t < 4; ++t) {
-      vi.advanceTimersByTime(2000);
-      settleWith(q, false); // settles every 2s forever
-    }
-    // t=10s: the absolute cap fires even though the soft window never expired
-    // → probe goes out; the next unsatisfying settle (a full frame) means MISS.
-    expect(fail).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(2000);
-    settleWith(q, false);
-    expect(fail).toHaveBeenCalledWith("miss", { __result: false });
-    expect(q.idle).toBe(true);
-  });
-
-  test("completion cancels both timers", () => {
-    const { q } = makeQueue();
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 3000, hardTimeoutMs: 10000, onFail: fail }));
-    settleWith(q, true);
-    vi.advanceTimersByTime(20000);
-    expect(fail).not.toHaveBeenCalled();
+    test("probe: false asks for nothing and is never refused", () => {
+      const { q, sent } = makeQueue();
+      const fail = vi.fn();
+      q.enqueue(cmd("A", { probe: false, fullRepaint: true, onFail: fail }));
+      expect(settleWith(q, false)).toBeFalsy();
+      vi.advanceTimersByTime(SILENCE_MS);
+      expect(fail).toHaveBeenCalledExactlyOnceWith("timeout");
+      expect(sent).toEqual(["A\f"]);
+    });
   });
 
   test("flush drops in-flight and pending silently; the queue stays usable", () => {
@@ -371,51 +438,19 @@ describe("CommandQueue", () => {
     expect(q.hasKind("jump-")).toBe(false);
   });
 
-  test("探針不得重新武裝 hard：絕對上限＝hard＋探針窗，不是 2×hard", () => {
-    // 症狀（列表好讀偶發長凍結）：_timedOut 的探針分支呼叫 _armBoth → hard 又
-    // 拿到完整一份，單一命令最壞可達 2×hard（實測「畫面停住十幾秒」的來源）。
-    // 探針只該重新武裝 SOFT（probeTimeoutMs），hard 是送出當下就定死的絕對截止。
-    const { q, sent } = makeQueue();
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 3000, hardTimeoutMs: 5000, onFail: fail }));
-    // 每 2s 一個不滿足的 settle：soft 被無限延長，只剩 hard 擋著。
-    vi.advanceTimersByTime(2000);
-    settleWith(q, false);
-    vi.advanceTimersByTime(2000);
-    settleWith(q, false); // t=4000，soft 被推到 7000
-    vi.advanceTimersByTime(1000); // t=5000：hard 到期 → 探針
-    expect(sent).toEqual(["A", "\f"]);
-    expect(fail).not.toHaveBeenCalled();
-    // 探針窗＝probeTimeoutMs（預設 2000）→ t=7000 必須已經放棄。
-    vi.advanceTimersByTime(2000);
-    expect(fail).toHaveBeenCalledWith("timeout");
-    expect(q.idle).toBe(true);
-  });
-
-  test("probeTimeoutMs 可覆寫探針窗", () => {
-    const { q } = makeQueue();
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 1000, probeTimeoutMs: 500, onFail: fail }));
-    vi.advanceTimersByTime(1000); // 探針
-    vi.advanceTimersByTime(499);
-    expect(fail).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(fail).toHaveBeenCalledWith("timeout");
-  });
-
   test("expedite：前景交易排隊時立刻催 in-flight 的探針，且不提前 finish（配對不破）", () => {
     // 症狀：使用者連按翻頁（背景 prefetch 在線）後馬上按 Enter 開文 → 交易只是
-    // 排進 _pending，畫面卻已 frozen＋吞鍵，得等 prefetch 走完自己的 soft/hard
-    // 才送出。expedite 把 in-flight 的 soft 縮到極短 → 立刻送零副作用的 \f 探針
+    // 排進 _pending，畫面卻已 frozen＋吞鍵，得等 prefetch 自己要重畫才送出。
+    // expedite 提早為 in-flight 的命令要一次重畫 → 立刻送零副作用的 \f
     // （必有回應）→ 幾百毫秒內讓路。刻意不 _finish：配對不破，不產生無主 settle
     // （不變量 7 的 live race）。
     const { q, sent } = makeQueue();
-    q.enqueue(cmd("42\r", { kind: "prefetch-anchor-down", timeoutMs: 4000 }));
+    q.enqueue(cmd("42\r", { kind: "prefetch-anchor-down" }));
     q.enqueue(cmd("100\r", { kind: "open-jump" }));
     q.expedite(250);
     expect(q.inFlightKind).toBe("prefetch-anchor-down"); // 未被提前 finish
     expect(sent).toEqual(["42\r"]);
-    vi.advanceTimersByTime(250); // 原本要等 4000
+    vi.advanceTimersByTime(250); // 原本要等 2000
     expect(sent).toEqual(["42\r", "\f"]);
     expect(q.inFlightKind).toBe("prefetch-anchor-down"); // 仍在配對中
     settleWith(q, false); // 探針幀仍不符 → miss → 讓路
@@ -424,15 +459,15 @@ describe("CommandQueue", () => {
 
   test("expedite：已送過探針 / probe:false / 無 in-flight 時皆為 no-op", () => {
     const { q, sent } = makeQueue();
-    q.enqueue(cmd("A", { timeoutMs: 3000 }));
-    vi.advanceTimersByTime(3000); // 已進探針階段
+    q.enqueue(cmd("A"));
+    vi.advanceTimersByTime(ASK_REDRAW_MS); // 已經要過重畫
     expect(sent).toEqual(["A", "\f"]);
     q.expedite(100);
     vi.advanceTimersByTime(100);
     expect(sent).toEqual(["A", "\f"]); // 不重送探針
     q.flush();
 
-    q.enqueue(cmd("B", { timeoutMs: 3000, probe: false }));
+    q.enqueue(cmd("B", { probe: false }));
     q.expedite(100);
     vi.advanceTimersByTime(100);
     expect(sent).toEqual(["A", "\f", "B"]); // probe:false 不催
@@ -462,9 +497,8 @@ describe("CommandQueue", () => {
       send: () => {},
       onEvent: (name, info) => events.push([name, info && info.kind]),
     });
-    q.enqueue(cmd("A", { kind: "prefetch-anchor-down", timeoutMs: 1000, onFail: () => {} }));
-    vi.advanceTimersByTime(1000); // 探針
-    vi.advanceTimersByTime(2000); // 探針窗到期 → 放棄
+    q.enqueue(cmd("A", { kind: "prefetch-anchor-down", onFail: () => {} }));
+    vi.advanceTimersByTime(SILENCE_MS); // 要了重畫，PTT 一直沉默 → 放棄
     expect(events).toEqual([
       ["enqueue", "prefetch-anchor-down"],
       ["send", "prefetch-anchor-down"],
@@ -527,14 +561,14 @@ describe("CommandQueue", () => {
 
     test("miss / timeout 失敗收場也通知（線路一樣空了）", () => {
       const miss = makeIdleQueue();
-      miss.q.enqueue(cmd("A", { timeoutMs: 1000, onFail: () => {} }));
-      vi.advanceTimersByTime(1000); // 探針
+      miss.q.enqueue(cmd("A", { onFail: () => {} }));
+      vi.advanceTimersByTime(ASK_REDRAW_MS); // 要了重畫
       settleWith(miss.q, false); // 探針幀仍不符 → miss
       expect(miss.idle).toHaveBeenCalledTimes(1);
 
       const to = makeIdleQueue();
-      to.q.enqueue(cmd("A", { timeoutMs: 1000, onFail: () => {} }));
-      vi.advanceTimersByTime(1000 + 2000); // 探針窗也到期 → timeout
+      to.q.enqueue(cmd("A", { onFail: () => {} }));
+      vi.advanceTimersByTime(SILENCE_MS); // PTT 沉默 → timeout
       expect(to.idle).toHaveBeenCalledTimes(1);
     });
 
@@ -560,101 +594,45 @@ describe("CommandQueue", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // isCompleteFrame 守門（2026-08-25）：探針窗從秒級砍到 250ms 之後，「探針送出
-  // 後的下一個 settle 就是探針的答案」這個假設不再成立——慢速連線上指令自己的
-  // 真回應常常在探針之後才到，而部分幀不是「我在哪」的答案。沒有這道守門，
-  // 那種幀會被判定讞 miss → 呼叫端誤降級原生。
-  // -------------------------------------------------------------------------
-  describe("isCompleteFrame：只有完整幀能把探針後的 settle 判成 miss", () => {
-    const gated = () => {
-      const sent = [];
-      const q = new CommandQueue({
-        send: (k) => sent.push(k),
-        isCompleteFrame: (facts) => !!facts.__complete,
-      });
-      return { q, sent };
+  // A slow line brings the redraw in pieces: the clear and the first rows can
+  // settle before the rest is there.
+  describe("isCompleteFrame: only a complete screen refuses", () => {
+    let q, sent, line, fail, done;
+    beforeEach(() => {
+      sent = [];
+      fail = vi.fn();
+      done = vi.fn();
+      line = new PttLine();
+      q = new CommandQueue({ line, send: k => sent.push(k), isCompleteFrame: facts => !!facts.__complete });
+      q.enqueue(cmd("A", { fullRepaint: true, onDone: done, onFail: fail }));
+    });
+    const settle = (result, complete) => {
+      line.noteReceived();
+      return q.onSettle({}, { __result: result, __complete: complete });
     };
-    const settle = (q, result, complete) =>
-      q.onSettle({}, { __result: result, __complete: complete });
 
-    test("探針後的非完整幀不判 miss：指令留在線上等真正的全幅幀", () => {
-      const { q } = gated();
-      const fail = vi.fn();
-      q.enqueue(cmd("A", { timeoutMs: 250, probeTimeoutMs: 600, onFail: fail }));
-      vi.advanceTimersByTime(250); // 探針上線
-
-      // 指令自己的真回應賽過探針先到，但只是部分幀 → 不是答案。
-      expect(settle(q, false, false)).toBeFalsy();
+    test("a piece of the screen leaves the command in flight; the rest refuses it", () => {
+      expect(settle(false, false)).toBeFalsy();
+      expect(settle(false, false), "a second piece").toBeFalsy();
       expect(fail).not.toHaveBeenCalled();
-      expect(q.inFlightKind).toBe("test");
+      expect(settle(false, true)).toBe("miss");
+      expect(fail).toHaveBeenCalledWith("miss", expect.objectContaining({ __complete: true }));
     });
 
-    test("非完整幀之後的完整幀才定讞 miss", () => {
-      const { q } = gated();
-      const fail = vi.fn();
-      q.enqueue(cmd("A", { timeoutMs: 250, probeTimeoutMs: 600, onFail: fail }));
-      vi.advanceTimersByTime(250);
-      settle(q, false, false); // 部分幀：延長
-      expect(settle(q, false, true)).toBe("miss"); // 探針的全幅幀：定讞
-      expect(fail).toHaveBeenCalledWith("miss", expect.objectContaining({ __result: false }));
-    });
-
-    test("非完整幀之後若 expect 成立，照樣正常收腿（真回應只是慢）", () => {
-      const { q } = gated();
-      const done = vi.fn();
-      const fail = vi.fn();
-      q.enqueue(cmd("A", { timeoutMs: 250, probeTimeoutMs: 600, onDone: done, onFail: fail }));
-      vi.advanceTimersByTime(250);
-      settle(q, false, false);
-      expect(settle(q, true, false)).toBe("done");
+    test("a piece can already be the answer", () => {
+      settle(false, false);
+      expect(settle(true, false)).toBe("done");
       expect(done).toHaveBeenCalled();
       expect(fail).not.toHaveBeenCalled();
     });
 
-    test("延長有上限：第二個非完整幀直接定讞（不得被吵雜連線無限延長）", () => {
-      const { q } = gated();
-      const fail = vi.fn();
-      q.enqueue(cmd("A", { timeoutMs: 250, probeTimeoutMs: 600, onFail: fail }));
-      vi.advanceTimersByTime(250);
-      settle(q, false, false); // 第 1 次：延長
-      expect(settle(q, false, false)).toBe("miss"); // 第 2 次：不再等
-      expect(fail).toHaveBeenCalledWith("miss", expect.anything());
-    });
-
-    test("延長用的是探針窗，不是重新給一整個 soft 窗", () => {
-      const { q, sent } = gated();
-      const fail = vi.fn();
-      q.enqueue(cmd("A", { timeoutMs: 3000, probeTimeoutMs: 600, onFail: fail }));
-      vi.advanceTimersByTime(3000); // 探針
-      expect(sent).toEqual(["A", "\f"]);
-      settle(q, false, false); // 延長
-      vi.advanceTimersByTime(599);
+    test("when nothing follows for a tick, the screen that is there refuses", () => {
+      settle(false, false);
+      vi.advanceTimersByTime(TICK_MS - 1);
       expect(fail).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(2); // 探針窗（600）到期，而非 3000
-      expect(fail).toHaveBeenCalledWith("timeout");
-    });
-
-    test("每個指令各自重算延長次數（前一筆用掉的不算在後一筆頭上）", () => {
-      const { q } = gated();
-      const fail = vi.fn();
-      q.enqueue(cmd("A", { timeoutMs: 250, probeTimeoutMs: 600, onFail: fail }));
-      q.enqueue(cmd("B", { timeoutMs: 250, probeTimeoutMs: 600, onFail: fail }));
-      vi.advanceTimersByTime(250);
-      settle(q, false, false);
-      settle(q, false, false); // A 定讞 miss → B 上線
-      expect(q.inFlightKind).toBe("test");
-
-      vi.advanceTimersByTime(250); // B 的探針
-      expect(settle(q, false, false)).toBeFalsy(); // B 拿得到自己的第一次延長
-    });
-
-    test("未注入 isCompleteFrame 時行為與守門前一致（預設全部視為完整）", () => {
-      const { q } = makeQueue();
-      const fail = vi.fn();
-      q.enqueue(cmd("A", { timeoutMs: 250, onFail: fail }));
-      vi.advanceTimersByTime(250);
-      expect(settleWith(q, false)).toBe("miss");
+      vi.advanceTimersByTime(1);
+      expect(fail).toHaveBeenCalledExactlyOnceWith("miss", { __result: false, __complete: false });
+      expect(sent).toEqual(["A\f"]);
     });
   });
   // flushKind：兩種列表好讀（ListSession / BoardListSession）共用同一條佇列，而
@@ -743,70 +721,14 @@ describe("CommandQueue", () => {
     expect(done).toHaveBeenCalled();
   });
 
-  test("a probed command's miss waits for data received after the probe", () => {
-    const sent = [];
-    let writes = 3;
-    const q = new CommandQueue({ send: k => sent.push(k), serverWrites: () => writes });
-    const done = vi.fn();
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 250, probeTimeoutMs: 600, onDone: done, onFail: fail }));
-    writes = 4; // a stale redraw arrives after the command but before its probe
-    vi.advanceTimersByTime(250);
-    expect(sent).toEqual(["A", "\f"]);
-    expect(q.onSettle({ serverWrites: 4 }, { __result: false })).toBeFalsy();
-    expect(fail).not.toHaveBeenCalled();
-    expect(q.inFlightKind).toBe("test");
-    writes = 5;
-    expect(q.onSettle({ serverWrites: 5 }, { __result: true })).toBe("done");
-    expect(done).toHaveBeenCalled();
-    expect(fail).not.toHaveBeenCalled();
-  });
-
-  test("a successful frame received before the probe can still complete the command", () => {
-    let writes = 3;
-    const done = vi.fn();
-    const q = new CommandQueue({ send: () => {}, serverWrites: () => writes });
-    q.enqueue(cmd("A", { timeoutMs: 250, onDone: done }));
-    writes = 4;
-    vi.advanceTimersByTime(250);
-    expect(q.onSettle({ serverWrites: 4 }, { __result: true })).toBe("done");
-    expect(done).toHaveBeenCalled();
-    expect(q.idle).toBe(true);
-  });
-
-  test("a frame received after the probe still concludes a miss", () => {
-    let writes = 3;
-    const q = new CommandQueue({ send: () => {}, serverWrites: () => writes });
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 250, probeTimeoutMs: 600, onFail: fail }));
-    writes = 4;
-    vi.advanceTimersByTime(250);
-    q.onSettle({ serverWrites: 4 }, { __result: false });
-    writes = 5;
-    expect(q.onSettle({ serverWrites: 5 }, { __result: false })).toBe("miss");
-    expect(fail).toHaveBeenCalledWith("miss", expect.anything());
-  });
-
-  test("frames received before the probe do not extend its window", () => {
-    let writes = 3;
-    const q = new CommandQueue({ send: () => {}, serverWrites: () => writes });
-    const fail = vi.fn();
-    q.enqueue(cmd("A", { timeoutMs: 250, probeTimeoutMs: 600, onFail: fail }));
-    writes = 4;
-    vi.advanceTimersByTime(250);
-    vi.advanceTimersByTime(500);
-    q.onSettle({ serverWrites: 4 }, { __result: false });
-    vi.advanceTimersByTime(101);
-    expect(fail).toHaveBeenCalledWith("timeout");
-  });
 });
 
 // PTT answers every \f with one screen clear and no ordinary key with one, so
 // a redraw still on the way when its command ended is known to be owed
-// (command_queue's header, "Owed redraws").
+// (ptt_line's header).
 describe('redraws PTT still owes', () => {
-  const BUDGET = { timeoutMs: 250, probeTimeoutMs: 600, hardTimeoutMs: 1200 };
-  let writes, clears, screen, sent, q;
+  const SOON = { askRedrawSoon: true };
+  let writes, clears, screen, sent, line, q;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -814,14 +736,14 @@ describe('redraws PTT still owes', () => {
     clears = 0;
     screen = 'page 2';
     sent = [];
+    line = new PttLine({ serverClears: () => clears, screen: () => screen });
     q = new CommandQueue({
+      line,
       send: keys => {
         sent.push(keys);
-        q.noteSent(keys);
+        line.noteSent(keys);
       },
       serverWrites: () => writes,
-      serverClears: () => clears,
-      screen: () => screen,
       isCompleteFrame: facts => !!facts.full,
     });
   });
@@ -832,21 +754,22 @@ describe('redraws PTT still owes', () => {
     writes++;
     clears += redraws;
     screen = shown;
+    line.noteReceived();
     return q.onSettle({ serverWrites: writes, serverClears: clears }, { shown, full: redraws > 0 });
   };
   // A page key as the lists read it: the page kept is the list's end.
   const pageKey = (from, onDone, onFail) => ({
-    ...BUDGET,
+    ...SOON,
     keys: 'P',
     kind: 'page',
     expect: (s, f) => (f.shown === from ? { edge: true } : { shown: f.shown }),
     onDone,
     onFail,
   });
-  // A command whose answer arrives just after its probe went out: it is done,
-  // and the probe's redraw is still on the way.
+  // A command whose answer arrives just after it asked for a redraw: it is
+  // done, and the redraw is still on the way.
   const leaveOneOwed = () => {
-    q.enqueue({ ...BUDGET, keys: 'A', kind: 'first', expect: (s, f) => f.shown === 'page 2' });
+    q.enqueue({ ...SOON, keys: 'A', kind: 'first', expect: (s, f) => f.shown === 'page 2' });
     vi.advanceTimersByTime(250);
     expect(sent).toEqual(['A', '\f']);
     expect(settle('page 2')).toBe('done');
@@ -873,7 +796,7 @@ describe('redraws PTT still owes', () => {
     expect(sent).toEqual(['P']);
   });
 
-  test('at the real end only the owed redraw arrives: the probe confirms it', () => {
+  test('at the real end only the owed redraw arrives: the redraw asked for confirms it', () => {
     leaveOneOwed();
     const done = vi.fn();
     q.enqueue(pageKey('page 2', done));
@@ -895,17 +818,17 @@ describe('redraws PTT still owes', () => {
     leaveOneOwed();
     const done = vi.fn();
     // Any list screen satisfies it, the old one included.
-    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: () => true, onDone: done });
+    q.enqueue({ ...SOON, keys: 'J', kind: 'jump', fullRepaint: true, expect: () => true, onDone: done });
     expect(sent).toEqual(['J\f']);
     expect(settle('page 2', 1)).toBe(null);
     expect(settle('page 9', 1)).toBe('done');
     expect(done).toHaveBeenCalledOnce();
   });
 
-  test('an owed redraw is no verdict on a probed command', () => {
+  test('an owed redraw is no verdict on a command that asked for its own', () => {
     leaveOneOwed();
     const done = vi.fn(), fail = vi.fn();
-    q.enqueue({ ...BUDGET, keys: '\r', kind: 'open', expect: (s, f) => f.shown === 'article', onDone: done, onFail: fail });
+    q.enqueue({ ...SOON, keys: '\r', kind: 'open', expect: (s, f) => f.shown === 'article', onDone: done, onFail: fail });
     vi.advanceTimersByTime(250);
     expect(settle('page 2', 1)).toBe(null);
     expect(fail).not.toHaveBeenCalled();
@@ -914,10 +837,10 @@ describe('redraws PTT still owes', () => {
   });
 
   test('a flush keeps the debt, and what the owed redraw shows is not known', () => {
-    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: (s, f) => f.shown === 'page 9' });
+    q.enqueue({ ...SOON, keys: 'J', kind: 'jump', fullRepaint: true, expect: (s, f) => f.shown === 'page 9' });
     q.flush();
     const done = vi.fn();
-    q.enqueue({ ...BUDGET, keys: 'L', kind: 'leave', expect: (s, f) => f.shown !== 'page 2', onDone: done });
+    q.enqueue({ ...SOON, keys: 'L', kind: 'leave', expect: (s, f) => f.shown !== 'page 2', onDone: done });
     // The flushed jump's landing, with its redraw: a new screen, but not L's.
     expect(settle('page 9', 1)).toBe(null);
     expect(done).not.toHaveBeenCalled();
@@ -925,29 +848,29 @@ describe('redraws PTT still owes', () => {
     expect(done).toHaveBeenCalledOnce();
   });
 
-  // Answers held up on the way arrive in one screen: a jump given up, its
-  // probe's, and that of the leave sent meanwhile.
+  // Answers held up on the way arrive in one screen: a jump given up, and that
+  // of the leave sent meanwhile.
   test('late answers and the command\'s own in one screen: PTT is asked again at once', () => {
     const done = vi.fn();
-    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: (s, f) => f.shown === 'page 9' });
-    q.enqueue({ timeoutMs: 3000, keys: 'L', kind: 'leave', expect: (s, f) => f.shown === 'menu', onDone: done });
-    vi.advanceTimersByTime(250 + 600);
-    expect(sent).toEqual(['J\f', '\f', 'L']);
+    q.enqueue({ ...SOON, keys: 'J', kind: 'jump', fullRepaint: true, expect: (s, f) => f.shown === 'page 9' });
+    q.enqueue({ keys: 'L', kind: 'leave', expect: (s, f) => f.shown === 'menu', onDone: done });
+    vi.advanceTimersByTime(SILENCE_MS);
+    expect(sent).toEqual(['J\f', 'L']);
     // It may as well be the jump's late answer, so it is not taken yet.
-    expect(settle('menu', 2)).toBe(null);
-    expect(sent).toEqual(['J\f', '\f', 'L', '\f']);
+    expect(settle('menu', 1)).toBe(null);
+    expect(sent).toEqual(['J\f', 'L', '\f']);
     expect(settle('menu', 1)).toBe('done');
     expect(done).toHaveBeenCalledOnce();
   });
 
   test('late answers without the command\'s own: PTT is not asked early', () => {
     const done = vi.fn();
-    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: (s, f) => f.shown === 'page 9' });
-    q.enqueue({ timeoutMs: 3000, keys: 'L', kind: 'leave', expect: (s, f) => f.shown === 'menu', onDone: done });
-    vi.advanceTimersByTime(250 + 600);
-    expect(settle('page 9', 2)).toBe(null);
-    vi.advanceTimersByTime(2900);
-    expect(sent).toEqual(['J\f', '\f', 'L']);
+    q.enqueue({ ...SOON, keys: 'J', kind: 'jump', fullRepaint: true, expect: (s, f) => f.shown === 'page 9' });
+    q.enqueue({ keys: 'L', kind: 'leave', expect: (s, f) => f.shown === 'menu', onDone: done });
+    vi.advanceTimersByTime(SILENCE_MS);
+    expect(settle('page 9', 1)).toBe(null);
+    vi.advanceTimersByTime(ASK_REDRAW_MS - 1);
+    expect(sent).toEqual(['J\f', 'L']);
     expect(settle('menu')).toBe('done');
     expect(done).toHaveBeenCalledOnce();
   });
@@ -955,17 +878,17 @@ describe('redraws PTT still owes', () => {
   test('a command that timed out leaves its redraws owed', () => {
     const fail = vi.fn(), done = vi.fn();
     q.enqueue({ ...pageKey('page 2', null, fail) });
-    vi.advanceTimersByTime(250 + 600);
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(fail).toHaveBeenCalledWith('timeout');
-    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: () => true, onDone: done });
+    q.enqueue({ ...SOON, keys: 'J', kind: 'jump', fullRepaint: true, expect: () => true, onDone: done });
     expect(settle('page 1', 1)).toBe(null);
     expect(settle('page 2', 1)).toBe('done');
     expect(done).toHaveBeenCalledOnce();
   });
 
   test('a redraw the reader or another module asked for is owed too', () => {
-    q.noteSent('x');
-    q.noteSent('\f');
+    line.noteSent('x');
+    line.noteSent('\f');
     const done = vi.fn();
     q.enqueue(pageKey('page 2', done));
     expect(settle('page 2', 1)).toBe(null);
@@ -975,7 +898,7 @@ describe('redraws PTT still owes', () => {
 
   test('a new connection owes nothing', () => {
     leaveOneOwed();
-    q.forgetOwedRedraws();
+    line.reset();
     const done = vi.fn();
     q.enqueue(pageKey('page 2', done));
     expect(settle('page 1')).toBe('done');
@@ -992,7 +915,7 @@ describe('redraws PTT still owes', () => {
     let n = 0;
     q._send = keys => {
       sent.push(keys);
-      q.noteSent(keys);
+      line.noteSent(keys);
       if (lose(n++, keys)) return;
       const before = at;
       if (keys[0] === 'P') at = Math.max(1, at - 1);
@@ -1009,7 +932,7 @@ describe('redraws PTT still owes', () => {
     const finish = how => { end.how = how; end.ms = Date.now() - start; };
     let from;
     q.enqueue({
-      ...BUDGET, keys: key, kind: key, fullRepaint,
+      ...SOON, keys: key, kind: key, fullRepaint,
       onSend: () => { from = screen; },
       expect: (s, f) => (key === 'J' ? f.shown === 'page 9' : f.shown === from ? { edge: true } : { shown: f.shown }),
       onDone: r => finish(r.edge ? 'edge' : 'done'),
@@ -1020,26 +943,27 @@ describe('redraws PTT still owes', () => {
 
   for (const fullRepaint of [false, true]) {
     for (const [what, lose] of [
-      ['a probe', (n, keys) => n === 1 && keys === '\f'],
-      ['a command and its probe', n => n < 2],
+      ['a redraw request', (n, keys) => n === 1 && keys === '\f'],
+      ['a command and its redraw request', n => n < 2],
     ]) {
-      test(`${what} PTT threw away: at most one later ${fullRepaint ? 'full redraw' : 'bare'} command waits for a probe`, () => {
-        // The first probe goes out at 250 ms, before the answer.
+      test(`${what} PTT threw away: at most one later ${fullRepaint ? 'full redraw' : 'bare'} command waits for another`, () => {
+        // The first request goes out at 250 ms, before the answer.
         connectPtt(260, { lose });
         run('P');
-        vi.advanceTimersByTime(1000);
+        vi.advanceTimersByTime(SILENCE_MS + 1);
         const RTT = 60;
         connectPtt(RTT, { page: Number(screen.slice(5)) });
         const ends = [];
         for (let i = 0; i < 3; i++) {
           ends.push(run('P', fullRepaint));
-          vi.advanceTimersByTime(1000);
+          vi.advanceTimersByTime(SILENCE_MS - 1);
         }
         expect(ends.map(e => e.how)).toEqual(['done', 'done', 'done']);
         const late = ends.filter(e => e.ms > RTT);
         expect(late.length).toBeLessThanOrEqual(1);
-        // One probe window; two when the lost command's answer may still come.
-        for (const e of late) expect(e.ms).toBeLessThanOrEqual(2 * 250 + 3 * RTT);
+        // One request; two when the lost command's answer may still come.
+        const limit = fullRepaint ? ASK_REDRAW_MS : 2 * ASK_SOON_MS;
+        for (const e of late) expect(e.ms).toBeLessThanOrEqual(limit + 3 * RTT);
       });
     }
   }
@@ -1057,36 +981,35 @@ describe('redraws PTT still owes', () => {
     expect(ends.map(e => e.how)).toEqual(['done', 'edge', 'edge']);
   });
 
-  for (const rtt of [30, 100, 260, 300, 400, 600, 1000, 1500]) {
-    test(`PTT ${rtt} ms away, commands back to back: no page is read as the end`, () => {
+  for (const rtt of [30, 100, 260, 300, 400, 600, 1000, 1500, 3000, 4000]) {
+    test(`PTT ${rtt} ms away, commands back to back: each is answered, and no page is read as the end`, () => {
       connectPtt(rtt);
       const hows = [];
       for (let i = 0; i < 12; i++) {
         const end = run(i % 4 === 3 ? 'J' : 'P', i % 4 === 3);
         while (!end.how) vi.advanceTimersByTime(1);
-        expect(end.how, `command ${i}`).not.toBe('edge');
         hows.push(end.how);
       }
-      if (rtt <= 400) expect(new Set(hows)).toEqual(new Set(['done']));
+      expect(hows).toEqual(Array(12).fill('done'));
       if (rtt <= 100) expect(sent.join('')).toBe('PPPJ\f'.repeat(3));
     });
   }
 
-  // Slower than the commands' own deadlines: a debt outlives the command that
+  // Slower than the silence that ends a command: a debt outlives the command that
   // left it, so it is not dropped when that command gives up.
   test('a redraw later than the command that asked for it is still owed', () => {
-    connectPtt(1000);
+    connectPtt(5000);
     const first = run('P');
-    vi.advanceTimersByTime(850);
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(first.how).toBe('timeout');
     const second = run('P');
-    vi.advanceTimersByTime(3000);
-    expect(second.how).not.toBe('edge');
+    vi.advanceTimersByTime(20000);
+    expect(second.how).toBe('done');
   });
 
-  test('a redraw owed for five seconds is given up', () => {
+  test('a redraw still owed after 4.5 s of silence is given up', () => {
     leaveOneOwed();
-    vi.advanceTimersByTime(5001);
+    vi.advanceTimersByTime(SILENCE_MS);
     const done = vi.fn();
     q.enqueue(pageKey('page 2', done));
     expect(settle('page 2')).toBe('done');
@@ -1097,7 +1020,7 @@ describe('redraws PTT still owes', () => {
     settle('login', 1);
     settle('page 2', 1);
     const done = vi.fn();
-    q.enqueue({ ...BUDGET, keys: 'J', kind: 'jump', fullRepaint: true, expect: () => true, onDone: done });
+    q.enqueue({ ...SOON, keys: 'J', kind: 'jump', fullRepaint: true, expect: () => true, onDone: done });
     expect(settle('page 2')).toBe(null);
     expect(settle('page 9', 1)).toBe('done');
     expect(done).toHaveBeenCalledOnce();
