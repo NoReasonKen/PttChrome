@@ -12,6 +12,7 @@ const {
   bootNestedShortcutSearch, waitList, waitArticle, waitIdle, hinted, tapShortcut, tapCard, nativeBack
 } = require('../helpers/article_shortcut_search');
 const { recordHints } = require('../helpers/stack_routes');
+const { waitForSheetSettled } = require('../helpers/layout');
 const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 
 const UNSUPPORTED_KEY = '好讀模式目前不支援這個按鍵（關閉好讀模式可使用 PTT 原生操作）';
@@ -69,7 +70,7 @@ async function openList(page, options = {}) {
 
 async function openSheet(page, kind) {
   await page.locator('[data-key="__search"]').tap();
-  await expect(sheet(page)).toBeVisible();
+  await waitForSheetSettled(page, 'search');
   if (kind) await chip(page, kind).locator('label').tap();
 }
 
