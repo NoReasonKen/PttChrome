@@ -9,6 +9,9 @@ import { END, HOME, PGDN, PGUP, readArticle } from "./helpers/article_pager";
 
 const pass = ms => vi.advanceTimersByTime(ms);
 const TOLD = { get text() { return i18n("easyReading_silent"); }, error: true };
+const STOPPED = at => ({ text: i18n("reading_stopped"), at });
+// The reader at the end of what is loaded.
+const atEnd = h => { Object.assign(h.view.mainDisplay, { scrollTop: 1400, scrollHeight: 2000, clientHeight: 600 }); return h; };
 const opened = opts => {
   const h = readArticle({ total: 300, ...opts });
   h.open();
@@ -99,13 +102,13 @@ describe("a PTT gone silent", () => {
   };
 
   test("one message, the text loaded stays, and nothing more is asked", () => {
-    const h = opened();
+    const h = atEnd(opened());
     h.step();
     const loaded = h.texts();
     pass(SILENCE_MS - 1);
-    expect(h.messages).toEqual([]);
+    expect([h.messages, h.stopLine]).toEqual([[], null]);
     pass(1);
-    expect(h.messages).toEqual([TOLD]);
+    expect([h.messages, h.stopLine]).toEqual([[TOLD], STOPPED("end")]);
     expect(h.er.readingStopped()).toBe(true);
     pass(60000);
     h.er._onScreenSettled();
@@ -116,13 +119,6 @@ describe("a PTT gone silent", () => {
     expect(h.logs.filter(l => l.type === "pttLine.gaveUp")).toEqual([{ type: "pttLine.gaveUp", step: "read-on" }]);
   });
 
-  test("its answer after all reads on", () => {
-    const h = stopped(opened());
-    readWhole(h);
-    expect(h.messages).toHaveLength(1);
-    expect(h.er.readingStopped()).toBe(false);
-  });
-
   // Where reading stopped, and the one key that reads on from there.
   const places = [
     ["on the way down", h => { h.step(); h.step(); }, h => `:${h.view._accEndRow}\r`],
@@ -131,7 +127,148 @@ describe("a PTT gone silent", () => {
     ["on the way up, a line asked for", h => { h.key("End"); h.step(); h.step(); h.step(); }, h => h.er._inFlightKeys],
     ["below a last page PTT shows short", h => { h.key("End"); h.step(); h.step(); }, h => `:${h.view._reverse.tailEndLine}\r`,
       { endShortfall: 5 }],
+    ["on the way back to a lost page", h => { h.step(); h.sim.press(PGDN); h.step(); }, h => `:${h.view._accEndRow}\r`],
+    ["on the way back to a line", h => { h.er.requestScrollRestore(200); h.step(); }, h => `:${h.view._accEndRow}\r`],
   ];
+  // Everything about the text loaded, and how far it was read.
+  const place = h => ({
+    rows: h.texts(), stopLine: h.stopLine, ...h.view.accumulation(), reverse: { ...h.view._reverse },
+    whole: h.er.easyReadingReachedPageEnd, stopped: h.er.readingStopped(), sent: h.sent.length, messages: h.messages.length
+  });
+  // Whatever else asks the article whether to go on.
+  const nudge = h => {
+    h.buf.notify();
+    h.er._onScreenSettled();
+    h.er.onWireIdle({ force: true });
+    h.core.pttLine.noteReceived();
+    pass(60000);
+  };
+  // PTT's page is already there: the reader's refresh waits for nothing first.
+  const goesOn = h => {
+    expect(h.er.readOn()).toBe(true);
+    expect(h.er.readingStopped()).toBe(false);
+    expect(h.stopLine).toBeNull();
+    expect(h.wire.length || h.er.easyReadingReachedPageEnd, "the next page is asked for").toBeTruthy();
+    h.pump();
+    expect(h.texts()).toEqual(h.expected());
+    expect(h.er.easyReadingReachedPageEnd).toBe(true);
+    expect([h.overlaps, h.wire]).toEqual([0, []]);
+  };
+
+  test.each([
+    ...places,
+    ["before the last page", h => { h.step(); }, null, { total: 60 }],
+    ["on the way back to the top", h => { h.step(); h.wire.length = 0; h.er._healFromTop(); }],
+    ["on the way to the top of an article entered in the middle", h => {
+      h.wire.length = 0;
+      h.sim.press(":120\r");
+      h.open();
+      h.wire.length = 0;
+      h.er.reenterFromTop({ rowIndexStart: 120, rowIndexEnd: 142, pagePercent: 47 });
+    }],
+  ])("%s, the answer after all: not added until the reader refreshes, then every line once", (_, go, _key, opts) => {
+    const h = opened({ wraps: { 30: 2, 150: 3, 260: 2 }, ...opts });
+    go(h);
+    expect(h.wire).toHaveLength(1);
+    stopped(h);
+    const was = place(h);
+    expect(was.stopped).toBe(true);
+    expect(was.rows.length).toBeGreaterThan(20);
+    h.step();
+    expect(place(h)).toEqual(was);
+    nudge(h);
+    expect(place(h)).toEqual(was);
+    goesOn(h);
+  });
+
+  test("the answer after all, then the reader's keys: Page Down and End read on", () => {
+    const down = stopped(opened());
+    down.step();
+    down.er._kickPageDown();
+    expect(down.sent).toEqual([PGDN, PGDN]);
+    readWhole(down);
+
+    const end = stopped(opened());
+    end.step();
+    end.key("End");
+    expect(end.sent).toEqual([PGDN, END]);
+    end.pump();
+    expect(end.texts()).toEqual(end.expected());
+
+    const last = stopped(opened({ total: 40 }));
+    last.step();
+    expect(last.er.easyReadingReachedPageEnd).toBe(false);
+    last.key("End");
+    expect(last.sent).toEqual([PGDN]);
+    readWhole(last);
+
+    // Stopped on the way up from the end: End, and Page Down there.
+    for (const again of [h => h.key("End"), h => h.er._kickPageDown()]) {
+      const up = opened();
+      up.key("End");
+      up.step();
+      up.step();
+      stopped(up).wire.shift();
+      again(up);
+      expect(up.sent.at(-1)).toBe(`:${up.view._reverse.tailStartLine - 22}\r`);
+      up.pump();
+      expect(up.texts()).toEqual(up.expected());
+    }
+  });
+
+  test("a page of the article in PTT's own screens and back: still not added", () => {
+    const h = stopped(opened());
+    const was = place(h);
+    h.er._enterFunctionMode();
+    h.step();
+    h.er._evalFunctionModeExit();
+    expect(place(h)).toEqual(was);
+    goesOn(h);
+  });
+
+  test("the line stands where the text stopped, until reading goes on", () => {
+    const at = go => {
+      const h = opened({ endShortfall: 5 });
+      go(h);
+      stopped(h);
+      return h.stopLine;
+    };
+    const end = h => h.key("End");
+    expect(at(() => {}), "on the way down").toEqual(STOPPED("end"));
+    expect(at(h => { end(h); h.step(); }), "the end not there yet").toEqual(STOPPED("end"));
+    expect(at(h => { end(h); h.step(); h.step(); }), "below the end's first page").toEqual(STOPPED("end"));
+    expect(at(h => { end(h); h.step(); h.step(); h.step(); }), "between the top and the end").toEqual(STOPPED("gap"));
+
+    const h = stopped(opened());
+    h.er.readOn();
+    expect(h.stopLine, "asked again").toBeNull();
+    pass(SILENCE_MS);
+    expect(h.stopLine, "silent again").toEqual(STOPPED("end"));
+    h.er._enterFunctionMode();
+    h.er._evalFunctionModeExit();
+    expect(h.stopLine).toEqual(STOPPED("end"));
+    h.er.leaveCurrentPost();
+    h.view.renderArticleRows();
+    expect(h.stopLine).toBeNull();
+  });
+
+  test("the message only where the reader waits and the line is not in view", () => {
+    const told = (go, inView) => {
+      const h = opened();
+      go(h);
+      h.view.stopLineInView = () => !!inView;
+      stopped(h);
+      expect(h.stopLine).not.toBeNull();
+      return h.messages.filter(m => m.error);
+    };
+    expect(told(() => {}), "in the middle of the text").toEqual([]);
+    expect(told(atEnd), "at its end").toEqual([TOLD]);
+    expect(told(atEnd, true), "at its end, the line there to read").toEqual([]);
+    expect(told(h => h.er.requestScrollRestore(200)), "returning to a line").toEqual([TOLD]);
+    expect(told(h => h.key("End")), "on the way to the end").toEqual([TOLD]);
+    expect(told(h => { h.key("End"); h.step(); h.step(); }), "at the end, the middle filling in above").toEqual([]);
+  });
+
   // What became of the key PTT did not answer.
   const fates = [
     ["lost", h => h.wire.shift(), h => h.pump()],
@@ -150,7 +287,7 @@ describe("a PTT gone silent", () => {
       expect(h.er.readingStopped()).toBe(true);
       expect(h.er.readOn()).toBe(true);
       expect(h.sent.slice(from)).toEqual([wanted]);
-      expect(h.er.readingStopped()).toBe(false);
+      expect([h.er.readingStopped(), h.stopLine]).toEqual([false, null]);
       answer(h);
       expect(h.texts()).toEqual(h.expected());
       expect(h.er.easyReadingReachedPageEnd).toBe(true);
@@ -158,7 +295,7 @@ describe("a PTT gone silent", () => {
   }
 
   test("silent again after the refresh: told again", () => {
-    const h = stopped(opened());
+    const h = stopped(atEnd(opened()));
     h.er.readOn();
     pass(SILENCE_MS);
     expect(h.messages).toEqual([TOLD, TOLD]);
@@ -183,10 +320,18 @@ describe("a PTT gone silent", () => {
   });
 
   test("another article starts clean", () => {
-    const h = stopped(opened());
+    let title = "article";
+    const h = stopped(opened({ lineText: n => `${title} line ${n}` }));
+    h.step();
+    title = "next";
     h.er.leaveCurrentPost();
     expect(h.er.readingStopped()).toBe(false);
     expect(h.er.readOn()).toBe(false);
+    h.er.ignoreOneUpdate = false;
+    h.sim.press(HOME);
+    h.open();
+    expect(h.texts()[0]).toBe("next line 1");
+    readWhole(h);
   });
 });
 
@@ -201,6 +346,19 @@ describe("a PTT gone silent under another operation: no message of the article's
     h.er._evalFunctionModeExit();
     expect(h.sent).toEqual([PGDN, `:${h.view._accEndRow}\r`]);
     readWhole(h);
+  });
+
+  test("its answer after all reads on by itself", () => {
+    const h = opened();
+    h.core.commandQueue = { inFlightKind: "open-enter" };
+    pass(SILENCE_MS);
+    h.step();
+    expect(h.texts()).toHaveLength(45);
+    h.core.commandQueue = { inFlightKind: null };
+    h.er.onWireIdle();
+    readWhole(h);
+    expect(h.sent).not.toContain(`:45\r`);
+    expect([h.messages, h.stopLine]).toEqual([[], null]);
   });
 
   test("a command on the line: reads on once the line is free", () => {

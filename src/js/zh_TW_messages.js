@@ -2608,6 +2608,9 @@
   "easyReading_silent": {
     "message": "PTT 沒有回應，文章還沒讀完，下拉重新整理以繼續讀"
   },
+  "reading_stopped": {
+    "message": "PTT 沒有回應，重新整理以繼續讀"
+  },
   "hint_easyReadingReverse": {
     "message": "跳到文末，往上讀取中…"
   },

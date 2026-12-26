@@ -19,8 +19,8 @@ const EVERY_LINE = Array.from({ length: LAST - BODY_FROM + 1 }, (_, i) => BODY_F
 test.beforeEach(({}, testInfo) => testInfo.setTimeout(120000));
 
 // From the first PageDown on, PTT answers the way `how` says: `serial` ms for
-// each answer, `delivery` moments, or, after `silentAfter` PageDowns, not at
-// all. Notes every key sent while the answer to an earlier one is on its way,
+// each answer, `delivery` moments, or, after `silentAfter` PageDowns or from a
+// key that matches `silentOn`, not at all. Notes every key sent while the answer to an earlier one is on its way,
 // and every text shown in the messages' place, each change of it.
 const reading = (page, how) => page.evaluate(how => {
   const ptt = window.__phonePtt;
@@ -36,6 +36,10 @@ const reading = (page, how) => page.evaluate(how => {
       if (how.delivery) ptt.setDelivery(how.delivery);
     }
     if (how.silentAfter && pages === how.silentAfter + 1) ptt.state.hold = true;
+    if (how.silentOn && new RegExp(how.silentOn).test(bytes)) {
+      ptt.state.hold = true;
+      how.silentOn = null;
+    }
     if (pages) {
       if (unanswered) overlaps.push(bytes);
       unanswered++;
@@ -168,27 +172,153 @@ test('PTT says nothing for 3 s while the reader waits at the end of what is load
   expect(await failed(page)).toEqual([]);
 });
 
-test('PTT says nothing at all: one message, and a pull reads on from there', async ({ page }) => {
-  await open(page, { silentAfter: 1 });
-  const from = await sentCount(page);
-  const message = await text(page, 'easyReading_silent');
-  await expect.poll(() => seen(page), { message: 'the message', timeout: 10000 }).toContain(message);
-  const loaded = await lines(page);
-  expect(loaded.at(-1), 'the pages loaded stay').toBeGreaterThan(BODY_FROM);
-  await page.waitForTimeout(6000); // sleep-ok: every limit still running after the message has ended
-  expect((await seen(page)).filter(Boolean), 'one message').toEqual([message]);
-  expect(await sentSince(page, from), 'nothing more is asked of PTT').toEqual([]);
-  expect(await lines(page)).toEqual(loaded);
+// ---- PTT silent for good: reading stops, and only the reader starts it again ----
 
-  // A pull at the top of the article, and PTT, answering again, also gives the
-  // answer the app no longer waited for.
+// The app's line where the text stopped: what it says, the numbered lines right
+// above and below it, and whether the reader sees it. Null without one.
+const stopLine = page => page.locator(MAIN).first().evaluate(main => {
+  const el = main.querySelector('.stopLine');
+  if (!el) return null;
+  const box = el.getBoundingClientRect();
+  const numbered = [...main.querySelectorAll('[type="bbsrow"]')].map(row => ({
+    n: Number(/Line (\d+) of/.exec(row.textContent)?.[1]), y: row.getBoundingClientRect().top
+  })).filter(({ n }) => n);
+  const at = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+  return {
+    text: el.textContent, shown: !!at && el.contains(at),
+    above: numbered.filter(({ y }) => y < box.y).at(-1)?.n ?? null, below: numbered.find(({ y }) => y > box.y)?.n ?? null
+  };
+});
+const stopped = async page => {
+  await expect.poll(() => stopLine(page), { message: 'the line where the text stopped', timeout: 10000 }).not.toBeNull();
+  return stopLine(page);
+};
+const refresh = page => tapAt(page, page.locator('#mobileToolbar [data-key="__refresh"]'));
+const pull = async page => {
   const box = await page.locator(MAIN).first().boundingBox();
   const x = box.x + box.width / 2;
   await touchDrag(page, { x, y: box.y + 40 }, { x, y: box.y + 320 }, 10);
-  await expect.poll(() => sentSince(page, from).then(keys => keys.length), { message: 'the pull asks PTT again' }).toBeGreaterThan(0);
+};
+// PTT, silent since `from` keys were sent, answers after all: nothing the reader
+// sees changes, and nothing is asked of it.
+async function staysAsItIs(page, from) {
+  const was = { lines: await lines(page), at: await onScreen(page), line: await stopLine(page), sent: await sentSince(page, from) };
+  const now = async () => ({ lines: await lines(page), at: await onScreen(page), line: await stopLine(page), sent: await sentSince(page, from) });
+  await page.waitForTimeout(6000); // sleep-ok: every limit still running after the stop has ended
+  expect(await now(), 'PTT still silent').toEqual(was);
   await releasePtt(page);
+  await page.waitForTimeout(3000); // sleep-ok: nothing may follow the late answer
+  expect(await now(), 'the late answer').toEqual(was);
+  return was;
+}
+
+test('PTT says nothing at all: the text ends with a line that says so, a late answer is not added, and a pull reads on', async ({ page }) => {
+  await open(page, { silentAfter: 1 });
+  const from = await sentCount(page);
+  const line = await stopped(page);
+  const loaded = await lines(page);
+  expect(loaded.at(-1), 'the pages loaded stay').toBeGreaterThan(BODY_FROM);
+  expect(line).toEqual({ text: await text(page, 'reading_stopped'), shown: false, above: loaded.at(-1), below: null });
+  await staysAsItIs(page, from);
+  expect(await seen(page), 'a reader above the end is not interrupted').toEqual([]);
+
+  await pull(page);
   await readsToItsEnd(page);
-  const keys = await sentSince(page, from);
-  expect(keys.filter(key => key !== PAGE_DOWN), 'it reads on: the article is not opened again').toEqual([`:${loaded.at(-1)}\r`]);
-  expect((await seen(page)).filter(Boolean)).toEqual([message]);
+  expect(await stopLine(page)).toBeNull();
+  expect((await sentSince(page, from)).filter(key => key !== PAGE_DOWN), 'no line asked for: PTT shows the page already').toEqual([]);
+  expect(await seen(page)).toEqual([]);
+});
+
+test('PTT says nothing at all while the reader waits at the end: the line comes in view, and the toolbar\'s refresh reads on', async ({ page }) => {
+  await open(page, { silentAfter: 1 });
+  await toEndOfLoaded(page);
+  const from = await sentCount(page);
+  const line = await stopped(page);
+  expect(line).toMatchObject({ shown: true, above: (await lines(page)).at(-1), below: null });
+  const was = await staysAsItIs(page, from);
+  expect(await seen(page), 'the slow hint, and no message over the line').toEqual([await text(page, 'ptt_slow'), null]);
+
+  await refresh(page);
+  await readsToItsEnd(page);
+  expect(await stopLine(page)).toBeNull();
+  expect((await onScreen(page)).top, 'the reader stays where the text went on').toBe(was.at.top);
+  expect((await sentSince(page, from)).filter(key => key !== PAGE_DOWN)).toEqual([]);
+});
+
+test('PTT silent after the refresh too: the line again, and the next pull reads on by line', async ({ page }) => {
+  await open(page, { silentAfter: 1 });
+  const from = await sentCount(page);
+  await stopped(page);
+  const last = (await lines(page)).at(-1);
+  await pull(page);
+  await expect.poll(() => stopLine(page), { message: 'asked again: no line' }).toBeNull();
+  expect((await stopped(page)).above).toBe(last);
+  // The first answers were lost: PTT gives only the next one.
+  await page.evaluate(() => { window.__phonePtt.state.held.length = 0; window.__phonePtt.state.hold = false; });
+  await pull(page);
+  await readsToItsEnd(page);
+  expect(await stopLine(page)).toBeNull();
+  const seek = (await sentSince(page, from)).filter(key => key !== PAGE_DOWN);
+  expect(new Set(seek), 'the same line, not a second page').toEqual(new Set([seek[0]]));
+  expect(seek[0]).toMatch(/^:\d+\r$/);
+});
+
+test('End, then PTT says nothing at all: the line stands between the two parts, and a refresh reads on', async ({ page }) => {
+  await open(page, { serial: 1000, silentOn: '^:' });
+  await page.keyboard.press('End');
+  await page.waitForFunction(() => window.__phonePtt.state.hold, null, { timeout: 25000 });
+  await expect.poll(async () => (await onScreen(page)).bottom).toBe(LAST);
+  const from = await sentCount(page);
+  const bottomOf = () => page.locator(MAIN).first().evaluate((main, last) => [...main.querySelectorAll('[type="bbsrow"]')]
+    .find(row => row.textContent.includes(`Line ${last} of`)).getBoundingClientRect().bottom, LAST);
+  const before = await bottomOf();
+  const line = await stopped(page);
+  const loaded = await lines(page);
+  const gap = loaded.findIndex((n, i) => n !== BODY_FROM + i);
+  expect(line).toMatchObject({ text: await text(page, 'reading_stopped'), above: loaded[gap - 1], below: loaded[gap] });
+  expect(await bottomOf(), 'what the reader reads does not move').toBeCloseTo(before, 0);
+  await staysAsItIs(page, from);
+  const error = await text(page, 'easyReading_silent');
+  expect(await seen(page), 'the end is there to read').not.toContain(error);
+
+  await refresh(page);
+  await readsToItsEnd(page);
+  expect(await stopLine(page)).toBeNull();
+  expect((await onScreen(page)).bottom, 'the reader stays at the end').toBe(LAST);
+});
+
+test('a refresh comes back to the line, and PTT says nothing at all on the way: one message, and a pull goes on to the line', async ({ page }) => {
+  await open(page, {});
+  await readsToItsEnd(page);
+  await page.locator(MAIN).first().evaluate(main => { main.scrollTop = main.scrollHeight * 0.7; });
+  const { top } = await onScreen(page);
+  await reading(page, { silentAfter: 1 });
+  await refresh(page);
+  await page.waitForFunction(() => window.__phonePtt.state.hold, null, { timeout: 25000 });
+  const from = await sentCount(page);
+  const message = await text(page, 'easyReading_silent');
+  await expect.poll(() => seen(page), { message: 'the message', timeout: 10000 }).toContain(message);
+  await expect.poll(async () => (await seen(page)).at(-1), { message: 'the message has gone', timeout: 10000 }).toBeNull();
+  await staysAsItIs(page, from);
+  expect((await seen(page)).filter(shown => shown === message), 'one message').toHaveLength(1);
+
+  await pull(page);
+  await readsToItsEnd(page);
+  await expect.poll(async () => (await onScreen(page)).top, { message: 'the line that was on top' }).toBe(top);
+  expect(await stopLine(page)).toBeNull();
+});
+
+test('Back from an article that stopped, then the article opened again: read whole', async ({ page }) => {
+  await open(page, { silentAfter: 1 });
+  await stopped(page);
+  await releasePtt(page);
+  await page.goBack();
+  const card = cardWith(page, `Large topic ${ID}`);
+  await expect(card).toBeInViewport();
+  await quiet(page);
+  await tapCard(page, card);
+  await expect(page.locator(MAIN).first()).toContainText(`Body of article ${ID} by`, { timeout: 25000 });
+  await readsToItsEnd(page);
+  expect(await stopLine(page)).toBeNull();
+  expect(await seen(page)).toEqual([]);
 });

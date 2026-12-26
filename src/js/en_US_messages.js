@@ -2593,6 +2593,9 @@ export const en_US = {
   "easyReading_silent": {
     "message": "PTT did not answer with the rest of the article. Pull down to refresh and read on."
   },
+  "reading_stopped": {
+    "message": "PTT did not answer. Refresh to read on."
+  },
   "hint_easyReadingReverse": {
     "message": "Jumped to the end, loading upward…"
   },
