@@ -7,6 +7,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootNestedShortcutSearch, waitList, waitIdle } = require('../helpers/article_shortcut_search');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
+const { waitForSheetSettled } = require('../helpers/layout');
 
 const SHEET = '[data-sheet="markReadChoice"]';
 const ALL = ['1gIeu-3A', '1gIeu-3B', '1gIeu-3C', '1gIeu-3D'];
@@ -49,7 +50,7 @@ async function openSheet(page) {
   await page.locator('[data-key="__more"]').tap();
   await expect(page.locator('[data-key="__markAllRead"]')).toContainText(/已讀／未讀設定|Read \/ unread/);
   await page.locator('[data-key="__markAllRead"]').tap();
-  await expect(page.locator(SHEET)).toBeVisible();
+  await waitForSheetSettled(page, 'markReadChoice');
 }
 const pick = (page, answer) => page.locator(`${SHEET} [data-mark-read="${answer}"]`).tap();
 
@@ -62,7 +63,7 @@ test.describe('手機：已讀／未讀設定 (#299)', () => {
     // 「設為全部已讀」 became this one entry: no second read-state entry.
     await expect(page.locator('[data-panel="more"] [data-key="__markAllRead"]')).toHaveCount(1);
     await page.locator('[data-key="__markAllRead"]').tap();
-    await expect(page.locator(SHEET)).toBeVisible();
+    await waitForSheetSettled(page, 'markReadChoice');
     for (const a of ['U', 'V', 'W', 'cancel']) await expect(page.locator(`${SHEET} [data-mark-read="${a}"]`)).toBeVisible();
     expect((await sent(page)).length).toBe(before);
     await page.locator(`${SHEET} [data-mark-read="cancel"]`).tap();

@@ -484,6 +484,70 @@ describe("AidNavigation", () => {
 // MMENU/TMENU/XMENU 才是 ReadSelect() → do_select() 真的進板；mbbsd/board.c:1902
 // 的看板列表 s 只會移動游標，不可當終點）再跳。
 // ---------------------------------------------------------------------------
+// #544: the key that closes the Q post-info box goes out with `s<board>` in one
+// send, so the step must tell that box from the target board's entry screen.
+describe("the board jump sent with the post-info box's closing key", () => {
+  const frame = (lines, { last = "", kind = "prompt", curY = 23 } = {}) => {
+    const rowTexts = new Array(24).fill("");
+    for (const [row, text] of Object.entries(lines)) rowTexts[row] = text;
+    rowTexts[23] = last;
+    return facts(kind, { rowTexts, curY });
+  };
+  // bbs.c#view_postinfo: the frame, then the rows it prints inside it.
+  const box = (...content) => ({
+    10: "┌─────────────────────────────────────┐",
+    ...Object.fromEntries(content.map((text, i) => [11 + i, text])),
+    [11 + content.length]: "└──────────────────────── [再按 Q 切換價格列表]  ─┘"
+  });
+  const CODE = "│ 文章代碼(AID): #1gKF7GO4 (C_Chat) [ptt.cc] [閒聊] 測試                  │";
+  const URL = "│ 文章網址: https://www.ptt.cc/bbs/C_Chat/M.1783270974.A.0CD.html        │";
+  const PRICE = "│ 這一篇文章值 0 Ptt幣                                                    │";
+  const NOTE = { 3: "  歡迎來到 Android 看板" };
+
+  function jumped() {
+    const h = makeHarness();
+    h.nav.start("1gIeu-3A", "Android");
+    answerOriginInfo(h.queue, "1gKF7GO4");
+    expect(h.sent[1]).toBe(" sAndroid\r\f");
+    return h;
+  }
+
+  for (const [what, screenFacts, key] of [
+    ["a 進板畫面 with pressanykey", frame(NOTE, { last: PRESS_ANY_KEY_ROW, kind: "transient" }), "\x1b[D\f"],
+    ["a footerless 進板畫面", frame(NOTE), "\x1b[D\f"],
+    ["the poll question", frame({ 0: "本看板正在進行以下投票：", 2: "(1) 板規修訂意見調查", 22: "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : " }, { curY: 22, kind: "transient" }), "\x03\f"],
+    ["a 進板畫面 drawing a frame of its own", frame({ 2: "┌──────┐", 3: "│ 板規 │", 4: "└──────┘" }, { last: PRESS_ANY_KEY_ROW, kind: "transient" }), "\x1b[D\f"]
+  ]) {
+    test(`${what} is answered and the jump goes on`, () => {
+      const h = jumped();
+      settle(h.queue, screenFacts);
+      expect(h.sent[2]).toBe(key);
+      settle(h.queue, facts("clean-list", { boardName: "Android" }));
+      expect(h.sent[3]).toBe("#1gIeu-3A\r\f");
+    });
+  }
+
+  for (const [what, screenFacts] of [
+    ["still up, waiting for its key", frame(box(CODE, URL, PRICE), { last: PRESS_ANY_KEY_ROW, kind: "transient" })],
+    ["closing: its pause cleared, the rows still there", frame(box(CODE, URL, PRICE))],
+    ["half drawn, the code line only", frame({ 10: "┌─────┐", 11: CODE })],
+    ["of an article without a code", frame(box("│", "│ 本文章不提供文章網址", PRICE), { last: PRESS_ANY_KEY_ROW, kind: "transient" })],
+    ["of an anonymous article", frame(box("│", "│ 匿名文章"))],
+    ["of an article with no price", frame(box("│", "│ 特殊文章，無價格記錄"))],
+    ["of a petition", frame(box("│", "│ 投票限制(需先滿足發文限制): 無 "))],
+    ["of a board with ratings", frame(box("│", "│ 價值:無  留言:3  推:1  噓:0"))],
+    ["drawn over a frame the article drew", frame({ 2: "┌──────┐", 3: "│ 圖表 │", 4: "└──────┘", ...box("│", "│", PRICE) })]
+  ]) {
+    test(`the post-info box ${what} is never taken for the 進板畫面`, () => {
+      const h = jumped();
+      settle(h.queue, screenFacts);
+      settle(h.queue, screenFacts);
+      expect(h.sent).toHaveLength(2);
+      expect(h.nav.active).toBe(true);
+    });
+  }
+});
+
 describe("AidNavigation 非 READING context（站內信／精華區）", () => {
   const ESC_LEFT = "\x1b[D\f";
 

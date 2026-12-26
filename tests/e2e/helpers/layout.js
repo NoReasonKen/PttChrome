@@ -146,6 +146,23 @@ async function waitForModalSettled(page, { timeout = 20000 } = {}) {
     .toBe(true);
 }
 
+// Wait until the phone's bottom sheet (`data-sheet="<key>"`) stands at the place
+// it slides up to. Playwright's tap() does not wait for that: it takes an element
+// for stable once two frames in a row show it in one place, and the sheet stays
+// below the screen for a few frames before its 200 ms slide starts. On a loaded
+// machine that check falls on those frames, the tap goes where the button is a
+// moment later, and the browser gives the click to what is under the finger by
+// then: the gap between two buttons, or the next button. The menu items
+// (`.mobileSheetItem`) keep such a tap by themselves; a sheet's other buttons and
+// labels do not. A test about that tap itself holds the slide instead
+// (offline/mobile_sheet_tap.offline.spec.js).
+async function waitForSheetSettled(page, sheetKey, { timeout = 20000 } = {}) {
+  await expect(
+    page.locator(`.mobileSheetContent:has([data-sheet="${sheetKey}"])`),
+    `the ${sheetKey} sheet has slid up`
+  ).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)', { timeout });
+}
+
 // The stable rect of the reading area a finger can drag: the comment bar covers
 // the article's foot, so the rect ends at its top edge.
 async function readingRect(page, selector = '.main') {
@@ -641,5 +658,6 @@ module.exports = {
   waitPreviewsSettled,
   waitRectStable,
   waitForModalSettled,
+  waitForSheetSettled,
   waitScrollStable,
 };

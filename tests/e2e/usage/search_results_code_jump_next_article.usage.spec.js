@@ -30,7 +30,7 @@ const {
   watchFor, watched, readerSees, pageSees, appBar, listRests, quiet
 } = require('../helpers/phone_ptt');
 const { touchDrag } = require('../helpers/real_input');
-const { readingRect } = require('../helpers/layout');
+const { readingRect, waitForSheetSettled } = require('../helpers/layout');
 const { BOUNDS, LATENCY_MS } = require('./journey');
 const { expectBackShown } = require('./back_shown');
 const { articleTitle, articleBodyText, expectArticle } = require('./article_journeys');
@@ -81,9 +81,8 @@ test('search results: an article code followed from a result and back, then the 
   // Title search from the toolbar's search sheet.
   await tapAt(page, page.locator('#mobileToolbar [data-key="__search"]'));
   const sheet = page.locator('[data-sheet="search"]');
-  await expect(sheet).toBeVisible();
-  // The sheet slides up: a finger taps its controls once they stand still
-  // (Playwright's tap waits for that, then taps with the touchscreen).
+  // The sheet slides up: a finger taps its controls once they stand still.
+  await waitForSheetSettled(page, 'search');
   await sheet.locator('.searchKindItem:has(input[value="title"]) label').tap();
   await sheet.locator('input[name="searchKeyword"]').fill(WORDS);
   await watchFor(page, 'results', resultsShow, { arg: RESULTS, max: BOUNDS.OPEN_MS + 5000 });
