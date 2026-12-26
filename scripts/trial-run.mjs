@@ -32,7 +32,8 @@ export const trialTiming = {
   githubSlot: 10,
   pollMs: 20_000,
   appearMs: 3 * 60_000,
-  deadlineMs: 60 * 60_000,
+  // Above the longest job timeout of trial.yml (120 min, the stress jobs), plus its start.
+  deadlineMs: 135 * 60_000,
 };
 const maxJobs = 5;
 const maxOfflineJobs = 3;
@@ -229,6 +230,8 @@ function jobFailures(repo, failed, io) {
     let errors = [];
     try { errors = JSON.parse(answer.stdout); } catch { /* only the step is known */ }
     errors = errors.filter(item => item.annotation_level === "failure" && !/^Process completed with exit code/.test(item.message));
+    // A stress run stopped at its time limit first: it explains what failed around it.
+    errors.sort((a, b) => /^Time limit reached/.test(b.message) - /^Time limit reached/.test(a.message));
     for (const { title, message } of errors.slice(0, 10)) {
       lines.push(`${job.name}: ${title ? `${title} - ` : ""}${firstError(message)}`.slice(0, 300));
     }
