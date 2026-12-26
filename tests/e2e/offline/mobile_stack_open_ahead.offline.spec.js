@@ -147,7 +147,7 @@ async function reveal(page, name, { limits = false } = {}) {
   await shows(page, name);
   await expect.poll(() => heldAnswers(page), 'PTT was sent the Back').toBeGreaterThan(0);
   // The page left has slid out.
-  await expect.poll(() => page.evaluate(() => window.__app.articleGestures.exitTimer)).toBe(null);
+  await expect.poll(() => page.evaluate(() => !!window.__app.articleGestures.exitSlide)).toBe(false);
 }
 const tap = (page, at) => page.touchscreen.tap(at.x, at.y);
 

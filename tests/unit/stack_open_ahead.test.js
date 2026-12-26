@@ -70,7 +70,7 @@ function back({ opens = 'page', run = null } = {}) {
   ] };
   stack.captured = [{ kind: PAGE.HOME, board: 'Topics', layer: home }, { kind: PAGE.ARTICLE_LIST, board: 'Topics', layer: list }];
   const gestures = core.articleGestures = Object.assign(Object.create(ArticleGestures.prototype), {
-    core, stack, entry: null, opening: null, track: null, root: null, exitTimer: null, exitOwner: null, exitLevel: PAGE.ARTICLE,
+    core, stack, entry: null, opening: null, track: null, root: null, exitSlide: null, exitOwner: null, exitLevel: PAGE.ARTICLE,
     update() {}, _updateSwipeable() {}, _awaitPtt: next => next(), _sendBack: level => { sends.push(level); return true; }
   });
   gestures._ensureExit();

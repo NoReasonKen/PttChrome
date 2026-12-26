@@ -60,7 +60,7 @@ export class OpeningPage extends SlidingPage {
   }
 
   end() {
-    clearTimeout(this.timer);
+    this._dropSlideEnd();
     this.held = false;
     releaseSurfaces(this.surfaces);
     this.underlay.remove();
