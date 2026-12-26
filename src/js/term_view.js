@@ -39,6 +39,7 @@ import { drawingGeometry } from './drawing_block';
 import { keyEventPredatesModalClose } from './modal_key_gate';
 import icon128 from '../icon/icon_128.png';
 import { MOUSE_CURSOR_URLS } from './mouse_cursors';
+import { articleBottomEdge } from './comment_bar';
 import { isAndroidApp, androidNotify } from './android_bridge';
 import { toolbarDiag, handoffState } from './toolbar_diag';
 import { inputPage, listScreenPageHolding, screenPageHolding } from './input_page';
@@ -3456,6 +3457,8 @@ TermView.prototype = {
   // article does with it: reverse reading, the jump-back landing, the over copy, the
   // footer mirror, the instance id and the flags on buf.
   accumulatePageLines: function() {
+    // PTT may show what it likes: these rows wait for the reader (easy_reading.js).
+    if (this.bbscore?.easyReading?.holdsRows?.()) return;
     // The bottom status-row overlay (#easyReadingLastRow) sits over the last grid row
     // (main.css: margin-top -(1em+10px), since `.main` is chh*rows+10 tall). Reserve one line of bottom padding so the article's last line can
     // scroll clear of it. Critical for a SHORT (single PTT-page) article whose RENDERED
@@ -3661,12 +3664,25 @@ TermView.prototype = {
   },
 
   // 給 renderer 的 enhance 覆寫：反向期間多帶接合點（tail 不編樓層、跨列掃描在 J
-  // 斷開、接合點畫標記，見 screen_annotations.computeAnnotations）。其餘時候就是
-  // 凍結常數 STABLE_ROWS，forward 路徑一字不變。
+  // 斷開、接合點畫標記，見 screen_annotations.computeAnnotations），讀到一半停下來時多帶
+  // 那一行提示（render/stop_line.js）。其餘時候就是凍結常數 STABLE_ROWS，forward 路徑
+  // 一字不變。
   _pageRenderOverrides: function() {
     var rv = this._reverse;
-    if (!rv) return STABLE_ROWS;
-    return { stableRows: true, reverseJunction: rv.junction };
+    var stopLine = this.bbscore?.easyReading?.stopLine?.();
+    if (!rv && !stopLine) return STABLE_ROWS;
+    var overrides = { stableRows: true };
+    if (rv) overrides.reverseJunction = rv.junction;
+    if (stopLine) overrides.stopLine = stopLine;
+    return overrides;
+  },
+
+  // Whether the reader sees the line where the text stopped.
+  stopLineInView: function() {
+    var main = this.mainDisplay;
+    return !!main && !!this.componentScreen?.stopLineInView?.({
+      top: main.getBoundingClientRect().top, bottom: articleBottomEdge(this.bbscore)
+    });
   },
 
   // Keep the first displayed offset for each accepted PTT page. It remains

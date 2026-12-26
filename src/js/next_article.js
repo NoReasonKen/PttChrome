@@ -46,7 +46,7 @@ import { recordFor } from './reading_record';
 import { HINT_ERROR } from './status_hint';
 import { SILENCE_MS, TICK_MS } from './ptt_line';
 import { i18n } from './i18n';
-import { COMMENT_BAR_HEIGHT } from './comment_bar';
+import { articleBottomEdge } from './comment_bar';
 import { CHUNK_CLASS } from '../render/screen_chunk';
 import { OpenOwner } from './open_owner';
 import { PAGE } from './page_stack';
@@ -1069,15 +1069,7 @@ NextArticle.prototype = {
     const main = view.mainDisplay;
     let inset = 0;
     if (main && typeof main.getBoundingClientRect === 'function') {
-      const bottom = main.getBoundingClientRect().bottom;
-      let clear = Math.min(bottom, window.innerHeight - (view.keyboardInset || 0));
-      const footer = view.lastRowDiv;
-      if (footer && typeof footer.getBoundingClientRect === 'function' && window.getComputedStyle(footer).display !== 'none')
-        clear = Math.min(clear, footer.getBoundingClientRect().top);
-      const bar = core.commentBar;
-      if (bar && bar.state && bar.state.visible)
-        clear = Math.min(clear, window.innerHeight - (bar.state.bottom || 0) - COMMENT_BAR_HEIGHT);
-      inset = Math.max(0, bottom - clear);
+      inset = Math.max(0, main.getBoundingClientRect().bottom - articleBottomEdge(core));
     }
     el.style.setProperty('--next-pull-up', Math.round(trailingBlankPx(this._mainContainer())) + 'px');
     el.style.setProperty('--next-bottom-inset', Math.round(inset) + 'px');

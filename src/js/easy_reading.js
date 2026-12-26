@@ -603,6 +603,9 @@ EasyReading.prototype._onChanged = function(e) {
   if (this._functionMode || listScreenPageHolding(this._core))
     return;
 
+  if (this.holdsRows() && this._termBuf.pageState === 3)
+    return;
+
   this._applyRowState(this._computeRowState());
 };
 
@@ -781,8 +784,26 @@ EasyReading.prototype._dropAsk = function() {
   this._awaiting?.cancel?.();
   this._awaiting = null;
   this._stopped = null;
+  this._heldRows = null;
   this._inFlightSig = null;
   this._inFlightKeys = null;
+};
+
+// Whether the article's rows, and how far they were read, stay as they are whatever
+// PTT shows: once the reader is told that PTT went silent, until readOn(); and while
+// the article is read again from its top, until PTT shows that top. It ends with the
+// rows it holds: another article, or a page put back, brings its own.
+EasyReading.prototype.holdsRows = function() {
+  const rows = this._heldRows;
+  return !!rows && rows.length > 0 && this._termBuf.pageLines === rows &&
+    (this._stopped === 'told' || !this._answered());
+};
+
+// The line at the place where the text stopped (render/stop_line.js), as long as
+// reading is stopped: at the gap once the end is all there, else below the last row.
+EasyReading.prototype.stopLine = function() {
+  if (this._stopped !== 'told' || !this.holdsRows()) return null;
+  return { text: i18n('reading_stopped'), at: this._view._reverse?.tailComplete ? 'gap' : 'end' };
 };
 
 // PTT shows a whole page other than the one the key was sent from.
@@ -799,10 +820,10 @@ EasyReading.prototype._cursorParked = function() {
 };
 
 // PTT has sent nothing at all since the key, or since its last byte, for as long as
-// any wait lasts (ptt_line.SILENCE_MS). Reading stops with one message; what is loaded
-// stays. _inFlightSig stays too, so the page shown again does not ask by itself, while
-// the answer, should it still come, reads on. Returns false when nothing was given up
-// (ptt_line.whenSilent).
+// any wait lasts (ptt_line.SILENCE_MS). Reading stops, and the text says where
+// (stopLine); a reader who waits there and does not see that line gets one message.
+// What is loaded stays as it is until the reader reads on, the answer still to come
+// included (holdsRows). Returns false when nothing was given up (ptt_line.whenSilent).
 EasyReading.prototype._answerSilent = function() {
   const core = this._core;
   this._awaiting = null;
@@ -820,14 +841,26 @@ EasyReading.prototype._answerSilent = function() {
     this._inFlightKeys = keys;
   }
   if (!this._enabled || this._functionMode || core.connectState === 2 || leavingArticle(core) ||
-      this._wireBusy() || core.listResize?.active) {
+      this._wireBusy() || core.listResize?.active ||
+      (this._reverse && !this._view?._reverse && this._view?._reverseResult === 'stitched')) {
     // What has the screen or the line speaks for itself, and wakes reading after it.
+    // An article read whole from both ends lacks nothing the reader could wait for.
     this._stopped = 'quiet';
     this._deferredPageDownKeys = PAGE_DOWN;
     return false;
   }
+  const waits = this._readerWaits();
   this._stopped = 'told';
-  this._view?.flashListHint?.(i18n('easyReading_silent'), 4000, HINT_ERROR);
+  this._heldRows = this._termBuf.pageLines;
+  this._drawHeldRows();
+  if (waits && !this._view?.stopLineInView?.())
+    this._view?.flashListHint?.(i18n('easyReading_silent'), 4000, HINT_ERROR);
+};
+
+// The rows loaded, with the line where they stop or without it.
+EasyReading.prototype._drawHeldRows = function() {
+  const rows = this._termBuf.pageLines;
+  if (rows?.length) this._view?.renderArticleRows?.(rows);
 };
 
 // What asks PTT again once reading has stopped (askAgain), or null.
@@ -848,13 +881,27 @@ EasyReading.prototype.readingStopped = function() {
   return this._stopped === 'told' && !!this._enabled && !this._functionMode && !!this._askAgain();
 };
 
-// Reads on where PTT went silent. Returns whether PTT was asked.
+// Reads on where PTT went silent. Returns whether it does.
 EasyReading.prototype.readOn = function() {
   const again = this._askAgain();
   if (!again || !this._enabled || this._functionMode) return false;
+  const rows = this.holdsRows() ? this._termBuf.pageLines : null;
+  if (rows && this._answered()) {
+    // PTT shows the page by now. A line of it would be answered with nothing at all
+    // (P4), so the page is taken from the screen, and reading goes on from it.
+    this._dropAsk();
+    this._termBuf.prevPageState = 3;
+    this._forceRepaint();
+    return true;
+  }
   // Still the page the first key was sent from: that is what an answer changes.
   const sig = this._inFlightSig;
-  return again.keys ? this._ask(again.keys, sig) : this._seekLine(again.line, sig);
+  if (!(again.keys ? this._ask(again.keys, sig) : this._seekLine(again.line, sig))) return false;
+  if (rows) {
+    if (again.keys === HOME) this._heldRows = rows;
+    this._drawHeldRows();
+  }
+  return true;
 };
 
 // The page PTT has been asked for and has not shown yet, or null.
@@ -862,11 +909,15 @@ EasyReading.prototype.textAsked = function() {
   return this._answered() ? null : this._awaiting;
 };
 
-// Whether the reader waits for that page (slow_hint.js): at the end of what is
-// loaded, on the way back to a line further down, or on the way to the article's end.
+// Whether the reader waits for that page (slow_hint.js).
 EasyReading.prototype.waitsForText = function() {
-  if (!this._enabled || !this.startedEasyReading || this._functionMode ||
-      leavingArticle(this._core) || !this.textAsked()) return false;
+  return !!this._enabled && !!this.startedEasyReading && !this._functionMode &&
+    !leavingArticle(this._core) && !!this.textAsked() && this._readerWaits();
+};
+
+// Whether the reader is where the next page shows: at the end of what is loaded, on
+// the way back to a line further down, or on the way to the article's end.
+EasyReading.prototype._readerWaits = function() {
   if (this._pendingScrollRestore) return true;
   if (this._reverse) return !this._view._reverse?.tailComplete;
   const { mainDisplay: shown, chh } = this._view;
@@ -890,6 +941,7 @@ EasyReading.prototype._maybeSendPageDown = function(keys) {
     this._deferredPageDownKeys = keys || PAGE_DOWN;
     return 'blocked';
   }
+  if (this.holdsRows()) return 'held';
   // 線路上有別人的交易：這一次請求**延後**，不是丟棄。決策連跑都不跑，所以
   // 不會留下一筆「送出去了」的假紀錄：它會讓這一頁一直等一個沒人問過的回應（見
   // onWireIdle）。
@@ -978,13 +1030,16 @@ EasyReading.prototype._requestReverse = function() {
   if (this._termBuf.changed && typeof this._termBuf.notify === 'function')
     this._termBuf.notify();
   if (!this._enabled || this._functionMode || !this.startedEasyReading) return false;
-  if (this._reverse || this.easyReadingReachedPageEnd) return false;
+  // Already on the way to the end: PTT went silent there, or answers yet.
+  if (this._reverse) return this.readOn();
+  if (this.easyReadingReachedPageEnd) return false;
   if (this._termBuf.easyReadingHealInFlight) return false;
   const view = this._view;
   if (!view || typeof view.beginReverse !== 'function' || view._accEndRow == null)
     return false;
   const status = this._currentPageStatus();
-  if (!status || status.pagePercent >= 100) return false;
+  // At PTT's last page there is no way to go, unless that page is not taken yet.
+  if (!status || (status.pagePercent >= 100 && !this.holdsRows())) return false;
   this._reverse = { phase: 'requested', reseeks: 0, reseekFor: null, followBottom: true };
   // 已經掛著的 seekBack realign 就作廢：反向讀取自己會把指標帶到該去的地方。
   this._termBuf.easyReadingSeekBack = null;
@@ -1302,10 +1357,9 @@ EasyReading.prototype._seekLine = function(line, sig = this._currentPageSignatur
 // when there is no accumulated position to seek back to.
 EasyReading.prototype._healFromTop = function() {
   console.log('easy reading: lost page detected, re-reading from the top');
-  // **先送再拆**（2026-09-20）：下面那一串會清掉 pageLines，而被下游閘門吞掉的 Home
-  // 沒有人會再送一次 ⇒ 只剩一片空白畫面，永遠回不來（原本 `_healGap` 檔頭把這個
-  // 情境列為「不能往下走」的理由）。送出是同步的、回應不可能在本函式返回前被解析，
-  // 所以顛倒順序沒有競態，而且把那個最壞情況整個消掉。
+  // **先送再拆**（2026-09-20）：下面那一串會丟掉行號基準，而被下游閘門吞掉的 Home
+  // 沒有人會再送一次。送出是同步的、回應不可能在本函式返回前被解析，所以顛倒順序沒有
+  // 競態。已載入的列留在畫面上，等第一頁到了才整篇換掉（holdsRows、pendingReset）。
   // 旗標留著 ⇒ 下一次 settle 會再試一次（與 `_healAtLine` 的失敗路徑同規）。
   const sig = this._currentPageSignature();
   if (!this._send(HOME)) {  // KEY_HOME → mf_goTop
@@ -1316,13 +1370,12 @@ EasyReading.prototype._healFromTop = function() {
   this._noteAsked(HOME, sig);
   this._healHomeUsed = true;  // AFTER the reset — this article's Home budget is spent
   this._termBuf.easyReadingHealInFlight = false;
-  this._termBuf.pageLines = [];
+  this._heldRows = this._termBuf.pageLines;
   this._termBuf.easyReadingPendingReset = true;
   this._termBuf.prevPageState = 0;
   if (this._view) {
     this._view._accEndRow = null;
     this._view._lastAccumulatedSig = null;
-    if (this._view.mainDisplay) this._view.mainDisplay.scrollTop = 0;
   }
 };
 
@@ -1387,6 +1440,7 @@ EasyReading.prototype._onScreenSettled = function() {
     this._teardownAccumulationOffArticle();
     return;
   }
+  if (this.holdsRows()) return;
   // P1 violated on the last accumulate → a page was lost; nothing else matters.
   if (this._termBuf.easyReadingGapDetected) {
     this._healGap();
@@ -1772,6 +1826,7 @@ EasyReading.prototype._onViewUpdated = function(e) {
   if (this._core.articleComparison?.hidesFrames) return;
   if (this._core.articleResize?.pump()) return;
   if (TRACE) console.log('view update');
+  if (this.holdsRows()) return;
   // accumulatePageLines (which just ran inside view.update()) may have found a lost
   // page — handle that before anything else, it invalidates the whole transaction.
   if (this._enabled && !this._functionMode && this._termBuf.easyReadingGapDetected) {

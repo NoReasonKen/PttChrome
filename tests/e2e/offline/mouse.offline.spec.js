@@ -50,9 +50,13 @@ const article = findCassette('article');
 // 真正的翻頁量從來沒被驗過。素材短到貼著 `_scrollBy` 的下界時，任何幾十 px 的版面
 // 抖動都會讓它靜默回 false（PageDown 什麼都不做，且 _kickPageDown 在 100% 時不送
 // byte ⇒ 連「0 byte」斷言都還是綠的）。細節見 docs/offline-replay-testing.md。
-const longArticle = findCassettes('article').sort(
-  (a, b) => (b.meta.pages || 0) - (a.meta.pages || 0)
-)[0];
+//
+// Only a recording that ends at the article's last page: one with an 'end' step
+// (stock-end) leaves the last Page Down unanswered for good, so reading stops after
+// PTT's silence (4.5 s) and End asks PTT again, as it should.
+const longArticle = findCassettes('article')
+  .filter((c) => !c.steps.some((s) => s.on === 'end'))
+  .sort((a, b) => (b.meta.pages || 0) - (a.meta.pages || 0))[0];
 
 // 「現場不存在」只在逆境圖片情境（慢／404／混合）下成立：cache 情境圖片秒回、素材固定，
 // 現場一定在。從渲染結果決定 skip 的話，渲染一退化這條就變 skip、CI 照綠 ⇒ cache 下改成斷言。
@@ -1235,6 +1239,7 @@ test.describe('滑鼠（離線重放）', () => {
       // 行內預覽帶進視野 ⇒ 掛載 ⇒ 長頁再長高 ⇒ 事後量到的 maxScroll 必定大於 End
       // 執行時的值，拿它比就永遠差一截（實測：長素材在一般桶下就會紅）。長高是
       // 延遲載入的副作用，不屬於 End 的語意。
+      expect(await page.evaluate(() => window.__app.easyReading.easyReadingReachedPageEnd), '文章已經讀完').toBe(true);
       const beforeEnd = await scrollGeometry(page);
       const end = { x: await colX(page, 40), y: await rowY(page, 23) };
       expect(await clickEdgeRegion(page, end, 'end')).toBe('');
