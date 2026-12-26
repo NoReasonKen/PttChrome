@@ -376,7 +376,8 @@ Wait for stable layout when it is a setup condition for an unrelated assertion.
 For a bug triggered during animation, preserve that timing in the regression:
 pause the actual CSS transition through the Web Animations API, send real
 browser input, and finish the transition between the relevant input events.
-See `offline/mobile_sheet_tap.offline.spec.js`. A resolved Playwright `tap()`
+See `offline/mobile_sheet_tap.offline.spec.js`; for a bottom sheet,
+`helpers/sheet_entrance.js` does the holding. A resolved Playwright `tap()`
 does not prove which action the browser's final click activated; assert the
 intended action and that neighboring actions did not run. Waiting for the
 animation to finish before input would remove this failure window.
