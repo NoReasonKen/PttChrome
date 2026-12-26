@@ -563,6 +563,83 @@ describe('the page a jump to a missing article left stays', () => {
   });
 });
 
+// The same for what is no jump (#546): an answer given up on the way to a page
+// leaves the page it was asked from shown, over a stand-in of another kind.
+describe('a page kept shown over a stand-in', () => {
+  const layerOf = () => ({ show: vi.fn(), hide: vi.fn(), destroy: vi.fn(), notOpened: vi.fn(), fitViewport: () => true, el: new EventTarget() });
+  const HOME = { kind: PAGE.HOME, board: 'Test', layer: true, address: { kind: 'home' } };
+  const LIST = { kind: PAGE.ARTICLE_LIST, board: 'Test', address: { kind: 'articleList', board: 'Test', anchor: null } };
+  const LOCAL = { kind: 'local', board: 'Test', kept: true };
+
+  function keptShown(options = {}) {
+    const { core, ends } = fakeCore();
+    Object.assign(core.view, { flashListHint: () => {}, setListLoading: () => {} });
+    const stack = new NavigationStack(core);
+    const home = layerOf();
+    stack.stack = { pages: [HOME, LIST] };
+    stack.captured = [{ kind: PAGE.HOME, board: 'Test', layer: home }];
+    const captured = stack.pending = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: layerOf(), title: 'Test' };
+    const parts = { present: vi.fn(), send: vi.fn(() => true), finish: vi.fn(), follow: vi.fn(() => true) };
+    const kept = stack.keepShown(captured, { board: 'Test', standIn: LOCAL, ...parts, ...options });
+    return { core, ends, stack, captured, home, kept, ...parts };
+  }
+
+  test('without a way back of its own it is the page PTT\'s Back leads to', () => {
+    const { stack, captured, home, kept, present, send } = keptShown();
+    expect(kept).toBe(true);
+    expect(present).toHaveBeenCalledWith(captured.layer, 'Test', undefined);
+    expect(send).toHaveBeenCalledExactlyOnceWith(null, true);
+    expect(captured.layer.notOpened).toHaveBeenCalled();
+    expect(captured).not.toHaveProperty('jumpBack');
+    expect(stack.handoff).toMatchObject({ level: 'local', target: PAGE.ARTICLE_LIST, board: 'Test', stalled: false });
+    expect(stack.stack.pages).toEqual([HOME, { ...LIST, layer: true }, expect.objectContaining(LOCAL)]);
+    // A further Back leaves the page kept, as any page Back revealed.
+    expect(stack.nextReveal().layer).toBe(home);
+  });
+
+  test('the stand-in goes once PTT presents the page', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const { core, stack, captured, finish } = keptShown();
+      captured.layer.alignReal = vi.fn();
+      Object.assign(core.buf, { pageState: 2 });
+      core.listSession = { state: 'active', _boardName: 'Test' };
+      stack.pagePresented(PAGE.ARTICLE_LIST);
+      vi.advanceTimersByTime(1000);
+      expect(stack.handoff).toBeNull();
+      expect(finish).toHaveBeenCalledOnce();
+      expect(captured.layer.alignReal).toHaveBeenCalledOnce();
+      expect(stack.stack.pages.map(page => page.kind)).toEqual([PAGE.HOME, PAGE.ARTICLE_LIST]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('PTT\'s Back waits for what `waitFor` names, the page staying live meanwhile', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      let settled;
+      const { stack, kept, send } = keptShown({ waitFor: [next => { settled = next; }] });
+      expect(kept).toBe(true);
+      vi.advanceTimersByTime(1000);
+      expect(send).not.toHaveBeenCalled();
+      expect(stack.handoff.takesActions()).toBe(true);
+      settled();
+      vi.advanceTimersByTime(1);
+      expect(send).toHaveBeenCalledExactlyOnceWith(null, true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a way back not sent keeps nothing', () => {
+    const { stack, finish, kept } = keptShown({ send: vi.fn(() => false) });
+    expect(kept).toBe(false);
+    expect(stack.handoff).toBeNull();
+    expect(finish).toHaveBeenCalled();
+  });
+});
+
 // A jump by code opened an article from an article list (#478): the list left
 // opened nothing, so its selected row stays as it was. Only the article
 // itself shows read, when it is of the list's own board.
