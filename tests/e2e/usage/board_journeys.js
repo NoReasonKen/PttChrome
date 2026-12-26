@@ -4,7 +4,7 @@
 // Back, pull to refresh), each checked against what the reader must see.
 const { expect } = require('./fixtures');
 const {
-  MAIN, readerSees, shownRows, topRow, appBar, boardCard, cardWith, tapCard, swipeList, listRests,
+  MAIN, VIEW, readerSees, shownRows, topRow, appBar, boardCard, cardWith, tapCard, swipeList, listRests,
   androidBack, holdPtt, releasePtt, heldAnswers, watchFor, watched, pttRows, pttWhere, expectContiguous, quiet
 } = require('../helpers/phone_ptt');
 const { BOUNDS } = require('./journey');
@@ -94,9 +94,14 @@ const leaving = async page => ({ sees: await readerSees(page), top: await topRow
 
 // The reader moves the list a little down with a slow drag (about three
 // rows), so a Back must also bring back where they were, not only which list.
+// The finger rests before it lifts: a drag that flung on would leave the row
+// tapped next above the screen.
 async function scrollALittle(page) {
-  await swipeList(page, -160, { steps: 20 });
+  await swipeList(page, -160, { steps: 20, restMs: 100 });
   await listRests(page);
+  // A list that fits the screen (分類看板 here) has nowhere to go.
+  const view = await page.locator(VIEW).evaluate(v => ({ top: v.scrollTop, room: v.scrollHeight - v.clientHeight }));
+  if (view.room > 0) expect(view.top, 'the list moved').toBeGreaterThan(0);
 }
 
 // A board wholly on screen, near the middle of what the reader sees: a row

@@ -4,6 +4,7 @@ const { bootOffline, waitScreenSettled, waitConnected } = require('./replay');
 const { bootGestureArticle, revealArticleDrawer, beginArticleTouch } = require('./article_gestures');
 const { nextFrames } = require('./real_input');
 const { MAIN, recordHints, recordedHints } = require('./stack_routes');
+const { traceNote } = require('./ptt_trace');
 
 // Controlled PTT boundary, derived from upstream read.c select_read,
 // read_cmd_quit, read_loader and bbs.c view_postinfo. The actual application,
@@ -296,6 +297,9 @@ async function installNestedServer(page, session) {
       // with 1; Ctrl-C clears it and the article comes back, Enter plays it).
       // A movie that ends or is stopped shows the article again, a long one
       // at `movieStopLine` (where its last frame was) or its top.
+      // A movie stays on its last frame while this is set, and ends once a test
+      // clears it: after the page has shown that frame.
+      movieHoldLast: false,
       articleMovie: 'movie', movieFrame: 0, movieFrames: 4, movieFrameMs: 300, movieChoices: [],
       movieStopLine: null, movieAnswer: '',
       // Ctrl-W / Ctrl-Y on the list (bbs.c#whereami, #293): the board's place in
@@ -537,6 +541,7 @@ async function installNestedServer(page, session) {
       movieTimer = setTimeout(() => {
         movieTimer = null;
         if (state.surface !== 'articleMovie') return;
+        if (state.movieHoldLast && state.movieFrame >= state.movieFrames) return playMovie();
         if (state.movieFrame >= state.movieFrames) stopMovie();
         else state.movieFrame++;
         app.onData(frame());
@@ -1454,7 +1459,52 @@ async function tapShortcut(page, key) {
   await page.locator(`[data-article-shortcut="${key}"]`).tap();
 }
 
+// For a tap on a search result that does not open: puts into the failure trace
+// (helpers/ptt_trace.js) what decides where each tap goes and the list did not
+// say, at the time the browser delivered it. Its listeners are added before the
+// app's, which may consume the event; `boot` loads the app.
+async function noteSearchTaps(page, boot) {
+  await page.addInitScript(() => {
+    const note = event => {
+      const app = window.__app;
+      const target = event.target;
+      app?.debugRecorder?.log('tap.' + event.type, {
+        trusted: event.isTrusted, connected: target?.isConnected,
+        author: target?.closest?.('[data-list-author]')?.dataset.listAuthor,
+        layer: !!target?.closest?.('[data-stack-layer], .stackUnderlay'),
+        selectionCollapsed: window.getSelection().isCollapsed,
+        modal: app.modalShown, contextMenu: app.contextMenuShown,
+        page: app.buf.pageState, queue: app.commandQueue.inFlightKind, entry: app.articleGestures.entry?.state
+      });
+    };
+    for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'click']) window.addEventListener(type, note, true);
+  });
+  await boot();
+  await page.evaluate(() => {
+    const app = window.__app;
+    const onClick = app.listSession.onMouseClick;
+    app.listSession.onMouseClick = function (row, col) {
+      app.debugRecorder?.log('listClick', { row, col });
+      return onClick.call(this, row, col);
+    };
+  });
+}
+
+// Where the controlled PTT is when a test fails, and what the reader is shown:
+// call from an afterEach.
+async function noteSearchFailure(page, testInfo) {
+  if (testInfo.status === testInfo.expectedStatus) return;
+  const state = await page.evaluate(() => ({
+    surface: window.__shortcutServer?.state.surface,
+    article: window.__shortcutServer?.state.open?.body,
+    modal: window.__app.modalShown,
+    text: document.querySelector('.main:not([data-stack-layer]) #mainContainer')?.textContent.slice(0, 150)
+  })).catch(() => null);
+  if (state) traceNote(page, state);
+}
+
 module.exports = {
+  noteSearchTaps, noteSearchFailure,
   bootShortcutSearch, searchAuthor, nativeBack, openSearchResult, visibleText, waitSearchResults, hinted,
   bootNestedShortcutSearch, nestedSessionAfterLogin, waitArticle, waitList, waitIdle, waitListAtRest, tapShortcut, topLine, readToMiddle,
   tapCard, disconnectAndReconnect

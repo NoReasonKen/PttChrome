@@ -12,9 +12,8 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootThreadBoard, listActive, sent } = require('../helpers/thread_jump');
-const { revealArticleDrawer, beginArticleTouch } = require('../helpers/article_gestures');
+const { revealArticleDrawer, beginArticleTouch, noteSlideEnds } = require('../helpers/article_gestures');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
-const { startTrace, attachTrace } = require('../helpers/debug_trace');
 
 const MAIN = '.main:not([data-stack-layer])';
 const NOT_FOLLOWED = /PTT 沒有跟著|PTT did not follow/;
@@ -82,14 +81,13 @@ async function endsOnList(page, list, sentBefore) {
 // Reading the board, an article and its author's results takes most of the
 // default minute on a loaded runner, before the Back these cases are about.
 test.describe.configure({ timeout: 120000 });
-test.afterEach(({ page }, testInfo) => attachTrace(page, testInfo));
 
 for (const [listName, list] of Object.entries(LISTS)) {
   test(`Back while the next article opens from ${listName}: PTT's second answer arrives as the slide ends`, async ({ page }) => {
     await list.read(page);
     await idle(page);
     await recordHints(page);
-    await startTrace(page);
+    await noteSlideEnds(page);
     await asSlideEnds(page);
     // One step in the page, as the open gives up on a key PTT leaves without an
     // answer: PTT's answers are let through until the row's jump, and that one
@@ -127,7 +125,7 @@ test('a swipe right on the next article\'s veil: PTT\'s second answer arrives as
   await list.read(page);
   await idle(page);
   await recordHints(page);
-  await startTrace(page);
+  await noteSlideEnds(page);
   await asSlideEnds(page);
   const sentBefore = await page.evaluate(async () => {
     const app = window.__app;
@@ -166,7 +164,7 @@ test('Back from an article held after its next one was gone: a redraw arrives as
     for (const a of window.__threadServer.articles) if (a.num > 1185) a.author = 'erin';
   });
   await recordHints(page);
-  await startTrace(page);
+  await noteSlideEnds(page);
   await asSlideEnds(page);
   await page.evaluate(() => { window.__app.nextArticle.openFromPull(); });
   await expect.poll(() => page.evaluate(() => window.__app.articleHold.held && !window.__app.nextArticle.opening)).toBe(true);

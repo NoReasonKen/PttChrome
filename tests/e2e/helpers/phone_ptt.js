@@ -1452,13 +1452,15 @@ async function tapCard(page, card) {
 }
 
 // Swipe the list with a finger: `dy` < 0 moves the content up (reading on
-// down the list), > 0 down. Many `steps` = a slow drag; few = a fling.
-async function swipeList(page, dy, { steps = 12 } = {}) {
+// down the list), > 0 down. Many `steps` = a slow drag; few = a fling. Either
+// may fling on, as far as the timing of its events makes it; `restMs` keeps the
+// finger still that long before lifting, so the list stops where the finger does.
+async function swipeList(page, dy, { steps = 12, restMs = 0 } = {}) {
   const r = await page.locator(VIEW).boundingBox();
   const x = r.x + r.width / 2;
   const from = dy < 0 ? r.y + r.height - 40 : r.y + 40;
   const to = Math.max(r.y + 5, Math.min(r.y + r.height - 5, from + dy));
-  await touchDrag(page, { x, y: from }, { x, y: to }, steps);
+  await touchDrag(page, { x, y: from }, { x, y: to }, steps, { restMs });
   return to - from;
 }
 const flingList = (page, dy) => swipeList(page, dy, { steps: 3 });

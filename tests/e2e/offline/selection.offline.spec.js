@@ -13,6 +13,7 @@ const ptt = require('../helpers/ptt');
 const { installReplay, waitConnected, feedRaw, waitScreenSettled } = require('../helpers/replay');
 const { waitClickSettled, nextFrames } = require('../helpers/real_input');
 const { openLongArticle } = require('../helpers/pmore_long_article');
+const { traceRecords } = require('../helpers/ptt_trace');
 
 const WORD = 'SELECTSMOKE';
 
@@ -330,4 +331,21 @@ test.describe('選取文字（offline）', () => {
       expect(missing, `複製結果缺 ${missing.length} 行（長度 ${text.length}），前幾行：${missing.slice(0, 10)}`).toEqual([]);
     });
   }
+});
+
+// Here because this is the one file Firefox runs; the rest of the trace is
+// tested in harness.offline.spec.js.
+test('the failure trace (helpers/ptt_trace.js) works in this browser, across a reload too', async ({ page }) => {
+  await boot(page);
+  await feedLine(page, WORD);
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(async () => (await traceRecords(page)).map(r => r.tag)).toContain('sent');
+  await page.evaluate(() => window.__app.debugRecorder.log('beforeReload'));
+  await page.reload();
+  await waitConnected(page);
+  const records = await traceRecords(page);
+  expect(records.filter(r => r.tag === 'beforeReload')).toHaveLength(1);
+  expect(records.filter(r => r.tag === 'connected')).toHaveLength(2);
+  expect(records.filter(r => /^trace\./.test(r.tag))).toEqual([]);
+  expect(records.map(r => r.tag)).toEqual(expect.arrayContaining(['keydown', 'sent', 'data', 'settled']));
 });

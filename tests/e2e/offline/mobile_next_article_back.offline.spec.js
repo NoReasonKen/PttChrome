@@ -10,9 +10,8 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootThreadBoard, listActive, watchScreen, stopWatching, sent } = require('../helpers/thread_jump');
-const { revealArticleDrawer } = require('../helpers/article_gestures');
+const { revealArticleDrawer, noteSlideEnds } = require('../helpers/article_gestures');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
-const { startTrace, attachTrace } = require('../helpers/debug_trace');
 const { touchDrag } = require('../helpers/real_input');
 const { androidBack } = require('../helpers/phone_ptt');
 
@@ -78,13 +77,13 @@ const holdReplies = page => page.evaluate(() => {
     if (gate.open) deliver(data);
     else {
       gate.held.push(data);
-      window.__traceAdd?.('frame.held', { held: gate.held.length });
+      app.debugRecorder?.log('frame.held', { held: gate.held.length });
     }
   };
   gate.release = () => {
     if (gate.held.length) {
       deliver(gate.held.shift());
-      window.__traceAdd?.('frame.released', { held: gate.held.length });
+      app.debugRecorder?.log('frame.released', { held: gate.held.length });
     }
   };
   gate.openAll = () => {
@@ -135,8 +134,6 @@ const MOMENTS = {
   'while the veil fades': { fading: true }
 };
 
-test.afterEach(({ page }, testInfo) => attachTrace(page, testInfo));
-
 async function openThenBack(page, list, moment, back) {
   await page.exposeFunction('__pressBackKey', () => page.keyboard.press('ArrowLeft'));
   await list.read(page);
@@ -144,7 +141,7 @@ async function openThenBack(page, list, moment, back) {
   await page.locator('#t').focus();
   await idle(page);
   await recordHints(page);
-  await startTrace(page);
+  await noteSlideEnds(page);
   await holdReplies(page);
   await watchScreen(page);
   // The pull's open (pull_next_article: a release past the threshold).
@@ -227,7 +224,7 @@ async function backDuringOpen(page, list, wait, next) {
   await list.read(page);
   await idle(page);
   await recordHints(page);
-  await startTrace(page);
+  await noteSlideEnds(page);
   await holdReplies(page);
   expect(await page.evaluate(() => window.__app.nextArticle.openFromPull())).toBe(true);
   await wait(page, next);

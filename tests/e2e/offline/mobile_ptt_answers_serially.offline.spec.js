@@ -6,7 +6,7 @@
 // once, until what the reader asked for is there (src/js/slow_hint.js).
 const { test, expect } = require('@playwright/test');
 const { waitRectStable } = require('../helpers/layout');
-const { startTrace, attachTrace } = require('../helpers/debug_trace');
+const { traceRecords } = require('../helpers/ptt_trace');
 const {
   MAIN, bootPhonePtt, homeQuiet, cardWith, boardCard, tapCard, tapAt, swipeList, swipeUntil, scrollToEnd, topRow, shownRows,
   appBar, quiet, androidBack, stopHandoffLimit, setLatency, setSerial, setDelivery, visibleRows, holdPtt, releasePtt, sentCount, sentSince, pttWhere, readerSees, expectContiguous
@@ -79,13 +79,11 @@ const articleShows = (page, id) =>
   expect(page.locator(MAIN).first()).toContainText(`Body of article ${id} by`, { timeout: 25000 });
 
 test.beforeEach(({}, testInfo) => testInfo.setTimeout(120000));
-test.afterEach(({ page }, testInfo) => attachTrace(page, testInfo));
 
 async function boot(page, world, serial) {
   await bootPhonePtt(page, world);
   if (world.home) await homeQuiet(page, world.home.favorites.length);
   await quiet(page);
-  await startTrace(page);
   await noteHints(page);
   if (serial) await setSerial(page, serial);
 }
@@ -150,7 +148,10 @@ test('PTT takes 1 s for each answer: a board opens from a board list, and PTT fo
 // reaches the phone about once a second, all that came since together.
 const BEACONS = [1024, 1024, 922];
 const queueKind = page => page.evaluate(() => window.__app.commandQueue.inFlightKind);
-const failedSteps = page => page.evaluate(() => window.__trace.filter(({ tag }) => tag === 'queue.fail' || tag === 'pttLine.gaveUp'));
+// What the app writes to a debug recording when PTT says nothing for too long.
+const gaveUps = async page => (await traceRecords(page, 'pttLine.gaveUp')).map(({ text }) => JSON.parse(text));
+const failedSteps = async page => (await traceRecords(page))
+  .filter(({ tag }) => tag === 'queue.fail' || tag === 'pttLine.gaveUp');
 
 test('data reaches the phone once a second: an article tapped while older ones load opens, and Back shows the list as left', async ({ page }) => {
   await boot(page, LARGE);
@@ -285,8 +286,7 @@ test('PTT says nothing while the list loads ahead: no hint', async ({ page }) =>
   const before = await sentCount(page);
   await swipeUntil(page, 300, async () => (await sentCount(page)) > before, 'the list reads on');
   // The swipe rests only once the app stops waiting: the whole silence passed.
-  await expect.poll(() => page.evaluate(() => window.__trace
-    .filter(({ tag }) => tag === 'pttLine.gaveUp').map(({ step }) => step)))
+  await expect.poll(async () => (await gaveUps(page)).map(({ step }) => step))
     .toEqual([expect.stringMatching(/^prefetch/)]);
   expect((await topRow(page)).num, 'the reader has not reached its end').not.toBe((await shownRows(page))[0].num);
   expect(await seen(page)).toEqual([]);
@@ -336,7 +336,7 @@ test('PTT says nothing at all: one message after 4.5 s, the step and the silence
   await expect.poll(async () => (await hints(page)).length, { timeout: 15000 }).toBe(1);
   // The wait asked PTT for nothing more: PTT still has the keys to read.
   expect(await sentSince(page, before)).toHaveLength(1);
-  const gaveUp = await page.evaluate(() => window.__trace.filter(({ tag }) => tag === 'pttLine.gaveUp'));
+  const gaveUp = await gaveUps(page);
   expect(gaveUp).toHaveLength(1);
   expect(gaveUp[0].step).toBeTruthy();
   expect(gaveUp[0].silentMs).toBeGreaterThanOrEqual(4400);
