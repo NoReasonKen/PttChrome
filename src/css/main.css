@@ -999,6 +999,19 @@ html.commentBarShown #mainContainer::after {
   text-decoration-color: rgba(160, 160, 160, 0.7);
 }
 
+/* The app's line where a page's text stopped (render/stop_line.js): dim and small
+   like the next-article card, so it does not read as a row of PTT's. */
+.stopLine {
+  padding: 0.6em 1ch;
+  font-size: 0.7em;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: center;
+  color: #9a9a9a;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 /* 自動開影片：尺寸上限比照 .easyReadingImg（19em/39em），**必須有 max-height**——
    直式影片（如 480×854）在舊的固定 width:640px 下高度會撐到 1138px，遠超過視窗，
    而影片不像圖片能靠捲動一段段看，播放控制列被推到畫面外就沒法操作。
