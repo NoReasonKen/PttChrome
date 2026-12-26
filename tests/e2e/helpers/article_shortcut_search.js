@@ -296,6 +296,9 @@ async function installNestedServer(page, session) {
       // with 1; Ctrl-C clears it and the article comes back, Enter plays it).
       // A movie that ends or is stopped shows the article again, a long one
       // at `movieStopLine` (where its last frame was) or its top.
+      // A movie stays on its last frame while this is set, and ends once a test
+      // clears it: after the page has shown that frame.
+      movieHoldLast: false,
       articleMovie: 'movie', movieFrame: 0, movieFrames: 4, movieFrameMs: 300, movieChoices: [],
       movieStopLine: null, movieAnswer: '',
       // Ctrl-W / Ctrl-Y on the list (bbs.c#whereami, #293): the board's place in
@@ -537,6 +540,7 @@ async function installNestedServer(page, session) {
       movieTimer = setTimeout(() => {
         movieTimer = null;
         if (state.surface !== 'articleMovie') return;
+        if (state.movieHoldLast && state.movieFrame >= state.movieFrames) return playMovie();
         if (state.movieFrame >= state.movieFrames) stopMovie();
         else state.movieFrame++;
         app.onData(frame());
