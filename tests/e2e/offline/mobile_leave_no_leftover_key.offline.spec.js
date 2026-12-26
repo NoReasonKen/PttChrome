@@ -130,7 +130,7 @@ for (const [way, back] of Object.entries(WAYS)) {
     expect(await sentSince(page, from)).toEqual([]);
     await answerNext(page);
     await expect.poll(() => sentSince(page, from)).toContain(BACK);
-      expect(await sentSince(page, from)).toEqual([BACK]);
+    expect(await sentSince(page, from)).toEqual([BACK]);
     await answerAll(page);
     await waitList(page, FULL_LIST);
   });
@@ -172,8 +172,11 @@ test('PTT\'s message before the list shows as a notice, not lost to a page key o
   await openStillReading(page);
   await recordHints(page);
   await page.evaluate(() => { window.__shortcutServer.state.backPause = { kind: 'pause', message: '此文章已被刪除' }; });
+  const from = await sentCount(page);
   await nativeBack(page);
   await expect(LIST_LAYER(page)).toBeVisible();
+  // Until the Back has gone out, an answer makes the article ask for its next page.
+  await expect.poll(() => sentSince(page, from)).toContain(BACK);
   await answerAll(page);
   await waitList(page, FULL_LIST);
   expect(await recordedHints(page)).toContain('此文章已被刪除');

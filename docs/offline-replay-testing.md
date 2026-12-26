@@ -75,6 +75,11 @@ offline spec 遍歷所有 article cassette 逐卷守門。
 - **憑證優先序**：`tests/e2e/.ptt-creds.json`（gitignored，`{"user","pass"}`）> env `RECORD_ALLOW_LOGIN=1` + env `PTT_USER`/`PTT_PASS` > 否則強制 guest。
 - 頁數上限在 hook 內吞掉超額 `\x1b[6~`（無 race：pageLines 停在已 flush 的頁），控制素材大小/重放時長。
   實測 Stock 12 頁 ≈ cassette 27KB + fixture 44KB；不設上限的盤中閒聊可達 416 頁 / 2.6MB。
+- **A recording that stops before the article's last page never answers the last Page Down** (`stock-end`, and
+  `ezsoft-longpost` at its cap). After 4.5 s of that silence reading stops like with a silent PTT
+  (`docs/easy-reading.md`): the text ends with the app's line, a refresh, Page Down at the end or End asks PTT for
+  a line, and frames fed later do not change the page. A spec that checks keys, messages or later frames takes a
+  recording that ends at 100% (no `end` step) and waits for `easyReadingReachedPageEnd`.
 
 ### 隱私（公開 fork 必守）—— CONFIRMED 關鍵設計
 - **capture 是 article-scoped**：hook 裝在登入*之後*、Enter 前清空 `cur` → cassette/fixture 只含
