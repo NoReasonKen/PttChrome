@@ -116,6 +116,56 @@ test('a slide that never ends is put at its end, and what follows runs', async (
   expect(places).toEqual([300]);
 });
 
+// The browser may list a transition for longer than its `finished` says, up to its next
+// frame. Were it asked again from that promise alone, no frame would ever come and the
+// page would freeze (#543): this one is off the list once it was asked 1000 times.
+function listed(playState) {
+  const { node } = sliding({ length: 0 });
+  const motion = { transitionProperty: 'translate', playState, finished: Promise.resolve(), finish: vi.fn() };
+  const looks = vi.fn(() => (looks.mock.calls.length > 1000 ? [] : [motion]));
+  node.getAnimations = looks;
+  return { node, motion, looks };
+}
+
+test('a slide that is over holds nothing up, though the browser still lists it', async () => {
+  const { node, looks } = listed('finished');
+  const done = vi.fn();
+  afterTransition([node], SLIDE, done);
+  vi.advanceTimersByTime(SLIDE);
+  expect(done).toHaveBeenCalledTimes(1);
+  await heard();
+  expect(looks.mock.calls.length).toBeLessThan(5);
+});
+
+test('a slide that says it is over but goes on is looked at once a frame, and put at its end when too late', async () => {
+  const { node, motion, looks } = listed('running');
+  const done = vi.fn();
+  afterTransition([node], SLIDE, done);
+  vi.advanceTimersByTime(SLIDE);
+  await heard();
+  expect(looks.mock.calls.length).toBeLessThan(5);
+  expect(done).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(TRANSITION_LATE_MS);
+  expect(motion.finish).toHaveBeenCalledTimes(1);
+  expect(done).toHaveBeenCalledTimes(1);
+  await heard();
+  expect(done, 'once').toHaveBeenCalledTimes(1);
+});
+
+test('given up while it waits for that frame, nothing follows and nothing looks again', async () => {
+  const { node, looks } = listed('running');
+  const done = vi.fn();
+  const stop = afterTransition([node], SLIDE, done);
+  vi.advanceTimersByTime(SLIDE);
+  await new Promise(resolve => queueMicrotask(() => queueMicrotask(() => queueMicrotask(resolve))));
+  stop();
+  const before = looks.mock.calls.length;
+  await heard();
+  vi.advanceTimersByTime(TRANSITION_LATE_MS);
+  expect(looks.mock.calls.length).toBe(before);
+  expect(done).not.toHaveBeenCalled();
+});
+
 test('a slide of no length: what follows runs in its own task', () => {
   const { node, slide } = sliding({ length: 0 });
   expect(slide).toBeUndefined();
