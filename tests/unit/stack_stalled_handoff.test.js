@@ -78,8 +78,8 @@ test('no answer within 5 s keeps the revealed layer and every layer below, and l
   expect(list.destroyed).toBe(false);
   expect(home.destroyed).toBe(false);
   expect(bugs(logs)).toEqual(['handoffTimeout']);
-  // The held action is dropped with the existing notice.
-  expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttNotFollowing'), i18n('stack_actionNotRun')]);
+  // The held action is dropped, and the one message says so.
+  expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttSilentLost').replace('{0}', i18n('stack_lostAction'))]);
   expect(sends).toEqual(['back']);
 }));
 

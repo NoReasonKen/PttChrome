@@ -25,7 +25,7 @@ const body = id => `Body of article ${id} by`;
 const LEFT = '\x1b[D';
 const FORBIDDEN = /開啟文章中|處理中|逾時|開啟文章失敗|離開本站|開不了看板|沒有開出|PTT 沒有跟著|PTT did not follow|PTT 尚未就緒|PTT was not ready/;
 const NOT_FOLLOWED = /PTT 沒有跟著回到這一頁|PTT did not follow/;
-const NOT_RUN = /PTT 尚未就緒|PTT was not ready/;
+const SILENT = /PTT 沒有回應，剛才的操作未執行|PTT did not answer; your last action was not run/;
 
 const stackIdle = page => expect.poll(() => page.evaluate(() => {
   const app = window.__app;
@@ -181,8 +181,8 @@ test('PTT never answers the Back: the tap made during the slide is not run, with
   await slideHeld(page);
   await page.touchscreen.tap(at.x, at.y);
   await releaseSlides(page);
-  await expect.poll(async () => (await recordedHints(page)).filter(h => NOT_FOLLOWED.test(h)).length, { timeout: 12000 }).toBe(1);
-  expect((await recordedHints(page)).filter(h => NOT_RUN.test(h))).toHaveLength(1);
+  await expect.poll(async () => (await recordedHints(page)).length, { timeout: 12000 }).toBeGreaterThan(0);
+  expect(await recordedHints(page), 'one message says both').toEqual([expect.stringMatching(SILENT)]);
   await expect(shownLayer(page, 'articleList')).toBeVisible();
 });
 

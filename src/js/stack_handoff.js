@@ -27,6 +27,17 @@ const PENDING_OWNER = 'stackPending';
 // A finger down longer than this makes no tap: Android's long press.
 const TAP_MS = 500;
 
+// What the messages call a kept action that did not run, by its `lost`
+// (Handoff.remember): alone, or in the message that PTT did not follow.
+const NOT_RUN = { comment: 'stack_commentNotSent', markRead: 'stack_markReadNotRun' };
+const LOST = { comment: 'stack_lostComment', markRead: 'stack_lostMarkRead' };
+
+// List keys that act on the page shown and open nothing.
+const IN_PLACE_KEYS = new Set(['nav', 'leave', 'view-toggle', 'list-toggle', 'native-inplace', 'jump-digit']);
+
+// What a list key of `cls` opens (Handoff.remember's `opens`), Enter's aside.
+const listKeyOpens = cls => IN_PLACE_KEYS.has(cls) ? null : 'result';
+
 // The board the article list session reads, or null before it has read one.
 // The online user list is one page in either view (#199): its friends/all
 // toggle redraws the page in place, so both views are USER_LIST_KEY here.
@@ -292,32 +303,50 @@ export class Handoff {
     return !this.stalled || !!this.routing;
   }
 
-  // An action made on the revealed page before PTT has caught up ({ run, drop }):
-  // remembered with the progress bar showing, the last one wins, and run once
-  // the real page takes over; any other end of the handoff drops it.
+  // An action made on the revealed page before PTT has caught up: remembered
+  // with the progress bar showing, the last one wins, and `run` once the real
+  // page takes over; any other end of the handoff drops it with a message.
+  // `opens`: 'page' opens a page the reader can expect, whose loading page
+  // slides in at once (#540); 'result' opens something else, a search or a
+  // sheet; without it the action opens nothing. A Back cancels one that opens
+  // something, and leaves the page over any other (cancelOpen). `lost`: what
+  // the reader is told of a write that did not run ('comment', 'markRead').
+  // `drop(how)`: called for one that will not run; returns whether nothing is
+  // left to say of it.
   remember(action) {
     if (this.reconnects('action')) return true;
     // While PTT is being brought to the page after a reconnect (#348), the
     // action waits for it as for any Back.
     if (!this.takesActions()) return this.notFollowed('action');
     this.diagAction('remembered', { replaced: !!this.action, refresh: !!action.refresh, keys: action.sends?.length || 0 });
-    this.action = action;
-    this.core.view.setListLoading?.(true, PENDING_OWNER);
+    this._keep(action);
     return true;
   }
 
-  // An action on the revealed page (#124), remembered until PTT has caught up.
-  // A dropped one says it did not run.
-  whenReady(run) {
-    return this.remember({ run, drop: () => this.notRun() });
+  // The one place an action is kept, or let go of (null): the progress bar and
+  // the loading page of what it opens go with it.
+  _keep(action) {
+    this.action = action;
+    this.core.view.setListLoading?.(!!action, PENDING_OWNER);
+    this.core.articleGestures?.syncAhead?.();
   }
 
-  pageAction() {
+  // An action on the revealed page (#124), remembered until PTT has caught up.
+  // `about`: its `opens` and `lost` (remember).
+  whenReady(run, about) {
+    return this.remember({ ...about, run });
+  }
+
+  // For a dialog opened on the revealed page: the function its submit is
+  // handed to, with `about` as whenReady's. An open kept before it is given
+  // up: its page would come in over the dialog.
+  pageAction(about) {
     const layer = this.layer;
     if (!layer) return null;
+    this.cancelOpen('dialog');
     return run => {
       if (this.layer === layer) {
-        if (!this.ended) return this.whenReady(run);
+        if (!this.ended) return this.whenReady(run, about);
         if (this.isPresentedPage?.()) return run();
       }
       this.notRun();
@@ -342,6 +371,8 @@ export class Handoff {
       return 'openedSearch';
 
     let accepted;
+    // What a key kept for PTT opens (remember).
+    let opens = null;
     if (kind === PAGE.ARTICLE_LIST) {
       const page = this.layer.listPage.session;
       // An Alt remap is judged as the Ctrl key it stands for, as the list's own
@@ -354,6 +385,7 @@ export class Handoff {
         core.listSession._beginJumpCollect(action.digit, this.pageAction());
         return 'openedNumberJump';
       }
+      opens = action.class.startsWith('open') ? 'page' : listKeyOpens(action.class);
     } else if (kind === PAGE.BOARD_LIST) {
       const action = core.boardListSession._classifyKey(event, this.boardListVariant);
       if (altRemap || action.class !== 'ignore') accepted = !altRemap && action.class !== 'unsupported';
@@ -361,9 +393,11 @@ export class Handoff {
         core.boardListSession._beginJumpCollect(action.digit, this.pageAction());
         return 'openedNumberJump';
       }
+      opens = action.class === 'open' ? 'page' : listKeyOpens(action.class);
     } else if (kind === PAGE.HOME) {
       const action = homeKeyAction(event);
       if (action) accepted = action !== 'refuse';
+      opens = 'result';
     } else if (kind === PAGE.ARTICLE) {
       const find = handleArticleFindKey(core.view, event, prefs);
       if (find === 'browser') return null;
@@ -374,10 +408,14 @@ export class Handoff {
       if (reading === 'switchBoard' && !mail && core.openBoardSwitch?.()) return 'openedSearch';
       if (!mail && plain && isPushKey(event.key) && core.commentBar?.state.available && core.commentBar.expand())
         return 'openedComment';
-      if (reading) accepted = !mail || (reading !== 'threadJump' && reading !== 'switchBoard');
-      else if (!mail && plain && isPushKey(event.key)) accepted = true;
-      else if (keyEventToBytes(event) != null || altRemap)
+      if (reading) {
+        accepted = !mail || (reading !== 'threadJump' && reading !== 'switchBoard');
+        if (['threadJump', 'switchBoard', 'aidJump'].includes(reading)) opens = 'result';
+      } else if (!mail && plain && isPushKey(event.key)) accepted = true;
+      else if (keyEventToBytes(event) != null || altRemap) {
         accepted = articleLeftoverKey(event, { mail }) !== 'refuse';
+        opens = 'result';
+      }
     }
     if (accepted === false) {
       core.view.flashListHint?.(UNSUPPORTED_KEY_HINT, 4000, HINT_ERROR);
@@ -389,30 +427,35 @@ export class Handoff {
     ].includes(event.key))) return null;
 
     const { key, code, ctrlKey, altKey, shiftKey, repeat } = event;
-    this.holdKey(() => core.view.sendKeyAsUser(key, { code, ctrlKey, altKey, shiftKey, repeat }));
+    this.holdKey(() => core.view.sendKeyAsUser(key, { code, ctrlKey, altKey, shiftKey, repeat }), opens);
     return 'heldForHandoff';
   }
 
   // A key for PTT made on the revealed page: keys made one after another are
   // all kept, in order, and sent together once the real page takes over.
-  holdKey(send) {
+  // `opens`: what the key opens (remember). A key that opens the row selected
+  // ('page') is judged by that row, unless keys before it move the selection.
+  holdKey(send, opens = null) {
     if (this.reconnects('key')) return true;
     if (!this.takesActions()) return this.notFollowed('key');
-    if (this.action?.sends) {
-      this.action.sends.push(send);
-      this.diagAction('keyHeld', { keys: this.action.sends.length });
+    const held = this.action?.sends ? this.action : null;
+    if (opens === 'page' && !held && this.layer?.opensSelected) opens = this.layer.opensSelected();
+    if (held) {
+      held.sends.push(send);
+      this.diagAction('keyHeld', { keys: held.sends.length });
+      if (opens && held.opens !== 'page') this._keep(Object.assign(held, { opens }));
       return true;
     }
     const sends = [send];
     return this.remember({
       sends,
+      opens,
       run: () => {
         for (const send of sends) {
           if (!this.isPresentedPage()) return this.notRun();
           send();
         }
-      },
-      drop: () => this.notRun()
+      }
     });
   }
 
@@ -425,17 +468,24 @@ export class Handoff {
     return true;
   }
 
-  notRun() {
-    this.core.view.flashListHint?.(i18n('stack_actionNotRun'), STACK_NOTICE_MS);
+  // `action`, or an action no longer kept, did not run: the message names it.
+  notRun(action = null) {
+    this.core.view.flashListHint?.(i18n(NOT_RUN[action?.lost] || 'stack_actionNotRun'), STACK_NOTICE_MS);
   }
 
   // The layer shown is not the page PTT is on: the message says so. Returns
-  // true, the action having been handled by sending nothing.
-  notFollowed(what) {
+  // true, the action having been handled by sending nothing. `lost`: the kept
+  // action dropped with it (takeDropped), named in the same message; `silent`:
+  // PTT gave no answer at all.
+  notFollowed(what, { lost = null, silent = false } = {}) {
     if (what) this.diagAction('notFollowed', { what });
-    const key = this.notice || (this.address ? 'stack_pttNotFollowing' : 'stack_pttNotFollowingNoRetry');
+    const retry = this.address ? '' : 'NoRetry';
+    const text = lost
+      ? i18n((silent ? 'stack_pttSilentLost' : 'stack_pttNotFollowingLost') + retry)
+        .replace('{0}', i18n(LOST[lost.lost] || 'stack_lostAction'))
+      : i18n(this.notice || 'stack_pttNotFollowing' + retry);
     this.notice = null;
-    this.core.view.flashListHint?.(i18n(key), STACK_NOTICE_MS, HINT_ERROR);
+    this.core.view.flashListHint?.(text, STACK_NOTICE_MS, HINT_ERROR);
     this.core.commentBar?.refresh();
     return true;
   }
@@ -466,8 +516,7 @@ export class Handoff {
     reportBug(this.core, 'stackHandoff', how === 'timeout' ? 'handoffTimeout' : 'unexpectedAnswer', {
       level: this.level, target: this.target, pageState: this.core.buf.pageState
     });
-    this.notFollowed();
-    this.dropAction(how);
+    this.notFollowed(null, { lost: this.takeDropped(how), silent: how === 'timeout' });
   }
 
   // Retries a stalled layer (#347): PTT is brought to the layer's page address
@@ -516,7 +565,7 @@ export class Handoff {
     this.presentedAt = null;
     this.mark('retried', { target: this.target });
     this.core.commentBar?.refresh();
-    if (run) this.remember({ run, drop: () => this.notRun(), refresh: true });
+    if (run) this.remember({ run, refresh: true });
     // An article is verified by its code, which the route proved; a list or
     // the dashboard presents itself.
     if (this.target === PAGE.ARTICLE) this.pagePresented(PAGE.ARTICLE);
@@ -637,8 +686,7 @@ export class Handoff {
     const core = this.core;
     const nav = core.aidNavigation;
     if (!this.address || !nav?.startBring || !core.conn?.isConnected) {
-      this.dropAction('unreachable');
-      return void this.notFollowed('unreachable');
+      return void this.notFollowed('unreachable', { lost: this.takeDropped('unreachable') });
     }
     const routing = this.routing = { stale: false };
     core.view.setListLoading?.(true, PENDING_OWNER);
@@ -650,35 +698,47 @@ export class Handoff {
       core.view.setListLoading?.(false, PENDING_OWNER);
       if (this.ended || this.offline) return;
       if (routing.stale) return this.bringShown();
-      if (!result.ok) {
-        this.dropAction('notArrived');
-        return void this.notFollowed('notArrived');
-      }
+      if (!result.ok) return void this.notFollowed('notArrived', { lost: this.takeDropped('notArrived') });
       this.resume();
     });
     if (!started && this.routing === routing) {
       this.routing = null;
       core.view.setListLoading?.(false, PENDING_OWNER);
-      this.dropAction('busy');
-      this.notFollowed('busy');
+      this.notFollowed('busy', { lost: this.takeDropped('busy') });
     }
+  }
+
+  // Drops the remembered action. Returns it when the reader is still to be
+  // told that it did not run, or null.
+  takeDropped(how) {
+    const action = this.action;
+    if (!action) return null;
+    this.diagAction('dropped', { reason: how, keys: action.sends?.length || 0 });
+    this._keep(null);
+    return action.drop?.(how) ? null : action;
   }
 
   // Drops the remembered action, saying it did not run.
   dropAction(how) {
-    const action = this.action;
-    if (!action) return;
-    this.diagAction('dropped', { reason: how, keys: action.sends?.length || 0 });
-    this.action = null;
-    this.core.view.setListLoading?.(false, PENDING_OWNER);
-    action.drop(how);
+    const lost = this.takeDropped(how);
+    if (lost) this.notRun(lost);
   }
 
-  // Drops a remembered action without running it.
+  // Drops a remembered action without running it. A write the reader made is
+  // named; anything else was for the page as it was, and goes without a word.
   forget(reason) {
-    if (this.action) this.diagAction('dropped', { reason });
-    this.action = null;
-    this.core.view.setListLoading?.(false, PENDING_OWNER);
+    const { action } = this;
+    if (action) this.diagAction('dropped', { reason });
+    this._keep(null);
+    if (action?.lost) this.notRun(action);
+  }
+
+  // Gives up a kept action that opens something, the page shown staying.
+  // Returns whether there was one.
+  cancelOpen(reason) {
+    if (!this.action?.opens) return false;
+    this.forget(reason);
+    return true;
   }
 
   // The entry of the revealed list under `target`, or null: see
@@ -838,7 +898,8 @@ export class Handoff {
         // With no take-over near, what needs nothing from PTT runs in the
         // revealed page itself, also when it was remembered before.
         const here = () => !this.ended && this.layer === layer && !this.takesActions() && !!layer.openHere?.(id);
-        if (!here()) this.remember({ run: () => layer.openTapped(this.core, id), drop: () => here() || this.notRun() });
+        const opens = layer.opensOf?.(target) || null;
+        if (!here()) this.remember({ opens, run: () => layer.openTapped(this.core, id), drop: here });
       }
       return !!id;
     };
@@ -1063,8 +1124,9 @@ export class Handoff {
   }
 
   // The first part of an end (`how`, see NavigationStack._end): the revealed
-  // page becomes PTT's real page, or is kept shown when its source is `gone`.
-  close(how) {
+  // page becomes PTT's real page, or is kept shown when its source is `gone`,
+  // or under the loading page of an open made on it (`covered`, #540).
+  close(how, { covered = false } = {}) {
     const core = this.core;
     this.mark('end', { how });
     if (this.action) this.diagAction(how === 'presented' ? 'run' : 'dropped', { reason: how, keys: this.action.sends?.length || 0 });
@@ -1072,21 +1134,26 @@ export class Handoff {
     if (how === 'presented' && this.layer && !listRefresh) this.layer.alignReal(core);
     this.cleanup();
     core.view.setListLoading?.(false, PENDING_OWNER);
-    if (how !== 'gone') this.layer?.hide();
+    if (how !== 'gone' && !covered) this.layer?.hide();
   }
 
   // The remembered action, once the end has shown the real page: run from its
   // own task when PTT presented the page, otherwise dropped. A comment on a
-  // deleted source is refused by the stack instead.
-  settleAction(how, isCurrent) {
+  // deleted source is refused by the stack instead. `page`: the loading page
+  // the action's open has had since the tap (#540). It goes on as the open's
+  // once that starts, or slides back out when none did: the row is gone, or
+  // the page refused it. A Back made just before has given the open up.
+  settleAction(how, isCurrent, page = null) {
     if (how === 'presented') this.isPresentedPage = isCurrent;
     const action = this.action;
     this.action = null;
     if (!action || how === 'gone') return;
-    if (how === 'presented') setTimeout(() => {
+    if (how !== 'presented') return void (action.drop?.(how) || this.notRun(action));
+    setTimeout(() => {
+      if (page && !page.waiting) return;
       if (isCurrent()) action.run();
-      else action.drop('left');
+      else if (!action.drop?.('left')) this.notRun(action);
+      page?.withdraw();
     });
-    else action.drop(how);
   }
 }

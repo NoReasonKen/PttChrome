@@ -10,3 +10,4 @@ tests/e2e/offline/mobile_list_open_back.offline.spec.js
 tests/e2e/offline/mobile_next_article_back.offline.spec.js
 tests/e2e/offline/mobile_stack_board_folder.offline.spec.js
 tests/e2e/offline/mobile_stack_entry.offline.spec.js
+tests/e2e/offline/mobile_stack_open_ahead.offline.spec.js

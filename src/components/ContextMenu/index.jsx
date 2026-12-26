@@ -272,6 +272,9 @@ const layerEntryHandlerByEventKey = {
   },
 };
 
+// Of those, the writes: one dropped before PTT could run it is named.
+const MARK_READ_KEYS = new Set(["markReadUnread", "boardMarkRead"]);
+
 const initialState = {
   // --- Menu state ---
   open: false,
@@ -981,7 +984,9 @@ export const ContextMenu = ({ pttchrome }) => {
       const state = stateRef.current;
       const onLayer = state.layerEntry && layerEntryHandlerByEventKey[eventKey];
       if (onLayer)
-        pttchrome.navigationStack.whenReady(() => onLayer(pttchrome, state));
+        pttchrome.navigationStack.whenReady(() => onLayer(pttchrome, state), {
+          lost: MARK_READ_KEYS.has(eventKey) ? "markRead" : null,
+        });
       else menuHandlerByEventKey[eventKey](pttchrome, state);
       event.stopPropagation();
       pttchrome.contextMenuShown = false;

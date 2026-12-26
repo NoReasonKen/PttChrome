@@ -72,16 +72,20 @@ test('a menu action waits with the progress bar and runs on the real list once P
   await expect(realCard(page, OPEN)).toHaveCount(1);
 });
 
-test('the last action wins: a menu action after a tap replaces it', async ({ page }) => {
+test('the last action wins: a menu action after a tap taken back with Back', async ({ page }) => {
   const release = await backWithHeldAnswer(page);
   await layerCard(page, OPEN).locator('.listCardBody').click();
+  // The article's page comes in over the list, and Back gives it up (#540).
+  await expect(page.locator('.stackEntryLoading').first()).toBeAttached();
+  await ptt.sendKey(page, 'ArrowLeft');
+  await expect(page.locator('.stackEntryLoading')).toHaveCount(0);
   await longPress(page, 598);
   await menuItem(page, 'addAuthorBlacklist').click();
   await release();
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
   await listActive(page);
   await expect(realCard(page, 598)).toContainText('(本文已被黑名單)');
-  await page.waitForTimeout(500); // sleep-ok: proves the replaced tap opens nothing
+  await page.waitForTimeout(500); // sleep-ok: proves the tap taken back opens nothing
   expect(await page.evaluate(() => window.__app.buf.pageState)).toBe(2);
   await expect(realCard(page, OPEN)).toBeVisible();
 });
@@ -91,7 +95,7 @@ test('a remembered action is dropped with a notice when PTT is not ready in time
   await longPress(page, 598);
   await menuItem(page, 'addAuthorBlacklist').click();
   await expect(page.locator(PROGRESS)).toBeVisible();
-  await expect(page.locator('.ListHint')).toContainText('the action was not run', { timeout: 10000 });
+  await expect(page.locator('.ListHint')).toContainText('your last action was not run', { timeout: 10000 });
   await expect(page.locator(PROGRESS)).toBeHidden();
   // PTT did not follow (#346): the list stays shown.
   await expect(page.locator(LAYER)).toHaveCount(1);
