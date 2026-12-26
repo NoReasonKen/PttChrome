@@ -250,13 +250,7 @@ test('system Back during the handoff neither leaves the site nor reaches PTT', a
 
 test('the release that ends the swipe over an article opens nothing', async ({ page }) => {
   await openRecordedArticle(page);
-  await page.evaluate(() => {
-    const send = window.__stubWSSent;
-    window.__stubWSSent = (data) => {
-      if (data.indexOf('\x1b[D') < 0) return send(data);
-      setTimeout(() => send(data), 700);
-    };
-  });
+  const reply = await holdBackReply(page, { untimed: true });
   const main = await waitRectStable(page, MAIN);
   // The swipe ends in the middle of the list, over an article card.
   const y = main.top + main.height / 2;
@@ -265,6 +259,7 @@ test('the release that ends the swipe over an article opens nothing', async ({ p
   await contact.move({ x: page.viewportSize().width / 2, y });
   await contact.move({ x: page.viewportSize().width - 20, y });
   await contact.release();
+  await reply();
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
   await listActive(page);
   const sentBefore = await page.evaluate(() => window.__replay.sent.length);

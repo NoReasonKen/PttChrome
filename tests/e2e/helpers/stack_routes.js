@@ -165,8 +165,10 @@ const heldBack = page => expect.poll(() => page.evaluate(() => !!window.__heldBa
 // (page_stack.js#HANDOFF_TIMEOUT_MS), and under a second for a leave that is a
 // step of a route, which then asks for a repaint. A slow machine can spend
 // them on the steps made meanwhile. `untimed`, for a test that is not about
-// those limits, holds the repaint and every other later key too, as PTT
-// answers in order, and stops the limits until the release (stopLimits).
+// those limits, stops them until the release (stopLimits).
+//
+// PTT reads its keys in order, so every later key, the repaint among them,
+// waits behind the leave.
 async function holdBackReply(page, { untimed = false } = {}) {
   if (untimed) await stopLimits(page);
   await page.evaluate((untimed) => {
@@ -175,18 +177,19 @@ async function holdBackReply(page, { untimed = false } = {}) {
     let released = false;
     window.__heldBack = null;
     window.__stubWSSent = (data) => {
-      if (released || (window.__heldBack ? !untimed : data.indexOf('\x1b[D') < 0)) return send(data);
+      if (released || (!window.__heldBack && data.indexOf('\x1b[D') < 0)) return send(data);
       held.push(data);
       if (window.__heldBack) return;
       window.__heldBack = () => {
-        released = true;
         const h = untimed && window.__app.articleGestures.stack.handoff;
         if (h) {
           h.sentAt = performance.now();
           h.step();
         }
         if (untimed) window.__startLimits?.();
-        held.forEach(data => send(data));
+        // What the app sends in reply to these joins them.
+        while (held.length) send(held.shift());
+        released = true;
       };
       // Ten minutes ahead, past any test. The handoff arms its wait after this.
       const h = untimed && window.__app.articleGestures.stack.handoff;
@@ -242,6 +245,28 @@ const heldLeaves = page => page.evaluate(() => window.__heldLeaves.length);
 const releaseLeave = (page, { thenHold = false } = {}) => page.evaluate(thenHold => window.__releaseLeave(thenHold), thenHold);
 // The stack layers on screen as each leave was sent.
 const sentLeaves = page => page.evaluate(() => window.__leaves);
+
+// Hold the first key sent to PTT that `held` (a RegExp) matches and, as PTT
+// reads its keys in order, every key after it, until the returned `release()`
+// sends them and lets later ones through. The page's `__heldSends` has the
+// keys held so far.
+async function holdSends(page, held) {
+  await page.evaluate(source => {
+    const send = window.__stubWSSent;
+    const match = new RegExp(source);
+    const keys = window.__heldSends = [];
+    window.__stubWSSent = data => {
+      if (!keys.length && !match.test(data)) return send(data);
+      keys.push(data);
+    };
+    window.__releaseSends = () => {
+      // What the app sends in reply to these joins them.
+      while (keys.length) send(keys.shift());
+      window.__stubWSSent = send;
+    };
+  }, held.source);
+  return () => page.evaluate(() => window.__releaseSends());
+}
 
 const articleRead = page => page.waitForFunction(() => {
   const app = window.__app;
@@ -312,6 +337,6 @@ const withoutFolderReturnPrefetch = cassette => ({
 
 module.exports = {
   MAIN, ARTICLE_CARD, homeBoard, boardList, bootArticleList, bootArticleListAtCard, holdRepliesUntilEntryRests, dropReplies, recordHints, recordedHints, listActive, dashboardVisible, bootDashboard, boardOpened, boardListEngaged, bootBoardList,
-  fedBefore, openNextArticle, holdBackReply, heldBack, holdLeaves, heldLeaves, releaseLeave, sentLeaves, articleRead, waitArticleOpened,
+  fedBefore, openNextArticle, holdBackReply, heldBack, holdLeaves, heldLeaves, releaseLeave, sentLeaves, holdSends, articleRead, waitArticleOpened,
   sampleFrames, framesBringingBackArticle, watchReveals, revealedSinceWatch, recordKeys, withoutFolderReturnPrefetch
 };

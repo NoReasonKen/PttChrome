@@ -18,6 +18,8 @@ if (!process.env.VITEST) assertNotWorktree('Playwright e2e');
 // A failing offline or usage test leaves what the app did (keys, answers, list
 // state) in ptt-trace.txt. Before any spec loads: it extends the `test` they import.
 if (!process.env.VITEST) require('./tests/e2e/helpers/ptt_trace').attachTraceToAllTests();
+// Their taps in a phone's bottom sheet wait until it has slid in.
+if (!process.env.VITEST) require('./tests/e2e/helpers/sheet_rest').attachSheetRest();
 
 // 逆境 project 的 spec 清單（詳見下方 offline-slow 的註解）。
 // 這兩個常數被 tests/unit/e2e_layout_settle.test.js 讀去做靜態守護，改名要一起改。

@@ -7,7 +7,7 @@ const ptt = require('../helpers/ptt');
 const { bootOffline, loadCassette, replayListCassette } = require('../helpers/replay');
 const { startCapture, peekCapture, takeCapture } = require('../helpers/capture');
 const { ITEMS, answerHelpKey, drawHelpPage } = require('../helpers/help_menu');
-const { installPaintedFrameProbe, scrollIntoViewStable, waitRectStable } = require('../helpers/layout');
+const { installPaintedFrameProbe, scrollIntoViewStable, waitForSheetSettled, waitRectStable } = require('../helpers/layout');
 const { imeCommit } = require('../helpers/real_input');
 
 const nav = loadCassette('cchat-list-nav');
@@ -51,6 +51,7 @@ test.describe('說明選單好讀（手機 bottom sheet）', () => {
 
   test('「離開」按鈕 ⇒ 送 q', async ({ page }) => {
     // sheet 剛從第一頁長到全部項目、還在 slide-up：量到的是動畫中的位置，tap 會落空。
+    await waitForSheetSettled(page, 'help');
     const b = await waitRectStable(page, '[data-sheet="help"] [data-help-close]');
     await page.touchscreen.tap(b.left + b.width / 2, b.top + b.height / 2);
     await expect.poll(() => peekCapture(page)).toBe('q');

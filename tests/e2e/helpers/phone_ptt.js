@@ -1836,6 +1836,7 @@ async function tapCardPart(page, card, part) {
 // its middle.
 async function tapAt(page, locator) {
   await expect(locator).toBeVisible();
+  await require('./sheet_rest').sheetAtRest(locator);
   const box = await locator.boundingBox();
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
 }
