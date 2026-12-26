@@ -102,7 +102,7 @@ possible secret representation.
 - **`test-unit` 也跑在 Playwright image 裡**（unit-browser project 要真 Chromium，見 `docs/build-modernization.md`「Vitest Browser Mode」）：容器規則與 e2e job 相同。`Executable doesn't exist` ＝ `playwright` 與 `@playwright/test` 版本不一致（守護 `ci_playwright_container.test.js`）。
 - **unit 耗時看 runner 抽到的 CPU 型號，不是核心數**（CONFIRMED，14 輪：`nproc` 恆 4，AMD EPYC 7763 比較新的 EPYC 9V74／Xeon 8573C 等慢約 1.5 倍）：同一份 code 耗時差一倍屬正常，`Runner CPU` step 印了型號可對照。`--maxWorkers` 調參沒有意義。
 - **CI duration and scope splitting**: ordinary offline CI has desktop/Firefox,
-  mobile controls, and stacked-navigation scopes (4/3/2 shards); Android has shell,
+  mobile controls, and stacked-navigation scopes (3/6/2 shards); Android has shell,
   credential privacy, credential lifecycle, and Chrome groups. See
   [timing evidence and tradeoffs](ci-test-splitting.md). Stable aggregate checks
   require every cell, so matrix changes do not change branch-protection contexts.
