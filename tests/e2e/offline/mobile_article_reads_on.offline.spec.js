@@ -35,7 +35,10 @@ const reading = (page, how) => page.evaluate(how => {
       if (how.serial) ptt.setSerial(how.serial);
       if (how.delivery) ptt.setDelivery(how.delivery);
     }
-    if (how.silentAfter && pages === how.silentAfter + 1) ptt.state.hold = true;
+    if (how.silentAfter && pages === how.silentAfter + 1) {
+      ptt.state.hold = true;
+      how.silentAfter = 0;
+    }
     if (how.silentOn && new RegExp(how.silentOn).test(bytes)) {
       ptt.state.hold = true;
       how.silentOn = null;
@@ -245,6 +248,40 @@ test('PTT says nothing at all while the reader waits at the end: the line comes 
   expect((await sentSince(page, from)).filter(key => key !== PAGE_DOWN)).toEqual([]);
 });
 
+// The toolbar's refresh reads on from any place, and the reader's line stays.
+const scrollTo = (page, part) => page.locator(MAIN).first().evaluate((main, part) => {
+  main.scrollTop = (main.scrollHeight - main.clientHeight) * part;
+}, part);
+for (const [answer, late] of [['the answer came late', true], ['the answer was lost', false]]) {
+  for (const [place, part] of [['at the top', 0], ['in the middle', 0.5], ['at the end of what is loaded', 1]]) {
+    test(`stopped, ${answer}: the toolbar's refresh reads on with the reader ${place}, whose line stays`, async ({ page }) => {
+      await open(page, { silentAfter: 3 });
+      await scrollTo(page, part);
+      await stopped(page);
+      const { top } = await onScreen(page);
+      if (!late) await page.evaluate(() => { window.__phonePtt.state.held.length = 0; });
+      await releasePtt(page);
+      await refresh(page);
+      await readsToItsEnd(page);
+      expect(await stopLine(page)).toBeNull();
+      expect((await onScreen(page)).top).toBe(top);
+    });
+  }
+}
+test('End, then stopped, the reader back in the part above the gap: the toolbar\'s refresh reads on, and the line stays', async ({ page }) => {
+  await open(page, { serial: 1000, silentOn: '5~' });
+  await page.keyboard.press('End');
+  await page.waitForFunction(() => window.__phonePtt.state.hold, null, { timeout: 25000 });
+  await stopped(page);
+  await scrollTo(page, 0);
+  const { top } = await onScreen(page);
+  await releasePtt(page);
+  await refresh(page);
+  await readsToItsEnd(page);
+  expect(await stopLine(page)).toBeNull();
+  expect((await onScreen(page)).top).toBe(top);
+});
+
 test('PTT silent after the refresh too: the line again, and the next pull reads on by line', async ({ page }) => {
   await open(page, { silentAfter: 1 });
   const from = await sentCount(page);
@@ -254,6 +291,7 @@ test('PTT silent after the refresh too: the line again, and the next pull reads 
   await expect.poll(() => stopLine(page), { message: 'asked again: no line' }).toBeNull();
   expect((await stopped(page)).above).toBe(last);
   // The first answers were lost: PTT gives only the next one.
+  await expect.poll(() => page.evaluate(() => window.__app.screenRefresh.cooldownLeftMs()), { message: 'a refresh is taken again', timeout: 10000 }).toBe(0);
   await page.evaluate(() => { window.__phonePtt.state.held.length = 0; window.__phonePtt.state.hold = false; });
   await pull(page);
   await readsToItsEnd(page);
@@ -264,7 +302,7 @@ test('PTT silent after the refresh too: the line again, and the next pull reads 
 });
 
 test('End, then PTT says nothing at all: the line stands between the two parts, and a refresh reads on', async ({ page }) => {
-  await open(page, { serial: 1000, silentOn: '^:' });
+  await open(page, { serial: 1000, silentOn: '5~' });
   await page.keyboard.press('End');
   await page.waitForFunction(() => window.__phonePtt.state.hold, null, { timeout: 25000 });
   await expect.poll(async () => (await onScreen(page)).bottom).toBe(LAST);
@@ -278,7 +316,7 @@ test('End, then PTT says nothing at all: the line stands between the two parts, 
   expect(line).toMatchObject({ text: await text(page, 'reading_stopped'), above: loaded[gap - 1], below: loaded[gap] });
   expect(await bottomOf(), 'what the reader reads does not move').toBeCloseTo(before, 0);
   await staysAsItIs(page, from);
-  const error = await text(page, 'easyReading_silent');
+  const error = await text(page, 'reading_stopped');
   expect(await seen(page), 'the end is there to read').not.toContain(error);
 
   await refresh(page);
@@ -296,7 +334,7 @@ test('a refresh comes back to the line, and PTT says nothing at all on the way: 
   await refresh(page);
   await page.waitForFunction(() => window.__phonePtt.state.hold, null, { timeout: 25000 });
   const from = await sentCount(page);
-  const message = await text(page, 'easyReading_silent');
+  const message = await text(page, 'reading_stopped');
   await expect.poll(() => seen(page), { message: 'the message', timeout: 10000 }).toContain(message);
   await expect.poll(async () => (await seen(page)).at(-1), { message: 'the message has gone', timeout: 10000 }).toBeNull();
   await staysAsItIs(page, from);

@@ -8,7 +8,7 @@ import { ArticleResize } from "../../src/js/article_resize";
 import { END, HOME, PGDN, PGUP, readArticle } from "./helpers/article_pager";
 
 const pass = ms => vi.advanceTimersByTime(ms);
-const TOLD = { get text() { return i18n("easyReading_silent"); }, error: true };
+const TOLD = { get text() { return i18n("reading_stopped"); }, error: true };
 const STOPPED = at => ({ text: i18n("reading_stopped"), at });
 // The reader at the end of what is loaded.
 const atEnd = h => { Object.assign(h.view.mainDisplay, { scrollTop: 1400, scrollHeight: 2000, clientHeight: 600 }); return h; };
@@ -179,6 +179,18 @@ describe("a PTT gone silent", () => {
     nudge(h);
     expect(place(h)).toEqual(was);
     goesOn(h);
+  });
+
+  test("an article already whole from both ends lacks nothing: no line, no message, and the answer ends it", () => {
+    const h = atEnd(opened());
+    h.key("End");
+    while (h.view._reverseResult !== "stitched") h.step();
+    const { length } = h.sent;
+    expect([h.wire.length, h.texts()]).toEqual([1, h.expected()]);
+    stopped(h);
+    expect([h.messages.filter(m => m.error), h.stopLine, h.er.readingStopped()]).toEqual([[], null, false]);
+    expect(h.sent).toHaveLength(length);
+    readWhole(h);
   });
 
   test("the answer after all, then the reader's keys: Page Down and End read on", () => {
