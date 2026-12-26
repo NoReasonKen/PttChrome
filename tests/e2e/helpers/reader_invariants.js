@@ -5,8 +5,9 @@
 // - The 「讀取中…」 pill (bottom right) clears once PTT has answered:
 //   it may stay at most LOADING_AFTER_ANSWER_MS after PTT's last answer while
 //   the app owes PTT nothing. docs/easy-reading-list.md: "A user pressing against the buffer edge sees 「讀取中…」 for at most
-//   this long". Whatever PTT does, it never stays more than
-//   LOADING_MAX_MS, twice the silence that ends a wait (src/js/ptt_line.js).
+//   this long". It never stays more than LOADING_MAX_MS, twice the silence
+//   that ends a wait (src/js/ptt_line.js), without a byte from PTT; a slow PTT
+//   that goes on answering is waited for (#446).
 // - No gesture is offered that then answers "cannot": a pull that armed the
 //   pull-to-refresh indicator, or a menu item the sheet offered, is not
 //   answered within REFUSAL_WINDOW_MS by a notice saying it cannot be done.
@@ -27,7 +28,8 @@
 //   nothing.
 // - No row shows twice on the real list: an article number, or a board name.
 //
-// "PTT owes an answer" means the app sent bytes after the last data PTT sent.
+// "PTT owes an answer" means the app sent bytes after the last data PTT sent;
+// the screen settling on that data answers no key sent since.
 // Offline replays leave some sends unanswered on purpose; those periods are
 // not counted against the app.
 //
@@ -96,7 +98,9 @@ function checker({ BOUNDS, REFUSAL }) {
           return onData.apply(this, args);
         };
       }
-      app.buf?.addEventListener?.('screenSettled', () => { state.lastData = Math.max(state.lastData, now()); });
+      app.buf?.addEventListener?.('screenSettled', () => {
+        if (state.lastSend <= state.lastBytes) state.lastData = now();
+      });
     }
   };
 
@@ -156,7 +160,7 @@ function checker({ BOUNDS, REFUSAL }) {
     const pillOn = !!pill && pill.style.display !== 'none' && pill.isConnected;
     if (pillOn) {
       if (state.loadingSince == null) state.loadingSince = t;
-      const shown = t - state.loadingSince;
+      const shown = t - Math.max(state.loadingSince, state.lastBytes);
       if (shown > BOUNDS.LOADING_MAX_MS) report('loadingNeverClears', { ms: Math.round(shown) }, 'max');
       if (!owes()) {
         const quiet = t - Math.max(state.loadingSince, state.lastData);

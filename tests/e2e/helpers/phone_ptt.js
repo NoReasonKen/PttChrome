@@ -572,7 +572,7 @@ function pttModel(opts) {
   };
 
   // `log`: each send with the screen PTT was on before and after it.
-  // surface: menu | menuItem (`menuItem`: its text) | noMail | mailList | userList (`pageCursor`) | userPrompt | userQuery | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
+  // surface: menu | menuItem (`menuItem`: its text) | noMail | mailList | userList (`pageCursor`) | userPrompt | userQuery | boardPrompt (`promptFrom`: menu | boardList | articleList) | boardList | keyword | vmsg | note | poll |
   // articleList | article (`info`: its Q box) | listInfo | query |
   // markReadPrompt | searchPrompt | listBox (`box`: its text) |
   // help (`help`: the list it is over and its page). `stack`: the
@@ -848,12 +848,14 @@ function pttModel(opts) {
     state.listing = null;
     if (!name) return;
     if (state.promptFrom === 'articleList') reselect('s' + name + '\r', listOf(state.board)[state.board.cursor - 1]);
-    else enterBoard(name, 'menu');
+    else enterBoard(name, state.promptFrom);
   };
   const onBoardList = token => {
     const list = top();
     const last = list.rows.length;
     if (token === '/') state.surface = list.kind === 'hot' ? 'vmsg' : 'keyword';
+    // board.c#choose_board: (s)進入已知板名, back in this list afterwards.
+    else if (token === 's') askBoard('boardList');
     else if (token === 'c' && list.kind !== 'classroot') list.counts = !list.counts;
     else if (/^\d+\r$/.test(token)) list.cursor = Math.min(Math.max(1, parseInt(token, 10)), last);
     else if (token === '\r' || token === RIGHT || token === 'r') {
@@ -1191,14 +1193,16 @@ async function leftPageGone(page) {
 // - `holdFirstRead`: return while the dashboard's first read of 原生我的最愛
 //   waits for PTT's answer to Ctrl-Z f, which is held (`home` worlds).
 // - `latency`: PTT's answer time in ms (setLatency changes it later).
+// - `nativeGridGuard`: 'off' records hits without judging them (bootOffline).
 async function bootPhonePtt(page, {
   kind = 'class', rows = ['TestBoard'], lists = {}, cursor = 1, counts = false,
   board = null, boards = {}, boardSize = 30, notes = [], polls = [], home = null, latency = 30, holdFirstRead = false,
-  pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = [], desktop = false
+  pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = [], desktop = false,
+  nativeGridGuard
 } = {}) {
   if (!desktop) await usePhone(page);
   // The dashboard reads 原生我的最愛 itself once it shows (Ctrl-Z f).
-  await bootOffline(page, ptt, { favoritesFetch: !!home });
+  await bootOffline(page, ptt, { favoritesFetch: !!home, nativeGridGuard });
   await ptt.applyPrefs(page, { enableEasyReading: true, refreshMinIntervalSec: 0 });
   await page.evaluate(readerProbe);
   await installPttAnswer(page);

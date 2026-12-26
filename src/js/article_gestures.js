@@ -70,6 +70,10 @@ export class ArticleGestures {
     // The open a Back left while its page loaded (#450, open_owner.js), from
     // that Back until the page revealed takes over; null otherwise.
     this.exitOwner = null;
+    // The open made last from the shown page (OpenOwner), until a page is
+    // presented or it is dropped; also where no loading page covers it (a
+    // wide screen). See openLost.
+    this.openOwner = null;
     // The next article's open a Back left (#454, next_article.js#abandon),
     // whose handoff defers PTT's Back as for exitOwner; null otherwise.
     this.exitOpen = null;
@@ -691,11 +695,29 @@ export class ArticleGestures {
     // The article of an open a Back left (#453): PTT is there now, and is
     // brought back from it, under the list revealed; nothing is entered.
     if (this._abandonedPresented(PAGE.ARTICLE) || this.leavesOpen()) return;
+    this.openOwner = null;
     this.stack.enterArticle();
     this.entry?.answered();
   }
 
+  // The open under way will not show its page: the board's entry screens could
+  // not be left, or PTT went silent on them (board_note_skip.js). Its session
+  // gives the reader back the page left (OpenOwner#lose), or, left by a Back,
+  // that Back hears of it. No open: PTT's screen is the reader's own.
+  openLost() {
+    if (this.entry?.loading) this.entry.lose();
+    else (this.exitOwner || this.openOwner)?.lose();
+  }
+
+  // PTT answered the open with a message meant for the reader (a board it does
+  // not let in, #494), which takes any key: the page shows it.
+  openShowsMessage() {
+    if (this.exitOwner) this.exitOwner.settle('failed');
+    else this.entry?.answered();
+  }
+
   dropPendingLayer() {
+    this.openOwner = null;
     if (this.entry?.loading) this.entry.failed(this.stack.takePending());
     else this.stack.dropPending();
   }
@@ -703,6 +725,7 @@ export class ArticleGestures {
   // Opening an entry from the shown page slides the new page in over it (#36).
   // `owner`: the open's OpenOwner, if a Back may leave it while loading.
   _beginEntry(owner = null) {
+    this.openOwner = owner;
     const ahead = this.entry?.waiting ? this.entry : null;
     if (!ahead) this._endPages();
     const from = this.stack.pending;
@@ -841,6 +864,7 @@ export class ArticleGestures {
     // The page of an open a Back left (#450): PTT is there now, and is brought
     // back from it; the page left stays revealed.
     if (this._abandonedPresented(kind, another)) return;
+    this.openOwner = null;
     if (kind === PAGE.ARTICLE_LIST && this.landMailbox()) return;
     // The digest or a gem directory (#325), which PTT has already answered,
     // slides in over the list it was opened from and stacks on it.
@@ -954,7 +978,7 @@ export class ArticleGestures {
     if (this._leaveAhead()) return true;
     // A page still loading over the page it was opened from (#450).
     // One a finger holds is left the same way while no session has taken it
-    // over: PTT slow past a board's entry screen shows that screen meanwhile.
+    // over: PTT answered with a message for the reader (openShowsMessage).
     if (this.entry) return (this.entry.loading || this.entry.held) && !!this.entry.owner && this._leaveEntry(options);
     const opening = this._openingLeaveable();
     if (!opening && !this._heldLeaveable()) return false;

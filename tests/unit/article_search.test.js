@@ -290,7 +290,7 @@ describe("submitSearch（原生：共用 CommandQueue）", () => {
   function nativeCore(makeQueue = (opts) => new CommandQueue({ line: stillLine(), ...opts })) {
     const sent = [];
     const queue = makeQueue({ send: (d) => sent.push(d) });
-    return { core: { commandQueue: queue, activeListSession: () => null }, queue, sent };
+    return { core: { commandQueue: queue, pttLine: stillLine(), activeListSession: () => null }, queue, sent };
   }
 
   function atMain(core) {
@@ -601,7 +601,7 @@ describe("searchInFlight（序列化操作閘門）", () => {
   function nativeCore() {
     const sent = [];
     const queue = new CommandQueue({ line: stillLine(), send: (d) => sent.push(d) });
-    return { core: { commandQueue: queue, activeListSession: () => null }, queue, sent };
+    return { core: { commandQueue: queue, pttLine: stillLine(), activeListSession: () => null }, queue, sent };
   }
 
   test("送出後到第二步收尾之間，閘門回提示；收尾後解除", () => {

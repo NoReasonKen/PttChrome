@@ -106,7 +106,7 @@ import {
   withBoardJump,
   startFilter,
   normalizeSearchText,
-  searchGateFacts,
+  shownPageFacts,
   submitSearch,
 } from "../../js/article_search";
 import { refreshOffered } from "../../js/screen_refresh";
@@ -862,7 +862,7 @@ export const ContextMenu = ({ pttchrome }) => {
           null,
         userListToggle:
           onScreen && normalEnabled
-            ? userListToggleTarget(searchGateFacts(pttchrome))
+            ? userListToggleTarget(shownPageFacts(pttchrome))
             : null,
         userQueryEnabled:
           onScreen &&
@@ -1177,7 +1177,7 @@ export const ContextMenu = ({ pttchrome }) => {
       if (!whenReady && serializedOpHint(pttchrome)) return false;
       const available = whenReady
         ? stack.toolbarContext()?.search || []
-        : availableSearchKinds(searchGateFacts(pttchrome));
+        : availableSearchKinds(shownPageFacts(pttchrome));
       // The board jump opens its own sheet (the native completion bridge, its
       // history), also over an article list, whose sheet lists only filters.
       const kinds = searchSheetKinds(available, kind);
@@ -1464,14 +1464,14 @@ export const ContextMenu = ({ pttchrome }) => {
         ).hiddenSearchKeys,
         searchKinds: busy
           ? []
-          : withBoardJump(availableSearchKinds(searchGateFacts(pttchrome))),
+          : withBoardJump(availableSearchKinds(shownPageFacts(pttchrome))),
         refresh: refreshOffered(pttchrome.screenRefresh?.target?.()),
         unreadJump: !!pttchrome.unreadJump?.available?.(),
         markAllRead: !!pttchrome.markAllRead?.available?.(),
         boardToggles: pttchrome.boardListSession?.listToggles?.() || null,
         userListToggle: busy
           ? null
-          : userListToggleTarget(searchGateFacts(pttchrome)),
+          : userListToggleTarget(shownPageFacts(pttchrome)),
         userQuery: !!pttchrome.userQuery?.available?.(),
         copyLink:
           !!pttchrome.deepLinkController && pttchrome.buf?.pageState === 3,
@@ -1581,6 +1581,12 @@ export const ContextMenu = ({ pttchrome }) => {
       // 背景的看板 prompt 已經開著：直接在上面送出。開不出來／已丟失才走一般兩步。
       if (bridge && bridge.submit(value, cb)) return;
       const submit = () => {
+        // Without that prompt, a board named on the dashboard opens as from
+        // its card: with a loading page, once PTT is on the main menu (#446).
+        if (kind === "board" && pttchrome.homeDashboard?.state?.visible) {
+          pttchrome.homeDashboard.openBoard(value, { typed: true });
+          return;
+        }
         const sent = submitSearch(pttchrome, kind, value, cb);
         if (!sent)
           hint(serializedOpHint(pttchrome) || i18n("searchModal_busy"));

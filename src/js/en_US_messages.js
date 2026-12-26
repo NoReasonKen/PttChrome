@@ -1667,17 +1667,17 @@ export const en_US = {
   "home_updatingBusy": {
     "message": "Updating your favorites, please wait…"
   },
+  "ptt_openLost": {
+    "message": "PTT did not answer, so the page did not open"
+  },
   "home_updateFailed": {
     "message": "Could not update the favorites"
-  },
-  "home_updateFailedNative": {
-    "message": "Could not update the favorites (left on PTT's own screen)"
   },
   "home_openBoardLater": {
     "message": "Could not open {0}, try again in a moment"
   },
   "home_openBoardFailed": {
-    "message": "Could not open {0} (left on PTT's own screen)"
+    "message": "Could not open {0}"
   },
   "home_openMailFailed": {
     "message": "Could not open the mailbox"
@@ -1689,7 +1689,7 @@ export const en_US = {
     "message": "Could not open the board groups, try again in a moment"
   },
   "home_openGroupsFailed": {
-    "message": "Could not open the board groups (left on PTT's own screen)"
+    "message": "Could not open the board groups"
   },
   "home_updatedAt": {
     "message": "Updated {time}"

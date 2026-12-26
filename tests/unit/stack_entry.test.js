@@ -1,6 +1,8 @@
 // @unit-env browser
 import { StackEntry } from '../../src/js/stack_entry';
-import { HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS, PAGE } from '../../src/js/page_stack';
+import { PAGE } from '../../src/js/page_stack';
+import { OpenOwner } from '../../src/js/open_owner';
+import { PttLine, SILENCE_MS } from '../../src/js/ptt_line';
 
 let mounted;
 
@@ -12,64 +14,118 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function openBoard({ skipping = true } = {}) {
+const commands = () => ({ commandQueue: { idle: true } });
+
+function openBoard({ skipping = true, owner = null } = {}) {
   const root = document.createElement('div');
   const main = document.createElement('div');
   root.appendChild(main);
   document.body.appendChild(root);
   const core = {
-    view: { mainDisplay: main, setListLoading: vi.fn() },
+    view: { mainDisplay: main, setListLoading: vi.fn(), flashListHint: vi.fn() },
     buf: { pageState: 5, addEventListener: vi.fn(), removeEventListener: vi.fn() },
-    boardNoteSkip: { active: skipping }
+    boardNoteSkip: { active: skipping },
+    pttLine: new PttLine(),
+    ...commands()
   };
-  const layer = { show: vi.fn(), prepare: vi.fn(), hide: vi.fn() };
-  mounted = { root, main, core, ended: false };
-  mounted.entry = new StackEntry(core, { kind: PAGE.HOME, layer, title: 'Home' }, () => { mounted.ended = true; });
+  const layer = { show: vi.fn(), prepare: vi.fn(), hide: vi.fn(), destroy: vi.fn() };
+  mounted = { root, main, core, layer, ended: false };
+  mounted.entry = new StackEntry(core, { kind: PAGE.HOME, layer, title: 'Home' }, () => { mounted.ended = true; }, { owner });
+  // As ArticleGestures.dropPendingLayer.
+  core.articleGestures = { dropPendingLayer: vi.fn(() => mounted.entry.failed(layer)) };
   return mounted;
 }
+const SLIDE = 200;
+const at = main => parseFloat(main.style.translate);
+const loadingShown = main => main.classList.contains('stackEntryLoading');
 
-test('the entry timeout keeps a board notice hidden while skipping owns navigation', () => {
-  const { entry, main, core } = openBoard();
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS + 1);
+// How long PTT takes in all decides nothing (#446).
+test.each([2000, 3000, 4000])('PTT that needs %i ms for each answer never ends the loading page', each => {
+  const lost = vi.fn();
+  const { entry, main, core } = openBoard({ skipping: false, owner: new OpenOwner(PAGE.ARTICLE_LIST, { onLost: lost }) });
+  for (let i = 0; i < 6; i++) {
+    vi.advanceTimersByTime(each);
+    core.pttLine.noteReceived();
+  }
   expect(entry.loading).toBe(true);
-  expect(main.classList.contains('stackEntryLoading')).toBe(true);
+  expect(loadingShown(main)).toBe(true);
+  expect(lost).not.toHaveBeenCalled();
+});
+
+test('PTT silent with nothing on the wire: the open is lost, and its page slides back out still blank', () => {
+  const lost = vi.fn(() => mounted.core.articleGestures.dropPendingLayer());
+  const { entry, main } = openBoard({ skipping: false, owner: new OpenOwner(PAGE.ARTICLE_LIST, { onLost: lost }) });
+  vi.advanceTimersByTime(SILENCE_MS - 1);
+  expect(entry.loading).toBe(true);
+  vi.advanceTimersByTime(1);
+  expect(lost).toHaveBeenCalledOnce();
+  expect(entry.leaving).toBe(true);
+  expect(loadingShown(main), "PTT's own screen is never uncovered").toBe(true);
+  expect(at(main)).toBe(window.innerWidth);
+});
+
+test("an open's command still out ends the open itself: the loading page waits for it", () => {
+  const lost = vi.fn();
+  const { entry, core } = openBoard({ skipping: false, owner: new OpenOwner(PAGE.ARTICLE_LIST, { onLost: lost }) });
+  core.commandQueue.idle = false;
+  vi.advanceTimersByTime(SILENCE_MS * 2);
+  expect(entry.loading).toBe(true);
+  expect(lost).not.toHaveBeenCalled();
+  core.commandQueue.idle = true;
+  vi.advanceTimersByTime(SILENCE_MS);
+  expect(lost).toHaveBeenCalledOnce();
+});
+
+test('so does a jump by article code still under way', () => {
+  const { entry, core } = openBoard({ skipping: false });
+  core.aidNavigation = { active: true };
+  vi.advanceTimersByTime(SILENCE_MS * 3);
+  expect(entry.loading).toBe(true);
+});
+
+test('a lost open nobody owns goes back to its page with a message', () => {
+  const { entry, core, main } = openBoard({ skipping: false });
+  vi.advanceTimersByTime(SILENCE_MS);
+  expect(core.articleGestures.dropPendingLayer).toHaveBeenCalledOnce();
+  expect(core.view.flashListHint).toHaveBeenCalledOnce();
+  expect(entry.leaving).toBe(true);
+  expect(loadingShown(main)).toBe(true);
+});
+
+test("a board's notes stay hidden while they are being skipped", () => {
+  const { entry, main, core } = openBoard();
+  const settled = core.buf.addEventListener.mock.calls[0][1];
+  settled();
+  expect(entry.loading).toBe(true);
+  expect(loadingShown(main)).toBe(true);
+  // A screen PTT means for the reader shows.
   core.boardNoteSkip.active = false;
-  vi.advanceTimersByTime(HANDOFF_REACH_POLL_MS);
-  expect(mounted.ended).toBe(true);
-  expect(main.classList.contains('stackEntryLoading')).toBe(false);
+  settled();
+  expect(entry.loading).toBe(false);
+  expect(loadingShown(main)).toBe(false);
 });
 
 // An open that stopped the dashboard's read of 好讀我的最愛 (#472).
-test('the entry waits while PTT is brought back to the main menu, and its timeout counts from the open\'s first key', () => {
+test("the silence counts anew from the open's first key", () => {
   const { entry, core } = openBoard({ skipping: false });
-  core.homeDashboard = { leavesFavorites: () => true };
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS * 2);
-  expect(entry.loading).toBe(true);
-  core.homeDashboard = { leavesFavorites: () => false };
+  vi.advanceTimersByTime(SILENCE_MS - 500);
   entry.restartBound();
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS - 1);
+  vi.advanceTimersByTime(SILENCE_MS - 1);
   expect(entry.loading).toBe(true);
-  vi.advanceTimersByTime(2);
+  vi.advanceTimersByTime(1);
   expect(entry.loading).toBe(false);
+  core.articleGestures.dropPendingLayer.mockClear();
   entry.restartBound();
-  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(SILENCE_MS * 2);
+  expect(core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
 });
 
-test('ending entry cancels its deferred timeout', () => {
+test('ending entry cancels its wait', () => {
   const { entry, core } = openBoard();
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS + 1);
   entry.end();
-  core.view.setListLoading.mockClear();
-  core.boardNoteSkip.active = false;
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS);
-  expect(core.view.setListLoading).not.toHaveBeenCalled();
-});
-
-test('an unowned unknown response retains the normal entry timeout', () => {
-  const { entry } = openBoard({ skipping: false });
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS + 1);
-  expect(entry.loading).toBe(false);
-  expect(mounted.ended).toBe(true);
+  vi.advanceTimersByTime(SILENCE_MS * 2);
+  expect(core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test('a Back while loading takes the entry over: its blank surfaces and underlay, with no end of its own', () => {
@@ -83,17 +139,14 @@ test('a Back while loading takes the entry over: its blank surfaces and underlay
   expect(core.buf.removeEventListener).toHaveBeenCalledWith('screenSettled', listener);
   expect(core.view.setListLoading).toHaveBeenLastCalledWith(false, 'stackEntry');
   expect(entry.loading).toBe(false);
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS * 2);
-  core.boardNoteSkip.active = false;
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS);
+  vi.advanceTimersByTime(SILENCE_MS * 2);
+  expect(core.articleGestures.dropPendingLayer).not.toHaveBeenCalled();
   expect(mounted.ended).toBe(false);
   mounted.ended = true;
   underlay.remove();
 });
 
 // A finger holds the page (#455): it moves only with the finger until it lifts.
-const at = main => parseFloat(main.style.translate);
-const SLIDE = 200;
 
 test('a held page stops where it is, follows the finger, and stays loading there however long it is held', () => {
   const { entry, main, core } = openBoard({ skipping: false });
@@ -104,7 +157,7 @@ test('a held page stops where it is, follows the finger, and stays loading there
   entry.dragTo(80);
   expect(at(main)).toBe(80);
   entry.answered();
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS);
+  vi.advanceTimersByTime(SILENCE_MS);
   expect(mounted.ended).toBe(false);
   expect(at(main)).toBe(80);
   expect(main.classList.contains('stackEntryLoading'), 'the answer shows on the page held').toBe(false);
@@ -162,7 +215,9 @@ function openAhead() {
   document.body.appendChild(root);
   const core = {
     view: { mainDisplay: main, setListLoading: vi.fn() },
-    buf: { pageState: 2, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    buf: { pageState: 2, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+    pttLine: new PttLine(),
+    ...commands()
   };
   const layer = { show: vi.fn(), hide: vi.fn(), destroy: vi.fn() };
   const surfaces = [{ node: main, translate: '', transition: '', zIndex: '' }];
@@ -183,7 +238,7 @@ test('a page waiting for PTT to follow a Back slides in blank, and PTT\'s screen
   entry.failed({ destroy: vi.fn() });
   entry.land();
   entry.restartBound();
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS * 3);
+  vi.advanceTimersByTime(SILENCE_MS * 3);
   expect(entry.waiting).toBe(true);
   expect(at(main)).toBe(0);
   expect(mounted.ended).toBe(false);
@@ -191,7 +246,7 @@ test('a page waiting for PTT to follow a Back slides in blank, and PTT\'s screen
 
 test('once PTT is there the same page goes on as the open\'s loading page, over the page it is opened from', () => {
   const { entry, main, underlay, layer } = openAhead();
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS * 2);
+  vi.advanceTimersByTime(SILENCE_MS * 2);
   entry.keepBelow(underlay, layer);
   expect(layer.show).toHaveBeenLastCalledWith(false);
   expect(underlay.isConnected).toBe(true);
@@ -206,7 +261,7 @@ test('once PTT is there the same page goes on as the open\'s loading page, over 
   expect(layer.destroy).toHaveBeenCalledOnce();
   expect(entry.underlay.isConnected).toBe(true);
   expect(from.layer.show).toHaveBeenLastCalledWith(false);
-  vi.advanceTimersByTime(HANDOFF_TIMEOUT_MS - 1);
+  vi.advanceTimersByTime(SILENCE_MS - 1);
   expect(entry.loading, 'the bound counts from the open').toBe(true);
   entry.answered();
   expect(mounted.ended).toBe(true);

@@ -273,6 +273,8 @@ A row that opens nothing, a code link, a user, a mailbox and a digest directory 
 On a page PTT did not follow, no blank page comes in: the message says so, until a retry or a reconnect is bringing PTT there.
 Once the open has started, the page is the one described above, and the rules below apply.
 
+The loading page stays for as long as PTT answers, however slowly; 4.5 s in which PTT sends nothing end the open ([#446](https://github.com/NoReasonKen/PttChrome/issues/446)): it slides out over the page it was opened from, which stays the reader's page, held with a message whatever PTT shows late ([#494](https://github.com/NoReasonKen/PttChrome/issues/494), [board-note-skip.md](board-note-skip.md)).
+
 A Back while a page opened from a board list (a board, a 目錄 folder, a class group or a 分類看板 root row) still loads ([#450](https://github.com/NoReasonKen/PttChrome/issues/450)) shows that board list again at once, as its live layer, whatever PTT is doing: the blank page slides back out, the open sends nothing more of its own (no Enter after the Back; a board's notes, pause screen and poll question are still answered with their checked keys), and PTT follows once the open settles.
 With no Enter sent PTT never left the list, and nothing is sent; once PTT shows the opened page and its session presents it, PTT's own Back from that page is sent; an open that fails, or PTT silent for the handoff bound (5 s), leaves the board list as a layer PTT did not follow, with its message.
 Meanwhile taps on the revealed list are remembered and further Backs reveal the pages below, as during any Back; nothing of the board left (its poll hint, the board list's busy or timeout message) shows over it.
@@ -291,9 +293,8 @@ The open goes on untouched while the finger is down, and the page moves only wit
 | Meanwhile | Under the finger | Released short | Released past the threshold |
 | --- | --- | --- | --- |
 | PTT has not answered | The loading page, or the veil | Slides back; the open goes on and the page opens normally | The Back key's leave: the page left shows at once, PTT follows once the open settles |
-| PTT is slow past a board's entry screen (its poll question, or its notes when opened from a board list) | The loading page; from about 5 s after the tap, that screen of PTT's | Slides back, showing it; what PTT answers, usually the board's article list, replaces it | The Back key's leave, as while the page loads |
 | PTT answers | The opened page's content, where the finger holds it | Slides back, open | An ordinary Back from the opened page, which counts as visited |
-| The open fails | The loading page, with the open's notice | Slides out over the page it was opened from, as any failed open | The same |
+| The open fails, or PTT is silent for 4.5 s (at a board's entry screen too, #494) | The loading page, with the open's notice | Slides out over the page it was opened from, as any failed open | The same |
 | The next article's open fails | The article read, held, with the notice | Slides back, held | Back from the held article |
 
 A second contact, a canceled touch, a size change or another modal lets the page go as a short release does.

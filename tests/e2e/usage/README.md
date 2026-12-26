@@ -158,9 +158,9 @@ for the owner's final number; change it only with the owner. Current bounds:
 | The connection alert again after a refresh, network off | 1000 ms | issue #469 (at once), the Back bound's value |
 | The list follows a dragging finger | within 32 px | touch slop (about 15 px) plus one move step |
 | 讀取中 after PTT's last answer | 1500 ms | docs/easy-reading-list.md fast-fail budget |
-| 讀取中 at most | 10 s | command queue default |
+| 讀取中, PTT sending nothing | 10 s | twice the 4.5 s silence limit (src/js/ptt_line.js) plus margin |
 | Blank slid-in page after PTT's last answer | 1200 ms | fast-fail budget per command |
-| Blank slid-in page at most | 6 s | page stack handoff timeout plus 1 s |
+| Blank slid-in page, PTT sending nothing | 6 s | the 4.5 s silence limit (docs/board-note-skip.md) plus margin |
 
 Back's time is what the reader waits: after the right swipe from the finger
 lifting, so the simulated finger's travel is not counted; after Android's Back

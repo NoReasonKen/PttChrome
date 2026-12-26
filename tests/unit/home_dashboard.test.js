@@ -35,6 +35,7 @@ import { HINT_ERROR } from "../../src/js/status_hint";
 import { pinHistoryEntries, unpinHistoryEntries, moveHistoryEntries } from "../../src/js/history_entries";
 import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from "../../src/js/unsupported_hint";
 import { PAGE } from "../../src/js/page_stack";
+import { PttLine } from "../../src/js/ptt_line";
 
 beforeAll(() => setupI18n());
 
@@ -382,6 +383,8 @@ function makeCore(start = mainMenu()) {
   const listeners = {};
   const core = {
     conn: { isConnected: true },
+    pttLine: new PttLine(),
+    pageRoute: { bring: vi.fn() },
     buf: {
       rows: ROWS,
       cols: 80,
@@ -422,7 +425,7 @@ function makeCore(start = mainMenu()) {
       },
     },
   };
-  const home = new HomeDashboard(core);
+  const home = core.homeDashboard = new HomeDashboard(core);
   const fire = (name) => (listeners[name] || []).slice().forEach((fn) => fn());
   const show = (f) => {
     frame = f;
@@ -1202,7 +1205,7 @@ describe("HomeDashboard：自動抓我的最愛", () => {
     expect(home.state.boards).toHaveLength(FAV_MAX_PAGES * 20);
   });
 
-  test("落地認不出（不是我的最愛）⇒ 失敗：停在原生畫面、提示、不再自動抓", () => {
+  test("落地認不出（不是我的最愛）⇒ 失敗：面板留著、提示、不再自動抓", () => {
     const { core, home, enqueued, hints, show } = makeCore();
     show(mainMenu());
     home.fetchFavorites();
@@ -1210,11 +1213,27 @@ describe("HomeDashboard：自動抓我的最愛", () => {
     enqueued[0].onFail("miss");
     expect(home.state.fetching).toBe(false);
     expect(core[HOME_FAV_FETCH_FLAG]).toBe(false);
-    expect(hints.at(-1).level).toBe(HINT_ERROR);
-    show(ARTICLE_LIST());
+    expect(hints.at(-1)).toEqual({ m: i18n("home_updateFailed"), level: HINT_ERROR });
+    // PTT's answer comes late: the dashboard stays over it.
+    show(favScreen(boards(1, 3)));
+    expect(home.state.visible).toBe(true);
     show(mainMenu());
     vi.advanceTimersByTime(AUTO_FETCH_DELAY_MS);
     expect(enqueued).toHaveLength(1);
+  });
+
+  // PTT standing in its favorites would read the board's own keys as commands.
+  test("a board opened after a read PTT did not answer asks where PTT is first", () => {
+    const { home, enqueued, show, land } = makeCore();
+    show(mainMenu());
+    home.fetchFavorites();
+    enqueued[0].onFail("timeout");
+    expect(home.openBoard("C_Chat")).toBe(true);
+    expect(enqueued.at(-1).keys).toBe("\f");
+    land(enqueued.at(-1), favScreen(boards(1, 3)));
+    expect(enqueued.at(-1).keys).toBe("q");
+    land(enqueued.at(-1), mainMenu());
+    expect(enqueued.at(-1).keys).toBe("s");
   });
 
   describe("an open while the favorites are read (#472)", () => {
@@ -1350,6 +1369,108 @@ describe("HomeDashboard：自動抓我的最愛", () => {
     show(ARTICLE_LIST());
     expect(home.fetchFavorites()).toBe(false);
     expect(enqueued).toHaveLength(0);
+  });
+});
+
+// #494, #446: PTT goes silent on a board opened from the dashboard. The page
+// the reader left is theirs again and PTT's late screens change nothing.
+describe("HomeDashboard: an open PTT does not finish", () => {
+  const NOTES = () => { const f = ARTICLE_LIST(); return { ...f, rowTexts: f.rowTexts.map((t, r) => r === 0 ? "" : r === ROWS - 1 ? "請按任意鍵繼續" : r < 4 ? "公告" : "") }; };
+  const opening = () => {
+    const world = makeCore();
+    world.core.articleGestures = {
+      captureHomeLayer: vi.fn(),
+      dropPendingLayer: vi.fn(),
+      pagePresented: vi.fn(),
+      entry: { restartBound: vi.fn() }
+    };
+    world.core.connectedUrl = { easyReadingSupported: true };
+    world.show(mainMenu());
+    world.home._set({ boards: [{ name: "C_Chat", unread: false }], fetchedAt: Date.now() });
+    world.home.openBoard("C_Chat");
+    // PTT took the name and shows the board's notes.
+    world.land(world.enqueued[0], NOTES());
+    world.open = world.core.articleGestures.captureHomeLayer.mock.calls[0][1];
+    return world;
+  };
+
+  test("lost at the board's entry screen: the loading page goes, the dashboard shows with the message and stays", () => {
+    const { core, home, hints, show, open } = opening();
+    expect(home.state.visible).toBe(false);
+    open.lose();
+    expect(core.articleGestures.dropPendingLayer).toHaveBeenCalledTimes(1);
+    expect(home.state.visible).toBe(true);
+    expect(home.holdsLostOpen()).toBe(true);
+    expect(hints).toEqual([{ m: i18n("home_openBoardFailed").replace("{0}", "C_Chat"), level: HINT_ERROR }]);
+    const recents = home.state.recents;
+    for (const late of [NOTES(), ARTICLE_LIST(), favScreen(boards(1, 3))]) {
+      show(late);
+      expect(home.state.visible).toBe(true);
+      expect(home.passesList()).toBe(true);
+    }
+    // The board PTT entered late is no visit of the reader's.
+    expect(home.state.recents).toEqual(recents);
+  });
+
+  test("the next open brings PTT to the main menu first, each key on the screen it is for", () => {
+    const { home, enqueued, land, open } = opening();
+    open.lose();
+    const sent = enqueued.length;
+    home.openMail();
+    expect(enqueued.at(-1).keys).toBe("\f");
+    land(enqueued.at(-1), NOTES());
+    expect(enqueued.at(-1).keys).toBe(" ");
+    land(enqueued.at(-1), favScreen(boards(1, 3)));
+    expect(enqueued.at(-1).keys).toBe("q");
+    land(enqueued.at(-1), mainMenu());
+    expect(enqueued.slice(sent).map(c => c.keys)).toEqual(["\f", " ", "q", ZA_MAIL]);
+    expect(home.holdsLostOpen()).toBe(false);
+  });
+
+  test("PTT inside the board: the page route brings it back, and the next open goes on when it arrives", () => {
+    const { core, home, enqueued, land, show, open } = opening();
+    core.pageRoute.bring = vi.fn(() => true);
+    open.lose();
+    home.openMail();
+    land(enqueued.at(-1), ARTICLE_LIST());
+    expect(core.pageRoute.bring).toHaveBeenCalledTimes(1);
+    expect(home.state.visible).toBe(true);
+    show(mainMenu());
+    core.pageRoute.bring.mock.calls[0][1]({ arrived: true });
+    expect(enqueued.at(-1).keys).toBe(ZA_MAIL);
+  });
+
+  test("PTT silent on the way back too: the dashboard stays held, with that open's message", () => {
+    const { home, enqueued, hints, open } = opening();
+    open.lose();
+    home.openMail();
+    enqueued.at(-1).onFail("timeout");
+    expect(home.holdsLostOpen()).toBe(true);
+    expect(hints.at(-1)).toEqual({ m: i18n("home_openMailFailed"), level: HINT_ERROR });
+  });
+
+  // An answer of the failed open can still be on its way behind that screen.
+  test("PTT at the main menu again by itself: the next open still asks where it is", () => {
+    const { home, enqueued, show, open } = opening();
+    open.lose();
+    show(mainMenu());
+    home.openMail();
+    expect(enqueued.at(-1).keys).toBe("\f");
+  });
+
+  test("the hold ends with the connection, with easy reading, and once another operation drives PTT", () => {
+    for (const end of [
+      ({ core }) => { core.conn = { isConnected: true }; },
+      () => { prefOverride.enableEasyReading = false; },
+      ({ core }) => { core.aidNavigation = { active: true }; }
+    ]) {
+      const world = opening();
+      world.open.lose();
+      end(world);
+      world.show(ARTICLE_LIST());
+      expect(world.home.holdsLostOpen()).toBe(false);
+      delete prefOverride.enableEasyReading;
+    }
   });
 });
 
@@ -1692,8 +1813,8 @@ describe("HomeDashboard：動作都接到原生鍵", () => {
         expect(texts(hints)).toEqual([i18n("stack_pttNotFollowing")]);
         show(MAIL_LIST());
         expect(home.state.visible).toBe(true);
-        expect(home.passesList(MAIL_LIST())).toBe(true);
-        expect(home.passesList(ARTICLE_LIST())).toBe(false);
+        // Whatever PTT shows of the open, no list session takes it.
+        expect(home.passesList()).toBe(true);
         const sent = enqueued.length;
         home.openBoard("C_Chat");
         land(enqueued.at(-1), MAIL_LIST());

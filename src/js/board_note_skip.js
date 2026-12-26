@@ -41,8 +41,16 @@
 // pressanykey／pmore／動畫在 PTT 到處都有（站內信、說明、文章本身的動畫）。只有
 // 「剛在看板列表按了進板鍵」之後出現的才是進板畫面。所以：送出入口
 // （telnet._sendEscaped → noteSent）看到進板鍵＋當下是看板列表畫面 ⇒ arm；
-// 之後每一個 settle 依畫面決定 skip／landed（解除）／wait；ARM_MS 內沒等到就解除。
+// 之後每一個 settle 依畫面決定 skip／landed（解除）／message（解除）／wait。
 // arm 期間有**別人**送 byte（使用者自己按了鍵）⇒ 立刻解除，絕不跟使用者搶鍵。
+//
+// ---- When an entry ends (#446, #494) ----
+// How long PTT takes decides nothing. The entry goes on until PTT shows where
+// it leads, a message meant for the reader, or has said nothing for
+// ptt_line.js's SILENCE_MS. A list or a menu ends it only once PTT owes no
+// older redraw: the page left, drawn again late, is not where it leads. An
+// entry lost to silence, or to a screen that does not go away, is told to the
+// open (ArticleGestures#openLost), which gives the reader back the page left.
 //
 // 送鍵走共用 CommandQueue（一次一個鍵、fullRepaint、expect 以畫面內容判定）；
 // in-flight 期間 `busy` 經 serialized_op_gate 擋使用者輸入（否則使用者自己那一鍵
@@ -67,13 +75,13 @@ import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { parseHelpMenuScreen } from './help_menu';
 import { pollQuestion, POLL_DECLINE } from './board_poll';
 import { i18n } from './i18n';
+import { parseVmsgText } from './push_screen';
+import { holdsLostOpen } from './open_owner';
 
 export const KEY_LEFT = '\x1b[D';
 export const KEY_ANY = ' ';
 export const KEY_MOVIE_BREAK = 'q';
 
-// arm 之後等第一張畫面的上限（server 要開 .DIR、畫公告；慢線路也夠）。
-export const ARM_MS = 8000;
 // 一次進板最多代按幾鍵：多頁 pager ← ＋ pressanykey 空白＝2，留餘裕。
 export const MAX_ROUNDS = 4;
 
@@ -144,7 +152,9 @@ export function boardEntryArms(rowTexts, bytes) {
 //                                       the article list's
 //   { action: 'skip', key, shape }      進板畫面 ⇒ 送 key；shape 'poll' is PTT's
 //                                       poll question, declined (POLL_DECLINE)
-//   { action: 'wait' }                  認不出（半繪、vmsg 錯誤訊息…）⇒ 不動
+//   { action: 'message' }               a vmsg of PTT's for the reader ("您沒有進入此
+//                                       看板的權限！") ⇒ it shows, and takes any key
+//   { action: 'wait' }                  認不出（半繪…）⇒ 不動
 export function boardNoteDecision(facts) {
   const f = facts || {};
   const rowTexts = f.rowTexts || [];
@@ -180,6 +190,7 @@ export function boardNoteDecision(facts) {
     return { action: 'skip', key: POLL_DECLINE, shape: 'poll' };
   if (PRESS_ANY_KEY_RE.test(last))
     return { action: 'skip', key: KEY_ANY, shape: 'pause' };
+  if (/\[按任意鍵繼續\]\s*$/.test(last) && parseVmsgText(last)) return { action: 'message' };
   if (kind === 'article')
     return { action: 'skip', key: KEY_LEFT, shape: 'pager' };
   // PMORE_AUTO_EXIT 多頁公告：末列空白、游標停末列。row 0 有《板名》＝文章列表半繪，
@@ -220,7 +231,10 @@ export function BoardNoteSkip(core, view, termBuf, queue) {
   this.armed = false;
   // 我們的鍵在線上（serialized_op_gate 據此擋使用者輸入）。
   this.busy = false;
-  this._armedAt = 0;
+  // What PTT owed when the entry's keys went out (ptt_line.js#mark).
+  this._mark = null;
+  // Cancels the wait on PTT's silence while no key of the skip's is out.
+  this._cancelSilence = null;
   this._rounds = 0;
   // This entry declined PTT's poll question: landing says the board runs one.
   this._polled = false;
@@ -232,8 +246,10 @@ export function BoardNoteSkip(core, view, termBuf, queue) {
 
 BoardNoteSkip.prototype = {
   // 好讀的 navActive 閘門讀它：arm 或 in-flight 期間的 pmore 是進板公告，不是文章。
+  // So are the notes PTT shows late, under the page an open that failed gave the
+  // reader back (open_owner.js#holdsLostOpen).
   get active() {
-    return this.busy || (this.armed && !this._armExpired());
+    return this.busy || this.armed || holdsLostOpen(this._core);
   },
 
   _enabled: function() {
@@ -259,10 +275,6 @@ BoardNoteSkip.prototype = {
     );
   },
 
-  _armExpired: function() {
-    return Date.now() - this._armedAt > ARM_MS;
-  },
-
   _rowTexts: function() {
     const buf = this._termBuf;
     const rows = [];
@@ -285,13 +297,42 @@ BoardNoteSkip.prototype = {
     }
     if (this._othersBusy() || !this._enabled()) return;
     if (!boardEntryArms(this._rowTexts(), bytes)) return;
+    this.arm(bytes);
+  },
+
+  // An entry starts with `bytes`, about to go out; or, asked for by the board
+  // list's session, goes on after it was given up, PTT being inside the board.
+  arm: function(bytes) {
     this.armed = true;
     // arm 之後還沒收到任何 server 資料：這段期間的 settle 都是舊畫面。
     this._sawResponse = false;
-    this._armedAt = Date.now();
+    this._mark = this._core.pttLine.mark(bytes);
     this._rounds = 0;
     this._polled = false;
     this._log('arm', {});
+    this._watchSilence();
+  },
+
+  _watchSilence: function() {
+    this._cancelSilence?.();
+    this._cancelSilence = this._core.pttLine.whenSilent(() => {
+      this._cancelSilence = null;
+      // The entry's own command is still out: it ends on the same silence, and
+      // its session tells the reader.
+      if (!this._queue.idle) return this._disarm('silent');
+      // PTT stands where the entry leads, its last redraw lost on the way
+      // (ptt_line.js, rule 4).
+      const d = this._decision();
+      if (d.action === 'landed' && d.board) return this._disarm('landed', d.board);
+      this._lose('silent');
+    }, { step: 'board-entry' });
+  },
+
+  // The entry leads nowhere: the open is told before the hold on PTT's frames
+  // ends, so none of them shows.
+  _lose: function(reason) {
+    this._core.articleGestures?.openLost?.();
+    this._disarm(reason);
   },
 
   // server 資料到達（App.onData）。
@@ -304,6 +345,8 @@ BoardNoteSkip.prototype = {
     if (!this.armed && !this.busy) return;
     this.armed = false;
     this.busy = false;
+    this._cancelSilence?.();
+    this._cancelSilence = null;
     // 送不出去（斷線）時 onSend 立的旗標不會被 noteSent 消費，不可以留給使用者的下一鍵。
     this._ownSend = false;
     this._log('disarm', { reason: reason });
@@ -322,10 +365,6 @@ BoardNoteSkip.prototype = {
     // settle 的最後 ⇒ 會看到送鍵前的舊看板列表，判成「已落地」立刻解除
     // （arm 與 disarm 同一毫秒）。回應到了才判。
     if (!this._sawResponse) return;
-    if (this._armExpired()) {
-      this._disarm('expired');
-      return;
-    }
     const snap = this._termBuf.settleSnapshot;
     // 純本地重繪（沒有 server 寫入、游標也沒動）不是回應。
     if (snap && snap.changedRows && snap.changedRows.size === 0 && !snap.cursorMoved) return;
@@ -333,8 +372,19 @@ BoardNoteSkip.prototype = {
       this._disarm('others-busy');
       return;
     }
+    const d = this._decision();
+    // The page left, drawn again for a \f sent before the entry.
+    const line = this._core.pttLine;
+    if (d.action === 'landed' && snap && (!line.answers(this._mark, snap) || line.mayBeOwedRedraw(this._mark, null))) return;
+    if (d.action === 'landed') this._disarm('landed', d.board);
+    else if (d.action === 'message') this._showMessage();
+    else if (d.action === 'skip') this._enqueueSkip(d);
+  },
+
+  _decision: function() {
     const buf = this._termBuf;
-    const d = boardNoteDecision({
+    const snap = buf.settleSnapshot;
+    return boardNoteDecision({
       rowTexts: this._rowTexts(),
       rows: buf.rows,
       curX: snap ? snap.curX : buf.cur_x,
@@ -342,18 +392,24 @@ BoardNoteSkip.prototype = {
       row0Reversed: titleRowReversed(buf),
       row2Reversed: buf.isUnicolor ? listHeaderReversed(buf) : false
     });
-    if (d.action === 'landed') this._disarm('landed', d.board);
-    else if (d.action === 'skip') this._enqueueSkip(d);
+  },
+
+  _showMessage: function() {
+    this._disarm('message');
+    this._core.articleGestures?.openShowsMessage?.();
   },
 
   _enqueueSkip: function(d) {
     const self = this;
     if (this._rounds >= MAX_ROUNDS) {
-      this._disarm('max-rounds');
+      this._lose('max-rounds');
       return;
     }
     this._rounds += 1;
     this.busy = true;
+    // The command below ends on PTT's silence itself.
+    this._cancelSilence?.();
+    this._cancelSilence = null;
     if (d.shape === 'poll') this._polled = true;
     this._log('skip', { shape: d.shape, round: this._rounds });
     this._queue.enqueue({
@@ -369,6 +425,7 @@ BoardNoteSkip.prototype = {
       expect: function(snapshot, facts) {
         const next = boardNoteDecision(facts);
         if (next.action === 'landed') return { landed: true, board: next.board };
+        if (next.action === 'message') return { message: true };
         // 送鍵之前排進來的舊動畫幀還會 settle：不算回應，等 fullRepaint 的整幀。
         if (next.action === 'skip' && next.shape !== 'movie') return { again: next };
         return false;
@@ -380,12 +437,13 @@ BoardNoteSkip.prototype = {
           self._enqueueSkip(result.again);
           return;
         }
+        if (result.message) return self._showMessage();
         self._disarm('landed', result.board);
       },
       onFail: function(reason) {
-        // 停在原生畫面，使用者自己按一鍵即可；不重試（盲送可能落進文章列表）。
+        // 不重試（盲送可能落進文章列表）：使用者回到原來那一頁，由他決定要不要再試。
         self._log('fail', { reason: reason });
-        self._disarm('fail');
+        self._lose('fail');
       }
     });
   },
@@ -393,6 +451,8 @@ BoardNoteSkip.prototype = {
   reset: function() {
     this.armed = false;
     this.busy = false;
+    this._cancelSilence?.();
+    this._cancelSilence = null;
     this._ownSend = false;
     this._rounds = 0;
     this._polled = false;

@@ -24,6 +24,7 @@ import { readSearchHistory, searchHistoryOrder } from "../../src/js/search_histo
 // Preloads the chunk ContextMenu loads with React.lazy: otherwise the first test
 // to open the search dialog pays for that module graph inside findByText's 1 s limit.
 import "../../src/components/ContextMenu/SearchModal";
+import { stillLine } from "./helpers/ptt_line";
 
 vi.mock("../../src/js/pref_sync", () => ({
   canSync: vi.fn(() => false),
@@ -58,6 +59,7 @@ const makePttchrome = () => ({
     endPicked: vi.fn(),
   },
   commandQueue: { enqueue: vi.fn() },
+  pttLine: stillLine(),
   searchInFlight: false,
   longPush: { start: vi.fn(), cancel: vi.fn(), disarm: vi.fn() },
   imageUpload: { setInsertTarget: vi.fn(), clearInsertTarget: vi.fn() },

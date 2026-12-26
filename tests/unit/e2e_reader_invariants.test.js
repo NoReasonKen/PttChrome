@@ -79,6 +79,19 @@ describe("a page that slid in and stays blank", () => {
     expect(found()).toEqual(["blankUnderSilence"]);
   });
 
+  test("a key sent as the screen settles is owed an answer of its own", () => {
+    let settled;
+    app.buf = { addEventListener: (type, fn) => { settled = fn; } };
+    delete app.__riHooked;
+    vi.advanceTimersByTime(100);
+    opens();
+    app.onData("");
+    sends();
+    settled();
+    vi.advanceTimersByTime(BOUNDS.BLANK_AFTER_ANSWER_MS + 300);
+    expect(found()).toEqual([]);
+  });
+
   test("everything answered: a fault soon after", () => {
     opens();
     app.onData("");
