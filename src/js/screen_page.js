@@ -68,6 +68,8 @@
 //   hold(core, page)       a lost screen: hold it with the message
 //   pageClass              the page's class besides screenPage: what it must
 //                          stack over ('' over the list)
+//   over                   what is held: 'list' or 'article'
+//                          (input_page.listScreenPageHolding)
 import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
 import { keyEventPredatesModalClose } from './modal_key_gate';
@@ -136,7 +138,8 @@ export const LIST_UNDER = Object.freeze({
   },
   drop: (core, bm) => recordFor(core).end(bm, 'fail'),
   hold: () => {},
-  pageClass: ''
+  pageClass: '',
+  over: 'list'
 });
 
 export class ScreenPage {
@@ -156,6 +159,10 @@ export class ScreenPage {
     this._screen = null;
     this._onSettled = null;
     this._resumePending = false;
+  }
+
+  get over() {
+    return this.kind.under.over;
   }
 
   // term_view holds PTT's frames until what is held is back (_navigationHeld);
