@@ -31,20 +31,11 @@ function attachesOwnLog(src) {
     .some((match) => !/contentType:\s*['"`]image\//.test(src.slice(match.index, src.indexOf(");", match.index))));
 }
 
-const STEP_C = "written before the trace; to be replaced by it once the branches that change these files are merged";
 const EXCEPTIONS = {
   "helpers/fixtures.js": "the one login of the live suite, which is never traced",
   "helpers/attach_json.js": "attaches what a test measured, not what the app did",
   "helpers/native_grid_guard.js": "attaches the grid cells it measured, which the trace does not hold",
   "offline/easy-reading.offline.spec.js": "attaches the caller of each paging request, which the trace does not hold",
-  "helpers/debug_trace.js": STEP_C,
-  "offline/mobile_next_article_back.offline.spec.js": STEP_C,
-  "offline/mobile_held_article_back_late_frame.offline.spec.js": STEP_C,
-  "offline/mobile_list_slow_ptt.offline.spec.js": STEP_C,
-  "helpers/search_tap_diagnostics.js": STEP_C,
-  "offline/mobile_article_list_tap.offline.spec.js": STEP_C,
-  "offline/mobile_article_nested_search.offline.spec.js": STEP_C,
-  "offline/mobile_article_search_recovery.offline.spec.js": STEP_C,
 };
 
 const broken = (src) => Object.keys(RULES).filter((rule) => RULES[rule](src));

@@ -44,6 +44,10 @@ For what a spec adds itself:
 
 - `traceNote(page, info)` puts a step of the test between the app's lines
   (`note`), for example which round of a loop starts.
+- A fact known only inside the page, at the moment it happens, goes to
+  `window.__app.debugRecorder?.log(tag, info)`: the trace takes what the app's
+  debug recorder is told (`noteSlideEnds` in `helpers/article_gestures.js`,
+  `noteSearchTaps` in `helpers/article_shortcut_search.js`).
 - A spec that opens its own browser context traces it with
   `await traceContext(await browser.newContext(...), testInfo)`.
 - `await traceRecords(page, tag)` returns the records so far. It is there to test

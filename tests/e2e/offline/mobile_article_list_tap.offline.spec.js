@@ -1,12 +1,11 @@
 const { test, expect } = require('@playwright/test');
-const { bootNestedShortcutSearch, tapShortcut, waitList, waitArticle } = require('../helpers/article_shortcut_search');
+const { bootNestedShortcutSearch, tapShortcut, waitList, waitArticle, noteSearchTaps, noteSearchFailure } = require('../helpers/article_shortcut_search');
 const { beginArticleTouch } = require('../helpers/article_gestures');
 const { nextFrames } = require('../helpers/real_input');
 const { waitRectStable, OVERRIDING_SEL } = require('../helpers/layout');
 const { stopLimits } = require('../helpers/phone_ptt');
-const { recordSearchTaps, attachSearchTapFailure } = require('../helpers/search_tap_diagnostics');
 
-test.afterEach(async ({ page }, info) => attachSearchTapFailure(page, info));
+test.afterEach(({ page }, info) => noteSearchFailure(page, info));
 
 const TARGET = '.main:not([data-stack-layer]) .listCard[data-list-title*="Beta topic"] .listCardBody';
 
@@ -64,7 +63,7 @@ const ABOVE_RESULTS = { leadingArticles: 8, extraArticles: 18 };
 
 for (const releaseAt of ['before contact', 'during contact']) {
   test(`a result tap opens its article when the top is discovered ${releaseAt}`, async ({ page }, info) => {
-    await recordSearchTaps(page, () => bootNestedShortcutSearch(page, ABOVE_RESULTS));
+    await noteSearchTaps(page, () => bootNestedShortcutSearch(page, ABOVE_RESULTS));
     await holdUpwardFill(page);
     await tapShortcut(page, 'author');
     await waitList(page, { has: ['Alpha topic', 'Beta topic'], lacks: ['Delta topic'] });
@@ -99,7 +98,7 @@ for (const releaseAt of ['before contact', 'during contact']) {
 
 for (const edge of ['top', 'bottom']) {
   test(`tapping the ${edge} padding of a result card opens that article`, async ({ page }, info) => {
-    await recordSearchTaps(page, () => bootNestedShortcutSearch(page));
+    await noteSearchTaps(page, () => bootNestedShortcutSearch(page));
     await tapShortcut(page, 'author');
     await waitList(page, { has: ['Alpha topic', 'Beta topic'], lacks: ['Delta topic'] });
     const card = page.locator(TARGET).locator('..');
@@ -125,7 +124,7 @@ for (const edge of ['top', 'bottom']) {
 }
 
 test('tapping empty filler below short search results opens no article', async ({ page }) => {
-  await recordSearchTaps(page, () => bootNestedShortcutSearch(page));
+  await noteSearchTaps(page, () => bootNestedShortcutSearch(page));
   await tapShortcut(page, 'author');
   await waitList(page, { has: ['Alpha topic', 'Beta topic'], lacks: ['Delta topic'] });
   // The filler point is only filler while no background fill can still move
