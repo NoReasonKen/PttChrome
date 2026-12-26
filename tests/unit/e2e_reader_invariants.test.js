@@ -92,6 +92,21 @@ describe("a page that slid in and stays blank", () => {
     expect(found()).toEqual([]);
   });
 
+  // The app's Ctrl-L crossed PTT's answer to the key before it, and then the
+  // app sent another key: PTT owes two answers, and the first is not the last.
+  test("a controlled PTT that has another answer to send still owes it", () => {
+    let owed = true;
+    window.__phonePtt = { owes: () => owed };
+    opens();
+    app.onData("");
+    vi.advanceTimersByTime(BOUNDS.BLANK_AFTER_ANSWER_MS + 300);
+    expect(found()).toEqual([]);
+    owed = false;
+    app.onData("");
+    vi.advanceTimersByTime(BOUNDS.BLANK_AFTER_ANSWER_MS + 300);
+    expect(found()).toEqual(["blankAfterAnswer"]);
+  });
+
   test("everything answered: a fault soon after", () => {
     opens();
     app.onData("");

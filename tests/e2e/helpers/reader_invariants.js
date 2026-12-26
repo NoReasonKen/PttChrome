@@ -29,7 +29,10 @@
 // - No row shows twice on the real list: an article number, or a board name.
 //
 // "PTT owes an answer" means the app sent bytes after the last data PTT sent;
-// the screen settling on that data answers no key sent since.
+// the screen settling on that data answers no key sent since. A controlled PTT
+// that knows what it has still to send says so itself (phone_ptt.js `owes`):
+// a send that crossed the answer to the one before it is owed an answer too,
+// which the order of sends and data cannot tell.
 // Offline replays leave some sends unanswered on purpose; those periods are
 // not counted against the app.
 //
@@ -73,7 +76,7 @@ function checker({ BOUNDS, REFUSAL }) {
     violations.push({ kind, t: Math.round(now()), url: location.pathname, ...detail });
   };
   window.__readerInvariants = { violations, BOUNDS, state };
-  const owes = () => state.lastSend > state.lastData;
+  const owes = () => state.lastSend > state.lastData || !!window.__phonePtt?.owes?.();
 
   // Hooks, installed once the app and its socket exist.
   const hook = () => {

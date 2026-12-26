@@ -180,6 +180,13 @@ test.describe('native grid guard', () => {
   test('a screen after a board list, with no main menu before it, is a hit', async ({ page }) => {
     await bootPhonePtt(page, { kind: 'class', rows: ['Plain'], boardSize: 30, nativeGridGuard: 'off' });
     expect(await hits(page)).toEqual([]);
+    // A list that has just come up takes a screen of another kind for a leftover
+    // of PTT's and keeps showing its rows (RESUME_GRACE_MS, board_list_session.js):
+    // nothing is painted on the grid then, and the guard has nothing to see.
+    await page.waitForFunction(() => {
+      const list = window.__app.boardListSession;
+      return !list._settleEvent(list._collectFacts(null), null).withinResumeGrace;
+    });
     await page.evaluate(() => window.__app.onData('\x1b[2J\x1b[Hsome screen\x1b[24;1Hpress a key'));
     await expect.poll(() => hits(page)).toEqual([expect.objectContaining({ surface: 'grid', title: 'some screen' })]);
   });

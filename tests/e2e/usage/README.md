@@ -64,7 +64,9 @@ journey 1's scroll walk, takes about 40 s on its own.
 PTT in one world:
 
 - `bootPhonePtt(page, opts)`: the phone viewport, easy reading on, and a PTT
-  that answers every key the way pttbbs does after `latency` ms. The world
+  that answers every key the way pttbbs does after `latency` ms, its answers
+  always in order. While one is on its way or held, the invariant checker
+  counts PTT as owing an answer (`owes`). The world
   holds board lists (原生我的最愛 with 目錄 folders, a class's 看板列表 with
   group boards Σ, the 分類看板 root, 熱門看板), every board's article list
   and its articles. Read the file's header for the keys it answers.

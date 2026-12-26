@@ -6,8 +6,8 @@
 //
 // What the reader must see (#446, #494; CONCEPTS.md "A loading page is for an
 // expected result", "Every page change stacks"; docs/board-note-skip.md):
-// - PTT needing 2 s for each answer: the loading page stays until the article
-//   list shows, and Back shows the page left at once;
+// - PTT needing 2 or 2.5 s for each answer: the loading page stays until the
+//   article list shows, right after PTT sent it, and Back shows the page left at once;
 // - PTT saying nothing any more: the page left is back, as it was, with a
 //   message, never a screen of PTT's; what PTT says later changes nothing;
 // - once PTT answers again, the same button (on a board list
@@ -16,8 +16,9 @@
 // throughout.
 const { test, expect } = require('./fixtures');
 const {
-  bootPhonePtt, readerSees, homeSees, boardCard, tapCardPart, tapAt, androidBack, pullToRefresh, setSerial, holdFrom, releasePtt, watchFor, quiet
+  bootPhonePtt, readerSees, homeSees, boardCard, tapCardPart, tapAt, androidBack, pullToRefresh, setSerial, firstArrival, holdFrom, releasePtt, watchFor, quiet
 } = require('../helpers/phone_ptt');
+const { BOUNDS: { BLANK_AFTER_ANSWER_MS } } = require('../helpers/reader_invariants');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { BOUNDS, LATENCY_MS } = require('./journey');
 const { articleRowPattern, expectArticleList } = require('./article_journeys');
@@ -27,7 +28,9 @@ const BOARD = 'Both';
 const SIZE = 30;
 const BOARDS = ['Plain', BOARD, 'Other'];
 const SCREENS = { boardSize: SIZE, latency: LATENCY_MS, notes: [BOARD], polls: [BOARD], pollNotes: [BOARD] };
-const SLOW_MS = 2000;
+// On both sides of the 2 s after which the app asks PTT for its screen again:
+// past it, PTT always owes two answers at once.
+const SLOW_MS = [2000, 2500];
 const LOST = /進入看板逾時|開不了看板|Could not open/;
 
 const FROM = {
@@ -49,16 +52,21 @@ const FROM = {
 for (const [name, { world, sees, tap, again }] of Object.entries(FROM)) {
   const watchBoard = (page, max) => watchFor(page, 'articles', readerHasRowMatching, { arg: articleRowPattern(BOARD, SIZE), max });
 
-  test(`a board opened from ${name}, PTT needing 2 s for each answer: it loads until it shows, and Back`, async ({ page }) => {
+  for (const slowMs of SLOW_MS) test(`a board opened from ${name}, PTT needing ${slowMs / 1000} s for each answer: it loads until it shows, and Back`, async ({ page }) => {
     test.setTimeout(90000);
     await bootPhonePtt(page, world);
     await quiet(page);
     const left = await sees(page);
-    await setSerial(page, SLOW_MS);
+    await setSerial(page, slowMs);
+    const from = await page.evaluate(() => performance.now());
     await watchBoard(page, 40000);
     await tap(page);
     // Its notes, two keys and the list: PTT's answers alone take this long.
-    await expectArticleList(page, BOARD, SIZE, { within: 30000 });
+    const ms = await expectArticleList(page, BOARD, SIZE, { within: 30000 });
+    // The app asks for more of the list at once, so PTT owes an answer again and
+    // the invariants cannot hold a late list against the app: timed here.
+    const late = from + ms - await firstArrival(page, 'articleList');
+    expect(late, "ms from PTT's article list to the reader seeing it").toBeLessThanOrEqual(BLANK_AFTER_ANSWER_MS);
     await quiet(page);
     await setSerial(page, 0);
     await androidBack(page);

@@ -625,7 +625,7 @@ function pttModel(opts) {
     stack: opts.home ? [] : [{ kind: opts.kind, rows: [...opts.rows], cursor: opts.cursor, counts: opts.counts }],
     surface: opts.home ? 'menu' : 'boardList', board: null, boardFrom: 'boardList', open: null, typed: '', queryUser: null, favCursor: opts.home?.cursor || 1,
     sent: [], hold: false, held: [], reorders: 0, za: false, listing: null, promptFrom: 'menu', pageCursor: 1,
-    menuCursor: opts.home?.menu.cursor ?? 0, menuItem: '', menuRuns: [], log: [], latency: opts.latency
+    menuCursor: opts.home?.menu.cursor ?? 0, menuItem: '', menuRuns: [], log: [], latency: opts.latency, onTheWay: [], arrivals: []
   };
   if (opts.board) {
     state.board = boardOf(opts.board);
@@ -1076,26 +1076,34 @@ function pttModel(opts) {
     if (!data) return;
     // `serial`: one process per connection answers one send after the other, so a
     // send that finds PTT busy waits for its turn; `latency` is a long line, on
-    // which answers overlap.
+    // which answers overlap. Either way the connection keeps PTT's order: no
+    // answer passes the one before it, also when either was just lowered.
     const now = performance.now();
-    state.answeredAt = Math.max(now, state.serial ? state.answeredAt || 0 : 0) + (state.serial || state.latency);
-    if (state.delivery) return deliver(data, state.answeredAt);
-    setTimeout(() => arrive(data), state.answeredAt - now);
+    const last = state.answeredAt || 0;
+    state.answeredAt = Math.max(last, Math.max(now, state.serial ? last : 0) + (state.serial || state.latency));
+    state.onTheWay.push({ data, surface: state.surface });
+    setTimeout(arrive, (state.delivery ? deliveredAt(state.answeredAt) : state.answeredAt) - now);
   };
-  const arrive = data => (state.hold ? state.held.push(data) : app.onData(data));
+  const arrive = () => {
+    const { data, surface } = state.onTheWay.shift();
+    if (state.hold) return void state.held.push(data);
+    state.arrivals.push({ surface, at: performance.now() });
+    app.onData(data);
+  };
   // The phone gets data only at the moments of `delivery`: the answers PTT gave
-  // since the last one come together, in PTT's order.
-  function deliver(data, answeredAt) {
-    const { moments, periods, onTheWay } = state.delivery;
+  // since the last one come together.
+  function deliveredAt(answeredAt) {
+    const { moments, periods } = state.delivery;
     while (moments.at(-1) < answeredAt) moments.push(moments.at(-1) + periods[moments.length % periods.length]);
-    onTheWay.push(data);
-    setTimeout(() => arrive(onTheWay.shift()), moments.find(at => at >= answeredAt) - performance.now());
+    return moments.find(at => at >= answeredAt);
   }
   window.__phonePtt = {
     state, boards, boardOf, aidOf,
+    // PTT has an answer still to send, or one that has not arrived.
+    owes: () => state.onTheWay.length > 0 || state.held.length > 0,
     setLatency: ms => { state.latency = ms; },
     setSerial: ms => { state.serial = ms; },
-    setDelivery: periods => { state.delivery = { periods, moments: [performance.now()], onTheWay: [] }; },
+    setDelivery: periods => { state.delivery = { periods, moments: [performance.now()] }; },
     setFavorites: rows => { opts.home.favorites = rows; },
     // A new connection after a login: PTT is on the main menu, nothing opened,
     // and it asks each poll question again (bnote_lastbid is per connection).
@@ -1329,6 +1337,10 @@ const POLL_HINT = /正在進行投票|is running a poll/;
 // ---- Holding PTT's answers ---------------------------------------------------
 
 // PTT takes `ms` for each answer from now on.
+// When PTT's first answer showing `surface` reached the app, on the page's
+// clock (performance.now), or null. Held answers are not counted.
+const firstArrival = (page, surface) => page.evaluate(surface =>
+  window.__phonePtt.state.arrivals.find(a => a.surface === surface)?.at ?? null, surface);
 const setLatency = (page, ms) => page.evaluate(ms => { window.__phonePtt.setLatency(ms); }, ms);
 // PTT takes `ms` for each answer and gives them one after the other.
 const setSerial = (page, ms) => page.evaluate(ms => { window.__phonePtt.setSerial(ms); }, ms);
@@ -1924,7 +1936,7 @@ async function swipeBack(page) {
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, ON_TOP, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
-  setLatency, setSerial, setDelivery, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
+  setLatency, setSerial, setDelivery, firstArrival, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, swipeUntil, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,
