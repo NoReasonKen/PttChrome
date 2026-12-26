@@ -1,5 +1,4 @@
 const { test, expect } = require('@playwright/test');
-const fs = require('node:fs/promises');
 const { gestureSent } = require('../helpers/article_gestures');
 const {
   bootNestedShortcutSearch, nestedSessionAfterLogin, nativeBack, visibleText, waitArticle, waitList, readToMiddle, topLine, tapShortcut,
@@ -23,19 +22,6 @@ const bodyText = page => page.locator('body').innerText();
 // on Date.now(), so freezing Date while timers run would invalidate the fixture.
 test.beforeEach(async ({ page }) => {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
-});
-
-test.afterEach(async ({ page }, info) => {
-  if (info.status === info.expectedStatus || page.isClosed()) return;
-  const state = await page.evaluate(() => ({
-    recovery: window.__app?.reconnectResume.diagnostics(),
-    position: window.__app?.listSession.readingPosition(),
-    sent: window.__gestureSent?.slice(-20)
-  })).catch(() => null);
-  if (!state) return;
-  const path = info.outputPath('recovery-state.json');
-  await fs.writeFile(path, JSON.stringify(state, null, 2));
-  await info.attach('recovery-state', { path, contentType: 'application/json' });
 });
 
 async function reloadForRecovery(page) {

@@ -8,6 +8,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { loadCassette } = require('../helpers/replay');
 const { touchDrag } = require('../helpers/real_input');
+const { waitListAtRest } = require('../helpers/article_shortcut_search');
 const { waitRectStable } = require('../helpers/layout');
 const {
   MAIN, ARTICLE_CARD, bootArticleList, bootArticleListAtCard, bootBoardList, listActive, recordHints, recordedHints
@@ -76,6 +77,7 @@ test.describe('article list', () => {
   test('an open PTT never answers keeps the list; a refresh presents it again', async ({ page }) => {
     await bootArticleListAtCard(page);
     await watchFailure(page);
+    await waitListAtRest(page);
     const scrollTop = await page.locator(`${MAIN} .listBodyView`).evaluate(el => el.scrollTop);
     await dropReplies(page);
     await page.locator(ARTICLE_CARD).first().tap();

@@ -145,7 +145,9 @@ test.describe('Debug 錄製模式（offline）', () => {
     await page.locator('.PrefModal [aria-label="Close"]').click();
     await expect(page.locator('.PrefModal')).toBeHidden();
     await expect(page.locator('#floatTools')).toHaveCount(0);
-    expect(await page.evaluate(() => window.__app.debugRecorder)).toBe(null);
+    // The recorder is given up: only the failure trace's own one, which records nothing, is left.
+    expect(await page.evaluate(() => !!window.__app.debugRecorder?.isRecording)).toBe(false);
+    expect(await page.evaluate(() => window.__app.debugRecorder?.events)).toBe(undefined);
 
     // 重新整理：不記憶 → Switch 關閉、按鈕消失
     await page.reload();

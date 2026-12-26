@@ -561,6 +561,7 @@ test.describe('文章列表好读模式（离线）', () => {
       });
       await nextFrames(page);
       await waitState(page, (x) => x.queueIdle);
+      await waitReserveSettled(page);
       const before = await page.evaluate(() => window.__viewOf());
       expect(before.firstNum).not.toBeNull();
       expect(before.firstNum).not.toBe(landed.firstNum);
