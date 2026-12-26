@@ -69,6 +69,21 @@ describe("articleContextFromScreen（每幀：設定／清空／沿用）", () =
     expect(articleContextFromScreen("作者  mod (站內 notes) 看板 Test", "標題: x", top)).toMatchObject({ board: "Test", byline: "mod (站內 notes)" });
   });
 
+  // #545: a forwarded article quotes the original's header, and a pager page
+  // can start exactly on it. PTT draws an article's own header at line 1 only.
+  const QUOTED = ["作者: orig (Original) 看板: OrigBoard", "標題: [閒聊] 原本的標題"];
+
+  test("a later page starting on a quoted header changes nothing", () => {
+    expect(articleContextFromScreen(...QUOTED, later, ["時間: Wed Aug 12 00:19:48 2026"])).toBeNull();
+    // A pager that shows no line numbers (override bar): its page index says it.
+    const overridden = { pageIndex: 2, rowIndexStart: null };
+    expect(articleContextFromScreen(...QUOTED, overridden)).toBeNull();
+  });
+
+  test("a page without a readable status row is read as before", () => {
+    expect(articleContextFromScreen(...QUOTED, null)).toMatchObject({ author: "orig", board: "OrigBoard", title: "[閒聊] 原本的標題" });
+  });
+
   test("沒有檔頭的文章首頁（系統公告）→ 全部清空，不可沿用上一篇", () => {
     expect(
       articleContextFromScreen(

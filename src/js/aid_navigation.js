@@ -246,6 +246,16 @@ const PROGRESS_HINT_MS = 8000;
 // ← must NOT be used: leaking one to the list would leave the board.
 const KEY_DISMISS = ' ';
 
+// A row only the Q box holds (mbbsd/bbs.c#view_postinfo): its code line, or
+// the price line (or what takes its place) every box ends with. A 進板畫面 may
+// draw a frame of its own, so the frame alone does not tell.
+const POST_INFO_PRICE_RE = /^\s*│\s*(這一篇文章值|特殊文章，無價格記錄|價值:|匿名文章|投票限制\()/;
+
+function postInfoBoxShown(rowTexts) {
+  return rowTexts.some(text => /^\s*│/.test(text || '') &&
+    (!!parsePostInfoAid(text) || POST_INFO_PRICE_RE.test(text)));
+}
+
 // Enter on an article row landed in the article. Some posts open straight
 // onto a short page whose bottom row is the reading status row even if the
 // classifier hesitates: that counts too.
@@ -2355,9 +2365,10 @@ AidNavigation.prototype = {
         : function(snapshot, facts) {
             const landed = landedOnBoardList(facts, boardLower);
             if (landed) return landed;
-            // Not while the Q box's key is still ahead of us: its pressanykey
-            // is on screen until the space in this same write dismisses it.
-            return !dismissFirst && entryDismiss(facts);
+            // The Q box waits for a key too, until the space in this same
+            // write reaches PTT: it is not the board's entry screen.
+            if (dismissFirst && postInfoBoxShown(facts.rowTexts || [])) return false;
+            return entryDismiss(facts);
           },
       onDone: function(result) {
         if (viaMenu || result.dismiss) {
