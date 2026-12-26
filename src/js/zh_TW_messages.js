@@ -1682,17 +1682,17 @@
   "home_updatingBusy": {
     "message": "正在更新我的最愛，請稍候…"
   },
+  "ptt_openLost": {
+    "message": "PTT 沒有回應，沒有開啟那一頁"
+  },
   "home_updateFailed": {
     "message": "更新我的最愛失敗"
-  },
-  "home_updateFailedNative": {
-    "message": "更新我的最愛失敗（已停在原生畫面）"
   },
   "home_openBoardLater": {
     "message": "開不了看板 {0}，請稍候再試"
   },
   "home_openBoardFailed": {
-    "message": "開不了看板 {0}（已停在原生畫面）"
+    "message": "開不了看板 {0}"
   },
   "home_openMailFailed": {
     "message": "開不了信箱"
@@ -1704,7 +1704,7 @@
     "message": "開不了分組討論區，請稍候再試"
   },
   "home_openGroupsFailed": {
-    "message": "開不了分組討論區（已停在原生畫面）"
+    "message": "開不了分組討論區"
   },
   "home_updatedAt": {
     "message": "更新於 {time}"
@@ -2475,6 +2475,9 @@
   },
   "deepLink_heldArticle": {
     "message": "連結的文章沒有開啟：請先重新整理這篇文章，再點一次連結"
+  },
+  "deepLink_heldList": {
+    "message": "連結的文章沒有開啟：請先重新整理這份看板列表，再點一次連結"
   },
   "alert_deepLinkHandoffText": {
     "message": "你已經有一個登入好的 PTT 分頁，這篇文章已交給它開啟，請切換過去。"

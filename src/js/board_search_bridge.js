@@ -28,6 +28,7 @@ import {
   endInFlight,
   beginBoardSearchHold
 } from './article_search';
+import { i18n } from './i18n';
 import { recordFor } from './reading_record';
 import { OpenOwner } from './open_owner';
 import { PAGE } from './page_stack';
@@ -171,10 +172,13 @@ export function BoardSearchBridge(core, onUpdate, opts) {
   this._leavable = null;
   this._entered = null;
   this._enteredHolds = false;
+  // The dashboard this search was opened on: a search PTT goes silent on gives
+  // the reader that page back, held (home_dashboard.js#openFailed, #446).
+  this._home = core?.homeDashboard?.state?.visible ? core.homeDashboard : null;
   // The page under the sheet stays on screen while this bridge owns PTT's
   // prompt (#190; docs/article-search.md).
-  this._hold = core ? beginBoardSearchHold(core) : null;
-  this._open();
+  this._hold = core ? beginBoardSearchHold(core, { onLost: () => this._homeLost() }) : null;
+  this._comeHome();
   if (this._dead) this._release();
 }
 
@@ -226,6 +230,25 @@ BoardSearchBridge.prototype = {
 
   _queue: function() {
     return this._core && this._core.commandQueue;
+  },
+
+  // After an open that failed, PTT is brought back under the dashboard before
+  // the prompt is asked for (home_dashboard.js#_walkHome).
+  _comeHome: function() {
+    if (!this._home?.holdsLostOpen?.()) return this._open();
+    this._busy = true;
+    this._home.comeHome(() => {
+      this._busy = false;
+      if (this._dead) return;
+      if (this._final?.type !== 'cancel') {
+        this._open();
+        return void (this._dead && this._lost());
+      }
+      // The sheet was closed meanwhile: PTT was asked for no prompt.
+      this._finish();
+      this._release();
+      this._endRecord('cancel');
+    }, () => this._lost());
   },
 
   _open: function() {
@@ -281,13 +304,14 @@ BoardSearchBridge.prototype = {
     this._dead = true;
     const fin = this._final;
     this._final = null;
+    if (fin) endInFlight(this._core);
+    const told = this._homeLost(fin);
     this._endRecord('fail');
     this._release();
     if (fin) {
-      endInFlight(this._core);
       // prompt 從沒開出來＝PTT 不接受 `s`（同 submitSearch 第一步的 onFail）；
       // 開出來之後才丟失＝送出途中被別的擁有者 flush。兩者都不重送。
-      if (!this._settleFailed(this._leavable) && fin.cb.onFail) fin.cb.onFail(wasOpened ? 'lost' : 'no-prompt');
+      if (!told && !this._settleFailed(this._leavable) && fin.cb.onFail) fin.cb.onFail(wasOpened ? 'lost' : 'no-prompt');
     }
     this._emit();
   },
@@ -353,9 +377,23 @@ BoardSearchBridge.prototype = {
     queue.enqueue(cmd);
   },
 
+  // A search opened on the dashboard is lost: that dashboard is the reader's
+  // page again, held whatever PTT shows, and says which board did not open, or
+  // for a closed sheet that PTT did not follow. `fin`: the ending asked for, or
+  // null while the sheet is still up, which tells the reader itself. Returns
+  // whether the reader was told.
+  _homeLost: function(fin = this._sent) {
+    if (!this._home) return false;
+    const notice = !fin ? null
+      : fin.type === 'submit' ? this._home.boardFailedNotice(this._chosenBoard(fin.text) || fin.text)
+      : i18n('stack_pttNotFollowing');
+    this._home.openFailed(this._leavable, notice);
+    return !!fin;
+  },
+
   _runFinal: function() {
     const self = this;
-    const fin = this._final;
+    const fin = this._sent = this._final;
     const queue = this._queue();
     if (!queue) return this._lost();
     this._busy = true;
@@ -378,9 +416,6 @@ BoardSearchBridge.prototype = {
           cmd.fullRepaint = !!cmd.keys;
           return;
         }
-        // PTT took the entry's whole bound to list the name: the entry has let
-        // the screen go already, so the hold keeps it until the board shows.
-        if (!self._core.articleGestures?.entry?.loading) self._enteredHolds = false;
         cmd.keys = isSubmit ? self._clearKeys() + fin.text + '\r' : '\x03';
       },
       expect: function(snapshot, facts) {
@@ -422,15 +457,17 @@ BoardSearchBridge.prototype = {
       },
       onFail: function() {
         self._finish();
+        const told = self._homeLost(fin);
         self._release();
         self._endRecord('fail');
-        if (self._settleFailed(open)) return;
+        if (told || self._settleFailed(open)) return;
         if (fin.cb.onFail) fin.cb.onFail();
       },
       onFlushed: function() {
         self._finish();
+        const told = self._homeLost(fin);
         self._release();
-        if (self._settleFailed(open)) return;
+        if (told || self._settleFailed(open)) return;
         if (fin.cb.onFail) fin.cb.onFail('lost');
       }
     };
@@ -483,7 +520,8 @@ BoardSearchBridge.prototype = {
     }
     const core = this._core;
     const open = new OpenOwner(PAGE.ARTICLE_LIST, {
-      onResumeLeft: () => core.homeDashboard && core.homeDashboard.resumeLeft && core.homeDashboard.resumeLeft()
+      onResumeLeft: () => core.homeDashboard && core.homeDashboard.resumeLeft && core.homeDashboard.resumeLeft(),
+      onLost: () => this._homeLost({ type: 'submit', text })
     });
     const entered = gestures.enterHomeLayer(held, board, open);
     // The copy is the board's lower page from here, whether or not its entry

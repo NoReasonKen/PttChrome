@@ -15,13 +15,13 @@ import {
   sanitizeBoardQuery,
 } from "../../src/js/board_search_bridge";
 import { countedQueue } from "./helpers/ptt_line";
-import {
-  BOARD_SEARCH_HOLD_MS,
-  BOARD_SEARCH_LANDING_MS,
-  submitSearch,
-} from "../../src/js/article_search";
+import { submitSearch } from "../../src/js/article_search";
+import { SILENCE_MS, TICK_MS } from "../../src/js/ptt_line";
+import { i18n, setupI18n } from "../../src/js/i18n";
 import { OpenOwner } from "../../src/js/open_owner";
 import { PAGE } from "../../src/js/page_stack";
+
+beforeAll(() => setupI18n());
 
 const ROWS = 24;
 const PROMPT = "請輸入看板名稱(按空白鍵自動搜尋): ";
@@ -154,7 +154,7 @@ function setup(opts) {
     },
     getRowText: (r) => screen.rowTexts[r] || "",
   };
-  const core = { commandQueue: queue, buf, searchInFlight: false, ...(opts && opts.core) };
+  const core = { commandQueue: queue, pttLine: queue._line, buf, searchInFlight: false, ...(opts && opts.core) };
   const updates = [];
   const bridge = new BoardSearchBridge(core, (u) => updates.push(u));
   const settle = (f, shows) => {
@@ -353,6 +353,7 @@ function holdSetup(opts) {
   };
   const core = {
     commandQueue: queue,
+    pttLine: queue._line,
     buf,
     searchInFlight: false,
     view: { navigationEnded: vi.fn(() => log.push("navigationEnded")) },
@@ -395,7 +396,7 @@ describe("BoardSearchBridge: the page under the sheet is held (#190)", () => {
 
   test("a bridge that never gets its prompt lets the page go", async () => {
     const t = holdSetup();
-    vi.advanceTimersByTime(BOARD_SEARCH_HOLD_MS);
+    vi.advanceTimersByTime(SILENCE_MS + TICK_MS);
     expect(t.held()).toBe(false);
     expect(t.core.view.navigationEnded).toHaveBeenCalledTimes(1);
   });
@@ -432,13 +433,13 @@ describe("BoardSearchBridge: the page under the sheet is held (#190)", () => {
     expect(t.held()).toBe(false);
   });
 
-  test("a destination never presented ends the hold after its budget", async () => {
+  test("a destination never presented ends the hold once PTT is silent", async () => {
     const t = holdSetup();
     await t.settle(promptFrame("", null));
     t.bridge.submit("Test");
     await t.settle(listFrame());
     expect(t.held()).toBe(true);
-    vi.advanceTimersByTime(BOARD_SEARCH_LANDING_MS);
+    vi.advanceTimersByTime(SILENCE_MS + TICK_MS);
     expect(t.held()).toBe(false);
     expect(t.core.view.navigationEnded).toHaveBeenCalledTimes(1);
   });
@@ -551,27 +552,6 @@ describe("BoardSearchBridge at home: the dashboard is the board's lower page (#2
     expect(t.held()).toBe(false);
     expect(t.gestures.dropHomeLayer).not.toHaveBeenCalled();
     expect(t.log).toEqual(["holdHome:idle", "enterHome:C_Chat:true", "homeRecheck", "navigationEnded"]);
-  });
-
-  test("an entry over before the name goes out holds no screen: the hold keeps the page until the board shows", async () => {
-    const t = homeSetup();
-    await t.settle(promptFrame("", null));
-    t.bridge.query("Test");
-    t.bridge.submit("Test");
-    // PTT took the entry's whole bound (stack_entry.js) to answer the query.
-    t.gestures.entry = null;
-    await t.settle(promptFrame("Test", [["Test"]]));
-    expect(t.sent[t.sent.length - 1]).toMatch(/Test\r$/);
-    // The board's entry notice, which the app skips.
-    const notice = homeFrame();
-    notice.rowTexts[0] = "";
-    notice.rowTexts[23] = "請按任意鍵繼續";
-    await t.settle(notice);
-    expect(t.held()).toBe(true);
-    expect(t.core.view.navigationEnded).not.toHaveBeenCalled();
-    t.buf.listRenderMode = "buffer";
-    await t.settle(listFrame());
-    expect(t.held()).toBe(false);
   });
 
   test("a submit with no answered query enters the board by the name typed", async () => {
@@ -706,6 +686,101 @@ describe("BoardSearchBridge at home: a Back while the board chosen loads (#452)"
     expect(t.open().result).toEqual({ on: "failed" });
     expect(onFail).not.toHaveBeenCalled();
     expect(t.core.articleGestures.dropHomeLayer).not.toHaveBeenCalled();
+  });
+});
+
+// #446: PTT goes silent on a search opened on the dashboard. The reader is back
+// on the dashboard, held, before any frame of PTT's is let go.
+describe("BoardSearchBridge at home: a search PTT does not finish", () => {
+  function lostSetup({ stranded = false } = {}) {
+    const t = holdSetup({
+      setupCore: (core, { log }) => {
+        core.homeDashboard = {
+          state: { visible: true },
+          recheck: vi.fn(),
+          holdsLostOpen: () => stranded,
+          comeHome: vi.fn(),
+          boardFailedNotice: (name) => `lost ${name}`,
+          openFailed: vi.fn(() => log.push(`held:${!!core.boardSearchHold?.holding}`)),
+        };
+        core.articleGestures = {
+          holdHomeLayer: vi.fn(() => ({ kind: "home" })),
+          enterHomeLayer: vi.fn(() => true),
+          dropHomeLayer: vi.fn(),
+          entry: { loading: true },
+        };
+      },
+    });
+    return { ...t, home: t.core.homeDashboard };
+  }
+
+  test("silent from the prompt on: the dashboard is held first, and no message shows over the open sheet", () => {
+    const t = lostSetup();
+    vi.advanceTimersByTime(SILENCE_MS + TICK_MS);
+    expect(t.bridge.status).toBe("unavailable");
+    expect(t.home.openFailed).toHaveBeenCalledExactlyOnceWith(null, null);
+    expect(t.log).toEqual(["held:true", "navigationEnded"]);
+  });
+
+  test("silent on the name sent: the message names the board, once", async () => {
+    const t = lostSetup();
+    await t.settle(promptFrame("", null));
+    const onFail = vi.fn();
+    t.bridge.submit("Test", { onFail });
+    vi.advanceTimersByTime(SILENCE_MS + TICK_MS);
+    expect(t.home.openFailed).toHaveBeenCalledExactlyOnceWith(expect.any(OpenOwner), "lost Test");
+    expect(onFail).not.toHaveBeenCalled();
+    expect(t.held()).toBe(false);
+    expect(t.core.searchInFlight).toBe(false);
+  });
+
+  test("silent on a cancel: the dashboard says PTT did not follow", async () => {
+    const t = lostSetup();
+    await t.settle(promptFrame("", null));
+    t.bridge.cancel();
+    vi.advanceTimersByTime(SILENCE_MS + TICK_MS);
+    expect(t.home.openFailed).toHaveBeenCalledExactlyOnceWith(null, i18n("stack_pttNotFollowing"));
+  });
+
+  test("on a dashboard held after a failure, PTT is brought back before the prompt is asked for", () => {
+    const t = lostSetup({ stranded: true });
+    expect(t.sent).toEqual([]);
+    t.bridge.query("Te");
+    const [go] = t.home.comeHome.mock.calls[0];
+    go();
+    expect(t.sent).toEqual(["s\f"]);
+  });
+
+  test("the sheet closed while PTT is brought back: no prompt is asked for", () => {
+    const t = lostSetup({ stranded: true });
+    t.bridge.cancel();
+    const [go] = t.home.comeHome.mock.calls[0];
+    go();
+    expect(t.sent).toEqual([]);
+    expect(t.held()).toBe(false);
+    expect(t.core.searchInFlight).toBe(false);
+  });
+});
+
+describe("submitSearch for a board: PTT answering slowly (#446)", () => {
+  test("the page is held for as long as PTT answers", async () => {
+    const t = holdSetup();
+    vi.advanceTimersByTime(4000);
+    await t.settle(promptFrame("", null));
+    t.bridge.submit("Test");
+    // The board's notes, page by page.
+    const notes = homeFrame();
+    notes.rowTexts[0] = "";
+    for (let i = 0; i < 4; ++i) {
+      vi.advanceTimersByTime(4000);
+      notes.rowTexts[23] = `${i} 請按任意鍵繼續`;
+      await t.settle(notes);
+      expect(t.held()).toBe(true);
+    }
+    t.buf.listRenderMode = "buffer";
+    vi.advanceTimersByTime(4000);
+    await t.settle(listFrame());
+    expect(t.held()).toBe(false);
   });
 });
 

@@ -12,7 +12,7 @@ const {
 } = require('../helpers/phone_ptt');
 const { beginArticleTouch, revealArticleDrawer } = require('../helpers/article_gestures');
 const { installPaintedFrameProbe } = require('../helpers/layout');
-const { holdSlides, slideHeld, releaseSlides } = require('../helpers/held_slide');
+const { SLIDE_MS, holdSlides, slideHeld, releaseSlides } = require('../helpers/held_slide');
 const { recordHints, recordedHints, recordKeys } = require('../helpers/stack_routes');
 const ptt = require('../helpers/ptt');
 const { bootThreadBoard, listActive } = require('../helpers/thread_jump');
@@ -619,6 +619,18 @@ test('a tap on the home dashboard while a failed open\'s page slides back out op
   await page.touchscreen.tap(at.x, at.y);
   await releaseSlides(page);
   await REVEALED['the home dashboard'].opened(page);
+});
+
+// The time left on that clock is any number of ms, a slide's length too: the
+// timer is one for all of the app's waits, and held it would end none of them.
+test('a held slide leaves the clock running that finds PTT silent', async ({ page }) => {
+  await bootPhonePtt(page, HOME);
+  await holdSlides(page);
+  await page.evaluate(ms => {
+    window.__app.pttLine.whenElapsed(() => { window.__clockRan = true; }, ms);
+  }, SLIDE_MS);
+  await expect.poll(() => page.evaluate(() => !!window.__clockRan)).toBe(true);
+  await releaseSlides(page);
 });
 
 // ---- A page still sliding in --------------------------------------------------

@@ -574,7 +574,7 @@ EasyReading.prototype._onPageStateSettled = function() {
 EasyReading.prototype._navActive = function() {
   const nav = this._core.aidNavigation;
   const skip = this._core.boardNoteSkip;
-  return !!((nav && nav.active) || (skip && skip.active) || screenPages(this._core).some((p) => p.active));
+  return !!((nav && nav.active) || (skip && skip.coversPtt) || screenPages(this._core).some((p) => p.active));
 };
 
 EasyReading.prototype._onChanged = function(e) {

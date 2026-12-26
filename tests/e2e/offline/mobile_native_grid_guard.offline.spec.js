@@ -11,6 +11,7 @@ const { drawMainMenu, drawPressAnyKey } = require('../helpers/main_menu');
 const { bootNestedShortcutSearch, waitList, waitArticle, tapCard } = require('../helpers/article_shortcut_search');
 const { beginArticleTouch } = require('../helpers/article_gestures');
 const { nextFrames } = require('../helpers/real_input');
+const { bootPhonePtt } = require('../helpers/phone_ptt');
 
 const hits = (page) => page.evaluate(() => window.__nativeGridGuard.hits);
 
@@ -173,6 +174,21 @@ test.describe('native grid guard', () => {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     expect(await page.evaluate(() => window.__nativeGridGuard.loggedIn)).toBe(false);
     expect(await hits(page)).toEqual([]);
+  });
+
+  // A spec can start on a board list, which no reader sees before the login.
+  test('a screen after a board list, with no main menu before it, is a hit', async ({ page }) => {
+    await bootPhonePtt(page, { kind: 'class', rows: ['Plain'], boardSize: 30, nativeGridGuard: 'off' });
+    expect(await hits(page)).toEqual([]);
+    // A list that has just come up takes a screen of another kind for a leftover
+    // of PTT's and keeps showing its rows (RESUME_GRACE_MS, board_list_session.js):
+    // nothing is painted on the grid then, and the guard has nothing to see.
+    await page.waitForFunction(() => {
+      const list = window.__app.boardListSession;
+      return !list._settleEvent(list._collectFacts(null), null).withinResumeGrace;
+    });
+    await page.evaluate(() => window.__app.onData('\x1b[2J\x1b[Hsome screen\x1b[24;1Hpress a key'));
+    await expect.poll(() => hits(page)).toEqual([expect.objectContaining({ surface: 'grid', title: 'some screen' })]);
   });
 
   // The default on offline-mobile: a hit outside the allowed list fails the test.

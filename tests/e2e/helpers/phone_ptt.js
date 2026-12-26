@@ -88,7 +88,7 @@
 //   votes PTT took. `b` (進板畫面) on such a board's article list asks the
 //   question again (bbs.c#b_notes).
 //
-// - `h` on a board list or an article list opens PTT's help screen
+// - `h` on the main menu, a board list or an article list opens PTT's help screen
 //   (psb.c#cmd_show_help_layers_inner): the rows of `helpers/help_menu.js`,
 //   the terminal's rows less three a page; PgDn and PgUp turn the page, q or
 //   ← goes back to the list, whose cursor did not move.
@@ -149,6 +149,8 @@ function pttModel(opts) {
   const pad = (s, n) => s + ' '.repeat(Math.max(0, n - width(s)));
   const at = (row, col) => '\x1b[' + row + ';' + (col || 1) + 'H';
   const REV = '\x1b[7m';
+  // menu.c#redraw_title with new mail: in the middle of every title row.
+  const NEW_MAIL = '    你有新信件    ';
   const OFF = '\x1b[0m';
   const rowsNow = () => app.buf.rows;
 
@@ -196,7 +198,7 @@ function pttModel(opts) {
       return d + at(7 + list.cursor - first, 11);
     }
     const kind = list.kind === 'fav' ? 'fav' : 'class';
-    d += at(1) + REV + pad('【看板列表】                     批踢踢實業坊', 80) + OFF;
+    d += at(1) + REV + pad('【看板列表】' + (opts.home?.newMail ? NEW_MAIL : ' '.repeat(21)) + '批踢踢實業坊', 80) + OFF;
     d += at(2) + HINTS[kind];
     d += at(3) + REV + pad('   ' + (list.counts ? '總數' : '編號') + '   看  板       類別   中   文   敘   述               人氣 板   主', 80) + OFF;
     list.rows.slice(first, first + PAGE).forEach((name, i) => {
@@ -347,7 +349,7 @@ function pttModel(opts) {
     const articles = listOf(board);
     const first = Math.floor((board.cursor - 1) / PAGE) * PAGE + 1;
     const rows = {
-      0: '【板主:test】  [測試] 一般描述  ' + (searching(board) ? '系列《' : '看板《') + board.name + '》',
+      0: '【板主:test】  ' + (opts.home?.newMail ? NEW_MAIL : '[測試] 一般描述  ') + (searching(board) ? '系列《' : '看板《') + board.name + '》',
       1: '[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄',
       2: '  編號    日 期 作  者       文  章  標  題',
       [BODY]: (searching(board) ? ' 系列文章 ' : ' 文章列表 ') + ' (y)回應 (X)推文 (←)離開 (h)說明'
@@ -493,7 +495,7 @@ function pttModel(opts) {
   const menuFrame = () => {
     const menu = opts.home.menu;
     let d = '\x1b[H\x1b[2J';
-    d += at(1) + REV + pad('【' + menu.title + '】', 80) + OFF;
+    d += at(1) + REV + pad('【' + menu.title + '】' + (opts.home.newMail ? NEW_MAIL : ''), 80) + OFF;
     menu.art.forEach((t, i) => { d += at(i + 2) + t; });
     menu.items.forEach((t, i) => {
       d += at(menu.firstRow + i + 1) + ' '.repeat(20) + (i === state.menuCursor ? '>' : ' ') + ' ' + t;
@@ -597,7 +599,7 @@ function pttModel(opts) {
     const left = ' 操作說明 ' + (helpPages() > 1 ? ` [第 ${page}/${helpPages()} 頁] (PgUp)上頁 (PgDn)下頁` : '') + ' (Enter)執行';
     const right = '(q/←)離開 ';
     let d = '\x1b[H\x1b[2J';
-    d += at(1) + REV + pad(`【${from === 'boardList' ? '看板列表' : '文章列表'}】                    操作說明 (Help)`, 80) + OFF;
+    d += at(1) + REV + pad(`【${{ menu: '主功能表', boardList: '看板列表', articleList: '文章列表' }[from]}】                    操作說明 (Help)`, 80) + OFF;
     d += at(2) + REV + pad('  按鍵 / 標籤                   功能說明', 80) + OFF;
     opts.helpItems.slice(first, first + helpPage()).forEach((item, i) => { d += at(3 + i) + (i ? '  ' : '> ') + item; });
     d += at(rowsNow()) + REV + pad(left, 80 - width(right)) + right + OFF;
@@ -611,7 +613,7 @@ function pttModel(opts) {
   };
 
   // `log`: each send with the screen PTT was on before and after it.
-  // surface: menu | menuItem (`menuItem`: its text) | noMail | mailList | userList (`pageCursor`) | userPrompt | userQuery | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
+  // surface: menu | menuItem (`menuItem`: its text) | noMail | mailList | userList (`pageCursor`) | userPrompt | userQuery | boardPrompt (`promptFrom`: menu | boardList | articleList) | boardList | keyword | vmsg | note | poll |
   // articleList | article (`info`: its Q box) | listInfo | query |
   // markReadPrompt | searchPrompt | listBox (`box`: its text) |
   // help (`help`: the list it is over and its page). `stack`: the
@@ -623,7 +625,7 @@ function pttModel(opts) {
     stack: opts.home ? [] : [{ kind: opts.kind, rows: [...opts.rows], cursor: opts.cursor, counts: opts.counts }],
     surface: opts.home ? 'menu' : 'boardList', board: null, boardFrom: 'boardList', open: null, typed: '', queryUser: null, favCursor: opts.home?.cursor || 1,
     sent: [], hold: false, held: [], reorders: 0, za: false, listing: null, promptFrom: 'menu', pageCursor: 1,
-    menuCursor: opts.home?.menu.cursor ?? 0, menuItem: '', menuRuns: [], log: [], latency: opts.latency
+    menuCursor: opts.home?.menu.cursor ?? 0, menuItem: '', menuRuns: [], log: [], latency: opts.latency, onTheWay: [], arrivals: []
   };
   if (opts.board) {
     state.board = boardOf(opts.board);
@@ -887,12 +889,14 @@ function pttModel(opts) {
     state.listing = null;
     if (!name) return;
     if (state.promptFrom === 'articleList') reselect('s' + name + '\r', listOf(state.board)[state.board.cursor - 1]);
-    else enterBoard(name, 'menu');
+    else enterBoard(name, state.promptFrom);
   };
   const onBoardList = token => {
     const list = top();
     const last = list.rows.length;
     if (token === '/') state.surface = list.kind === 'hot' ? 'vmsg' : 'keyword';
+    // board.c#choose_board: (s)進入已知板名, back in this list afterwards.
+    else if (token === 's') askBoard('boardList');
     else if (token === 'c' && list.kind !== 'classroot') list.counts = !list.counts;
     else if (/^\d+\r$/.test(token)) list.cursor = Math.min(Math.max(1, parseInt(token, 10)), last);
     else if (token === '\r' || token === RIGHT || token === 'r') {
@@ -987,7 +991,7 @@ function pttModel(opts) {
     else if (token === '\x1b[4~' || token === '$') board.cursor = last;
   };
   const apply = token => {
-    if (token === 'h' && ['boardList', 'articleList'].includes(state.surface)) {
+    if (token === 'h' && ['menu', 'boardList', 'articleList'].includes(state.surface)) {
       state.help = { from: state.surface, page: 1 };
       state.surface = 'help';
       return;
@@ -1072,26 +1076,34 @@ function pttModel(opts) {
     if (!data) return;
     // `serial`: one process per connection answers one send after the other, so a
     // send that finds PTT busy waits for its turn; `latency` is a long line, on
-    // which answers overlap.
+    // which answers overlap. Either way the connection keeps PTT's order: no
+    // answer passes the one before it, also when either was just lowered.
     const now = performance.now();
-    state.answeredAt = Math.max(now, state.serial ? state.answeredAt || 0 : 0) + (state.serial || state.latency);
-    if (state.delivery) return deliver(data, state.answeredAt);
-    setTimeout(() => arrive(data), state.answeredAt - now);
+    const last = state.answeredAt || 0;
+    state.answeredAt = Math.max(last, Math.max(now, state.serial ? last : 0) + (state.serial || state.latency));
+    state.onTheWay.push({ data, surface: state.surface });
+    setTimeout(arrive, (state.delivery ? deliveredAt(state.answeredAt) : state.answeredAt) - now);
   };
-  const arrive = data => (state.hold ? state.held.push(data) : app.onData(data));
+  const arrive = () => {
+    const { data, surface } = state.onTheWay.shift();
+    if (state.hold) return void state.held.push(data);
+    state.arrivals.push({ surface, at: performance.now() });
+    app.onData(data);
+  };
   // The phone gets data only at the moments of `delivery`: the answers PTT gave
-  // since the last one come together, in PTT's order.
-  function deliver(data, answeredAt) {
-    const { moments, periods, onTheWay } = state.delivery;
+  // since the last one come together.
+  function deliveredAt(answeredAt) {
+    const { moments, periods } = state.delivery;
     while (moments.at(-1) < answeredAt) moments.push(moments.at(-1) + periods[moments.length % periods.length]);
-    onTheWay.push(data);
-    setTimeout(() => arrive(onTheWay.shift()), moments.find(at => at >= answeredAt) - performance.now());
+    return moments.find(at => at >= answeredAt);
   }
   window.__phonePtt = {
     state, boards, boardOf, aidOf,
+    // PTT has an answer still to send, or one that has not arrived.
+    owes: () => state.onTheWay.length > 0 || state.held.length > 0,
     setLatency: ms => { state.latency = ms; },
     setSerial: ms => { state.serial = ms; },
-    setDelivery: periods => { state.delivery = { periods, moments: [performance.now()], onTheWay: [] }; },
+    setDelivery: periods => { state.delivery = { periods, moments: [performance.now()] }; },
     setFavorites: rows => { opts.home.favorites = rows; },
     // A new connection after a login: PTT is on the main menu, nothing opened,
     // and it asks each poll question again (bnote_lastbid is per connection).
@@ -1228,18 +1240,20 @@ async function leftPageGone(page) {
 //   `home.cursor`: where PTT's cursor stands in 原生我的最愛 (default 1).
 //   `home.noMail`: the mailbox is empty, so Ctrl-Z m shows 您沒有來信 over the
 //   main menu until a key; `home.guest`: no PERM_LOGINOK, so Ctrl-Z u only
-//   redraws the main menu.
+//   redraws the main menu. `home.newMail`: PTT's title rows say 你有新信件.
 // - `holdFirstRead`: return while the dashboard's first read of 原生我的最愛
 //   waits for PTT's answer to Ctrl-Z f, which is held (`home` worlds).
 // - `latency`: PTT's answer time in ms (setLatency changes it later).
+// - `nativeGridGuard`: 'off' records hits without judging them (bootOffline).
 async function bootPhonePtt(page, {
   kind = 'class', rows = ['TestBoard'], lists = {}, cursor = 1, counts = false,
   board = null, boards = {}, boardSize = 30, notes = [], polls = [], home = null, latency = 30, holdFirstRead = false,
-  pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = [], desktop = false
+  pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = [], desktop = false,
+  nativeGridGuard
 } = {}) {
   if (!desktop) await usePhone(page);
   // The dashboard reads 原生我的最愛 itself once it shows (Ctrl-Z f).
-  await bootOffline(page, ptt, { favoritesFetch: !!home });
+  await bootOffline(page, ptt, { favoritesFetch: !!home, nativeGridGuard });
   await ptt.applyPrefs(page, { enableEasyReading: true, refreshMinIntervalSec: 0 });
   await page.evaluate(readerProbe);
   await installPttAnswer(page);
@@ -1249,7 +1263,7 @@ async function bootPhonePtt(page, {
   };
   await page.evaluate(pttModel, {
     kind, rows, lists, cursor, counts, board, boards, boardSize, notes, polls, pollSets, pollNotes, voteErrors, voteCaptcha,
-    home: home && { favorites: home.favorites, cursor: home.cursor || 1, noMail: !!home.noMail, guest: !!home.guest, menu }, latency, holdFirstRead, helpItems: HELP_ITEMS
+    home: home && { favorites: home.favorites, cursor: home.cursor || 1, noMail: !!home.noMail, guest: !!home.guest, newMail: !!home.newMail, menu }, latency, holdFirstRead, helpItems: HELP_ITEMS
   });
   if (holdFirstRead) {
     await expect.poll(() => heldAnswers(page), { timeout: 20000 }).toBeGreaterThan(0);
@@ -1323,6 +1337,10 @@ const POLL_HINT = /正在進行投票|is running a poll/;
 // ---- Holding PTT's answers ---------------------------------------------------
 
 // PTT takes `ms` for each answer from now on.
+// When PTT's first answer showing `surface` reached the app, on the page's
+// clock (performance.now), or null. Held answers are not counted.
+const firstArrival = (page, surface) => page.evaluate(surface =>
+  window.__phonePtt.state.arrivals.find(a => a.surface === surface)?.at ?? null, surface);
 const setLatency = (page, ms) => page.evaluate(ms => { window.__phonePtt.setLatency(ms); }, ms);
 // PTT takes `ms` for each answer and gives them one after the other.
 const setSerial = (page, ms) => page.evaluate(ms => { window.__phonePtt.setSerial(ms); }, ms);
@@ -1919,7 +1937,7 @@ async function swipeBack(page) {
 module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, ON_TOP, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
-  setLatency, setSerial, setDelivery, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
+  setLatency, setSerial, setDelivery, firstArrival, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, swipeUntil, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,

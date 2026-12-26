@@ -13,6 +13,7 @@ tests/e2e/offline/home_dashboard.offline.spec.js
 tests/e2e/offline/mobile_article_shortcut_search.offline.spec.js
 tests/e2e/offline/mobile_back_pause.offline.spec.js
 tests/e2e/offline/mobile_compose.offline.spec.js
+tests/e2e/offline/mobile_entry_waits.offline.spec.js
 tests/e2e/offline/mobile_home_open_during_read.offline.spec.js
 tests/e2e/offline/mobile_home_routes.offline.spec.js
 tests/e2e/offline/mobile_leave_no_leftover_key.offline.spec.js

@@ -204,6 +204,16 @@ export function searchGateFacts(core) {
   };
 }
 
+// The same facts of the page the reader sees, which the entries offered on it
+// go by. A dashboard held after an open that failed (home_dashboard.js#_strand)
+// is the main menu's page over whatever PTT shows by then, and its entries bring
+// PTT back there first.
+export function shownPageFacts(core) {
+  const facts = searchGateFacts(core);
+  if (!facts || !core.homeDashboard?.holdsLostOpen?.()) return facts;
+  return { ...facts, rowTexts: facts.rowTexts.map((_, r) => r ? '' : `【${MAIN_MENU}】`), inputField: false, listOwner: null };
+}
+
 // 這一幀可以開哪幾種搜尋（工具列的選單與鍵盤攔截共用同一個判準）。
 //   文章列表 → 全部；看板列表 → 只有看板（看板列表的 / 是「看板中文關鍵字」，
 //   board.c:2063，另一種東西，不接）；主功能表 → 只有看板（menu.c:767，只有
@@ -289,7 +299,7 @@ export function tryOpenSearchModal(core, key, e) {
       altKey: !!(e && e.altKey),
       metaKey: !!(e && e.metaKey),
       prefs: readValuesWithDefault(),
-      facts: searchGateFacts(core)
+      facts: shownPageFacts(core)
     })
   ) {
     if (!(e?.ctrlKey || e?.altKey || e?.metaKey) && core.buf?.pageState === 2 && !searchGateFacts(core)?.inputField)
@@ -408,18 +418,17 @@ export function endInFlight(core, flag) {
 // destination is presented by easy reading (or the page is back as it was), or
 // when the search is lost; each end lets the view draw the frame it held back.
 
-// How long the page is held for a prompt that has not opened yet.
-export const BOARD_SEARCH_HOLD_MS = 5000;
-// How long the page is held after the prompt closed, for easy reading to
-// present where it led (a board entry screen may come first).
-export const BOARD_SEARCH_LANDING_MS = 6000;
-
-export function beginBoardSearchHold(core) {
-  return new BoardSearchHold(core);
+// Until the prompt is up, and once it is gone until easy reading presents where
+// it led (a board entry screen may come first), only a silent PTT ends the
+// hold (ptt_line.js). opts.onLost: run then, before PTT's frames are let go.
+export function beginBoardSearchHold(core, opts) {
+  return new BoardSearchHold(core, opts);
 }
 
-function BoardSearchHold(core) {
+function BoardSearchHold(core, { onLost = null } = {}) {
   this._core = core;
+  this._onLost = onLost;
+  this._cancelSilence = null;
   this.holding = true;
   this._landing = null;
   this._onSettled = null;
@@ -436,14 +445,33 @@ function BoardSearchHold(core) {
   const previous = core.boardSearchHold;
   core.boardSearchHold = this;
   if (previous && previous !== this) previous.release();
-  this._timer = setTimeout(() => this.release(), BOARD_SEARCH_HOLD_MS);
+  this._untilSilent(() => this.release());
 }
 
 BoardSearchHold.prototype = {
+  // `end` runs once PTT is silent with no command out: one still out ends on
+  // the same silence, and its owner releases the hold.
+  _untilSilent: function(end) {
+    this._stopWaiting();
+    this._cancelSilence = this._core.pttLine.whenSilent(() => {
+      this._cancelSilence = null;
+      if (this._core.commandQueue?.idle === false) {
+        this._untilSilent(end);
+        return false;
+      }
+      this._onLost?.();
+      end();
+    }, { step: 'board-search' });
+  },
+
+  _stopWaiting: function() {
+    this._cancelSilence?.();
+    this._cancelSilence = null;
+  },
+
   // The prompt is up: the page stays for as long as the sheet is open.
   opened: function() {
-    clearTimeout(this._timer);
-    this._timer = null;
+    this._stopWaiting();
   },
 
   // The prompt is gone. The page stays until the destination is presented.
@@ -468,8 +496,7 @@ BoardSearchHold.prototype = {
       if (!this.holding) return;
     }
     this._landing = { kept: o.keepList ? this._keptBoard : null, before: parked ? o.before || null : null };
-    clearTimeout(this._timer);
-    this._timer = setTimeout(() => this._endLanding(), BOARD_SEARCH_LANDING_MS);
+    this._untilSilent(() => this._endLanding());
     const buf = core.buf;
     if (buf && buf.addEventListener) {
       // Measured after every owner has seen the settle (the list engages there).
@@ -515,8 +542,7 @@ BoardSearchHold.prototype = {
   },
 
   release: function() {
-    clearTimeout(this._timer);
-    this._timer = null;
+    this._stopWaiting();
     const core = this._core;
     if (this._onSettled && core.buf && core.buf.removeEventListener)
       core.buf.removeEventListener('screenSettled', this._onSettled);

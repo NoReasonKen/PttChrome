@@ -94,6 +94,7 @@ import {
 } from "../../js/home_dashboard";
 import { pushMaxBytes } from "../../js/long_push";
 import { longPushAvailable } from "../../js/long_push_gate";
+import { holdsLostOpen } from "../../js/open_owner";
 import { clearDraft, writeDraft } from "../../js/long_push_draft";
 import { quickPushPlan } from "../../js/comment_bar";
 import { serializedOpHint } from "../../js/serialized_op_gate";
@@ -106,7 +107,7 @@ import {
   withBoardJump,
   startFilter,
   normalizeSearchText,
-  searchGateFacts,
+  shownPageFacts,
   submitSearch,
 } from "../../js/article_search";
 import { refreshOffered } from "../../js/screen_refresh";
@@ -816,6 +817,9 @@ export const ContextMenu = ({ pttchrome }) => {
             pttchrome.listSession.markReadTargetAtRow(pos.row)) ||
           null;
       const onScreen = !layerEntry;
+      // Not under a page held after an open PTT lost.
+      const pttArticleShown =
+        onScreen && pttchrome.buf.pageState === 3 && !holdsLostOpen(pttchrome);
 
       update({
         open: true,
@@ -862,7 +866,7 @@ export const ContextMenu = ({ pttchrome }) => {
           null,
         userListToggle:
           onScreen && normalEnabled
-            ? userListToggleTarget(searchGateFacts(pttchrome))
+            ? userListToggleTarget(shownPageFacts(pttchrome))
             : null,
         userQueryEnabled:
           onScreen &&
@@ -900,7 +904,7 @@ export const ContextMenu = ({ pttchrome }) => {
         externalSearchQuery,
         // 「複製本篇連結」只在文章畫面有意義（要按 Q 問文章資訊框）。pageState 3
         // = READING，與 term_view 判「可切回好讀模式」用的是同一個值。
-        articleLinkEnabled: onScreen && pttchrome.buf.pageState === 3,
+        articleLinkEnabled: pttArticleShown,
         // 圖片上傳與兩個小幫手的選項各自跟著自己的開關走（同樣是現讀）。
         imageUploadEnabled: !!prefs.enableImageUpload,
         inputHelperEnabled: !!prefs.enableInputHelper,
@@ -909,7 +913,7 @@ export const ContextMenu = ({ pttchrome }) => {
         // 分歧（見 long_push_gate.js；push_screen 的分歧是前車之鑑）。攔截那邊多一
         // 道 atPagerStatusRow 是刻意的不對稱：吞掉按鍵比多畫一個選單項嚴重。
         longPushEnabled:
-          onScreen &&
+          pttArticleShown &&
           longPushAvailable({
             prefs,
             pageState: pttchrome.buf.pageState,
@@ -1177,7 +1181,7 @@ export const ContextMenu = ({ pttchrome }) => {
       if (!whenReady && serializedOpHint(pttchrome)) return false;
       const available = whenReady
         ? stack.toolbarContext()?.search || []
-        : availableSearchKinds(searchGateFacts(pttchrome));
+        : availableSearchKinds(shownPageFacts(pttchrome));
       // The board jump opens its own sheet (the native completion bridge, its
       // history), also over an article list, whose sheet lists only filters.
       const kinds = searchSheetKinds(available, kind);
@@ -1464,17 +1468,19 @@ export const ContextMenu = ({ pttchrome }) => {
         ).hiddenSearchKeys,
         searchKinds: busy
           ? []
-          : withBoardJump(availableSearchKinds(searchGateFacts(pttchrome))),
+          : withBoardJump(availableSearchKinds(shownPageFacts(pttchrome))),
         refresh: refreshOffered(pttchrome.screenRefresh?.target?.()),
         unreadJump: !!pttchrome.unreadJump?.available?.(),
         markAllRead: !!pttchrome.markAllRead?.available?.(),
         boardToggles: pttchrome.boardListSession?.listToggles?.() || null,
         userListToggle: busy
           ? null
-          : userListToggleTarget(searchGateFacts(pttchrome)),
+          : userListToggleTarget(shownPageFacts(pttchrome)),
         userQuery: !!pttchrome.userQuery?.available?.(),
         copyLink:
-          !!pttchrome.deepLinkController && pttchrome.buf?.pageState === 3,
+          !!pttchrome.deepLinkController &&
+          pttchrome.buf?.pageState === 3 &&
+          !holdsLostOpen(pttchrome),
         back: !!pttchrome.aidNavigation?.canGoBack?.(),
         easyReading: easyReadingOn(prefs),
         quickBoards: prefs.paletteQuickBoards
@@ -1581,6 +1587,12 @@ export const ContextMenu = ({ pttchrome }) => {
       // 背景的看板 prompt 已經開著：直接在上面送出。開不出來／已丟失才走一般兩步。
       if (bridge && bridge.submit(value, cb)) return;
       const submit = () => {
+        // Without that prompt, a board named on the dashboard opens as from
+        // its card: with a loading page, once PTT is on the main menu (#446).
+        if (kind === "board" && pttchrome.homeDashboard?.state?.visible) {
+          pttchrome.homeDashboard.openBoard(value, { typed: true });
+          return;
+        }
         const sent = submitSearch(pttchrome, kind, value, cb);
         if (!sent)
           hint(serializedOpHint(pttchrome) || i18n("searchModal_busy"));

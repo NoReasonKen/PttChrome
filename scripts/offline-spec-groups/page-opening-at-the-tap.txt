@@ -4,6 +4,7 @@ src/js/stack_entry.js
 
 tests/e2e/offline/mobile_board_open_back.offline.spec.js
 tests/e2e/offline/mobile_easy_reading_entry.offline.spec.js
+tests/e2e/offline/mobile_entry_waits.offline.spec.js
 tests/e2e/offline/mobile_home_open_back.offline.spec.js
 tests/e2e/offline/mobile_home_page_open_back.offline.spec.js
 tests/e2e/offline/mobile_list_open_back.offline.spec.js
