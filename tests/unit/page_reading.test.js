@@ -4,6 +4,7 @@
 import { PageReading, readScreen } from "../../src/js/page_reading";
 import { pagerScreen } from "../../src/js/pager_join";
 import { rowToText } from "../../src/js/comment_parse";
+import { listScreenPageHolding } from "../../src/js/input_page";
 import { createPollPager, pollReport } from "../e2e/helpers/poll_pager.js";
 
 const PGDN = "\x1b[6~";
@@ -579,6 +580,41 @@ describe("readOn", () => {
     tty.run();
     expect(tty.sent).toEqual(["R", ":45\r", PGDN, PGDN, LEFT]);
     expectWholeFile(reading, tty);
+  });
+});
+
+// What the page that holds a reading answers input_page with: while it is true,
+// article easy reading neither reads nor pages PTT's screens.
+describe("the reading as a page over a list", () => {
+  const holds = (reading) => listScreenPageHolding({ pollResults: reading });
+
+  test("holds from the first page until PTT is home, not after it moves on", () => {
+    const tty = connect({ lines: linesOf("poll", 60) });
+    expect(holds(new PageReading(tty.port))).toBe(false);
+    const { reading } = ask(tty);
+    const seen = [];
+    tty.onChanged = (r) => seen.push(holds(r));
+    expect(reading.over).toBe("list");
+    expect(holds(reading)).toBe(true);
+    tty.run();
+    expect(seen.slice(0, -1).every(Boolean)).toBe(true);
+    expect(holds(reading)).toBe(false);
+    // An article opened over the page: PTT is elsewhere, and not the reading's.
+    tty.shown = { ...tty.port.screen(), atRest: false };
+    expect(holds(reading)).toBe(false);
+  });
+
+  test("goes on holding after a stop with PTT in the pager, and while asked again", () => {
+    const { tty, reading } = open({ lines: linesOf("poll", 60) });
+    tty.fail("timeout");
+    expect(holds(reading)).toBe(true);
+    reading.giveWay(() => {});
+    tty.run();
+    expect(holds(reading)).toBe(false);
+    reading.readOn();
+    expect(holds(reading)).toBe(true);
+    tty.run();
+    expect(holds(reading)).toBe(false);
   });
 });
 

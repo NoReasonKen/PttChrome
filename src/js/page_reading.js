@@ -11,8 +11,11 @@
 //                fail('flushed') when the step was dropped unanswered
 //   changed(reading)   after every change of what the page shows
 //
-// Only one key is ever in flight. There is no timer here: the port says when PTT is
-// silent. Space and → are never sent to the pager, and PageDown never at 100%: at the
+// The reading is what a page over a list answers input_page's screen pages with
+// (`over`, `holding`), so easy reading reads nothing of PTT's screens meanwhile.
+//
+// Only one key is ever in flight. There is no timer or time limit here: the port
+// says when PTT is silent (in the app, command_queue over ptt_line). Space and → are never sent to the pager, and PageDown never at 100%: at the
 // end PTT leaves on the first two and gives no answer at all to the third
 // (pmore.c#pmore_cmd_space, #pmore_cmd_pgdn).
 import { rowToText } from './comment_parse';
@@ -73,6 +76,7 @@ export class PageReading {
     this._state = { rows, endLine, sig, size, phase: 'idle', stopped: null };
     this._complete = false;
     this._busy = false; // a key is in flight, or its answer is being handled
+    this._away = false; // PTT was given the text to read and not seen home since
     this._yielded = false; // giveWay(): no further page until pull() or readOn()
     this._waiting = []; // giveWay() callbacks
     this._verifying = false; // asked again: the first page must match the rows held
@@ -83,6 +87,11 @@ export class PageReading {
   get state() { return { ...this._state }; }
   get complete() { return this._complete; }
   get atHome() { return !this._busy && this._port.home(); }
+  // The text is read over a list (input_page.listScreenPageHolding).
+  get over() { return 'list'; }
+  // Whether PTT's screens may be this text's. It ends once PTT is home: what PTT
+  // shows after that (an article opened over the page) is not the reading's.
+  get holding() { return this._away && !this.atHome; }
 
   // PTT's answer to askKeys, sent by the caller.
   opened(facts) {
@@ -138,6 +147,7 @@ export class PageReading {
   // A screen of PTT's own that is to be read: the answer to a key, or what it shows.
   _take(facts) {
     this._busy = true;
+    this._away = true;
     const { kind, key } = readScreen(facts);
     if (kind === 'unknown') return this._stop('unexpected');
     if (kind === 'question') return this._send(key, 'question', facts);
@@ -231,6 +241,7 @@ export class PageReading {
 
   _send(keys, name, on, resent = false) {
     this._busy = true;
+    this._away = true;
     const from = signatureOf(on);
     const asking = name === 'ask';
     const seeking = name === 'seek';
@@ -264,6 +275,7 @@ export class PageReading {
   }
 
   _arrive() {
+    this._away = false;
     this._state.phase = this._complete ? 'done' : 'idle';
     this._finish('left');
   }
