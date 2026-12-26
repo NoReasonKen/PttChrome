@@ -1,0 +1,10 @@
+# PTT's read marks set from the article list or the board list.
+src/js/board_mark_read.js
+src/js/mark_all_read.js
+src/js/mark_read_prompt.js
+
+tests/e2e/offline/board_list.offline.spec.js
+tests/e2e/offline/list_mark_read.offline.spec.js
+tests/e2e/offline/list_read_state_choice.offline.spec.js
+tests/e2e/offline/mobile_read_state_choice.offline.spec.js
+tests/e2e/offline/mobile_stack_list_kept.offline.spec.js

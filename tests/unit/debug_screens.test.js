@@ -18,6 +18,7 @@ import {
   decodeRecording,
   escapeBytes,
   formatScreen,
+  formatSummary,
   formatTimeline,
   parseArgs,
   replayScreens,
@@ -155,12 +156,147 @@ describe("parseArgs", () => {
     });
   });
 
+  test("--summary asks for the overview", () => {
+    expect(parseArgs(["f.json", "--summary"]).summary).toBe(true);
+  });
+
   test("--expect names the build the capture should come from", () => {
     expect(parseArgs(["f.json", "--expect", "claude/topic"]).expect).toBe("claude/topic");
   });
 
   test("看不懂的參數直接報錯（不可默默忽略成空結果）", () => {
     expect(() => parseArgs(["f.json", "abc"])).toThrow();
+  });
+});
+
+describe("formatSummary", () => {
+  const summary = (events, opts) => formatSummary(decodeRecording(recording(events)), opts);
+  const send = (t, data) => ({ t, dir: "send", data });
+  const recv = (t, data = "xx") => ({ t, dir: "recv", data });
+  const log = (t, tag, info) => ({ t, dir: "log", tag, info });
+  const touch = (t, type, x, y, n = type === "touchstart" ? 1 : 0) => log(t, "touch", { type, n, x, y });
+  const linesWith = (out, text) => out.split("\n").filter((line) => line.includes(text));
+
+  test("consecutive scroll and move events collapse into one line with span and count", () => {
+    const out = summary([
+      log(100, "list.scroll", { top: 0 }),
+      log(116, "touch", { type: "touchmove", n: 1, x: 1, y: 1 }),
+      log(120, "queue.done", { kind: "x" }),
+      log(132, "main.scroll", { top: 40 }),
+      send(200, "a"),
+      log(300, "list.scroll", { top: 80 }),
+    ]);
+    expect(linesWith(out, "scroll/move")).toEqual([
+      expect.stringMatching(/100-132 +scroll\/move ×3/),
+      expect.stringMatching(/300 +scroll\/move ×1/),
+    ]);
+    expect(out).not.toContain("list.scroll");
+    expect(out).toContain("omitted diagnostics: queue ×1");
+  });
+
+  test("one line per contact: tap, long press, swipe, with what was hit", () => {
+    const out = summary([
+      touch(10, "touchstart", 100, 100),
+      touch(90, "touchend", 101, 101),
+      log(95, "toolbar.input", { type: "click", key: "reply", disabled: false }),
+      log(96, "listTap", { outcome: "card" }),
+      touch(1000, "touchstart", 100, 100),
+      touch(1700, "touchend", 100, 100),
+      touch(3000, "touchstart", 300, 100),
+      touch(3150, "touchend", 100, 110),
+      log(5000, "backGuard.sent"),
+    ]);
+    expect(linesWith(out, "tap")).toEqual([expect.stringMatching(/10 +tap \(100,100\) toolbar:reply list:card/)]);
+    expect(out).toMatch(/1000 +long press 700ms/);
+    expect(out).toMatch(/3000 +swipe left 200px 150ms/);
+    expect(out).toMatch(/5000 +Back/);
+    expect(out).not.toContain("omitted");
+  });
+
+  // The button a tap removed gets no touchend in the recording.
+  test("a contact whose end was not recorded does not swallow the next one", () => {
+    const click = { type: "click", key: "search" };
+    const out = summary([
+      touch(10, "touchstart", 40, 800),
+      log(30, "toolbar.input", click),
+      log(31, "toolbar.input", click),
+      touch(1000, "touchstart", 130, 340),
+      touch(1050, "touchend", 130, 340),
+    ]);
+    expect(out).toMatch(/10 +touch \(40,800\), no end recorded toolbar:search\n/);
+    expect(out).toMatch(/1000 +tap \(130,340\)$/);
+  });
+
+  test("measures the wait for the first and the last data of each send or burst", () => {
+    const out = summary([
+      send(100, "a"),
+      send(110, "b"),
+      recv(350),
+      recv(500),
+      send(1000, "c"),
+      recv(1050),
+    ]);
+    expect(out).toMatch(/100 +send a b -> first 250ms, last 400ms \(recv ×2, 4 bytes\)/);
+    expect(out).toMatch(/1000 +send c -> first 50ms, last 50ms/);
+    expect(out).toContain("first data: n=2 median 150ms longest 250ms");
+    expect(out).toContain("last data: median 225ms longest 400ms");
+    expect(out).toContain("longest waits: 250ms @100, 50ms @1000");
+  });
+
+  test("data after a pause, or before any send, is shown as unsolicited", () => {
+    const out = summary([recv(5), send(100, "a"), recv(150), recv(5000, "xyz")]);
+    expect(out).toMatch(/ 5 +data without a send ×1 \(2 bytes\)/);
+    expect(out).toMatch(/100 +send a -> first 50ms, last 50ms \(recv ×1/);
+    expect(out).toMatch(/5000 +data without a send ×1 \(3 bytes\)/);
+  });
+
+  test("a send PTT did not answer says so and is not counted as a wait", () => {
+    const out = summary([send(100, "a"), send(3100, "b"), recv(3200), send(4000, "c")]);
+    expect(out).toMatch(/100 +send a -> no data for 3000ms, then the next send/);
+    expect(out).toMatch(/4000 +send c -> no data before the recording ends/);
+    expect(out).toContain("first data: n=1 median 100ms longest 100ms");
+    expect(out).toContain("unanswered sends: 2 @100, @4000");
+  });
+
+  test("failures, hints and bug events are each shown in full", () => {
+    const detail = "d".repeat(300);
+    const out = summary([
+      log(1, "bug", { source: "s", reason: detail }),
+      log(2, "error", { kind: "uncaught", message: detail }),
+      log(3, "queue.fail", { kind: "prefetch-up" }),
+      log(4, "queue.fail", { kind: "prefetch-up" }),
+      log(5, "stack.action", { outcome: "dropped", reason: "moved" }),
+      log(6, "toolbar.refresh", { outcome: "unsupported" }),
+      log(7, "listSession.noAnchor", {}),
+    ]);
+    expect(linesWith(out, detail)).toHaveLength(2);
+    expect(linesWith(out, "queue.fail")).toHaveLength(2);
+    expect(out).toContain('stack.action {"outcome":"dropped","reason":"moved"}');
+    expect(out).toContain('toolbar.refresh {"outcome":"unsupported"}');
+    expect(out).toContain("listSession.noAnchor");
+  });
+
+  test("an unknown event kind is shown, not dropped", () => {
+    const out = summary([
+      log(1, "queue.somethingNew", { a: 1 }),
+      log(2, "brandNew.event", { text: "y".repeat(300) }),
+      { t: 3, dir: "log", tag: "plain" },
+    ]);
+    expect(out).toContain('queue.somethingNew {"a":1}');
+    expect(linesWith(out, "brandNew.event")[0].length).toBeLessThan(160);
+    expect(out).toContain("plain");
+  });
+
+  test("--from/--to narrow the lines and the waits, keeping each send's answer", () => {
+    const out = summary(
+      [send(100, "a"), recv(400), send(1000, "b"), recv(1020), log(2000, "bug", { source: "late" })],
+      { from: 900, to: 1010 }
+    );
+    expect(out).toMatch(/1000 +send b -> first 20ms/);
+    expect(out).not.toContain("send a");
+    expect(out).not.toContain("without a send");
+    expect(out).not.toContain("late");
+    expect(out).toContain("first data: n=1 median 20ms");
   });
 });
 

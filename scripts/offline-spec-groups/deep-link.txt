@@ -1,0 +1,10 @@
+# A link to an article that opens the app.
+src/js/deep_link.js
+src/js/deep_link_controller.js
+src/js/deep_link_entry.js
+
+tests/e2e/offline/deep_link.offline.spec.js
+tests/e2e/offline/deep_link_landing.offline.spec.js
+tests/e2e/offline/mobile_aid_miss_box.offline.spec.js
+tests/e2e/offline/mobile_easy_reading_entry.offline.spec.js
+tests/e2e/offline/mobile_home_routes.offline.spec.js

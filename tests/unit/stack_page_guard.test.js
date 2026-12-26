@@ -1,46 +1,46 @@
-// Every page change stacks (CONCEPTS.md): with easy reading on, a page opened
-// from another keeps the page left as a live layer under it, and Back or an
-// edge swipe reveals that layer at once. A page with nothing live under it
-// uncovers a dark backdrop or a loading page instead (the poll prompt, #416:
-// docs/board-poll-prompt.md, "Unfinished").
+// Every page change stacks: with easy reading on, a page opened from another
+// keeps the page left as a live layer under it, and Back or an edge swipe
+// reveals that layer at once. So every page must itself be able to stay alive
+// under a page opened from it: it is a page of the navigation stack
+// (navigation_stack.js, stack_entry.js, article_gestures.js).
 //
-// A page is stacked one of two ways today:
-// - a page of the navigation stack (navigation_stack.js, stack_entry.js,
-//   article_gestures.js): it slides in over the live layer of the page left,
-//   and its exit reveals that layer;
-// - a page over easy reading (over_list_page.js): it opens over the article
-//   list or the article, which stays on screen, held, and shows at once when
-//   the page leaves. Only the reviewed shells below build one, and a page of
-//   PTT's own screen (screen_page.js) holds what its kind's `under` names.
+// A page over easy reading (over_list_page.js) is not one: what is under it
+// stays held, but it cannot be kept under another page. The modules that still
+// build one are exceptions, each with the issue that moves it onto the stack.
 //
-// This static guard walks the live source (the dormant src/js/board_poll_prompt/
-// is never imported) and fails on a page over easy reading that holds no live
-// page under it, or that no review has placed in the page stack:
-// 1. a module other than the reviewed shells builds an OverListPage;
-// 2. a kind of page of PTT's own screen holds something other than the
-//    article list or the article (`under`);
-// 3. a page the App Bar and the keys go to (input_page.js screenPages) is not
-//    a page of PTT's own screen.
-// A new page passes once it stacks: Back and an edge swipe reveal the page
-// left at once, and it has its row in the page-stack table
-// (docs/article-swipe-drawer-spec.md, "Pages in the stack"). Then add it to the
-// lists below with what it holds underneath.
+// This static guard reads the page-stack table
+// (docs/article-swipe-drawer-spec.md, "Pages in the stack") and the live source
+// (the dormant src/js/board_poll_prompt/ is never imported), and fails on:
+// 1. a row whose "Kept alive under" is "Nothing" and links no issue;
+// 2. a module outside the exceptions that builds an OverListPage, an exception
+//    that names no issue, or one that no longer builds it;
+// 3. a kind of page of PTT's own screen (screen_page.js) that holds something
+//    other than the article list or the article (`under`);
+// 4. a page the App Bar and the keys go to (input_page.js screenPages) that is
+//    not a page of PTT's own screen.
 //
-// Not checked here: the App Bar moving with the swipe. The pages over easy
-// reading leave by OverListPage's own swipe, which moves the page alone.
+// The App Bar moves with every page built on OverListPage (over_list_motion.js,
+// #451): tests/unit/over_list_page.test.js and
+// tests/e2e/offline/mobile_over_list_app_bar.offline.spec.js.
 import fs from "node:fs";
 import path from "node:path";
 import { screenPages } from "../../src/js/input_page";
 
 const ROOT = path.resolve(__dirname, "../..");
-const SRC = "src/js";
+const SRC = "src";
 const DORMANT = "src/js/board_poll_prompt";
 const APP = "src/js/pttchrome.jsx";
+const TABLE_DOC = "docs/article-swipe-drawer-spec.md";
+const TABLE_HEADING = "## Pages in the stack";
 
-// The modules that build a page over easy reading, and what each holds under it.
+// The exceptions: the modules that still build a page over easy reading, and
+// the issues that move their pages onto the navigation stack. Only remove
+// entries.
 const OVER_PAGE_SHELLS = {
-  "src/js/screen_page.js": "a page of PTT's own screen, over what its kind's `under` holds (rule 2)",
-  "src/js/user_query.js": "the user query page, over the user list or the article list it holds",
+  // 投票結果 (#546), 進板畫面 and 動畫 (#547).
+  "src/js/screen_page.js": ["#546", "#547"],
+  // 查詢作者 and 查詢網友.
+  "src/js/user_query.js": ["#553"],
 };
 
 // What a page of PTT's own screen may hold underneath: a live page.
@@ -50,10 +50,9 @@ const LIVE_UNDER = {
 };
 
 const RULE =
-  'CONCEPTS.md "Every page change stacks": a page opened from another keeps the page left as a ' +
-  "live layer under it, which Back and an edge swipe reveal at once. Make the page a stack page, " +
-  "give it its row in the page-stack table (docs/article-swipe-drawer-spec.md, \"Pages in the " +
-  'stack"), then list it in tests/unit/stack_page_guard.test.js with what it holds underneath.';
+  "Make the page a page of the navigation stack, so that it stays alive under a page opened from " +
+  "it (principle: every page change stacks). An exception needs an issue that will fix it, linked " +
+  "in the table cell or named in OVER_PAGE_SHELLS.";
 
 function liveSources() {
   const out = {};
@@ -84,7 +83,48 @@ function unreviewedShells(sources, shells = OVER_PAGE_SHELLS) {
     .map((file) => `${file} builds a page over easy reading (new OverListPage) that no review placed in the page stack`);
 }
 
-// Rule 2: every kind of page of PTT's own screen holds a live page.
+// Rule 2, the list itself: every exception names the issue that ends it.
+function shellsWithoutIssue(shells = OVER_PAGE_SHELLS) {
+  return Object.entries(shells)
+    .filter(([, issues]) => !issues.length || !issues.every((issue) => /^#\d+$/.test(issue)))
+    .map(([file]) => `${file} is an exception that names no issue`);
+}
+
+// Rule 2, the list shrinks: an exception whose module builds no such page.
+function staleShells(sources, shells = OVER_PAGE_SHELLS) {
+  return Object.keys(shells)
+    .filter((file) => !sources[file] || !/\bnew\s+OverListPage\s*\(/.test(code(sources[file])))
+    .map((file) => `${file} builds no OverListPage any more: remove it from OVER_PAGE_SHELLS`);
+}
+
+// A cell that says nothing keeps the page alive, however it is written.
+const KEPT_UNDER_NOTHING = /^(?:(?:nothing|none|no page)\b|[-–—])/i;
+
+// Rule 1: a row of the page-stack table that keeps its page alive under
+// nothing links the issue that will fix it. The columns are found by their
+// header names; a table that cannot be read is a finding, never a pass.
+function unkeptRows(doc) {
+  const start = doc.indexOf(`\n${TABLE_HEADING}\n`);
+  if (start < 0) return [`${TABLE_DOC} has no "${TABLE_HEADING}" section`];
+  const section = doc.slice(start + TABLE_HEADING.length + 2).split(/\n## /)[0];
+  const table = section.match(/(?:^\|.*\n?)+/m);
+  if (!table) return [`${TABLE_DOC} has no table under "${TABLE_HEADING}"`];
+  const [header, , ...rows] = table[0].trim().split("\n")
+    .map((line) => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.trim()));
+  const page = header.indexOf("Page");
+  const kept = header.indexOf("Kept alive under");
+  if (page < 0 || kept < 0) return ['the page-stack table lacks the column "Page" or "Kept alive under"'];
+  if (!rows.length) return ["the page-stack table has no rows"];
+  const issue = /\[#(\d+)\]\(https:\/\/github\.com\/NoReasonKen\/PttChrome\/issues\/\1\)/;
+  return rows.flatMap((cells) => {
+    if (cells.length !== header.length) return [`the page-stack table has a row with ${cells.length} cells: ${cells[page]}`];
+    if (!cells[kept]) return [`the row "${cells[page]}" leaves "Kept alive under" empty`];
+    if (!KEPT_UNDER_NOTHING.test(cells[kept]) || issue.test(cells[kept])) return [];
+    return [`the row "${cells[page]}" is kept alive under nothing and links no issue`];
+  });
+}
+
+// Rule 3: every kind of page of PTT's own screen holds a live page.
 function unheldKinds(sources, live = LIVE_UNDER) {
   const out = [];
   for (const [file, text] of Object.entries(sources)) {
@@ -99,7 +139,7 @@ function unheldKinds(sources, live = LIVE_UNDER) {
   return out;
 }
 
-// Rule 3: every page the App Bar and the keys go to (input_page.js
+// Rule 4: every page the App Bar and the keys go to (input_page.js
 // screenPages) is a page of PTT's own screen. `names` are its App fields.
 function strayScreenPages(sources, names) {
   const app = code(sources[APP] || "");
@@ -128,17 +168,24 @@ function screenPageNames() {
 
 const fail = (found) => (found.length ? `${found.join("\n")}\n\n${RULE}` : "");
 
-describe("every page change stacks: pages over easy reading", () => {
+describe("every page change stacks: every page is a live layer", () => {
   const sources = liveSources();
+  const doc = fs.readFileSync(path.join(ROOT, TABLE_DOC), "utf8");
 
-  test("only the reviewed shells build a page over easy reading", () => {
+  test("every page of the page-stack table stays alive under another, or links its issue", () => {
+    expect(fail(unkeptRows(doc))).toBe("");
+  });
+
+  test("only the exceptions build a page over easy reading", () => {
     expect(fail(unreviewedShells(sources))).toBe("");
   });
 
-  test("each reviewed shell still builds one (no stale entry)", () => {
-    const stale = Object.keys(OVER_PAGE_SHELLS)
-      .filter((file) => !sources[file] || !/\bnew\s+OverListPage\s*\(/.test(code(sources[file])));
-    expect(stale).toEqual([]);
+  test("each exception names its issue", () => {
+    expect(fail(shellsWithoutIssue())).toBe("");
+  });
+
+  test("each exception still builds its page (no stale entry)", () => {
+    expect(fail(staleShells(sources))).toBe("");
   });
 
   test("every kind of page of PTT's own screen holds the article list or the article", () => {
@@ -187,5 +234,58 @@ describe("the guard on an invented page with nothing live under it", () => {
     expect(strayScreenPages(sources, ["boardNotes", "fakePrompt"])).toEqual([
       "screenPages' `fakePrompt` (FakePrompt) takes the App Bar and the keys as a page over easy reading but is no ScreenPage holding a live page",
     ]);
+  });
+});
+
+// Rules 1 and 2 on changed copies of the real table and of a real module.
+describe("the guard on changed copies of the table and the source", () => {
+  const doc = fs.readFileSync(path.join(ROOT, TABLE_DOC), "utf8");
+  const sources = liveSources();
+  const changed = (from, to) => {
+    expect(doc).toContain(from);
+    return doc.replace(from, to);
+  };
+  const header = "| Page | Right swipe | Left swipe | Back and right swipe reveal | Kept alive under |";
+  // A table of its own, so that the cases do not depend on the real rows.
+  const table = (kept, columns = "| Page | Kept alive under |") =>
+    `# Spec\n\n${TABLE_HEADING}\n\n${columns}\n| --- | --- |\n| New page | ${kept} |\n`;
+
+  test("a row kept alive under nothing without a link to its issue fails", () => {
+    const named = ['the row "New page" is kept alive under nothing and links no issue'];
+    expect(unkeptRows(table("Nothing"))).toEqual(named);
+    expect(unkeptRows(table("Nothing (#12)"))).toEqual(named);
+    expect(unkeptRows(table("Nothing (#TBD)"))).toEqual(named);
+    for (const cell of ["None", "No page", "-", "–", "—"]) expect(unkeptRows(table(cell))).toEqual(named);
+    expect(unkeptRows(table("Nothing ([#12](https://github.com/NoReasonKen/PttChrome/issues/12))"))).toEqual([]);
+    expect(unkeptRows(table("Its mails", "| Kept alive under | Page |"))).toEqual([]);
+    // A real row changed to keep nothing.
+    expect(unkeptRows(changed("| Its mails |", "| Nothing |")).join()).toContain('the row "Easy-reading mail list');
+  });
+
+  test("a table that cannot be read fails", () => {
+    expect(unkeptRows(changed(TABLE_HEADING, "## Pages"))).toEqual([`${TABLE_DOC} has no "${TABLE_HEADING}" section`]);
+    expect(unkeptRows(`\n${TABLE_HEADING}\n\nNo table.\n\n## Next\n\n| Page |\n`)).toEqual([
+      `${TABLE_DOC} has no table under "${TABLE_HEADING}"`,
+    ]);
+    expect(unkeptRows(changed(header, header.replace("Kept alive under", "Kept under")))).toEqual([
+      'the page-stack table lacks the column "Page" or "Kept alive under"',
+    ]);
+    expect(unkeptRows(`\n${TABLE_HEADING}\n\n| Page | Kept alive under |\n| --- | --- |\n`)).toEqual([
+      "the page-stack table has no rows",
+    ]);
+  });
+
+  test("a new shell, a shell that is gone and an exception without an issue fail", () => {
+    const file = "src/js/post_info.js";
+    expect(sources[file]).toBeDefined();
+    const copy = { ...sources, [file]: `${sources[file]}\nconst shell = new OverListPage(view, {});\n` };
+    expect(unreviewedShells(copy)).toEqual([
+      `${file} builds a page over easy reading (new OverListPage) that no review placed in the page stack`,
+    ]);
+    const gone = "src/js/user_query.js";
+    const without = { ...sources, [gone]: sources[gone].replace(/new OverListPage\(/g, "stackPage(") };
+    expect(staleShells(without)).toEqual([`${gone} builds no OverListPage any more: remove it from OVER_PAGE_SHELLS`]);
+    expect(shellsWithoutIssue({ a: [], b: ["#TBD"], c: ["#1", "later"], d: ["#1"] })).toEqual(
+      ["a", "b", "c"].map((name) => `${name} is an exception that names no issue`));
   });
 });

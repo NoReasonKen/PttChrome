@@ -1,8 +1,29 @@
-# Which answer of PTT completes which command, and lists on a slow line.
+# Every command the app sends PTT and waits for goes through this queue. One or two specs for each
+# kind: reading a list, opening, searching, jumping, entering a board, Back, reading home,
+# writing, fitting a new size, and a PTT that is slow, silent or answers something else.
 src/js/command_queue.js
-src/js/frozen_wait.js
-src/js/list_end_drag.js
-src/js/unanswered_read.js
 
+tests/e2e/offline/aid_jump.offline.spec.js
+tests/e2e/offline/article_search.offline.spec.js
+tests/e2e/offline/board_list.offline.spec.js
+tests/e2e/offline/board_note_skip.offline.spec.js
+tests/e2e/offline/home_dashboard.offline.spec.js
+tests/e2e/offline/mobile_article_shortcut_search.offline.spec.js
+tests/e2e/offline/mobile_back_pause.offline.spec.js
+tests/e2e/offline/mobile_compose.offline.spec.js
+tests/e2e/offline/mobile_home_open_during_read.offline.spec.js
+tests/e2e/offline/mobile_home_routes.offline.spec.js
+tests/e2e/offline/mobile_leave_no_leftover_key.offline.spec.js
+tests/e2e/offline/mobile_list_failures.offline.spec.js
 tests/e2e/offline/mobile_list_help_kept.offline.spec.js
+tests/e2e/offline/mobile_list_open_back.offline.spec.js
+tests/e2e/offline/mobile_list_open_verify.offline.spec.js
+tests/e2e/offline/mobile_list_rotation.offline.spec.js
 tests/e2e/offline/mobile_list_slow_ptt.offline.spec.js
+tests/e2e/offline/mobile_row_locate.offline.spec.js
+tests/e2e/offline/mobile_stack_back_queue.offline.spec.js
+tests/e2e/offline/mobile_stack_not_followed.offline.spec.js
+tests/e2e/offline/mobile_stack_reconnect.offline.spec.js
+tests/e2e/offline/mobile_thread_jump.offline.spec.js
+tests/e2e/offline/next_article.offline.spec.js
+tests/e2e/offline/unread_jump.offline.spec.js

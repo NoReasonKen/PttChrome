@@ -1,0 +1,11 @@
+# The notes and the poll question PTT shows before a board's list, by each way in.
+src/js/board_note_skip.js
+src/js/board_poll.js
+
+tests/e2e/offline/article_switch_board.offline.spec.js
+tests/e2e/offline/board_note_skip.offline.spec.js
+tests/e2e/offline/mobile_board_entry_cover.offline.spec.js
+tests/e2e/offline/mobile_board_poll.offline.spec.js
+tests/e2e/offline/mobile_easy_reading_entry.offline.spec.js
+tests/e2e/offline/mobile_home_open_back.offline.spec.js
+tests/e2e/offline/mobile_poll_app_routed.offline.spec.js

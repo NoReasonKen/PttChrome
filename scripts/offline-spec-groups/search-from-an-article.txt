@@ -1,0 +1,21 @@
+# The author and thread searches of an article, the trail back through them, and the same
+# searches run again after a jump or a reconnect.
+src/js/article_shortcut_search.js
+src/js/repeat_search.js
+src/js/resume_search_results.js
+src/js/search_result_anchor.js
+src/js/search_result_position.js
+src/js/search_results_context.js
+src/js/search_results_screen.js
+src/js/search_trail.js
+src/js/search_trail_storage.js
+
+tests/e2e/offline/mobile_article_nested_search.offline.spec.js
+tests/e2e/offline/mobile_article_search_fast_keystroke_route.offline.spec.js
+tests/e2e/offline/mobile_article_search_recovery.offline.spec.js
+tests/e2e/offline/mobile_article_shortcut_search.offline.spec.js
+tests/e2e/offline/mobile_article_thread_search.offline.spec.js
+tests/e2e/offline/mobile_next_article_after_aid_jump.offline.spec.js
+tests/e2e/offline/mobile_stack_list_search.offline.spec.js
+tests/e2e/offline/mobile_stack_search_results.offline.spec.js
+tests/e2e/offline/mobile_stack_search_source.offline.spec.js

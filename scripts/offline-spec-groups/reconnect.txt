@@ -1,0 +1,9 @@
+# From a closed connection back to the page the reader was on.
+src/js/reconnect_resume.js
+
+tests/e2e/offline/mobile_alert_close.offline.spec.js
+tests/e2e/offline/mobile_article_search_recovery.offline.spec.js
+tests/e2e/offline/mobile_connection_alert.offline.spec.js
+tests/e2e/offline/mobile_poll_app_routed.offline.spec.js
+tests/e2e/offline/mobile_recovery_hold.offline.spec.js
+tests/e2e/offline/mobile_stack_reconnect.offline.spec.js

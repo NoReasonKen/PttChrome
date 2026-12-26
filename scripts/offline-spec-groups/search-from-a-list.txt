@@ -1,0 +1,14 @@
+# The search sheet and the searches it sends. The home dashboard opens its boards through the
+# same code.
+src/components/ContextMenu/SearchKindControl.jsx
+src/components/ContextMenu/SearchModal.jsx
+src/js/article_search.js
+
+tests/e2e/offline/article_search.offline.spec.js
+tests/e2e/offline/list_search_filters.offline.spec.js
+tests/e2e/offline/mobile_article_shortcut_search.offline.spec.js
+tests/e2e/offline/mobile_board_search_hold.offline.spec.js
+tests/e2e/offline/mobile_home_open_back.offline.spec.js
+tests/e2e/offline/mobile_list_ptt_messages.offline.spec.js
+tests/e2e/offline/mobile_list_search_filters.offline.spec.js
+tests/e2e/offline/mobile_stack_list_search.offline.spec.js

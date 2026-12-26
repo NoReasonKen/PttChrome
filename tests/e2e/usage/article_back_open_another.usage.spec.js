@@ -37,6 +37,7 @@ const WAYS = [
 // Scroll back to older articles and open the one in the middle: what the
 // reader left on the list, and the articles they could tap next.
 async function readOne(page) {
+  // swipes-ok: only a scrolled list to come back to, however far.
   for (let i = 0; i < 2; i++) {
     await swipeList(page, 500);
     await listRests(page);

@@ -1,0 +1,20 @@
+# A jump by article code from a list, an article or a link, the way back, and a code PTT does
+# not have.
+src/js/aid_board_choice.js
+src/js/aid_jump.js
+src/js/aid_navigation.js
+src/js/nav_history.js
+
+tests/e2e/offline/aid_back_ui.offline.spec.js
+tests/e2e/offline/aid_board_choice.offline.spec.js
+tests/e2e/offline/aid_jump.offline.spec.js
+tests/e2e/offline/article_aid_jump.offline.spec.js
+tests/e2e/offline/deep_link_landing.offline.spec.js
+tests/e2e/offline/mobile_aid_jump.offline.spec.js
+tests/e2e/offline/mobile_aid_miss_box.offline.spec.js
+tests/e2e/offline/mobile_article_aid_jump.offline.spec.js
+tests/e2e/offline/mobile_article_code_link_busy.offline.spec.js
+tests/e2e/offline/mobile_jump_list_unread.offline.spec.js
+tests/e2e/offline/mobile_pinned_only_page.offline.spec.js
+tests/e2e/offline/mobile_run_page_bars.offline.spec.js
+tests/e2e/offline/scenario_navigation.offline.spec.js

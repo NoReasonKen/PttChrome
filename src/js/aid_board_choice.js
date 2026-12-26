@@ -11,11 +11,10 @@
 import { BOARD_RE } from './aid_codec';
 
 // 點擊時要不要跳彈窗。explicitBoard＝連結自己帶的看板（後綴或轉錄標頭）。
-// 跳轉根本不會發生的情況（另一趟導航在跑、好讀沒開）不問：問完也是 noop。
+// 跳轉根本不會發生的情況（好讀沒開）不問：問完也是 noop。
 export function needsAidBoardChoice(o) {
   const opts = o || {};
   if (opts.explicitBoard) return false;
-  if (opts.navigating) return false;
   return !!opts.startedEasyReading;
 }
 

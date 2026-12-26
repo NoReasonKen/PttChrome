@@ -5,9 +5,11 @@ name: Flaky Hunt
 # 「機率性」換成「重複次數」，在使用者 push 前先抓到。測試框架層刻意不 retry
 # （tests/unit/no_test_retry.test.js），所以任何一輪紅＝真的 flaky。
 #
-# 紅了會開（或在既有的上面留言）一個 issue，標題固定「Nightly flaky hunt 失敗」；新開的 issue
-# 會觸發 Claude routine 去修，所以手動 dispatch 的紅與過時紅只續寫、不新開（見 report job）。
-# issue 開超過 3 天還沒關 ⇒ watchdog job @ repo owner 一次。
+# A failed or timed-out night opens (or comments on) the tracker issue "Nightly flaky hunt 失敗"
+# and keeps a list of unresolved tests at the top of its body. Nobody is started automatically:
+# that list is where a session looks. Manual dispatches and runs behind the head of dev only
+# continue an existing tracker, so there is one and not several (see the report job).
+# A tracker open for more than 3 days: the watchdog job @-mentions the repo owner once.
 # `yarn ci:status` 不把這個 workflow 算進「這次 push 的 CI」（scripts/ci-status.mjs#isProjectRun）。
 # 不含 live e2e（PTT 登入預算）。Android 模擬器（開機成本高）每週只跑一輪少量重複
 # （android-repeat job，哪一天由 gate 決定，見 scripts/flaky-hunt-gate.mjs#decideAndroid）。
@@ -189,8 +191,9 @@ jobs:
 
   # --repeat-each：每條 test 跑 N 次，fullyParallel 下會被拆到不同 worker／shard。
   # This runs once a day, so its total length does not matter: timeout-minutes: 120 (here and
-  # in the other repeat jobs) only guards against a hung run. A job cancelled at the limit
-  # loses its failure report and opens no issue, so raise the limit as the suite grows.
+  # in the other repeat jobs) only guards against a hung run. A job cancelled at the limit is
+  # reported as out of time, and the tests it had not run go unchecked, so raise the limit as
+  # the suite grows.
   # 片數只改 matrix.shards 與 shard 清單（兩者要一致：shard 為 1..shards 一個不漏）。
   e2e-offline-repeat:
     needs: [gate, playwright-version]
@@ -219,12 +222,12 @@ jobs:
           yarn test:e2e:offline --repeat-each="$REPEAT" --shard=${{ matrix.shard }}/${{ matrix.shards }} "${args[@]}" 2>&1 | tee flaky-logs/e2e.log
       # 紅時把失敗的 test（project › file:line › title＋第一行錯誤）撈成 ndjson 給 report job。
       - name: Collect failed tests
-        if: failure()
+        if: failure() || cancelled()
         run: |
           mkdir -p flaky-failures
           node scripts/flaky-hunt-failures.mjs playwright flaky-logs/e2e.log --suite=e2e-offline --shard=${{ matrix.shard }}/${{ matrix.shards }} > flaky-failures/e2e-offline-${{ matrix.shard }}.ndjson
       - name: Upload failed tests
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: flaky-failures-e2e-offline-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
@@ -232,7 +235,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
       - name: Upload failure artifacts
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: flaky-hunt-e2e-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
@@ -294,12 +297,12 @@ jobs:
           mkdir -p flaky-logs
           yarn test:e2e:offline:adverse --only=${{ matrix.bucket }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --repeat-each="$REPEAT" "${args[@]}" 2>&1 | tee flaky-logs/e2e.log
       - name: Collect failed tests
-        if: failure()
+        if: failure() || cancelled()
         run: |
           mkdir -p flaky-failures
           node scripts/flaky-hunt-failures.mjs playwright flaky-logs/e2e.log --suite=e2e-adverse --shard="${{ matrix.bucket }} ${{ matrix.shard }}/${{ matrix.shards }}" > flaky-failures/e2e-adverse-${{ matrix.bucket }}-${{ matrix.shard }}.ndjson
       - name: Upload failed tests
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: flaky-failures-e2e-adverse-${{ matrix.bucket }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
@@ -307,7 +310,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
       - name: Upload failure artifacts
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: flaky-hunt-adverse-${{ matrix.bucket }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
@@ -355,12 +358,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
       - name: Collect failed tests
-        if: failure()
+        if: failure() || cancelled()
         run: |
           mkdir -p flaky-failures
           node scripts/flaky-hunt-failures.mjs playwright flaky-logs/e2e.log --suite=e2e-usage --shard=${{ matrix.shard }}/${{ matrix.shards }} > flaky-failures/e2e-usage-${{ matrix.shard }}.ndjson
       - name: Upload failed tests
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: flaky-failures-e2e-usage-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
@@ -368,7 +371,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
       - name: Upload failure artifacts
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: flaky-hunt-usage-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
@@ -432,7 +435,7 @@ jobs:
           # Keep the test's exit status, then bound the emulator shutdown (same as test.yml).
           script: node scripts/run-android-e2e.mjs --no-boot --group=${{ matrix.group }} --repeat-each="$ANDROID_REPEAT" ${GREP:+--grep "$GREP" --pass-with-no-tests}; rc=$?; sh scripts/stop-android-emulator.sh; exit $rc
       - name: Upload failure artifacts
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: flaky-hunt-android-${{ matrix.group }}-attempt-${{ github.run_attempt }}
@@ -444,22 +447,30 @@ jobs:
 
   # 紅了要讓人看得到：排程 run 的失敗通知只寄給最後改 cron 的人，很容易漏。
   # gate 跳過時上面全是 skipped（≠ failure），這裡不會被觸發。
+  # A job cut off by timeout-minutes ends "cancelled", not "failure". !cancelled() keeps a run
+  # that a person cancelled unreported; the script then confirms a timeout by the job's
+  # annotation before writing anything.
   report:
     needs: [unit-repeat, integration-repeat, e2e-offline-repeat, e2e-adverse-repeat, e2e-usage-repeat, android-repeat]
     # 只有 dev 的紅才寫 issue：在工作分支上手動 dispatch 是拿來驗修正或收證據的
     # （常帶暫時的除錯碼），那邊的紅看 run 本身就好，開 issue 只會誤報。
-    if: failure() && github.ref == 'refs/heads/dev'
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/dev' &&
+      (failure() || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
+      actions: read # the run's jobs
+      checks: read # their annotations (timeout or not)
+      pull-requests: read # whether a ticked test's fix PR is in this commit
     steps:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: scripts/flaky-hunt-report.mjs
           sparse-checkout-cone-mode: false
-      # 各重複 job 紅時上傳的失敗清單（scripts/flaky-hunt-failures.mjs）；沒有（job 在跑測試前就掛了、
-      # 或 timeout）就不下載到任何東西，留言退回只有結果一行。
+      # 各重複 job 紅時或超時上傳的失敗清單（scripts/flaky-hunt-failures.mjs）；沒有（job 在跑測試前就掛了）
+      # 就不下載到任何東西，留言退回只有結果一行。
       - name: Download failed tests
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -467,9 +478,9 @@ jobs:
           pattern: flaky-failures-*
           path: flaky-failures
           merge-multiple: true
-      # 「新開 issue」會觸發 routine「fix Nightly flaky hunt 失敗」起 Claude session ⇒ 只有
-      # schedule、且跑的 commit 仍是 dev HEAD 時能開新的；workflow_dispatch（session 修完的驗證 run）
-      # 與過時紅只續寫既有 issue，否則會連鎖或重修。決策表守護在 tests/unit/flaky_hunt_report.test.js。
+      # One tracker, not several: only a schedule run on the head of dev opens a new one;
+      # workflow_dispatch (verifying a fix) and stale runs continue an existing one. Decision
+      # table: tests/unit/flaky_hunt_report.test.js.
       - name: Open or update the flaky issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -479,7 +490,7 @@ jobs:
           RESULTS: "unit=${{ needs.unit-repeat.result }} integration=${{ needs.integration-repeat.result }} e2e-offline=${{ needs.e2e-offline-repeat.result }} e2e-adverse=${{ needs.e2e-adverse-repeat.result }} e2e-usage=${{ needs.e2e-usage-repeat.result }} android=${{ needs.android-repeat.result }}"
         run: node scripts/flaky-hunt-report.mjs
 
-  # issue 開太久（session 中途死掉）就通知人。每次 run 都跑、不管紅綠：nightly 可能連續幾天綠，
+  # issue 開太久就通知人。每次 run 都跑、不管紅綠：nightly 可能連續幾天綠，
   # report 不會跑。規則見 scripts/flaky-hunt-watchdog.mjs。
   watchdog:
     needs: [gate, report]

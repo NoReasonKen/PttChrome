@@ -1,0 +1,8 @@
+# A list or an article fitted to a new screen size while PTT redraws it.
+src/js/article_resize.js
+src/js/article_resize_anchor.js
+src/js/list_resize.js
+src/js/resize_transaction.js
+
+tests/e2e/offline/mobile_article_rotation.offline.spec.js
+tests/e2e/offline/mobile_list_rotation.offline.spec.js

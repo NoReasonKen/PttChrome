@@ -1,0 +1,12 @@
+# An article kept as a layer under search results or another article, and compared with
+# PTT's copy after Back.
+src/js/article_comparison.js
+src/js/article_comparison_session.js
+src/js/stack_article_layer.js
+src/js/stack_kept_source.js
+
+tests/e2e/offline/mobile_article_aid_jump.offline.spec.js
+tests/e2e/offline/mobile_article_nested_search.offline.spec.js
+tests/e2e/offline/mobile_leave_no_leftover_key.offline.spec.js
+tests/e2e/offline/mobile_stack_in_place.offline.spec.js
+tests/e2e/offline/mobile_stack_search_source.offline.spec.js

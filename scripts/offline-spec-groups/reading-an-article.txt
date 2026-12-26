@@ -1,0 +1,18 @@
+# An article opened, read in page by page, read from its end, left and reopened at the same
+# row.
+src/js/easy_reading.js
+src/js/reading_record.js
+
+tests/e2e/offline/back_pause.offline.spec.js
+tests/e2e/offline/easy-reading.offline.spec.js
+tests/e2e/offline/easy_reading_reverse.offline.spec.js
+tests/e2e/offline/easy_reading_scroll_jump.offline.spec.js
+tests/e2e/offline/er_function_mode.offline.spec.js
+tests/e2e/offline/mobile_article_operations.offline.spec.js
+tests/e2e/offline/mobile_easy_reading_entry.offline.spec.js
+tests/e2e/offline/mobile_headerless_article.offline.spec.js
+tests/e2e/offline/mobile_list_open_verify.offline.spec.js
+tests/e2e/offline/mobile_reading_restore.offline.spec.js
+tests/e2e/offline/mobile_stack_entry.offline.spec.js
+tests/e2e/offline/next_article.offline.spec.js
+tests/e2e/offline/scenario_navigation.offline.spec.js

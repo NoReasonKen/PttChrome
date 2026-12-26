@@ -26,7 +26,9 @@ const HOME = '\x1b[1~';
 // must not depend on how long the runner takes to get there.
 const PLAYING = Infinity;
 const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
-const guardHits = (page) => page.evaluate(() => window.__nativeGridGuard.hits);
+// The terminal's own grid. The page itself shows PTT's screen: a known hit of
+// its own (#547, mobile_native_grid_guard.offline.spec.js).
+const guardHits = (page) => page.evaluate(() => window.__nativeGridGuard.hits.filter((hit) => hit.surface !== 'page'));
 const moviePage = (page) => page.locator('[data-article-movie-page]');
 const markSent = (page) => page.evaluate(() => { window.__sentMark = window.__gestureSent.length; });
 const sentSinceMark = (page) => page.evaluate(() =>
@@ -158,10 +160,14 @@ test.describe('an article\'s animation on the phone', () => {
 
   test('a movie that ends keeps its last frame; a tap then leaves and sends nothing', async ({ page }) => {
     const position = await openAlpha(page);
-    await setMovie(page, { articleMovie: 'movie', movieFrames: 3, movieFrameMs: 200 });
+    await setMovie(page, { articleMovie: 'movie', movieFrames: 3, movieFrameMs: 200, movieHoldLast: true });
     await markSent(page);
     await openFromMore(page);
     await expect(moviePage(page)).toBeVisible();
+    // The movie ends only once the page shows its last frame: the page draws the
+    // latest screen, so a slow runner could skip any frame shown for a time.
+    await expect(moviePage(page)).toContainText('Article frame 3');
+    await setMovie(page, { movieHoldLast: false });
     await expect.poll(() => phase(page)).toBe('ended');
     await expect(moviePage(page)).toContainText('Article frame 3');
     expect((await sentSinceMark(page))[0]).toBe(HOME + 'p');

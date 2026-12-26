@@ -1,0 +1,11 @@
+# What a click on PTT's screen does.
+src/js/footer_keys.js
+src/js/mouse_regions.js
+src/js/mouse_report.js
+src/js/screen_dismiss.js
+
+tests/e2e/offline/function_keys.offline.spec.js
+tests/e2e/offline/main_menu.offline.spec.js
+tests/e2e/offline/mouse.offline.spec.js
+tests/e2e/offline/mouse_report.offline.spec.js
+tests/e2e/offline/screen_dismiss.offline.spec.js
