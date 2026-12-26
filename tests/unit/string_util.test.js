@@ -355,6 +355,13 @@ describe("isMoviePromptRow（ASCII 動畫詢問列）", () => {
     expect(isMoviePromptRow(" >>> 動畫播放中... 可按 q, Ctrl-C 或其它任意鍵停止")).toBe(false);
     expect(isMoviePromptRow(null)).toBe(false);
   });
+  test("只差一點也不算：有別的字、少了 [Y/n]、只寫了一半", () => {
+    expect(isMoviePromptRow("推 someone:" + row)).toBe(false);
+    expect(isMoviePromptRow(row.trim() + " n")).toBe(false);
+    expect(isMoviePromptRow(" ★ 這份文件是可播放的文字動畫，要開始播放嗎？")).toBe(false);
+    expect(isMoviePromptRow(" ★ 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/")).toBe(false);
+    expect(isMoviePromptRow(" 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/n]")).toBe(false);
+  });
 });
 
 describe("statusSignature（翻頁交易的 ack／累積去重的鍵）", () => {

@@ -346,10 +346,11 @@ export function parseStatusRow(str) {
 // 狀態列）。這張畫面**也是文章 pager**——開文的落地判斷要認它，否則等到逾時。
 // 但它停在 vkey()：除了 n／↑／←／q，任何鍵（含 PgDn、空白、Enter）都會開始播放
 // （pmore.c `if (w != 'n' && w != KEY_UP && w != KEY_LEFT && w != 'q')`），所以它
-// **刻意不算** parseStatusRow：好讀的自動翻頁只在有狀態列時送鍵，留給使用者回答。
-const MOVIE_PROMPT_TEXT = '這份文件是可播放的文字動畫，要開始播放嗎？';
+// **刻意不算** parseStatusRow：好讀的自動翻頁只在有狀態列時送鍵。好讀開著時由
+// movie_question.js 回答，關著時留給使用者。整列一字不差才算：別的畫面不准代答。
+const MOVIE_QUESTION = '★ 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/n]';
 export function isMoviePromptRow(str) {
-  return String(str || '').indexOf(MOVIE_PROMPT_TEXT) >= 0;
+  return String(str || '').trim() === MOVIE_QUESTION;
 }
 
 // 這一頁的畫面簽章（翻頁交易的 ack、累積去重的鍵）。有行號就是 "S~E"；沒有行號的

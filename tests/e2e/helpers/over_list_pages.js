@@ -78,7 +78,8 @@ async function quiet(page) {
 async function bootOver(page, over = 'list', options = {}) {
   await usePhone(page);
   await bootNestedShortcutSearch(page, {
-    startAtMain: true, homeMenu: true, ptList: true, dynamicRows: true, extraArticles: 30, ...options
+    startAtMain: true, homeMenu: true, ptList: true, dynamicRows: true, extraArticles: 30,
+    movies: ['Alpha'], ...options
   });
   // The animation does not end by itself.
   await page.evaluate(() => { window.__shortcutServer.state.movieFrames = 1000; });

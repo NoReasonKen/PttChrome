@@ -151,6 +151,7 @@ describe("classifyListScreen", () => {
 
   // ASCII 動畫文章的第一頁：pmore.c PMORE_MSG_MOVIE_DETECTED 畫在 b_lines，取代狀態列。
   // 修前判成 prompt ⇒ 開文交易等不到 'article'，一路等到逾時。
+  // 只有好讀關著時會走到這裡（movie_question.js）。
   test("ASCII 動畫詢問列 → article（開文落地）", () => {
     const rows = listRows.slice();
     rows[0] = " 作者  someone (某人)                                    看板  C_Chat";

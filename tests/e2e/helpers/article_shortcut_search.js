@@ -204,13 +204,16 @@ const NESTED_ARTICLES = [
 // `headerlessDigest`: carol's Echo topic, last in the digest, is a file
 //   whose first line is no PTT header (`W作者: …`): PTT prints it as body
 //   text, so the item opens with no header, and gem.c's pager answers no Q.
+// `movies`: the articles, by body, pmore takes for a text movie: opened, one
+//   asks 「要開始播放嗎？ [Y/n]」 in place of its status row (`state.asking`);
+//   n, ↑, ← and q show the article, any other key plays it.
 // `ptList`: screens behave as PTT's do where the default server simplifies: a
 //   list's footer names its keys, (y)回應 among them, `s<board>` from a list
 //   lands on the board's full list, and the main menu has its title bar.
-async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = false, boardEntry = null, legacyCaptions = false, extraArticles = 0, digestExtras = false, leadingArticles = 0, homeMenu = false, dynamicRows = false, pinned = false, alphaLines = 0, urls = false, images = false, ptList = false, aidLinks = false, readMarks = false, mailbox = null, pushCounts = false, headerlessDigest = false } = {}) {
+async function bootNestedShortcutSearch(page, { loggedIn = false, startAtMain = false, boardEntry = null, legacyCaptions = false, extraArticles = 0, digestExtras = false, leadingArticles = 0, homeMenu = false, dynamicRows = false, pinned = false, alphaLines = 0, urls = false, images = false, ptList = false, aidLinks = false, readMarks = false, mailbox = null, pushCounts = false, headerlessDigest = false, movies = [] } = {}) {
   if (startAtMain) await bootOffline(page, ptt);
   else await bootGestureArticle(page);
-  await installNestedServer(page, { surface: loggedIn || startAtMain ? 'main' : 'article', boardEntry, legacyCaptions, extraArticles, digestExtras, leadingArticles, homeMenu, dynamicRows, pinned, alphaLines, urls, images, ptList, aidLinks, readMarks, mailbox, pushCounts, headerlessDigest });
+  await installNestedServer(page, { surface: loggedIn || startAtMain ? 'main' : 'article', boardEntry, legacyCaptions, extraArticles, digestExtras, leadingArticles, homeMenu, dynamicRows, pinned, alphaLines, urls, images, ptList, aidLinks, readMarks, mailbox, pushCounts, headerlessDigest, movies });
   if (startAtMain) {
     await waitScreenSettled(page, { 0: '主功能表' });
     return;
@@ -301,7 +304,7 @@ async function installNestedServer(page, session) {
       // clears it: after the page has shown that frame.
       movieHoldLast: false,
       articleMovie: 'movie', movieFrame: 0, movieFrames: 4, movieFrameMs: 300, movieChoices: [],
-      movieStopLine: null, movieAnswer: '',
+      movieStopLine: null, movieAnswer: '', movies: new Set(session.movies || []), asking: false,
       // Ctrl-W / Ctrl-Y on the list (bbs.c#whereami, #293): the board's place in
       // the class tree. `whereAmIFails`: the board has no bid and PTT does
       // nothing; `whereAmIGarbled`: a level's row reads as nothing PTT prints.
@@ -610,6 +613,7 @@ async function installNestedServer(page, session) {
       if (state.surface === 'mailList') return mailFrame(termRows);
       if (state.surface === 'article') {
         rows = articleRows(state.open, termRows);
+        if (state.asking) rows[termRows - 1] = ' ★ 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/n]';
       } else if (state.surface === 'mailRead') {
         // A mail read from the mailbox list (mail.c#mail_read, pmore): its
         // header, its body and the pager's footer (helpers/mail_box.js).
@@ -906,6 +910,13 @@ async function installNestedServer(page, session) {
           : session.boardEntry === 'movie' ? 'boardMovie' : 'list';
     };
     const step = rest => {
+      if (state.asking) {
+        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
+        const key = sequence ? sequence[0] : rest[0];
+        state.asking = false;
+        if (!['n', 'q', '\x1b[A', '\x1b[D'].includes(key)) startMovie();
+        return rest.slice(key.length);
+      }
       if (state.surface === 'mailList') {
         const sequence = /^\x1b\[[0-9;]*[~A-Za-z]|^\d+\r/.exec(rest);
         const key = sequence ? sequence[0] : rest[0];
@@ -1193,6 +1204,7 @@ async function installNestedServer(page, session) {
         state.open = selected();
         state.surface = 'article';
         state.line = 1;
+        state.asking = state.movies.has(state.open.body);
       } else if (head === 'a' && state.surface === 'list' && !state.promptless) {
         state.surface = 'prompt';
         state.prompt = { kind: 'author', label: state.filter ? '增加條件 作者: ' : '搜尋作者: ' };

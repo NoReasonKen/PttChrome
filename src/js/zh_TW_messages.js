@@ -336,6 +336,9 @@
   "articleMovie_title": {
     "message": "播放動畫"
   },
+  "articleMovie_openHint": {
+    "message": "這篇是文字動畫，可從「更多」播放"
+  },
   "articleMovie_busy": {
     "message": "動畫處理中，請稍候…"
   },

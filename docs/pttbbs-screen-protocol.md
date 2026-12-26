@@ -577,6 +577,15 @@ are for the dormant poll prompt (`src/js/board_poll_prompt/`, `docs/board-poll-p
 
 ### An article's animation (`p` in the pager, #300)
 
+**As it opens** (#551; CONFIRMED by reading `pmore.c`, no live recording): an article whose first
+page has pmore's movie header is drawn with 「★ 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/n]」 on the last
+row in place of the status row, and pmore waits for one key. `n`, `q`, ↑ and ← show the article as text
+(the key is used up: ← does not leave), any other key plays it; Ctrl-L only repaints the question. It is
+asked at every fresh open, never by the pager of an entry screen
+(`PMORE_AUTO_EXIT`). After it the status row is drawn, and `p` plays without a speed question.
+Client rule (`src/js/movie_question.js`): with easy reading on, exactly that row is answered with `n`, once
+per question, and its screen is held back from everything that reads PTT's screens.
+
 `p` and `P` in pmore's pager (`pmore_cmds[]`: 「播放動畫」, `pmore_cmd_movie`; a mail is read by
 the same pager) play the article as a movie (CONFIRMED by reading `pmore.c`, no live recording):
 - **a movie** (pmore found its movie header when it opened the article, `MFDISP_MOVIE_YES`):

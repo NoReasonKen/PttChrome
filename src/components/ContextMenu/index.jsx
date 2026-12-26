@@ -887,9 +887,7 @@ export const ContextMenu = ({ pttchrome }) => {
         pollResultsEnabled:
           onScreen && !!normalEnabled && !!pttchrome.pollResults?.available?.(),
         articleMovieEnabled:
-          onScreen &&
-          !!normalEnabled &&
-          !!pttchrome.articleMovie?.available?.(),
+          onScreen && !!normalEnabled && !!pttchrome.articleMovie?.offered?.(),
         menuTarget:
           normalEnabled && prefs.highlightMenuTarget
             ? menuTargetFromElement(target)

@@ -1,11 +1,10 @@
 import { parseStatusRow } from './string_util';
-import { rowToText } from './comment_parse';
+import { articleHeaderText } from './comment_parse';
 import { sameBoard } from './screen_titles';
 import { ArticleResizeAnchor } from './article_resize_anchor';
 import { coalesceResize, resizePhase } from './resize_transaction';
 
 const KIND = 'article-resize';
-const header = lines => lines.slice(0, 3).map(row => rowToText(row).trimEnd()).join('\n');
 
 // pmore fixes its last-page boundary at attachment. Reopen the verified same
 // article after NAWS while retaining its rendered long page throughout.
@@ -79,7 +78,7 @@ export class ArticleResize {
       ...this.pending,
       line: context.line,
       board: context.board,
-      header: header(buf.pageLines),
+      header: articleHeaderText(buf.pageLines),
       position: this.anchor.take(),
     };
     this.pending = null;
