@@ -230,7 +230,7 @@ describe("from a page PTT's Ctrl+Z answers on", () => {
     openMailbox(core);
     stepOf().onFail();
     expect(core.articleHold.hold).toHaveBeenCalledWith(expect.objectContaining({
-      source: "mailJump", text: FAIL + "，下拉重新整理以重試。"
+      source: "mailJump", text: FAIL + "，重新整理以重試。"
     }));
     expect(core.articleGestures.dropPendingLayer).toHaveBeenCalled();
     expect(core.articleHold.hold.mock.invocationCallOrder[0]).toBeLessThan(hold.release.mock.invocationCallOrder[0]);

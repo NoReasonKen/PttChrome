@@ -622,9 +622,9 @@ On resuming, `flashListHint('操作完成，已回到好讀列表')` ("done, bac
   `_armFrozenWatchdog` (7c) ⇒ the worst case is "the list fails once PTT has been silent for 4.5 s", and **there is no** path to "the screen frozen forever / keys dead forever".
   **The pref is the last line, not the only one**; do not drop these because the pref exists.
   **A failed check holds the page** ([#158](https://github.com/NoReasonKen/PttChrome/issues/158), `_fail(reason)`, the same in `BoardListSession`): the list stays drawn where the reader was
-  and never switches to the native mirror; the notice is `<reason>，下拉重新整理以重試` ("…, pull down to refresh and retry"); the debug recording logs a `bug` event
+  and never switches to the native mirror; the notice is `<reason>，重新整理以重試` ("…, refresh to retry"); the debug recording logs a `bug` event
   (`bug_event.js#reportBug`: source, reason, state, in-flight command); queued commands are flushed and nothing more is sent to PTT. The hold (`_holdReason === 'failed'`)
-  blocks clean-list settles and the idle probe, and keys are swallowed with the notice 「列表操作失敗：下拉重新整理以重試」; a screen that leaves the list (an article, a menu)
+  blocks clean-list settles and the idle probe, and keys are swallowed with the notice 「列表操作失敗：重新整理以重試」; a screen that leaves the list (an article, a menu)
   still takes over. Refresh (pull-to-refresh, the toolbar's 「重整」, F5) targets `{ kind: 'list-retry' }` (`docs/screen-refresh.md`) → `retry()` sends `\f` (or the dismissing key when PTT still shows a box, #206), re-arms the watchdog,
   and the ordinary settle presents the list again from PTT's current screen. An open that fails while its page slides in slides it back out first (`dropPendingLayer`).
   Out of this rule: unlisted keys are refused (T3-B), a waterball or broadcast is presented over the list (T4), and an unowned unrecognised screen in active still switches to native.

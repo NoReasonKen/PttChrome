@@ -796,7 +796,7 @@ describe("view switches `c`/`C` and `S` on the easy-reading board list (#221)", 
       h.enqueued[leg].onFail("timeout");
       expect(h.s.failed()).toBe(true);
       expect(h.s._renderMode).toBe("frozen");
-      expect(h.hints.at(-1)).toEqual(["重新排序我的最愛逾時，下拉重新整理以重試", 4000, "error"]);
+      expect(h.hints.at(-1)).toEqual(["重新排序我的最愛逾時，重新整理以重試", 4000, "error"]);
       expect(h.enqueued.length).toBe(leg + 1);
     }
   });
@@ -926,7 +926,7 @@ describe("view switches `c`/`C` and `S` on the easy-reading board list (#221)", 
       h.enqueued[leg].onFail("timeout");
       expect(h.s.failed()).toBe(true);
       expect(h.s._renderMode).toBe("frozen");
-      expect(h.hints.at(-1)).toEqual(["切換顯示方式逾時，下拉重新整理以重試", 4000, "error"]);
+      expect(h.hints.at(-1)).toEqual(["切換顯示方式逾時，重新整理以重試", 4000, "error"]);
       expect(h.enqueued.length).toBe(n);
       expect(h.termBuf.brdListLines.length).toBe(40); // the list stays on screen
     }
@@ -1042,7 +1042,7 @@ describe("the article-count view on the easy-reading board list (#221)", () => {
     h.enqueued.at(-1).onFail("timeout");
     expect(h.s.failed()).toBe(true);
     expect(h.s._renderMode).toBe("frozen");
-    expect(h.hints.at(-1)).toEqual(["回上層逾時，下拉重新整理以重試", 4000, "error"]);
+    expect(h.hints.at(-1)).toEqual(["回上層逾時，重新整理以重試", 4000, "error"]);
   });
 
   test("Back from a numbered sub-list to a numbered list is the usual reseed (no jump back)", () => {

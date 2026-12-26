@@ -181,7 +181,7 @@ A drawer action, a toolbar action and a keypad key that go to PTT wait for the r
 A comment or a mark read replaced so is named as not sent or not run; the same mark read made again is one request.
 ← from the keypad or toolbar is a Back made meanwhile, even while PTT is still busy reopening the page.
 When PTT answers with a different page than the revealed one, or gives no answer within 5 s, PTT did not follow ([#346](https://github.com/NoReasonKen/PttChrome/issues/346)): the revealed page stays shown, a message says so, the event is logged as a bug, and every layer below it is kept.
-A remembered action is dropped, and that one message says so too: 「PTT 沒有回應，剛才的操作未執行，下拉可重試」, or 「PTT 沒有跟著回到這一頁，…」 when PTT answered with another page. It names a comment or a mark read that was lost.
+A remembered action is dropped, and that one message says so too: 「PTT 沒有回應，剛才的操作未執行，重新整理以重試」, or 「PTT 沒有跟著回到這一頁，…」 when PTT answered with another page. It names a comment or a mark read that was lost.
 PTT is not on the page shown, so nothing guessed is sent for it: a tap, a key or a menu action on it sends PTT nothing and repeats the message.
 A Back still reveals the next layer below at once, and sends nothing either, since PTT's own Back from a screen it was not verified on may not lead to that layer; that layer is in the same state, with the same message.
 A Back from the last layer, with none below it, lets PTT's own page take over.

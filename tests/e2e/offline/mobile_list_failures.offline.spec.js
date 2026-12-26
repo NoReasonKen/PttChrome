@@ -14,7 +14,7 @@ const {
   MAIN, ARTICLE_CARD, bootArticleList, bootArticleListAtCard, bootBoardList, listActive, recordHints, recordedHints
 } = require('../helpers/stack_routes');
 
-const RETRY = '，下拉重新整理以重試';
+const RETRY = '，重新整理以重試';
 const listNav = loadCassette('cchat-list-nav');
 const boardList = loadCassette('scn-stack-boardlist-board');
 
