@@ -103,6 +103,16 @@ const takesTaps = (page, how) => !OPENS[how].loads ? null : expect.poll(() => pa
 })).toBe(true);
 const tapShown = (page, how, selector) => tapAt(page, page.locator(OPENS[how].loads ? revealed(selector) : real(selector)).first());
 
+// A board tapped on the revealed dashboard has its loading page in at once
+// (#540): the reader gives it up before choosing something else. The other
+// entries' Backs end on the real dashboard, which has no such page.
+async function giveUpBoard(page, how) {
+  if (!OPENS[how].loads) return;
+  await expect.poll(() => page.evaluate(() => window.__readerSees().blank), 'the board\'s page is in').toBe(true);
+  await androidBack(page);
+  await takesTaps(page, how);
+}
+
 // PTT is back on its main menu with the real dashboard over it, as left, and
 // a further Back is a Back from the dashboard: nothing goes to PTT.
 async function settledAtHome(page, left) {
@@ -200,6 +210,7 @@ for (const [how, open] of Object.entries(OPENS)) {
     await androidBack(page);
     await takesTaps(page, how);
     await tapShown(page, how, '[data-home-board="Noted"]');
+    await giveUpBoard(page, how);
     await tapShown(page, how, '[data-home-board="Plain"]');
     await releasePtt(page);
     await expect.poll(() => pttWhere(page), { timeout: 20000 }).toEqual(expect.objectContaining({ surface: 'articleList', board: 'Plain' }));
@@ -215,6 +226,7 @@ for (const [how, open] of Object.entries(OPENS)) {
     await androidBack(page);
     await takesTaps(page, how);
     await tapShown(page, how, '[data-home-board="Plain"]');
+    await giveUpBoard(page, how);
     await tapShown(page, how, OPENS[next].button);
     await releasePtt(page);
     await expect.poll(() => pttWhere(page), { timeout: 20000 }).toEqual(expect.objectContaining({ surface: OPENS[next].surface }));

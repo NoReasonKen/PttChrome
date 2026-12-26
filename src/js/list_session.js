@@ -96,7 +96,7 @@ import { isArticleListFooter, isGemListFooter, isMailListFooter, isSubListFooter
 import { recordFor, listRecordMatches, landingCursorNum } from './reading_record';
 import { parseUserListRow } from './user_list';
 import { gemItemContext, parseGemListRow } from './gem_list';
-import { gemRowMatches, titleList, LOCATE_RUN_MS, NOT_ARRIVED } from './page_route';
+import { gemRowMatches, titleList, NOT_ARRIVED } from './page_route';
 import { rowIdentity } from './row_identity';
 import { placeOf } from './article_position';
 import { markReadPromptShown } from './mark_read_prompt';
@@ -246,7 +246,8 @@ export function classifyListScreen(facts) {
   // Article (pmore): the bottom status row 「瀏覽 第 x/y 頁 …」 is decisive.
   if (parseStatusRow(lastRowText)) return { kind: 'article', boardName };
   // ASCII 動畫的第一頁：底列是「要開始播放嗎？ [Y/n]」取代狀態列，一樣是開好的文章
-  // （見 string_util.isMoviePromptRow）。會對 'article' 送鍵的只有進板畫面那兩條
+  // （見 string_util.isMoviePromptRow）。只有好讀關著時會走到：開著時 movie_question.js
+  // 先答掉，那一幀不會送到這裡。會對 'article' 送鍵的只有進板畫面那兩條
   // （board_note_skip、aid_navigation 的 dismiss），而進板畫面是 PMORE_AUTO_EXIT，
   // 有動畫就直接自動播放、不畫這一列（pmore.c `promptend == PMORE_AUTO_EXIT`）。
   if (isMoviePromptRow(lastRowText)) return { kind: 'article', boardName };
@@ -1064,21 +1065,9 @@ const FILL_MAX_PAGES = 3;
 // Total-row cap: bounds the map / flatten / redraw cost. The end
 // FARTHEST from the selection is evicted; demand re-fetches it later.
 export const MAX_LIST_ROWS = 300;
-// 在飛那一步自帶長預算時（_frozenStepBudgetMs）後盾跟著撐長，但不超過這個絕對上限
-// （＝佇列預設的 hard timeout）：預算再離譜也不能變成永久凍結＋吞鍵。
+// 終端機重排自帶上限（_frozenStepBudgetMs，beginResize）時後盾跟著撐長，但不超過這個絕對上限
+// ：預算再離譜也不能變成永久凍結＋吞鍵。
 const FROZEN_WATCHDOG_MAX_MS = 10000;
-// Fast-fail budgets for the serialized machine keys. PTT answers in ~90ms and
-// term_buf needs another SETTLE_MS (50ms) to settle, so anything past ~250ms of
-// silence is already abnormal: ask the deterministic question (the queue's
-// zero-side-effect \f probe) instead of sitting on a second-scale timeout with
-// the list render frozen. 寧可降級回原生，不要凍畫面空等（實測
-// open-jump 空等 4002ms）.
-const CMD_PROBE_AFTER_MS = 250; // soft: triggers the probe, never a failure
-const CMD_PROBE_WINDOW_MS = 600; // how long the probed full frame gets
-const CMD_HARD_MS = 1200; // absolute cap from send (never re-armed)
-// Background prefetch legs: slightly wider (they hold nothing hostage) but
-// still far under the queue's 10s default.
-const PREFETCH_HARD_MS = 1500;
 
 // The number on the last numbered row of PTT's list page (facts.nums), or
 // null: the row PTT parks a jump past its last row on.
@@ -1086,12 +1075,6 @@ function lastPageNum(facts) {
   for (let r = facts.rows - 2; r >= 3; --r) if (facts.nums && facts.nums[r] != null) return facts.nums[r];
   return null;
 }
-// native-key / native-paste deliberately keep a LONG window: they do not freeze
-// anything (the native mirror is already on screen) and their only job is to
-// hold functionMode's settle absorption until their own response lands. Cutting
-// it short ends the absorption early = the state churn they were introduced to
-// stop (see _beginPassthroughBytes).
-const NATIVE_PASSTHROUGH_MS = 3000;
 // 「非導覽操作完成後自動切回好讀」的兩個時間常數。
 //
 // RESUME_QUIET_MS **不是體感旋鈕**，別拿它調手感。它只堵一個判定漏洞：一個回應的
@@ -1099,10 +1082,9 @@ const NATIVE_PASSTHROUGH_MS = 3000;
 // （term_buf.js 的 settle 註解寫明），第一個 settle 的內容已經是新清單、游標卻還
 // 停在舊位置 —— 那種幀完全可能通過 clean-list 指紋，在它上面 resume 就會採用到錯
 // 的落點（游標跳到別列）。所以要等「畫面真的不動了」而不是「使用者不動了」，時鐘
-// 從 max(最後一次 server 活動, 最後一次使用者送 byte) 起算。值直接沿用
-// CMD_PROBE_AFTER_MS（PTT 約 90ms 回應 + settle 50ms ⇒ 250ms 靜默已屬異常），
-// 不另開一個沒有來源的數字。
-const RESUME_QUIET_MS = CMD_PROBE_AFTER_MS;
+// 從 max(最後一次 server 活動, 最後一次使用者送 byte) 起算。PTT 約
+// 90ms 回應 + settle 50ms ⇒ 250ms 沒有動靜就是畫完了。
+const RESUME_QUIET_MS = 250;
 // 回到 active 之後的寬限窗（不變量 N4）：緊接著的殘餘半繪／prompt 幀不得打到
 // active 的 catch-all，否則就是「剛回好讀又被 banner 踢回原生」。
 const RESUME_GRACE_MS = 400;
@@ -1306,9 +1288,8 @@ export function ListSession(core, view, termBuf, queue) {
   this._newArticlesNoticed = false;
   // Absolute frozen-render backstop (see _armFrozenWatchdog). null = disarmed.
   this._frozenWatchdog = null;
-  // 這一次凍結裡在飛的那一步自帶的預算（hard + probe 窗，ms；0 ＝沒有）。比
-  // FROZEN_WATCHDOG_MS 長的步驟（落地交易裡的進板／搜尋）由它撐長後盾，否則畫面
-  // 會在命令自己的逾時之前就被後盾降級。每次凍結歸零。
+  // 終端機重排這一次凍結自帶的等待上限（ms；0 ＝沒有，beginResize），比
+  // FROZEN_WATCHDOG_MS 長時由它撐長後盾。每次凍結歸零。
   this._frozenStepBudgetMs = 0;
   // ---- 捲動（瀏覽器原生；我們只維護錨）----
   // 畫面是「整段序列畫進一個 overflow-y:auto 的視口」，捲動由瀏覽器負責。session
@@ -2078,9 +2059,6 @@ ListSession.prototype = {
         const list = landed.kind === 'clean-list' && sameBoard(landed.boardName, board);
         return list && (hasNumberedEntryRow(landed) || pinnedRowsOnly(landed)) ? landed : false;
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function(landed) {
         if (asking()) self._startFromPageBefore(Object.assign({}, landed, { wholeList: !hasNumberedEntryRow(landed) }));
       },
@@ -3142,8 +3120,6 @@ ListSession.prototype = {
   // frame that cannot vouch for the cursor) keeps the page frozen and is judged
   // once PTT is quiet (_holdLanding, #206): the native list is never shown.
   _resumeFromLanding: function(landed) {
-    // 這筆交易收尾了：它的長預算不可以留給之後不經 _freezeForTransaction 的凍結（開文）。
-    this._frozenStepBudgetMs = 0;
     // 落地前已經被別人接走（step 的 onDone 自己降級、cleanup、pref-off）⇒ 不碰。
     if (this.state !== 'functionMode' || this._renderMode !== 'frozen') return;
     if (pinnedRowsOnly(landed) && this._engageEligible()) return this._askPageBefore(landed);
@@ -3258,9 +3234,6 @@ ListSession.prototype = {
       expect: function() {
         return true;
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         self._scheduleLandingJudge();
       },
@@ -3273,12 +3246,10 @@ ListSession.prototype = {
   },
 
   // 送出 passthrough 序列的第 i 步，並在它落地後才排下一步（單步序列＝原本的
-  // 行為，一字未改：expect 恆真、無 onDone/onFail、NATIVE_PASSTHROUGH_MS）。
+  // 行為，一字未改：expect 恆真、無 onDone/onFail）。
   // onLanding（凍結序列專用）：最後一步 onDone 之後收到那一步 expect 判定的那一幀
   // （step.trustLanding === false ＝那一幀不能自證游標，給 null ⇒ 退回探針）；
   // 任一步失敗而畫面仍凍著 ⇒ 切原生鏡像（失敗必須看得見）。
-  // step.timeoutMs／probeTimeoutMs／hardTimeoutMs：比一般按鍵慢的步驟（進板、搜尋
-  // 服務）自帶預算；沒給就吃預設。
   // A step's keys may be computed when it is reached, skip it or stop the
   // sequence (serialized_step.js). `carried` is the landing of the last step
   // sent, which a skipped last step hands on.
@@ -3291,7 +3262,6 @@ ListSession.prototype = {
       else if (onLanding) onLanding(landing);
     };
     const fail = function(reason, facts, hint) {
-      if (onLanding) self._frozenStepBudgetMs = 0;
       if (step.onFail) step.onFail(reason, facts);
       if (onLanding && self.state === 'functionMode' && self._renderMode === 'frozen') self._fail(hint || '操作逾時');
     };
@@ -3310,8 +3280,8 @@ ListSession.prototype = {
       keys: reached.keys,
       kind: step.kind || 'native-key',
       // 尾附 \f：PTT 完全忽略某個鍵時（無權限、MODE_SELECT 下的 Ctrl-D…）是
-      // **零 byte 零 settle**，命令只能等到 NATIVE_PASSTHROUGH_MS(3s) 才 timeout
-      // ⇒ 使用者要盯著原生畫面發呆 3 秒，自動回復也無從觸發。\f 保證必有一幀
+      // **零 byte 零 settle**，命令只能等到 PTT 沉默 SILENCE_MS 才 timeout
+      // ⇒ 使用者要盯著原生畫面發呆幾秒，自動回復也無從觸發。\f 保證必有一幀
       // （協定 §6：igetch 全域攔截，getdata/vgets/pmore/編輯器一律吃這條）。
       fullRepaint: 'fullRepaint' in step ? step.fullRepaint : true,
       expect: onLanding
@@ -3321,16 +3291,9 @@ ListSession.prototype = {
             return ok;
           }
         : expect,
-      // 凍結序列：畫面凍著，比照其他凍結交易的快速失敗預算（不是原生鏡像那種
-      // 「反正畫面還看得到」的長窗）。
-      timeoutMs: step.timeoutMs || (onLanding ? CMD_PROBE_AFTER_MS : NATIVE_PASSTHROUGH_MS),
-      probeTimeoutMs: step.probeTimeoutMs || (onLanding ? CMD_PROBE_WINDOW_MS : undefined),
-      hardTimeoutMs: step.hardTimeoutMs || (onLanding ? CMD_HARD_MS : undefined),
-      // 凍結後盾要撐得過這一步自己的預算（進板／搜尋可以超過 FROZEN_WATCHDOG_MS）。
+      // 凍結後盾從每一步送出時重新數起。
       onSend: onLanding
         ? function() {
-            self._frozenStepBudgetMs =
-              (step.hardTimeoutMs || CMD_HARD_MS) + (step.probeTimeoutMs || CMD_PROBE_WINDOW_MS);
             if (self._renderMode === 'frozen') self._armFrozenWatchdog();
           }
         : undefined,
@@ -3567,9 +3530,6 @@ ListSession.prototype = {
       // so the post-jump bottom row stays empty and this never becomes
       // clean-list.
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         self._serverNum = num;
         // ---- 落地驗身分（2026-09-19）----
@@ -3598,9 +3558,9 @@ ListSession.prototype = {
         }
         onSynced();
       },
-      onFail: function() {
+      onFail: function(reason) {
         self._serverNum = null;
-        onFail();
+        onFail(reason);
       }
     });
   },
@@ -3655,7 +3615,9 @@ ListSession.prototype = {
     }
     // A jump that lands elsewhere (the selected number is gone, or lists
     // another article now) still leaves.
-    this._enqueueCursorSyncJumpThen('leave-sync-jump', function() {
+    this._enqueueCursorSyncJumpThen('leave-sync-jump', function(reason) {
+      // Every outcome but silence is an answer of PTT's.
+      if (reason !== 'timeout') self._core.navigationStack?.handoff?.backKeySent();
       self._enqueueLeaveKey();
     });
   },
@@ -3726,9 +3688,6 @@ ListSession.prototype = {
         }
         return false;
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         self.state = 'active';
         const inBuf =
@@ -4009,12 +3968,10 @@ ListSession.prototype = {
     this._enqueue({
       keys: '\x1b[D',
       kind: 'leave-board',
+      askRedrawSoon: true,
       expect: function(snap, facts) {
         return facts.kind === 'menu' || facts.kind === 'clean-list';
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       // onDone runs BEFORE the same settle's reducer pass: leaving a
       // MODE_SELECT list lands back on the MAIN list whose number space is
       // different (§8) — clear _boardName so the reducer path rebuilds.
@@ -4056,7 +4013,7 @@ ListSession.prototype = {
   // still owned by a BACKGROUND prefetch, cut its remaining wait to ~a
   // round-trip (queue.expedite fires the ordinary \f probe, so the command
   // keeps its pairing — invariant 7 forbids flushing it). Without this the
-  // frozen screen sat out the prefetch's whole soft/hard budget before the
+  // frozen screen sat out PTT's whole silence before the
   // user's first byte went out（回報：連按翻頁後開文/離板「畫面停住、顯示
   // 處理中，過一陣子才復原」）. Foreground kinds are left alone: transactions
   // stay strictly serialized with respect to each other.
@@ -4155,9 +4112,6 @@ ListSession.prototype = {
       },
       // 跳號腿一律 fullRepaint（詳見 _enqueueCursorSyncJump）.
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         // Adopt the landed page wholesale (it may be discontiguous with the
         // buffer): rebuild seeds anchors from the landed facts.
@@ -5098,9 +5052,6 @@ ListSession.prototype = {
       },
       // 跳號腿一律 fullRepaint（詳見 _enqueueCursorSyncJump）.
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: PREFETCH_HARD_MS,
       onDone: function(r) {
         self._serverNum = r.landed;
         if (r.landed < num && r.last) self._edgeDown = true;
@@ -5328,13 +5279,6 @@ ListSession.prototype = {
         },
         // 跳號腿一律 fullRepaint（詳見 _enqueueCursorSyncJump）.
         fullRepaint: true,
-        // Background work must never hold the foreground hostage: cap the
-        // absolute wait well under the queue default (10s). A user pressing
-        // against the buffer edge sees 「讀取中…」 for at most this long
-        // before the read is given up (noAnswer).
-        timeoutMs: CMD_PROBE_AFTER_MS,
-        probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-        hardTimeoutMs: PREFETCH_HARD_MS,
         onDone: function(r) {
           if (r && r.clamped) {
             self._serverNum = r.landed;
@@ -5363,6 +5307,7 @@ ListSession.prototype = {
     this._enqueue({
       keys: up ? '\x1b[5~' : '\x1b[6~',
       kind: up ? 'prefetch-up' : 'prefetch-down',
+      askRedrawSoon: true,
       expect: function(snap, facts) {
         const now = facts.cursorRowNum;
         if (facts.kind !== 'clean-list') {
@@ -5389,15 +5334,11 @@ ListSession.prototype = {
         if (now === base) return { edge: true, landed: now };
         return false;
       },
-      // The board-edge probe gets ZERO response (cursor already at the end,
-      // live-tested). v5: the short quiet window only TRIGGERS the queue's \f
-      // probe — the probed full frame then answers deterministically (cursor
-      // still on base → {edge:true} judged by CONTENT, old invariant 7's
-      // RTT-adaptive timeout retired). No \f on the page key itself: a moved
-      // page already responds deterministically (doubling traffic buys nothing).
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: PREFETCH_HARD_MS, // background: same as the anchor leg
+      // At the board's edge PTT answers with NOTHING (cursor already at the
+      // end, live-tested): askRedrawSoon has the queue ask for a redraw, whose
+      // full frame then answers by CONTENT (cursor still on base →
+      // {edge:true}). No \f on the page key itself: a moved page already
+      // responds deterministically.
       onDone: function(r) {
         self._fillPages++;
         self._serverNum = r.landed;
@@ -5482,8 +5423,7 @@ ListSession.prototype = {
     this._openedNum = num;
     this._renderMode = 'frozen';
     this._setLoading(true);
-    // The frozen backstop outlasts the whole locate run, which ends by itself.
-    this._frozenStepBudgetMs = target ? LOCATE_RUN_MS : 0;
+    this._frozenStepBudgetMs = 0;
     this._armFrozenWatchdog();
     this._breakChain();
     // flushPending: drop queued prefetch but keep an in-flight one paired
@@ -5512,9 +5452,6 @@ ListSession.prototype = {
       },
       // 跳號腿一律 fullRepaint（詳見 _enqueueCursorSyncJump）.
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         if (self._landedOtherArticle(landed, wantKey)) return self._openMismatched(landed);
         // A gem row (#325) is checked by its title before ⏎ opens it.
@@ -5523,6 +5460,7 @@ ListSession.prototype = {
         self._enqueue({
           keys: '\r',
           kind: 'open-enter',
+          askRedrawSoon: true,
           expect: function(snap, facts) {
             // Enter on a directory opens it (gem.c#a_menu): any gem directory
             // PTT answers with. Its key is its own, except while 你有新信件
@@ -5535,9 +5473,6 @@ ListSession.prototype = {
             return facts.kind === 'article';
           },
           // No fullRepaint: entering an article always repaints by itself.
-          timeoutMs: CMD_PROBE_AFTER_MS,
-          probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-          hardTimeoutMs: CMD_HARD_MS,
           onDone: function() {
             if (dirLanded) return self._enterGemDirectory(dirLanded, gemRow.title);
             self._view.adoptListRowContext(rowContext);
@@ -5621,15 +5556,13 @@ ListSession.prototype = {
       self._enqueue({
         keys: '\r',
         kind: 'open-enter',
+        askRedrawSoon: true,
         onSend: function() {
           leavable.entered = true;
         },
         expect: function(snap, facts) {
           return facts.kind === 'article';
         },
-        timeoutMs: CMD_PROBE_AFTER_MS,
-        probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-        hardTimeoutMs: CMD_HARD_MS,
         onDone: function() {
           self._view.adoptListRowContext(rowContext);
           // Left by a Back: not read, no change shown until a refresh (#453).
@@ -5682,6 +5615,7 @@ ListSession.prototype = {
         self._enqueue({
           keys: delta > 0 ? '\x1b[B' : '\x1b[A',
           kind: kindPrefix + '-step',
+          askRedrawSoon: true,
           expect: function(snap, facts) {
             if (facts.curY !== stepY || facts.curX > 1) return false;
             // Final verification before the caller's key: the cursor row must
@@ -5690,9 +5624,6 @@ ListSession.prototype = {
               return false;
             return true;
           },
-          timeoutMs: CMD_PROBE_AFTER_MS,
-          probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-          hardTimeoutMs: CMD_HARD_MS,
           onDone: isLast ? synced : undefined,
           onFail: fail
         });
@@ -5721,9 +5652,6 @@ ListSession.prototype = {
         // unlikely, not impossible — the \f removes the case entirely. On a
         // board of ★ rows only (#481) there is no jump, and the \f answers.
         fullRepaint: true,
-        timeoutMs: CMD_PROBE_AFTER_MS,
-        probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-        hardTimeoutMs: CMD_HARD_MS,
         onDone: enqueueSteps,
         onFail: fail
       });
@@ -5744,9 +5672,6 @@ ListSession.prototype = {
       },
       // 跳號腿一律 fullRepaint（詳見 _enqueueCursorSyncJump）.
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: enqueueEnd,
       onFail: fail
     });
@@ -5779,7 +5704,6 @@ ListSession.prototype = {
     const started = this._core.pageRoute.locate({ ...target, act: enter }, function(result) {
       if (self._locatedOpen !== open) return;
       self._locatedOpen = null;
-      self._frozenStepBudgetMs = 0;
       // Left by a Back and opened all the same: the article, once bound,
       // settles the open (article_gestures.js#bindListLayer); the reader did
       // not read it, and the list shows no change of it until a refresh.
@@ -5840,7 +5764,6 @@ ListSession.prototype = {
     if (this._open !== open || this.state !== 'opening') return;
     this._open = null;
     this._locatedOpen = null;
-    this._frozenStepBudgetMs = 0;
     this.state = 'active';
     this._resumeInPlace(null, { preserveSelection: true });
     this._presented();
@@ -6061,7 +5984,8 @@ ListSession.prototype = {
     this._setLoading(false);
     this._view.hideCursor();
     this._forceRedraw();
-    if (this._view.flashListHint && !opts?.silent) this._view.flashListHint(message, 4000, HINT_ERROR);
+    if (this._view.flashListHint && !opts?.silent && !this._core.navigationStack?.handoff?.speaksForPageLeft())
+      this._view.flashListHint(message, 4000, HINT_ERROR);
   },
 
   // The page is held after a failed check, waiting for pull-to-refresh.
@@ -6092,9 +6016,6 @@ ListSession.prototype = {
       expect: function() {
         return true;
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {},
       onFail: function() {
         self._fail('重新整理逾時');
@@ -7088,9 +7009,6 @@ ListSession.prototype = {
       },
       // 原生 End 在底端零回應 ⇒ 必須 fullRepaint（見上方說明）。
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         // The landed page IS the board end (last_line): confirm the edge, then
         // land the local cursor there like native End. The landed row may be a
@@ -7157,9 +7075,6 @@ ListSession.prototype = {
       },
       // 跳號腿一律 fullRepaint（詳見 _enqueueCursorSyncJump）.
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         self._serverNum = 1;
         self._prunePivotOverride = undefined;

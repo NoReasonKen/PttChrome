@@ -9,7 +9,7 @@
 // 第二步刻意不再排一條 queue 命令（會擋掉 easy_reading 的 reenterFromTop）——
 // 理由寫在 pttchrome.jsx#onLightsRawMode 的註解裡，這裡守「第二步是直接 view._send」。
 import { App } from "../../src/js/pttchrome";
-import { CommandQueue } from "../../src/js/command_queue";
+import { ASK_REDRAW_MS, CommandQueue } from "../../src/js/command_queue";
 import { MFDISP_RAW_PLAIN } from "../../src/js/pmore_pref";
 
 // 快速設定頁（pmore.c#pmore_QuickRawModePref，ystart = b_lines-2）：標題／選項列／vmsg。
@@ -103,11 +103,14 @@ describe("App.onLightsRawMode", () => {
     expect(h.viewSent).toEqual([]);
   });
 
-  test("第一步失敗（probe 之後仍不是設定頁）→ 提示，且不送數字鍵", () => {
+  test("第一步失敗（重畫之後仍不是設定頁）→ 提示，且不送數字鍵", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => vi.useRealTimers());
     const h = makeApp();
     h.app.onLightsRawMode(MFDISP_RAW_PLAIN);
-    // 逾時 → 送 \f 探針 → 探針的完整幀仍不是設定頁 ⇒ miss。
-    h.app.commandQueue._inFlight._probed = true;
+    // PTT 沉默 → 要一次重畫 → 重畫仍不是設定頁 ⇒ miss。
+    vi.advanceTimersByTime(ASK_REDRAW_MS);
+    expect(h.sent).toEqual(["\\", "\f"]);
     expect(settle(h, { 23: ARTICLE_STATUS_ROW })).toBe("miss");
     expect(h.viewSent).toEqual([]);
     expect(h.hints.length).toBe(1);

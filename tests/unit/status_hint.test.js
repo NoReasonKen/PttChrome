@@ -21,7 +21,7 @@ const flash = TermView.prototype.flashListHint;
 const setLoading = TermView.prototype.setListLoading;
 
 function fakeView(showStatusHints) {
-  return { showStatusHints };
+  return { showStatusHints, _paintListHint: TermView.prototype._paintListHint };
 }
 
 afterEach(() => {

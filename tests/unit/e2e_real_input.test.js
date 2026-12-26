@@ -78,6 +78,7 @@ const E2E_EXEMPT = [
   { file: "tests/e2e/offline/mobile_list_cards.offline.spec.js", event: "contextmenu", reason: TOUCH_LONG_PRESS },
   { file: "tests/e2e/offline/mobile_stack_layer_actions.offline.spec.js", event: "contextmenu", reason: TOUCH_LONG_PRESS },
   { file: "tests/e2e/offline/mobile_stack_back_slide_input.offline.spec.js", event: "contextmenu", reason: TOUCH_LONG_PRESS },
+  { file: "tests/e2e/offline/mobile_stack_open_ahead.offline.spec.js", event: "contextmenu", reason: TOUCH_LONG_PRESS },
   { file: "tests/e2e/offline/mobile_author_query.offline.spec.js", event: "contextmenu", reason: TOUCH_LONG_PRESS },
   { file: "tests/e2e/offline/mobile_post_info.offline.spec.js", event: "contextmenu", reason: TOUCH_LONG_PRESS },
   { file: "tests/e2e/helpers/over_list_pages.js", event: "contextmenu", reason: TOUCH_LONG_PRESS },

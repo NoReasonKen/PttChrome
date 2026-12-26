@@ -11,6 +11,7 @@
 //   - 搜尋結果（MODE_SELECT）的編號空間旗標從沒被設起來
 import fixture from "./fixtures/replay/cchat-list.page.json";
 import { ListSession } from "../../src/js/list_session";
+import { SILENCE_MS, TICK_MS } from "../../src/js/ptt_line";
 import { MarkAllRead } from "../../src/js/mark_all_read";
 import { ScreenRefresh } from "../../src/js/screen_refresh";
 import { BoardSearchBridge } from "../../src/js/board_search_bridge";
@@ -921,38 +922,20 @@ describe("落地即回好讀：重新整理／搜尋／跳到未讀不切原生�
     expect(h.native.shown).toBe(0);
   });
 
-  // 進板／搜尋服務比一般按鍵慢，步驟自帶 5s 預算：凍結後盾（2.5s）不可以搶先判定
-  // 失敗（＋「指令逾時」紅字），命令自己的逾時才是結論。
-  test("步驟自帶較長預算 ⇒ 照用，凍結後盾撐得過它", () => {
+  // PTT 慢不是失敗：命令要等 PTT 沉默 SILENCE_MS 才放棄，凍結後盾（2.5s）不可以
+  // 搶先判定失敗（＋「指令逾時」紅字），命令自己的結論才算。
+  test("凍結後盾撐得過命令自己的沉默上限", () => {
     const h = makeSession();
     h.s._beginPassthroughBytes(
-      [{ keys: "x\r", kind: "slow", timeoutMs: 1500, probeTimeoutMs: 700, hardTimeoutMs: 5000 }],
-      { kind: "slow", hint: null, resumeOnLanding: true }
-    );
-    const c = step(h, "slow");
-    expect(c.hardTimeoutMs).toBe(5000);
-    expect(c.probeTimeoutMs).toBe(700);
-    if (c.onSend) c.onSend();
-    vi.advanceTimersByTime(3000);
-    expect(h.s.failed()).toBe(false);
-    // hard 5000 + probe 700 之後後盾才判定失敗。
-    vi.advanceTimersByTime(2800);
-    expect(h.s.failed()).toBe(true);
-  });
-
-  // CodeQL js/resource-exhaustion：步驟帶進來的預算決定後盾的 setTimeout 長度。
-  // 預算再離譜（或被帶錯），凍結畫面也有絕對上限，不可以變成永久凍結＋吞鍵。
-  test("步驟預算再大，凍結後盾也有絕對上限（10s）", () => {
-    const h = makeSession();
-    h.s._beginPassthroughBytes(
-      [{ keys: "x\r", kind: "slow", hardTimeoutMs: 1e9, probeTimeoutMs: 1e9 }],
+      [{ keys: "x\r", kind: "slow" }],
       { kind: "slow", hint: null, resumeOnLanding: true }
     );
     const c = step(h, "slow");
     if (c.onSend) c.onSend();
-    vi.advanceTimersByTime(9900);
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(h.s.failed()).toBe(false);
-    vi.advanceTimersByTime(200);
+    // 命令沒有結論（假佇列）⇒ 後盾才判定失敗，凍結不會是永久的。
+    vi.advanceTimersByTime(TICK_MS);
     expect(h.s.failed()).toBe(true);
   });
 });

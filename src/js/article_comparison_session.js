@@ -105,8 +105,6 @@ export class ArticleComparisonSession {
         kind: KIND,
         keys: seek == null ? FORWARD : ':' + seek + '\r',
         probe: false,
-        timeoutMs: TIMEOUT_MS,
-        hardTimeoutMs: TIMEOUT_MS,
         expect: () => {
           const status = completePage(core.buf);
           return status && statusSignature(status) !== signature ? status : false;

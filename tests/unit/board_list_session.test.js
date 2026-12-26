@@ -8,6 +8,7 @@ import {
   BoardListSession,
   transitionBoardListSession,
 } from "../../src/js/board_list_session";
+import { FROZEN_WATCHDOG_MS } from "../../src/js/frozen_wait";
 import { BRD_CMD_PREFIX } from "../../src/js/list_render_owner";
 import { PAGE } from "../../src/js/page_stack";
 import { LIST_CARD_ROWS } from "../../src/js/mobile_layout";
@@ -1067,7 +1068,7 @@ describe("靜置探針（看板列表 session）", () => {
 });
 
 describe("PttChrome 自己的 passthrough 序列的命令形狀", () => {
-  test("代送的鍵尾附 \\f（PTT 忽略該鍵時是零 byte 零 settle，否則要空等 3s）", () => {
+  test("代送的鍵尾附 \\f（PTT 忽略該鍵時是零 byte 零 settle，否則要空等到 PTT 沉默的上限）", () => {
     const h = makeSession();
     h.termBuf.feed(brdScreenRows());
     seedBuffer(h.termBuf, 1, 20);
@@ -1079,7 +1080,6 @@ describe("PttChrome 自己的 passthrough 序列的命令形狀", () => {
     expect(cmd.kind).toBe(BRD_CMD_PREFIX + "native-key");
     expect(cmd.keys).toBe("/");
     expect(cmd.fullRepaint).toBe(true);
-    expect(cmd.timeoutMs).toBe(3000); // 不凍畫面 ⇒ 維持長窗（撐住 settle 吸收）
   });
 
   test("Ctrl-C/A/V 放行給 app 層，Ctrl-X 拒絕（#192）", () => {
@@ -2010,13 +2010,13 @@ describe("an open the reader left while the board's page loaded", () => {
 
   test("without a Back, a stuck open still fails with its message", () => {
     const h = opening();
-    vi.advanceTimersByTime(3000);
+    vi.advanceTimersByTime(FROZEN_WATCHDOG_MS);
     expect(h.hints.some((m) => m.includes("指令逾時"))).toBe(true);
   });
 });
 
-// A frozen list gives up 2.5 s after PTT last answered the command in flight,
-// not 2.5 s after the freeze: Back is two commands, and the second one's answer
+// A frozen list gives up FROZEN_WATCHDOG_MS after PTT last answered the command
+// in flight, not after the freeze: Back is two commands, and the second one's answer
 // can be later than that.
 describe("how long a frozen list waits for PTT", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -2039,19 +2039,37 @@ describe("how long a frozen list waits for PTT", () => {
     h.termBuf.feed(PAGE_OF_LIST);
   };
 
-  test("a silent PTT: 2.5 s after the freeze", () => {
+  test("a silent PTT: the limit after the freeze", () => {
     const h = leaving();
-    vi.advanceTimersByTime(2499);
+    vi.advanceTimersByTime(FROZEN_WATCHDOG_MS - 1);
     expect(h.s.failed()).toBe(false);
     vi.advanceTimersByTime(1);
     expect(h.s.failed()).toBe(true);
   });
 
-  test("PTT answered meanwhile: 2.5 s after that answer", () => {
+  // The stack handoff bounds the Back by PTT's answers (backKeySent) and tells
+  // the reader when PTT does not follow.
+  test("a Back under a layer: its key counts anew only once PTT answered, and the list says nothing of its own", () => {
+    for (const [outcome, restarts] of [["done", 1], ["miss", 1], ["timeout", 0]]) {
+      const h = leaving();
+      const handoff = { backKeySent: vi.fn(), speaksForPageLeft: () => true };
+      h.core.navigationStack = { handoff };
+      const jump = h.enqueued[0];
+      if (outcome === "done") jump.onDone();
+      else jump.onFail(outcome);
+      expect(handoff.backKeySent).toHaveBeenCalledTimes(restarts);
+      expect(h.enqueued.at(-1).kind).toBe(BRD_CMD_PREFIX + "leave");
+      h.enqueued.at(-1).onFail("timeout");
+      expect(h.s.failed()).toBe(true);
+      expect(h.hints).toEqual([]);
+    }
+  });
+
+  test("PTT answered meanwhile: the limit after that answer", () => {
     const h = leaving();
     answerAt(h, 1300);
     h.queue.inFlightKind = BRD_CMD_PREFIX + "leave";
-    vi.advanceTimersByTime(2499);
+    vi.advanceTimersByTime(FROZEN_WATCHDOG_MS - 1);
     expect(h.s.failed()).toBe(false);
     vi.advanceTimersByTime(1);
     expect(h.s.failed()).toBe(true);
@@ -2061,10 +2079,10 @@ describe("how long a frozen list waits for PTT", () => {
     const h = leaving();
     let pending = true;
     h.termBuf.hasPendingServerFrame = () => pending;
-    vi.advanceTimersByTime(2600);
+    vi.advanceTimersByTime(FROZEN_WATCHDOG_MS + 100);
     expect(h.s.failed()).toBe(false);
     pending = false;
-    vi.advanceTimersByTime(2500);
+    vi.advanceTimersByTime(FROZEN_WATCHDOG_MS);
     expect(h.s.failed()).toBe(true);
   });
 
@@ -2073,7 +2091,7 @@ describe("how long a frozen list waits for PTT", () => {
     h.queue.inFlightKind = null;
     h.s._dispatch = () => {}; // nothing takes the frame up
     answerAt(h, 1300);
-    vi.advanceTimersByTime(1200);
+    vi.advanceTimersByTime(FROZEN_WATCHDOG_MS - 1300);
     expect(h.s.failed()).toBe(true);
   });
 });

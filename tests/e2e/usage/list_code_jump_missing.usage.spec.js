@@ -26,7 +26,7 @@
 // throughout.
 const { test, expect } = require('./fixtures');
 const {
-  MAIN, ANY_LAYER, bootPhonePtt, tapAt, tapCardPart, cardWith, readerSees, pageSees, topRow, appBar, swipeList, listRests, scrollToEnd,
+  MAIN, ANY_LAYER, ON_TOP, bootPhonePtt, tapAt, tapCardPart, cardWith, readerSees, pageSees, topRow, appBar, swipeList, listRests, scrollToEnd,
   androidBack, watchFor, watched, quiet
 } = require('../helpers/phone_ptt');
 const { recordBars, expectBarsKept } = require('../helpers/page_bars');
@@ -111,14 +111,13 @@ for (const { name, on, typed } of JUMPS) {
     expect(await watched(page, 'notice'), 'the notice names the code').toBeLessThan(Infinity);
     expect(await readerSees(page), 'the list as the reader left it').toMatchObject({ blank: false, rows: left.sees.rows, title: BOARD });
     await expectBarsKept(page, 'from the jump to the notice');
-    const onLayer = await page.locator(ANY_LAYER).count() > 0;
-    expect(await topRow(page, onLayer ? ANY_LAYER : MAIN), 'at the same place').toEqual(left.top);
+    expect(await topRow(page, ON_TOP), 'at the same place').toEqual(left.top);
 
     // A row in the middle of the screen, tapped without waiting for PTT.
     const ids = left.sees.rows.map(r => Number(/topic (\d+)/.exec(r)?.[1])).filter(Boolean);
     const id = ids[Math.floor(ids.length / 2)];
     await watchFor(page, 'article', pageShows, { arg: articleBodyText(id), max: BOUNDS.ARTICLE_MS + 5000 });
-    const row = page.locator(`${onLayer ? ANY_LAYER : MAIN} .listCard`).filter({ hasText: new RegExp(`topic ${id}(?!\\d)`) }).first();
+    const row = page.locator(`${MAIN} .listCard, ${ANY_LAYER} .listCard`).filter({ hasText: new RegExp(`topic ${id}(?!\\d)`) }).first();
     await tapCardPart(page, row, '.listCardTitleText');
     await expectArticle(page, BOARD, id);
     await quiet(page);

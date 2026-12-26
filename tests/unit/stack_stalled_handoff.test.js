@@ -78,8 +78,8 @@ test('no answer within 5 s keeps the revealed layer and every layer below, and l
   expect(list.destroyed).toBe(false);
   expect(home.destroyed).toBe(false);
   expect(bugs(logs)).toEqual(['handoffTimeout']);
-  // The held action is dropped with the existing notice.
-  expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttNotFollowing'), i18n('stack_actionNotRun')]);
+  // The held action is dropped, and the one message says so.
+  expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttSilentLost').replace('{0}', i18n('stack_lostAction'))]);
   expect(sends).toEqual(['back']);
 }));
 
@@ -219,6 +219,30 @@ test('a Back made while the route runs shows the layer below and ignores the rou
   expect(stack.stalledLayer).toBe(true);
   expect(stack.shownLayer()).toBe(home);
   expect(list.destroyed).toBe(true);
+}));
+
+// A list moves PTT's cursor before its Back key: two answers of a slow PTT,
+// each within the bound, are no silence.
+test('the bound counts from the Back key a list sends once PTT has answered its cursor move', () => withTimers(() => {
+  const { stack, logs, hints } = setup();
+  vi.advanceTimersByTime(3000);
+  stack.handoff.backKeySent();
+  vi.advanceTimersByTime(4900);
+  expect(bugs(logs)).toEqual([]);
+  expect(hints).toEqual([]);
+  vi.advanceTimersByTime(200);
+  expect(bugs(logs)).toEqual(['handoffTimeout']);
+  expect(hints).toHaveLength(1);
+}));
+
+test('the handoff speaks for the page left until PTT shows the page below', () => withTimers(() => {
+  const { stack } = setup();
+  expect(stack.handoff.speaksForPageLeft()).toBe(true);
+  vi.advanceTimersByTime(6000);
+  expect(stack.handoff.speaksForPageLeft(), 'its message has shown').toBe(true);
+  const { stack: other } = setup();
+  other.handoff.presentedAt = performance.now();
+  expect(other.handoff.speaksForPageLeft()).toBe(false);
 }));
 
 // PTT reached its main menu after the bound: the dashboard presented itself

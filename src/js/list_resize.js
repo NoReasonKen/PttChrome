@@ -3,7 +3,7 @@ import { listModeOf } from './list_session';
 import { recordFor } from './reading_record';
 import { sameBoard } from './screen_titles';
 import { serializedOpHint } from './serialized_op_gate';
-import { RESIZE_TIMEOUT_MS, resizeDeadline, coalesceResize, resizePhase } from './resize_transaction';
+import { RESIZE_TIMEOUT_MS, coalesceResize, resizePhase } from './resize_transaction';
 
 const KIND = 'list-resize';
 
@@ -83,7 +83,6 @@ export class ListResize {
     const command = this.command = {
       ...this.pending, bookmark,
       ...context,
-      deadline: resizeDeadline(),
     };
     this.pending = null;
     s.beginResize(RESIZE_TIMEOUT_MS);

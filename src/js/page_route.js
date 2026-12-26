@@ -277,26 +277,6 @@ export function aidSearchLanded(facts) {
 // 進板畫面 pager + its pressanykey = 2 keys; the slack absorbs a multi-page one.
 export const MAX_ENTER_DISMISS = 3;
 
-// ---- 每一步的等待預算 ----
-// A soft timeout is NOT a failure: it sends the queue's zero-side-effect \f probe
-// to ask "where am I" and lets expect judge the guaranteed full frame
-// (command_queue._timedOut). And EVERY settle re-arms the soft timer
-// (command_queue.onSettle) ⇒ shortening it only makes the VERDICT faster, it
-// never kills a correct landing that is still streaming in. PTT answers in
-// ~90ms and term_buf needs another SETTLE_MS (50ms) on top, so anything past a
-// few hundred ms of total silence is already abnormal. Same fast-fail philosophy
-// list_session already runs on this very same queue (CMD_PROBE_AFTER_MS 250 /
-// CMD_PROBE_WINDOW_MS 600 / CMD_HARD_MS 1200) — aid_navigation used to sit on
-// 4000-6000ms soft windows plus the queue's 2000/10000 defaults, so a failing
-// step took ~4.3s to say anything and a whole deep link could drag past 30s
-// (使用者回報「卡住的 timeout 太長」).
-export const STEP_PROBE_AFTER_MS = 700; // soft: triggers the probe, never a failure
-export const STEP_PROBE_WINDOW_MS = 700; // how long the probed full frame gets
-export const STEP_HARD_MS = 3000; // absolute cap from send (never re-armed)
-// The board jump is heavier than the rest: the server opens the board's .DIR and
-// may paint a whole 進板畫面 before anything comes back. One notch more slack.
-export const BOARD_PROBE_AFTER_MS = 1500;
-export const BOARD_HARD_MS = 5000;
 export function screenSignature(rowTexts) {
   return (rowTexts || []).join('\n');
 }
@@ -530,7 +510,6 @@ PageRoute.prototype = {
       {
         keys: 's' + run.address.board + '\r',
         kind: 'aid-board-jump',
-        slow: true,
         expect: viaMenu
           ? facts => menuBoardLanding(facts, boardLower)
           : facts => landedOnBoardList(facts, boardLower) || entryDismiss(facts)
@@ -874,7 +853,7 @@ function gemDirectoryOpened(facts, title, picked) {
 // wrote a message on).
 // Every later step goes to the head of the queue (step.next), so no command
 // queued meanwhile comes between the confirmation and the caller's act.
-// Each step has the list's budget, the run 4 s in all; every failure stops on
+// No step starts once the run has taken 4 s; every failure stops on
 // the last verified screen and sends nothing more.
 //
 // locate reads PTT's screen only: never the DOM, a held list or a layer (the
@@ -882,11 +861,6 @@ function gemDirectoryOpened(facts, title, picked) {
 // kinds (locate-*) read no rows into a held list (ListSession.readsListRows).
 
 const LOCATE_LISTS = ['full', 'results'];
-// The list budget (list_session's CMD_PROBE_AFTER_MS / CMD_PROBE_WINDOW_MS /
-// CMD_HARD_MS): a list step answers in ~90 ms plus the 50 ms settle.
-export const LOCATE_PROBE_AFTER_MS = 250;
-export const LOCATE_PROBE_WINDOW_MS = 600;
-export const LOCATE_HARD_MS = 1200;
 export const LOCATE_RUN_MS = 4000;
 // Neighbouring pages looked at in each direction.
 const LOCATE_PAGES = 2;
@@ -1049,16 +1023,14 @@ Object.assign(PageRoute.prototype, {
     this._locateJump(run, 'jump', run.lastNum);
   },
 
-  // One step of the run: the list budget, cut to what is left of the run;
-  // every step after the first goes to the head of the queue.
+  // One step of the run; every step after the first goes to the head of the
+  // queue.
   _locateSend: function(run, name, step, onDone, onFail) {
-    const left = run.deadline - Date.now();
-    if (left <= 0) {
+    if (Date.now() >= run.deadline) {
       run.step = name;
       return this._locateEnd(run, NOT_ARRIVED.TIMEOUT);
     }
-    const hard = Math.min(LOCATE_HARD_MS, left);
-    step.timing = { soft: Math.min(LOCATE_PROBE_AFTER_MS, hard), probe: LOCATE_PROBE_WINDOW_MS, hard };
+    step.askRedrawSoon = true;
     step.next = run.sent++ > 0;
     this._send(run, name, step, onDone, onFail);
   },
@@ -1240,18 +1212,15 @@ export function commandQueuePort({ queue, buf, post, connected, openingDigestIte
       return !!queue.idle;
     },
     // step.next: at the head of the queue (a later step of a run);
-    // step.timing { soft, probe, hard }: a budget of its own;
-    // step.fullRepaint false: the keys alone, without the \f.
+    // step.fullRepaint false: the keys alone, without the \f;
+    // step.askRedrawSoon: as the command queue's.
     send(step, handlers) {
-      const timing = step.timing || null;
       const enqueue = step.next && queue.enqueueNext ? queue.enqueueNext : queue.enqueue;
       lastStep = {
         keys: step.keys,
         kind: step.kind,
         fullRepaint: step.fullRepaint !== false,
-        timeoutMs: timing ? timing.soft : step.slow ? BOARD_PROBE_AFTER_MS : STEP_PROBE_AFTER_MS,
-        probeTimeoutMs: timing ? timing.probe : STEP_PROBE_WINDOW_MS,
-        hardTimeoutMs: timing ? timing.hard : step.slow ? BOARD_HARD_MS : STEP_HARD_MS,
+        askRedrawSoon: !!step.askRedrawSoon,
         expect: (snapshot, facts) => step.expect(facts),
         onDone: value => handlers.done(value),
         onFail: (reason, facts) => handlers.fail(reason, facts),

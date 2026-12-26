@@ -1123,7 +1123,7 @@ export class NavigationStack {
   holdComment(run) {
     if (this.refusesComment()) return 'refused';
     if (!this.showsArticleLayer()) return this.core.articleComparison?.afterPage(run) ? 'held' : null;
-    this.remember({ run, drop: () => this.core.view.flashListHint?.(i18n('stack_commentNotSent'), STACK_NOTICE_MS) });
+    this.remember({ run, lost: 'comment' });
     return 'held';
   }
 
@@ -1134,16 +1134,17 @@ export class NavigationStack {
     return true;
   }
 
-  // An action made on a revealed page before PTT has caught up ({ run, drop }):
-  // see Handoff.remember. Returns whether it was remembered.
+  // An action made on a revealed page before PTT has caught up: see
+  // Handoff.remember. Returns whether it was remembered.
   remember(action) {
     return !!this.handoff?.remember(action);
   }
 
   // An action on the revealed page (#124): remembered until PTT has caught
-  // up, or run at once when the real page is already shown.
-  whenReady(run) {
-    if (this.handoff?.whenReady(run)) return;
+  // up, or run at once when the real page is already shown. `about`: what it
+  // opens and is called (Handoff.remember).
+  whenReady(run, about) {
+    if (this.handoff?.whenReady(run, about)) return;
     this._diagAction('runNow', {});
     run();
   }
@@ -1171,9 +1172,10 @@ export class NavigationStack {
   }
 
   // A dialog may outlive the handoff. Its submit belongs to the page that
-  // opened the dialog, including when that page has already taken over.
+  // opened the dialog, including when that page has already taken over. It
+  // opens a result (Handoff.remember).
   deferRevealedAction() {
-    return this.handoff?.pageAction();
+    return this.handoff?.pageAction({ opens: 'result' });
   }
 
   // Such a refresh replaces any remembered action and runs once PTT shows the
@@ -1181,7 +1183,7 @@ export class NavigationStack {
   // what the layer showed.
   refreshWhenReady(run) {
     const h = this.handoff;
-    if (h?.layer) return h.remember({ run, drop: () => h.notRun(), refresh: true });
+    if (h?.layer) return h.remember({ run, refresh: true });
     this._diagAction('dropped', { reason: 'refreshWithoutLayer' });
     return false;
   }
@@ -1318,9 +1320,12 @@ export class NavigationStack {
   // the page below it shows at once, its live layer or the dark fallback. PTT
   // follows this Back once it has answered the earlier ones; nothing waits for
   // a swap. It replaces a remembered action: the reader's last choice wins.
+  // One that was to open something is only cancelled, and the page it was made
+  // on stays (#540).
   backDuringHandoff() {
     const h = this.handoff;
     if (!h) return false;
+    if (h.cancelOpen('back')) return true;
     h.forget('back');
     // The dark fallback waits for whatever PTT shows; nothing is known below.
     const next = h.lastLeg().target && backPastRevealed(this.stack);
@@ -1432,7 +1437,11 @@ export class NavigationStack {
     const core = this.core;
     // A deleted source stays shown over the board list PTT stopped on.
     const gone = how === 'gone';
-    h.close(how);
+    // The loading page of an open kept for the page shown lies over it (#540).
+    const covered = !!core.articleGestures?.endAhead?.(how, h.layer);
+    // One given up, still sliding out, is no page of the action kept since.
+    const ahead = covered && core.articleGestures.entry.waiting ? core.articleGestures.entry : null;
+    h.close(how, { covered });
     this.handoff = null;
     this.captured.length = Math.max(0, this.stack.pages.length - 2);
     this.stack = popPage(this.stack).stack;
@@ -1464,9 +1473,9 @@ export class NavigationStack {
       const page = this._top();
       const connection = core.conn;
       h.settleAction(how, () => this._top() === page && !this.handoff &&
-        !core.articleGestures?.holdsInput() && core.conn === connection && connection?.isConnected);
+        !core.articleGestures?.holdsInput() && core.conn === connection && connection?.isConnected, ahead);
     }
-    if (!gone) h.layer?.destroy();
+    if (!gone && !covered) h.layer?.destroy();
     // Prepare the next list outside a new contact, after the spent layer is
     // removed. Only that list remains connected below the real page.
     if (how === 'presented') this._revealed()?.layer.prepare?.();

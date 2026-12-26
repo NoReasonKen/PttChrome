@@ -112,6 +112,8 @@ export function installPullRefresh(core, doc) {
     // pulled to refresh (#124), and so can a page kept over a disconnect once
     // the connection alert was closed, to reconnect (#469).
     if (core.modalShown && target.kind !== 'revealed' && target.kind !== 'reconnect') return;
+    // Not on the loading page of an open that waits for that Back (#540).
+    if (core.articleGestures?.entry?.waiting) return;
     const sp = scrollParentOf(e.target);
     if (sp && sp.scrollTop > 0) return;
     // A list whose rows above are still being read is not at its top (#278).

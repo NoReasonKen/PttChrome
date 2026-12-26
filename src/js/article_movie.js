@@ -29,9 +29,9 @@
 //
 // An article that is no movie is followed as pmore does: the page shows its
 // question, with a hint; the reader can answer it on the page, or leave
-// (Ctrl-C). Whether an article is a movie cannot be told cheaply before `p`
-// (pmore decides from its first page, and easy reading hides the question it
-// asks there), so every entrance offers `p` on every article.
+// (Ctrl-C). `p` is taken on every article, as PTT takes it; the menus offer the
+// animation only on an article pmore asked about as it opened it (offered(),
+// movie_question.js, #551).
 import { functionModeExitDecision } from './easy_reading';
 import { articlePresented } from './article_hold';
 import { recordFor } from './reading_record';
@@ -169,6 +169,12 @@ export const ARTICLE_MOVIE = Object.freeze({
 export class ArticleMovie extends ScreenPage {
   constructor(core) {
     super(core, ARTICLE_MOVIE);
+  }
+
+  // Whether the menus offer the animation (the desktop context menu and the
+  // command palette, More): on an article PTT takes for one.
+  offered() {
+    return this.available() && !!this.core.movieQuestion?.recognised();
   }
 }
 

@@ -28,6 +28,11 @@
 //   `s<board>` Enter in one send, reloads the list where the cursor is (the
 //   refresh, screen_refresh.js); Enter opens the article, ← goes back to the
 //   board list it was entered from.
+//   `.movies` lists the articles pmore takes for a text movie ([id]): opening
+//   one draws its first page with the question 要開始播放嗎？ [Y/n] in place
+//   of the status row (pmore.c, `state.movie` 'asking'); any key but n, ↑, ←
+//   or q starts playing ('playing'), as `p` does in the article after it,
+//   and a key stops it.
 // - Title search (read.c#select_read, `/`): the prompt 搜尋標題: on the last
 //   row, then the results, the articles whose title holds the words
 //   (MODE_SELECT: the title row says 系列《board》, the rows are numbered
@@ -102,6 +107,10 @@ const MAIN = '.main:not([data-stack-layer])';
 const VIEW = `${MAIN} .listBodyView`;
 const BOARD_LAYER = '[data-stack-layer="boardList"]:not([data-stack-parked])';
 const ANY_LAYER = '[data-stack-layer]:not([data-stack-parked])';
+// The page on top, whichever it is when it is read: a layer gives way to the
+// real page at any moment, so a test that first asks which one shows and then
+// reads it can wait for a layer that is gone. topRow takes the layer first.
+const ON_TOP = `${MAIN}, ${ANY_LAYER}`;
 
 // A spec in a project with another viewport (offline-mobile's 412×390) gets
 // the phone's; the usage project already starts at it.
@@ -201,7 +210,7 @@ function pttModel(opts) {
     const { size: count, pages, kept } = opts.boards?.[name] || {};
     const size = pages != null ? pages * articlePage() : count ?? opts.boardSize;
     const board = { name, articles: [], cursor: 1, nextId: 1, words: [], comments: opts.boards?.[name]?.comments || {},
-      headerTitles: opts.boards?.[name]?.headerTitles || {} };
+      headerTitles: opts.boards?.[name]?.headerTitles || {}, movies: opts.boards?.[name]?.movies || [] };
     board.make = () => {
       const n = board.nextId++;
       return { id: n, author: AUTHORS[n % AUTHORS.length], title: `[閒聊] ${name} topic ${n}`, date: `${1 + (n % 12)}/${String(1 + (n % 28)).padStart(2, '0')}`, mark: '+' };
@@ -251,6 +260,9 @@ function pttModel(opts) {
     }
     return data + `\x1b[${cursorAt[0]};${cursorAt[1]}H`;
   };
+  // pmore.c PMORE_MSG_MOVIE_DETECTED and mf_moviePromptPlaying.
+  const MOVIE_QUESTION = ' ★ 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/n]';
+  const MOVIE_PLAYING = ' >>> 動畫播放中... 可按 q, Ctrl-C 或其它任意鍵停止';
   const articleListFrame = () => {
     const board = state.board;
     const BODY = rowsNow() - 1;
@@ -270,6 +282,11 @@ function pttModel(opts) {
         rows[12] = `│ 文章代碼(AID): #${aidOf(board, a)} (${board.name}) [ptt.cc] ${a.title}`;
         rows[13] = '│ ' + urlLine(board, a).slice(2);
         rows[BODY] = '                    請按任意鍵繼續';
+      }
+      if (state.movie === 'asking') rows[BODY] = '\x1b[1;33;44m' + pad(MOVIE_QUESTION, 79);
+      if (state.movie === 'playing') {
+        rows[4] = `Movie frame of article ${a.id}.`;
+        rows[BODY] = MOVIE_PLAYING;
       }
       return screen(rows, [rowsNow(), state.info ? 1 : 80], []);
     }
@@ -889,6 +906,7 @@ function pttModel(opts) {
       state.open = articles[board.cursor - 1];
       state.open.mark = READ[state.open.mark] ?? state.open.mark;
       state.surface = 'article';
+      state.movie = board.movies.includes(state.open.id) ? 'asking' : null;
     } else if (token === LEFT || token === 'q') {
       state.surface = state.boardFrom;
       if (state.surface === 'boardList') reorder(top());
@@ -922,9 +940,19 @@ function pttModel(opts) {
       case 'voteComment': case 'voteEditor': case 'voteConfirm': case 'voteDone': onVote(token); return;
       case 'listInfo': case 'query': state.surface = 'articleList'; return;
       case 'article':
+        // An article pmore takes for a movie: its question reads one key, any
+        // but n, ↑, ← or q starts playing, and a key stops it. The movie here
+        // plays until a key does.
+        if (state.movie) {
+          const key = token.startsWith('\x1b') ? token : token[0];
+          state.movie = state.movie === 'asking' && !['n', 'N', 'q', 'Q', '\x1b[A', LEFT].includes(key) ? 'playing' : null;
+          [...token.slice(key.length)].forEach(apply);
+          return;
+        }
         if (state.info) state.info = false;
         else if (token === LEFT || token === 'q') state.surface = 'articleList';
         else if (token === 'Q') state.info = true;
+        else if (token === 'p' && state.board.movies.includes(state.open.id)) state.movie = 'playing';
         else if (/^s\w+\r$/.test(token)) reselect(token, state.open);
         return;
       case 'markReadPrompt': {
@@ -966,20 +994,38 @@ function pttModel(opts) {
     }
     const from = state.surface;
     for (const token of bytes.match(TOKEN) || []) if (token !== '\f') apply(token);
-    state.log.push({ keys: bytes, from, to: state.surface, at: Math.round(performance.now()) });
+    state.log.push({ keys: bytes, from, to: state.surface, movie: state.movie, at: Math.round(performance.now()) });
     const data = answer(frame(), bytes);
     // PTT says nothing to a key that changes nothing.
-    if (data) setTimeout(() => (state.hold ? state.held.push(data) : app.onData(data)), state.latency);
+    if (!data) return;
+    // `serial`: one process per connection answers one send after the other, so a
+    // send that finds PTT busy waits for its turn; `latency` is a long line, on
+    // which answers overlap.
+    const now = performance.now();
+    state.answeredAt = Math.max(now, state.serial ? state.answeredAt || 0 : 0) + (state.serial || state.latency);
+    if (state.delivery) return deliver(data, state.answeredAt);
+    setTimeout(() => arrive(data), state.answeredAt - now);
   };
+  const arrive = data => (state.hold ? state.held.push(data) : app.onData(data));
+  // The phone gets data only at the moments of `delivery`: the answers PTT gave
+  // since the last one come together, in PTT's order.
+  function deliver(data, answeredAt) {
+    const { moments, periods, onTheWay } = state.delivery;
+    while (moments.at(-1) < answeredAt) moments.push(moments.at(-1) + periods[moments.length % periods.length]);
+    onTheWay.push(data);
+    setTimeout(() => arrive(onTheWay.shift()), moments.find(at => at >= answeredAt) - performance.now());
+  }
   window.__phonePtt = {
     state, boards, boardOf, aidOf,
     setLatency: ms => { state.latency = ms; },
+    setSerial: ms => { state.serial = ms; },
+    setDelivery: periods => { state.delivery = { periods, moments: [performance.now()], onTheWay: [] }; },
     setFavorites: rows => { opts.home.favorites = rows; },
     // A new connection after a login: PTT is on the main menu, nothing opened,
     // and it asks each poll question again (bnote_lastbid is per connection).
     newSession: () => {
       Object.assign(state, {
-        stack: [], surface: 'menu', board: null, boardFrom: 'boardList', open: null, typed: '', info: false, menuCursor: opts.home?.menu.cursor ?? 0,
+        stack: [], surface: 'menu', board: null, boardFrom: 'boardList', open: null, typed: '', info: false, movie: null, menuCursor: opts.home?.menu.cursor ?? 0,
         hold: false, held: [], listing: null, promptFrom: 'menu', pollLastBid: null
       });
       answer = window.__pttAnswer();
@@ -1117,9 +1163,9 @@ async function leftPageGone(page) {
 async function bootPhonePtt(page, {
   kind = 'class', rows = ['TestBoard'], lists = {}, cursor = 1, counts = false,
   board = null, boards = {}, boardSize = 30, notes = [], polls = [], home = null, latency = 30, holdFirstRead = false,
-  pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = []
+  pollSets = {}, pollNotes = [], voteErrors = {}, voteCaptcha = [], desktop = false
 } = {}) {
-  await usePhone(page);
+  if (!desktop) await usePhone(page);
   // The dashboard reads 原生我的最愛 itself once it shows (Ctrl-Z f).
   await bootOffline(page, ptt, { favoritesFetch: !!home });
   await ptt.applyPrefs(page, { enableEasyReading: true, refreshMinIntervalSec: 0 });
@@ -1176,8 +1222,9 @@ const pttWhere = page => page.evaluate(() => {
 
 // The connection drops, the reader taps Reconnect, and PTT is on the main
 // menu of a new session (`home` worlds).
-async function reconnectPhonePtt(page) {
+async function reconnectPhonePtt(page, whileDown = null) {
   await page.evaluate(() => window.__stubWS.close());
+  await whileDown?.();
   await page.locator('#reactAlert button', { hasText: 'Reconnect' }).tap();
   await waitConnected(page);
   await page.evaluate(() => window.__phonePtt.newSession());
@@ -1205,6 +1252,12 @@ const POLL_HINT = /正在進行投票|is running a poll/;
 
 // PTT takes `ms` for each answer from now on.
 const setLatency = (page, ms) => page.evaluate(ms => { window.__phonePtt.setLatency(ms); }, ms);
+// PTT takes `ms` for each answer and gives them one after the other.
+const setSerial = (page, ms) => page.evaluate(ms => { window.__phonePtt.setSerial(ms); }, ms);
+
+// Data reaches the phone only at moments `periods` ms apart (taken in turn), as
+// over a Wi-Fi that sleeps between beacons; what the app sends goes out at once.
+const setDelivery = (page, periods) => page.evaluate(periods => { window.__phonePtt.setDelivery(periods); }, periods);
 
 // 原生我的最愛 holds these boards from now on (`home` worlds).
 const setFavorites = (page, rows) => page.evaluate(rows => { window.__phonePtt.setFavorites(rows); }, rows);
@@ -1251,8 +1304,7 @@ async function holdFrom(page, when) {
   }, { surface, depth, sent });
 }
 // The app's own limits on how long PTT may take stand still from now until
-// releasePtt, each then running in full: the command queue's last wait, after
-// its repaint request (an article open gives up in under a second), every wait
+// releasePtt, each then running in full: PTT's silence (ptt_line.js), every wait
 // of a second or more (a list's watchdog, the page's 5 s bound) and the time
 // left to locate a row. The repaint request still goes out, as on the phone.
 // For a spec that withholds an answer while it moves a finger: the answer is
@@ -1260,10 +1312,11 @@ async function holdFrom(page, when) {
 // that into PTT not answering. Before the reader's tap, once a page.
 async function stopLimits(page) {
   await page.evaluate(() => {
-    const { commandQueue: queue, pageRoute } = window.__app;
+    const { pttLine: line, pageRoute } = window.__app;
     const set = window.setTimeout.bind(window);
     const clear = window.clearTimeout.bind(window);
-    const queueSet = queue._setTimeout;
+    const wait = line._wait;
+    const silences = new Set();
     const stoppedAt = Date.now();
     const parked = new Map();
     const started = new Map();
@@ -1272,7 +1325,13 @@ async function stopLimits(page) {
       parked.set(--last, () => set(fn, ms));
       return last;
     };
-    queue._setTimeout = (fn, ms) => (queue._inFlight?._probed ? park(fn, ms) : queueSet(fn, ms));
+    line._wait = w => {
+      if (!w.givesUp) return wait.call(line, w);
+      let cancel = null;
+      const start = () => { cancel = wait.call(line, w); };
+      silences.add(start);
+      return () => { silences.delete(start); cancel?.(); };
+    };
     window.setTimeout = (fn, ms, ...args) => (ms >= 1000 ? park(() => fn(...args), ms) : set(fn, ms, ...args));
     window.clearTimeout = id => {
       if (!parked.delete(id)) clear(started.get(id) ?? id);
@@ -1280,7 +1339,8 @@ async function stopLimits(page) {
     window.__startLimits = () => {
       window.__startLimits = null;
       window.setTimeout = set;
-      queue._setTimeout = queueSet;
+      line._wait = wait;
+      for (const start of silences) start();
       if (pageRoute._run?.deadline) pageRoute._run.deadline += Date.now() - stoppedAt;
       for (const [id, start] of parked) started.set(id, start());
       parked.clear();
@@ -1361,7 +1421,8 @@ const shownRows = (page, root = MAIN) => page.locator(root).first().evaluate(mai
 // (not the first row loaded, which can sit far above): its text, the number
 // its card shows (as `shownRows` reads it) and how far its top sits from the
 // list's top edge (negative: partly scrolled away).
-const topRow = (page, root = MAIN) => page.locator(root).first().evaluate(main => {
+const topRow = (page, root = MAIN) => page.locator(root).first().evaluate((first, on) => {
+  const main = (on && [...document.querySelectorAll(on.root)].find(el => el.matches(on.layer))) || first;
   const view = main.querySelector('.listBodyView');
   const r = view.getBoundingClientRect();
   const card = [...view.querySelectorAll(':scope > .listCard')].find(c => c.textContent.trim() && c.getBoundingClientRect().bottom > r.top + 1);
@@ -1373,7 +1434,7 @@ const topRow = (page, root = MAIN) => page.locator(root).first().evaluate(main =
     [...card.querySelectorAll('.listCardInfo')].map(e => e.textContent).join(' ');
   const num = /\d+/.exec(numText)?.[0] || '';
   return { text: text.slice(0, 60), num, offset: Math.round(card.getBoundingClientRect().top - r.top) };
-});
+}, { root, layer: ANY_LAYER });
 
 // The rows fully inside the list's visible area, by their card text.
 const visibleRows = (page, root = MAIN) => page.locator(root).first().evaluate(main => {
@@ -1406,8 +1467,9 @@ const cardWith = (page, text) => page.locator(`${MAIN} .listCard`).filter({ hasT
 // what they cannot see), and the list is not scrolled first.
 async function tapCard(page, card) {
   const view = await page.locator(VIEW).boundingBox();
-  const box = await card.boundingBox();
-  expect(box, 'the card is on the page').not.toBeNull();
+  // Rows that load meanwhile redraw the list: the card is gone for a moment.
+  let box;
+  await expect.poll(async () => (box = await card.boundingBox()), { message: 'the card is on the page', timeout: 5000 }).not.toBeNull();
   const top = Math.max(box.y, view.y);
   const bottom = Math.min(box.y + box.height, view.y + view.height);
   expect(bottom - top, 'the card shows on the list').toBeGreaterThan(10);
@@ -1782,9 +1844,9 @@ async function swipeBack(page) {
 }
 
 module.exports = {
-  PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, usePhone,
+  PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, ON_TOP, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
-  setLatency, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
+  setLatency, setSerial, setDelivery, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
   readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, swipeUntil, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,

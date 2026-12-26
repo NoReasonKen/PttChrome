@@ -95,20 +95,10 @@ const PENDING_VIEWPORT_MAX_FILLS = 4;
 // CommandQueue 的所有權判準，定義在 js/list_render_owner.js（兩邊都 import 的葉子
 // 模組，避免 list_session ↔ board_list_session 的循環相依）。
 
-// 預設值與理由完全比照 list_session.js（同一個 PTT、同一條線路）：
-// PTT 約 90ms 回應 ＋ term_buf 的 SETTLE_MS(50ms) ⇒ 250ms 靜默已屬異常，
-// 先送 \f 探針拿確定的全幅畫面，而不是凍著畫面空等秒級逾時。
-const CMD_PROBE_AFTER_MS = 250;
-const CMD_PROBE_WINDOW_MS = 600;
-const CMD_HARD_MS = 1200;
-const PREFETCH_HARD_MS = 1500;
-// passthrough／開文／離開這類「畫面已經是原生鏡像或即將換頁」的命令：窗開大一點，
-// 它們沒有凍住任何東西，提早收掉只會讓 functionMode 提前結束吸收（同 list_session）。
-const NATIVE_PASSTHROUGH_MS = 3000;
 // 非導覽操作結束後自動切回平滑捲動。兩個常數
 // 的取值與理由完全同 list_session.js，那裡有完整說明（RESUME_QUIET_MS 不是體感
 // 旋鈕，它堵的是「一個回應 settle 兩次」那個洞；RESUME_GRACE_MS 擋回復後的殘餘幀）。
-const RESUME_QUIET_MS = CMD_PROBE_AFTER_MS;
+const RESUME_QUIET_MS = 250;
 const RESUME_GRACE_MS = 400;
 // A 類鍵＝原地重繪、清單內容與編號空間不變（mbbsd/board.c#choose_board 的 case 表，
 // 枚舉即合約）：
@@ -1379,7 +1369,7 @@ BoardListSession.prototype = {
       kind: BRD_CMD_PREFIX + (step.kind || 'native-key'),
       // 尾附 \f（同 list_session._enqueuePassthroughStep）：PTT 完全忽略某個鍵時
       // （無權限、非最愛清單按 `*`…）是**零 byte 零 settle**，命令只能等滿
-      // NATIVE_PASSTHROUGH_MS(3s) 才 timeout ⇒ 使用者盯著原生畫面發呆，
+      // PTT 沉默 SILENCE_MS 才 timeout ⇒ 使用者盯著原生畫面發呆，
       // 「操作完成後自動回平滑捲動」也無從觸發。協定 §6：igetch 全域攔截，
       // getdata/vgets/pmore/編輯器一律吃這條，零副作用。
       fullRepaint: 'fullRepaint' in step ? step.fullRepaint : true,
@@ -1390,10 +1380,6 @@ BoardListSession.prototype = {
             return ok;
           }
         : expect,
-      // 凍結序列：畫面凍著 ⇒ 快速失敗預算（同其他凍結交易）。
-      timeoutMs: step.timeoutMs || (onLanding ? CMD_PROBE_AFTER_MS : NATIVE_PASSTHROUGH_MS),
-      probeTimeoutMs: step.probeTimeoutMs || (onLanding ? CMD_PROBE_WINDOW_MS : undefined),
-      hardTimeoutMs: step.hardTimeoutMs || (onLanding ? CMD_HARD_MS : undefined),
       onDone: function(result) {
         const stop = stepStop(result);
         if (stop) return fail(stop.reason, null, stop.hint);
@@ -1537,9 +1523,6 @@ BoardListSession.prototype = {
         const brd = facts.brd;
         return !!(brd && brd.parked && brd.variant === self._variant && !!brd.newflag === counts);
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         if (sort) self._nfIgnoreBuffer = true;
         self._enqueueToggleLanding(
@@ -1598,12 +1581,10 @@ BoardListSession.prototype = {
     this._queue.enqueue({
       keys: 'S',
       kind: BRD_CMD_PREFIX + 'fav-sort',
+      askRedrawSoon: true,
       expect: function(snap, facts) {
         return isFavSortPrompt(facts.rowTexts);
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         self._queue.enqueue({
           keys: answer + '\r',
@@ -1613,9 +1594,6 @@ BoardListSession.prototype = {
             const brd = facts.brd;
             return !!(brd && brd.parked && brd.variant === 'fav' && !!brd.newflag === counts);
           },
-          timeoutMs: CMD_PROBE_AFTER_MS,
-          probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-          hardTimeoutMs: CMD_HARD_MS,
           onDone: function() {
             // The saved order changed: home's cached favorites are stale.
             self._core.homeDashboard?.favoritesChanged?.();
@@ -1646,9 +1624,6 @@ BoardListSession.prototype = {
         landed = facts;
         return true;
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         self._nfIgnoreBuffer = false;
         if (self.state !== 'functionMode' || self._renderMode !== 'frozen') return;
@@ -1773,9 +1748,6 @@ BoardListSession.prototype = {
         }
         return false;
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         self.state = 'active';
         const inBuf =
@@ -2212,9 +2184,6 @@ BoardListSession.prototype = {
       // 而 term_buf 只在有活動時起 settle 計時器 ⇒ 沒有 \f 就只能等到逾時
       //（協定 §6；同 list_session 的每一條跳號腿）。
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: PREFETCH_HARD_MS,
       onDone: function() {
         self._serverNum = landed;
         self._unanswered.answered(dir);
@@ -2317,9 +2286,6 @@ BoardListSession.prototype = {
         );
       },
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         self._serverNum = num;
         onSynced();
@@ -2429,10 +2395,14 @@ BoardListSession.prototype = {
     const send = function() {
       self._enqueueLandingKey(LEFT_ARROW, 'leave', '回上層逾時', { leaving: true });
     };
+    const answered = function() {
+      self._core.navigationStack?.handoff?.backKeySent();
+      send();
+    };
     if (this._selectedNum == null || this._cursorOnSelection()) send();
     // The sync only keeps the next entry's position: a sync that fails still
     // leaves, so Back is never lost.
-    else this._enqueueCursorSyncJump('leave-sync-jump', send, send);
+    else this._enqueueCursorSyncJump('leave-sync-jump', answered, reason => (reason === 'timeout' ? send : answered)());
   },
 
   // 開看板／回上層**共用的落地腿**：送出鍵 → 任何一幀 settle 就交還畫面所有權
@@ -2469,7 +2439,6 @@ BoardListSession.prototype = {
         landed = facts || null;
         return true;
       },
-      timeoutMs: NATIVE_PASSTHROUGH_MS,
       onDone: function() {
         const otherSpace =
           landedCtx === 'brdlist' ||
@@ -2534,9 +2503,6 @@ BoardListSession.prototype = {
         return true;
       },
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         // 落點可能離緩衝很遠（search_num 會夾到 brdnum）⇒ 整份重建，別 resume 舊錨。
         self.state = 'active';
@@ -2630,7 +2596,8 @@ BoardListSession.prototype = {
     this._setLoading(false);
     this._view.hideCursor();
     this._forceRedraw();
-    if (this._view.flashListHint) this._view.flashListHint(message, 4000, HINT_ERROR);
+    if (this._view.flashListHint && !this._core.navigationStack?.handoff?.speaksForPageLeft())
+      this._view.flashListHint(message, 4000, HINT_ERROR);
   },
 
   // The page is held after a failed check, waiting for pull-to-refresh.
@@ -2708,9 +2675,6 @@ BoardListSession.prototype = {
       expect: function() {
         return true;
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         const landed = self._collectFacts(null);
         if (landed.ctx !== 'brdlist') return;
@@ -2795,9 +2759,6 @@ BoardListSession.prototype = {
         landed = facts;
         return true;
       },
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         if (self.state !== 'opening' || self._renderMode !== 'frozen') return;
         if (self._resumeParentFromLayer(landed, parent)) return;
@@ -3050,9 +3011,6 @@ BoardListSession.prototype = {
         return !!(facts.brd && facts.brd.parked && facts.brd.cursorNum != null);
       },
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         self._prunePivotOverride = undefined;
         self._setLoading(false); // 這筆交易自己點亮的膠囊，自己負責關掉
@@ -3094,9 +3052,6 @@ BoardListSession.prototype = {
         return !!(facts.brd && facts.brd.parked && facts.brd.cursorNum === 1);
       },
       fullRepaint: true,
-      timeoutMs: CMD_PROBE_AFTER_MS,
-      probeTimeoutMs: CMD_PROBE_WINDOW_MS,
-      hardTimeoutMs: CMD_HARD_MS,
       onDone: function() {
         self._prunePivotOverride = undefined;
         self._setLoading(false);

@@ -14,7 +14,7 @@ import {
   resolvedBoardName,
   sanitizeBoardQuery,
 } from "../../src/js/board_search_bridge";
-import { CommandQueue } from "../../src/js/command_queue";
+import { countedQueue } from "./helpers/ptt_line";
 import {
   BOARD_SEARCH_HOLD_MS,
   BOARD_SEARCH_LANDING_MS,
@@ -140,7 +140,7 @@ describe("純函式", () => {
 function setup(opts) {
   vi.useFakeTimers();
   const sent = [];
-  const queue = new CommandQueue({ send: (s) => sent.push(s) });
+  const queue = countedQueue({ send: (s) => sent.push(s) });
   // 「當下畫面」＝最後一次 settle 的那幀（橋接在逾時後會回頭量 buf）。
   let screen = listFrame();
   const buf = {
@@ -157,9 +157,9 @@ function setup(opts) {
   const core = { commandQueue: queue, buf, searchInFlight: false, ...(opts && opts.core) };
   const updates = [];
   const bridge = new BoardSearchBridge(core, (u) => updates.push(u));
-  const settle = (f) => {
+  const settle = (f, shows) => {
     screen = f;
-    queue.onSettle(null, f);
+    queue.onSettle(queue.pttShows(shows), f);
   };
   return { sent, queue, core, bridge, updates, settle };
 }
@@ -216,7 +216,7 @@ describe("BoardSearchBridge（共用 CommandQueue）", () => {
     t.bridge.query("go");
     t.settle(promptFrame("go", [["GO", "Golf"]]));
     t.bridge.query("b");
-    t.settle(promptFrame("b", [["GO", "Golf"]])); // 舊清單
+    t.settle(promptFrame("b", [["GO", "Golf"]]), { late: true }); // 舊清單
     expect(t.bridge.result.query).toBe("go");
     t.settle(promptFrame("b", [["BB1", "Baseball"]]));
     expect(t.bridge.result).toMatchObject({ query: "b", candidates: ["BB1", "Baseball"] });
@@ -276,15 +276,13 @@ describe("BoardSearchBridge（共用 CommandQueue）", () => {
     expect(t.sent[t.sent.length - 1]).toBe("\b\bgolf \f");
   });
 
-  test("prompt 沒開出來（探針幀仍是列表）：unavailable，送出交回呼叫端", () => {
+  test("prompt 沒開出來（仍是列表）：unavailable，送出交回呼叫端", () => {
     const t = setup();
-    vi.advanceTimersByTime(3000); // soft timeout → \f 探針
-    expect(t.sent).toEqual(["s\f", "\f"]);
     t.settle(listFrame());
     expect(t.bridge.status).toBe("unavailable");
     expect(t.bridge.submit("Gossiping")).toBe(false);
     t.bridge.query("go");
-    expect(t.sent).toEqual(["s\f", "\f"]);
+    expect(t.sent).toEqual(["s\f"]);
   });
 
   test("被別的擁有者 flush（離板、開文）：unavailable、放開 searchInFlight、送出回報失敗", () => {
@@ -331,7 +329,7 @@ function holdSetup(opts) {
   vi.useFakeTimers();
   const sent = [];
   const log = [];
-  const queue = new CommandQueue({ send: (s) => sent.push(s) });
+  const queue = countedQueue({ send: (s) => sent.push(s) });
   let screen = o.screen || homeFrame();
   const listeners = [];
   const buf = {
@@ -367,7 +365,7 @@ function holdSetup(opts) {
   // other screenSettled listener, then the microtasks queued meanwhile.
   const settle = async (f) => {
     screen = f;
-    queue.onSettle(null, f);
+    queue.onSettle(queue.pttShows(), f);
     listeners.slice().forEach((fn) => fn());
     for (let i = 0; i < 5; ++i) await Promise.resolve();
   };
@@ -519,6 +517,7 @@ describe("BoardSearchBridge at home: the dashboard is the board's lower page (#2
           }),
           enterHomeLayer: vi.fn((layer, board) => {
             ctx.log.push(`enterHome:${board}:${!!core.boardSearchHold?.holding}`);
+            if (layer === copy) core.articleGestures.entry = { loading: true };
             return layer === copy;
           }),
           dropHomeLayer: vi.fn((layer) => {
@@ -552,6 +551,27 @@ describe("BoardSearchBridge at home: the dashboard is the board's lower page (#2
     expect(t.held()).toBe(false);
     expect(t.gestures.dropHomeLayer).not.toHaveBeenCalled();
     expect(t.log).toEqual(["holdHome:idle", "enterHome:C_Chat:true", "homeRecheck", "navigationEnded"]);
+  });
+
+  test("an entry over before the name goes out holds no screen: the hold keeps the page until the board shows", async () => {
+    const t = homeSetup();
+    await t.settle(promptFrame("", null));
+    t.bridge.query("Test");
+    t.bridge.submit("Test");
+    // PTT took the entry's whole bound (stack_entry.js) to answer the query.
+    t.gestures.entry = null;
+    await t.settle(promptFrame("Test", [["Test"]]));
+    expect(t.sent[t.sent.length - 1]).toMatch(/Test\r$/);
+    // The board's entry notice, which the app skips.
+    const notice = homeFrame();
+    notice.rowTexts[0] = "";
+    notice.rowTexts[23] = "請按任意鍵繼續";
+    await t.settle(notice);
+    expect(t.held()).toBe(true);
+    expect(t.core.view.navigationEnded).not.toHaveBeenCalled();
+    t.buf.listRenderMode = "buffer";
+    await t.settle(listFrame());
+    expect(t.held()).toBe(false);
   });
 
   test("a submit with no answered query enters the board by the name typed", async () => {
@@ -624,6 +644,7 @@ describe("BoardSearchBridge at home: a Back while the board chosen loads (#452)"
           holdHomeLayer: vi.fn(() => copy),
           enterHomeLayer: vi.fn(() => true),
           dropHomeLayer: vi.fn(),
+          entry: { loading: true },
         };
       },
     });

@@ -12,6 +12,8 @@ function fakeApp({ focused, notifications = true }) {
   return {
     appFocused: focused,
     boardNoteSkip: { noteRecv() {} },
+    pttLine: { noteReceived() {} },
+    slowHint: { noteReceived() {} },
     parser: { feed() {} },
     messageInbox: { noteData: vi.fn() },
     waterball: { userId: "", message: "" },

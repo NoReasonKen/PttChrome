@@ -43,7 +43,7 @@
 // PTT to 分類看板.
 import { boardListRowName, classifyBoardListScreen, isHotBoardsLinkName } from './board_list_parse';
 import { isSearchPromptFrame } from './article_search';
-import { landedOnBoard, SLOW_STEP_BUDGET } from './aid_navigation';
+import { landedOnBoard } from './aid_navigation';
 import { boardNoteDecision } from './board_note_skip';
 import { LEFT_ARROW } from './function_key_plan';
 
@@ -212,7 +212,7 @@ function reenterSteps(plan, run, fail) {
 
 // 文章列表：s → 等 CompleteBoard prompt → 板名⏎ → 等落回同板的乾淨列表。
 // 分兩步的理由同 article_search.buildSearchSteps：s 沒被接受時，板名的每個字母都會
-// 落回列表變成指令。第二步是進板（enter_board 讀 .DIR），預算同 AID 跳文的進板那一步。
+// 落回列表變成指令。第二步是進板（enter_board 讀 .DIR）。
 export function buildArticleListRefreshSteps(board, cb) {
   const c = cb || {};
   const boardLower = String(board).toLowerCase();
@@ -228,7 +228,6 @@ export function buildArticleListRefreshSteps(board, cb) {
     {
       keys: board + '\r',
       kind: 'refresh-submit',
-      ...SLOW_STEP_BUDGET,
       expect: function(snapshot, facts) {
         return landedOnBoard(facts, boardLower);
       },

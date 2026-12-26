@@ -42,10 +42,9 @@
 //            context menu): 進板畫面 in More (#292).
 //   pollResults: the same without the digest list (poll_results.PollResults.available,
 //            the predicate of `R` and the context menu): 投票結果 in More (#301).
-//   articleMovie: easy reading presents an article and nothing runs over it
-//            (article_movie.ARTICLE_MOVIE.available, the predicate of `p` and the
-//            context menu): 播放動畫 in More (#300). Offered on every article:
-//            whether one is a movie is pmore's to tell (a hint when it is not).
+//   articleMovie: easy reading presents an article PTT takes for an animation
+//            and nothing runs over it (article_movie.ArticleMovie.offered, the
+//            predicate of the context menu too): 播放動畫 in More (#300, #551).
 //   whereAmI：列表好讀呈現看板的文章列表（或文摘）且閒置（whereami.WhereAmI.available，與右鍵選單、
 //            Ctrl-W 同一個判準），「更多」裡的「我在哪」（#293）。
 //   queryPage：使用者查詢頁（user_query）顯示中：按鍵與「更多」可用（頁面接手按鍵），
@@ -306,7 +305,7 @@ export function mobileToolbarContext(core) {
   const withWhere = core && core.whereAmI && core.whereAmI.available() ? { ...withInfo, whereAmI: true } : withInfo;
   const withNotes = core && core.boardNotes && core.boardNotes.available() ? { ...withWhere, boardNotes: true } : withWhere;
   const withPoll = core && core.pollResults && core.pollResults.available() ? { ...withNotes, pollResults: true } : withNotes;
-  const withMovie = core && core.articleMovie && core.articleMovie.available() ? { ...withPoll, articleMovie: true } : withPoll;
+  const withMovie = core && core.articleMovie && core.articleMovie.offered() ? { ...withPoll, articleMovie: true } : withPoll;
   // The jump by code: the article list's (#253), or the article's (#281).
   const er = core && core.easyReading;
   const aidJump = (ctx.post && ls && ls.aidJumpBoard && ls.aidJumpBoard()) ||

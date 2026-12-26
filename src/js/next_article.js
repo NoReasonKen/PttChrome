@@ -44,6 +44,7 @@ import { serializedOpHint } from './serialized_op_gate';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { recordFor } from './reading_record';
 import { HINT_ERROR } from './status_hint';
+import { SILENCE_MS, TICK_MS } from './ptt_line';
 import { i18n } from './i18n';
 import { COMMENT_BAR_HEIGHT } from './comment_bar';
 import { CHUNK_CLASS } from '../render/screen_chunk';
@@ -68,8 +69,9 @@ const VEIL_FADE_MS = 180;
 export const GONE_SKIP_MAX = 3;
 // A skip's open (_afterGone) that finds the wire taken (the run that found the
 // row gone still ending, another operation) waits for it this long, checking
-// every SKIP_WIRE_POLL_MS, under the veil.
-export const SKIP_WIRE_WAIT_MS = 3000;
+// every SKIP_WIRE_POLL_MS, under the veil: past the end of a command PTT does
+// not answer.
+export const SKIP_WIRE_WAIT_MS = SILENCE_MS + TICK_MS;
 const SKIP_WIRE_POLL_MS = 50;
 
 // ---------------------------------------------------------------------------

@@ -186,7 +186,7 @@ test('a route that does not arrive keeps the layer as one PTT did not follow, an
   expect(stack.handingOff).toBe(true);
   expect(stack.shownLayer()).toBe(list);
   expect(list.opened).toEqual([]);
-  expect(hints).toEqual([i18n('stack_actionNotRun'), i18n('stack_pttNotFollowing')]);
+  expect(hints).toEqual([i18n('stack_pttNotFollowingLost').replace('{0}', i18n('stack_lostAction'))]);
   stack.backDuringHandoff();
   expect(stack.shownLayer()).toBe(home);
   expect(core.aidNavigation.runs.map(run => run.address)).toEqual([listAddress, homeAddress]);

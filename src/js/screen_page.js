@@ -86,9 +86,6 @@ import { gridCellPx } from './mobile_layout';
 import { altRemapCharCode, isAltRemapEvent, isBrowserClipboardEvent, keyEventToBytes } from './term_keyboard';
 
 const HINT_MS = 3000;
-// The asking key and each key leaving: PTT answers at once (an entry screen
-// is a file read; a movie's first frame comes with it).
-export const STEP_BUDGET = { timeoutMs: 3000, probeTimeoutMs: 2000, hardTimeoutMs: 8000 };
 // The keys that leave the page and never reach PTT as typed.
 const LEAVE_KEYS = ['ArrowLeft', 'Escape', 'q'];
 // The screen copy's renderer options: PTT's screen as it is, without the
@@ -262,7 +259,6 @@ export class ScreenPage {
       // No Ctrl-L behind the key: a playing movie waits for input to stop, and
       // whether Ctrl-L ends that wait is not settled (protocol doc).
       fullRepaint: false,
-      ...STEP_BUDGET,
       expect: () => {
         // A banner is drawn over the held screen's rows: it comes first.
         const message = kind.entryMessage ? kind.entryMessage(screenFacts(core.buf), this._subtitle) : null;
@@ -502,7 +498,6 @@ export class ScreenPage {
     const sent = this.kind.under.continue(this.core, {
       keys: d.key,
       kind: this.kind.step + '-leave',
-      ...STEP_BUDGET,
       expect: () => {
         if (this._back()) return { back: true };
         if (this._lost()) return { lost: true };

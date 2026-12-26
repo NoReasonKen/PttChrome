@@ -1,11 +1,10 @@
 // PTT redraws while the article a Back leaves slides away (#433,
 // docs/next-article.md "Back during the open"). The app looks for the row to
-// open with a jump, and asks PTT to draw the screen again when no answer has
-// come for a moment (command_queue.js, the probe): on a slow line both answers
-// arrive, one after the other. The first ends the open the reader left; the
-// second may arrive just as the slide ends, when the app reads which list PTT
-// shows. PTT is on the list the reader came from all along, so the list takes
-// over, PTT is asked for no page and no "PTT did not follow" message shows.
+// open with a jump. Its answer ends the open the reader left, and PTT may draw
+// the same screen again (the redraw of an earlier request, on a slow line) just
+// as the slide ends, when the app reads which list PTT shows. PTT is on the
+// list the reader came from all along, so the list takes over, PTT is asked for
+// no page and no "PTT did not follow" message shows.
 //
 // The controlled PTT of helpers/thread_jump.js, its answers held back. The late
 // answer is delivered in the task that ends the slide, before the app reads
@@ -90,10 +89,10 @@ for (const [listName, list] of Object.entries(LISTS)) {
     await recordHints(page);
     await noteSlideEnds(page);
     await asSlideEnds(page);
-    // One step in the page, as the open gives up on a key about a second after
-    // sending it: PTT's answers are let through until the row's jump, and that
-    // one and the redraw asked for after it are held; then the Back, the jump's
-    // answer, and the redraw as the slide ends.
+    // One step in the page, as the open gives up on a key PTT leaves without an
+    // answer: PTT's answers are let through until the row's jump, and that one
+    // is held; then the Back, the jump's answer, and the redraw as the slide
+    // ends.
     const sentBefore = await page.evaluate(async () => {
       const app = window.__app;
       const deliver = app.onData.bind(app);
@@ -105,8 +104,8 @@ for (const [listName, list] of Object.entries(LISTS)) {
       window.__late = () => { while (held.length) deliver(held.shift()); };
       app.nextArticle.openFromPull();
       const until = async met => { while (!met()) await new Promise(resolve => requestAnimationFrame(resolve)); };
-      await until(() => held.length === 2);
-      if (keys[keys.length - 1] !== '\f') throw new Error('no redraw was asked for: ' + JSON.stringify(keys.slice(from)));
+      await until(() => held.length === 1);
+      held.push(window.__threadServer.frame());
       window.history.back();
       await until(() => app.articleGestures.exitUnderlay);
       app.onData = deliver;
@@ -138,7 +137,8 @@ test('a swipe right on the next article\'s veil: PTT\'s second answer arrives as
     app.onData = data => (jumped() < 0 ? deliver(data) : held.push(data));
     window.__late = () => { app.onData = deliver; while (held.length) deliver(held.shift()); };
     app.nextArticle.openFromPull();
-    while (held.length < 2) await new Promise(resolve => requestAnimationFrame(resolve));
+    while (!held.length) await new Promise(resolve => requestAnimationFrame(resolve));
+    held.push(window.__threadServer.frame());
     const leaving = () => {
       if (!app.articleGestures.exitUnderlay) return void requestAnimationFrame(leaving);
       deliver(held.shift());

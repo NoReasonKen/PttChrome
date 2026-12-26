@@ -66,10 +66,11 @@ const ROUTES = {
   'the board entry of the agent tool (startBoard)': { start: startBoard('Plain'), at: ['articleList', 'Plain'] },
   'the board entry of the agent tool (startBoard), a board with a poll': { start: startBoard('Polled'), at: ['articleList', 'Polled'] }
 };
-// The routes tried with PTT silent, one of each kind. A link is not among them:
-// its jump gives the board up after 2.2 s without an answer (aid_navigation.js,
-// BOARD_PROBE_AFTER_MS and STEP_PROBE_WINDOW_MS), with a notice.
-const SILENT = ['a 好讀我的最愛 button, a board with an entry note', '開信箱', 'the board entry of the agent tool (startBoard)'];
+// The routes tried with PTT silent, one of each kind.
+const SILENT = [
+  'a 好讀我的最愛 button, a board with an entry note', '開信箱', 'a link to a board with an entry note',
+  'the board entry of the agent tool (startBoard)'
+];
 const PACES = {
   'PTT slow, 1 s an answer': { latency: 1000, routes: Object.keys(ROUTES) },
   'PTT silent 3 s': { latency: 30, silent: 3000, routes: SILENT }

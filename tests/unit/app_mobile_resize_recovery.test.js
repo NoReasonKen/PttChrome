@@ -5,6 +5,7 @@ import { TermView } from '../../src/js/term_view';
 import { EasyReading } from '../../src/js/easy_reading';
 import { ArticleResize } from '../../src/js/article_resize';
 import { CommandQueue } from '../../src/js/command_queue';
+import { PttLine } from '../../src/js/ptt_line';
 import { AnsiParser } from '../../src/js/ansi_parser';
 import { Event as AppEvent } from '../../src/js/event';
 import { u2b } from '../../src/js/string_util';
@@ -81,7 +82,9 @@ function makeReader() {
   const reader = app.easyReading = new EasyReading(app, view, buf);
   reader._enabled = true;
   reader.startedEasyReading = true;
-  app.commandQueue = new CommandQueue({ send: keys => app.conn.send(keys) });
+  app.pttLine = new PttLine();
+  app.slowHint = { noteSent() {}, noteReceived() {}, stop() {} };
+  app.commandQueue = new CommandQueue({ line: app.pttLine, send: keys => app.conn.send(keys) });
   app.articleResize = new ArticleResize(app);
   const conn = connection();
   app._attachConn(conn);

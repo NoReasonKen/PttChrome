@@ -58,9 +58,6 @@ import { aidSearchLanded } from './aid_navigation';
 import { KEY_ABORT, KEY_DISMISS } from './screen_dismiss';
 import { recordFor } from './reading_record';
 
-// 每一步的等待預算。推文的回應是 server 立刻重畫底列，正常在一個 round-trip 內。
-const STEP_TIMEOUT_MS = 5000;
-const STEP_HARD_TIMEOUT_MS = 12000;
 // 冷卻倒數多等一秒：server 的秒數是整數截斷的（(int)time4_diff），剛好踩點會再被擋一次。
 const COOLDOWN_SLACK_MS = 1000;
 // 取消時最多送幾次收尾鍵。收不回來就放手，畫面留給使用者自己處理。
@@ -608,8 +605,6 @@ LongPushSession.prototype = {
       // 絕不盲送探針。
       fullRepaint: !!cmd.fullRepaint,
       probe: false,
-      timeoutMs: STEP_TIMEOUT_MS,
-      hardTimeoutMs: STEP_HARD_TIMEOUT_MS,
       expect: function(snapshot, facts) {
         const c = classifyPushScreen(facts.rowTexts, facts.rows);
         if (!cmd.accept(c, facts)) return false;
@@ -1155,8 +1150,6 @@ LongPushSession.prototype = {
       keys: keys,
       fullRepaint: false,
       probe: false,
-      timeoutMs: STEP_TIMEOUT_MS,
-      hardTimeoutMs: STEP_HARD_TIMEOUT_MS,
       expect: function(snapshot, facts) {
         const s = classifyPushScreen(facts.rowTexts, facts.rows);
         if (s.kind === c.kind) return false;
