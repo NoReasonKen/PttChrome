@@ -182,6 +182,16 @@ describe("pushGateFacts", () => {
     expect(pushGateFacts({ buf }).cursorOnInputField).toBe(true);
   });
 
+  // The page the reader sees is a dashboard or a board list held after an open
+  // PTT lost, over an article or a board's notes PTT shows by then.
+  test("a page held after a lost open → null: the key is that page's", () => {
+    const buf = { pageState: 3, rows: 24, cols: 80, getRowText: () => READ_ROW };
+    for (const page of ["homeDashboard", "boardListSession"]) {
+      expect(pushGateFacts({ buf, [page]: { holdsLostOpen: () => true } })).toBe(null);
+      expect(pushGateFacts({ buf, [page]: { holdsLostOpen: () => false } })).not.toBe(null);
+    }
+  });
+
   // 假 ctx（既有測試）與尚未連線的 App 都會落在這裡：回 null ＝ 不攔截，
   // 退化結果就是原生推文，永遠不會壞事。
   test("core／buf 不完整 → null，不炸", () => {

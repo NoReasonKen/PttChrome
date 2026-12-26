@@ -6,7 +6,8 @@
 // slide's time, and what the app does at the slide's end waits. `releaseSlides`
 // lets each go on from there and end as it would have; later slides run as
 // usual. The slides are the app's own `translate` transitions and its own
-// timers of SLIDE_MS, so nothing about them is made up.
+// timers of SLIDE_MS, so nothing about them is made up. The clock that finds
+// PTT silent (ptt_line.js) is not one of them, whatever time it has left.
 const { expect } = require('@playwright/test');
 
 // article_horizontal_gesture.js ARTICLE_SETTLE_MS.
@@ -26,6 +27,9 @@ async function holdSlides(page, at = 0.6) {
       return last;
     };
     window.setTimeout = held;
+    const line = window.__app.pttLine;
+    const setClock = line._setTimeout;
+    line._setTimeout = (fn, ms) => set.call(window, fn, ms);
     window.clearTimeout = id => { if (!ends.delete(id)) clear.call(window, id); };
     const pause = event => {
       if (event.propertyName !== 'translate' || !event.target.classList?.contains('stackMoving')) return;
@@ -42,6 +46,7 @@ async function holdSlides(page, at = 0.6) {
       release() {
         document.removeEventListener('transitionrun', pause, true);
         if (window.setTimeout === held) window.setTimeout = set;
+        line._setTimeout = setClock;
         for (const slide of paused) if (slide.playState === 'paused') slide.play();
         for (const id of [...ends.keys()]) set.call(window, () => {
           const end = ends.get(id);

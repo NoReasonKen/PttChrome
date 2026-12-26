@@ -9,6 +9,7 @@ import { ArticleGestures } from '../../src/js/article_gestures';
 import { OpenOwner } from '../../src/js/open_owner';
 import { PAGE, HANDOFF_TIMEOUT_MS, HANDOFF_IDLE_MS } from '../../src/js/page_stack';
 import { setupI18n, i18n } from '../../src/js/i18n';
+import { stillLine } from './helpers/ptt_line';
 
 const SLIDE = 400;
 const hosts = [];
@@ -43,7 +44,7 @@ function back({ opens = 'page', run = null } = {}) {
       flashListHint: text => hints.push(text),
       setListLoading: (on, owner) => on ? loading.add(owner) : loading.delete(owner)
     },
-    setModalOpen() {}, noteUserAction() {}
+    pttLine: stillLine(), setModalOpen() {}, noteUserAction() {}
   };
   const stack = core.navigationStack = new NavigationStack(core);
   const layer = name => {

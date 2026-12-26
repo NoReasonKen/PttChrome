@@ -68,7 +68,7 @@
 
 import { parsePagerFooterContext } from './string_util';
 import { atPagerStatusRow } from './long_push_gate';
-import { availableSearchKinds, digestKindOf, searchGateFacts } from './article_search';
+import { availableSearchKinds, digestKindOf, shownPageFacts } from './article_search';
 import { boardListContextKind, classifyBoardListScreen } from './board_list_parse';
 import { refreshTargetFromFacts, refreshOffered, homeDashboardShown } from './screen_refresh';
 import { isGemListTitleRow, isMailListTitleRow } from './screen_titles';
@@ -277,12 +277,14 @@ export function mobileToolbarContext(core) {
   // PTT's screens on the way are not the page the reader sees.
   const kept = keptPageContext(core) || failedListContext(core);
   if (kept) return kept;
-  const facts = searchGateFacts(core);
+  const facts = shownPageFacts(core);
   const view = (core && core.view) || {};
   const prev = core && core._screenContext && core._screenContext.appBar;
   const ls = core && core.listSession;
   const gemArticle = !!(ls && ls.gemArticleShown && ls.gemArticleShown());
-  const ctx = toolbarContextFromFacts(facts, core && core.buf ? core.buf.pageState : null, {
+  // The main menu's page state, for a dashboard held over another screen.
+  const pageState = core?.homeDashboard?.holdsLostOpen?.() ? 1 : core?.buf ? core.buf.pageState : null;
+  const ctx = toolbarContextFromFacts(facts, pageState, {
     gemArticle: gemArticle,
     articleTitle: view._articleTitle,
     articleBoard: view._articleBoard,

@@ -205,6 +205,9 @@ async function tapRevealedThen(page, alter) {
       presented.apply(stack, args);
     };
     stack.pagePresented = (...now) => {
+      // The article list being left can present itself once more before PTT is
+      // on the main menu: that is not the dashboard yet.
+      if (now[0] !== 'home') return presented.apply(stack, now);
       const waiting = args;
       args = now;
       if (!waiting) takeOver();

@@ -19,20 +19,37 @@
 // - `resumeLeft()` (on 'left'): the page left is PTT's real page again; its
 //   session presents it.
 //
+// An open can also end without a page and without a Back: PTT went silent with
+// nothing of the open's on the wire to tell its session, or a board's entry
+// screens could not be left. `lose()` then tells the session (`onLost`), which
+// gives the reader back the page left, with its message (#446).
+//
 // The owner's session settles it (`settle`); ArticleGestures settles it
 // 'opened' when a session presents the opened page (`opened`).
+
+// Whether the page on screen was given back to the reader by an open that PTT
+// went silent on (#494). PTT may still open that board, or stand on its notes:
+// until the reader refreshes or taps, nothing it shows is drawn or taken for a
+// page. The page's session holds it.
+export function holdsLostOpen(core) {
+  return !!(core.boardListSession?.holdsLostOpen?.() || core.homeDashboard?.holdsLostOpen?.());
+}
+
 export class OpenOwner {
   // `kind`: the kind of page the open is expected to show (PAGE.*), until it
   // shows one. `onAbandon` stops the open's keys; `onResumeLeft` hands the
-  // page left back to its session. `fromHome`: opened from the home dashboard,
+  // page left back to its session. `onLost` ends an open the reader still waits
+  // for. `fromHome`: opened from the home dashboard,
   // so any board list presented is the opened one (#474).
-  constructor(kind, { onAbandon, onResumeLeft, fromHome = false } = {}) {
+  constructor(kind, { onAbandon, onResumeLeft, onLost, fromHome = false } = {}) {
     this.kind = kind;
     this.fromHome = fromHome;
     this.abandoned = false;
     this.result = null;
     this._onAbandon = onAbandon;
     this._onResumeLeft = onResumeLeft;
+    this._onLost = onLost;
+    this.lost = false;
     this._waiting = [];
   }
 
@@ -67,6 +84,16 @@ export class OpenOwner {
   whenAbandonSettled(fn) {
     if (this.result) fn(this.result);
     else this._waiting.push(fn);
+    return true;
+  }
+
+  // PTT will not show the opened page. Left by a Back, that settles it.
+  // Returns whether anyone was told.
+  lose() {
+    if (this.abandoned) return this.settle('failed');
+    if (this.lost || !this._onLost) return false;
+    this.lost = true;
+    this._onLost(this);
     return true;
   }
 

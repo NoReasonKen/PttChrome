@@ -226,35 +226,30 @@ for (const [name, world, open, inside] of [
   });
 }
 
-test('PTT takes more than 5 s for a board name searched at home, sending bells meanwhile: its own screen never shows', async ({ page }) => {
+test('PTT takes 8 s for a board name searched at home, sending bells meanwhile: the loading page stays until the board shows', async ({ page }) => {
   await boot(page, { home: { favorites: ['Plain', 'Other'] }, boards: { Noted: { size: 60 } }, notes: ['Noted'] });
   const input = await openSearchField(page);
   await expect(page.locator('[data-sheet="search"] [data-board-suggest="ready"]')).toHaveCount(1);
-  // PTT answers once the loading page has met its 5 s limit (stack_entry.js).
   await page.evaluate(() => {
     const { state } = window.__phonePtt;
     const main = window.__app.view.mainDisplay;
     state.hold = true;
     const bells = setInterval(() => window.__app.onData('\x07'), 1000);
-    let loading = false;
     new MutationObserver((_, watch) => {
-      const now = main.classList.contains('stackEntryLoading');
-      if (loading && !now) {
-        watch.disconnect();
+      if (!main.classList.contains('stackEntryLoading')) return;
+      watch.disconnect();
+      setTimeout(() => {
         clearInterval(bells);
-        window.__loadingEnded = !!state.held.length;
-        setTimeout(() => {
-          state.hold = false;
-          for (const answer of state.held.splice(0)) window.__app.onData(answer);
-        }, 500);
-      }
-      loading = now;
+        window.__loadsStill = main.classList.contains('stackEntryLoading');
+        state.hold = false;
+        for (const answer of state.held.splice(0)) window.__app.onData(answer);
+      }, 8000);
     }).observe(main, { attributes: true, attributeFilter: ['class'] });
   });
   await input.pressSequentially('Noted');
   await input.press('Enter');
   await expect(cardWith(page, 'Noted topic 60')).toBeVisible({ timeout: 30000 });
-  expect(await page.evaluate(() => window.__loadingEnded), 'the page met its limit before PTT answered').toBe(true);
+  expect(await page.evaluate(() => window.__loadsStill), 'the page still loads as PTT answers').toBe(true);
   expect(await page.evaluate(() => window.__nativeGridGuard.log.length), "PTT's own screen shown").toBe(0);
   expect(await hints(page)).toEqual([]);
   expect(await seen(page), 'never 1.5 s of silence').toEqual([]);
