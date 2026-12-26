@@ -14,7 +14,7 @@ const { MAIN, holdBackReply, heldBack, recordHints, recordedHints, dashboardVisi
 const { stopLimits } = require('../helpers/phone_ptt');
 const { waitScreenSettled } = require('../helpers/replay');
 const { installPaintedFrameProbe } = require('../helpers/layout');
-const { beginArticleTouch, revealArticleDrawer } = require('../helpers/article_gestures');
+const { DRAWER, beginArticleTouch, revealArticleDrawer } = require('../helpers/article_gestures');
 
 const ARTICLE_LAYER = '[data-stack-layer="article"]';
 const LIST_LAYER = '[data-stack-layer="articleList"]:not([data-stack-parked])';
@@ -1380,4 +1380,76 @@ test('Back through more than eight nested pages reveals every layer at once as i
     await release();
     await expect(page.locator(layer)).toHaveCount(0, { timeout: 10000 });
   }
+});
+
+// Any layer or dark backdrop on screen, not parked out of sight below the page.
+const SHOWN_LAYER = '[data-stack-layer]:not([data-stack-parked]), .stackUnderlay';
+
+// A shortcut search that finds nothing leaves the reader on the article it was
+// made from, reopened at its reading position.
+async function searchFindingNothing(page, kind) {
+  await recordHints(page);
+  await page.evaluate(() => { window.__shortcutServer.state.findsNothing = true; });
+  await tapShortcut(page, kind);
+  await expect.poll(async () => (await recordedHints(page)).join('\n'))
+    .toContain('No matching articles. Returned to the source article.');
+  await waitArticle(page, 'Alpha');
+  await settled(page);
+}
+
+for (const kind of ['author', 'thread']) {
+  test(`a same-${kind} search that finds nothing leaves the article where it was read; one Back reveals its list, the next leaves the board`, async ({ page }) => {
+    const { position, row } = await sourceFromList(page);
+    await searchFindingNothing(page, kind);
+    expect(await rowAtTop(page, MAIN)).toEqual(row);
+    expect(await topLine(page)).toBe(position);
+    await expect(page.locator(SHOWN_LAYER)).toHaveCount(0);
+
+    // The article still scrolls under a finger and takes taps.
+    const main = await page.locator(MAIN).boundingBox();
+    const x = main.x + main.width / 2;
+    const y = main.y + main.height / 4;
+    const contact = await beginArticleTouch(page, { x, y });
+    await contact.move({ x, y: y + 60 });
+    await contact.move({ x, y: y + 120 });
+    await contact.release();
+    await expect.poll(async () => (await rowAtTop(page, MAIN)).srow).not.toBe(row.srow);
+    const panel = await revealArticleDrawer(page);
+    await page.touchscreen.tap(10, panel.top + panel.height / 2);
+    await expect(page.locator(DRAWER)).toHaveCount(0);
+
+    await settled(page);
+    await nativeBack(page);
+    await waitList(page, FULL_LIST);
+    await settled(page);
+    expect(await page.evaluate(() => window.__shortcutServer.state.surface)).toBe('list');
+    await nativeBack(page);
+    await waitScreenSettled(page, { 0: '主功能表' });
+    await expect(page.locator(SHOWN_LAYER)).toHaveCount(0);
+  });
+}
+
+// The article kept for the results is let go when there are none. A capture
+// left behind keeps the next list from joining the page stack, and Back from it
+// shows the list of the board left, which PTT is nowhere near.
+test('after a search that finds nothing, Back from a board switched to does not bring up the list of the board left', async ({ page }) => {
+  await alphaFromDashboard(page);
+  await searchFindingNothing(page, 'author');
+  await page.locator('#mobileToolbar [data-key="__more"]').tap();
+  await page.locator('[data-key="__switchBoard"]').tap();
+  const input = page.locator('[data-search-modal] input[name="searchKeyword"]');
+  await input.fill('Steam');
+  await input.press('Enter');
+  await expect(page.locator('#mobileAppBar .mobileAppBarTitle')).toHaveText('Steam');
+  await waitList(page, FULL_LIST);
+  await settled(page);
+
+  await nativeBack(page);
+  await dashboardVisible(page);
+  await expect(page.locator(LIST_LAYER)).toHaveCount(0);
+  expect(await recordedHints(page)).not.toContainEqual(expect.stringContaining('PTT did not follow'));
+  // The dashboard is what the reader touches.
+  await page.locator('#homeDashboard [data-home-board="Test"]').tap();
+  await expect(page.locator('#mobileAppBar .mobileAppBarTitle')).toHaveText('Test');
+  await waitList(page, FULL_LIST);
 });
