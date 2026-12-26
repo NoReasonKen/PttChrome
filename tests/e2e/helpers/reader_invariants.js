@@ -16,10 +16,10 @@
 // - After a tap that opens a page, the page shows content: a page sliding in
 //   that still shows only its loading state (blank) BLANK_AFTER_ANSWER_MS
 //   after PTT's last answer, with nothing owed to PTT, is a blank screen the
-//   app keeps for itself. Whatever
-//   PTT does, the blank page never outlives BLANK_MAX_MS: the 5 s after
-//   which PTT counts as not following (page_stack.js HANDOFF_TIMEOUT_MS),
-//   plus one second.
+//   app keeps for itself. A slow PTT is waited for as long as it sends
+//   something (src/js/ptt_line.js); one that has sent nothing for
+//   BLANK_SILENT_MS is given up, and the page with it: the 5 s after which PTT
+//   counts as not following (page_stack.js HANDOFF_TIMEOUT_MS), plus one second.
 // - A list at rest never shows blank space above its first row or, when it
 //   is long enough to fill the page, below its last row (a list shorter than
 //   the page ends above its bottom by design, main.css --list-tail): checked
@@ -42,7 +42,7 @@ const BOUNDS = {
   LOADING_MAX_MS: 10000,
   REFUSAL_WINDOW_MS: 3000,
   BLANK_AFTER_ANSWER_MS: 1200,
-  BLANK_MAX_MS: 6000,
+  BLANK_SILENT_MS: 6000,
   REST_MS: 600,
   // Rounding of fractional card heights at a 2.625 device pixel ratio.
   EDGE_SLACK_PX: 2,
@@ -58,7 +58,7 @@ function checker({ BOUNDS, REFUSAL }) {
   const seen = new Set();
   const now = () => performance.now();
   const state = {
-    lastSend: 0, lastData: 0, touching: 0,
+    lastSend: 0, lastData: 0, lastBytes: 0, touching: 0,
     loadingSince: null, blankSince: null,
     armedRelease: null, armed: false, offeredAt: null,
     scroll: null, scrollSince: 0, hintText: '',
@@ -92,7 +92,7 @@ function checker({ BOUNDS, REFUSAL }) {
       const onData = app.onData;
       if (typeof onData === 'function') {
         app.onData = function (...args) {
-          state.lastData = now();
+          state.lastData = state.lastBytes = now();
           return onData.apply(this, args);
         };
       }
@@ -182,8 +182,8 @@ function checker({ BOUNDS, REFUSAL }) {
     const blank = [...document.querySelectorAll('.stackEntryLoading')].some(visible);
     if (blank) {
       if (state.blankSince == null) state.blankSince = t;
-      const shown = t - state.blankSince;
-      if (shown > BOUNDS.BLANK_MAX_MS) report('blankForSeconds', { ms: Math.round(shown) }, 'max');
+      const silent = t - Math.max(state.blankSince, state.lastBytes);
+      if (silent > BOUNDS.BLANK_SILENT_MS) report('blankUnderSilence', { ms: Math.round(silent) }, 'silent');
       if (!owes()) {
         const quiet = t - Math.max(state.blankSince, state.lastData);
         if (quiet > BOUNDS.BLANK_AFTER_ANSWER_MS) report('blankAfterAnswer', { ms: Math.round(quiet) }, 'answer');
@@ -254,7 +254,7 @@ const READER_SEES = {
   loadingNeverClears: v => `the 讀取中 pill stayed ${v.ms} ms`,
   loadingAfterAnswer: v => `the 讀取中 pill stayed ${v.ms} ms after PTT's last answer, with nothing owed to PTT`,
   offeredThenRefused: v => `${v.gesture} was offered, then answered "${v.hint}"`,
-  blankForSeconds: v => `a page that slid in stayed blank ${v.ms} ms`,
+  blankUnderSilence: v => `a page that slid in stayed blank ${v.ms} ms with nothing from PTT`,
   blankAfterAnswer: v => `a page that slid in stayed blank ${v.ms} ms after PTT's last answer, with nothing owed to PTT`,
   blankAboveFirstRow: v => `the list rested ${v.px} px below its top: blank above the first row (${v.first})`,
   blankBelowLastRow: v => `the list rested ${v.px} px past its end: blank below the last row (${v.last})`,
@@ -313,6 +313,6 @@ function attachReaderInvariantsToAllTests() {
 }
 
 module.exports = {
-  BOUNDS, installReaderInvariants, readerInvariantViolations, readerInvariantHealth, describeViolation,
+  BOUNDS, REFUSAL, checker, installReaderInvariants, readerInvariantViolations, readerInvariantHealth, describeViolation,
   expectNoReaderInvariantViolations, readerInvariantsFixture, attachReaderInvariantsToAllTests
 };
