@@ -199,20 +199,47 @@ async function holdBackReply(page, { untimed = false } = {}) {
   };
 }
 
-// Hold PTT's reply to every leave (←) until released, oldest first. Each held
-// leave records which stack layers were on screen when it was sent.
-const holdLeaves = page => page.evaluate(() => {
-  const send = window.__stubWSSent;
-  window.__heldLeaves = [];
-  window.__leaves = [];
-  window.__stubWSSent = data => {
-    if (data.indexOf('\x1b[D') < 0) return send(data);
-    window.__leaves.push([...document.querySelectorAll('[data-stack-layer]:not([data-stack-parked])')].map(el => el.dataset.stackLayer));
-    window.__heldLeaves.push(() => send(data));
-  };
-});
+// Hold PTT's reply to every leave (←) until released, oldest first. PTT answers
+// in the order it was sent to, so the keys sent behind a held leave wait with
+// it, the app's repaint request among them. The app's own limits on PTT stand
+// still from here to the release (stopLimits), the wait for the page included.
+// Before a Back made after a release, call it again: the hold is installed
+// once, the limits stop again. Each held leave records which stack layers were
+// on screen when it was sent.
+async function holdLeaves(page) {
+  if (!await page.evaluate(() => !!window.__startLimits)) await stopLimits(page);
+  await page.evaluate(() => {
+    if (window.__heldLeaves) return;
+    const send = window.__stubWSSent;
+    const stack = window.__app.navigationStack;
+    // For each held leave, the leave and the keys sent behind it.
+    const held = window.__heldLeaves = [];
+    window.__leaves = [];
+    window.__stubWSSent = data => {
+      if (data.indexOf('\x1b[D') < 0) return held.length ? held[held.length - 1].push(data) : send(data);
+      window.__leaves.push([...document.querySelectorAll('[data-stack-layer]:not([data-stack-parked])')].map(el => el.dataset.stackLayer));
+      held.push([data]);
+      // Ten minutes ahead, past any test. The handoff arms its wait after this.
+      if (stack.handoff) stack.handoff.sentAt = performance.now() + 600000;
+    };
+    window.__releaseLeave = thenHold => {
+      if (stack.handoff) {
+        stack.handoff.sentAt = performance.now();
+        stack.handoff.step();
+      }
+      if (!thenHold) window.__startLimits?.();
+      // What the app sends in reply to these joins them, or a later leave.
+      const [keys] = held;
+      while (keys.length) send(keys.shift());
+      held.shift();
+    };
+  });
+}
 const heldLeaves = page => page.evaluate(() => window.__heldLeaves.length);
-const releaseLeave = page => page.evaluate(() => window.__heldLeaves.shift()());
+// PTT answers the oldest held leave and the keys behind it. `thenHold`: the app
+// sends the next leave by itself, so the limits stand still until that one's
+// release.
+const releaseLeave = (page, { thenHold = false } = {}) => page.evaluate(thenHold => window.__releaseLeave(thenHold), thenHold);
 // The stack layers on screen as each leave was sent.
 const sentLeaves = page => page.evaluate(() => window.__leaves);
 
