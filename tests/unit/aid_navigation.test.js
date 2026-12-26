@@ -1617,6 +1617,47 @@ describe("startExternal（deep link）", () => {
       expect(order).toEqual([["home", "Android"], ["present", true]]);
     });
 
+    // A page of the app over a list (#546): PTT is on the list below it.
+    describe("from a page its caller captured", () => {
+      const ORIGIN = { kind: "board", board: "C_Chat", aid: null, lineIndex: null, label: "C_Chat 看板" };
+      const fromPage = () => {
+        const h = makeHarness();
+        const left = { kind: "local", board: "C_Chat", layer: {} };
+        h.core.listSession.readingPosition = () => ({ kind: "list", board: "Android", mode: "plain", topNum: 1, cursorNum: 3 });
+        h.core.navigationStack = { pending: left, handingOff: false, captureList: vi.fn(), jumpMissed: vi.fn(), notePost: vi.fn(), routeMissed: vi.fn() };
+        h.core.articleGestures = { landJump: vi.fn(), keepMissed: vi.fn(() => true) };
+        const ended = [];
+        atMainMenu(h);
+        expect(h.nav.startExternal("1gIeu-3A", "Android", r => ended.push(r), { link: false, from: { left, origin: ORIGIN } })).toBe(true);
+        expect(left.jump).toBe(true);
+        return { h, left, ended };
+      };
+
+      test("the article found stacks over that page, with its route back in the history", () => {
+        const { h, left, ended } = fromPage();
+        settle(h.queue, facts("clean-list", { boardName: "android" }));
+        settle(h.queue, facts("clean-list", { boardName: "android", cursorRowNum: 42, curY: 10 }));
+        settle(h.queue, facts("article"));
+        expect(h.sent).toEqual(["sAndroid\r\f", "#1gIeu-3A\r\f", "\r\f"]);
+        expect(h.core.navigationStack.captureList).not.toHaveBeenCalled();
+        expect(h.core.articleGestures.landJump).toHaveBeenCalledWith(left, ORIGIN);
+        expect(h.nav._history.peek()).toEqual(ORIGIN);
+        expect(ended).toEqual([expect.objectContaining({ ok: true })]);
+      });
+
+      test("no such article: that page stays", () => {
+        const { h, left, ended } = fromPage();
+        settle(h.queue, facts("clean-list", { boardName: "android" }));
+        h.termBuf.rowTexts = NOT_FOUND_ROWS();
+        settle(h.queue, notFound());
+        h.termBuf.rowTexts = screen({ row0: "【板主:someone】     看板《Android》" });
+        settle(h.queue, facts("clean-list", { boardName: "android" }));
+        expect(h.core.articleGestures.keepMissed).toHaveBeenCalledExactlyOnceWith(left, "Android", ORIGIN);
+        expect(h.core.navigationStack.jumpMissed).not.toHaveBeenCalled();
+        expect(ended).toEqual([expect.objectContaining({ ok: false, missed: true, stayed: true })]);
+      });
+    });
+
     test("a link while an article list shows: the list left keeps its route back and the board's list stacks over it", () => {
       const h = makeHarness();
       const left = { kind: "articleList", board: "C_Chat", jump: true, layer: {} };
@@ -3473,7 +3514,7 @@ describe("failure over an easy-reading article", () => {
     expect(hold.hold).toHaveBeenCalledTimes(1);
     const { source, text } = hold.hold.mock.calls[0][0];
     expect(source).toBe("aidNavigation");
-    expect(text).toMatch(/^重新整理失敗：找不到文章 #1gKF7GO4.*，下拉重新整理以重試。$/);
+    expect(text).toMatch(/^重新整理失敗：找不到文章 #1gKF7GO4.*，重新整理以重試。$/);
     expect(text).not.toMatch(/原生/);
     expect(h.hints.some(m => m.includes("原生"))).toBe(false);
   });
@@ -3484,7 +3525,7 @@ describe("failure over an easy-reading article", () => {
     h.nav.start("1gIeu-3A", "Android");
     h.queue.flush();
     expect(h.nav.active).toBe(false);
-    expect(hold.hold.mock.calls[0][0].text).toMatch(/^AID 跳文失敗：.*，下拉重新整理以重試。$/);
+    expect(hold.hold.mock.calls[0][0].text).toMatch(/^AID 跳文失敗：.*，重新整理以重試。$/);
   });
 
   // A page kept over a disconnect is brought again after the reconnect (#348):

@@ -2,43 +2,13 @@
 // (#49): a second instance of the shared screen renderer re-renders the
 // article's whole last presented frame over the article's box, scrollable at
 // its reading position, so revealing it shows the article at once.
-import { ScreenCopyLayer, setUsable, STACK_NOTICE_MS } from './stack_layer';
-import { screenBox } from './stack_motion';
+import { STACK_NOTICE_MS } from './stack_layer';
+import { StackReadingLayer, previewSlots, readingBox, scrollToRow, topRow } from './stack_reading_layer';
 import { PAGE } from './page_stack';
 import { rowToText } from './comment_parse';
 import { i18n } from './i18n';
 import { ArticleComparisonSession } from './article_comparison_session';
-import { AID_LINK_CLASS } from './article_link_target';
-import { inlinePreviewHref, playInlinePreview } from '../render/inline_preview_slot';
-import { previewedImage } from '../render/preview_image';
-
-// The inline preview slots of `href` in `root`, top to bottom.
-const previewSlots = (root, href) =>
-  [...root.querySelectorAll('.inlinePreviewSlot')].filter(slot => inlinePreviewHref(slot) === href);
-
-// The article row at the top of `scroller` and its offset from that top.
-function topRow(scroller) {
-  const top = scroller.getBoundingClientRect().top;
-  for (const row of scroller.querySelectorAll('[type="bbsrow"][srow]')) {
-    const r = row.getBoundingClientRect();
-    if (r.height && r.bottom > top + 1) return { srow: row.getAttribute('srow'), offset: r.top - top };
-  }
-  return null;
-}
-
-// Where `anchor`'s row starts in `scroller`'s content, or null.
-function rowStart(scroller, anchor) {
-  const row = anchor && scroller.querySelector(`[type="bbsrow"][srow="${anchor.srow}"]`);
-  return row ? row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop : null;
-}
-
-// Scroll `scroller` so that `anchor`'s row is back at its offset.
-function scrollToRow(scroller, anchor) {
-  const row = anchor && scroller.querySelector(`[type="bbsrow"][srow="${anchor.srow}"]`);
-  if (!row) return false;
-  scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
-  return true;
-}
+import { playInlinePreview } from '../render/inline_preview_slot';
 
 // What the real article needs to show this article again as it was left
 // (#121): its accumulated rows and where accumulation stood, and the
@@ -91,7 +61,7 @@ function reopenedTail(shown, reopened) {
   return { keep, rows };
 }
 
-export class StackArticleLayer extends ScreenCopyLayer {
+export class StackArticleLayer extends StackReadingLayer {
   // Render `view`'s current article frame as a live copy over the article's
   // box, or, with `inPlace`, over the place it slid from: for a copy that
   // then slides with it. Returns null when the view shows no article frame.
@@ -99,104 +69,18 @@ export class StackArticleLayer extends ScreenCopyLayer {
     const frame = view.componentScreen?.props;
     const main = view.mainDisplay;
     if (!frame?.lines || !main) return null;
-    const rect = inPlace ? screenBox(main) : main.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    return new StackArticleLayer(view, rect, frame, inPlace);
+    const rect = readingBox(main, inPlace);
+    return rect && new StackArticleLayer(view, rect, frame, inPlace);
   }
 
   constructor(view, rect, frame, inPlace = false) {
-    super(view, PAGE.ARTICLE);
-    this.frame = frame;
-    this.inPlace = inPlace;
-    const main = view.mainDisplay;
-    this._hold = () => {
-      this.held = true;
-    };
-    this._render(rect, frame.forceWidth);
-    // The reading position by row. The copy lays out a long page's chunks
-    // afresh, each at an estimated height until it comes into view, so the
-    // real article's scroll offset would land elsewhere in it, or past its
-    // end; the offset only stands in when no row shows.
-    this.anchor = topRow(main);
-    this.scrollTop = main.scrollTop;
-    // The real article's content from that row down.
-    this.tail = main.scrollHeight - (this.anchor ? main.scrollTop + this.anchor.offset : 0);
+    super(view, PAGE.ARTICLE, { frame, rect, inPlace });
     this.content = articleContent(view);
     this.comparisonPlanned = !!this.content?.pageIndex?.pages.length;
   }
 
-  _render(rect, forceWidth) {
-    this._renderOver(rect, forceWidth, this.frame.enableLinkInlinePreview, this.frame.enhance);
-  }
-
-  // Ready to be revealed at the current width; a width change renders the
-  // stored frame again over the article's box.
-  fitViewport() {
-    if (this.width === window.innerWidth) return true;
-    const main = this.view.mainDisplay;
-    const rect = this.inPlace ? screenBox(main) : main.getBoundingClientRect();
-    if (!rect.width || !rect.height) return false;
-    if (this.el.isConnected) this.anchor = topRow(this.el);
-    this._render(rect, this.view.chh);
-    this.scrollTop = null;
-    this.tail = 0;
-    if (this.el.isConnected) scrollToRow(this.el, this.anchor);
-    return true;
-  }
-
-  // Visible, and usable when `usable`: it scrolls, and its input stays local.
-  show(usable) {
-    if (!this.el.isConnected) {
-      this.parent.appendChild(this.el);
-      this._place();
-      // The renderer's commit and layout settle once the layer is attached:
-      // each change of its content puts it back at the reading position, until
-      // the reader scrolls it.
-      this.held = false;
-      this.resizes = new ResizeObserver(() => !this.held && this._place());
-      for (const child of this.el.children) if (child !== this.spacer) this.resizes.observe(child);
-      this.el.addEventListener('pointerdown', this._hold);
-      this.el.addEventListener('wheel', this._hold, { passive: true });
-    }
-    setUsable(this.el, usable);
-  }
-
-  _place() {
-    this._fitEnd();
-    if (!scrollToRow(this.el, this.anchor) && this.scrollTop != null) this.el.scrollTop = this.scrollTop;
-  }
-
-  // The real article ends with rows of its own below the screen (the last row
-  // bar): room for as much as it had below the reading position keeps that
-  // position near the end reachable.
-  _fitEnd() {
-    if (!this.spacer) {
-      this.spacer = document.createElement('div');
-      this.spacer.setAttribute('aria-hidden', 'true');
-    }
-    this.spacer.style.height = '0';
-    this.el.appendChild(this.spacer);
-    const start = rowStart(this.el, this.anchor) ?? 0;
-    this.spacer.style.height = Math.max(0, start + this.tail - this.el.scrollHeight) + 'px';
-  }
-
-  // Show `el`, a node the real article ends with (the next-article card after
-  // a gone row, next_article.js#_afterGone), at the end of this copy, the
-  // copy's reading position kept.
-  appendEnd(el) {
-    const top = this.el.scrollTop;
-    const spacer = this.spacer?.parentNode === this.el ? this.spacer : null;
-    this.el.insertBefore(el, spacer);
-    if (spacer) this._fitEnd();
-    this.el.scrollTop = top;
-  }
-
-  hide() {
-    this.resizes?.disconnect();
-    this.resizes = null;
-    this.el.removeEventListener('pointerdown', this._hold);
-    this.el.removeEventListener('wheel', this._hold);
-    super.hide();
+  realRoot(core) {
+    return core.view.mainDisplay;
   }
 
   // Put the real article at this layer's reading position: the same row at
@@ -210,7 +94,7 @@ export class StackArticleLayer extends ScreenCopyLayer {
       this.comparison.followPosition(anchor);
     } else this._adopt(core);
     if (this.edited) core.view.flashListHint?.(i18n('stack_articleUpdated'), STACK_NOTICE_MS);
-    return scrollToRow(core.view.mainDisplay, anchor);
+    return scrollToRow(this.realRoot(core), anchor);
   }
 
   // A source read only partly goes on from where that read stopped (#121).
@@ -309,56 +193,11 @@ export class StackArticleLayer extends ScreenCopyLayer {
     return !anchor || !!core.view.mainDisplay.querySelector(`[type="bbsrow"][srow="${anchor.srow}"]`);
   }
 
-  // What a tap on `target` chooses, by identity (#471): the article an
-  // article code (AID) link names, or the video of an embed card by its URL,
-  // `nth` telling apart cards of the same video. Null for anything else.
-  tapOf(target) {
-    const link = target.closest?.('a.' + AID_LINK_CLASS);
-    if (link) return { aid: link.getAttribute('data-aid'), board: link.getAttribute('data-board') || '' };
-    const slot = target.closest?.('.embedCover')?.closest('.inlinePreviewSlot');
-    if (!slot) return null;
-    const href = inlinePreviewHref(slot);
-    return { video: href, nth: previewSlots(this.el, href).indexOf(slot) };
-  }
-
-  // What a tap on `target` opens (Handoff.remember's `opens`): a code link
-  // jumps to a page only PTT knows; a video plays in the article.
-  opensOf(target) {
-    return this.tapOf(target).aid ? 'result' : null;
-  }
-
-  // A video asks PTT nothing: where no real article is about to take over
-  // (PTT did not follow, no connection), it plays in this copy. Returns
-  // whether it does; a code link never does.
-  openHere(id) {
-    const slot = id.video && previewSlots(this.el, id.video)[id.nth];
-    if (slot) playInlinePreview(slot);
-    return !!slot;
-  }
-
   // On the real article, through the link's own entry point and the card's. A
   // video the article no longer has plays nowhere.
   openTapped(core, id) {
     if (id.aid) return core.onAidClick(id.aid, id.board);
     const slot = previewSlots(core.view.mainDisplay, id.video)[id.nth];
     if (slot) playInlinePreview(slot);
-  }
-
-  // A loaded image under a finger's tap opens in the viewer at once. Returns
-  // whether `target` is one.
-  openImage(core, target) {
-    const image = previewedImage(target);
-    if (image) this.showImage(core, image);
-    return !!image;
-  }
-
-  // The viewer goes on over the real article once it has taken over.
-  showImage(core, image) {
-    if (core.articleGestures?.acceptsHandoffInput() === false) return;
-    const shown = core.navigationStack.layerPage(this);
-    core.imageViewer?.open(image, {
-      shown,
-      root: () => (this.el.isConnected ? this.el : core.view.mainDisplay).querySelector('#mainContainer')
-    });
   }
 }

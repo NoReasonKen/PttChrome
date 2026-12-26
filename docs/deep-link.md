@@ -143,7 +143,7 @@ reset()       ← App.onClose：清 pending、_loggedIn 與等待中的 _afterPa
   命令或重讀中的文章有自己的結束，就以它為準，兩邊只出一則訊息。
 - **那一頁離不開（PTT 沒回應）就放棄連結**：一則訊息（`deepLink_notOpened`），之後不會自己跳。
   頁面依自己的規則回到畫面上或把下面那一頁還回來。操作失敗後被拿住的文章只收重新整理
-  （`article_hold.js`），連結也一樣：提示先下拉重新整理再點一次（`deepLink_heldArticle`），不送鍵。
+  （`article_hold.js`），連結也一樣：提示先重新整理再點一次（`deepLink_heldArticle`），不送鍵。
 - 沒有 PTT 畫面的 sheet（PTT 已離開的操作說明、讀完的看板資訊）由 `_dispatch` 收掉，與瀏覽歷史
   進來的連結（`history_back_guard.onLink`）一致。
 - 登入偵測掛 `termBuf` 的 `screenSettled`，**不是**接進 AutoLogin：手動登入不經過它。

@@ -118,7 +118,7 @@ LogoutSession.prototype = {
     this.opHint = '';
     // Over an easy-reading article the article stays, held (#209).
     const text = '登出失敗：' + msg;
-    if (this._core?.articleHold?.fail('logout', { reason: msg, text: text + '，下拉重新整理以重試。', parked: true })) return;
+    if (this._core?.articleHold?.fail('logout', { reason: msg, text: text + '，重新整理以重試。', parked: true })) return;
     this._hint(text + '（已停在原生畫面，可手動操作）', 6000, HINT_ERROR);
   },
 

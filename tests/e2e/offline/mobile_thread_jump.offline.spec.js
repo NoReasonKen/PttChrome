@@ -177,7 +177,7 @@ test('a far jump PTT never answers keeps the source article; pull-to-refresh pre
     window.__stubWSSent = data => (data.includes('S') && !window.__answerSearch ? window.__keys.push(data) : reply(data));
   });
   await jump(page, ']');
-  await expectArticleHeld(page, { message: ['無法前往同主題文章，下拉重新整理以重試。', 'Could not go to the same-thread article. Pull down to refresh and retry.'], source: 'threadJump', text: body(600) });
+  await expectArticleHeld(page, { message: ['無法前往同主題文章，重新整理以重試。', 'Could not go to the same-thread article. Refresh to retry.'], source: 'threadJump', text: body(600) });
   await expect(page.locator('#mobileAppBar .mobileAppBarTitle')).toHaveText('Re: ' + THREAD);
   const before = await keyCount(page);
   await ptt.sendKey(page, 'ArrowDown');

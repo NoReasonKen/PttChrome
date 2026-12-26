@@ -355,7 +355,7 @@
     "message": "這篇文章不是動畫：PTT 在問要用多快的速度把它當傳統動畫逐頁播放。離開即回到文章。"
   },
   "articleMovie_lost": {
-    "message": "播放動畫時 PTT 離開了文章：下拉重新整理。"
+    "message": "播放動畫時 PTT 離開了文章，請重新整理。"
   },
   "pollResults_title": {
     "message": "投票結果"
@@ -406,7 +406,7 @@
     "message": "讀不到文章資訊"
   },
   "postInfo_failedArticle": {
-    "message": "讀不到文章資訊：下拉重新整理以重試。"
+    "message": "讀不到文章資訊：重新整理以重試。"
   },
   "boardInfo_title": {
     "message": "看板資訊"
@@ -1449,13 +1449,13 @@
     "message": "目前沒有上線的好友"
   },
   "list_pageBeforeTimeout": {
-    "message": "PTT 沒有回應，前面的文章還沒讀到，下拉重新整理以重試"
+    "message": "PTT 沒有回應，前面的文章還沒讀到，重新整理以重試"
   },
   "list_unopenable": {
     "message": "這篇文章無法開啟（已刪除、已鎖定或在黑名單中）"
   },
   "list_articleNotLocated": {
-    "message": "PTT 列表中暫時找不到這篇文章，下拉更新可重試"
+    "message": "PTT 列表中暫時找不到這篇文章，重新整理以重試"
   },
   "list_articleTwins": {
     "message": "有兩篇作者、標題完全相同的文章，無法判斷是哪一篇"
@@ -1776,7 +1776,7 @@
     "message": "切換文章失敗：{0}"
   },
   "openRow_failedHeld": {
-    "message": "切換文章失敗：{0}，下拉重新整理以重試。"
+    "message": "切換文章失敗：{0}，重新整理以重試。"
   },
   "openRow_searchNotRepeated": {
     "message": "切換文章失敗：PTT 已離開這份搜尋結果，也無法重新搜尋"
@@ -2006,18 +2006,18 @@
   "stack_commentSourceUnverified": { "message": "無法確認原文，推文未送出" },
   "stack_commentNotSent": { "message": "PTT 尚未就緒，推文未送出" },
   "stack_actionNotRun": { "message": "PTT 尚未就緒，操作未執行" },
-  "stack_pttNotFollowing": { "message": "PTT 沒有跟著回到這一頁，下拉更新可重試" },
+  "stack_pttNotFollowing": { "message": "PTT 沒有跟著回到這一頁，重新整理以重試" },
   "stack_pttNotFollowingNoRetry": { "message": "PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
   "stack_markReadNotRun": { "message": "PTT 尚未就緒，標記已讀未執行" },
   "stack_lostAction": { "message": "剛才的操作未執行" },
   "stack_lostComment": { "message": "推文未送出" },
   "stack_lostMarkRead": { "message": "標記已讀未執行" },
-  "stack_pttSilentLost": { "message": "PTT 沒有回應，{0}，下拉可重試" },
+  "stack_pttSilentLost": { "message": "PTT 沒有回應，{0}，重新整理以重試" },
   "stack_pttSilentLostNoRetry": { "message": "PTT 沒有回應，{0}，可繼續返回上一頁" },
-  "stack_pttNotFollowingLost": { "message": "PTT 沒有跟著回到這一頁，{0}，下拉可重試" },
+  "stack_pttNotFollowingLost": { "message": "PTT 沒有跟著回到這一頁，{0}，重新整理以重試" },
   "stack_pttNotFollowingLostNoRetry": { "message": "PTT 沒有跟著回到這一頁，{0}，可繼續返回上一頁" },
   "mailJump_emptyNoRoute": { "message": "信箱裡沒有信；PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
-  "mailJump_emptyNotReturned": { "message": "信箱裡沒有信，PTT 沒有回到這一頁；下拉重新整理會顯示 PTT 目前的頁面" },
+  "mailJump_emptyNotReturned": { "message": "信箱裡沒有信，PTT 沒有回到這一頁；重新整理會顯示 PTT 目前的頁面" },
   "articleShortcutDrawer_title": {
     "message": "文章捷徑"
   },
@@ -2027,19 +2027,19 @@
   "articleShortcutSearch_busy": { "message": "搜尋或返回原文章中，請稍候…" },
   "threadJump_busy": { "message": "正在前往同主題文章，請稍候…" },
   "backPause_busy": { "message": "正在返回列表，請稍候…" },
-  "threadJump_failed": { "message": "無法前往同主題文章，下拉重新整理以重試。" },
+  "threadJump_failed": { "message": "無法前往同主題文章，重新整理以重試。" },
   "headerlessReopen_busy": { "message": "正在讀取文章資訊，請稍候…" },
-  "headerlessReopen_failed": { "message": "無法讀取文章資訊，下拉重新整理以重試。" },
+  "headerlessReopen_failed": { "message": "無法讀取文章資訊，重新整理以重試。" },
   "articleResize_busy": { "message": "正在調整閱讀版面，請稍候…" },
-  "articleResize_failed": { "message": "文章未能適應新的畫面尺寸，下拉重新整理以重試。" },
+  "articleResize_failed": { "message": "文章未能適應新的畫面尺寸，重新整理以重試。" },
   "ptt_slow": { "message": "PTT 回應較慢，仍在等待" },
-  "articleHold_keys": { "message": "文章操作失敗：下拉重新整理以重試。" },
+  "articleHold_keys": { "message": "文章操作失敗：重新整理以重試。" },
   "articleHold_unknownScreen": { "message": "無法辨識 PTT 目前的畫面，未重試。" },
-  "articleHold_retryTimeout": { "message": "重新整理逾時，下拉重新整理以重試。" },
-  "articleHold_unpresented": { "message": "PTT 停在無法以好讀呈現的畫面：下拉重新整理以重試。" },
-  "longPush_held": { "message": "長推文未完成：下拉重新整理以重試。" },
-  "composePage_held": { "message": "回文／發文／寄信未完成，草稿還留著：下拉重新整理後再送一次。" },
-  "listResize_failed": { "message": "文章列表未能適應新的畫面尺寸，下拉重新整理以重試。" },
+  "articleHold_retryTimeout": { "message": "重新整理逾時，請再重新整理一次。" },
+  "articleHold_unpresented": { "message": "PTT 停在無法以好讀呈現的畫面：重新整理以重試。" },
+  "longPush_held": { "message": "長推文未完成：重新整理以重試。" },
+  "composePage_held": { "message": "回文／發文／寄信未完成，草稿還留著：重新整理後再送一次。" },
+  "listResize_failed": { "message": "文章列表未能適應新的畫面尺寸，重新整理以重試。" },
   "articleShortcutSearch_results": { "message": "同作者搜尋結果；返回可回到原文章。" },
   "articleShortcutSearch_empty": { "message": "找不到符合條件的文章，已返回原文。" },
   "articleShortcutSearch_failed": { "message": "無法確認目前畫面，已停止文章搜尋。" },
@@ -2142,7 +2142,7 @@
     "message": "找不到文章 {0}，列表維持原位"
   },
   "aidJump_unanswered": {
-    "message": "跳至 {0} 失敗，列表維持原位，下拉重新整理以重試"
+    "message": "跳至 {0} 失敗，列表維持原位，重新整理以重試"
   },
   "aidJump_failed": {
     "message": "跳至 {0} 失敗，列表維持原位"
@@ -2474,7 +2474,7 @@
     "message": "PTT 沒有回應，連結的文章沒有開啟，請再點一次連結"
   },
   "deepLink_heldArticle": {
-    "message": "連結的文章沒有開啟：請先下拉重新整理這篇文章，再點一次連結"
+    "message": "連結的文章沒有開啟：請先重新整理這篇文章，再點一次連結"
   },
   "alert_deepLinkHandoffText": {
     "message": "你已經有一個登入好的 PTT 分頁，這篇文章已交給它開啟，請切換過去。"

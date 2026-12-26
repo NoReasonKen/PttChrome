@@ -715,10 +715,10 @@ describe('Operation that reopens the article', () => {
 describe('Failure messages', () => {
   test.each(['threadJump_failed', 'headerlessReopen_failed', 'articleResize_failed', 'articleHold_keys', 'articleHold_retryTimeout',
     'articleHold_unpresented'])(
-    '%s offers pull-to-refresh and never the native screen', key => {
+    '%s asks for a refresh and never the native screen', key => {
       expect(zh_TW[key].message).not.toMatch(/原生/);
-      expect(zh_TW[key].message).toMatch(/下拉重新整理以重試/);
+      expect(zh_TW[key].message).toMatch(/重新整理(以重試|一次)/);
       expect(en_US[key].message).not.toMatch(/native/i);
-      expect(en_US[key].message).toMatch(/pull down to refresh/i);
+      expect(en_US[key].message).toMatch(/refresh (to retry|once more)/i);
     });
 });

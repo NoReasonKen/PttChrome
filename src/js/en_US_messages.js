@@ -339,7 +339,7 @@ export const en_US = {
     "message": "This article is not an animation: PTT asks for a speed to page through it as a classic animation. Leave to go back to the article."
   },
   "articleMovie_lost": {
-    "message": "PTT left the article while the animation played: pull down to refresh."
+    "message": "PTT left the article while the animation played. Please refresh."
   },
   "pollResults_title": {
     "message": "Poll results"
@@ -390,7 +390,7 @@ export const en_US = {
     "message": "Could not read the article information"
   },
   "postInfo_failedArticle": {
-    "message": "Could not read the article information: pull down to refresh and retry."
+    "message": "Could not read the article information: refresh to retry."
   },
   "boardInfo_title": {
     "message": "Board information"
@@ -1434,13 +1434,13 @@ export const en_US = {
     "message": "No friends online"
   },
   "list_pageBeforeTimeout": {
-    "message": "PTT did not answer with the articles before these. Pull down to refresh and retry."
+    "message": "PTT did not answer with the articles before these. Refresh to retry."
   },
   "list_unopenable": {
     "message": "This article can't be opened (deleted, locked or blacklisted)"
   },
   "list_articleNotLocated": {
-    "message": "Couldn't find this article in PTT's list right now. Pull down to refresh to retry"
+    "message": "Couldn't find this article in PTT's list right now. Refresh to retry"
   },
   "list_articleTwins": {
     "message": "Two articles have the same author and title; can't tell which one this is"
@@ -1758,7 +1758,7 @@ export const en_US = {
     "message": "Switching posts failed: {0}"
   },
   "openRow_failedHeld": {
-    "message": "Switching posts failed: {0}. Pull down to refresh and try again."
+    "message": "Switching posts failed: {0}. Refresh to retry."
   },
   "openRow_searchNotRepeated": {
     "message": "Switching posts failed: PTT has left these search results and could not run the search again"
@@ -1991,18 +1991,18 @@ export const en_US = {
   "stack_commentSourceUnverified": { "message": "Could not verify the original article; the comment was not sent" },
   "stack_commentNotSent": { "message": "PTT was not ready; the comment was not sent" },
   "stack_actionNotRun": { "message": "PTT was not ready; the action was not run" },
-  "stack_pttNotFollowing": { "message": "PTT did not follow to this page. Pull down to refresh to retry" },
+  "stack_pttNotFollowing": { "message": "PTT did not follow to this page. Refresh to retry" },
   "stack_pttNotFollowingNoRetry": { "message": "PTT did not follow to this page; you can keep going back" },
   "stack_markReadNotRun": { "message": "PTT was not ready; nothing was marked read" },
   "stack_lostAction": { "message": "your last action was not run" },
   "stack_lostComment": { "message": "the comment was not sent" },
   "stack_lostMarkRead": { "message": "nothing was marked read" },
-  "stack_pttSilentLost": { "message": "PTT did not answer; {0}. Pull down to refresh to retry" },
+  "stack_pttSilentLost": { "message": "PTT did not answer; {0}. Refresh to retry" },
   "stack_pttSilentLostNoRetry": { "message": "PTT did not answer; {0}, and you can keep going back" },
-  "stack_pttNotFollowingLost": { "message": "PTT did not follow to this page; {0}. Pull down to refresh to retry" },
+  "stack_pttNotFollowingLost": { "message": "PTT did not follow to this page; {0}. Refresh to retry" },
   "stack_pttNotFollowingLostNoRetry": { "message": "PTT did not follow to this page; {0}, and you can keep going back" },
   "mailJump_emptyNoRoute": { "message": "The mailbox is empty; PTT did not follow to this page, you can keep going back" },
-  "mailJump_emptyNotReturned": { "message": "The mailbox is empty, and PTT did not return to this page. Pull down to refresh to show PTT's current page" },
+  "mailJump_emptyNotReturned": { "message": "The mailbox is empty, and PTT did not return to this page. Refresh to show PTT's current page" },
   "articleShortcutDrawer_title": {
     "message": "Article shortcuts"
   },
@@ -2012,19 +2012,19 @@ export const en_US = {
   "articleShortcutSearch_busy": { "message": "Searching or returning to the source article…" },
   "threadJump_busy": { "message": "Going to the same-thread article…" },
   "backPause_busy": { "message": "Returning to the list…" },
-  "threadJump_failed": { "message": "Could not go to the same-thread article. Pull down to refresh and retry." },
+  "threadJump_failed": { "message": "Could not go to the same-thread article. Refresh to retry." },
   "headerlessReopen_busy": { "message": "Reading the article's details…" },
-  "headerlessReopen_failed": { "message": "Could not read the article's details. Pull down to refresh and retry." },
+  "headerlessReopen_failed": { "message": "Could not read the article's details. Refresh to retry." },
   "articleResize_busy": { "message": "Adjusting the reading layout…" },
-  "articleResize_failed": { "message": "The article could not adapt to the new screen size. Pull down to refresh and retry." },
+  "articleResize_failed": { "message": "The article could not adapt to the new screen size. Refresh to retry." },
   "ptt_slow": { "message": "PTT is slow to answer, still waiting" },
-  "articleHold_keys": { "message": "The article operation failed. Pull down to refresh and retry." },
+  "articleHold_keys": { "message": "The article operation failed. Refresh to retry." },
   "articleHold_unknownScreen": { "message": "PTT's current screen could not be recognized; nothing was retried." },
-  "articleHold_retryTimeout": { "message": "The refresh timed out. Pull down to refresh and retry." },
-  "articleHold_unpresented": { "message": "PTT stopped on a screen easy reading cannot show. Pull down to refresh and retry." },
-  "longPush_held": { "message": "The long comment did not finish. Pull down to refresh and retry." },
-  "composePage_held": { "message": "The reply, post or mail did not finish; the draft is kept. Pull down to refresh, then send again." },
-  "listResize_failed": { "message": "The article list could not adapt to the new screen size. Pull down to refresh and retry." },
+  "articleHold_retryTimeout": { "message": "The refresh timed out. Please refresh once more." },
+  "articleHold_unpresented": { "message": "PTT stopped on a screen easy reading cannot show. Refresh to retry." },
+  "longPush_held": { "message": "The long comment did not finish. Refresh to retry." },
+  "composePage_held": { "message": "The reply, post or mail did not finish; the draft is kept. Refresh, then send again." },
+  "listResize_failed": { "message": "The article list could not adapt to the new screen size. Refresh to retry." },
   "articleShortcutSearch_results": { "message": "Same-author search results. Back returns to the source article." },
   "articleShortcutSearch_empty": { "message": "No matching articles. Returned to the source article." },
   "articleShortcutSearch_failed": { "message": "Article search stopped because the current screen could not be verified." },
@@ -2127,7 +2127,7 @@ export const en_US = {
     "message": "No article {0} here; the list stays where it was"
   },
   "aidJump_unanswered": {
-    "message": "Could not jump to {0}; the list stays where it was. Pull to refresh to retry"
+    "message": "Could not jump to {0}; the list stays where it was. Refresh to retry"
   },
   "aidJump_failed": {
     "message": "Could not jump to {0}; the list stays where it was"
@@ -2459,7 +2459,7 @@ export const en_US = {
     "message": "PTT did not answer, so the linked article was not opened. Tap the link again."
   },
   "deepLink_heldArticle": {
-    "message": "The linked article was not opened. Pull down to refresh this article first, then tap the link again."
+    "message": "The linked article was not opened. Refresh this article first, then tap the link again."
   },
   "alert_deepLinkHandoffText": {
     "message": "You already have a logged-in PTT tab; the article was handed to it. Please switch to that tab."

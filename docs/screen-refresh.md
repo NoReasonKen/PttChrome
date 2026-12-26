@@ -67,7 +67,7 @@ goes on answering (`docs/easy-reading-list.md` 7b).
   `target()` returns `{ kind: 'revealed' }`, and all three entry points work as usual (the handoff's modal gate does not block pulling down, and F5 is caught first by `term_view`'s
   keydown). This refresh is recorded as the handoff's pending action (`refreshWhenReady`, replacing any click or menu action remembered before), with the progress bar showing;
   once the real screen takes over, `refresh()` runs again (cooldown and busy checks as usual), and a real list is not aligned to the layer's reading position but stays where PTT is (an article keeps the layer's position).
-  When the handoff times out, the action is dropped, and the message that PTT did not follow says so too: 「PTT 沒有回應，剛才的操作未執行，下拉可重試」 ("PTT did not answer; your last action was not run. Pull down to refresh to retry").
+  When the handoff times out, the action is dropped, and the message that PTT did not follow says so too: 「PTT 沒有回應，剛才的操作未執行，重新整理以重試」 ("PTT did not answer; your last action was not run. Refresh to retry").
   A layer PTT did not follow (#346, `NavigationStack.stalledLayer`) is retried instead (#347): the refresh brings PTT to the layer's page address (`Handoff.retry`, `AidNavigation.startBring`, the page route), then remembers the refresh as above and runs it on the real page. No address or a route that does not arrive keeps the layer with its message.
 - A list held after a failed check ([#158](https://github.com/NoReasonKen/PttChrome/issues/158), `docs/easy-reading-list.md` N8): `target()` returns `{ kind: 'list-retry' }` before
   reading the screen, and the session's `retry()` repaints PTT's screen (`\f`) and presents the list again from it; a retry that times out fails again with 「重新整理逾時」.
@@ -75,7 +75,7 @@ goes on answering (`docs/easy-reading-list.md` 7b).
   `target()` returns `{ kind: 'article-retry' }`, which the busy check does not drop (keys wait during the hold, the refresh does not). `ArticleHold.retry()` reads PTT's screen
   as `refreshTargetOf` does: an article is reopened by the article refresh (reading position restored), a list or the home dashboard is presented in easy reading (an article list
   engages the list session when the hold could not park it, as after a resize), an article the refresh cannot name (one without a header) is presented as shown and repainted (`\f`), whose settle reads its
-  identity again (a gem item, #325, is recognised by gem.c's pager, whose footer never offers 回應, when the hold or its operation started over one, and is read over its directory again, `list_session.noteGemRoute`) (a repaint that times out holds again with 「重新整理逾時，下拉重新整理以重試。」), and a screen neither can read keeps the hold with 「無法辨識 PTT 目前的畫面，未重試。」 and a bug event, sending nothing.
+  identity again (a gem item, #325, is recognised by gem.c's pager, whose footer never offers 回應, when the hold or its operation started over one, and is read over its directory again, `list_session.noteGemRoute`) (a repaint that times out holds again with 「重新整理逾時，請再重新整理一次。」), and a screen neither can read keeps the hold with 「無法辨識 PTT 目前的畫面，未重試。」 and a bug event, sending nothing.
 - An article whose reading on stopped because PTT went silent (#446, `EasyReading.readingStopped`): `target()` returns `{ kind: 'article-read-on' }`, and the refresh asks PTT again for
   the page that did not come (`EasyReading.readOn`, `docs/easy-reading.md`) instead of opening the article again: what is loaded and the reading position stay.
 - Once a list refresh (article list or board list) is sent, it spends that list's live layer (`NavigationStack.spend('refresh', list)`,
@@ -100,7 +100,7 @@ The steps live in `src/js/list_refresh.js` (`listRefreshSteps`) and run as one f
 list until it lands, never 分類看板 on the way, and the App Bar and toolbar keep the list's (`BoardListSession.hidesFrames`). Steps compute their keys when reached, skip or stop
 (`src/js/serialized_step.js`); the board note skip stands down while the refresh is in flight and the refresh answers announcements itself.
 
-A refresh that stops or times out after the `←` holds the list with its message and 「，下拉重新整理以重試」 (`BoardListSession.leavingForRefresh`):
+A refresh that stops or times out after the `←` holds the list with its message and 「，重新整理以重試」 (`BoardListSession.leavingForRefresh`):
 - a pull runs the steps again from where PTT is (from 分類看板 without the `←`; from 即時熱門看板 with it);
 - Back reveals 分類看板's layer when PTT shows it: PTT is asked only to redraw (`\f`, not `←`, which would leave 分類看板 for the main menu), and that layer resumes
   (`BoardListSession.leavesHeldToParent`). Elsewhere Back stays with the held list until a pull.
@@ -140,6 +140,8 @@ pref `refreshMinIntervalSec` (5 seconds by default, 0 = no limit), counted only 
 - **Pull-to-refresh** (`pull_refresh.js`): starts only on `core.mobile`, outside selection mode, with no modal, on a screen that can be refreshed, and when the scroll
   viewport under the touch point is already at the top; it listens passively and never calls `preventDefault`; offset damping 0.5, threshold 64px, maximum 96px; it takes effect on release,
   and pulling back or turning horizontal cancels it.
+  A message that asks for a refresh never names this pull (「重新整理以重試」): a pull works only at the top of a page, so the words must also lead
+  to the toolbar's 「重整」 (`tests/unit/refresh_wording.test.js`).
 - **This is an exception to the "never simulate native system behaviour" principle (`docs/mouse.md` 「手勢與瀏覽器返回」, "Gestures and browser Back")**, justified point by point against that rule:
   1. There is no entry point to hook into: Chrome's pull-to-refresh can only reload the whole page, which disconnects and logs in again; the page learns nothing of "the user pulled",
      and cannot replace the result;

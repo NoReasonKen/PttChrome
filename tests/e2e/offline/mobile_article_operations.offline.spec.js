@@ -108,7 +108,7 @@ test.describe('operations over an easy-reading article', () => {
     });
     expect(await page.evaluate(() => window.__app.longPush.startPreflight({}))).toBe(true);
     await expectArticleHeld(page, {
-      message: ['長推文未完成：下拉重新整理以重試。', 'The long comment did not finish. Pull down to refresh and retry.'],
+      message: ['長推文未完成：重新整理以重試。', 'The long comment did not finish. Refresh to retry.'],
       source: 'longPush', text: body(600)
     });
     expectArticleEveryFrame(await stopFrames(page));
@@ -139,7 +139,7 @@ test.describe('operations over an easy-reading article', () => {
     expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(true);
     await expect(page.locator('[data-stack-layer]').first()).toContainText(body(600));
     expect(await page.evaluate(() => window.__wentNative)).toBe(false);
-    expect(await page.evaluate(() => window.__hints.at(-1))).toMatch(/^AID 跳文失敗：.*，下拉重新整理以重試。$/);
+    expect(await page.evaluate(() => window.__hints.at(-1))).toMatch(/^AID 跳文失敗：.*，重新整理以重試。$/);
     expect(await page.evaluate(() => window.__bugs)).toEqual([expect.objectContaining({ source: 'aidNavigation' })]);
     expectArticleEveryFrame(await stopFrames(page));
     expect(await guardHits(page)).toEqual([]);
@@ -153,7 +153,7 @@ test.describe('operations over an easy-reading article', () => {
     // ← leaves the article to the list, where this board has no way out.
     await expect.poll(() => page.evaluate(() => window.__app.logout.active), { timeout: 15000 }).toBe(false);
     expect(await page.evaluate(() => window.__app.articleHold.held)).toBe(true);
-    expect(await page.evaluate(() => window.__hints.at(-1))).toMatch(/^登出失敗：.*，下拉重新整理以重試。$/);
+    expect(await page.evaluate(() => window.__hints.at(-1))).toMatch(/^登出失敗：.*，重新整理以重試。$/);
     expect(await page.evaluate(() => window.__wentNative)).toBe(false);
     await expect(page.locator('[data-stack-layer]').first()).toContainText(body(600));
     expectArticleEveryFrame(await stopFrames(page));

@@ -2,5 +2,6 @@ src/js/image_viewer.js
 src/js/stack_article_layer.js
 src/js/stack_handoff.js
 src/js/stack_home_layer.js
+src/js/stack_reading_layer.js
 
 tests/e2e/offline/mobile_stack_revealed_controls.offline.spec.js

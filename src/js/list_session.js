@@ -1103,8 +1103,8 @@ const INPLACE_KEYS = '=\\]+[-<,.>{}t';
 
 // 切原生時提示語的尾巴：做完就回來。每一處切原生的 hint 都用這一句，不要再各自寫死字串。
 const NATIVE_RESUME_HINT = '（操作完成後自動恢復好讀）';
-const RETRY_HINT = '，下拉重新整理以重試';
-const FAILED_KEY_HINT = '列表操作失敗：下拉重新整理以重試';
+const RETRY_HINT = '，重新整理以重試';
+const FAILED_KEY_HINT = '列表操作失敗：重新整理以重試';
 // PTT's row of the number chosen in a gem directory has another title (#325).
 // The owner of the commands the list session queues: leaving the list
 // releases only these (_cleanup).
@@ -2028,6 +2028,33 @@ ListSession.prototype = {
     this._presented();
     this._maybeFill();
     return true;
+  },
+
+  // A page of its own lies over the list (#546) while PTT runs its keys: the
+  // list paints, reads ahead and resumes nothing, also once PTT shows it
+  // again, until pageRelease. The page answers screenPageHolding meanwhile
+  // (input_page.js), or a pager it reads would count as an article opened. A
+  // hold begun again keeps the list first held.
+  pageHold: function() {
+    this.beginExternalNavigation();
+  },
+
+  // The page left, with PTT on the list (standsOn): the list goes on with the
+  // rows, place and selection it was left with, or with those of the layer a
+  // Back shows of it.
+  pageRelease: function() {
+    recordFor(this._core).releaseExternal({ landed: true, unchanged: true });
+  },
+
+  // Whether the settled screen (TermBuf.whenSettled) is PTT's list of `board`,
+  // so a page over that list has no way to go before pageRelease. PTT in
+  // search results does not stand on the full list (`selectMode` false): the
+  // list would take the results for its rows. The full list under results
+  // does, as after any Back to results PTT left: their search runs again.
+  standsOn: function({ board, selectMode }) {
+    const facts = this._collectFacts(null);
+    return facts.kind === 'clean-list' && sameBoard(facts.boardName, board) &&
+      (!!selectMode || listModeOf(facts) !== 'select');
   },
 
   // PTT's page of the board `facts` shows holds ★ rows only and no row of the

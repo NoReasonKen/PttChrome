@@ -516,7 +516,7 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
     on the gem area's board), so the App Bar shows that title and the item stacks over its directory. Reached by f/b it
     has no row, and the App Bar shows its default title.
   - A step that fails its check holds the article (#193, `article_hold.js`, as for a far same-thread jump in
-    `docs/thread-jump.md`): the message 「無法讀取文章資訊，下拉重新整理以重試。」, a bug event, keys wait, and pull-to-refresh
+    `docs/thread-jump.md`): the message 「無法讀取文章資訊，重新整理以重試。」, a bug event, keys wait, and pull-to-refresh
     retries from what PTT shows. On the article itself, it is presented and repainted, and the failed article is tried again
     on that settle. The native screen never shows.
   - Guarded by `tests/e2e/offline/mobile_headerless_article.offline.spec.js`, `tests/unit/headerless_reopen.test.js` and
@@ -524,7 +524,7 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
 - **Operations over the article** (#209): copying the article's link (`Q`), a long comment, a jump by article code and
   logging out drive PTT through native screens. `ArticleHold.run(source)` keeps the article on screen meanwhile (every
   grid frame, the list on the way included, is held) with its bars ("The page's bars during a run", above); `done` lands back at the reading position,
-  `fail` holds the article with the cause, as above. A failed logout keeps the article with 「登出失敗：…，下拉重新整理以重試。」.
+  `fail` holds the article with the cause, as above. A failed logout keeps the article with 「登出失敗：…，重新整理以重試。」.
   Replying runs the same way from the compose page (#208, `docs/compose.md`). Guarded by `tests/e2e/offline/mobile_article_operations.offline.spec.js` and
   `tests/unit/article_hold.test.js`.
 - **無返回鍵**（使用者定案）。AID 跳文的「返回原文」不屬 App Bar：是浮在 App Bar 正下方置中的 `components/AidBackButton`（桌機共用，見 `docs/easy-reading.md`「返回原文」UI）；**不可放底部**（會被工具列蓋掉，回歸守 `mobile_app_bar.offline.spec.js`）。事件規則同工具列（mousedown preventDefault＋stopPropagation）。z-index 150（低於 Mantine overlay 200）。
@@ -565,14 +565,18 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
 
 ## Phase 9：Bottom sheet（`components/MobileSheet`，Mantine Drawer position bottom）
 
-Menu-item touches keep the action pressed initially, even if an entrance animation
-moves another item under the finger before Chromium synthesizes its click.
+The control under the finger when it goes down is the one that runs, in every
+sheet: menu items, buttons, links, labels (the search kinds) and checkboxes. The
+200 ms slide in, or contents that arrive meanwhile (a Pixiv result), can move
+another control under a still finger before Chromium synthesizes its click.
 `MobileSheet` preserves ordinary native activation and redirects only a mismatched
-touch click to the original connected, enabled item. Movement beyond 10 CSS pixels,
-pointer cancellation or another contact cancels the action; a later contact starts
-fresh. It never activates on pointerup, so native scrolling and long-press suppression
-remain in charge. Mouse, keyboard, editable fields and non-menu buttons keep their
-existing behavior. Real-input coverage lives in `mobile_sheet_tap.offline.spec.js`.
+touch click to the original connected, enabled control; when that one is disabled
+or gone, nothing runs. Movement beyond 10 CSS pixels, pointer cancellation or
+another contact cancels the action; a later contact starts fresh. It never
+activates on pointerup, so native scrolling and long-press suppression remain in
+charge. Mouse, keyboard and text fields keep their existing behavior, and so does a
+touch that goes down between controls. Real-input coverage lives in
+`mobile_sheet_tap.offline.spec.js`.
 
 Sheet contents restore terminal focus after they unmount, including after an exit
 animation. Restoring on close alone can leave focus on the outgoing input until
