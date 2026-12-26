@@ -1,6 +1,7 @@
 # An article opened, read in page by page, read from its end, left and reopened at the same
 # row.
 src/js/easy_reading.js
+src/js/pager_join.js
 src/js/reading_record.js
 
 tests/e2e/offline/back_pause.offline.spec.js
