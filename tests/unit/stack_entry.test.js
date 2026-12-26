@@ -1,10 +1,14 @@
 // @unit-env browser
+import { noTransitions } from './helpers/no_transitions';
 import { StackEntry } from '../../src/js/stack_entry';
 import { PAGE } from '../../src/js/page_stack';
 import { OpenOwner } from '../../src/js/open_owner';
 import { PttLine, SILENCE_MS } from '../../src/js/ptt_line';
 
 let mounted;
+
+// Vitest runs the function returned after each test.
+beforeEach(() => noTransitions());
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => {

@@ -197,7 +197,7 @@ Until then:
   It is remembered like any tap on a revealed page, also when PTT never answers.
 - A long press, a scroll, a pull to refresh, the toolbar, the keypad and physical keys work on the revealed page.
   A menu opened there does not hold up PTT's Back.
-  The App Bar is the exception: it still belongs to the page left and slides away with it.
+  The App Bar is the exception: it still belongs to the page left and slides away with it, until the last of it is off the screen, also when a busy phone draws the slide late ([#543](https://github.com/NoReasonKen/PttChrome/issues/543)).
 - Another swipe right, or another Back, leaves the revealed page for the page below it.
   The first page left stays on top until it is off the screen.
 - Taps and long presses on the page sliding away do nothing.
@@ -423,6 +423,8 @@ What PTT's Back waits for (the slide, an open still settling, PTT's screen) is a
 A deleted search source kept shown is `stack_kept_source.js`.
 Each lower page is a live layer: `stack_list_layer.js` renders an article list's or a board list's last frame with a second instance of the screen renderer, and `stack_home_layer.js` renders the home dashboard a second time over its controller's state.
 A page raised over the one beneath it is a `SlidingPage` (`sliding_page.js`), which slides by itself or, held, only follows a finger: `StackEntry` (an opening page) and `OpeningPage` (`opening_page.js`, the article a next article opens on, with its covers) hand their surfaces to the exit as a Back leaves them (`ArticleGestures._leaveDragged`, #455).
+What follows a slide runs through `afterTransition` (`transition_end.js`, #543), never by a timer of the slide's length alone: a transition starts with the first frame painted after it is set, so on a busy phone that timer can be due while the page still shows on its way.
+A slide still under way then is waited for, 360 ms at most; one that never ends is put at its end.
 The search sheet's board search at home (`board_search_bridge.js`) holds that copy as the pending page from the sheet's opening (`ArticleGestures.holdHomeLayer`) and, as the reader submits, names the board and starts the entry with the open's `OpenOwner` (`enterHomeLayer`, #452); once PTT's prompt is gone the board-search hold (#190) ends at once, handing the screen to the entry instead of waiting for the list.
 The copy made from the sheet's effect renders in a later task, since React cannot render from an effect.
 A list layer keeps its page in one object (`stack_list_page.js`): the frame it renders, the article list session's own page and the articles read above it; the real list takes the page over from there on Back.

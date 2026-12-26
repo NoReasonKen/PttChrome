@@ -490,8 +490,8 @@ test.describe("手機：用力往上甩開下一篇", () => {
 
   // The veil fades over the new article, drawn under it: a swipe whose
   // finger lands then scrolls the article from its first move (the veil
-  // takes no touch once the article is there). The fade's end is held (its
-  // timer stopped) so the finger lands inside it.
+  // takes no touch once the article is there). The fade's end is held (what
+  // follows it given up) so the finger lands inside it.
   test("遮罩淡出中落下的手指 ⇒ 第一下就捲動新文章", async ({ page }) => {
     const at = await setup(page);
     await scrollToEnd(page);
@@ -504,7 +504,7 @@ test.describe("手機：用力往上甩開下一篇", () => {
           const step = () => {
             const v = document.getElementById("nextArticleVeil");
             if (v && !v.hidden && v.hasAttribute("data-leaving")) {
-              clearTimeout(window.__app.nextArticle._veilFade);
+              window.__app.nextArticle._veilFade();
               return resolve(true);
             }
             requestAnimationFrame(step);

@@ -16,6 +16,7 @@ const { SLIDE_MS, holdSlides, slideHeld, releaseSlides } = require('../helpers/h
 const { recordHints, recordedHints, recordKeys } = require('../helpers/stack_routes');
 const ptt = require('../helpers/ptt');
 const { bootThreadBoard, listActive } = require('../helpers/thread_jump');
+const { lateSlides, lateSlideCount } = require('../helpers/late_slide');
 
 const BOARD = 'Topics';
 const WORLD = { kind: 'class', rows: [BOARD, 'Other', 'Third'], boardSize: 30, latency: 30 };
@@ -353,13 +354,10 @@ test('two Backs, then a tap, all during the slide: the tap opens its row on the 
   await noHints(page);
 });
 
-test('the App Bar sliding away stays the one of the page left; the toolbar is the revealed page\'s', async ({ page }) => {
-  await LIST.boot(page);
-  const bar = page.locator('#mobileAppBar .mobileAppBarTitle');
-  const left = await bar.textContent();
+// Each title painted on the App Bar on its way, with how much of it showed.
+async function recordSlidingBars(page) {
   await installPaintedFrameProbe(page);
   await page.evaluate(() => {
-    // Each title painted on the bar on its way, with how much of it showed.
     const seen = window.__bars = {};
     window.__paintedFrame.add(() => {
       const bar = document.getElementById('mobileAppBar');
@@ -369,14 +367,36 @@ test('the App Bar sliding away stays the one of the page left; the toolbar is th
       if (shows > 0) seen[title.textContent] = Math.max(seen[title.textContent] || 0, shows);
     });
   });
+}
+const slidingBars = page => page.evaluate(() => window.__bars);
+
+test('the App Bar sliding away stays the one of the page left; the toolbar is the revealed page\'s', async ({ page }) => {
+  await LIST.boot(page);
+  const bar = page.locator('#mobileAppBar .mobileAppBarTitle');
+  const left = await bar.textContent();
+  await recordSlidingBars(page);
   await backHeld(page);
   await expect(page.locator('#mobileToolbar [data-key="__end"]')).toBeEnabled();
   await expect(page.locator('.stackUnderlayTitle')).toContainText(BOARD);
   await releaseSlides(page);
   await releasePtt(page);
   await settled(page);
-  expect(await page.evaluate(() => window.__bars)).toEqual({ [left]: expect.any(Number) });
+  expect(await slidingBars(page)).toEqual({ [left]: expect.any(Number) });
   await expect(bar).toContainText(BOARD);
+});
+
+test('the slide ends late, as on a busy phone: the App Bar stays the one of the page left until it is gone', async ({ page }) => {
+  await LIST.boot(page);
+  const bar = page.locator('#mobileAppBar .mobileAppBarTitle');
+  const left = await bar.textContent();
+  await recordSlidingBars(page);
+  await lateSlides(page);
+  await androidBack(page);
+  await expect(bar).toContainText(BOARD);
+  await settled(page);
+  expect(await lateSlideCount(page), 'the slide came late').toBeGreaterThan(0);
+  expect(await slidingBars(page)).toEqual({ [left]: expect.any(Number) });
+  expect(await pttWhere(page)).toMatchObject({ surface: 'articleList', board: BOARD });
 });
 
 test('a comment bar always open under the article goes as Back is made: the row it covered takes the tap', async ({ page }) => {

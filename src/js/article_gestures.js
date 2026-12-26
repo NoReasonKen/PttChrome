@@ -9,7 +9,8 @@ import { ArticleHorizontalGesture, ARTICLE_TAP_SLOP } from './article_horizontal
 import { PAGE } from './page_stack';
 import { StackEntry } from './stack_entry';
 import { OpeningPage, raiseCovers } from './opening_page';
-import { createUnderlay, holdSurfaces, raiseSurfaces, releaseSurfaces, paintSurfaces, slideDuration, freezeScroll, pageArea, screenBox } from './stack_motion';
+import { createUnderlay, holdSurfaces, raiseSurfaces, releaseSurfaces, paintSurfaces, slideSurfaces, slideDuration, freezeScroll, pageArea, screenBox } from './stack_motion';
+import { afterTransition } from './transition_end';
 import { STACK_NOTICE_MS, FrozenScreenLayer } from './stack_layer';
 import { cloneRow } from './comment_parse';
 import { isMainMenuRow } from './page_route';
@@ -52,7 +53,9 @@ export class ArticleGestures {
     this.root = null;
     this.panel = null;
     this.frame = null;
-    this.timer = null;
+    // Each slide under way gives up what follows it when called, and is null
+    // otherwise (afterTransition). The drawer's:
+    this.drawerSlide = null;
     this.suppressClickUntil = 0;
     // The contact on a page that Back has left, on it when a Back key left
     // it (leaveHeld) or made while it slides away: it acts on nothing, and
@@ -64,7 +67,7 @@ export class ArticleGestures {
     // slides back (#455, opening_page.js); null otherwise.
     this.opening = null;
     // The slide of the page left, away or back into place, until it ends.
-    this.exitTimer = null;
+    this.exitSlide = null;
     // The next article's veil slides with a held article's exit (#361).
     this.exitVeil = false;
     // The open a Back left while its page loaded (#450, open_owner.js), from
@@ -89,7 +92,7 @@ export class ArticleGestures {
     // That screen, frozen on the login page as it leaves.
     this.frozenLogin = null;
     // Until the login page has slid in over the kept page (_loginCovers).
-    this.loginCoverTimer = null;
+    this.loginSlide = null;
     // That page slides away after the login.
     this.loginLeaves = false;
     // The page revealed during a handoff, being swiped away over the page a
@@ -325,7 +328,7 @@ export class ArticleGestures {
   // The surfaces of a page on its way out by itself, or null: the one a Back
   // left, or a loading page whose open failed or was given up.
   _slidingOut() {
-    if (this.stack.handingOff && this.exitTimer != null) return this.exitSurfaces;
+    if (this.stack.handingOff && this.exitSlide) return this.exitSurfaces;
     return this.entry?.leaving && !this.entry.held ? this.entry.surfaces : null;
   }
 
@@ -539,11 +542,11 @@ export class ArticleGestures {
     const surfaces = [...raiseSurfaces([this.exitUnderlay]), ...raiseSurfaces([layer.el])];
     // The layer paints over its own App Bar's underlay; both stay under the
     // page a Back left while it still slides away.
-    const over = this.exitTimer != null;
+    const over = !!this.exitSlide;
     if (over) this.exitUnderlay.style.zIndex = '3';
     layer.el.style.zIndex = over ? '4' : '153';
     freezeScroll(layer.el);
-    this.layerExit = { layer, below: next?.layer || null, underlay, surfaces, timer: null, release: this.stack.holdSwap() };
+    this.layerExit = { layer, below: next?.layer || null, underlay, surfaces, slide: null, release: this.stack.holdSwap() };
   }
 
   _settleLayerExit(commit) {
@@ -551,15 +554,12 @@ export class ArticleGestures {
     if (!exit) return;
     if (this.frame) cancelAnimationFrame(this.frame);
     this.frame = null;
-    const duration = slideDuration();
-    for (const { node } of exit.surfaces) node.style.transition = `translate ${duration}ms ease-out`;
-    paintSurfaces(exit.surfaces, commit ? window.innerWidth : 0);
-    clearTimeout(exit.timer);
+    exit.slide?.();
     exit.committed = commit;
-    exit.timer = setTimeout(() => {
-      exit.timer = null;
+    exit.slide = slideSurfaces(exit.surfaces, commit ? window.innerWidth : 0, () => {
+      exit.slide = null;
       this._dropLayerExit(commit && this.stack.shownLayer() === exit.layer);
-    }, duration);
+    });
   }
 
   // A committed swipe still sliding away is a Back already made: it counts
@@ -567,7 +567,7 @@ export class ArticleGestures {
   // sliding back is in its place at once.
   _finishLayerExit() {
     const exit = this.layerExit;
-    if (exit?.timer == null) return false;
+    if (!exit?.slide) return false;
     this._dropLayerExit(exit.committed && this.stack.shownLayer() === exit.layer);
     return true;
   }
@@ -578,7 +578,7 @@ export class ArticleGestures {
     const exit = this.layerExit;
     if (!exit) return;
     this.layerExit = null;
-    clearTimeout(exit.timer);
+    exit.slide?.();
     exit.layer.el.removeEventListener('touchmove', this._nativeTouchMove, true);
     releaseSurfaces(exit.surfaces);
     exit.underlay.remove();
@@ -599,12 +599,12 @@ export class ArticleGestures {
     return (this.core.modalShown && !own) || this.core._openModals?.size > own;
   }
 
-  // Stop the pending paint frame and settle timer of the current surface.
+  // Stop the pending paint frame, and what follows the drawer's slide.
   _stopMotion() {
     if (this.frame) cancelAnimationFrame(this.frame);
     this.frame = null;
-    clearTimeout(this.timer);
-    this.timer = null;
+    this.drawerSlide?.();
+    this.drawerSlide = null;
   }
 
   _consume(event) {
@@ -758,7 +758,7 @@ export class ArticleGestures {
     }
     if (this.entry) this.entry.comeBack();
     else {
-      if (!this.exitSurfaces || this.exitTimer != null || this.loginLeaves) return;
+      if (!this.exitSurfaces || this.exitSlide || this.loginLeaves) return;
       this._dropFrozenLogin();
       this.entry = new StackEntry(this.core, null, entry => this._entryEnded(entry), { surfaces: this.exitSurfaces });
       this._updateSwipeable();
@@ -1070,14 +1070,11 @@ export class ArticleGestures {
   }
 
   _slideExit(distance, done) {
-    const duration = slideDuration();
-    for (const { node } of this.exitSurfaces) node.style.transition = `translate ${duration}ms ease-out`;
-    this._paintExit(distance);
-    clearTimeout(this.exitTimer);
-    this.exitTimer = setTimeout(() => {
-      this.exitTimer = null;
+    this.exitSlide?.();
+    this.exitSlide = slideSurfaces(this.exitSurfaces, distance, () => {
+      this.exitSlide = null;
       done();
-    }, duration);
+    });
   }
 
   // Back is made (#459): the page revealed is live from here on, its taps and
@@ -1304,8 +1301,8 @@ export class ArticleGestures {
     if (!this.exitUnderlay) return;
     // A drawer opened on the revealed page owns the motion from then on.
     if (!this.root) this._stopMotion();
-    clearTimeout(this.exitTimer);
-    this.exitTimer = null;
+    this.exitSlide?.();
+    this.exitSlide = null;
     if (!this.stack.handingOff) {
       const layer = this.stack.revealable();
       if (layer?.prepare) layer.prepare();
@@ -1446,7 +1443,7 @@ export class ArticleGestures {
     const duration = slideDuration();
     this.panel.style.transition = `transform ${duration}ms ease-out`;
     this._paint(opened ? window.innerWidth * DRAWER_WIDTH : 0);
-    this.timer = setTimeout(() => this._finishDrawerSettle(opened), duration);
+    this.drawerSlide = afterTransition([this.panel], duration, () => this._finishDrawerSettle(opened));
   }
 
   _finishDrawerSettle(opened) {
@@ -1599,28 +1596,30 @@ export class ArticleGestures {
     }
     this._loginBar(true);
     this._blankTerminal(!on);
-    const duration = slideDuration();
-    for (const { node } of this.exitSurfaces) node.style.transition = `translate ${duration}ms ease-out`;
-    this._paintExit(on ? 0 : window.innerWidth);
     this.core.setModalOpen(MODAL_SOURCE, !on);
-    // Arrived: the live terminal, identical, takes over from the frozen copy.
-    if (on) this.loginCoverTimer = setTimeout(() => { this._dropFrozenLogin(); this._loginCovers(true); }, duration);
-    if (left) setTimeout(() => {
+    const slide = slideSurfaces(this.exitSurfaces, on ? 0 : window.innerWidth, () => {
+      if (on) {
+        // Arrived: the live terminal, identical, takes over from the frozen copy.
+        this._dropFrozenLogin();
+        return this._loginCovers(true);
+      }
       if (!this.stack.loginOnTop()) {
         this._loginBar(false);
         this.loginLeaves = false;
       }
       left();
       this.syncAhead();
-    }, duration);
+    });
+    // The way in ends with the exit; the way out is always told.
+    if (on) this.loginSlide = slide;
   }
 
   // Once the login page has slid in, the screen is an ordinary login's: the
   // terminal is smaller than the app area, and the kept page's underlay and
   // layers, which would show around it, are hidden until it leaves (#348).
   _loginCovers(on) {
-    clearTimeout(this.loginCoverTimer);
-    this.loginCoverTimer = null;
+    this.loginSlide?.();
+    this.loginSlide = null;
     this.core.view.mainDisplay.parentNode?.classList.toggle('stackLoginCovers', on);
   }
 
