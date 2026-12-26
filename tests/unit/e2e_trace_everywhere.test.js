@@ -106,6 +106,20 @@ describe("the trace of one test", () => {
     expect(trace.lines()).toEqual(["    100 p2 sent {\"keys\":\"a\"}", "    100 p1 data {}", "    300 p1 note"]);
   });
 
+  // A page stamps its lines with its own clock, rounded, and a note has Node's: the two can
+  // name the same moment, or be a little apart.
+  test("puts a note after every line it already had, whatever the clocks say", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+      const trace = new Trace();
+      trace.receive(page, "batch", JSON.stringify([[1005, "settled", "{}"]]));
+      trace.note(page, "note", { step: "press" });
+      expect(trace.records().map((r) => r.tag)).toEqual(["settled", "note"]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   test("keeps its first 500 and last 4500 lines and says how many are left out", () => {
     expect(filled(5000)).toHaveLength(5000);
     for (const n of [5001, 9499, 9500, 20000]) {

@@ -97,6 +97,7 @@ test("a job without anything to run fails", () => {
 describe("a spec run", () => {
   // Stands in for Playwright: writes the JSON report it was asked for.
   const playwright = (stats, status = 0) => vi.fn((_command, args, options) => {
+    if (args.includes("--list")) return { status: 0, stdout: "Total: 3 tests in 1 file\n" };
     if (args.includes("test") && stats) fs.writeFileSync(options.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify({ stats }));
     return { status: args.includes("test") ? status : 0 };
   });
@@ -114,10 +115,24 @@ describe("a spec run", () => {
     expect(() => runSpec(root, lights, null, playwright({ expected: 1, unexpected: 1 }, 1))).toThrow("exit 1");
   });
 
+  test("a stress run stopped at its time limit is annotated once", () => {
+    const ran = [];
+    const log = [];
+    const stopped = announced => Object.assign(new StepFailed("Time limit reached (45 min): stopped."), { timeLimit: true, announced });
+    for (const announced of [true, false]) {
+      runJob(root, { stressedSpecs: [poll] }, {
+        log: line => log.push(line), spec: (_, selection) => { ran.push(selection.spec); throw stopped(announced); },
+      });
+    }
+    // Once for the run that the reporter did not see stop; the other one it annotated itself.
+    expect(ran).toHaveLength(2);
+    expect(log.filter(line => line.startsWith("::error::"))).toHaveLength(1);
+  });
+
   test("a stress run is pinned and repeated as it is locally", () => {
     const spawn = playwright({ expected: 3 });
     runSpec(root, poll, specStress, spawn);
-    const [command, args] = spawn.mock.calls.find(([, list]) => list.includes("test"));
+    const [command, args] = spawn.mock.calls.find(([, list]) => list.includes("test") && !list.includes("--list"));
     expect(command).toBe("taskset");
     expect(args).toEqual(expect.arrayContaining(["-c", specStress.cpu, "--workers=4", "--repeat-each=3", "--retries=0"]));
     expect(() => runSpec(root, poll, specStress, playwright({ expected: 2 }))).toThrow("Only 2 tests ran");
