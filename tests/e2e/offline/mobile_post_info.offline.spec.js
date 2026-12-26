@@ -16,6 +16,7 @@ const {
   bootNestedShortcutSearch, waitList, waitArticle, readToMiddle, topLine, tapCard, hinted
 } = require('../helpers/article_shortcut_search');
 const { recordHints } = require('../helpers/stack_routes');
+const { waitForSheetSettled } = require('../helpers/layout');
 
 const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
 const guardHits = (page) => page.evaluate(() => window.__nativeGridGuard.hits);
@@ -134,6 +135,7 @@ test.describe('article information on the phone', () => {
     expect(await sentSinceMark(page)).toEqual(['104\r', 'Q', ' ']);
     expect(await rawSentSinceMark(page)).toContain('Q');
     expect(await page.evaluate(() => window.__shortcutServer.state.surface)).toBe('list');
+    await waitForSheetSettled(page, 'postInfo');
     await sheet(page).locator('[data-post-info-copy="code"]').tap();
     await sheet(page).locator('[data-post-info-copy="url"]').tap();
     await expect.poll(() => page.evaluate(() => window.__copied)).toEqual([
@@ -170,6 +172,7 @@ test.describe('article information on the phone', () => {
     expect((await rawSentSinceMark(page))[0]).toBe('Q');
     await waitArticle(page, 'Alpha');
     await expect.poll(() => topLine(page)).toBe(position);
+    await waitForSheetSettled(page, 'postInfo');
     await sheet(page).locator('[data-post-info-copy="url"]').tap();
     await expect.poll(() => page.evaluate(() => window.__copied))
       .toEqual(['https://www.ptt.cc/bbs/Test/M.1783270974.A.0CA.html']);
