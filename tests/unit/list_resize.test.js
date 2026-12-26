@@ -1,6 +1,7 @@
 import { ListResize } from '../../src/js/list_resize';
 import { ListSession } from '../../src/js/list_session';
 import { CommandQueue } from '../../src/js/command_queue';
+import { PttLine, SILENCE_MS } from '../../src/js/ptt_line';
 import { BOARD_PROMPT } from '../../src/js/article_search';
 
 const OPEN_PROMPT = 's\f';
@@ -38,7 +39,9 @@ function makeReader(mode = 'plain') {
     }),
     _applyMobileGeometry: vi.fn(),
   };
+  const line = new PttLine();
   const queue = core.commandQueue = new CommandQueue({
+    line,
     send: keys => { sent.push(keys); events.push('send'); },
   });
   const list = core.listSession = Object.assign(Object.create(ListSession.prototype), {
@@ -83,6 +86,7 @@ function makeReader(mode = 'plain') {
     if (!rowTexts) texts[rows - 1] = ` ${mode === 'select' ? '系列文章' : '文章列表'} (y)回應(X)推文`;
     buf.cur_x = curX;
     buf.cur_y = curY;
+    line.noteReceived();
     return queue.onSettle(
       { changedRows, curX, curY, pageState: buf.pageState },
       { kind, boardName, rowTexts: texts, rows, curX, curY, cursorRowNum, changedRows },
@@ -328,14 +332,15 @@ describe('Article-list resize coordination', () => {
     expect(h.record.end).toHaveBeenCalledExactlyOnceWith(h.record.begin.mock.results[0].value, 'fail');
   });
 
-  test('shares one six-second deadline across prompt and partial redraw replies', () => {
+  // The frozen list's own bound (_armFrozenWatchdog, mocked here) comes on top.
+  test('its commands end once PTT is silent after a prompt and a partial redraw', () => {
     const h = makeReader();
     h.resize.request(80, 40);
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(3000);
     h.prompt();
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(3000);
     h.paint({ changedRows: new Set([39]) });
-    vi.advanceTimersByTime(1999);
+    vi.advanceTimersByTime(SILENCE_MS - 1);
     expect(h.resize.active).toBe(true);
     vi.advanceTimersByTime(1);
     expect(h.resize.active).toBe(false);

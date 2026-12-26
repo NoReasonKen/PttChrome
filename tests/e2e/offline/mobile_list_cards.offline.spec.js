@@ -9,6 +9,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { loadCassette, bootOffline, replayListCassette } = require('../helpers/replay');
 const { waitScrollStable, waitRectStable, OVERRIDING_SEL } = require('../helpers/layout');
+const { waitListAtRest } = require('../helpers/article_shortcut_search');
 
 const nav = loadCassette('cchat-list-nav');
 
@@ -214,6 +215,7 @@ test.describe('手機 Phase 4：列表卡片（離線重放）', () => {
         return Math.floor((v.scrollTop + 0.5) / h);
       }, cardH);
     await page.locator('#t').focus();
+    await waitListAtRest(page);
     const p0 = await topPos();
     expect(p0).toBeGreaterThanOrEqual(2 * PAGE);
     for (let i = 1; i <= 2; ++i) {

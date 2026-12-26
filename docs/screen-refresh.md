@@ -32,8 +32,8 @@ the list, so closing the box plus ⏎ reopens the article under the cursor (`reo
 
 **When article-list easy reading or board-list smooth scrolling is in control**: refreshing either list is a frozen transaction that **resumes on landing** (`resumeOnLanding`,
 `docs/easy-reading-list.md` "Resume on landing"). The last step is sent from a prompt (CompleteBoard or the keyword prompt),
-and the frame of the redrawn list goes straight back to easy reading, without switching to native (the prompt is not drawn for the reader) and without waiting for the idle probe. The `s<this board>⏎` step enters a board,
-so its budget is `aid_navigation.SLOW_STEP_BUDGET` (as the board entry of an AID jump).
+and the frame of the redrawn list goes straight back to easy reading, without switching to native (the prompt is not drawn for the reader) and without waiting for the idle probe. Each step waits as long as PTT
+goes on answering (`docs/easy-reading-list.md` 7b).
 
 ### Reading position
 
@@ -67,7 +67,7 @@ so its budget is `aid_navigation.SLOW_STEP_BUDGET` (as the board entry of an AID
   `target()` returns `{ kind: 'revealed' }`, and all three entry points work as usual (the handoff's modal gate does not block pulling down, and F5 is caught first by `term_view`'s
   keydown). This refresh is recorded as the handoff's pending action (`refreshWhenReady`, replacing any click or menu action remembered before), with the progress bar showing;
   once the real screen takes over, `refresh()` runs again (cooldown and busy checks as usual), and a real list is not aligned to the layer's reading position but stays where PTT is (an article keeps the layer's position).
-  When the handoff times out, the action is dropped with the notice 「PTT 尚未就緒，操作未執行」 ("PTT is not ready; the action was not run").
+  When the handoff times out, the action is dropped, and the message that PTT did not follow says so too: 「PTT 沒有回應，剛才的操作未執行，下拉可重試」 ("PTT did not answer; your last action was not run. Pull down to refresh to retry").
   A layer PTT did not follow (#346, `NavigationStack.stalledLayer`) is retried instead (#347): the refresh brings PTT to the layer's page address (`Handoff.retry`, `AidNavigation.startBring`, the page route), then remembers the refresh as above and runs it on the real page. No address or a route that does not arrive keeps the layer with its message.
 - A list held after a failed check ([#158](https://github.com/NoReasonKen/PttChrome/issues/158), `docs/easy-reading-list.md` N8): `target()` returns `{ kind: 'list-retry' }` before
   reading the screen, and the session's `retry()` repaints PTT's screen (`\f`) and presents the list again from it; a retry that times out fails again with 「重新整理逾時」.

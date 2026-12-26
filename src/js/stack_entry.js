@@ -4,6 +4,13 @@
 // back out over that page. A finger can take the page meanwhile (#455): PTT's
 // answer, or the open's failure, then shows on the page or its notice as it
 // comes, and the motion it calls for waits for the finger to let go.
+//
+// An open made on a page Back has revealed, while PTT still follows that Back,
+// has its loading page at the tap too (#540): one page over two waits. It
+// comes in 'waiting', on the surfaces the page left has slid away, and nothing
+// of the open is sent. Once PTT is there the open starts and the page goes on
+// as its loading page (goOn); an open given up meanwhile slides it out again
+// (withdraw).
 import { HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS } from './page_stack';
 import { SlidingPage } from './sliding_page';
 import { createUnderlay, holdSurfaces, releaseSurfaces, paintSurfaces, freezeScroll } from './stack_motion';
@@ -15,28 +22,45 @@ export class StackEntry extends SlidingPage {
   // `from` is the captured page the entry is opened from: its kind, live layer
   // and title. `onEnd` runs once the motion is over. `owner`: the open's
   // OpenOwner (open_owner.js), which a Back while loading stops (#450).
-  constructor(core, from, onEnd, { owner = null } = {}) {
-    super(holdSurfaces(core));
+  // `surfaces`: the raised surfaces of the page a Back left, for an open that
+  // waits for PTT to follow it; `from` is not known yet then.
+  constructor(core, from, onEnd, { owner = null, surfaces = null } = {}) {
+    super(surfaces || holdSurfaces(core));
     this.core = core;
-    this.from = from.kind;
-    this.layer = from.layer;
+    this.from = null;
+    this.layer = null;
+    this.underlay = null;
     this.onEnd = onEnd;
-    this.owner = owner;
-    // 'loading' until PTT answers ('answered') or the open fails ('failed').
-    this.state = 'loading';
+    this.owner = null;
+    // 'waiting' for PTT to follow the Back before the open, 'loading' until
+    // PTT answers ('answered') or the open fails ('failed'); 'withdrawn' when
+    // the open is given up while waiting, and 'ended' or 'yielded' once this
+    // page is over.
+    this.state = 'waiting';
     this.arrived = false;
     this.dropped = null;
     this.frame = null;
-    this.underlay = createUnderlay(core, from.layer, from.title, from.appBar);
-    this.underlay.setAttribute('data-stack-entry-underlay', '');
+    if (from) this.goOn(from, owner);
     // The screen still holds the page opened from, and any fling on it.
     freezeScroll(core.view.mainDisplay);
-    for (const { node } of this.surfaces) node.classList.add('stackEntryLoading');
-    core.view.setListLoading?.(true, LOADING_OWNER);
+    this._blank();
     paintSurfaces(this.surfaces, window.innerWidth);
     // Commit the start position, so the slide starts from it.
-    this.surfaces[0].node.getBoundingClientRect();
+    void core.view.mainDisplay.offsetWidth;
     this._slide(0);
+  }
+
+  // The open starts, from the captured page `from` (as in the constructor):
+  // the page goes on, where it is, as its loading page.
+  goOn(from, owner = null) {
+    const { core } = this;
+    this._dropBelow();
+    this.state = 'loading';
+    this.from = from.kind;
+    this.layer = from.layer;
+    this.owner = owner;
+    this.underlay = createUnderlay(core, from.layer, from.title, from.appBar);
+    this.underlay.setAttribute('data-stack-entry-underlay', '');
     // A board's entry notice is still navigation data while its skip owner
     // handles it. Keep loading until the actual destination is presented.
     // Other articles, pauses and editors are PTT's answer.
@@ -45,6 +69,31 @@ export class StackEntry extends SlidingPage {
     };
     core.buf.addEventListener('screenSettled', this.settled);
     this.restartBound();
+  }
+
+  // The Back has ended with this page still over the one it revealed: that
+  // page's `underlay` and `layer` stay under it, no more than a picture, until
+  // the open starts or this page is out.
+  keepBelow(underlay, layer) {
+    this.underlay = underlay;
+    this.dropped = layer;
+    layer.show(false);
+  }
+
+  // The open waiting for PTT is given up, by a Back or because it can not run:
+  // its page slides back out, once the finger holding it lifts.
+  withdraw() {
+    if (!this.waiting) return;
+    this.state = 'withdrawn';
+    if (!this.held) this._slide(window.innerWidth);
+  }
+
+  // Another open is made before that page is out: it slides in again.
+  comeBack() {
+    if (!this.withdrawn) return;
+    this.state = 'waiting';
+    this._blank();
+    this._slide(0);
   }
 
   // The bound on PTT's answer, counted from the open's first key. An unknown
@@ -69,6 +118,19 @@ export class StackEntry extends SlidingPage {
     return this.state === 'loading';
   }
 
+  get waiting() {
+    return this.state === 'waiting';
+  }
+
+  get withdrawn() {
+    return this.state === 'withdrawn';
+  }
+
+  // On its way out, or about to be: its open failed or was given up.
+  get leaving() {
+    return this.state === 'failed' || this.withdrawn;
+  }
+
   // PTT answered the open: the new page shows it as it slides on.
   answered() {
     if (!this.loading) return;
@@ -81,6 +143,7 @@ export class StackEntry extends SlidingPage {
   // page it came from, which the session's notice is about. `layer`, that
   // page's layer, is no lower page any more and goes with the motion.
   failed(layer) {
+    if (this.waiting) return;
     this.state = 'failed';
     this.dropped = layer;
     if (!this.held) this._slide(window.innerWidth);
@@ -92,17 +155,17 @@ export class StackEntry extends SlidingPage {
   }
 
   // A finger takes the page (SlidingPage#hold); null, holding nothing, when
-  // it is sliding back out after a failed open.
+  // it is sliding back out.
   hold() {
-    if (this.state === 'failed') return null;
+    if (this.leaving) return null;
     this.arrived = false;
     return super.hold();
   }
 
   // The finger lets go without a Back: the page slides on to its place, or,
-  // its open failed meanwhile, back out.
+  // its open failed or given up meanwhile, back out.
   letGo() {
-    this._slide(this.state === 'failed' ? window.innerWidth : 0);
+    this._slide(this.leaving ? window.innerWidth : 0);
   }
 
   // A Back while loading (#450), or from a page PTT answered under the finger
@@ -124,20 +187,35 @@ export class StackEntry extends SlidingPage {
   }
 
   end() {
+    this.state = 'ended';
     clearTimeout(this.timer);
     this.held = false;
     clearTimeout(this.bound);
     cancelAnimationFrame(this.frame);
-    this.core.buf.removeEventListener('screenSettled', this.settled);
+    if (this.settled) this.core.buf.removeEventListener('screenSettled', this.settled);
     this._showContent();
-    releaseSurfaces(this.surfaces);
-    this.underlay.remove();
+    // PTT still follows the Back: its exit goes on with the surfaces, off
+    // screen, and with what lies under them.
+    if (!this.underlay) this.dragTo(window.innerWidth);
+    else releaseSurfaces(this.surfaces);
     // The page opened from stays as the lower page, hidden, unless the open
     // was abandoned.
-    if (!this.dropped && this.layer.prepare) this.layer.prepare();
-    else this.layer.hide();
-    this.dropped?.destroy();
+    if (!this.dropped && this.layer?.prepare) this.layer.prepare();
+    else this.layer?.hide();
+    this._dropBelow();
     this.onEnd(this);
+  }
+
+  // What shows under this page goes, with a layer that is no lower page.
+  _dropBelow() {
+    this.underlay?.remove();
+    this.dropped?.destroy();
+    this.underlay = this.dropped = null;
+  }
+
+  _blank() {
+    for (const { node } of this.surfaces) node.classList.add('stackEntryLoading');
+    this.core.view.setListLoading?.(true, LOADING_OWNER);
   }
 
   _showContent() {
@@ -150,7 +228,7 @@ export class StackEntry extends SlidingPage {
     this._slideTo(distance, () => {
       this.arrived = true;
       if (this.state === 'answered') this.end();
-      else if (this.state === 'failed') this._endOut(distance);
+      else if (this.leaving) this._endOut(distance);
     });
   }
 

@@ -6,14 +6,15 @@
 // are real.
 const { test, expect } = require('@playwright/test');
 const {
-  bootNestedShortcutSearch, nativeBack, waitArticle, waitList, readToMiddle, topLine, tapShortcut, tapCard
+  bootNestedShortcutSearch, nativeBack, waitArticle, waitList, readToMiddle, topLine, tapShortcut, tapCard,
+  waitListAtRest
 } = require('../helpers/article_shortcut_search');
 const ptt = require('../helpers/ptt');
 const { MAIN, holdBackReply, heldBack, recordHints, recordedHints, dashboardVisible } = require('../helpers/stack_routes');
 const { stopLimits } = require('../helpers/phone_ptt');
 const { waitScreenSettled } = require('../helpers/replay');
 const { installPaintedFrameProbe } = require('../helpers/layout');
-const { beginArticleTouch, revealArticleDrawer } = require('../helpers/article_gestures');
+const { DRAWER, beginArticleTouch, revealArticleDrawer } = require('../helpers/article_gestures');
 
 const ARTICLE_LAYER = '[data-stack-layer="article"]';
 const LIST_LAYER = '[data-stack-layer="articleList"]:not([data-stack-parked])';
@@ -945,21 +946,21 @@ test('a swipe on the source revealed by Back from the results reveals its list a
 });
 
 // While PTT's reply is held, bounds count wall time against the test: the
-// handoff's 5 s wait (performance.now) and the command queue's soft, probe and
-// hard timers for the step the Back sends. A loaded machine can spend them on
+// handoff's 5 s wait (performance.now) and PTT's silence (ptt_line.js) for the
+// step the Back sends. A loaded machine can spend them on
 // the UI steps, and either failing drops the revealed source. Hold them until
-// thaw: that one clock stands still and the queue's timers are stretched.
+// thaw: that one clock stands still and the silence is stretched.
 const holdHandoffClock = page => page.evaluate(() => {
   const now = performance.now.bind(performance);
-  const queue = window.__app.commandQueue;
-  const set = queue._setTimeout;
+  const line = window.__app.pttLine;
+  const wait = line._wait;
   const frozen = now();
   window.__thawHandoffClock = () => {
     performance.now = now;
-    queue._setTimeout = set;
+    line._wait = wait;
   };
   performance.now = () => frozen;
-  queue._setTimeout = (fn, ms) => set(fn, ms * 100);
+  line._wait = w => wait.call(line, w.givesUp ? { ...w, ms: w.ms * 100 } : w);
 });
 const thawHandoffClock = page => page.evaluate(() => window.__thawHandoffClock());
 // The source revealed by Back from the results, every key to PTT held from
@@ -993,11 +994,12 @@ test('a swipe on the revealed source goes on while PTT reopens the source under 
 });
 
 test('the keypad\'s ← on the revealed source reveals its list at once, before PTT has answered', async ({ page }) => {
-  const release = await revealSourceHeld(page);
+  const release = await revealSourceHeld(page, { holdClock: true });
   await page.locator('#mobileToolbar [data-key="__keys"]').tap();
   await page.locator('#mobileKeypad [data-key="ArrowLeft"]').tap();
   await expect(page.locator(LIST_LAYER)).toBeVisible();
   await expect(page.locator(ARTICLE_LAYER)).toHaveCount(0);
+  await thawHandoffClock(page);
   await release();
   await expect(page.locator(LIST_LAYER)).toHaveCount(0, { timeout: 10000 });
   await waitList(page, FULL_LIST);
@@ -1026,7 +1028,7 @@ const countSearchStarts = page => page.evaluate(() => {
 const searchStarts = page => page.evaluate(() => window.__searchStarts);
 
 test('a left swipe on the revealed source opens its drawer at once, and a search from it runs once the source takes over', async ({ page }) => {
-  const release = await revealSourceHeld(page);
+  const release = await revealSourceHeld(page, { holdClock: true });
   await countSearchStarts(page);
   await swipeLeftOver(page, ARTICLE_LAYER);
   await expect(page.locator('[data-article-drawer]')).toHaveAttribute('data-state', 'open');
@@ -1034,6 +1036,7 @@ test('a left swipe on the revealed source opens its drawer at once, and a search
   await expect(page.locator('[data-article-drawer]')).toHaveCount(0);
   await expect.poll(() => pendingShown(page)).toBe(true);
   expect(await searchStarts(page)).toBe(0);
+  await thawHandoffClock(page);
   await release();
   await waitList(page, AUTHOR_RESULTS);
   await settled(page);
@@ -1100,6 +1103,9 @@ test('a rejected additional title search restores the original results after Bac
   await sourceFromList(page, { leadingArticles: 8 });
   await tapShortcut(page, 'author');
   await waitList(page, AUTHOR_RESULTS);
+  // Back restores the list as it was left: left before its top was found, it
+  // reads on only when scrolled, and the wait for rest below never ends.
+  await waitListAtRest(page);
   await tapCard(page, '[Talk] Beta topic');
   await waitArticle(page, 'Beta');
   await nativeBack(page);
@@ -1107,6 +1113,7 @@ test('a rejected additional title search restores the original results after Bac
   await settled(page);
 
   const view = page.locator(`${MAIN} .listBodyView`);
+  await waitListAtRest(page);
   await view.evaluate(el => { el.scrollTop = 100; });
   const position = await view.evaluate(el => el.scrollTop);
   expect(position).toBeGreaterThan(0);
@@ -1158,6 +1165,7 @@ test('the search dialog opens at once on a revealed list, and its search goes ou
   await sourceFromList(page);
   await recordReceived(page);
   const release = await holdSends(page, /./);
+  await holdHandoffClock(page);
   await nativeBack(page);
   await expect(page.locator(LIST_LAYER)).toBeVisible();
   await page.locator('#mobileToolbar [data-key="__search"]').tap();
@@ -1170,6 +1178,7 @@ test('the search dialog opens at once on a revealed list, and its search goes ou
   await expect.poll(() => pendingShown(page)).toBe(true);
   // Nothing of the search reaches PTT before the list takes over.
   expect(await page.evaluate(() => window.__received.join(''))).not.toContain('Beta');
+  await thawHandoffClock(page);
   await release();
   await waitList(page, { has: ['Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
   await settled(page);
@@ -1177,7 +1186,7 @@ test('the search dialog opens at once on a revealed list, and its search goes ou
 });
 
 test('Share on the revealed source shares its link at once, within the tap, without asking PTT', async ({ page }) => {
-  const release = await revealSourceHeld(page);
+  const release = await revealSourceHeld(page, { holdClock: true });
   await recordReceived(page);
   await page.evaluate(() => {
     window.__shared = [];
@@ -1193,6 +1202,7 @@ test('Share on the revealed source shares its link at once, within the tap, with
   expect(shared[0].url).toContain('#Test/M.1783270974.A.0CA');
   expect(shared[0].active).toBe(true);
   expect(await pendingShown(page)).toBe(false);
+  await thawHandoffClock(page);
   await release();
   await waitArticle(page, 'Alpha');
   await settled(page);
@@ -1370,4 +1380,76 @@ test('Back through more than eight nested pages reveals every layer at once as i
     await release();
     await expect(page.locator(layer)).toHaveCount(0, { timeout: 10000 });
   }
+});
+
+// Any layer or dark backdrop on screen, not parked out of sight below the page.
+const SHOWN_LAYER = '[data-stack-layer]:not([data-stack-parked]), .stackUnderlay';
+
+// A shortcut search that finds nothing leaves the reader on the article it was
+// made from, reopened at its reading position.
+async function searchFindingNothing(page, kind) {
+  await recordHints(page);
+  await page.evaluate(() => { window.__shortcutServer.state.findsNothing = true; });
+  await tapShortcut(page, kind);
+  await expect.poll(async () => (await recordedHints(page)).join('\n'))
+    .toContain('No matching articles. Returned to the source article.');
+  await waitArticle(page, 'Alpha');
+  await settled(page);
+}
+
+for (const kind of ['author', 'thread']) {
+  test(`a same-${kind} search that finds nothing leaves the article where it was read; one Back reveals its list, the next leaves the board`, async ({ page }) => {
+    const { position, row } = await sourceFromList(page);
+    await searchFindingNothing(page, kind);
+    expect(await rowAtTop(page, MAIN)).toEqual(row);
+    expect(await topLine(page)).toBe(position);
+    await expect(page.locator(SHOWN_LAYER)).toHaveCount(0);
+
+    // The article still scrolls under a finger and takes taps.
+    const main = await page.locator(MAIN).boundingBox();
+    const x = main.x + main.width / 2;
+    const y = main.y + main.height / 4;
+    const contact = await beginArticleTouch(page, { x, y });
+    await contact.move({ x, y: y + 60 });
+    await contact.move({ x, y: y + 120 });
+    await contact.release();
+    await expect.poll(async () => (await rowAtTop(page, MAIN)).srow).not.toBe(row.srow);
+    const panel = await revealArticleDrawer(page);
+    await page.touchscreen.tap(10, panel.top + panel.height / 2);
+    await expect(page.locator(DRAWER)).toHaveCount(0);
+
+    await settled(page);
+    await nativeBack(page);
+    await waitList(page, FULL_LIST);
+    await settled(page);
+    expect(await page.evaluate(() => window.__shortcutServer.state.surface)).toBe('list');
+    await nativeBack(page);
+    await waitScreenSettled(page, { 0: '主功能表' });
+    await expect(page.locator(SHOWN_LAYER)).toHaveCount(0);
+  });
+}
+
+// The article kept for the results is let go when there are none. A capture
+// left behind keeps the next list from joining the page stack, and Back from it
+// shows the list of the board left, which PTT is nowhere near.
+test('after a search that finds nothing, Back from a board switched to does not bring up the list of the board left', async ({ page }) => {
+  await alphaFromDashboard(page);
+  await searchFindingNothing(page, 'author');
+  await page.locator('#mobileToolbar [data-key="__more"]').tap();
+  await page.locator('[data-key="__switchBoard"]').tap();
+  const input = page.locator('[data-search-modal] input[name="searchKeyword"]');
+  await input.fill('Steam');
+  await input.press('Enter');
+  await expect(page.locator('#mobileAppBar .mobileAppBarTitle')).toHaveText('Steam');
+  await waitList(page, FULL_LIST);
+  await settled(page);
+
+  await nativeBack(page);
+  await dashboardVisible(page);
+  await expect(page.locator(LIST_LAYER)).toHaveCount(0);
+  expect(await recordedHints(page)).not.toContainEqual(expect.stringContaining('PTT did not follow'));
+  // The dashboard is what the reader touches.
+  await page.locator('#homeDashboard [data-home-board="Test"]').tap();
+  await expect(page.locator('#mobileAppBar .mobileAppBarTitle')).toHaveText('Test');
+  await waitList(page, FULL_LIST);
 });

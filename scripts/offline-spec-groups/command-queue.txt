@@ -2,6 +2,8 @@
 # kind: reading a list, opening, searching, jumping, entering a board, Back, reading home,
 # writing, fitting a new size, and a PTT that is slow, silent or answers something else.
 src/js/command_queue.js
+src/js/ptt_line.js
+src/js/slow_hint.js
 
 tests/e2e/offline/aid_jump.offline.spec.js
 tests/e2e/offline/article_search.offline.spec.js
@@ -20,6 +22,7 @@ tests/e2e/offline/mobile_list_open_back.offline.spec.js
 tests/e2e/offline/mobile_list_open_verify.offline.spec.js
 tests/e2e/offline/mobile_list_rotation.offline.spec.js
 tests/e2e/offline/mobile_list_slow_ptt.offline.spec.js
+tests/e2e/offline/mobile_ptt_answers_serially.offline.spec.js
 tests/e2e/offline/mobile_row_locate.offline.spec.js
 tests/e2e/offline/mobile_stack_back_queue.offline.spec.js
 tests/e2e/offline/mobile_stack_not_followed.offline.spec.js

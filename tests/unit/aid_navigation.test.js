@@ -4,7 +4,9 @@
 // harness style as command_queue.test.js / list_session.test.js.
 
 import { recordFor } from "../../src/js/reading_record";
-import { CommandQueue } from "../../src/js/command_queue";
+import { ASK_REDRAW_MS } from "../../src/js/command_queue";
+import { SILENCE_MS } from "../../src/js/ptt_line";
+import { countedQueue } from "./helpers/ptt_line";
 import { PageRoute, commandQueuePort } from "../../src/js/page_route";
 import {
   AidNavigation,
@@ -12,10 +14,7 @@ import {
   boardEntryScreen,
   numJumpLanded,
   endLanded,
-  isSubListTitle,
-  STEP_PROBE_AFTER_MS,
-  STEP_PROBE_WINDOW_MS,
-  BOARD_PROBE_AFTER_MS
+  isSubListTitle
 } from "../../src/js/aid_navigation";
 import { subjectOfListText } from "../../src/js/list_session";
 import { parseStatusRow } from "../../src/js/string_util";
@@ -86,10 +85,12 @@ function makeHarness({
   // （這裡用「每列一個字串」的簡化型，假 getRowText 直接取用）。
   pageState = null,
   pageLines = null,
-  screenRows = null
+  screenRows = null,
+  // PttLine options (helpers/ptt_line.js).
+  line
 } = {}) {
   const sent = [];
-  const queue = new CommandQueue({ send: d => sent.push(d) });
+  const queue = countedQueue({ line, send: d => sent.push(d) });
   const hints = [];
   const backButton = { shown: false, label: null, cb: null };
   const view = {
@@ -183,7 +184,7 @@ function makeHarness({
   return { nav, queue, sent, hints, view, termBuf, core, backButton };
 }
 
-const settle = (queue, f) => queue.onSettle({}, f);
+const settle = (queue, f, shows) => queue.onSettle(queue.pttShows(shows), f);
 
 describe('select an article identity for a whole-board shortcut search', () => {
   test('selects the verified AID without opening its article or adding a return entry', () => {
@@ -239,15 +240,12 @@ describe('select an article identity from search results', () => {
     box[22] = '此狀態下無法使用搜尋文章代碼(AID)功能';
     h.termBuf.rowTexts = box;
     settle(h.queue, facts('transient', { boardName: 'Test', curY: 23, rowTexts: box }));
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
-    expect(h.sent[2]).toBe('\f');
-    // The probed frame still shows the box: its key closes it.
-    settle(h.queue, facts('transient', { boardName: 'Test', curY: 23, rowTexts: box }));
-    expect(h.sent[3]).toBe(' \f');
+    // Its key closes it.
+    expect(h.sent[2]).toBe(' \f');
     settle(h.queue, facts('clean-list', { boardName: 'Test' }));
     expect(h.nav.active).toBe(false);
     expect(finished).toEqual([expect.objectContaining({ ok: false })]);
-    expect(h.sent.length).toBe(4);
+    expect(h.sent.length).toBe(3);
     expect(h.hints.at(-1)).toContain('此處無法用文章代碼找文章');
   });
 });
@@ -259,11 +257,11 @@ const POST_INFO_ROW = (aid, board) =>
   "│ 文章代碼(AID): #" + aid + " (" + board + ") [ptt.cc] [閒聊] 原本那篇";
 
 // aid 省略 = 本篇沒有合法 AID（bbs.c:3707 只印一根框線）→ 框有出現但升級不了。
-function answerOriginInfo(queue, aid, board = "C_Chat") {
+function answerOriginInfo(queue, aid, board = "C_Chat", shows) {
   const rowTexts = new Array(24).fill("");
   if (aid) rowTexts[19] = POST_INFO_ROW(aid, board);
   rowTexts[23] = PRESS_ANY_KEY_ROW;
-  return settle(queue, facts("transient", { rowTexts }));
+  return settle(queue, facts("transient", { rowTexts }), shows);
 }
 
 describe("AidNavigation", () => {
@@ -379,19 +377,15 @@ describe("AidNavigation", () => {
     expect(nav.active).toBe(false);
   });
 
-  test("AID not found: press-any-key screen never satisfies expect → probe → miss → visible fail", () => {
+  test("AID not found: press-any-key screen refuses → visible fail", () => {
     const { nav, queue, sent, hints } = makeHarness();
     nav.start("1gIeu-3A", "Android");
     answerOriginInfo(queue, "1gKF7GO4");
     settle(queue, facts("clean-list", { boardName: "Android" }));
     expect(sent[2]).toBe("#1gIeu-3A\r\f");
-    // The vmsg press-any-key settle: not clean-list → expect false, timer re-armed.
+    // The vmsg press-any-key screen: not clean-list → a definitive miss.
     settle(queue, facts("prompt"));
-    // Soft timeout → probe \f.
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
-    expect(sent[3]).toBe("\f");
-    // Probed full frame still shows the message → definitive miss.
-    settle(queue, facts("prompt"));
+    expect(sent.length).toBe(3);
     expect(nav.active).toBe(false);
     expect(hints.some(h => h.includes("找不到文章 #1gIeu-3A"))).toBe(true);
     expect(queue.idle).toBe(true);
@@ -413,9 +407,8 @@ describe("AidNavigation", () => {
         rowTexts
       })
     );
-    // expect false → nothing new sent yet (still waiting / will probe).
-    expect(sent.length).toBe(3);
-    expect(nav.active).toBe(true);
+    expect(sent).not.toContain("\r\f");
+    expect(nav.active).toBe(false);
   });
 
   test("board jump timeout → visible fail, unlock, queue drained", () => {
@@ -423,15 +416,12 @@ describe("AidNavigation", () => {
     nav.start("1gIeu-3A", "Android");
     answerOriginInfo(queue, "1gKF7GO4");
     expect(sent[1]).toBe(" sAndroid\r\f");
-    // Silent link: soft timeout → probe, then hard silence → timeout fail.
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS); // probe
-    expect(sent[2]).toBe("\f");
-    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS); // probe timeout
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(nav.active).toBe(false);
     expect(hints.some(h => h.includes("切換看板"))).toBe(true);
     // The queued follow-up steps must not fire after the failure.
     expect(queue.idle).toBe(true);
-    expect(sent.length).toBe(3);
+    expect(sent.length).toBe(2);
   });
 
   test("共用 queue 被 flush 掉時要解鎖 active（否則全域吞鍵永久死鎖）", () => {
@@ -484,6 +474,80 @@ describe("AidNavigation", () => {
 // MMENU/TMENU/XMENU 才是 ReadSelect() → do_select() 真的進板；mbbsd/board.c:1902
 // 的看板列表 s 只會移動游標，不可當終點）再跳。
 // ---------------------------------------------------------------------------
+// #544: the key that closes the Q post-info box goes out with `s<board>` in one
+// send, so the step must tell that box from the target board's entry screen.
+describe("the board jump sent with the post-info box's closing key", () => {
+  const frame = (lines, { last = "", kind = "prompt", curY = 23 } = {}) => {
+    const rowTexts = new Array(24).fill("");
+    for (const [row, text] of Object.entries(lines)) rowTexts[row] = text;
+    rowTexts[23] = last;
+    return facts(kind, { rowTexts, curY });
+  };
+  // bbs.c#view_postinfo: the frame, then the rows it prints inside it.
+  const box = (...content) => ({
+    10: "┌─────────────────────────────────────┐",
+    ...Object.fromEntries(content.map((text, i) => [11 + i, text])),
+    [11 + content.length]: "└──────────────────────── [再按 Q 切換價格列表]  ─┘"
+  });
+  const CODE = "│ 文章代碼(AID): #1gKF7GO4 (C_Chat) [ptt.cc] [閒聊] 測試                  │";
+  const URL = "│ 文章網址: https://www.ptt.cc/bbs/C_Chat/M.1783270974.A.0CD.html        │";
+  const PRICE = "│ 這一篇文章值 0 Ptt幣                                                    │";
+  const NOTE = { 3: "  歡迎來到 Android 看板" };
+
+  function jumped() {
+    const h = makeHarness();
+    h.nav.start("1gIeu-3A", "Android");
+    answerOriginInfo(h.queue, "1gKF7GO4");
+    expect(h.sent[1]).toBe(" sAndroid\r\f");
+    return h;
+  }
+
+  for (const [what, screenFacts, key] of [
+    ["a 進板畫面 with pressanykey", frame(NOTE, { last: PRESS_ANY_KEY_ROW, kind: "transient" }), "\x1b[D\f"],
+    ["a footerless 進板畫面", frame(NOTE), "\x1b[D\f"],
+    ["the poll question", frame({ 0: "本看板正在進行以下投票：", 2: "(1) 板規修訂意見調查", 22: "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : " }, { curY: 22, kind: "transient" }), "\x03\f"],
+    ["a 進板畫面 drawing a frame of its own", frame({ 2: "┌──────┐", 3: "│ 板規 │", 4: "└──────┘" }, { last: PRESS_ANY_KEY_ROW, kind: "transient" }), "\x1b[D\f"]
+  ]) {
+    test(`${what} is answered and the jump goes on`, () => {
+      const h = jumped();
+      settle(h.queue, screenFacts);
+      expect(h.sent[2]).toBe(key);
+      settle(h.queue, facts("clean-list", { boardName: "Android" }));
+      expect(h.sent[3]).toBe("#1gIeu-3A\r\f");
+    });
+  }
+
+  for (const [what, screenFacts] of [
+    ["still up, waiting for its key", frame(box(CODE, URL, PRICE), { last: PRESS_ANY_KEY_ROW, kind: "transient" })],
+    ["closing: its pause cleared, the rows still there", frame(box(CODE, URL, PRICE))],
+    ["half drawn, the code line only", frame({ 10: "┌─────┐", 11: CODE })],
+    ["of an article without a code", frame(box("│", "│ 本文章不提供文章網址", PRICE), { last: PRESS_ANY_KEY_ROW, kind: "transient" })],
+    ["of an anonymous article", frame(box("│", "│ 匿名文章"))],
+    ["of an article with no price", frame(box("│", "│ 特殊文章，無價格記錄"))],
+    ["of a petition", frame(box("│", "│ 投票限制(需先滿足發文限制): 無 "))],
+    ["of a board with ratings", frame(box("│", "│ 價值:無  留言:3  推:1  噓:0"))],
+    ["drawn over a frame the article drew", frame({ 2: "┌──────┐", 3: "│ 圖表 │", 4: "└──────┘", ...box("│", "│", PRICE) })]
+  ]) {
+    test(`the post-info box ${what} is never taken for the 進板畫面`, () => {
+      let shown = "the box, half drawn";
+      const h = makeHarness({ line: { screen: () => shown } });
+      h.nav.start("1gIeu-3A", "Android");
+      // A slow PTT: the Q has asked for a redraw by the time its box comes, so
+      // PTT draws the box again before it reads the key that closes it.
+      vi.advanceTimersByTime(ASK_REDRAW_MS);
+      answerOriginInfo(h.queue, "1gKF7GO4", "C_Chat", { late: true });
+      expect(h.sent).toEqual(["Q", "\f", " sAndroid\r\f"]);
+      settle(h.queue, screenFacts, { late: true });
+      shown = "the box";
+      settle(h.queue, screenFacts, { clears: 1 });
+      expect(h.sent).toHaveLength(3);
+      expect(h.nav.active).toBe(true);
+      settle(h.queue, facts("clean-list", { boardName: "Android" }));
+      expect(h.sent[3]).toBe("#1gIeu-3A\r\f");
+    });
+  }
+});
+
 describe("AidNavigation 非 READING context（站內信／精華區）", () => {
   const ESC_LEFT = "\x1b[D\f";
 
@@ -553,15 +617,12 @@ describe("AidNavigation 非 READING context（站內信／精華區）", () => {
     expect(queue.idle).toBe(true);
   });
 
-  test("← 沒有效果（畫面簽章不變）→ probe → miss → 可見失敗", () => {
+  test("← 沒有效果（畫面簽章不變）→ miss → 可見失敗", () => {
     const { nav, queue, sent, hints } = makeHarness({ footer: MAIL_STATUS_ROW });
     const frozen = screen({ last: MAIL_STATUS_ROW, mark: "文章內文" });
     nav.start("1gIeu-3A", "SYSOP");
     settle(queue, facts("article", { rowTexts: frozen }));
-    expect(sent.length).toBe(1); // 還沒結論，繼續等
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS); // soft timeout → probe
-    expect(sent[1]).toBe("\f");
-    settle(queue, facts("article", { rowTexts: frozen })); // 探針幀仍沒變 → miss
+    expect(sent.length).toBe(1);
     expect(nav.active).toBe(false);
     expect(hints.some(h => h.includes("AID 跳文失敗"))).toBe(true);
   });
@@ -719,8 +780,6 @@ describe("AidNavigation 返回", () => {
     h.nav.back();
     settle(h.queue, facts("clean-list", { boardName: "C_Chat" }));
     expect(h.sent[1]).toBe("#" + ORIGIN + "\r\f");
-    settle(h.queue, facts("prompt"));
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS); // probe
     settle(h.queue, facts("prompt")); // miss
     expect(h.nav.active).toBe(false);
     expect(h.sent.some(s => /^\d+\r/.test(s))).toBe(false);
@@ -772,9 +831,6 @@ describe("AidNavigation 返回", () => {
     const h = withListRecord(makeHarness({ listAnchor: LIST_ANCHOR }), BEHIND);
     h.nav.start("1gIeu-3A", "Android");
     answerOriginInfo(h.queue, ORIGIN);
-    settle(h.queue, facts("prompt"));
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS);
-    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS);
     settle(h.queue, facts("prompt"));
     expect(h.nav.active).toBe(false);
     expect(h.core.listSession.endExternalNavigation).toHaveBeenCalled();
@@ -893,8 +949,7 @@ describe("AidNavigation 返回", () => {
     const h = makeHarness({ listAnchor: LIST_ANCHOR });
     h.nav.start("1gIeu-3A", "Android");
     answerOriginInfo(h.queue, "1gKF7GO4"); // Q 成功也一樣：沒落地就不入 stack
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS); // probe
-    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS); // probe timeout → fail
+    vi.advanceTimersByTime(SILENCE_MS); // PTT 沉默 → fail
     expect(h.nav.active).toBe(false);
     expect(h.nav.canGoBack()).toBe(false);
   });
@@ -1160,9 +1215,9 @@ describe("AidNavigation origin AID 錨點（/ 搜尋清單回不去的修法）"
     const h = makeHarness({ listAnchor: FILTERED_ANCHOR });
     h.nav.start("2AbCdEf0", "Gossiping");
     expect(h.sent[0]).toBe("Q");
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS); // soft timeout → probe \f
+    vi.advanceTimersByTime(ASK_REDRAW_MS); // Q 自己沒有 \f → 要一次重畫
     expect(h.sent[1]).toBe("\f");
-    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS); // 探針也沒回 → timeout
+    vi.advanceTimersByTime(SILENCE_MS - ASK_REDRAW_MS); // PTT 一直沉默 → timeout
     // 不可 _fail：跳文本身還有救，今日行為就是地板
     expect(h.nav.active).toBe(true);
     expect(h.sent[2]).toBe(" sGossiping\r\f");
@@ -1226,10 +1281,8 @@ describe("AidNavigation origin AID 錨點（/ 搜尋清單回不去的修法）"
     settle(h.queue, facts("clean-list", { boardName: "movie" }));
     expect(h.sent[1]).toBe("#1gIeu-3A\r\f");
     // 找不到：vmsg 把游標停在底列（read.c:466-476 + vtuikit.c#vshowmsg）⇒ 落在
-    // entry 區之外 → probe → miss。**置底文不走這條**：它的 #搜尋是會中的
+    // entry 區之外 → miss。**置底文不走這條**：它的 #搜尋是會中的
     // （read.c 先搜 .DIR.bottom），見 aidSearchLanded。
-    settle(h.queue, facts("prompt"));
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
     settle(h.queue, facts("prompt"));
     expect(h.sent.some(s => /^\d+\r/.test(s))).toBe(false);
     expect(h.nav.active).toBe(false);
@@ -1511,8 +1564,6 @@ describe("startExternal（deep link）", () => {
         rowTexts
       });
     settle(h.queue, notFound());
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS); // soft → \f 探針
-    settle(h.queue, notFound());
     expect(h.nav.active).toBe(false);
     expect(h.hints[h.hints.length - 1]).toContain("找不到文章");
   });
@@ -1535,8 +1586,6 @@ describe("startExternal（deep link）", () => {
       h.nav.startExternal("1gIeu-3A", "Android", r => ended.push(r));
       settle(h.queue, facts("clean-list", { boardName: "android" }));
       h.termBuf.rowTexts = NOT_FOUND_ROWS();
-      settle(h.queue, notFound());
-      vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
       settle(h.queue, notFound());
       return ended;
     };
@@ -1583,8 +1632,6 @@ describe("startExternal（deep link）", () => {
       settle(h.queue, facts("clean-list", { boardName: "android" }));
       h.termBuf.rowTexts = NOT_FOUND_ROWS();
       settle(h.queue, notFound());
-      vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
-      settle(h.queue, notFound());
       settle(h.queue, facts("clean-list", { boardName: "android" }));
       expect(h.core.navigationStack.jumpMissed).toHaveBeenCalledWith(left, "Android");
       expect(h.core.articleGestures.captureHomeLayer).not.toHaveBeenCalled();
@@ -1625,8 +1672,6 @@ describe("startExternal（deep link）", () => {
         h.nav._jumpPresentation = { left: LEFT };
         settle(h.queue, facts("clean-list", { boardName: "android" }));
         h.termBuf.rowTexts = NOT_FOUND_ROWS();
-        settle(h.queue, notFound());
-        vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
         settle(h.queue, notFound());
         if (poll) h.nav._pollDeclined = "Android";
         h.termBuf.rowTexts = screen({ row0: "【板主:someone】     看板《Android》" });
@@ -1693,9 +1738,7 @@ describe("startExternal（deep link）", () => {
       missed(h);
       const sent = h.sent.length;
       settle(h.queue, notFound());
-      vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
-      settle(h.queue, notFound());
-      vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS + 5000);
+      vi.advanceTimersByTime(60000);
       expect(h.nav.active).toBe(false);
       expect(h.sent.slice(sent).filter(k => k.replace(/\f/g, ""))).toEqual([]);
       expect(h.hints.at(-1)).toContain("（已停在原生畫面）");
@@ -2118,13 +2161,13 @@ describe("超長文（footer 被行號擠掉）", () => {
     expect(h.backButton.label).toBe("#1gU3wwNZ");
   });
 
-  test("精華區（Q 不出框，announce.c 直接退回目錄）⇒ probe → miss → 改走退出路徑，不失敗", () => {
+  test("精華區（Q 不出框，announce.c 直接退回目錄）⇒ miss → 改走退出路徑，不失敗", () => {
     const h = makeHarness({ footer: SQUEEZED_ROW, articleBoard: "EZsoft" });
     h.nav.start("1ghhUROp", "PttCurrent");
     expect(h.sent).toEqual(["Q"]);
     const menu = screen({ row0: "【精華文章】", mark: "  1. ◆ 軟體介紹" });
     settle(h.queue, facts("transient", { rowTexts: menu }));
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS); // probe
+    vi.advanceTimersByTime(ASK_REDRAW_MS);
     expect(h.sent[1]).toBe("\f");
     settle(h.queue, facts("transient", { rowTexts: menu })); // miss
     expect(h.nav.active).toBe(true);
@@ -2163,7 +2206,8 @@ describe("超長文（footer 被行號擠掉）", () => {
     expect(sent).toEqual([ESC_LEFT]);
     settle(
       queue,
-      facts("article", { rowTexts: screen({ last: SQUEEZED_ROW, mark: "上一頁的內文" }) })
+      facts("article", { rowTexts: screen({ last: SQUEEZED_ROW, mark: "上一頁的內文" }) }),
+      { late: true }
     );
     // 舊版：簽章不同 ⇒ 當成退了一層、立刻再送一個 ←（之後每步慢一拍，最後一個 ←
     // 落在主功能表上把反白移到 G)oodbye）。
@@ -2290,16 +2334,13 @@ describe("refresh（重新整理本篇）", () => {
     answerOriginInfo(queue, "1gKF7GO4");
     settle(queue, facts("clean-list", { boardName: "C_Chat" }));
     settle(queue, facts("prompt"));
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
-    settle(queue, facts("prompt"));
     expect(nav.active).toBe(false);
     expect(nav.opHint).toBe(null);
     expect(hints.at(-1)).toMatch(/^重新整理失敗：找不到文章 #1gKF7GO4/);
     // 下一輪跳文的失敗訊息不可以沿用「重新整理」措辭。
     nav.start("1gIeu-3A", "Android");
     answerOriginInfo(queue, "1gKF7GO4");
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS);
-    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS);
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(hints.at(-1)).toMatch(/^AID 跳文失敗/);
   });
 });
@@ -2345,7 +2386,7 @@ describe("agent 工具的跳法（startBoard）", () => {
     atMainMenu(h);
     h.nav.startBoard("Gossiping", { end: true });
     settle(h.queue, facts("clean-list", { boardName: "gossiping" }));
-    settle(h.queue, facts("clean-list", { boardName: "gossiping", curY: 5, rowTexts: endScreen() }));
+    settle(h.queue, facts("clean-list", { boardName: "gossiping", curY: 5, rowTexts: endScreen() }), { late: true });
     expect(h.nav.active).toBe(true);
   });
 
@@ -2354,7 +2395,6 @@ describe("agent 工具的跳法（startBoard）", () => {
     atMainMenu(h);
     const ends = [];
     h.nav.startBoard("NoSuchBoard", { end: true }, r => ends.push(r));
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS);
     settle(h.queue, facts("menu", { rowTexts: MAIN_MENU_SCREEN }));
     expect(h.nav.active).toBe(false);
     expect(ends.length).toBe(1);
@@ -2410,7 +2450,7 @@ describe("agent 工具的跳法（startBoard）", () => {
     // 第 0 篇置底在第 8 列，游標在第 10 列 ⇒ ↑ 兩次
     expect(h.sent[2]).toBe("\x1b[A\x1b[A\f");
     // 還沒到（停在第 9 列）⇒ 不開
-    settle(h.queue, facts("clean-list", { boardName: "gossiping", curY: 9, rowTexts: pinnedEndScreen() }));
+    settle(h.queue, facts("clean-list", { boardName: "gossiping", curY: 9, rowTexts: pinnedEndScreen() }), { late: true });
     expect(h.sent.length).toBe(3);
     settle(h.queue, facts("clean-list", { boardName: "gossiping", curY: 8, rowTexts: pinnedEndScreen() }));
     expect(h.sent[3]).toBe("\r\f");
@@ -2557,10 +2597,6 @@ describe("startResume（斷線重連後回到原處）", () => {
     rowTexts[23] = PRESS_ANY_KEY_ROW;
     const notFound = () => facts("transient", { boardName: "c_chat", curY: 23, rowTexts });
     settle(h.queue, notFound());
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
-    settle(h.queue, notFound());
-    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS);
-    settle(h.queue, notFound());
     // The route closes PTT's not-found box itself (page_route.js) and stops on the list.
     expect(h.sent).toContain(" \f");
     settle(h.queue, facts("clean-list", { boardName: "c_chat" }));
@@ -2598,10 +2634,6 @@ describe("startResume（斷線重連後回到原處）", () => {
     rowTexts[23] = PRESS_ANY_KEY_ROW;
     const notFound = () => facts("transient", { boardName: "c_chat", curY: 23, rowTexts });
     settle(h.queue, notFound());
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
-    settle(h.queue, notFound());
-    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS);
-    settle(h.queue, notFound());
     expect(h.sent).toContain(" \f");
     settle(h.queue, facts("clean-list", { boardName: "c_chat" }));
     expect(h.nav.active).toBe(false);
@@ -2624,11 +2656,6 @@ describe("startResume（斷線重連後回到原處）", () => {
     const onEnd = vi.fn();
     h.nav.startResume(articlePlan(ARTICLE), onEnd);
     settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS);
-    settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
-    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS);
-    settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS * 4);
     expect(h.nav.active).toBe(false);
     expect(h.hints[h.hints.length - 1]).toContain("回到斷線前的位置失敗");
     expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
@@ -2638,11 +2665,6 @@ describe("startResume（斷線重連後回到原處）", () => {
     const h = resumeHarness();
     h.nav.startResume({ ...articlePlan(ARTICLE), failLabel: "切換看板失敗，也無法回到原文：" });
     settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS);
-    settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
-    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS);
-    settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS * 4);
     const last = h.hints[h.hints.length - 1];
     expect(last).toContain("切換看板失敗，也無法回到原文：");
     expect(last).not.toContain("回到斷線前的位置失敗");
@@ -3441,8 +3463,6 @@ describe("failure over an easy-reading article", () => {
     answerOriginInfo(h.queue, "1gKF7GO4");
     settle(h.queue, facts("clean-list", { boardName: "C_Chat" }));
     settle(h.queue, facts("prompt"));
-    vi.advanceTimersByTime(STEP_PROBE_AFTER_MS);
-    settle(h.queue, facts("prompt"));
   };
 
   test("a failed refresh holds the article", () => {
@@ -3501,11 +3521,6 @@ describe("a digest page's route", () => {
   const DIGEST = digestAddress("C_Chat", ["Beta"], "an item", { path: [2], item: 2 });
   const failBoardJump = (h) => {
     settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS);
-    settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
-    vi.advanceTimersByTime(STEP_PROBE_WINDOW_MS);
-    settle(h.queue, facts("prompt", { rowTexts: MAIN_MENU_SCREEN }));
-    vi.advanceTimersByTime(BOARD_PROBE_AFTER_MS * 4);
   };
 
   test("a failed resume of a digest page names no native screen", () => {

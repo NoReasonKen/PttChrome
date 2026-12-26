@@ -1,5 +1,61 @@
 # Reproducing layout and scroll failures
 
+## Read what the app did in a failed test
+
+Every offline and usage test keeps what the app did while it ran. When the test
+fails, the record is in `ptt-trace.txt` in its directory under `test-results/`
+(CI uploads that directory), and its last lines are in the test's output with
+`[trace]` before them. Read it before rerunning a failure that shows only
+sometimes. A spec needs nothing for it: `playwright.config.js` attaches it to
+every test (`tests/e2e/helpers/ptt_trace.js`), except the projects that meet the
+real PTT or a real device, because the keys it keeps would include a password.
+
+```text
+   5451 p1 pointerdown {"x":101,"y":411,"pointer":"touch","target":"span.q7.b0","card":"2984"}
+   5546 p1 sent {"keys":"2984\r\f","for":"locate-jump"}
+   5696 p1 data {"bytes":3047,"clears":1}
+   5780 p1 sent {"keys":"\r","for":"open-enter"}
+   5782 p1 settled {"pageState":2,"cursor":[0,34],"first":"【板主:test】 ...","last":" 文章列表 ..."}
+   5931 p1 data {"bytes":953,"clears":0}
+```
+
+Each line has the milliseconds since the test began, the page (`p2` is the
+second one the test opened), what happened, and its details as JSON cut to 300
+characters:
+
+| Record | Meaning |
+| --- | --- |
+| `sent` | Bytes the app sent to PTT; `for` is the command in flight, absent for the reader's own key |
+| `data` | An answer handed to the app: its length and how many times it clears the screen (without the clears the harness adds for the app's Ctrl-Ls) |
+| `settled` | The screen is complete: page state, cursor, first and last row. The line comes after what the app did on that screen |
+| `list` | The list session, whenever it changed: state, article numbers held, top row, selected row, edges reached |
+| `hint`, `loading` | A notice shown to the reader; 「讀取中…」 going on or off |
+| `pointerdown`, `click`, `keydown`, `popstate`, `listScrollEnd` ... | What the reader (the test) did, as the page received it |
+| `page.*` | Navigation, uncaught error, crash or closing of the page, seen by Playwright |
+| `queue.*`, `stack.handoff`, `stack.action`, `bug` and others | What the app writes to a debug recording, under the same names |
+| `final.*` | The state when the test failed: list, reading position, scroll, queue, Back handoff, reconnect, every non-empty terminal row |
+
+A test that runs long keeps its first 500 and last 4,500 lines, with a line that
+says how many are left out. A page sends its records once a second and when a
+document is replaced, so a crash or a page closed by the test loses up to its
+last second. No layout is read before the test has failed.
+
+For what a spec adds itself:
+
+- `traceNote(page, info)` puts a step of the test between the app's lines
+  (`note`), for example which round of a loop starts.
+- A fact known only inside the page, at the moment it happens, goes to
+  `window.__app.debugRecorder?.log(tag, info)`: the trace takes what the app's
+  debug recorder is told (`noteSlideEnds` in `helpers/article_gestures.js`,
+  `noteSearchTaps` in `helpers/article_shortcut_search.js`).
+- A spec that opens its own browser context traces it with
+  `await traceContext(await browser.newContext(...), testInfo)`.
+- `await traceRecords(page, tag)` returns the records so far. It is there to test
+  the trace; assert the app's behavior on what the reader sees.
+
+Add a missing fact to this trace instead of writing a log for one spec
+(`tests/unit/e2e_trace_everywhere.test.js`).
+
 ## Keep scroll regressions capable of failing
 
 Use `tests/e2e/helpers/layout.js#assertScrollCapacity(page, selector, offset)`

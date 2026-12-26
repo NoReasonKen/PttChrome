@@ -6,13 +6,13 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const {
-  bootNestedShortcutSearch, waitList, waitArticle, hinted, tapCard, nativeBack
+  bootNestedShortcutSearch, waitList, waitArticle, hinted, tapCard, nativeBack, waitListAtRest
 } = require('../helpers/article_shortcut_search');
 const {
   recordHints, recordedHints, holdLeaves, heldLeaves, releaseLeave, holdBackReply, heldBack: heldBackReply
 } = require('../helpers/stack_routes');
 const { reviewShot } = require('../helpers/shots');
-const { installPaintedFrameProbe, waitRectStable, waitScrollStable } = require('../helpers/layout');
+const { installPaintedFrameProbe, waitForSheetSettled, waitRectStable, waitScrollStable } = require('../helpers/layout');
 
 const SCREEN = '#mainContainer';
 // The live screen: a page stacked under it keeps a copy of its own.
@@ -364,7 +364,7 @@ test.describe('the digest in easy reading', () => {
     await openList(page, { extraArticles: 40 });
     await page.locator('[data-key="__search"]').tap();
     const sheet = page.locator('[data-sheet="search"]');
-    await expect(sheet).toBeVisible();
+    await waitForSheetSettled(page, 'search');
     await sheet.locator('.searchKindItem:has(input[value="title"]) label').tap();
     await sheet.locator('input[name="searchKeyword"]').fill('Extra');
     await sheet.locator('input[name="searchKeyword"]').press('Enter');
@@ -917,6 +917,7 @@ test.describe('the digest in easy reading', () => {
     await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBeGreaterThan(20);
     await listActive(page);
     await waitScrollStable(page, VIEW);
+    await waitListAtRest(page);
     const before = await position(page);
     expect(before.scrollTop).toBeGreaterThan(0);
     return before;

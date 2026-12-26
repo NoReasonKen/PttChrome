@@ -57,11 +57,6 @@ export const MAX_DISMISSALS = 2;
 // How long PTT's message stays (article_hold.js#NOTICE_MS).
 export const HINT_MS = 4000;
 
-// The dismissal command's windows (board_note_skip.js): a pause answers at once.
-const STEP_PROBE_AFTER_MS = 700;
-const STEP_PROBE_WINDOW_MS = 700;
-const STEP_HARD_MS = 3000;
-
 // pmore.c:163-169: a movie's footer. Its paused form also says 請按任意鍵繼續,
 // but there a key plays on.
 const MOVIE_FOOTER_RE = /動畫播放中|暫停播放動畫/;
@@ -271,9 +266,6 @@ export class BackPauseHold {
       keys: KEY_DISMISS,
       kind: 'back-pause',
       fullRepaint: true,
-      timeoutMs: STEP_PROBE_AFTER_MS,
-      probeTimeoutMs: STEP_PROBE_WINDOW_MS,
-      hardTimeoutMs: STEP_HARD_MS,
       onSend: () => {
         this._ownSend = true;
       },

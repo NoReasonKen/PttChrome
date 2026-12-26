@@ -50,8 +50,8 @@ async function quiet(page) {
 }
 
 // Alpha in easy reading, `alphaLines` long, read to its middle with the wheel.
-async function openAlpha(page, { alphaLines = 60, middle = true } = {}) {
-  await bootNestedShortcutSearch(page, { startAtMain: true, alphaLines });
+async function openAlpha(page, { alphaLines = 60, middle = true, movies = [] } = {}) {
+  await bootNestedShortcutSearch(page, { startAtMain: true, alphaLines, movies });
   // No background reads: the keys sent are the animation's alone.
   await ptt.applyPrefs(page, { enableEasyReading: true, easyReadingListPrefetchCount: 0 });
   await page.evaluate(() => {
@@ -127,10 +127,14 @@ test.describe('an article\'s animation on the desktop', () => {
 
   test('a movie that ends keeps its last frame; the article is back under it; a key then only leaves', async ({ page }) => {
     const position = await openAlpha(page);
-    await setMovie(page, { articleMovie: 'movie', movieFrames: 3, movieFrameMs: 200 });
+    await setMovie(page, { articleMovie: 'movie', movieFrames: 3, movieFrameMs: 200, movieHoldLast: true });
     await markSent(page);
     await page.keyboard.press('p');
     await expect(moviePage(page)).toBeVisible();
+    // The movie ends only once the page shows its last frame: the page draws the
+    // latest screen, so a slow runner could skip any frame shown for a time.
+    await expect(moviePage(page)).toContainText('Article frame 3');
+    await setMovie(page, { movieHoldLast: false });
     await expect.poll(() => phase(page)).toBe('ended');
     await expect(moviePage(page)).toContainText('Article frame 3');
     expect((await serverState(page)).surface).toBe('article');
@@ -178,8 +182,8 @@ test.describe('an article\'s animation on the desktop', () => {
     expect((await sentSinceMark(page)).slice(0, 2)).toEqual([HOME + 'p', '\x03']);
   });
 
-  test('播放動畫 in the article\'s context menu plays it', async ({ page }) => {
-    const position = await openAlpha(page, { alphaLines: 0, middle: false });
+  test('播放動畫 in the context menu of an article PTT takes for a movie plays it', async ({ page }) => {
+    const position = await openAlpha(page, { alphaLines: 0, middle: false, movies: ['Alpha'] });
     await setMovie(page, { articleMovie: 'movie', movieFrames: PLAYING, movieFrameMs: 250 });
     await rightClickElement(page, '#mainContainer [type="bbsrow"][srow="5"]');
     const item = menuItem(page, await text(page, 'articleMovie_title'));

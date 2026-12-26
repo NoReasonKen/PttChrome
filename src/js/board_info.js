@@ -31,12 +31,6 @@ const KEY_LEAVE = '\x1b[D';
 // b_config has about 30 items, two pages on a 24-row screen; a short screen
 // needs more. More than this is no board information.
 const MAX_PAGES = 8;
-// Each step's budget, as the article information's `Q` (aid_navigation's
-// STEP_PROBE_AFTER_MS / STEP_PROBE_WINDOW_MS / STEP_HARD_MS): a silent PTT is
-// asked where it is after 700 ms. Not imported: aid_navigation reaches this
-// module through list_session, so its constants are not yet set when this
-// module runs.
-const BUDGET = { timeoutMs: 700, probeTimeoutMs: 700, hardTimeoutMs: 3000 };
 
 export class BoardInfo {
   constructor(core) {
@@ -114,7 +108,6 @@ export class BoardInfo {
     return {
       keys,
       kind,
-      ...BUDGET,
       expect: (snapshot, facts) => {
         const page = parseBoardInfoPage(facts && facts.rowTexts);
         if (page) return { page };
@@ -153,7 +146,6 @@ export class BoardInfo {
     const sent = ls.continueUserQuery({
       keys: KEY_LEAVE,
       kind: 'board-info-leave',
-      ...BUDGET,
       expect: () => ls.showsHeldList(),
       onDone: () => queueMicrotask(() => this._backOnList(outcome, text, level)),
       onFail: () => this._backOnList('fail', i18n('boardInfo_failed'), HINT_ERROR)

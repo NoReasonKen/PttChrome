@@ -86,6 +86,8 @@ export class ArticleGestures {
     this.frozenLogin = null;
     // Until the login page has slid in over the kept page (_loginCovers).
     this.loginCoverTimer = null;
+    // That page slides away after the login.
+    this.loginLeaves = false;
     // The page revealed during a handoff, being swiped away over the page a
     // Back would show next, or null.
     this.layerExit = null;
@@ -227,9 +229,14 @@ export class ArticleGestures {
   // The browser leaves horizontal moves on the real screen to a swipe while
   // its page can be swiped, a page whose open a Back may leave included.
   _updateSwipeable(available = this.available() || this.mailSwipeable()) {
-    const swipeable = available || !!(this.entry?.loading && this.entry.owner) || !!this.listSwipeLevel();
+    const swipeable = available || this._leavableEntry(this.entry) || !!this.listSwipeLevel();
     this.core.view.mainDisplay.classList.toggle('articleHorizontalGestures', swipeable);
     this._setNativeTouchMove(swipeable);
+  }
+
+  // Whether a Back may leave the open `entry` is the page of.
+  _leavableEntry(entry) {
+    return !!entry && (entry.waiting || (entry.loading && !!entry.owner));
   }
 
   _setNativeTouchMove(enabled) {
@@ -312,17 +319,17 @@ export class ArticleGestures {
   }
 
   // The surfaces of a page on its way out by itself, or null: the one a Back
-  // left, or a loading page whose open failed.
+  // left, or a loading page whose open failed or was given up.
   _slidingOut() {
     if (this.stack.handingOff && this.exitTimer != null) return this.exitSurfaces;
-    return this.entry?.state === 'failed' && !this.entry.held ? this.entry.surfaces : null;
+    return this.entry?.leaving && !this.entry.held ? this.entry.surfaces : null;
   }
 
   // Input meets a page sliding back into place after a short swipe, or the
   // page under a failed open's (#459): the slide ends at once, and the input
   // is on the page that shows.
   _landBack() {
-    if (this.entry?.state === 'failed' && !this.entry.held) this.entry.end();
+    if (this.entry?.leaving && !this.entry.held) this.entry.end();
     else if (this.exitSettling && !this.stack.handingOff) this._removeExit();
   }
 
@@ -373,8 +380,8 @@ export class ArticleGestures {
   // release: a page let go short is where the open left it. An entry whose
   // open no Back can leave (no owner) takes no swipe either.
   _startOnLoading(event, entry) {
-    if (!event.isPrimary || this.root || this.exitUnderlay || this._otherModalOpen()) return;
-    if (entry && !(entry.loading && entry.owner)) return;
+    if (!event.isPrimary || this.root || (this.exitUnderlay && !entry?.waiting) || this._otherModalOpen()) return;
+    if (entry && !this._leavableEntry(entry)) return;
     const main = this.core.view.mainDisplay;
     const surface = entry ? main : this.core.nextArticle.veilShown() || this.core.articleHold?.cover?.el || main;
     if (!this._onSliding(surface, event)) return;
@@ -696,15 +703,73 @@ export class ArticleGestures {
   // Opening an entry from the shown page slides the new page in over it (#36).
   // `owner`: the open's OpenOwner, if a Back may leave it while loading.
   _beginEntry(owner = null) {
-    this._endPages();
+    const ahead = this.entry?.waiting ? this.entry : null;
+    if (!ahead) this._endPages();
     const from = this.stack.pending;
     if (!from?.layer || this.exitUnderlay || this.stack.handingOff) return;
-    this.entry = new StackEntry(this.core, from, entry => this._entryEnded(entry), { owner });
-    if (owner) this._updateSwipeable();
+    // Its page came in at the tap, before PTT had followed the last Back.
+    if (ahead) ahead.goOn(from, owner);
+    else this.entry = new StackEntry(this.core, from, entry => this._entryEnded(entry), { owner });
+    if (ahead || owner) this._updateSwipeable();
   }
 
   _entryEnded(entry) {
     if (this.entry === entry) this.entry = null;
+  }
+
+  // ---- The loading page of an open that waits for PTT to follow a Back (#540)
+
+  // The action kept for the page Back revealed (Handoff.remember) decides: one
+  // that opens a page has its loading page in, over that page, or coming in as
+  // soon as the page left has slid away; nothing is sent for it until PTT is
+  // there. Without one that page slides back out. Called whenever either
+  // changes.
+  syncAhead() {
+    if (!this.stack.handingOff) return;
+    const { action, layer } = this.stack.handoff;
+    if (action?.opens !== 'page') {
+      if (!this.entry?.waiting) return;
+      this.entry.withdraw();
+      layer?.show(true);
+      return;
+    }
+    if (this.entry) this.entry.comeBack();
+    else {
+      if (!this.exitSurfaces || this.exitTimer != null || this.loginLeaves) return;
+      this._dropFrozenLogin();
+      this.entry = new StackEntry(this.core, null, entry => this._entryEnded(entry), { surfaces: this.exitSurfaces });
+      this._updateSwipeable();
+    }
+    // The page under it takes no touch, on the strip still to be covered too:
+    // the contact is on the page coming in (_onSliding).
+    layer?.show(false);
+  }
+
+  // The handoff ends `how` (NavigationStack._end) while that page is over the
+  // one revealed, its `layer`: once PTT is there, the page keeps the surfaces,
+  // the underlay and the layer from here on; on any other end it goes at once.
+  // Returns whether it keeps them.
+  endAhead(how, layer) {
+    const { entry } = this;
+    if (!entry || entry.underlay) return false;
+    if (how === 'presented' && layer) {
+      this.exitUnderlay.removeAttribute('data-article-exit-underlay');
+      entry.keepBelow(this.exitUnderlay, layer);
+      return true;
+    }
+    entry.end();
+    return false;
+  }
+
+  // A Back, or a swipe right, on that page: the open is given up and the page
+  // it was made on stays. Returns whether there was one.
+  _leaveAhead() {
+    const { entry } = this;
+    if (!entry?.waiting) return false;
+    if (this.stack.handingOff) this.stack.backDuringHandoff();
+    else entry.withdraw();
+    if (entry.held) entry.letGo();
+    return true;
   }
 
   // The pages sliding by themselves, or held by a finger, end in place.
@@ -713,7 +778,8 @@ export class ArticleGestures {
       this._dropTrack();
       this.skipClick();
     }
-    this.entry?.end();
+    // One that waits for PTT to follow a Back goes with its open (syncAhead).
+    if (!(this.entry?.waiting && this.stack.handingOff)) this.entry?.end();
     this.opening?.end();
   }
 
@@ -741,7 +807,8 @@ export class ArticleGestures {
     if (this.stack.loginOnTop()) return;
     if (this.root) return this.close();
     this._finishLayerExit();
-    this.stack.backDuringHandoff();
+    if (this.track?.loading) this._leaveTrack();
+    if (!this._leaveAhead()) this.stack.backDuringHandoff();
   }
 
   // The inbox's new-mail item opens the mailbox from the shown page (#325):
@@ -857,15 +924,21 @@ export class ArticleGestures {
     if (this.exitUnderlay || this.root || this._otherModalOpen()) return false;
     if (this.track) {
       if (!this.track.loading) return false;
-      const dragged = !!this.track.gesture.operation;
-      this.leftUnder = this.track.id;
-      this._dropTrack();
-      if (dragged) {
+      if (this._leaveTrack()) {
         this._leaveDragged();
         return true;
       }
     }
     return this._leaveOpen();
+  }
+
+  // A Back leaves the page a finger is on: the finger acts on nothing any
+  // more. Returns whether it was dragging that page.
+  _leaveTrack() {
+    const dragged = !!this.track.gesture.operation;
+    this.leftUnder = this.track.id;
+    this._dropTrack();
+    return dragged;
   }
 
   // The Back from the page a finger holds while its open is under way (#455),
@@ -878,6 +951,7 @@ export class ArticleGestures {
 
   // The open under way, or the article held after one (leaveHeld).
   _leaveOpen(options) {
+    if (this._leaveAhead()) return true;
     // A page still loading over the page it was opened from (#450).
     // One a finger holds is left the same way while no session has taken it
     // over: PTT slow past a board's entry screen shows that screen meanwhile.
@@ -1018,6 +1092,7 @@ export class ArticleGestures {
     // Not once the reader has touched the revealed page: the fling is its own.
     if (fromSwipe && !h?.touchedLayer) stopAndroidFling();
     h?.slidAway();
+    this.syncAhead();
     next();
   }
 
@@ -1217,11 +1292,15 @@ export class ArticleGestures {
     this._dropFrozenLogin();
     this._loginCovers(false);
     this._loginBar(false);
-    // A page left while loading (#450) was blank as it slid away.
-    for (const { node } of this.exitSurfaces) node.classList.remove('stackEntryLoading');
-    releaseSurfaces(this.exitSurfaces);
     this._blankTerminal(false);
-    this.exitUnderlay.remove();
+    // Unless the loading page of an open made meanwhile has taken them over
+    // (endAhead).
+    if (this.entry?.underlay !== this.exitUnderlay) {
+      // A page left while loading (#450) was blank as it slid away.
+      for (const { node } of this.exitSurfaces) node.classList.remove('stackEntryLoading');
+      releaseSurfaces(this.exitSurfaces);
+      this.exitUnderlay.remove();
+    }
     this.exitUnderlay = this.exitSurfaces = null;
     this.exitSettling = false;
     // A drawer opened on the revealed page keeps the modal they share.
@@ -1308,7 +1387,7 @@ export class ArticleGestures {
       if (action.key === 'author' || action.key === 'thread') this.core.articleShortcutSearch.start(action.key);
       else this.core.view.sendKeyAsUser(action.key);
     };
-    if (held) this.stack.whenReady(run);
+    if (held) this.stack.whenReady(run, { opens: 'result' });
     else run();
   }
 
@@ -1388,7 +1467,7 @@ export class ArticleGestures {
   // width when it is shown (fitViewport). A handoff keeps its swipes and
   // drawer, and the page left stays clear of the new width.
   _resize() {
-    if (this.stack.handingOff) this._paintExit(window.innerWidth);
+    if (this.stack.handingOff && !this.entry) this._paintExit(window.innerWidth);
     if (!this.stack.handingOff && !this.exitOwner && (this.track || this.exitUnderlay)) this.close(true);
     else if (this.root) {
       this._geometry();
@@ -1479,6 +1558,9 @@ export class ArticleGestures {
     if (!this.exitUnderlay) return left?.();
     this._loginCovers(false);
     this._dropFrozenLogin();
+    // An open the connection took along is still sliding out.
+    if (this.entry?.withdrawn) this.entry.end();
+    this.loginLeaves = !on;
     if (on) {
       // The screen drawn now is the first login screen kept: it settled as
       // the login started (ReconnectResume._onSettled).
@@ -1499,7 +1581,14 @@ export class ArticleGestures {
     this.core.setModalOpen(MODAL_SOURCE, !on);
     // Arrived: the live terminal, identical, takes over from the frozen copy.
     if (on) this.loginCoverTimer = setTimeout(() => { this._dropFrozenLogin(); this._loginCovers(true); }, duration);
-    if (left) setTimeout(() => { if (!this.stack.loginOnTop()) this._loginBar(false); left(); }, duration);
+    if (left) setTimeout(() => {
+      if (!this.stack.loginOnTop()) {
+        this._loginBar(false);
+        this.loginLeaves = false;
+      }
+      left();
+      this.syncAhead();
+    }, duration);
   }
 
   // Once the login page has slid in, the screen is an ordinary login's: the

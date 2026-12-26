@@ -1,5 +1,6 @@
 import { ArticleResize } from '../../src/js/article_resize';
 import { CommandQueue } from '../../src/js/command_queue';
+import { PttLine, SILENCE_MS } from '../../src/js/ptt_line';
 import { EasyReading, PAGE_DOWN_GRACE_MS, PAGE_DOWN_MAX_RETRIES } from '../../src/js/easy_reading';
 import { parseStatusRow, statusSignature } from '../../src/js/string_util';
 
@@ -64,7 +65,9 @@ function makeReader() {
       }
     }),
   });
+  const line = new PttLine();
   const queue = core.commandQueue = new CommandQueue({
+    line,
     send: keys => { events.push('send'); sent.push(keys); },
   });
   const resize = core.articleResize = new ArticleResize(core);
@@ -77,6 +80,7 @@ function makeReader() {
     rowTexts.set(row, text);
     buf.cur_x = curX;
     buf.cur_y = curY;
+    line.noteReceived();
     return queue.onSettle({ changedRows, curX, curY, pageState: buf.pageState }, facts);
   }
   const leave = (options = {}) => paint({
@@ -533,17 +537,17 @@ describe('Article resize ownership', () => {
     expect(h.resize.active).toBe(false);
   });
 
-  test('shares one six-second deadline across all phases despite partial replies', () => {
+  test('takes as long as PTT needs across all phases and ends once PTT is silent', () => {
     const h = makeReader();
     h.resize.request(80, 40);
     h.resize.request(80, 32);
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(3000);
     h.leave();
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(3000);
     h.open();
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(3000);
     h.paint({ changedRows: new Set([39]) });
-    vi.advanceTimersByTime(999);
+    vi.advanceTimersByTime(SILENCE_MS - 1);
     expect(h.resize.active).toBe(true);
     vi.advanceTimersByTime(1);
     expect(h.resize.active).toBe(false);

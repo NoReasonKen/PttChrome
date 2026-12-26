@@ -11,11 +11,11 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const {
-  bootNestedShortcutSearch, nativeBack, tapCard, waitArticle, waitList
+  bootNestedShortcutSearch, nativeBack, tapCard, waitArticle, waitList, waitListAtRest
 } = require('../helpers/article_shortcut_search');
 const { holdBackReply, heldBack, recordHints, recordedHints } = require('../helpers/stack_routes');
 const { nextFrames } = require('../helpers/real_input');
-const { installPaintedFrameProbe } = require('../helpers/layout');
+const { installPaintedFrameProbe, waitForSheetSettled } = require('../helpers/layout');
 
 // Oldest first; erin's is unread, so PTT's title rows say 你有新信件.
 const MAILS = [
@@ -116,7 +116,7 @@ const serverList = page => page.evaluate(() => {
 async function searchFromSheet(page, kind, text) {
   const sheet = page.locator('[data-sheet="search"]');
   await page.locator('[data-key="__search"]').tap();
-  await expect(sheet).toBeVisible();
+  await waitForSheetSettled(page, 'search');
   await sheet.locator(`.searchKindItem:has(input[value="${kind}"]) label`).tap();
   await sheet.locator('input[name="searchKeyword"]').fill(text);
   await sheet.locator('input[name="searchKeyword"]').press('Enter');
@@ -446,6 +446,7 @@ test.describe('the inbox new-mail item opens the mailbox list', () => {
     await view.evaluate(el => { el.scrollTop += Math.round(el.clientHeight * 1.5); });
     await nextFrames(page, 5);
     await settled(page);
+    await waitListAtRest(page);
     const scrolled = await view.evaluate(el => el.scrollTop);
     await tapNewMail(page, APP_BAR_INBOX);
     await mailListShown(page);

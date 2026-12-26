@@ -378,6 +378,9 @@ BoardSearchBridge.prototype = {
           cmd.fullRepaint = !!cmd.keys;
           return;
         }
+        // PTT took the entry's whole bound to list the name: the entry has let
+        // the screen go already, so the hold keeps it until the board shows.
+        if (!self._core.articleGestures?.entry?.loading) self._enteredHolds = false;
         cmd.keys = isSubmit ? self._clearKeys() + fin.text + '\r' : '\x03';
       },
       expect: function(snapshot, facts) {

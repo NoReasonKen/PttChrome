@@ -23,7 +23,7 @@ import {
 } from "../../src/js/article_search";
 import { CommandQueue } from "../../src/js/command_queue";
 import { BoardListSession } from "../../src/js/board_list_session";
-import { SLOW_STEP_BUDGET } from "../../src/js/aid_navigation";
+import { countedQueue, stillLine } from "./helpers/ptt_line";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { writeValues, readValuesWithDefault } from "../../src/js/pref_storage";
 import { recordSearchResults, readSearchResultsContext } from "../../src/js/search_results_context";
@@ -274,13 +274,6 @@ describe("buildSearchSteps", () => {
     ).toBe(false);
     expect(board[1].expect(null, articleList())).toBe(true);
   });
-  // 搜尋要等 server 的搜尋服務、看板搜尋是進板：凍結交易預設的 250/600/1200 會讓
-  // 伺服器靜默 850ms 就被判逾時（誤報「搜尋失敗」）。
-  test("第二步自帶慢步驟預算（同 AID 跳文的進板那一步）", () => {
-    const steps = buildSearchSteps("title", "abc");
-    expect(steps[1]).toMatchObject(SLOW_STEP_BUDGET);
-    expect(steps[0].hardTimeoutMs).toBeUndefined();
-  });
   test.each([
     ["author", "a"],
     ["push", "Z"],
@@ -294,14 +287,9 @@ describe("buildSearchSteps", () => {
 });
 
 describe("submitSearch（原生：共用 CommandQueue）", () => {
-  function nativeCore() {
+  function nativeCore(makeQueue = (opts) => new CommandQueue({ line: stillLine(), ...opts })) {
     const sent = [];
-    const timers = [];
-    const queue = new CommandQueue({
-      send: (d) => sent.push(d),
-      setTimeout: (fn) => (timers.push(fn), timers.length),
-      clearTimeout: () => {},
-    });
+    const queue = makeQueue({ send: (d) => sent.push(d) });
     return { core: { commandQueue: queue, activeListSession: () => null }, queue, sent };
   }
 
@@ -398,22 +386,24 @@ describe("submitSearch（原生：共用 CommandQueue）", () => {
   );
 
   test('a known board on the main menu sends one batch and waits for its verified destination', () => {
-    const { core, queue, sent } = nativeCore();
+    const { core, queue, sent } = nativeCore(countedQueue);
+    // PTT drew these before it read the batch's last keys.
+    const onTheWay = frame => queue.onSettle(queue.pttShows({ late: true }), frame);
     atMain(core);
     const onDone = vi.fn();
     expect(submitSearch(core, 'board', 'Test', { knownBoard: true, onDone })).toBe(true);
     expect(sent).toEqual(['sTest\r`\f']);
-    queue.onSettle(null, promptFrame(1, '請輸入看板名稱(按空白鍵自動搜尋): Test', 1));
-    queue.onSettle(null, mainMenu());
+    onTheWay(promptFrame(1, '請輸入看板名稱(按空白鍵自動搜尋): Test', 1));
+    onTheWay(mainMenu());
     expect(onDone).not.toHaveBeenCalled();
     const target = articleList({ row0Reversed: true, row2Reversed: true });
     target.rowTexts[2] = '  編號    日 期 作  者       文  章  標  題';
     target.rowTexts[5] = '  101  1  9/01 reader       □ [Talk] Test';
     const other = { ...target, rowTexts: target.rowTexts.slice() };
     other.rowTexts[0] = '【板主:none】看板《Other》';
-    queue.onSettle(null, other);
+    onTheWay(other);
     expect(onDone).not.toHaveBeenCalled();
-    queue.onSettle(null, target);
+    queue.onSettle(queue.pttShows(), target);
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(core.searchInFlight).toBe(false);
   });
@@ -467,15 +457,14 @@ describe("submitSearch（原生：共用 CommandQueue）", () => {
     expect(core.searchInFlight).toBe(false);
   });
 
-  test('an unknown batch response fails after its redraw probe without repeating the navigation', () => {
+  test('an unknown batch response fails without repeating the navigation', () => {
     const { core, queue, sent } = nativeCore();
     atMain(core);
     const onFail = vi.fn();
     submitSearch(core, 'board', 'Test', { knownBoard: true, onFail });
-    queue._timedOut(queue._inFlight);
     queue.onSettle(null, mainMenu());
     expect(onFail).toHaveBeenCalledTimes(1);
-    expect(sent).toEqual(['sTest\r`\f', '\f']);
+    expect(sent).toEqual(['sTest\r`\f']);
     expect(queue.idle).toBe(true);
     expect(core.searchInFlight).toBe(false);
   });
@@ -538,11 +527,10 @@ describe("submitSearch（原生：共用 CommandQueue）", () => {
       const open = new OpenOwner(PAGE.ARTICLE_LIST);
       submitSearch(core, 'board', 'Test', { knownBoard: true, open, onFail });
       open.abandon();
-      queue._timedOut(queue._inFlight);
       queue.onSettle(null, mainMenu());
       expect(open.result).toEqual({ on: 'failed' });
       expect(onFail).not.toHaveBeenCalled();
-      expect(sent).toEqual(['sTest\r`\f', '\f']);
+      expect(sent).toEqual(['sTest\r`\f']);
       expect(core.searchInFlight).toBe(false);
     });
 
@@ -579,7 +567,6 @@ describe("submitSearch（原生：共用 CommandQueue）", () => {
       const open = new OpenOwner(PAGE.ARTICLE_LIST);
       const onFail = vi.fn();
       submitSearch(core, 'board', 'Test', { knownBoard: true, open, onFail });
-      queue._timedOut(queue._inFlight);
       queue.onSettle(null, mainMenu());
       expect(onFail).toHaveBeenCalledTimes(1);
       expect(open.result).toBe(null);
@@ -587,25 +574,23 @@ describe("submitSearch（原生：共用 CommandQueue）", () => {
   });
 
   test("prompt 出現後才送關鍵字", () => {
-    const { core, queue, sent } = nativeCore();
+    const { core, queue, sent } = nativeCore(countedQueue);
     expect(submitSearch(core, "author", "someone")).toBe(true);
     expect(sent).toEqual(["a\f"]);
     // 中間有一幀不是 prompt（例如列表重繪）：關鍵字不可以出去
-    queue.onSettle(null, articleList());
+    queue.onSettle(queue.pttShows({ late: true }), articleList());
     expect(sent).toEqual(["a\f"]);
-    queue.onSettle(null, promptFrame(23, "搜尋作者: ", 23));
+    queue.onSettle(queue.pttShows(), promptFrame(23, "搜尋作者: ", 23));
     expect(sent).toEqual(["a\f", "someone\r"]);
-    // 步驟自帶的預算原生路徑也照用（以前只有列表 session 那條吃得到）。
-    expect(queue._inFlight.hardTimeoutMs).toBe(SLOW_STEP_BUDGET.hardTimeoutMs);
+    queue.flush();
   });
 
-  test("prompt 一直沒出現（探針幀也不是）⇒ 關鍵字絕不送、回報失敗", () => {
+  test("prompt 沒出現⇒ 關鍵字絕不送、回報失敗", () => {
     const { core, queue, sent } = nativeCore();
     const onFail = vi.fn();
     submitSearch(core, "push", "10", { onFail });
-    queue._timedOut(queue._inFlight); // soft timeout → \f 探針
-    queue.onSettle(null, articleList()); // 探針幀仍是列表
-    expect(sent).toEqual(["Z\f", "\f"]);
+    queue.onSettle(null, articleList());
+    expect(sent).toEqual(["Z\f"]);
     expect(onFail).toHaveBeenCalled();
   });
 });
@@ -615,11 +600,7 @@ describe("submitSearch（原生：共用 CommandQueue）", () => {
 describe("searchInFlight（序列化操作閘門）", () => {
   function nativeCore() {
     const sent = [];
-    const queue = new CommandQueue({
-      send: (d) => sent.push(d),
-      setTimeout: () => 0,
-      clearTimeout: () => {},
-    });
+    const queue = new CommandQueue({ line: stillLine(), send: (d) => sent.push(d) });
     return { core: { commandQueue: queue, activeListSession: () => null }, queue, sent };
   }
 
@@ -637,7 +618,6 @@ describe("searchInFlight（序列化操作閘門）", () => {
   test("prompt 沒出現（失敗）⇒ 解除", () => {
     const { core, queue } = nativeCore();
     submitSearch(core, "title", "abc", { onFail: vi.fn() });
-    queue._timedOut(queue._inFlight);
     queue.onSettle(null, articleList());
     expect(core.searchInFlight).toBe(false);
   });
@@ -719,11 +699,7 @@ describe("submitSearch（列表 session 接管中）", () => {
 describe("看板列表 session 的多步 passthrough（s → 等 prompt → 板名）", () => {
   test("第二步只在第一步 expect 成立後才排；kind 帶 brd- 前綴（佇列所有權）", () => {
     const sent = [];
-    const queue = new CommandQueue({
-      send: (d) => sent.push(d),
-      setTimeout: () => 0,
-      clearTimeout: () => {},
-    });
+    const queue = countedQueue({ send: (d) => sent.push(d) });
     const ctx = {
       state: "active",
       _selectedNum: null,
@@ -739,9 +715,9 @@ describe("看板列表 session 的多步 passthrough（s → 等 prompt → 板�
     );
     expect(sent).toEqual(["s\f"]);
     expect(queue.inFlightKind).toBe("brd-search-open");
-    queue.onSettle(null, boardList()); // 還不是 prompt
+    queue.onSettle(queue.pttShows({ late: true }), boardList()); // 還不是 prompt
     expect(sent).toEqual(["s\f"]);
-    queue.onSettle(null, promptFrame(1, "請輸入看板名稱(按空白鍵自動搜尋): ", 1));
+    queue.onSettle(queue.pttShows(), promptFrame(1, "請輸入看板名稱(按空白鍵自動搜尋): ", 1));
     expect(sent).toEqual(["s\f", "C_Chat\r\f"]);
     expect(queue.inFlightKind).toBe("brd-search-submit");
   });

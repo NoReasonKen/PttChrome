@@ -3,12 +3,6 @@
 // route stops and its result; derive the address of the page PTT shows.
 import { PageRoute, commandQueuePort } from "../../src/js/page_route";
 import { articleAddress, articleListAddress, homeAddress } from "../../src/js/page_address";
-import {
-  BOARD_HARD_MS,
-  BOARD_PROBE_AFTER_MS,
-  STEP_HARD_MS,
-  STEP_PROBE_AFTER_MS
-} from "../../src/js/page_route";
 import { recordedPttPort } from "./helpers/recorded_ptt_port";
 
 const LEFT = "\x1b[D";
@@ -348,13 +342,13 @@ describe("commandQueuePort", () => {
     expect(port().p.screen()).toEqual({ rowTexts: ["row 0", "row 1"], rows: 2, curY: 1, pageState: 2 });
   });
 
-  it("sends each step as a full-repaint command with the step budgets", () => {
+  it("sends each step as a full-repaint command without a limit of its own", () => {
     const { p, cmds } = port();
     const seen = [];
     p.send({ keys: "#x\r", kind: "k", expect: f => f.ok && "yes" }, { done: v => seen.push(["done", v]), fail: r => seen.push(["fail", r]) });
-    p.send({ keys: "sX\r", kind: "b", slow: true, expect: () => false }, { done: () => {}, fail: r => seen.push(["fail", r]) });
-    expect(cmds[0]).toMatchObject({ keys: "#x\r", fullRepaint: true, timeoutMs: STEP_PROBE_AFTER_MS, hardTimeoutMs: STEP_HARD_MS });
-    expect(cmds[1]).toMatchObject({ timeoutMs: BOARD_PROBE_AFTER_MS, hardTimeoutMs: BOARD_HARD_MS });
+    p.send({ keys: "sX\r", kind: "b", fullRepaint: false, askRedrawSoon: true, expect: () => false }, { done: () => {}, fail: r => seen.push(["fail", r]) });
+    expect(cmds[0]).toMatchObject({ keys: "#x\r", fullRepaint: true, askRedrawSoon: false });
+    expect(cmds[1]).toMatchObject({ keys: "sX\r", fullRepaint: false, askRedrawSoon: true });
     expect(cmds[0].expect({}, { ok: true })).toBe("yes");
     cmds[0].onDone("yes");
     cmds[0].onFail("timeout");

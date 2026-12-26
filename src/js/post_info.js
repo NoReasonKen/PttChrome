@@ -131,13 +131,9 @@ export class PostInfo {
   _listAnswered(box) {
     if (this.phase !== 'list') return;
     const ls = this.core.listSession;
-    const { timeoutMs, probeTimeoutMs, hardTimeoutMs } = postInfoQueryStep();
     const sent = ls.continueUserQuery({
       keys: KEY_DISMISS,
       kind: 'post-info-dismiss',
-      timeoutMs,
-      probeTimeoutMs,
-      hardTimeoutMs,
       expect: () => ls.showsHeldList(),
       onDone: () => queueMicrotask(() => this._backOnList('done')),
       onFail: () => this._backOnList('fail', i18n('postInfo_failed'), HINT_ERROR)

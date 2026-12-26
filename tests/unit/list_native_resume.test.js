@@ -12,6 +12,7 @@
 //   洞 3 一個回應 settle 兩次      → 時鐘從 max(server 活動, 使用者送 byte) 起算
 import fixture from "./fixtures/replay/cchat-list.page.json";
 import { ListSession, transitionListSession } from "../../src/js/list_session";
+import { FROZEN_WATCHDOG_MS } from "../../src/js/frozen_wait";
 import { MAIL_LIST_KEY } from "../../src/js/screen_titles";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import { screenAt } from "./helpers/src_screens";
@@ -445,7 +446,7 @@ describe("A 類鍵（凍結交易）：全程不切原生", () => {
     h.s.onKeyDown(keyEvent("t"));
     expect(h.s._renderMode).toBe("frozen");
     h.banners.length = 0;
-    vi.advanceTimersByTime(2600); // FROZEN_WATCHDOG_MS = 2500
+    vi.advanceTimersByTime(FROZEN_WATCHDOG_MS + 100);
     expect(h.s.failed()).toBe(true);
     expect(h.banners.some((m) => m.includes("逾時"))).toBe(true);
     // 「畫面無聲凍住」在結構上不存在：失敗有提示，下拉重新整理（retry）重送 Ctrl-L。
@@ -462,13 +463,13 @@ describe("A 類鍵（凍結交易）：全程不切原生", () => {
     h.s._queue.inFlightKind = "native-inplace";
     let pending = true;
     h.s._termBuf.hasPendingServerFrame = () => pending;
-    vi.advanceTimersByTime(2600);
+    vi.advanceTimersByTime(FROZEN_WATCHDOG_MS + 100);
     expect(h.s.failed()).toBe(false); // the answer has come, not settled yet
     pending = false;
     h.s._lastServerActivityAt = performance.now(); // it settles
-    vi.advanceTimersByTime(2400);
+    vi.advanceTimersByTime(FROZEN_WATCHDOG_MS - 100);
     expect(h.s.failed()).toBe(false);
-    vi.advanceTimersByTime(2500);
+    vi.advanceTimersByTime(FROZEN_WATCHDOG_MS);
     expect(h.s.failed()).toBe(true); // then silence
   });
 

@@ -30,7 +30,7 @@ import { readSelectionText, renderChunksAround, rowsFromScrollTop } from '../ren
 import { cursorGeomSample } from './debug_recorder';
 import { isDocumentForeground } from './notification_gate';
 import { serializedOpHint } from './serialized_op_gate';
-import { hintColors, shouldShowHint } from './status_hint';
+import { isErrorHint, hintColors, shouldShowHint } from './status_hint';
 import { isPushKey, pushGateFacts, shouldInterceptPushKey } from './long_push_gate';
 import { tryOpenSearchModal } from './article_search';
 import { isRefreshKeyEvent } from './screen_refresh';
@@ -41,7 +41,7 @@ import icon128 from '../icon/icon_128.png';
 import { MOUSE_CURSOR_URLS } from './mouse_cursors';
 import { isAndroidApp, androidNotify } from './android_bridge';
 import { toolbarDiag, handoffState } from './toolbar_diag';
-import { inputPage, screenPageHolding } from './input_page';
+import { inputPage, listScreenPageHolding, screenPageHolding } from './input_page';
 
 // Alt remap 送鍵之後，多久之內把組字事件當成 dead key 的副產物吞掉。
 // macOS 的 ⌥E/⌥I/⌥N/⌥U 是組合重音的 dead key：即使 keydown 被 preventDefault，
@@ -918,6 +918,12 @@ TermView.prototype = {
   },
 
   redraw: function(force) {
+    // pmore's question, held back from every page until PTT's answer to it
+    // (movie_question.js, #551): the next frame draws the whole screen.
+    if (this.buf.movieQuestion?.holding) {
+      this._heldFrame = this._frameKept = true;
+      return;
+    }
     // The first frame after app-driven navigation held the page redraws the
     // whole screen PTT shows now.
     var held = this._navigationHeld();
@@ -940,8 +946,11 @@ TermView.prototype = {
     // Track the 原PO id for same-author comment highlighting. The "作者" header
     // only appears on the first page of an article, so keep the last parsed value
     // across page-downs; a new article's first page overwrites it.
-    if (comparing) {
-      // The raw pager frame belongs only to comparison.
+    // PTT's screen under a page over a list is that page's, not an article:
+    // nothing is read from it and it is held below whatever it looks like.
+    var listPage = listScreenPageHolding(this.bbscore);
+    if (comparing || listPage) {
+      // The raw pager frame belongs only to comparison, or to the page.
     } else if (this.buf.pageState === 3 && !this.buf.easyReadingResizeInFlight && !this.bbscore?.listResize?.active) {
       // Author AND board come from the SAME header line ("作者 x (y) 看板 Z"), so
       // they are adopted as one event: a 站內信 header has no 看板 field and must
@@ -991,6 +1000,7 @@ TermView.prototype = {
         ((!this.useEasyReadingMode && !this._listBufferFrame()) || this.buf.easyReadingFunctionMode ||
         (!this._listBufferFrame() && this.buf.pageState != 3 &&
           !(this.buf.settledPageState === 3 && this.buf.pageLines.length)) ||
+        listPage ||
         (this.buf.pageState != 3 && ((this.bbscore.articleHold && this.bbscore.articleHold.running) ||
           (this.bbscore.boardSearchHold && this.bbscore.boardSearchHold.holding && this.bbscore.boardSearchHold.overArticle))))) {
         // App-driven navigation (a jump by article code, a shortcut search)
@@ -2706,6 +2716,41 @@ TermView.prototype = {
   // showStatusHints 控制；省略＝一般提示，關掉 showStatusHints 就不顯示。
   flashListHint: function(msg, ms, level) {
     if (!shouldShowHint(level, this.showStatusHints)) return;
+    // A failure, or what came of the wait, takes the place of a held hint for
+    // good (holdListHint).
+    if (this._heldHint && (isErrorHint(level) || !this._heldHint.waits())) this._heldHint = null;
+    this._paintListHint(msg, level);
+    if (this._listHintTimer) clearTimeout(this._listHintTimer);
+    this._listHintUntil = Date.now() + (ms || 1800);
+    this._listHintTimer = setTimeout(() => {
+      if (this._heldHint) this._paintListHint(this._heldHint.msg);
+      else this._listHintEl.style.opacity = '0';
+    }, ms || 1800);
+    // Hints waiting their turn (flashListHintNext) follow this one.
+    if (this._nextHints && this._nextHints.length) this._scheduleNextHint();
+  },
+
+  // A plain hint that stays until the function returned is called. One flashed
+  // while `waits()` holds shows its time and this one comes back; one that comes
+  // once nothing waits any more ("refreshed") ends it, as a failure does. A
+  // failure already on screen is not cut short.
+  holdListHint: function(msg, waits = () => true) {
+    if (!shouldShowHint(null, this.showStatusHints)) return () => {};
+    var held = this._heldHint = { msg: msg, waits: waits };
+    var el = this._listHintEl;
+    if (!((this._listHintUntil || 0) > Date.now() && isErrorHint(el.dataset.level))) {
+      clearTimeout(this._listHintTimer);
+      this._listHintUntil = 0;
+      this._paintListHint(msg);
+    }
+    return () => {
+      if (this._heldHint !== held) return;
+      this._heldHint = null;
+      if ((this._listHintUntil || 0) <= Date.now()) this._listHintEl.style.opacity = '0';
+    };
+  },
+
+  _paintListHint: function(msg, level) {
     var el = this._listHintEl;
     if (!el) {
       el = document.createElement('div');
@@ -2727,13 +2772,6 @@ TermView.prototype = {
     el.dataset.level = level || 'info';
     el.textContent = msg;
     el.style.opacity = '1';
-    if (this._listHintTimer) clearTimeout(this._listHintTimer);
-    this._listHintUntil = Date.now() + (ms || 1800);
-    this._listHintTimer = setTimeout(function() {
-      el.style.opacity = '0';
-    }, ms || 1800);
-    // Hints waiting their turn (flashListHintNext) follow this one.
-    if (this._nextHints && this._nextHints.length) this._scheduleNextHint();
   },
 
   // The same hint, shown once the one on screen has had its time, never
@@ -2792,6 +2830,11 @@ TermView.prototype = {
       this._listLoadingEl = el;
     }
     if (el) el.style.display = on ? 'block' : 'none';
+  },
+
+  // Whether `owner` holds the loading indicator on.
+  isListLoading: function(owner) {
+    return !!this._listLoadingOwners && this._listLoadingOwners.has(owner);
   },
 
   // Persistent (non-fading) overlay line for T2 parameter collection (`v`

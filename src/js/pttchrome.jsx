@@ -11,6 +11,8 @@ import { ListSession } from './list_session';
 import { BoardListSession } from './board_list_session';
 import { OWNER_BOARD_LIST, listRenderOwnerOf } from './list_render_owner';
 import { CommandQueue } from './command_queue';
+import { PttLine } from './ptt_line';
+import { SlowHint, readerWaits } from './slow_hint';
 import { AidNavigation } from './aid_navigation';
 import { PageRoute, commandQueuePort } from './page_route';
 import { ArticleShortcutSearch } from './article_shortcut_search';
@@ -41,6 +43,7 @@ import { BoardInfo } from './board_info';
 import { BoardNotes } from './board_notes';
 import { PollResults } from './poll_results';
 import { ArticleMovie } from './article_movie';
+import { MovieQuestion } from './movie_question';
 import { inputPage } from './input_page';
 import { WhereAmI } from './whereami';
 import { installToolbarDiagnostics, logToolbarContext } from './toolbar_diag';
@@ -185,10 +188,20 @@ export const App = function() {
   // 閱讀紀錄：使用者眼睛看到的位置（文章讀到哪／列表視野）的唯一擁有者。會暫時改掉
   // 畫面的功能一律 begin()／end() 交回，還原與否由決策表決定（docs/reading-record.md）。
   this.readingRecord = new ReadingRecord(this);
+  // What every wait on PTT asks: has it gone silent, and whose answer is this
+  // screen (ptt_line.js).
+  this.pttLine = new PttLine({
+    // The redraws PTT still owes, and the screen an owed one would repeat.
+    // Text and cursor only: a redraw changes neither.
+    serverClears: () => this.buf.serverClears,
+    screen: () => this.buf.screenText(),
+    onGiveUp: (step, silentMs) => this.debugRecorder?.log('pttLine.gaveUp', { step, silentMs }),
+  });
   // List easy reading (v4): serialized machine keys + explicit state machine.
   // The queue only ever talks to the live connection; a dropped link makes the
-  // send a no-op and the command dies by its own timeout (benign by design).
+  // send a no-op and the command ends by silence (benign by design).
   this.commandQueue = new CommandQueue({
+    line: this.pttLine,
     send: (d) => {
       if (this.conn && this.conn.isConnected) this.conn.send(d);
     },
@@ -197,19 +210,12 @@ export const App = function() {
     // on the wire, for how long, and whether it ended done/miss/timeout.
     onEvent: (name, info) => this.debugRecorder?.log('queue.' + name, info),
     serverWrites: () => this.buf.serverWrites,
-    // The redraws PTT still owes, and the screen an owed one would repeat
-    // (command_queue's header). Text and cursor only: a redraw changes neither.
-    serverClears: () => this.buf.serverClears,
-    screen: () => this.buf.screenText(),
     hasPendingServerFrame: (afterWrites) => this.buf.hasPendingServerFrame(afterWrites),
-    // Only a COMPLETE screen may end a probed command as 'miss' (see
-    // command_queue's header). The probe is a bare \f = redrawwin, whose
-    // response always opens with ESC[H ESC[2J, and term_buf's erase-display
-    // case 2 does _touchRows(0, rows-1) ⇒ a full-screen clear is exactly
-    // "changedRows covers every row". Anything narrower is a partial response
-    // frame that raced the probe out, not an answer to it.
-    isCompleteFrame: (facts) =>
-      !!(facts && facts.changedRows && facts.rows && facts.changedRows.size >= facts.rows),
+    // Only a COMPLETE screen may refuse a command (command_queue's header). The
+    // queue knows that the command's clear has come; a slow line can still
+    // bring the screen after it in pieces. PTT draws from the top down, so the
+    // last row's text says that the rest is there.
+    isCompleteFrame: () => !!this.buf.getRowText(this.buf.rows - 1, 0, this.buf.cols).trim(),
     // 線路空了就叫醒好讀：它的自動翻頁被 easy_reading._send 的閘門擋住時，是
     // **延後**不是丟棄，而文章落地那一幀好讀必定比 queue 早跑（見上面的 ORDER
     // MATTERS）⇒ 第一個 PageDown 一定被擋。少了這條線就只剩好讀自己的 620ms
@@ -217,6 +223,17 @@ export const App = function() {
     onIdle: () => {
       if (!this.listResize?.pump()) this.easyReading.onWireIdle();
     }
+  });
+  // The reader is told once when PTT is slow to answer what they wait for.
+  const waits = () => readerWaits(this);
+  this.slowHint = new SlowHint({
+    line: this.pttLine,
+    command: () => this.commandQueue.inFlight,
+    waits,
+    show: () => {
+      this.debugRecorder?.log('pttLine.slow', { step: this.commandQueue.inFlightKind });
+      return this.view.holdListHint(i18n('ptt_slow'), waits);
+    },
   });
   this.articleResize = new ArticleResize(this);
   this.articleResize.attach();
@@ -296,6 +313,8 @@ export const App = function() {
   // An article's animation on the same kind of page, over the article (#300,
   // article_movie.js).
   this.articleMovie = new ArticleMovie(this);
+  // pmore's question as it opens an animated article (#551, movie_question.js).
+  this.movieQuestion = this.buf.movieQuestion = new MovieQuestion(this);
   this.whereAmI = new WhereAmI(this);
   // 搜尋彈窗送出的兩步在途（article_search.submitSearch 寫、serialized_op_gate 讀）。
   this.searchInFlight = false;
@@ -659,7 +678,8 @@ App.prototype._attachConn = function(conn) {
   conn.onDataSent = function(bytes) {
     self.boardNoteSkip.noteSent(bytes);
     self.backPause.noteSent(bytes);
-    self.commandQueue.noteSent(bytes);
+    self.pttLine.noteSent(bytes);
+    self.slowHint.noteSent();
     // 手機等待進度條：只有「我們的 UI 剛被按」之後的送出才算（mobile_busy.js）。
     if (self.mobile && !self.articleComparison?.requesting) self._busyEvent({ type: 'sent' });
   };
@@ -682,7 +702,7 @@ App.prototype.onConnect = function() {
   // 一次，所以新連線一定要從乾淨狀態開始，否則上一條連線若斷在一幀中間
   // （收到 BSU 沒收到 ESU），新連線的畫面會被壓到保險絲才動。
   this.buf.resetTerminalModes();
-  this.commandQueue.forgetOwedRedraws();
+  this.pttLine.reset();
   // 自己的帳號是 per-connection（換帳號登入）：等新連線的選單狀態列再讀。
   this.view.resetSelfId?.();
   console.info("pttchrome onConnect");
@@ -705,6 +725,8 @@ App.prototype.onConnect = function() {
 
 App.prototype.onData = function(data) {
   this.boardNoteSkip.noteRecv();
+  this.pttLine.noteReceived();
+  this.slowHint.noteReceived();
   this.parser.feed(data);
   // 收件匣每包都解析（跨包接續在模組裡）；下面的失焦通知照舊只在失焦時跑。
   this.messageInbox.noteData(data);
@@ -769,6 +791,7 @@ App.prototype.onClose = function() {
   this.boardNotes?.reset();
   this.pollResults?.reset();
   this.articleMovie?.reset();
+  this.movieQuestion?.reset();
   this.whereAmI?.reset();
   // 長推文的探路成果同理：錨點是這條連線的列表游標（pttbbs getkeep），斷線就失效。
   // 不丟掉的話，重連後按下「送出」會拿舊錨點去比對新畫面。
@@ -787,6 +810,7 @@ App.prototype.onClose = function() {
   // Cancel it after resetting the navigation owners, before a login can reuse
   // this queue and receive an old request's timeout or redraw probe.
   this.commandQueue.flush();
+  this.slowHint.stop();
   // No run is left over the page: its bars work again (term_view.keepsPage),
   // whichever run the connection took with it.
   this.view?.navigationEnded?.();
@@ -1405,6 +1429,7 @@ App.prototype.switchToEasyReadingMode = function(doSwitch) {
   if (plan.clearPageLines)
     this.buf.pageLines = [];
   if (plan.cursorNudge) this.sendMachineBytes('\x1b[D\x1b[C');
+  this.movieQuestion?.modeSwitched();
   // request the full screen.
   // **走 sendMachineBytes，不是 view._send**（2026-09-20）：這兩個都是**程式**要求的
   // 重繪，不是使用者按的鍵。留在使用者出口的後果是列表好讀（renderMode 'buffer'、

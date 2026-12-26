@@ -7,6 +7,8 @@
 const { test, expect } = require('@playwright/test');
 const { installReplay, waitConnected, feedRaw, waitScreenSettled } = require('../helpers/replay');
 const { readScreen } = require('../helpers/ptt');
+const { pauseClockNow } = require('../helpers/clock');
+const { traceNote, traceRecords } = require('../helpers/ptt_trace');
 
 test.describe('离线重放 harness', () => {
   test('stub WebSocket 离线 boot + onData 喂入能渲染到 #mainContainer', async ({ page }) => {
@@ -59,5 +61,80 @@ test.describe('离线重放 harness', () => {
       .toBe(true);
 
     expect(await page.evaluate(() => (window.__sent || []).join(''))).toBe('');
+  });
+});
+
+// The trace a failed test leaves (helpers/ptt_trace.js): that it keeps what it
+// promises, for a test that passes has nobody reading it.
+test.describe('failure trace', () => {
+  const boot = async page => {
+    await installReplay(page);
+    await page.goto('/');
+    await waitConnected(page);
+  };
+  const tags = records => [...new Set(records.map(record => record.tag))];
+
+  test('keeps the key pressed, the bytes sent, the answer and the settled screen, in order', async ({ page }) => {
+    await boot(page);
+    await feedRaw(page, '\x1b[2J\x1b[H  FIRST SCREEN  ');
+    await waitScreenSettled(page);
+    traceNote(page, { step: 'press' });
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(async () => tags(await traceRecords(page))).toContain('sent');
+    await feedRaw(page, '\x1b[2J\x1b[H  SECOND SCREEN  ');
+    await waitScreenSettled(page);
+
+    const records = await traceRecords(page);
+    expect(records.filter(r => /^trace\./.test(r.tag)), 'a name of the app the trace uses is gone').toEqual([]);
+    const from = records.findIndex(r => r.tag === 'note');
+    const step = records.slice(from).filter(r => ['note', 'keydown', 'sent', 'data', 'settled'].includes(r.tag));
+    expect(tags(step)).toEqual(['note', 'keydown', 'sent', 'data', 'settled']);
+    expect(step.find(r => r.tag === 'sent').text).toContain('\\u001b');
+    expect(step.at(-1).text).toContain('SECOND SCREEN');
+    expect(tags(records)).toEqual(expect.arrayContaining(['document', 'connected', 'app.onConnect', 'list', 'page.navigated']));
+  });
+
+  test('a recorder set on the app stays itself, and the trace goes on after it', async ({ page }) => {
+    await boot(page);
+    const seen = await page.evaluate(() => {
+      const app = window.__app;
+      const own = { isRecording: true, logged: [], log(tag) { this.logged.push(tag); } };
+      app.debugRecorder = own;
+      app.debugRecorder = own;
+      const same = app.debugRecorder === own;
+      app.debugRecorder.log('during');
+      app.debugRecorder = null;
+      const { isRecording } = app.debugRecorder;
+      app.debugRecorder.log('after');
+      return { same, isRecording, logged: own.logged };
+    });
+    expect(seen).toEqual({ same: true, isRecording: false, logged: ['during'] });
+    expect((await traceRecords(page)).filter(r => ['during', 'after'].includes(r.tag)).map(r => r.tag)).toEqual(['during', 'after']);
+  });
+
+  test('the last records of a page survive its reload', async ({ page }) => {
+    await boot(page);
+    for (let i = 0; i < 5; i++) {
+      await page.evaluate(i => window.__app.debugRecorder.log('beforeReload', { i }), i);
+      await page.reload();
+      await waitConnected(page);
+    }
+    expect((await traceRecords(page, 'beforeReload')).map(r => JSON.parse(r.text).i)).toEqual([0, 1, 2, 3, 4]);
+    expect(await traceRecords(page, 'document')).toHaveLength(6);
+  });
+
+  test('a paused page.clock stops neither its timer nor its time', async ({ page }) => {
+    await page.clock.install();
+    await boot(page);
+    await pauseClockNow(page);
+    const log = i => page.evaluate(i => window.__app.debugRecorder.log('paused', { i, now: Date.now() }), i);
+    const received = () => traceRecords(page, 'paused', { flush: false });
+    await log(0);
+    await expect.poll(async () => (await received()).length).toBe(1);
+    await log(1);
+    await expect.poll(async () => (await received()).length).toBe(2);
+    const [first, second] = await received();
+    expect(JSON.parse(second.text).now, 'the page clock is paused').toBe(JSON.parse(first.text).now);
+    expect(second.t).toBeGreaterThan(first.t);
   });
 });

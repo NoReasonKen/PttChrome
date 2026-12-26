@@ -4,11 +4,11 @@
 // (#292), scaled to the page's width and drawn live, over the article. The
 // keypad's keys reach PTT as typed (an interactive movie's choices); the
 // system Back, a swipe right and the keypad's ← and Esc leave, sending what
-// pmore waits for. The article comes back at the reader's line. Whether an
-// article is a movie cannot be told before `p`, so More offers it on every
-// article; one that is no movie shows pmore's question with a hint. PTT's
-// grid itself never shows: the native grid guard (failing on offline-mobile)
-// must see no frame of it. The desktop's entrances are in
+// pmore waits for. The article comes back at the reader's line. More offers it
+// only on an article PTT took for a movie as it opened it (#551); `p` on one
+// that is no movie shows pmore's question with a hint. PTT's grid itself never
+// shows: the native grid guard (failing on offline-mobile) must see no frame
+// of it. The desktop's entrances are in
 // article_movie.offline.spec.js.
 //
 // The article is the controlled PTT of helpers/article_shortcut_search.js,
@@ -26,7 +26,9 @@ const HOME = '\x1b[1~';
 // must not depend on how long the runner takes to get there.
 const PLAYING = Infinity;
 const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
-const guardHits = (page) => page.evaluate(() => window.__nativeGridGuard.hits);
+// The terminal's own grid. The page itself shows PTT's screen: a known hit of
+// its own (#547, mobile_native_grid_guard.offline.spec.js).
+const guardHits = (page) => page.evaluate(() => window.__nativeGridGuard.hits.filter((hit) => hit.surface !== 'page'));
 const moviePage = (page) => page.locator('[data-article-movie-page]');
 const markSent = (page) => page.evaluate(() => { window.__sentMark = window.__gestureSent.length; });
 const sentSinceMark = (page) => page.evaluate(() =>
@@ -46,7 +48,7 @@ async function waitQuiet(page) {
 
 // Alpha in easy reading, read to its middle with a touch drag.
 async function openAlpha(page, options = {}) {
-  await bootNestedShortcutSearch(page, { startAtMain: true, alphaLines: 60, ...options });
+  await bootNestedShortcutSearch(page, { startAtMain: true, alphaLines: 60, movies: ['Alpha'], ...options });
   // No background reads: the keys sent are the animation's alone.
   await ptt.applyPrefs(page, { enableEasyReading: true, easyReadingListPrefetchCount: 0 });
   await page.evaluate(() => {
@@ -158,10 +160,14 @@ test.describe('an article\'s animation on the phone', () => {
 
   test('a movie that ends keeps its last frame; a tap then leaves and sends nothing', async ({ page }) => {
     const position = await openAlpha(page);
-    await setMovie(page, { articleMovie: 'movie', movieFrames: 3, movieFrameMs: 200 });
+    await setMovie(page, { articleMovie: 'movie', movieFrames: 3, movieFrameMs: 200, movieHoldLast: true });
     await markSent(page);
     await openFromMore(page);
     await expect(moviePage(page)).toBeVisible();
+    // The movie ends only once the page shows its last frame: the page draws the
+    // latest screen, so a slow runner could skip any frame shown for a time.
+    await expect(moviePage(page)).toContainText('Article frame 3');
+    await setMovie(page, { movieHoldLast: false });
     await expect.poll(() => phase(page)).toBe('ended');
     await expect(moviePage(page)).toContainText('Article frame 3');
     expect((await sentSinceMark(page))[0]).toBe(HOME + 'p');
@@ -173,11 +179,16 @@ test.describe('an article\'s animation on the phone', () => {
     expect(await sentSinceMark(page)).toEqual([]);
   });
 
-  test('an article that is no movie: pmore\'s question with a hint; the keypad\'s ← clears it', async ({ page }) => {
-    const position = await openAlpha(page);
+  test('an article that is no movie: More does not offer it; p shows pmore\'s question with a hint; the keypad\'s ← clears it', async ({ page }) => {
+    const position = await openAlpha(page, { movies: [] });
     await setMovie(page, { articleMovie: 'none' });
+    await page.locator('[data-key="__more"]').tap();
+    await expect(page.locator('[data-key="__postInfo"]')).toBeVisible();
+    await expect(page.locator('[data-key="__articleMovie"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-key="__postInfo"]')).toHaveCount(0);
     await markSent(page);
-    await openFromMore(page);
+    await page.keyboard.press('p');
     await pageShown(page);
     await expect(moviePage(page)).toContainText('這可能是傳統動畫檔');
     await expect.poll(async () => hinted(page, await text(page, 'articleMovie_notMovie'))).toBe(true);

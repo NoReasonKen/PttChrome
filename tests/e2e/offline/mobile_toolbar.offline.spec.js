@@ -5,7 +5,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { findCassettes, bootOffline, replayCassette, waitScreenSettled } = require('../helpers/replay');
-const { waitRectStable, waitPreviewsSettled } = require('../helpers/layout');
+const { waitForSheetSettled, waitRectStable, waitPreviewsSettled } = require('../helpers/layout');
 const { pasteText } = require('../helpers/real_input');
 
 const articles = findCassettes('article');
@@ -246,6 +246,7 @@ test.describe('手機底部工具列（離線重放）', () => {
     await byKey(page, '__more').tap();
     await byKey(page, '__logout').tap();
     await expect(byKey(page, '__logoutYes')).toBeVisible();
+    await waitForSheetSettled(page, 'more');
     await byKey(page, '__logoutNo').tap();
     await byKey(page, '__settings').tap();
     await expect(page.locator('.mantine-Modal-content').first()).toBeVisible();

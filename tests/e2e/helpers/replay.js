@@ -151,6 +151,7 @@ async function installReplay(page, opts = {}) {
         this._listeners = {};
         window.__stubWS = this;
         window.__owedRedraws.connected();
+        window.__pttTrace?.connected(); // helpers/ptt_trace.js
         // 异步 fire open，让 App.onConnect 在事件回圈里跑（与原生 WS 行为一致）。
         setTimeout(() => {
           // window.__stubWSNeverOpen: the network goes off mid-test, so every
@@ -193,10 +194,12 @@ async function installReplay(page, opts = {}) {
           }
         }
         window.__owedRedraws.sent(s);
+        window.__pttTrace?.sent(s);
         if (window.__stubWSSent) window.__stubWSSent(s);
       }
       close() {
         this.readyState = 3; // CLOSED
+        window.__pttTrace?.closed();
         this._emit('close', {});
       }
     }

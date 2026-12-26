@@ -259,7 +259,10 @@ async function hoverFloatTools(page) {
 
 // 單指觸控拖曳（CDP Input.dispatchTouchEvent：瀏覽器自己產生 touchstart/move/end，
 // 含捲動與 overscroll 的原生處理）。steps 個 touchMove 等距走完 from → to。
-async function touchDrag(page, from, to, steps = 8) {
+// restMs: how long the finger stays still before it lifts. The browser takes the
+// speed at the lift from the events' timestamps, so a slow drag whose events
+// arrive bunched up flings on; after a rest there is no speed to fling with.
+async function touchDrag(page, from, to, steps = 8, { restMs = 0 } = {}) {
   const s = await cdp(page);
   const pt = (x, y) => [{ x, y }];
   await s.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(from.x, from.y) });
@@ -268,6 +271,8 @@ async function touchDrag(page, from, to, steps = 8) {
     const y = from.y + ((to.y - from.y) * i) / steps;
     await s.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(x, y) });
   }
+  // sleep-ok: the finger resting on the screen is part of the gesture.
+  if (restMs) await page.waitForTimeout(restMs);
   await s.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 

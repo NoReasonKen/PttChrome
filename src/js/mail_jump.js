@@ -53,13 +53,14 @@ import { reportBug } from './bug_event';
 import { resumeSearchResults } from './resume_search_results';
 import { captureSearchResultAnchor } from './search_result_anchor';
 import { HINT_ERROR } from './status_hint';
+import { SILENCE_MS, TICK_MS } from './ptt_line';
 
 const KEY_LEFT = '\x1b[D';
-const STEP_TIMEOUT_MS = 3000;
 const HINT_MS = 3000;
 // How long the screen may take to come back to the article or list the
-// writing page was opened from, after the page was left.
-export const LEAVE_SETTLE_MS = 3000;
+// writing page was opened from, after the page was left: past the end of a
+// command PTT does not answer.
+export const LEAVE_SETTLE_MS = SILENCE_MS + TICK_MS;
 const LEAVE_POLL_MS = 50;
 // The dashboard's own hints for the same outcomes (home_dashboard.openMail).
 const BUSY_HINT = '指令處理中，請稍候再試';
@@ -298,7 +299,6 @@ function jump(core, fromArticle) {
     core.commandQueue.enqueue({
       keys: ' ',
       kind: 'mail-jump-empty',
-      timeoutMs: STEP_TIMEOUT_MS,
       expect: (snap, facts) => !isNoMailNotice(facts) && (isHomeScreen(facts) || core.buf.pageState === MENU_PAGE),
       onDone: () => {
         finish('done');
@@ -328,7 +328,6 @@ function jump(core, fromArticle) {
   const leaveGemItem = {
     keys: KEY_LEFT,
     kind: 'mail-jump-leave',
-    timeoutMs: STEP_TIMEOUT_MS,
     expect: (snap, facts) => facts?.kind === 'clean-list' && isGemListKey(facts.boardName),
     onFail: fail,
     onFlushed: fail
@@ -338,7 +337,6 @@ function jump(core, fromArticle) {
     {
       keys: (fromArticle && !gemItem ? KEY_LEFT : '') + ZA_MAIL,
       kind: 'mail-jump',
-      timeoutMs: STEP_TIMEOUT_MS,
       expect: (snap, facts) => (isNoMailNotice(facts) ? { empty: true } : isMailListScreen(facts)),
       onDone: (result) => {
         hold.overArticle = false;

@@ -105,6 +105,9 @@ export const LOGOUT_CONFIRM_MS = 3000;
 // 重整倒數的重讀間隔：秒數靠 Math.ceil 取整，250ms 讓跳秒最多晚 1/4 秒。
 export const COOLDOWN_TICK_MS = 250;
 
+// An action that opens a sheet, a dialog or a page only PTT knows.
+const OPENS_RESULT = { opens: "result" };
+
 const ICON_PROPS = { size: 22, stroke: 1.75, "aria-hidden": true };
 
 export const MobileToolbar = ({
@@ -192,15 +195,16 @@ export const MobileToolbar = ({
   );
 
   // An action on a page revealed during a handoff waits for the real page to
-  // take over (#119); the toolbar itself responds at once.
+  // take over (#119); the toolbar itself responds at once. `about`: whether it
+  // opens something (Handoff.remember), which a Back meanwhile only cancels.
   const whenReady = useCallback(
-    (run) => {
+    (run, about) => {
       const stack = pttchrome.navigationStack;
       toolbarDiag(pttchrome, "action", {
         step: "whenReady",
         outcome: stack?.handingOff ? "toStack" : "runNow",
       });
-      if (stack?.handingOff) stack.whenReady(run);
+      if (stack?.handingOff) stack.whenReady(run, about);
       else run();
     },
     [pttchrome],
@@ -506,7 +510,7 @@ export const MobileToolbar = ({
       const nav = pttchrome.aidNavigation;
       if (!nav?.jumpToGemOrigin?.())
         pttchrome.view?.flashListHint?.(i18n("gemOrigin_failed"), 3000);
-    });
+    }, OPENS_RESULT);
   }, [pttchrome, whenReady]);
 
   // Switch board (#262): over an easy-reading article it opens the board sheet
@@ -532,7 +536,7 @@ export const MobileToolbar = ({
       if (typeof pttchrome.noteUserAction === "function")
         pttchrome.noteUserAction();
       showArticlePostInfo(pttchrome);
-    });
+    }, OPENS_RESULT);
   }, [pttchrome, whenReady]);
 
   // Board information (#288, js/board_info.js): PTT's `i` screen, as a sheet.
@@ -545,7 +549,7 @@ export const MobileToolbar = ({
       if (typeof pttchrome.noteUserAction === "function")
         pttchrome.noteUserAction();
       b.start();
-    });
+    }, OPENS_RESULT);
   }, [pttchrome, whenReady]);
 
   // The board entry screen (#292, js/board_notes.js): the same entrance as `b`.
@@ -556,7 +560,7 @@ export const MobileToolbar = ({
       if (typeof pttchrome.noteUserAction === "function")
         pttchrome.noteUserAction();
       showBoardNotes(pttchrome);
-    });
+    }, OPENS_RESULT);
   }, [pttchrome, whenReady]);
 
   // An article's animation (#300, js/article_movie.js): the same entrance as `p`.
@@ -568,7 +572,7 @@ export const MobileToolbar = ({
       if (typeof pttchrome.noteUserAction === "function")
         pttchrome.noteUserAction();
       showPollResults(pttchrome);
-    });
+    }, OPENS_RESULT);
   }, [pttchrome, whenReady]);
 
   const onArticleMovie = useCallback(() => {
@@ -578,7 +582,7 @@ export const MobileToolbar = ({
       if (typeof pttchrome.noteUserAction === "function")
         pttchrome.noteUserAction();
       showArticleMovie(pttchrome);
-    });
+    }, OPENS_RESULT);
   }, [pttchrome, whenReady]);
 
   // Where the board is (#293, js/whereami.js): PTT's Ctrl-W screen, as a sheet.
@@ -591,7 +595,7 @@ export const MobileToolbar = ({
       if (typeof pttchrome.noteUserAction === "function")
         pttchrome.noteUserAction();
       w.start();
-    });
+    }, OPENS_RESULT);
   }, [pttchrome, whenReady]);
 
   // 跳到第一篇未讀：與桌機快捷鍵（預設 F7）同一個入口（unread_jump.js）。
@@ -616,7 +620,7 @@ export const MobileToolbar = ({
         if (typeof pttchrome.noteUserAction === "function")
           pttchrome.noteUserAction();
         if (onOpenFilter) onOpenFilter(kind);
-      });
+      }, OPENS_RESULT);
     },
     [pttchrome, whenReady, onOpenFilter],
   );
@@ -629,7 +633,7 @@ export const MobileToolbar = ({
       if (typeof pttchrome.noteUserAction === "function")
         pttchrome.noteUserAction();
       requestAidJump(pttchrome);
-    });
+    }, OPENS_RESULT);
   }, [pttchrome, whenReady]);
 
   // 查詢網友（#199）：開 app 自己的輸入 sheet，送出才送 Q、代號、Enter（user_query.js）。
@@ -640,7 +644,7 @@ export const MobileToolbar = ({
       if (typeof pttchrome.noteUserAction === "function")
         pttchrome.noteUserAction();
       promptUserQuery(pttchrome);
-    });
+    }, OPENS_RESULT);
   }, [pttchrome, whenReady]);
 
   // 已讀／未讀設定…：與列表上的 `v` 同一個選擇 sheet（mark_all_read.ask，#299）。
@@ -653,7 +657,7 @@ export const MobileToolbar = ({
       if (typeof pttchrome.noteUserAction === "function")
         pttchrome.noteUserAction();
       m.ask();
-    });
+    }, OPENS_RESULT);
   }, [pttchrome, whenReady]);
 
   // The board list's view switches (#221): the same entrance as the `c` and

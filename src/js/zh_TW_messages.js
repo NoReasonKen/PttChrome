@@ -336,6 +336,9 @@
   "articleMovie_title": {
     "message": "播放動畫"
   },
+  "articleMovie_openHint": {
+    "message": "這篇是文字動畫，可從「更多」播放"
+  },
   "articleMovie_busy": {
     "message": "動畫處理中，請稍候…"
   },
@@ -2005,6 +2008,14 @@
   "stack_actionNotRun": { "message": "PTT 尚未就緒，操作未執行" },
   "stack_pttNotFollowing": { "message": "PTT 沒有跟著回到這一頁，下拉更新可重試" },
   "stack_pttNotFollowingNoRetry": { "message": "PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
+  "stack_markReadNotRun": { "message": "PTT 尚未就緒，標記已讀未執行" },
+  "stack_lostAction": { "message": "剛才的操作未執行" },
+  "stack_lostComment": { "message": "推文未送出" },
+  "stack_lostMarkRead": { "message": "標記已讀未執行" },
+  "stack_pttSilentLost": { "message": "PTT 沒有回應，{0}，下拉可重試" },
+  "stack_pttSilentLostNoRetry": { "message": "PTT 沒有回應，{0}，可繼續返回上一頁" },
+  "stack_pttNotFollowingLost": { "message": "PTT 沒有跟著回到這一頁，{0}，下拉可重試" },
+  "stack_pttNotFollowingLostNoRetry": { "message": "PTT 沒有跟著回到這一頁，{0}，可繼續返回上一頁" },
   "mailJump_emptyNoRoute": { "message": "信箱裡沒有信；PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
   "mailJump_emptyNotReturned": { "message": "信箱裡沒有信，PTT 沒有回到這一頁；下拉重新整理會顯示 PTT 目前的頁面" },
   "articleShortcutDrawer_title": {
@@ -2021,6 +2032,7 @@
   "headerlessReopen_failed": { "message": "無法讀取文章資訊，下拉重新整理以重試。" },
   "articleResize_busy": { "message": "正在調整閱讀版面，請稍候…" },
   "articleResize_failed": { "message": "文章未能適應新的畫面尺寸，下拉重新整理以重試。" },
+  "ptt_slow": { "message": "PTT 回應較慢，仍在等待" },
   "articleHold_keys": { "message": "文章操作失敗：下拉重新整理以重試。" },
   "articleHold_unknownScreen": { "message": "無法辨識 PTT 目前的畫面，未重試。" },
   "articleHold_retryTimeout": { "message": "重新整理逾時，下拉重新整理以重試。" },

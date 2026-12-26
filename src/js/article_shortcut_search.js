@@ -1,6 +1,6 @@
 import { searchGateFacts, buildSearchSteps, searchKindOfKey, isSearchPromptFrame } from './article_search';
 import { parsePagerFooterContext } from './string_util';
-import { SLOW_STEP_BUDGET, AID_NOT_FOUND_RE } from './aid_navigation';
+import { AID_NOT_FOUND_RE } from './aid_navigation';
 import { parseBoardName, boardNameFromKey, sameBoard } from './screen_titles';
 import { serializedOpHint } from './serialized_op_gate';
 import { recordFor } from './reading_record';
@@ -177,7 +177,6 @@ export class ArticleShortcutSearch {
 
   _enqueue(step) {
     this.core.commandQueue.enqueue({
-      ...SLOW_STEP_BUDGET,
       fullRepaint: false,
       ...step,
       onFail: step.onFail || (() => this._fail()),

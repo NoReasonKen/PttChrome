@@ -42,8 +42,8 @@ const SETTLE_MS = 50;
 // DEC 2026 Synchronized Output 的保險絲：收到 BSU（`ESC[?2026h`）卻遲遲等不到
 // ESU（`ESC[?2026l`）時，最多壓住畫面這麼久就強制補畫。會發生的情境是連線中斷在
 // 一幀中間、或 server 端異常。取 250ms 的理由：正常情況下同一幀的位元組塊間隔遠
-// 小於它（一幀被 3072-byte OBUFSIZE 拆開而已），而 CommandQueue 的軟逾時是 3000ms
-// （command_queue.js）⇒ 保險絲永遠先動，不會讓「畫面卡住」惡化成「命令逾時」。
+// 小於它（一幀被 3072-byte OBUFSIZE 拆開而已），而一條命令要等 PTT 沉默 4500ms 才放棄
+// （ptt_line.js 的 SILENCE_MS）⇒ 保險絲永遠先動，不會讓「畫面卡住」惡化成「命令逾時」。
 const SYNC_SAFETY_MS = 250;
 
 // 終端機的 16 色前景色票（索引 0-7 dark、8-15 bright；ANSI 的 3x ⇒ x，1;3x ⇒ 8+x）。
@@ -1145,7 +1145,10 @@ TermBuf.prototype = {
   // still being taken in, at the settle that follows it. Until then the rows
   // may be half written, their Big5 text undecoded and pageState still the
   // screen's before (notify), so what they show tells nothing of where PTT is.
+  // pmore's question held back (notify) is whole, and no settle follows it
+  // until PTT answers, which it may never do: read at once.
   whenSettled: function(fn) {
+    if (this.movieQuestion?.holding && !this.timerUpdate && !this.inSyncUpdate) return void fn();
     if (!(this._serverActivity || this.posChanged || this._settleTimer)) return void fn();
     const settled = () => {
       this.removeEventListener('screenSettled', settled);
@@ -1180,6 +1183,16 @@ TermBuf.prototype = {
 
     if (this.changed) { // content changed
       this.updateCharAttr();
+
+      // pmore's question while an article opens is answered and never shown
+      // (movie_question.js, #551): nothing is told of this screen, and its rows
+      // stay pending with those of PTT's answer. A settle from a frame before
+      // it would show it.
+      if (this.movieQuestion?.holdsFrame()) {
+        clearTimeout(this._settleTimer);
+        this._settleTimer = null;
+        return;
+      }
 
       this.setPageState();
       // Re-arm the settle timer only when the SERVER wrote in this window. A

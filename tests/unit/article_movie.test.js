@@ -12,10 +12,12 @@ import { AnsiParser } from "../../src/js/ansi_parser";
 import { u2b } from "../../src/js/string_util";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import { ArticleMovie, articleMovieDecision, showArticleMovie } from "../../src/js/article_movie";
+import { MovieQuestion } from "../../src/js/movie_question";
 import { articleLeftoverKey, articleWouldRefuse } from "../../src/js/easy_reading";
 import { inputPage, screenPageHolding } from "../../src/js/input_page";
 import { renderScreen } from "../../src/js/term_ui";
 import { i18n, setupI18n } from "../../src/js/i18n";
+import { writeValues } from "../../src/js/pref_storage";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { mobileToolbarContext } from "../../src/js/mobile_toolbar";
 
@@ -40,6 +42,14 @@ const SPEED = "這可能是傳統動畫檔, 若要直接播放請輸入速度(�
 const QUESTION = ARTICLE + at(ROWS - 2) + SPEED + "1" + at(ROWS - 2, 51);
 const AS24 = ARTICLE + at(ROWS - 2) + "傳統動畫是以 24 行為單位設計的, 要模擬 24 行嗎? (否則會用現在的行數)[Yn] " +
   at(ROWS - 2, 78);
+// pmore's question as it opens a movie, in place of the status row.
+const ASKED = CLEAR + "作者  tester (tester) 看板 Test" + at(1) + "標題  [動畫] 測試" +
+  at(4) + "第一行內文" + at(ROWS - 1) + "\x1b[1;33;44m ★ 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/n]" +
+  " ".repeat(25) + "\x1b[m";
+// Its answer: the status row in the question's place, nothing else drawn.
+const ANSWERED = at(ROWS - 1) + "\x1b[K" + STATUS + at(ROWS - 1, 79);
+const OTHER_ARTICLE = CLEAR + "作者  another (another) 看板 Test" + at(1) + "標題  別的文章" +
+  at(ROWS - 1) + STATUS + at(ROWS - 1, 79);
 // A movie's frames.
 const movie = (n) => CLEAR + at(6, 10) + "\x1b[1;35m動畫第 " + n + " 幀\x1b[m" +
   at(ROWS - 1) + " >>> 動畫播放中... 可按 q, Ctrl-C 或其它任意鍵停止" + at(ROWS - 1, 79);
@@ -115,6 +125,7 @@ describe("the article's animation (#300)", () => {
     vi.runOnlyPendingTimers();
     vi.useRealTimers();
     main.remove();
+    localStorage.clear();
     document.querySelectorAll("[data-article-movie-page], [data-article-movie-leaving]").forEach((n) => n.remove());
   });
 
@@ -210,6 +221,66 @@ describe("the article's animation (#300)", () => {
   const pageEl = () => document.querySelector("[data-article-movie-page]");
   const lastRender = () => renderScreen.mock.calls[renderScreen.mock.calls.length - 1];
   const renderedText = (t, call) => call[0].map((_, r) => t.buf.getRowText(r, 0, COLS, call[0])).join("\n");
+
+  // 播放動畫 in the menus (#551): on an article pmore asked about alone.
+  describe("offered: whether the menus have 播放動畫", () => {
+    function opening() {
+      const t = liveCore();
+      t.core.conn = { isConnected: true };
+      t.buf.movieQuestion = t.core.movieQuestion = new MovieQuestion(t.core);
+      const changes = [];
+      t.buf.addEventListener("change", () => changes.push(t.buf.getRowText(ROWS - 1, 0, COLS).trim()));
+      // Easy reading's accumulated page: the article's first page here.
+      t.buf.addEventListener("change", () => { t.buf.pageLines = t.buf.lines.slice(); });
+      return { ...t, changes, sent: () => t.core.sendMachineBytes.mock.calls.map((c) => c[0]) };
+    }
+    const inMenu = (core) => !!mobileToolbarContext({ ...core, mobile: true }).articleMovie;
+
+    test("not on an ordinary article, though p asks PTT there", () => {
+      const { core, movie, feed, sent } = opening();
+      feed(OTHER_ARTICLE);
+      expect(movie.available()).toBe(true);
+      expect(movie.offered()).toBe(false);
+      expect(inMenu(core)).toBe(false);
+      expect(sent()).toEqual([]);
+    });
+
+    test("on the article PTT asked about, its question answered once and told to nobody", () => {
+      const { core, movie, feed, sent, changes, hints } = opening();
+      feed(ASKED);
+      feed(ASKED);
+      expect(sent()).toEqual(["n"]);
+      expect(changes).toEqual([]);
+      feed(ANSWERED);
+      expect(changes).toEqual([STATUS.trim()]);
+      expect(movie.offered()).toBe(true);
+      expect(inMenu(core)).toBe(true);
+      expect(hints).toEqual([[i18n("articleMovie_openHint"), undefined]]);
+      // Opened again at once: PTT asks again.
+      feed(ASKED);
+      expect(sent()).toEqual(["n", "n"]);
+    });
+
+    test("gone on the article opened after it, and while an operation runs over the article", () => {
+      const { core, movie, feed } = opening();
+      feed(ASKED);
+      feed(ANSWERED);
+      core.articleHold.running = "longPush";
+      expect(movie.offered()).toBe(false);
+      core.articleHold.running = null;
+      feed(OTHER_ARTICLE);
+      expect(movie.offered()).toBe(false);
+    });
+
+    test("with easy reading off the question is the reader's: nothing sent, the screen told as any", () => {
+      const { feed, sent, changes } = opening();
+      writeValues({ enableEasyReading: false });
+      feed(ASKED);
+      expect(sent()).toEqual([]);
+      expect(changes).toHaveLength(1);
+      expect(changes[0]).toContain("要開始播放嗎？ [Y/n]");
+    });
+  });
 
   test("`p` asks PTT once from the article's top, mirrors natively and owns the wire until the article is back", () => {
     const { core, movie, modals, queue, easyReading, steps, hints, dismissers } = liveCore();

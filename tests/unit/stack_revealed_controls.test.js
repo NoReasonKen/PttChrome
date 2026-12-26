@@ -175,12 +175,12 @@ describe('an article layer', () => {
     expect(layer.el.querySelector('iframe')).toBeNull();
     stack.handoff.stall('timeout');
     await vi.waitFor(() => expect(layer.el.querySelectorAll('iframe')).toHaveLength(1));
-    expect(hints).not.toContain(i18n('stack_actionNotRun'));
+    expect(hints).toEqual([i18n('stack_pttNotFollowingNoRetry')]);
     const other = revealed();
     tap(other.$('.aidLink'));
     other.stack.handoff.stall('timeout');
     expect(other.core.onAidClick).not.toHaveBeenCalled();
-    expect(other.hints).toContain(i18n('stack_actionNotRun'));
+    expect(other.hints).toEqual([i18n('stack_pttSilentLostNoRetry').replace('{0}', i18n('stack_lostAction'))]);
   });
 
   test('the viewer\'s page lasts from the layer to the real article, and its images are those shown', () => {

@@ -321,6 +321,12 @@ export class StackArticleLayer extends ScreenCopyLayer {
     return { video: href, nth: previewSlots(this.el, href).indexOf(slot) };
   }
 
+  // What a tap on `target` opens (Handoff.remember's `opens`): a code link
+  // jumps to a page only PTT knows; a video plays in the article.
+  opensOf(target) {
+    return this.tapOf(target).aid ? 'result' : null;
+  }
+
   // A video asks PTT nothing: where no real article is about to take over
   // (PTT did not follow, no connection), it plays in this copy. Returns
   // whether it does; a code link never does.

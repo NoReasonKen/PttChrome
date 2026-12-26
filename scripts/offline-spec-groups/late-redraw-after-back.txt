@@ -3,6 +3,7 @@
 src/js/board_list_session.js
 src/js/command_queue.js
 src/js/list_session.js
+src/js/ptt_line.js
 
 tests/e2e/offline/mobile_article_list_back_slow_ptt.offline.spec.js
 tests/e2e/offline/mobile_board_list_back_slow_ptt.offline.spec.js

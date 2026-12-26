@@ -320,6 +320,9 @@ export const en_US = {
   "articleMovie_title": {
     "message": "Play animation"
   },
+  "articleMovie_openHint": {
+    "message": "This article is a text animation: play it from More"
+  },
   "articleMovie_busy": {
     "message": "Working on the animation, please wait…"
   },
@@ -1990,6 +1993,14 @@ export const en_US = {
   "stack_actionNotRun": { "message": "PTT was not ready; the action was not run" },
   "stack_pttNotFollowing": { "message": "PTT did not follow to this page. Pull down to refresh to retry" },
   "stack_pttNotFollowingNoRetry": { "message": "PTT did not follow to this page; you can keep going back" },
+  "stack_markReadNotRun": { "message": "PTT was not ready; nothing was marked read" },
+  "stack_lostAction": { "message": "your last action was not run" },
+  "stack_lostComment": { "message": "the comment was not sent" },
+  "stack_lostMarkRead": { "message": "nothing was marked read" },
+  "stack_pttSilentLost": { "message": "PTT did not answer; {0}. Pull down to refresh to retry" },
+  "stack_pttSilentLostNoRetry": { "message": "PTT did not answer; {0}, and you can keep going back" },
+  "stack_pttNotFollowingLost": { "message": "PTT did not follow to this page; {0}. Pull down to refresh to retry" },
+  "stack_pttNotFollowingLostNoRetry": { "message": "PTT did not follow to this page; {0}, and you can keep going back" },
   "mailJump_emptyNoRoute": { "message": "The mailbox is empty; PTT did not follow to this page, you can keep going back" },
   "mailJump_emptyNotReturned": { "message": "The mailbox is empty, and PTT did not return to this page. Pull down to refresh to show PTT's current page" },
   "articleShortcutDrawer_title": {
@@ -2006,6 +2017,7 @@ export const en_US = {
   "headerlessReopen_failed": { "message": "Could not read the article's details. Pull down to refresh and retry." },
   "articleResize_busy": { "message": "Adjusting the reading layout…" },
   "articleResize_failed": { "message": "The article could not adapt to the new screen size. Pull down to refresh and retry." },
+  "ptt_slow": { "message": "PTT is slow to answer, still waiting" },
   "articleHold_keys": { "message": "The article operation failed. Pull down to refresh and retry." },
   "articleHold_unknownScreen": { "message": "PTT's current screen could not be recognized; nothing was retried." },
   "articleHold_retryTimeout": { "message": "The refresh timed out. Pull down to refresh and retry." },

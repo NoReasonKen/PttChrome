@@ -255,6 +255,27 @@ describe("ListSession refuses keys easy reading does not present (#159)", () => 
     expect(enqueued[1].expect(null, { kind: "transient" })).toBe(false);
   });
 
+  // The stack handoff bounds the Back by PTT's answers (backKeySent) and tells
+  // the reader when PTT does not follow.
+  test("a Back under a layer: its key counts anew only once PTT answered, and the list says nothing of its own", () => {
+    for (const [outcome, restarts] of [["done", 1], ["miss", 1], ["timeout", 0]]) {
+      const { s, enqueued } = makeSession();
+      s.state = "active";
+      s._selectedNum = 42;
+      const handoff = { backKeySent: vi.fn(), speaksForPageLeft: () => true };
+      s._core.navigationStack = { handoff };
+      s._view.flashListHint = vi.fn();
+      s.onKeyDown(keyEvent("ArrowLeft"));
+      if (outcome === "done") enqueued[0].onDone();
+      else enqueued[0].onFail(outcome);
+      expect(handoff.backKeySent).toHaveBeenCalledTimes(restarts);
+      expect(enqueued[1].kind).toBe("leave-board");
+      enqueued[1].onFail("timeout");
+      expect(s.failed()).toBe(true);
+      expect(s._view.flashListHint).not.toHaveBeenCalled();
+    }
+  });
+
   test("← 離板：server 游標已同步（_serverNum===選取）→ 跳過 sync 腿直送", () => {
     const { s, enqueued } = makeSession();
     s.state = "active";
