@@ -162,7 +162,7 @@ test('an article without a header whose post info never shows stays held until p
     window.__stubWSSent = data => (data === 'Q' && !window.__answerInfo ? window.__keys.push(data) : reply(data));
   });
   await nextInThread(page);
-  await expectArticleHeld(page, { message: ['無法讀取文章資訊，下拉重新整理以重試。', "Could not read the article's details. Pull down to refresh and retry."], source: 'headerlessReopen', text: /Body of article 6[01]0 by/ });
+  await expectArticleHeld(page, { message: ['無法讀取文章資訊，重新整理以重試。', "Could not read the article's details. Refresh to retry."], source: 'headerlessReopen', text: /Body of article 6[01]0 by/ });
   const before = await keyCount(page);
   await ptt.sendKey(page, 'ArrowDown');
   // The key is answered with the hold's own message, and nothing is sent.

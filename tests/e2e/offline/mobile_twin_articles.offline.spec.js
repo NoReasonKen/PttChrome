@@ -17,7 +17,7 @@ const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const MAIN = '.main:not([data-stack-layer])';
 const UNDERLAY = '[data-article-exit-underlay]';
 const TWINS_NOTICE = "Two articles have the same author and title; can't tell which one this is";
-const NOT_LOCATED = "Couldn't find this article in PTT's list right now. Pull down to refresh to retry";
+const NOT_LOCATED = "Couldn't find this article in PTT's list right now. Refresh to retry";
 
 // dave's 120 articles, each with a title of its own except the `twins`,
 // which repeat the title of the first of them.

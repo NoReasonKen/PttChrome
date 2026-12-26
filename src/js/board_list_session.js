@@ -128,8 +128,8 @@ const WALK_MAX_PAGES = 50;
 
 // 切原生時提示語的尾巴：做完就回來。每一處切原生的 hint 都用這一句。
 const NATIVE_RESUME_HINT = '（操作完成後自動恢復）';
-const RETRY_HINT = '，下拉重新整理以重試';
-const FAILED_KEY_HINT = '看板列表操作失敗：下拉重新整理以重試';
+const RETRY_HINT = '，重新整理以重試';
+const FAILED_KEY_HINT = '看板列表操作失敗：重新整理以重試';
 // 背景預抓最多幾頁（每頁 20 列）。看板列表通常只有幾十到幾百項，三頁足以蓋滿
 // 視口與前後緩衝，其餘由 demand 補。
 const FILL_MAX_PAGES = 3;

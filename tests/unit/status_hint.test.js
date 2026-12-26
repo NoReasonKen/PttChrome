@@ -129,7 +129,7 @@ describe("被迫切原生／失敗的出口送錯誤級", () => {
       { _view: view, _queue: {}, _renderMode: "native", failed: () => false, _enterFunctionMode() {} },
       "操作逾時",
     );
-    expect(view.calls).toEqual([{ msg: "操作逾時，下拉重新整理以重試", level: HINT_ERROR }]);
+    expect(view.calls).toEqual([{ msg: "操作逾時，重新整理以重試", level: HINT_ERROR }]);
   });
 
   test("看板列表 _fail", () => {

@@ -237,7 +237,7 @@ DeepLinkController.prototype = {
     const self = this;
     const failed = function(reason) {
       const text = '複製連結失敗：' + reason;
-      if (held && hold.fail('deepLinkCopy', { reason: reason, text: text + '，下拉重新整理以重試。' })) return;
+      if (held && hold.fail('deepLinkCopy', { reason: reason, text: text + '，重新整理以重試。' })) return;
       self._hint(text, 3000, HINT_ERROR);
     };
     const landed = function() {

@@ -764,7 +764,7 @@ describe("copying the link over an easy-reading article", () => {
     h.ctl.copyCurrentPostLink();
     fail(h, reopens);
     expect(hold.fail).toHaveBeenCalledWith("deepLinkCopy", expect.objectContaining({
-      text: expect.stringMatching(/^複製連結失敗：.*，下拉重新整理以重試。$/),
+      text: expect.stringMatching(/^複製連結失敗：.*，重新整理以重試。$/),
     }));
     expect(h.hints.some(m => m.startsWith("複製連結失敗"))).toBe(false);
   });

@@ -75,6 +75,11 @@ offline spec 遍歷所有 article cassette 逐卷守門。
 - **憑證優先序**：`tests/e2e/.ptt-creds.json`（gitignored，`{"user","pass"}`）> env `RECORD_ALLOW_LOGIN=1` + env `PTT_USER`/`PTT_PASS` > 否則強制 guest。
 - 頁數上限在 hook 內吞掉超額 `\x1b[6~`（無 race：pageLines 停在已 flush 的頁），控制素材大小/重放時長。
   實測 Stock 12 頁 ≈ cassette 27KB + fixture 44KB；不設上限的盤中閒聊可達 416 頁 / 2.6MB。
+- **A recording that stops before the article's last page never answers the last Page Down** (`stock-end`, and
+  `ezsoft-longpost` at its cap). After 4.5 s of that silence reading stops like with a silent PTT
+  (`docs/easy-reading.md`): the text ends with the app's line, a refresh, Page Down at the end or End asks PTT for
+  a line, and frames fed later do not change the page. A spec that checks keys, messages or later frames takes a
+  recording that ends at 100% (no `end` step) and waits for `easyReadingReachedPageEnd`.
 
 ### 隱私（公開 fork 必守）—— CONFIRMED 關鍵設計
 - **capture 是 article-scoped**：hook 裝在登入*之後*、Enter 前清空 `cur` → cassette/fixture 只含
@@ -287,7 +292,7 @@ position, and ends where the browser stops delivering them.
 1. **`replayCassette` 對「byte 有沒有真的上線」失明。** 它 monkey-patch `easy_reading._send`
    當門控，餵下一頁的條件是「**`_send` 被呼叫**」而不是「byte 到了 socket」。所以任何掛在
    `_send` **下游**的閘門（例：`term_view._send` 的 `adoptUserBytes`）把 byte 吞掉時，文章類
-   cassette 照樣一頁一頁餵下去 ⇒ **全綠**。實例：`78c276a` 引入「每篇文章開頭卡 620ms」的
+   cassette 照樣一頁一頁餵下去 ⇒ **全綠**。實例：`78c276a` 引入「每篇文章開頭卡住」的
    回歸，那一輪 offline e2e 320 條全綠（根因見 `docs/easy-reading.md`「送鍵閘門」）。
    ⇒ 要驗 wire-level 行為就用 `replayListCassette`（門控走 stub WS 的真實 bytes）或直接量
    `window.__replay.sent`，不要用「某個出口函式被呼叫」當斷言。

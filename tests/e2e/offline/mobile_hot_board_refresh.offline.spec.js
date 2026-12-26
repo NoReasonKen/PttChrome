@@ -179,7 +179,7 @@ test('PTT silent on the way back in: the list holds; once PTT answers, a pull en
   const held = (await readerSees(page)).rows;
   await silentAfter(page, LEFT);
   await pullToRefresh(page);
-  await expect(page.locator('.ListHint')).toContainText('下拉重新整理以重試', { timeout: 15000 });
+  await expect(page.locator('.ListHint')).toContainText('重新整理以重試', { timeout: 15000 });
   expect((await readerSees(page)).rows, 'the reader\'s list stays').toEqual(held);
   // PTT answers late: it is on 即時熱門看板 again, which the reader does not see.
   await releasePtt(page);

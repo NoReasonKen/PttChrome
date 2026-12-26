@@ -229,7 +229,7 @@ function jump(core, fromArticle) {
     dropLeft();
     const holdArticle = hold.overArticle && !!core.articleHold?.hold;
     if (holdArticle)
-      core.articleHold.hold({ source: 'mailJump', reason: 'mailboxNotShown', text: FAIL_HINT + '，下拉重新整理以重試。' });
+      core.articleHold.hold({ source: 'mailJump', reason: 'mailboxNotShown', text: FAIL_HINT + '，重新整理以重試。' });
     hold.release();
     finish('fail');
     if (!holdArticle) hint(core, FAIL_HINT, HINT_ERROR);

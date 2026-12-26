@@ -25,7 +25,7 @@ describe("the hint of a slow PTT", () => {
     core = { commandQueue: queue, view: { isListLoading: owner => lit.has(owner) } };
     hint = new SlowHint({
       line,
-      command: () => queue.inFlight,
+      command: () => queue.inFlight || core.easyReading?.textAsked(),
       waits: () => readerWaits(core),
       show: () => {
         shown = true;
@@ -149,6 +149,22 @@ describe("the hint of a slow PTT", () => {
     expect(told).toBe(1);
   });
 
+  // An article reading on asks PTT without the queue (easy_reading.js).
+  test("an article reading ahead is silent until the reader waits at the end of what is loaded", () => {
+    let page = {}, atEnd = false;
+    core.easyReading = { textAsked: () => page, waitsForText: () => !!page && atEnd };
+    hint.noteSent();
+    pass(3000);
+    expect(told).toBe(0);
+    atEnd = true;
+    pass(LOOK_MS);
+    expect([shown, told]).toEqual([true, 1]);
+    page = null;
+    speaks();
+    pass(LEAD);
+    expect(shown).toBe(false);
+  });
+
   test("a disconnect takes it away at once", () => {
     ask("open-jump");
     pass(2000);
@@ -182,6 +198,8 @@ describe("whether the reader waits", () => {
     ["a link, while the page over the list leaves without a command", { pageHold: { waiting: true } }, true],
     ["a reconnect's way back", { kind: "aid-search", aidNavigation: { resumesByItself: () => true } }, false],
     ["the dashboard's own favorites read", { kind: "home-fav-page", homeDashboard: { readsUnasked: () => true } }, false],
+    ["an article's text, with a free line", { easyReading: { waitsForText: () => true } }, true],
+    ["an article read ahead", { easyReading: { waitsForText: () => false } }, false],
     ["the favorites the reader refreshes", { kind: "home-fav-page", homeDashboard: { readsUnasked: () => false } }, true]
   ])("%s", (_, state, waits) => {
     expect(readerWaits(core(state))).toBe(waits);

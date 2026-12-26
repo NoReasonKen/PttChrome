@@ -72,6 +72,7 @@ import {
 } from "./inline_preview_slot";
 import { previewedImage } from "./preview_image";
 import { ChunkLayer } from "./screen_chunk";
+import { createStopLine } from "./stop_line";
 import { diag, diagActive } from "../js/diag";
 import {
   annotationsKey,
@@ -211,6 +212,7 @@ export class ScreenController {
     this._stableFrom = 0;
     // 好讀累積長頁的分塊（render/screen_chunk.js）。只在 enhance.stableRows 時啟用。
     this._chunkLayer = new ChunkLayer(this.container);
+    this._stopLine = createStopLine(); // enhance.stopLine (stop_line.js)
     this._liveSlots = new Set(); // Slots sharing layout and grayscale updates.
     this._overlayNodes = []; // 尾端固定浮層（「⋯」工具鈕 + hover 預覽宿主）
     this._captionAiEnabledSeen = null;
@@ -764,6 +766,7 @@ export class ScreenController {
 
     this._syncOverlays(annotations, enhance);
     this._patchRows(nodes);
+    this._placeStopLine(nodes, enhance);
     // 沿用上一幀的節點不會自己更新 pusher class（它不在 annotation 裡）。只有
     // 「欄位被 update(props) 換掉、卻沒經過 setSelectedPusher」時才需要補一次；
     // 正常翻頁 append 兩者相等 ⇒ 這裡零成本，O(新增列) 的不變量不破。
@@ -1291,6 +1294,27 @@ export class ScreenController {
       .concat([view], nodes.slice(bodyEnd));
     this._patchInto(this.container, outer, stop);
     this._patchInto(view, bodyNodes, null);
+  }
+
+  // `enhance.stopLine` ({ text, at }) says where the text stopped: below the last
+  // row ('end'), or above the first row of the part read from the end ('gap').
+  // Placed after the rows: patching them removes every node that is not one.
+  _placeStopLine(nodes, enhance) {
+    const stop = enhance && enhance.stopLine;
+    const atGap = !!stop && stop.at === "gap";
+    const J = enhance && enhance.reverseJunction;
+    const row = atGap ? nodes.find((n, i) => n && i >= J) : null;
+    if (!stop || (atGap && !row)) return this._stopLine.hide();
+    // That row opens a chunk (ChunkLayer#patch).
+    const before = atGap
+      ? row.parentNode
+      : this._overlayNodes.find((n) => n.isConnected) || null;
+    this._stopLine.show(this.container, before, stop.text);
+  }
+
+  // Whether the reader can read that line between `top` and `bottom` of the window.
+  stopLineInView(bounds) {
+    return this._stopLine.inView(bounds);
   }
 
   // 列表好讀 body 的捲動視口。高度＝body 列數 × 列高（版面總高不變：它取代的就是

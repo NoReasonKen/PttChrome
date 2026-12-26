@@ -162,7 +162,7 @@ test('a resize whose reopen PTT never answers holds the article until a refresh'
     window.__stubWSSent = data => (data.replace(/\f$/, '') === '\r' ? window.__keys.push(data) : reply(data));
   });
   await page.setViewportSize(PORTRAIT);
-  await expectArticleHeld(page, { message: ['文章未能適應新的畫面尺寸，下拉重新整理以重試。', 'The article could not adapt to the new screen size. Pull down to refresh and retry.'], source: 'articleResize', text: 'article line' });
+  await expectArticleHeld(page, { message: ['文章未能適應新的畫面尺寸，重新整理以重試。', 'The article could not adapt to the new screen size. Refresh to retry.'], source: 'articleResize', text: 'article line' });
   expect(await page.locator('.main[data-stack-layer]').evaluate(el => el.scrollTop)).toBeGreaterThan(0);
 
   await ptt.applyPrefs(page, { refreshMinIntervalSec: 0 });

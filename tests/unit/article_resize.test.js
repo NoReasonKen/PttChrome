@@ -1,7 +1,7 @@
 import { ArticleResize } from '../../src/js/article_resize';
 import { CommandQueue } from '../../src/js/command_queue';
 import { PttLine, SILENCE_MS } from '../../src/js/ptt_line';
-import { EasyReading, PAGE_DOWN_GRACE_MS, PAGE_DOWN_MAX_RETRIES } from '../../src/js/easy_reading';
+import { EasyReading } from '../../src/js/easy_reading';
 import { parseStatusRow, statusSignature } from '../../src/js/string_util';
 
 const PAGE_DOWN = '\x1b[6~';
@@ -51,9 +51,8 @@ function makeReader() {
   const reader = core.easyReading = Object.assign(Object.create(EasyReading.prototype), {
     _core: core, _termBuf: buf, _view: view,
     _enabled: true, _functionMode: false, _reverse: null,
-    _inFlightSig: null, _inFlightKeys: null, _inFlightSentAt: null,
-    _pageDownRetries: 0, sendCommandAfterUpdate: '',
-    _clearWatchdog: vi.fn(), _armWatchdog: vi.fn(), _send: vi.fn(() => true), onWireIdle: vi.fn(),
+    _inFlightSig: null, _inFlightKeys: null, _awaiting: null, _stopped: null,
+    sendCommandAfterUpdate: '', _send: vi.fn(() => true), onWireIdle: vi.fn(),
     _advanceScrollRestore: vi.fn(() => events.push('restore')),
     exitEasyReading: vi.fn(() => { reader._enabled = false; events.push('native'); }),
     _forceRepaint: vi.fn(() => {
@@ -284,8 +283,7 @@ describe('Article resize ownership', () => {
     h.reader._reverse = {};
     h.reader._maybeSendReverse = vi.fn(() => 'send');
     h.resize.request(80, 40);
-    expect(h.reader._maybeSendPageDown(null, false)).toBe('send');
-    expect(h.reader._maybeSendReverse).toHaveBeenCalledWith(false);
+    expect(h.reader._maybeSendPageDown(null)).toBe('send');
     expect(h.sent).toEqual([]);
   });
 
@@ -293,11 +291,9 @@ describe('Article resize ownership', () => {
     const h = makeReader();
     h.reader._inFlightSig = '1~23';
     h.reader._inFlightKeys = PAGE_DOWN;
-    h.reader._inFlightSentAt = performance.now();
     h.reader.sendCommandAfterUpdate = PAGE_DOWN;
     h.resize.request(80, 40);
     expect(h.sent).toEqual([]);
-    expect(h.reader._clearWatchdog).not.toHaveBeenCalled();
     h.rowTexts.set(23, footer(24, 46, 70));
     h.resize.pump();
     expect(h.sent).toEqual([]);
@@ -307,7 +303,6 @@ describe('Article resize ownership', () => {
     expect(h.sent).toEqual([LEAVE]);
     h.toSeek();
     expect(h.sent).toEqual([LEAVE, '\r\f', ':46\r\f']);
-    expect(h.reader._clearWatchdog).toHaveBeenCalledTimes(1);
     expect(h.reader._inFlightSig).toBeNull();
     expect(h.reader._inFlightKeys).toBeNull();
     expect(h.reader.sendCommandAfterUpdate).toBe('');
@@ -317,7 +312,6 @@ describe('Article resize ownership', () => {
     const h = makeReader();
     h.reader._inFlightSig = '1~23';
     h.reader._inFlightKeys = PAGE_DOWN;
-    h.reader._inFlightSentAt = performance.now();
     h.resize.request(80, 40);
     h.rowTexts.set(23, footer(24, 46, 70));
     expect(h.reader._maybeSendPageDown(PAGE_DOWN)).toBe('blocked');
@@ -333,32 +327,15 @@ describe('Article resize ownership', () => {
     expect(h.sent).toEqual([]);
   });
 
-  test('a pending resize permits recovery of an existing unanswered PageDown', () => {
+  // One PTT went silent on lets the resize go first: easy_reading_reads_on.test.js.
+  test('a pending resize asks for no page', () => {
     const h = makeReader();
     h.reader._inFlightSig = '1~23';
     h.reader._inFlightKeys = PAGE_DOWN;
-    h.reader._inFlightSentAt = performance.now();
     h.resize.request(80, 40);
-    vi.advanceTimersByTime(PAGE_DOWN_GRACE_MS + 1);
-    expect(h.reader._maybeSendPageDown(PAGE_DOWN, true)).toBe('retry');
-    expect(h.reader._send).toHaveBeenCalledExactlyOnceWith(PAGE_DOWN);
-    expect(h.reader._pageDownRetries).toBe(1);
-    expect(h.resize.active).toBe(false);
-  });
-
-  test('an exhausted PageDown recovery releases ownership so a pending resize can start', () => {
-    const h = makeReader();
-    h.reader._inFlightSig = '1~23';
-    h.reader._inFlightKeys = PAGE_DOWN;
-    h.reader._inFlightSentAt = performance.now();
-    h.reader._pageDownRetries = PAGE_DOWN_MAX_RETRIES;
-    h.resize.request(80, 40);
-    vi.advanceTimersByTime(PAGE_DOWN_GRACE_MS + 1);
-    expect(h.reader._maybeSendPageDown(PAGE_DOWN, true)).toBe('giveup');
-    h.resize.pump();
-    expect(h.sent).toEqual([LEAVE]);
+    expect(h.reader._maybeSendPageDown(PAGE_DOWN)).toBe('blocked');
     expect(h.reader._send).not.toHaveBeenCalled();
-    expect(h.resize.active).toBe(true);
+    expect(h.resize.active).toBe(false);
   });
 
   test('waits for an article footer and parked cursor before capturing a bookmark', () => {

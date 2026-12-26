@@ -249,7 +249,7 @@ describe("over an easy-reading article", () => {
     h.respond(MAIN_MENU);
     h.miss();
     expect(h.core.articleHold.fail).toHaveBeenCalledWith("logout", expect.objectContaining({
-      text: expect.stringMatching(/^登出失敗：.*下拉重新整理以重試。$/), parked: true,
+      text: expect.stringMatching(/^登出失敗：.*重新整理以重試。$/), parked: true,
     }));
     expect(h.core.articleHold.fail.mock.calls[0][1].text).not.toMatch(/原生/);
     expect(h.hints.some((m) => m.indexOf("登出失敗") === 0)).toBe(false);

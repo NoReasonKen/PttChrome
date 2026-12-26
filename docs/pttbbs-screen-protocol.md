@@ -1108,10 +1108,9 @@ client 端推論（改這段 code 前先讀）：
    **goto prompt 期間底部列不匹配 footer**（P7）⇒ 那一幀的 `pageState` 可能不是 3，而
    `term_view.redraw` 每幀都寫 `prevPageState` ⇒ 落地幀會命中 `prevPageState !== 3 → rebuild`
    **從中段重建累積頁**。必須用 `buf.easyReadingHealInFlight` 顯式封住 rebuild 與 settle teardown。
-4b. **retry 的時間基準是「自己送鍵後多久」，不是「畫面靜止」**（P4 的另一面）：settle 計時器
-   由**送鍵之前**抵達的畫面 arm，長文 render 慢時 callback 會落到送鍵之後 ⇒ 誤判掉包 →
-   補送 → P4 → 真的掉一頁。而且 `_armSettleTimer` 只由伺服器活動 re-arm ⇒ 真掉鍵時**不會再有
-   settle**，所以 grace 必須配一個 client 自己的 watchdog，不能只靠 settle。
+4b. **沒看到回應不等於鍵掉了**（P4 的另一面）：PTT 可以慢到好幾秒，資料也可能一秒才到手機
+   一次。這時再送一個 PageDown 就會撞上第一個的回應 ⇒ 真的掉一頁。所以只有 **PTT 完全靜默**
+   （`ptt_line.js`）才算沒有回應，而且再問時指名位置（`:N\r`），不送第二個 PageDown。
 4c. **往回跳（P9）不是翻頁**：落地頁 `E' < accEndRow` ⇒ `classifyPageTransition` 回 `backward`（**含 `S'==1`**，
    跳回第一頁也是 seek 不是新文章；真正換文章由 rebuild 條件先接住）→ `decideAccumulateBranch` 回
    `seekBack`：累積頁、`_accEndRow` 一格都不動，再以 goto-line `:_accEndRow` 把 PTT 指標一次拉回尾端
@@ -1131,8 +1130,8 @@ client 端推論（改這段 code 前先讀）：
 守護：`tests/unit/string_util.test.js`（P5 的三種無 part3 形狀）、`comment_parse.test.js`
 （`classifyPageTransition` 四種轉移、`decideAccumulateBranch` 的 complete/gap/seekBack、`locateScreenInPage`）、
 `easy_reading_seek_back.test.js`（P9：真 `accumulatePageLines` 逐幀餵往回跳、realign、resume 捲動）、
-`easy_reading_logic.test.js`（`nextPageDownDecision` 的 grace 決策表、watchdog、快路徑去重、
-goto 自癒與有界升級、補畫走 notify）、
+`easy_reading_logic.test.js`（`nextPageDownDecision` 的決策表、快路徑去重、
+goto 自癒與有界升級、補畫走 notify）、`easy_reading_reads_on.test.js`（慢的 PTT、靜默與再問一次）、
 `replay_fixture.test.jsx`（實錄素材的 P1/P2 不變量）、
 `tests/e2e/offline/easy-reading.offline.spec.js`（`dropSteps` 模擬 P4 吞頁 → `answerGoto` 驗
 精準自癒且不重建累積頁；`splitFrames` 模擬 P6 半畫幀 → 內容完整、每頁只送一次 PageDown；

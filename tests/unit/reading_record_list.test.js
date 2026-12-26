@@ -839,7 +839,7 @@ describe("落地即回好讀：重新整理／搜尋／跳到未讀不切原生�
     expect(h.s.failed()).toBe(true);
     expect(h.s._renderMode).toBe("frozen");
     expect(h.native.shown).toBe(0);
-    expect(seen).toContainEqual({ msg: "找不到符合條件的文章。，下拉重新整理以重試", level: "error" });
+    expect(seen).toContainEqual({ msg: "找不到符合條件的文章。，重新整理以重試", level: "error" });
     expect(h.enqueued.filter((c) => c.kind === "landing-dismiss")).toHaveLength(1);
     expect(h.s.retry()).toBe(true);
     expect(step(h, "list-retry").keys).toBe("\f");
@@ -865,7 +865,7 @@ describe("落地即回好讀：重新整理／搜尋／跳到未讀不切原生�
     expect(h.s.failed()).toBe(true);
     expect(h.native.shown).toBe(0);
     expect(h.enqueued.filter((c) => c.kind === "landing-dismiss")).toHaveLength(0);
-    expect(seen).toContainEqual({ msg: "列表操作的結果無法辨識，下拉重新整理以重試", level: "error" });
+    expect(seen).toContainEqual({ msg: "列表操作的結果無法辨識，重新整理以重試", level: "error" });
   });
 
   test("失敗時 PTT 還停在訊息框 ⇒ 下拉重新整理送空白收框，不送 Ctrl-L", () => {

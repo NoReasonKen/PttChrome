@@ -414,7 +414,7 @@ AidNavigation.prototype = {
     const failed = (what) => {
       if (this._quietEnd) return;
       if (overArticle) {
-        const text = notice || (switching ? i18n('openRow_failedHeld').replace('{0}', msg) : what + msg + '，下拉重新整理以重試。');
+        const text = notice || (switching ? i18n('openRow_failedHeld').replace('{0}', msg) : what + msg + '，重新整理以重試。');
         this._core.articleHold.hold({ source: 'aidNavigation', reason: msg, text, bug, quiet });
       } else if (!quiet) {
         this._hint(notice || (switching ? i18n('openRow_failed').replace('{0}', msg) : what + msg + (stays ? '' : '（已停在原生畫面）')), 0, HINT_ERROR);
@@ -938,7 +938,7 @@ AidNavigation.prototype = {
       }
     );
     if (!started) this._core.articleHold?.hold({
-      source: 'aidNavigation', reason: 'recovery not started', text: '無法回到原文，下拉重新整理以重試。'
+      source: 'aidNavigation', reason: 'recovery not started', text: '無法回到原文，重新整理以重試。'
     });
     return started;
   },
