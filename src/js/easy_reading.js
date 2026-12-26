@@ -8,7 +8,7 @@ import { HINT_ERROR } from './status_hint';
 import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
 import { i18n } from './i18n';
 import { showArticlePostInfo } from './post_info';
-import { screenPages } from './input_page';
+import { listScreenPageHolding, screenPages } from './input_page';
 import { findShortcutLabel } from './platform';
 import { offsetTopWithin } from './scroll_anchor';
 import { renderChunksAround } from '../render/screen_chunk';
@@ -642,7 +642,7 @@ EasyReading.prototype._onChanged = function(e) {
   // functionMode mirrors the native screen LIVE (term_view.redraw handles rendering);
   // the auto-paging row-state machine must NOT run here (no page-downs while a prompt
   // is up). Exit is decided on settle by _evalFunctionModeExit.
-  if (this._functionMode)
+  if (this._functionMode || listScreenPageHolding(this._core))
     return;
 
   this._applyRowState(this._computeRowState());
@@ -1426,6 +1426,9 @@ EasyReading.prototype._onScreenSettled = function() {
   // 畫面本來就是即時鏡像，沒有累積長頁要重讀。
   if (this._notePmorePrefScreen() && this._enabled && this._functionMode)
     this._pmorePrefSeen = true;
+  // A page over a list holds PTT: the rest judges an article. The settings
+  // screen above is read either way, since its keys reach PTT from that page.
+  if (listScreenPageHolding(this._core)) return;
   if (!this._enabled) {
     // 導航落地當下判不出來（游標還沒 park 之類）才會留下這個一次性旗標，只在這裡
     // 重試這一次就丟掉 —— 不做重試迴圈。見 ensureEnabledOnArticle。
@@ -1843,6 +1846,7 @@ EasyReading.prototype._evalFunctionModeExit = function() {
 
 EasyReading.prototype._onViewUpdated = function(e) {
   if (this._core?.listResize?.active) return;
+  if (listScreenPageHolding(this._core)) return;
   if (this._core.articleComparison?.hidesFrames) return;
   if (this._core.articleResize?.pump()) return;
   if (TRACE) console.log('view update');

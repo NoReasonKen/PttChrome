@@ -491,6 +491,11 @@ async function installNestedServer(page, session) {
     // with pmore's movie footer or pressanykey's bar on the last row.
     const NOTES_BAR = '\x1b[1;34;44m' + '▄'.repeat(15) + ' \x1b[37m請按任意鍵繼續\x1b[34m ' + '▄'.repeat(15) + '\x1b[m';
     const notesRows = termRows => {
+      if (state.surface === 'notesPager') return {
+        ...pollRows(termRows),
+        1: `  Entry screen, page ${state.notesPage}`,
+        [termRows - 1]: `\x1b[34;46m  瀏覽 第 ${state.notesPage}/6 頁 (${String(Math.floor(100 * state.notesPage / 6)).padStart(3)}%)  \x1b[0;31;47m目前顯示: 第 01~23 行 \x1b[0;34;46m (h)說明 [←,q]結束 \x1b[m`
+      };
       if (state.surface === 'notes' && state.notes === 'none')
         return { 4: ' '.repeat(20) + '本看板尚無進板畫面。', [termRows - 1]: NOTES_BAR };
       if (state.surface === 'notes')
@@ -704,9 +709,9 @@ async function installNestedServer(page, session) {
       } else if (state.surface === 'pollResults') {
         rows = pollRows(termRows);
         cursor = [termRows, 80];
-      } else if (['notes', 'notesMovie', 'notesPause'].includes(state.surface)) {
+      } else if (['notes', 'notesMovie', 'notesPause', 'notesPager'].includes(state.surface)) {
         rows = notesRows(termRows);
-        cursor = [termRows, 1];
+        cursor = [termRows, state.surface === 'notesPager' ? 80 : 1];
       } else if (state.surface === 'articleMovie') {
         rows = movieRows(termRows);
         cursor = [termRows, 1];
@@ -986,6 +991,14 @@ async function installNestedServer(page, session) {
         else if (key === ' ' || key === '\x1b[6~') state.pollPage = Math.min(state.pollPages, state.pollPage + 1);
         return rest.slice(key.length);
       }
+      // A long entry screen in pmore's pager (b_notes: more()).
+      if (state.surface === 'notesPager') {
+        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
+        const key = sequence ? sequence[0] : rest[0];
+        if (key === '\x1b[D' || key === 'q') state.surface = 'notesPause';
+        else if (key === ' ' || key === '\x1b[6~') state.notesPage = Math.min(6, state.notesPage + 1);
+        return rest.slice(key.length);
+      }
       // pressanykey after the entry screen, or whereami's: any one key draws
       // the list.
       if (state.surface === 'notes' || state.surface === 'notesPause' || state.surface === 'whereAmI') {
@@ -1179,6 +1192,9 @@ async function installNestedServer(page, session) {
           state.notesFrame = 1;
           state.notesChoices = [];
           playNotes();
+        } else if (state.notes === 'long') {
+          state.surface = 'notesPager';
+          state.notesPage = 1;
         } else state.surface = 'notes';
       }
       else if ((head === '\x17' || head === '\x19') && state.surface === 'list') {
