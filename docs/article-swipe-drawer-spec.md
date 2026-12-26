@@ -173,9 +173,9 @@ The controls in the page follow the same rule ([#471](https://github.com/NoReaso
 an image on a revealed article opens the viewer at once and a link to a web page opens it at once, also on a page PTT did not follow or kept over a lost connection.
 The viewer stays open while the real article takes over from the layer; closing it shows the article where the reader left it.
 Neither touches an action already remembered.
-A tap on an article code (AID) link, on an embed card's cover or on the dashboard's 「更新」 is remembered like a tap on a row: the link by its article code and board, the card by its video's URL, and each runs through its usual entry point (`StackArticleLayer.tapOf` and `openTapped`, `HomeDashboard.refresh`).
+A tap on an article code (AID) link, on an embed card's cover or on the dashboard's 「更新」 is remembered like a tap on a row: the link by its article code and board, the card by its video's URL, and each runs through its usual entry point (`StackReadingLayer.tapOf`, `StackArticleLayer.openTapped`, `HomeDashboard.refresh`).
 The revealed page does not change meanwhile: the video starts in the real article, since one started in the layer would start over at the take-over.
-Where PTT did not follow or the connection is lost, no take-over is near, and a video needs nothing from PTT: it plays in the revealed page itself, also one tapped before (`StackArticleLayer.openHere`), until the reader leaves the page or refreshes it.
+Where PTT did not follow or the connection is lost, no take-over is near, and a video needs nothing from PTT: it plays in the revealed page itself, also one tapped before (`StackReadingLayer.openHere`), until the reader leaves the page or refreshes it.
 A code link tapped there is not kept and the message is repeated; 「更新」 on a dashboard PTT did not follow retries, as a pull does, and once the reader has closed the connection alert it reconnects.
 A drawer action, a toolbar action and a keypad key that go to PTT wait for the real page with the progress bar showing; keys made one after another all run, in order, and any other action replaces the remembered one.
 A comment or a mark read replaced so is named as not sent or not run; the same mark read made again is one request.

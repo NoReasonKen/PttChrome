@@ -47,9 +47,9 @@ export function releaseScreenLater(screen) {
 // so its next reveal can reuse layout; other retained copies stay detached
 // until they are revealed.
 export class ScreenCopyLayer {
-  // A subclass provides `frame`, the frame it renders.
-  constructor(view, kind) {
-    const main = view.mainDisplay;
+  // A subclass provides `frame`, the frame it renders. `main`: the real
+  // surface copied, the screen's unless the page has one of its own.
+  constructor(view, kind, main = view.mainDisplay) {
     this.view = view;
     this.el = document.createElement('div');
     // Same classes and inline geometry as the real surface, so its CSS applies.
