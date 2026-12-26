@@ -17,6 +17,7 @@
 // AutoLogin，是因為手動登入根本不經過 AutoLogin。
 
 import { isMainMenuRow } from './aid_navigation';
+import { holdsLostOpen } from './open_owner';
 import { buildDeepLink, stripDeepLink } from './deep_link';
 import { parseStatusRow } from './string_util';
 import { HINT_ERROR } from './status_hint';
@@ -33,6 +34,8 @@ export function DeepLinkController(core, view, termBuf) {
   // A target waits for a page to let go of PTT (_afterPage), in memory only.
   this._leavingPage = false;
   this._offBack = null;
+  // { next: the last link } while the dashboard brings PTT home (_afterHome).
+  this._homeward = null;
   // 這次連線看過主功能表了嗎（＝登入完成）。斷線時由 reset() 清掉。
   this._loggedIn = false;
   if (termBuf && termBuf.addEventListener)
@@ -42,7 +45,7 @@ export function DeepLinkController(core, view, termBuf) {
 DeepLinkController.prototype = {
   // 外部入口（啟動時的 URL、hashchange、PWA launchQueue、其他分頁的交接）。
   // 回傳 'navigating'（已經開跳）、'leaving'（等蓋在上面的頁離開 PTT）、
-  // 'pending'（收下了，等登入）或 'held'（文章被拿住，要先重新整理；連結丟掉）。
+  // 'pending'（收下了，等登入）或 'held'（文章或看板列表被拿住，要先重新整理；連結丟掉）。
   //
   // opts.source === 'handoff'：**別的分頁**把連結交給我們（deep_link_entry 的
   // serveHandoff）。那代表使用者的眼睛在另一個分頁上，這個分頁得主動出聲；其餘
@@ -73,7 +76,13 @@ DeepLinkController.prototype = {
       this._hint(i18n('deepLink_heldArticle'), 4000, HINT_ERROR);
       return 'held';
     }
-    if (this._afterPage(target, link)) return 'leaving';
+    // So does a board list held after an open PTT lost: PTT may stand at that
+    // board's poll question, which a jump would leave on screen.
+    if (this._core.boardListSession?.holdsLostOpen?.()) {
+      this._hint(i18n('deepLink_heldList'), 4000, HINT_ERROR);
+      return 'held';
+    }
+    if (this._afterPage(target, link) || this._afterHome(target, link)) return 'leaving';
     return this._dispatch(target, link) ? 'navigating' : this._hold(target);
   },
 
@@ -89,12 +98,39 @@ DeepLinkController.prototype = {
       reportBug(this._core, 'deepLink', 'pageDidNotLeave');
       this._hint(i18n(this._core.articleHold?.held ? 'deepLink_heldArticle' : 'deepLink_notOpened'), 4000, HINT_ERROR);
     });
-    if (waits && !this._leavingPage) {
-      this._leavingPage = true;
-      this._core.holdBusy?.(true);
-      this._offBack = this._core.registerSheetDismiss?.(() => this._giveUp());
-    }
+    if (waits) this._beginWait();
     return waits;
+  },
+
+  // The dashboard is held after an open PTT lost, and PTT may stand at a prompt
+  // of that open: the dashboard brings it back to the main menu first, and the
+  // jump starts from there. A second target and a Back do as above.
+  _afterHome: function(target, link) {
+    if (this._homeward) {
+      this._homeward.next = { target, link };
+      this._beginWait();
+      return true;
+    }
+    const home = this._core.homeDashboard;
+    if (!home?.restsHeld?.()) return false;
+    const way = this._homeward = { next: { target, link } };
+    const arrived = ok => {
+      this._homeward = null;
+      this._endWait();
+      if (!way.next) return;
+      if (ok) return void this._start(way.next.target, way.next.link);
+      this._hint(i18n('deepLink_notOpened'), 4000, HINT_ERROR);
+    };
+    this._beginWait();
+    home.comeHome(() => arrived(true), () => arrived(false));
+    return true;
+  },
+
+  _beginWait: function() {
+    if (this._leavingPage) return;
+    this._leavingPage = true;
+    this._core.holdBusy?.(true);
+    this._offBack = this._core.registerSheetDismiss?.(() => this._giveUp());
   },
 
   _endWait: function() {
@@ -107,6 +143,7 @@ DeepLinkController.prototype = {
 
   _giveUp: function() {
     this._core.pageHold?.cancel();
+    if (this._homeward) this._homeward.next = null;
     this._endWait();
   },
 
@@ -165,7 +202,8 @@ DeepLinkController.prototype = {
     // Q 只在 pager 裡才是「文章資訊」。用 parseStatusRow 而不是
     // parsePagerFooterContext 判：長文的 footer 會被頁碼擠掉（part3 消失）
     // ⇒ context 變成 'unknown'，但那仍然是一篇正常的文章。
-    if (!parseStatusRow(buf.getRowText(buf.rows - 1, 0, buf.cols))) {
+    // Under a page held after an open PTT lost, PTT's article is not the reader's.
+    if (holdsLostOpen(this._core) || !parseStatusRow(buf.getRowText(buf.rows - 1, 0, buf.cols))) {
       this._hint('請在文章內使用「複製本篇連結」', 3000, HINT_ERROR);
       return false;
     }

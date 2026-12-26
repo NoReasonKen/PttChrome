@@ -68,7 +68,7 @@ export class StackEntry extends SlidingPage {
     // handles it. Keep loading until the actual destination is presented.
     // Other articles, pauses and editors are PTT's answer.
     this.settled = () => {
-      if ([3, 5, 6].includes(core.buf.pageState) && !core.boardNoteSkip?.active) this.answered();
+      if ([3, 5, 6].includes(core.buf.pageState) && !core.boardNoteSkip?.coversPtt) this.answered();
     };
     core.buf.addEventListener('screenSettled', this.settled);
     this.restartBound();

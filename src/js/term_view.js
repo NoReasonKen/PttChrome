@@ -2307,7 +2307,7 @@ TermView.prototype = {
     var app = this.bbscore;
     return !!(app && (this._runOverPage() ||
       (app.reconnectResume && app.reconnectResume.holding) ||
-      (app.boardNoteSkip && app.boardNoteSkip.active) ||
+      (app.boardNoteSkip && app.boardNoteSkip.coversPtt) ||
       (app.helpMenu && app.helpMenu.holding) ||
       (app.backPause && app.backPause.holding) ||
       (app.homeDashboard && app.homeDashboard.holding)));

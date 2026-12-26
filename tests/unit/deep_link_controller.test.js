@@ -339,6 +339,16 @@ describe("複製本篇連結", () => {
     expect(h.hints.some(m => m.includes("請在文章內"))).toBe(true);
   });
 
+  // PTT may show an article or a board's notes under a dashboard or a board
+  // list held after an open it lost.
+  test("over a page held after a lost open: no Q, and the reader is told", () => {
+    const h = makeHarness({ lastRow: STATUS_ROW });
+    h.core.homeDashboard = { holdsLostOpen: () => true };
+    expect(h.ctl.copyCurrentPostLink()).toBe(false);
+    expect(h.nav.queries).toEqual([]);
+    expect(h.hints.some(m => m.includes("請在文章內"))).toBe(true);
+  });
+
   test("問不出看板（站內信／精華區，pttbbs 印「不明」）→ 不產生連結，但仍回原處", () => {
     const h = makeHarness({ lastRow: STATUS_ROW });
     const written = withClipboard(h.ctl);
@@ -884,6 +894,71 @@ describe("a page over easy reading holds PTT", () => {
     expect(h.ctl.hasPending()).toBe(false);
     h.settle();
     expect(h.nav.externalCalls).toEqual([]);
+  });
+
+  describe("over a page held after an open PTT lost", () => {
+    // The dashboard: `h.home(ok)` answers its way to the main menu.
+    function overHome() {
+      const h = overPage();
+      h.core.pageHold.held = false;
+      h.core.homeDashboard = {
+        rests: true,
+        restsHeld() { return this.rests; },
+        comeHome(go, fail) {
+          this.rests = false;
+          h.home = ok => { this.rests = !ok; (ok ? go : fail)(); };
+        }
+      };
+      return h;
+    }
+
+    test("the dashboard brings PTT to the main menu before the jump; the last link opens", () => {
+      const h = overHome();
+      expect(h.ctl.request(TARGET)).toBe("leaving");
+      expect(h.ctl.request(SECOND)).toBe("leaving");
+      expect(h.nav.externalCalls).toEqual([]);
+      expect(h.busy).toEqual([true]);
+      h.home(true);
+      expect(h.nav.externalCalls).toEqual([{ aid: SECOND.aid, board: SECOND.board }]);
+      expect(h.busy).toEqual([true, false]);
+      expect(h.backs).toEqual([]);
+      expect(h.hints).toEqual([]);
+    });
+
+    test("PTT not brought back: one message, and no jump", () => {
+      const h = overHome();
+      h.ctl.request(TARGET);
+      h.home(false);
+      expect(h.nav.externalCalls).toEqual([]);
+      expect(h.hints).toEqual([i18n("deepLink_notOpened")]);
+      expect(h.ctl.hasPending()).toBe(false);
+    });
+
+    test("a Back or a lost connection gives the link up; one that comes before PTT is back still opens", () => {
+      const h = overHome();
+      h.ctl.request(TARGET);
+      h.backs[0]();
+      expect(h.ctl.hasPending()).toBe(false);
+      expect(h.ctl.request(SECOND)).toBe("leaving");
+      h.home(true);
+      expect(h.nav.externalCalls).toEqual([{ aid: SECOND.aid, board: SECOND.board }]);
+      const lost = overHome();
+      lost.ctl.request(TARGET);
+      lost.ctl.reset();
+      lost.home(false);
+      expect(lost.nav.externalCalls).toEqual([]);
+      expect(lost.hints).toEqual([]);
+    });
+
+    test("the board list: the link asks for a refresh first, and nothing is sent", () => {
+      const h = overPage();
+      h.core.pageHold.held = false;
+      h.core.boardListSession = { holdsLostOpen: () => true };
+      expect(h.ctl.request(TARGET)).toBe("held");
+      expect(h.hints).toEqual([i18n("deepLink_heldList")]);
+      expect(h.nav.externalCalls).toEqual([]);
+      expect(h.ctl.hasPending()).toBe(false);
+    });
   });
 
   test("a wait that ends lets go of Back", () => {

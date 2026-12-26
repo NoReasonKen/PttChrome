@@ -376,6 +376,16 @@ describe("完整流程", () => {
 // How long PTT takes in all decides nothing (#446, #494): the entry goes on
 // until PTT has sent nothing for SILENCE_MS.
 describe("a slow or silent PTT", () => {
+  // A link handed over then must not wait for a board that is not coming
+  // (page_hold.js), and a pager PTT shows late is still no article.
+  test("a page held after a lost open: no board is on its way in, and PTT's pagers stay off the screen", () => {
+    const h = makeHarness(BOARD_LIST);
+    expect(h.skip.coversPtt).toBe(false);
+    h.core.homeDashboard = { holdsLostOpen: () => true };
+    expect(h.skip.active).toBe(false);
+    expect(h.skip.coversPtt).toBe(true);
+  });
+
   test.each([2000, 3000, 4000])("a long note and a poll question at %i ms for each answer: answered to the end", (each) => {
     const h = makeHarness(BOARD_LIST);
     h.userSend("\r");

@@ -42,6 +42,7 @@ bottom sheet（手機）一次列出**全部頁**的指令，點一下＝執行�
   好讀長頁與閱讀位置原封不動。結束條件：說明選單結束回 idle、這一次交給原生（`_toNative`：
   認不出起點、頁數變了、離開逾時）、或 `HOLD_TIMEOUT_MS` 內沒等到說明選單；結束時 `view.navigationEnded()` 補畫被擋下的那一幀。
   首頁儀表板在 hold 期間不因說明畫面收起，hold 解除後照常判定（見 `docs/home-dashboard.md`）。
+  A dashboard held after an open PTT lost brings PTT back to the main menu before `expect()`, so the sheet opens once PTT is there.
   看板列表平滑捲動按 `h` 也一樣（#192）：`BoardListSession._beginHelp` 呼叫 `helpMenu.expect(this)`，原生說明幀不畫、看板列表留在彈窗底下。
   不是從好讀頁要求的說明選單（好讀關著的原生主功能表…）不 hold。守護：`tests/unit/help_menu.test.js`「hold of the page under the sheet」、
   offline `er_function_mode.offline.spec.js`、`easy-reading-list.offline.spec.js`、`mobile_home_dashboard.offline.spec.js`（首頁，逐幀）。

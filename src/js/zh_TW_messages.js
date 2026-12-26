@@ -2476,6 +2476,9 @@
   "deepLink_heldArticle": {
     "message": "連結的文章沒有開啟：請先下拉重新整理這篇文章，再點一次連結"
   },
+  "deepLink_heldList": {
+    "message": "連結的文章沒有開啟：請先重新整理這份看板列表，再點一次連結"
+  },
   "alert_deepLinkHandoffText": {
     "message": "你已經有一個登入好的 PTT 分頁，這篇文章已交給它開啟，請切換過去。"
   },

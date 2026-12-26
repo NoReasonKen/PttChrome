@@ -2461,6 +2461,9 @@ export const en_US = {
   "deepLink_heldArticle": {
     "message": "The linked article was not opened. Pull down to refresh this article first, then tap the link again."
   },
+  "deepLink_heldList": {
+    "message": "The linked article was not opened. Refresh this board list first, then tap the link again."
+  },
   "alert_deepLinkHandoffText": {
     "message": "You already have a logged-in PTT tab; the article was handed to it. Please switch to that tab."
   },

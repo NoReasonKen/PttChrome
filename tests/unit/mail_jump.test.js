@@ -361,6 +361,19 @@ describe("other pages", () => {
     expect(submitSerializedSteps).not.toHaveBeenCalled();
   });
 
+  // The dashboard brings PTT back to the main menu itself (home_dashboard.js).
+  test("the home dashboard held after an open PTT lost opens it too; while PTT is on its way through the favorites the tap is refused", () => {
+    const { core } = setup({ on: "home" });
+    Object.assign(core.homeDashboard, { passesFavorites: () => true, restsHeld: () => false });
+    expect(openMailbox(core)).toBe(false);
+    expect(core.homeDashboard.openMail).not.toHaveBeenCalled();
+    expect(hints(core).map(([text]) => text)).toEqual([BUSY]);
+    core.homeDashboard.restsHeld = () => true;
+    expect(openMailbox(core)).toBe(true);
+    expect(core.homeDashboard.openMail).toHaveBeenCalledTimes(1);
+    expect(hints(core)).toHaveLength(1);
+  });
+
   test("the mailbox list shown already sends nothing; a mail read from it goes back to the list", () => {
     const shown = setup({ on: "mailbox" });
     expect(openMailbox(shown.core)).toBe(true);

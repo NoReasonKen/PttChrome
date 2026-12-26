@@ -16,6 +16,7 @@
 
 import { easyReadingOn } from './pref_storage';
 import { parsePagerFooterContext, parseStatusRow } from './string_util';
+import { holdsLostOpen } from './open_owner';
 
 // CONFIRMED（pttbbs mbbsd/more.c:90-93）：pager 的 key handler 只有這兩個 case 回
 // RET_DORECOMMEND ⇒ 只有它們是「推文鍵」。**小寫 x 不是**（pager 完全沒綁，列表
@@ -74,6 +75,8 @@ export function shouldInterceptPushKey(opts) {
 export function pushGateFacts(core) {
   const buf = core && core.buf;
   if (!buf || typeof buf.getRowText !== 'function') return null;
+  // Under a page held after an open PTT lost, PTT's screen is not the reader's.
+  if (holdsLostOpen(core)) return null;
   return {
     pageState: buf.pageState,
     lastRowText: buf.getRowText(buf.rows - 1, 0, buf.cols),

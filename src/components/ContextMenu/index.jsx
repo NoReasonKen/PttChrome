@@ -94,6 +94,7 @@ import {
 } from "../../js/home_dashboard";
 import { pushMaxBytes } from "../../js/long_push";
 import { longPushAvailable } from "../../js/long_push_gate";
+import { holdsLostOpen } from "../../js/open_owner";
 import { clearDraft, writeDraft } from "../../js/long_push_draft";
 import { quickPushPlan } from "../../js/comment_bar";
 import { serializedOpHint } from "../../js/serialized_op_gate";
@@ -816,6 +817,9 @@ export const ContextMenu = ({ pttchrome }) => {
             pttchrome.listSession.markReadTargetAtRow(pos.row)) ||
           null;
       const onScreen = !layerEntry;
+      // Not under a page held after an open PTT lost.
+      const pttArticleShown =
+        onScreen && pttchrome.buf.pageState === 3 && !holdsLostOpen(pttchrome);
 
       update({
         open: true,
@@ -900,7 +904,7 @@ export const ContextMenu = ({ pttchrome }) => {
         externalSearchQuery,
         // 「複製本篇連結」只在文章畫面有意義（要按 Q 問文章資訊框）。pageState 3
         // = READING，與 term_view 判「可切回好讀模式」用的是同一個值。
-        articleLinkEnabled: onScreen && pttchrome.buf.pageState === 3,
+        articleLinkEnabled: pttArticleShown,
         // 圖片上傳與兩個小幫手的選項各自跟著自己的開關走（同樣是現讀）。
         imageUploadEnabled: !!prefs.enableImageUpload,
         inputHelperEnabled: !!prefs.enableInputHelper,
@@ -909,7 +913,7 @@ export const ContextMenu = ({ pttchrome }) => {
         // 分歧（見 long_push_gate.js；push_screen 的分歧是前車之鑑）。攔截那邊多一
         // 道 atPagerStatusRow 是刻意的不對稱：吞掉按鍵比多畫一個選單項嚴重。
         longPushEnabled:
-          onScreen &&
+          pttArticleShown &&
           longPushAvailable({
             prefs,
             pageState: pttchrome.buf.pageState,
@@ -1474,7 +1478,9 @@ export const ContextMenu = ({ pttchrome }) => {
           : userListToggleTarget(shownPageFacts(pttchrome)),
         userQuery: !!pttchrome.userQuery?.available?.(),
         copyLink:
-          !!pttchrome.deepLinkController && pttchrome.buf?.pageState === 3,
+          !!pttchrome.deepLinkController &&
+          pttchrome.buf?.pageState === 3 &&
+          !holdsLostOpen(pttchrome),
         back: !!pttchrome.aidNavigation?.canGoBack?.(),
         easyReading: easyReadingOn(prefs),
         quickBoards: prefs.paletteQuickBoards

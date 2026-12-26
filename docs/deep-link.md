@@ -144,6 +144,10 @@ reset()       ← App.onClose：清 pending、_loggedIn 與等待中的 _afterPa
 - **那一頁離不開（PTT 沒回應）就放棄連結**：一則訊息（`deepLink_notOpened`），之後不會自己跳。
   頁面依自己的規則回到畫面上或把下面那一頁還回來。操作失敗後被拿住的文章只收重新整理
   （`article_hold.js`），連結也一樣：提示先下拉重新整理再點一次（`deepLink_heldArticle`），不送鍵。
+- **A page held after an open PTT lost** (`open_owner.js#holdsLostOpen`, #446): PTT may stand at that open's prompt.
+  The home dashboard brings PTT back to the main menu first (`_afterHome`), with the progress bar shown; a second link and a
+  Back do as above, and PTT not brought back is told (`deepLink_notOpened`). A held board list takes only its refresh: the
+  link is dropped with `deepLink_heldList`, and nothing is sent.
 - 沒有 PTT 畫面的 sheet（PTT 已離開的操作說明、讀完的看板資訊）由 `_dispatch` 收掉，與瀏覽歷史
   進來的連結（`history_back_guard.onLink`）一致。
 - 登入偵測掛 `termBuf` 的 `screenSettled`，**不是**接進 AutoLogin：手動登入不經過它。

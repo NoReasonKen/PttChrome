@@ -766,7 +766,7 @@ HomeDashboard.prototype = {
   _unstrand: function() {
     if (!this._stranded) return;
     this._stranded = false;
-    // PTT's frames were kept off the screen meanwhile (board_note_skip.js#active).
+    // PTT's frames were kept off the screen meanwhile (board_note_skip.js#coversPtt).
     this._core.view?.navigationEnded?.();
   },
 
@@ -774,6 +774,12 @@ HomeDashboard.prototype = {
   // (open_owner.js#holdsLostOpen).
   holdsLostOpen: function() {
     return this._stranded && this._state.visible && enabled() && this._core.conn === this._strandedConn;
+  },
+
+  // Held like that with nothing under way: what the reader asks for next brings
+  // PTT back to the main menu first.
+  restsHeld: function() {
+    return !this._read && this.holdsLostOpen();
   },
 
   _helpHeld: function() {
@@ -795,22 +801,31 @@ HomeDashboard.prototype = {
     if (!this.ownsInput()) return false;
     const action = homeKeyAction(e);
     if (!action) return false;
-    if (action === 'help' && !this._read && !this._stranded) {
-      // The key is on the wire: Ctrl+Z f must not race it.
+    if (action === 'help' && !this._read && !this._stranded) return this._askHelp(e.key);
+    // The sheet opens once PTT is back: its wait for PTT's help
+    // (help_menu.js#expect) is for the help key's own answer, not the way home.
+    if (action === 'help' && this.restsHeld()) {
       this._clearAutoTimer();
-      const hm = this._core.helpMenu;
-      hm?.expect?.(this);
-      // The help sheet opens at this keypress (#222) and is a modal before the
-      // key's own keypress, which it would keep from PTT: send the key now.
-      if (hm && hm.phase === 'loading') {
-        this._core.view?._send?.(e.key);
-        return true;
-      }
-      return false;
+      this._walkHome(() => this.ownsInput() && this._askHelp(e.key),
+        () => this._hint(i18n('stack_pttNotFollowing'), STACK_NOTICE_MS, HINT_ERROR));
+      return true;
     }
     // Either search key opens the same sheet; it sends PTT's own key itself.
     if (action === 'search' && !this._read && tryOpenSearchModal(this._core, 's', null)) return true;
     this._refuse(UNSUPPORTED_KEY_HINT);
+    return true;
+  },
+
+  // The help key at PTT's main menu. Returns whether it was sent here.
+  _askHelp: function(key) {
+    // The key is on the wire: Ctrl+Z f must not race it.
+    this._clearAutoTimer();
+    const hm = this._core.helpMenu;
+    hm?.expect?.(this);
+    // The help sheet opens at this keypress (#222) and is a modal before the
+    // key's own keypress, which it would keep from PTT: send the key now.
+    if (!hm || hm.phase !== 'loading') return false;
+    this._core.view?._send?.(key);
     return true;
   },
 

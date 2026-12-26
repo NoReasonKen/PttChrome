@@ -245,11 +245,16 @@ export function BoardNoteSkip(core, view, termBuf, queue) {
 }
 
 BoardNoteSkip.prototype = {
+  // A board is on its way in (page_hold.js waits for it).
+  get active() {
+    return this.busy || this.armed;
+  },
+
   // 好讀的 navActive 閘門讀它：arm 或 in-flight 期間的 pmore 是進板公告，不是文章。
   // So are the notes PTT shows late, under the page an open that failed gave the
   // reader back (open_owner.js#holdsLostOpen).
-  get active() {
-    return this.busy || this.armed || holdsLostOpen(this._core);
+  get coversPtt() {
+    return this.active || holdsLostOpen(this._core);
   },
 
   _enabled: function() {

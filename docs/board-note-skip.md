@@ -50,7 +50,7 @@ multi-page notice and an interactive movie that ignores the backtick.
 - 送鍵：CommandQueue kind `board-note-skip`、fullRepaint。expect：landed→done；非動畫的 skip 形→`again`
   （← 之後的 pressanykey）；**動畫幀→false**（送鍵前已在路上的舊幀，重送會落進文章列表）。上限 `MAX_ROUNDS`=4。
   失敗不重試，回到使用者開看板的那一頁（下節）。
-- `busy`（in-flight）⇒ `serialized_op_gate` 吞使用者鍵；`active`（arm∨busy）⇒ `easy_reading._navActive`
+- `busy`（in-flight）⇒ `serialized_op_gate` 吞使用者鍵；`active`（arm∨busy）⇒ `coversPtt` ⇒ `easy_reading._navActive`
   為真（進板公告是 pmore，否則好讀在 1|2→3 edge 把它當文章開）。
 - arm 期間有非我們的資料 bytes（裸 `\f` 除外）⇒ 解除，不搶使用者的鍵。
 
@@ -65,7 +65,7 @@ multi-page notice and an interactive movie that ignores the backtick.
   go: `articleGestures.openLost()` → the loading page's `StackEntry.lose()` → `OpenOwner.lose()` → the session the
   open came from. That session shows its page again, with a message, and **holds** it (`holdsLostOpen`,
   `open_owner.js`): the board list as after any failed check, the home dashboard in `_strand`
-  ([home-dashboard.md](home-dashboard.md)). While a page is held so, `active` stays true, so nothing PTT shows of
+  ([home-dashboard.md](home-dashboard.md)). While a page is held so, `coversPtt` is true, so nothing PTT shows of
   that open late (its notes, its poll question, the board's list) is drawn, taken for a page or answered with a key.
 - The reader's next action finds PTT first. On the board list, pull-to-refresh asks PTT for its screen: on that same
   list it is shown again; inside the board the open goes on from there under a new loading page (`_resumeOpen`,

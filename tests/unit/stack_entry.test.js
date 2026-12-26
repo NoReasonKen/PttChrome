@@ -24,7 +24,7 @@ function openBoard({ skipping = true, owner = null } = {}) {
   const core = {
     view: { mainDisplay: main, setListLoading: vi.fn(), flashListHint: vi.fn() },
     buf: { pageState: 5, addEventListener: vi.fn(), removeEventListener: vi.fn() },
-    boardNoteSkip: { active: skipping },
+    boardNoteSkip: { coversPtt: skipping },
     pttLine: new PttLine(),
     ...commands()
   };
@@ -99,7 +99,7 @@ test("a board's notes stay hidden while they are being skipped", () => {
   expect(entry.loading).toBe(true);
   expect(loadingShown(main)).toBe(true);
   // A screen PTT means for the reader shows.
-  core.boardNoteSkip.active = false;
+  core.boardNoteSkip.coversPtt = false;
   settled();
   expect(entry.loading).toBe(false);
   expect(loadingShown(main)).toBe(false);

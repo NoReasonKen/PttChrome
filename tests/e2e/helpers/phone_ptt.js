@@ -83,7 +83,7 @@
 //   votes PTT took. `b` (進板畫面) on such a board's article list asks the
 //   question again (bbs.c#b_notes).
 //
-// - `h` on a board list or an article list opens PTT's help screen
+// - `h` on the main menu, a board list or an article list opens PTT's help screen
 //   (psb.c#cmd_show_help_layers_inner): the rows of `helpers/help_menu.js`,
 //   the terminal's rows less three a page; PgDn and PgUp turn the page, q or
 //   ← goes back to the list, whose cursor did not move.
@@ -144,6 +144,8 @@ function pttModel(opts) {
   const pad = (s, n) => s + ' '.repeat(Math.max(0, n - width(s)));
   const at = (row, col) => '\x1b[' + row + ';' + (col || 1) + 'H';
   const REV = '\x1b[7m';
+  // menu.c#redraw_title with new mail: in the middle of every title row.
+  const NEW_MAIL = '    你有新信件    ';
   const OFF = '\x1b[0m';
   const rowsNow = () => app.buf.rows;
 
@@ -191,7 +193,7 @@ function pttModel(opts) {
       return d + at(7 + list.cursor - first, 11);
     }
     const kind = list.kind === 'fav' ? 'fav' : 'class';
-    d += at(1) + REV + pad('【看板列表】                     批踢踢實業坊', 80) + OFF;
+    d += at(1) + REV + pad('【看板列表】' + (opts.home?.newMail ? NEW_MAIL : ' '.repeat(21)) + '批踢踢實業坊', 80) + OFF;
     d += at(2) + HINTS[kind];
     d += at(3) + REV + pad('   ' + (list.counts ? '總數' : '編號') + '   看  板       類別   中   文   敘   述               人氣 板   主', 80) + OFF;
     list.rows.slice(first, first + PAGE).forEach((name, i) => {
@@ -308,7 +310,7 @@ function pttModel(opts) {
     const articles = listOf(board);
     const first = Math.floor((board.cursor - 1) / PAGE) * PAGE + 1;
     const rows = {
-      0: '【板主:test】  [測試] 一般描述  ' + (searching(board) ? '系列《' : '看板《') + board.name + '》',
+      0: '【板主:test】  ' + (opts.home?.newMail ? NEW_MAIL : '[測試] 一般描述  ') + (searching(board) ? '系列《' : '看板《') + board.name + '》',
       1: '[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄',
       2: '  編號    日 期 作  者       文  章  標  題',
       [BODY]: (searching(board) ? ' 系列文章 ' : ' 文章列表 ') + ' (y)回應 (X)推文 (←)離開 (h)說明'
@@ -454,7 +456,7 @@ function pttModel(opts) {
   const menuFrame = () => {
     const menu = opts.home.menu;
     let d = '\x1b[H\x1b[2J';
-    d += at(1) + REV + pad('【' + menu.title + '】', 80) + OFF;
+    d += at(1) + REV + pad('【' + menu.title + '】' + (opts.home.newMail ? NEW_MAIL : ''), 80) + OFF;
     menu.art.forEach((t, i) => { d += at(i + 2) + t; });
     menu.items.forEach((t, i) => {
       d += at(menu.firstRow + i + 1) + ' '.repeat(20) + (i === state.menuCursor ? '>' : ' ') + ' ' + t;
@@ -558,7 +560,7 @@ function pttModel(opts) {
     const left = ' 操作說明 ' + (helpPages() > 1 ? ` [第 ${page}/${helpPages()} 頁] (PgUp)上頁 (PgDn)下頁` : '') + ' (Enter)執行';
     const right = '(q/←)離開 ';
     let d = '\x1b[H\x1b[2J';
-    d += at(1) + REV + pad(`【${from === 'boardList' ? '看板列表' : '文章列表'}】                    操作說明 (Help)`, 80) + OFF;
+    d += at(1) + REV + pad(`【${{ menu: '主功能表', boardList: '看板列表', articleList: '文章列表' }[from]}】                    操作說明 (Help)`, 80) + OFF;
     d += at(2) + REV + pad('  按鍵 / 標籤                   功能說明', 80) + OFF;
     opts.helpItems.slice(first, first + helpPage()).forEach((item, i) => { d += at(3 + i) + (i ? '  ' : '> ') + item; });
     d += at(rowsNow()) + REV + pad(left, 80 - width(right)) + right + OFF;
@@ -949,7 +951,7 @@ function pttModel(opts) {
     else if (token === '\x1b[4~' || token === '$') board.cursor = last;
   };
   const apply = token => {
-    if (token === 'h' && ['boardList', 'articleList'].includes(state.surface)) {
+    if (token === 'h' && ['menu', 'boardList', 'articleList'].includes(state.surface)) {
       state.help = { from: state.surface, page: 1 };
       state.surface = 'help';
       return;
@@ -1189,7 +1191,7 @@ async function leftPageGone(page) {
 //   `home.cursor`: where PTT's cursor stands in 原生我的最愛 (default 1).
 //   `home.noMail`: the mailbox is empty, so Ctrl-Z m shows 您沒有來信 over the
 //   main menu until a key; `home.guest`: no PERM_LOGINOK, so Ctrl-Z u only
-//   redraws the main menu.
+//   redraws the main menu. `home.newMail`: PTT's title rows say 你有新信件.
 // - `holdFirstRead`: return while the dashboard's first read of 原生我的最愛
 //   waits for PTT's answer to Ctrl-Z f, which is held (`home` worlds).
 // - `latency`: PTT's answer time in ms (setLatency changes it later).
@@ -1212,7 +1214,7 @@ async function bootPhonePtt(page, {
   };
   await page.evaluate(pttModel, {
     kind, rows, lists, cursor, counts, board, boards, boardSize, notes, polls, pollSets, pollNotes, voteErrors, voteCaptcha,
-    home: home && { favorites: home.favorites, cursor: home.cursor || 1, noMail: !!home.noMail, guest: !!home.guest, menu }, latency, holdFirstRead, helpItems: HELP_ITEMS
+    home: home && { favorites: home.favorites, cursor: home.cursor || 1, noMail: !!home.noMail, guest: !!home.guest, newMail: !!home.newMail, menu }, latency, holdFirstRead, helpItems: HELP_ITEMS
   });
   if (holdFirstRead) {
     await expect.poll(() => heldAnswers(page), { timeout: 20000 }).toBeGreaterThan(0);

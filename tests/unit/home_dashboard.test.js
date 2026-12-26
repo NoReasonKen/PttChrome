@@ -1449,6 +1449,51 @@ describe("HomeDashboard: an open PTT does not finish", () => {
     expect(hints.at(-1)).toEqual({ m: i18n("home_openMailFailed"), level: HINT_ERROR });
   });
 
+  test("at rest while held, no longer once something brings PTT back", () => {
+    const { home, enqueued, land, open } = opening();
+    expect(home.restsHeld()).toBe(false);
+    open.lose();
+    expect(home.restsHeld()).toBe(true);
+    home.openMail();
+    expect(home.restsHeld()).toBe(false);
+    land(enqueued.at(-1), mainMenu());
+    expect(home.restsHeld()).toBe(false);
+  });
+
+  test("help brings PTT to the main menu first, then asks PTT for it with the sheet loading", () => {
+    const { core, home, enqueued, hints, key, land, open } = opening();
+    const order = [];
+    core.view._send = (b) => order.push(b);
+    core.helpMenu.expect = function (requester) {
+      order.push("sheet");
+      Object.assign(this, { requester, holding: true, phase: "loading" });
+    };
+    open.lose();
+    const told = hints.length;
+    const sent = enqueued.length;
+    expect(key("h")).toBe(true);
+    land(enqueued.at(-1), NOTES());
+    expect(order).toEqual([]);
+    land(enqueued.at(-1), mainMenu());
+    expect(enqueued.slice(sent).map(c => c.keys)).toEqual(["\f", " "]);
+    expect(order).toEqual(["sheet", "h"]);
+    expect(core.helpMenu.requester).toBe(home);
+    expect(home.state.visible).toBe(true);
+    expect(hints).toHaveLength(told);
+  });
+
+  test("help with PTT silent on the way back: no sheet, no key, and the reader is told PTT did not follow", () => {
+    const { core, home, enqueued, hints, key, open } = opening();
+    core.view._send = vi.fn();
+    open.lose();
+    key("h");
+    enqueued.at(-1).onFail("timeout");
+    expect(core.view._send).not.toHaveBeenCalled();
+    expect(core.helpMenu.holding).toBe(false);
+    expect(home.restsHeld()).toBe(true);
+    expect(hints.at(-1).m).toBe(i18n("stack_pttNotFollowing"));
+  });
+
   // An answer of the failed open can still be on its way behind that screen.
   test("PTT at the main menu again by itself: the next open still asks where it is", () => {
     const { home, enqueued, show, open } = opening();

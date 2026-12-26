@@ -9,10 +9,11 @@
 const { test, expect } = require('@playwright/test');
 const {
   MAIN, bootPhonePtt, homeQuiet, boardListQuiet, boardCard, cardWith, tapCard, tapCardPart, tapAt, androidBack, quiet,
-  setSerial, holdPtt, holdFrom, releasePtt, heldAnswers, pullToRefresh, POLL_HINT
+  setSerial, holdPtt, holdFrom, releasePtt, heldAnswers, pullToRefresh, pttWhere, closeHelp, POLL_HINT
 } = require('../helpers/phone_ptt');
 const { touchDrag } = require('../helpers/real_input');
 const { openSearchField } = require('../helpers/search_sheet');
+const { ITEMS: HELP_ITEMS } = require('../helpers/help_menu');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { installPaintedFrameProbe } = require('../helpers/layout');
 
@@ -209,4 +210,104 @@ test('a board tapped after a favorites update PTT did not answer opens once PTT 
   await expect(page.locator(MAIN)).toHaveCount(1);
   expect(await journey(page)).toEqual(['home', 'loading', 'board Other', 'home']);
   expect(await told(page), 'nothing but the update failed').toHaveLength(1);
+});
+
+// The dashboard given back after such an open, with PTT answering again but
+// standing inside the board: what the reader asks of it brings PTT to its main
+// menu first, and the message names what happened, never that PTT is busy or
+// the key unknown.
+test.describe('the home dashboard after a board PTT did not open', () => {
+  // `open` is lost, and PTT answers again.
+  async function lost(page, open) {
+    await quiet(page);
+    await recordHints(page);
+    await recordJourney(page);
+    await holdPtt(page);
+    await open();
+    await expect.poll(async () => (await told(page)).length, { message: 'the reader is told', timeout: 20000 }).toBe(1);
+    await releasePtt(page);
+    await quiet(page);
+  }
+
+  async function lostInside(page) {
+    await lost(page, () => tapAt(page, homeButton(page, 'Noted')));
+    expect((await pttWhere(page)).surface, 'PTT is inside the board').not.toBe('menu');
+    expect(await journey(page)).toEqual(['home', 'loading', 'home']);
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await bootPhonePtt(page, { ...HOME, home: { ...HOME.home, newMail: true }, lists: { 'Group001 分類001': BOARDS } });
+  });
+
+  // A link to an article of Other, handed over by another tab.
+  const handLink = page => page.evaluate(() => {
+    const { boardOf, aidOf } = window.__phonePtt;
+    const board = boardOf('Other');
+    window.__app.deepLinkController.request({ board: 'Other', aid: aidOf(board, board.articles[4]) }, { source: 'handoff' });
+  });
+  const linkOpened = page => expect(page.locator('.mobileAppBarText').filter({ hasText: 'Other topic 5' })).toBeVisible({ timeout: 20000 });
+  // What a tap leaves PTT at: a board's notes, or the prompt that asks for a
+  // board name.
+  for (const [at, open] of [['inside the board', page => tapAt(page, homeButton(page, 'Noted'))],
+    ['at the board-name prompt', page => search(page, 'Noted')]]) {
+    test(`a link handed over with PTT ${at} opens its article, and Back leads to the dashboard`, async ({ page }) => {
+      await lost(page, () => open(page));
+      expect((await journey(page)).at(-1)).toBe('home');
+      await handLink(page);
+      await linkOpened(page);
+      await quiet(page);
+      await androidBack(page);
+      await opened(page, 'Other');
+      await quiet(page);
+      await androidBack(page);
+      await homeQuiet(page, BOARDS.length);
+      expect((await journey(page)).slice(-2)).toEqual(['board Other', 'home']);
+      expect((await told(page)).filter(hint => /not|無法|沒有/i.test(hint)), 'nothing but the board failed').toHaveLength(1);
+    });
+  }
+
+  test('new mail in the notifications opens the mailbox, and Back shows the dashboard', async ({ page }) => {
+    await lostInside(page);
+    await page.locator('.messageInboxInline [data-inbox-bell]').tap();
+    await page.locator('.messageInboxInline [data-inbox-open-mail]').tap();
+    await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 20000 }).toBe('mailList');
+    await expect.poll(async () => (await journey(page)).at(-1), { message: 'the mailbox shows' }).toMatch(/^other/);
+    await quiet(page);
+    await androidBack(page);
+    await homeQuiet(page, BOARDS.length);
+    expect((await journey(page)).at(-1)).toBe('home');
+    expect((await pttWhere(page)).surface).toBe('menu');
+    expect(await told(page), 'nothing but the board failed').toHaveLength(1);
+  });
+
+  test('the help key opens the help sheet, and closing it shows the dashboard', async ({ page }) => {
+    await lostInside(page);
+    await page.keyboard.press('h');
+    await expect(page.locator('[data-sheet="help"] [data-help-item]')).toHaveCount(HELP_ITEMS.length, { timeout: 20000 });
+    await expect.poll(async () => (await pttWhere(page)).surface).toBe('menu');
+    await closeHelp(page);
+    await homeQuiet(page, BOARDS.length);
+    expect(await journey(page)).toEqual(['home', 'loading', 'home']);
+    expect(await told(page), 'nothing but the board failed').toHaveLength(1);
+  });
+
+  // The board list keeps the page until a refresh, which goes on into the board.
+  test('a link handed over a board list held after such an open asks for a refresh first, and opens after it', async ({ page }) => {
+    await tapAt(page, page.locator('[data-home-board-groups]'));
+    await boardListQuiet(page);
+    await tapCard(page, page.locator('.listCard').first());
+    await expect(boardCard(page, 'Both')).toBeVisible();
+    await boardListQuiet(page);
+    await lost(page, () => tapCard(page, boardCard(page, 'Both')));
+    await handLink(page);
+    const refresh = await page.evaluate(() => window.__i18n('deepLink_heldList'));
+    await expect.poll(() => told(page)).toContain(refresh);
+    await quiet(page);
+    expect(await journey(page)).toEqual(['boards', 'loading', 'boards']);
+    await pullToRefresh(page);
+    await opened(page, 'Both');
+    await quiet(page);
+    await handLink(page);
+    await linkOpened(page);
+  });
 });
