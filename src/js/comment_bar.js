@@ -73,6 +73,20 @@ export function commentBarGeometry({ mainRect, footerTop, innerHeight, bottomIns
   };
 }
 
+// The y above which an article's text shows on screen: whatever covers the bottom of
+// `.main` is below it (the easy-reading footer, this bar, the phone's bottom
+// navigation and keyboard).
+export function articleBottomEdge(core) {
+  const { mainDisplay: main, lastRowDiv: footer, keyboardInset } = core.view;
+  let edge = Math.min(main.getBoundingClientRect().bottom, window.innerHeight - (keyboardInset || 0));
+  if (footer && typeof footer.getBoundingClientRect === 'function' && window.getComputedStyle(footer).display !== 'none')
+    edge = Math.min(edge, footer.getBoundingClientRect().top);
+  const bar = core.commentBar;
+  if (bar && bar.state && bar.state.visible)
+    edge = Math.min(edge, window.innerHeight - (bar.state.bottom || 0) - COMMENT_BAR_HEIGHT);
+  return edge;
+}
+
 // 手機收合（pref mobileCommentBarFold，預設開）：平常只留底部導覽，點導覽的「推文」才
 // 展開列並叫出鍵盤；送出、離開輸入框、收鍵盤、系統返回就收回。桌機不收合。
 export function commentBarFolded(prefs, mobile) {

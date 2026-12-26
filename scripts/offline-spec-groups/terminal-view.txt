@@ -7,6 +7,7 @@ src/js/term_view.js
 src/render/row.js
 src/render/screen.js
 src/render/screen_chunk.js
+src/render/stop_line.js
 
 tests/e2e/offline/blink_cursor.offline.spec.js
 tests/e2e/offline/cursor_row_brighten.offline.spec.js

@@ -534,9 +534,10 @@ test.describe('掉页（typeahead 跳绘）侦测与自癒（离线重放）', (
 // 每个逐卷回圈都多跑 30 页 —— 它守的是「长文累积不破洞、不重启」这一条，与那些
 // 单页/结构断言无关。
 //
-// 注意这里守不到的东西：真实 bug 的触发条件是**时序**（长页 React render 让 settle
-// callback 落到自己送键之后 → 误判掉包 → 补送 → P4），而离线 harness 以 client 送键
-// 为门控，没有 wall-clock 竞争。时序那条由 tests/unit 的 watchdog / grace 决策表守。
+// 注意这里守不到的东西：真实 bug 的触发条件是**时序**（回应还在路上就再送一次 →
+// P4），而离线 harness 以 client 送键
+// 为门控，没有 wall-clock 竞争。时序那条由 mobile_article_reads_on 与
+// tests/unit/easy_reading_reads_on.test.js 守。
 const longPosts = findCassettes('article-long');
 
 test.describe('长文连续累积（离线重放）', () => {
@@ -592,8 +593,7 @@ test.describe('长文连续累积（离线重放）', () => {
       // 重放的门控就在 er._send，所以相邻两次 PageDown 的间隔 ≈「收到一页 → 重绘
       // 整份累积页 → 送下一个 PageDown」。旧 code 每帧对全部 n 列重跑
       // rowToText/annotateComment/detectRowExtras 并重建 n 个 <Row> ⇒ 这条曲线单调
-      // 上扬（实录 ptt-debug-20260809：55ms → 1196ms；越过 PAGE_DOWN_GRACE_MS 之后
-      // 就变成误判掉包 → 补送 → P4 吞页 → 自癒重读）。修法是 Screen 的增量标注 +
+      // 上扬（实录 ptt-debug-20260809：55ms → 1196ms)。修法是 Screen 的增量标注 +
       // 元素快取（src/js/screen_annotate_cache.js）。
       //
       // 门槛刻意放宽（倍数 + 绝对值下限）：30 页只累积到 ~660 列，绝对差本来就小，
@@ -784,14 +784,13 @@ test.describe('半画帧不污染累积（离线重放）', () => {
 // 真实链路里，好读一旦开着就**不会**再走 enterEasyReading()（nextEasyReadingState
 // 要求 !enabled），而 ← 离开文章走的是 stopEasyReading()、不经 leaveCurrentPost()
 // —— 所以「进一篇 → ← 回列表 → 再进一篇」这条最常见的路径以前没有任何重置点，
-// _inFlightSig / _pageDownRetries 会一路继承下去。而**每篇文章第一页的签章都是
+// _inFlightSig 会一路继承下去。而**每篇文章第一页的签章都是
 // 「1~22」**（sig 不跨文章唯一），于是下一篇的第一页被当成「上一篇那个还没回应的
-// 请求」：快路径永远 wait、settle 路径用完重试上限后永远 giveup ⇒ 一个 PageDown
-// 都送不出去 = 卡在第一页。
+// 请求」：永远 wait ⇒ 一个 PageDown 都送不出去 = 卡在第一页。
 //
 // 复现完全走使用者动作（不碰任何内部栏位）：只喂文章第一页、**不回应**它送出的
 // PageDown（＝真实里被 pttbbs typeahead 吞掉 / 使用者抢先 ← 离开），然后回列表、
-// 再开一篇。做两轮就把重试上限用完 —— 旧 code 第三篇一个键都不送。
+// 再开一篇。做两轮：旧 code 第三篇一个键都不送。
 test.describe('跨文章自动翻页（离线重放）', () => {
   const withStart = articles.filter((c) => (c.steps || []).some((s) => s.on === 'start'));
   const listCassette = findCassettes('list').find((c) =>
@@ -831,8 +830,7 @@ test.describe('跨文章自动翻页（离线重放）', () => {
           (s) => s.indexOf('[6~') >= 0
         ).length;
 
-      // ← 回列表 → 再开一篇。重复两轮：旧 code 第一轮还剩一次 settle 补送，
-      // 第二轮补送额度用完 ⇒ giveup ⇒ 零送键。
+      // ← 回列表 → 再开一篇。重复两轮：旧 code 第二轮零送键。
       const openNextArticle = async () => {
         await feedRaw(page, await page.evaluate((b64) => atob(b64), listStart.recv));
         await waitScreenSettled(page);

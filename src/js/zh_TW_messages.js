@@ -2605,6 +2605,9 @@
   "hint_easyReadingUseBrowserFind": {
     "message": "好讀模式請按 %s 使用瀏覽器搜尋"
   },
+  "reading_stopped": {
+    "message": "PTT 沒有回應，重新整理以繼續讀"
+  },
   "hint_easyReadingReverse": {
     "message": "跳到文末，往上讀取中…"
   },

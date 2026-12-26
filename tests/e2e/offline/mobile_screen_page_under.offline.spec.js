@@ -45,7 +45,7 @@ const readingState = page => page.evaluate(() => {
     functionMode: !!er._functionMode, parkedList: !!er._lastSettleParkedList,
     queued: er.sendCommandAfterUpdate, pageEnd: !!er.easyReadingReachedPageEnd,
     inFlight: er._inFlightSig, deferred: er._deferredPageDownKeys || null,
-    watchdog: er._watchdogTimer != null, started: !!app.buf.startedEasyReading,
+    awaiting: er._awaiting != null, started: !!app.buf.startedEasyReading,
     accumulated: app.buf.pageLines.length,
     context: [view._articleAuthor, view._articleBoard, view._articleTitle]
   };
@@ -73,8 +73,8 @@ for (const { name, state, text } of CASES) {
         await pageRests(page, PAGES[name]);
         await settled(page);
         const opened = await sentSinceMark(page);
-        // Resting: longer than the page-down watchdog, no key and no article state.
-        // sleep-ok: a page-down or its 620 ms watchdog would send a key within this time
+        // Resting: no key and no article state.
+        // sleep-ok: a page-down would be sent within this time
         await page.waitForTimeout(1500);
         expect(await sentSinceMark(page), 'keys sent while the page rests').toEqual(opened);
         expect(await readingState(page)).toEqual(before);

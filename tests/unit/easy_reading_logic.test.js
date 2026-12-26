@@ -25,8 +25,6 @@ import {
   nextEasyReadingExternalLanding,
   nextEasyReadingRowState,
   nextPageDownDecision,
-  PAGE_DOWN_MAX_RETRIES,
-  PAGE_DOWN_GRACE_MS,
   functionModeExitDecision,
   EasyReading
 } from "../../src/js/easy_reading";
@@ -553,7 +551,6 @@ const makeER = ({
   lastRowFirstChBg = 0,
   lastRowFirstChFg = 7,
   lastPagedSig = null,
-  pageDownRetries = 0,
   // 目前这一页**已经累积过**（正常情形：完整回应帧进过 redraw）。设成别的值就会
   // 走「这次回应从没进过 redraw」的补画分支（见下方专测）。
   accSig = "1~23"
@@ -588,7 +585,6 @@ const makeER = ({
   er.easyReadingReachedPageEnd = reachedPageEnd;
   er.sendCommandAfterUpdate = sendCommandAfterUpdate;
   er._inFlightSig = lastPagedSig;
-  er._pageDownRetries = pageDownRetries;
   er._termBufMock = termBuf;
   return er;
 };
@@ -616,16 +612,12 @@ describe("EasyReading._onScreenSettled", () => {
     expect(er._inFlightSig).toBe("1~23"); // 記下本頁為 in-flight
   });
 
-  // 同一頁在 settle 時仍在 in-flight：畫面已靜止 SETTLE_MS ⇒ PTT 已 flush 並卡在
-  // dogetch（沒有進行中的重繪會被 typeahead 吞），此時補送一次是安全的；但有上限，
-  // 之後就放手不再送（見 nextPageDownDecision）。
-  it("settle 時同一頁仍在 in-flight：補送一次後就不再送", () => {
+  // 畫面靜止不代表 PTT 已回應：同一頁還在等的時候，settle 不送第二次（P4）。
+  // 等到什麼時候見 easy_reading_reads_on.test.js。
+  it("settle 時同一頁仍在 in-flight：不送", () => {
     const er = makeER({ lastPagedSig: "1~23" });
     er._onScreenSettled();
-    expect(er._send).toHaveBeenCalledTimes(1);
-    er.sendCommandAfterUpdate = "";
-    er._onScreenSettled();
-    expect(er._send).toHaveBeenCalledTimes(1); // giveup，不再送
+    expect(er._send).not.toHaveBeenCalled();
   });
 
   // P3：progress==100 ⟺ mf_viewedAll()（pmore.c#mf_display_footer 的整數除法），
@@ -948,95 +940,16 @@ describe("文章身分 _articleKey 的捕捉點", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 送鍵錨定的 watchdog：settle 不是可靠的重試觸發點
-//
-// term_buf._armSettleTimer 只由 notify() 在 _serverActivity（伺服器寫了內容）或
-// posChanged（伺服器游標 escape）時 re-arm。PageDown 真的掉了 ⇒ PTT 零回應 ⇒
-// **不會再有第二次 settle**。所以「同頁 + 未過 grace ⇒ wait」如果沒有配一個自己
-// 持有的計時器，就是把「誤重試」換成「永久卡死」。
-//
-// watchdog 以**自己送鍵的時刻**為錨（settle 錨的是「送鍵前的靜止」，在長文會被
-// React render 延遲污染），並用 _watchdogSig 認身分：回應在 grace 內到達時
-// _inFlightSig 已經換頁，計時器一律空轉，絕不多送一個鍵（否則就是 P4）。
-// ---------------------------------------------------------------------------
-describe("翻頁 watchdog（送鍵錨定的重試）", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    parseStatusRow.mockReturnValue({ pagePercent: 33, rowIndexStart: 1, rowIndexEnd: 23 });
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("送出後 PTT 完全沒回應 → grace 到期由 watchdog 補送一次，再到期就 giveup", () => {
-    const er = makeER();
-    er._onScreenSettled();
-    expect(er._send).toHaveBeenCalledTimes(1);
-
-    // grace 之內的 settle 不得補送（正是錄製檔 t=23124 的情境）
-    vi.advanceTimersByTime(77);
-    er._onScreenSettled();
-    expect(er._send).toHaveBeenCalledTimes(1);
-
-    // 之後畫面一直靜默：settle 不會再來，只有 watchdog 救得了
-    vi.advanceTimersByTime(PAGE_DOWN_GRACE_MS + 50);
-    expect(er._send).toHaveBeenCalledTimes(2);
-
-    // 重試額度用完 → 不再送（避免一路把畫面推過頭）
-    vi.advanceTimersByTime(PAGE_DOWN_GRACE_MS + 50);
-    expect(er._send).toHaveBeenCalledTimes(2);
-  });
-
-  it("回應在 grace 內到達 → watchdog 到期時空轉，不得多送（否則就是 P4 掉頁）", () => {
-    const er = makeER();
-    er._onScreenSettled();
-    expect(er._send).toHaveBeenCalledTimes(1);
-
-    // 回應到了：換頁 ⇒ 快路徑送下一頁
-    vi.advanceTimersByTime(80);
-    parseStatusRow.mockReturnValue({ pagePercent: 40, rowIndexStart: 23, rowIndexEnd: 45 });
-    er.sendCommandAfterUpdate = "\x1b[6~";
-    er._onViewUpdated();
-    expect(er._send).toHaveBeenCalledTimes(2);
-
-    // 第一個 watchdog 到期：它守的是上一頁，身分不符 → 什麼都不做
-    vi.advanceTimersByTime(PAGE_DOWN_GRACE_MS - 40);
-    expect(er._send).toHaveBeenCalledTimes(2);
-  });
-
-  it("到底（100%）→ 收掉 watchdog，不再有任何鍵送出", () => {
-    const er = makeER();
-    er._onScreenSettled();
-    parseStatusRow.mockReturnValue({ pagePercent: 100, rowIndexStart: 500, rowIndexEnd: 522 });
-    er._termBufMock.getRowText = () => "bottom-status-row";
-    er.sendCommandAfterUpdate = "\x1b[6~";
-    er._onViewUpdated();
-    vi.advanceTimersByTime(PAGE_DOWN_GRACE_MS * 4);
-    expect(er._send).toHaveBeenCalledTimes(1);
-  });
-
-  it("exitEasyReading 會收掉 watchdog（不得對原生畫面送鍵）", () => {
-    const er = makeER();
-    er._core.switchToEasyReadingMode = vi.fn();
-    er._view.mainDisplay = { scrollTop: 0 };
-    er._onScreenSettled();
-    er.exitEasyReading();
-    vi.advanceTimersByTime(PAGE_DOWN_GRACE_MS * 4);
-    expect(er._send).toHaveBeenCalledTimes(1);
-  });
-});
-
-// ---------------------------------------------------------------------------
 // 跨文章重置（回歸守護：7fdd90a 之後「進文章卡在第一頁、換一篇還是卡」）
 //
-// 自動翻頁的 per-article 狀態（_inFlightSig / _pageDownRetries / 自癒額度 /
+// 自動翻頁的 per-article 狀態（_inFlightSig / 自癒額度 /
 // easyReadingReachedPageEnd）以前只在 enterEasyReading / leaveCurrentPost 重置，
 // 但這兩條**都不涵蓋最常見的換文章路徑**：
 //   - ← 離開文章走 stopEasyReading()，不經 leaveCurrentPost()；
 //   - 好讀已經開著時再進下一篇，nextEasyReadingState 要求 !enabled ⇒ 不走 enterEasyReading()。
 // 於是上一篇的殘留跟著使用者到下一篇：
 //   (1) 上一篇讀到底 ⇒ easyReadingReachedPageEnd 殘留 true ⇒ _onScreenSettled 早退；
-//   (2) 上一篇卡在 giveup ⇒ _inFlightSig 殘留 "1~22"，而**每篇文章第一頁的簽章都是
+//   (2) 上一篇停在 PTT 沒回應的那一頁 ⇒ _inFlightSig 殘留 "1~22"，而**每篇文章第一頁的簽章都是
 //       "1~22"**（sig 不跨文章唯一）⇒ 下一篇被誤判成「同一頁還在途」。
 // 兩者都讓第一個 PageDown 永遠送不出去。重置改由 settle 過的 pageState 進出 3 的
 // edge 驅動（_onPageStateSettled），與使用者按了哪個鍵無關。
@@ -1053,10 +966,9 @@ describe("跨文章重置（文章邊界 = settled pageState 進出 3）", () =>
     expect(er._send).toHaveBeenCalledWith("\x1b[6~");
   });
 
-  it("上一篇卡在 giveup（_inFlightSig/retries 殘留）→ 下一篇仍會自動翻頁", () => {
+  it("上一篇停在沒回應的那一頁（_inFlightSig 殘留）→ 下一篇仍會自動翻頁", () => {
     const er = makeER({
       lastPagedSig: "1~23",
-      pageDownRetries: PAGE_DOWN_MAX_RETRIES,
       accSig: "1~23"
     });
     settleEdge(er, 3, 2);
@@ -1066,13 +978,12 @@ describe("跨文章重置（文章邊界 = settled pageState 進出 3）", () =>
   });
 
   it("進出文章的 edge 會清掉整組 per-article 狀態", () => {
-    const er = makeER({ reachedPageEnd: true, lastPagedSig: "1~23", pageDownRetries: 1 });
+    const er = makeER({ reachedPageEnd: true, lastPagedSig: "1~23" });
     er._healGotoCount = 3;
     er._healHomeUsed = true;
     er.sendCommandAfterUpdate = "\x1b[6~";
     settleEdge(er, 3, 2);   // 離開文章
     expect(er._inFlightSig).toBe(null);
-    expect(er._pageDownRetries).toBe(0);
     expect(er._healGotoCount).toBe(0);
     expect(er._healHomeUsed).toBe(false);
     expect(er.easyReadingReachedPageEnd).toBe(false);
@@ -1082,22 +993,20 @@ describe("跨文章重置（文章邊界 = settled pageState 進出 3）", () =>
   // 反向守護 P4：文章**中途**狀態列失配一幀而掉出 3 再回來，不是換文章，不可重置——
   // 清掉 _inFlightSig 會讓同一頁再送一次 PageDown，正是 7fdd90a 要防的重複送鍵。
   it("文章中途 3→0→3 的抖動不重置（否則會重複送 PageDown）", () => {
-    const er = makeER({ lastPagedSig: "1~23", pageDownRetries: 1 });
+    const er = makeER({ lastPagedSig: "1~23" });
     settleEdge(er, 3, 0);
     settleEdge(er, 0, 3);
     expect(er._inFlightSig).toBe("1~23");
-    expect(er._pageDownRetries).toBe(1);
   });
 
   // 不經列表的文章→文章（[ ] 同標題跳、a/b/f/=/+/-）沒有 1/2 的 settle edge，
   // 靠 leaveCurrentPost() 補上——它以前漏了 easyReadingReachedPageEnd。
   it("leaveCurrentPost 也清掉整組 per-article 狀態", () => {
-    const er = makeER({ reachedPageEnd: true, lastPagedSig: "1~23", pageDownRetries: 1 });
+    const er = makeER({ reachedPageEnd: true, lastPagedSig: "1~23" });
     er._healGotoCount = 3;
     er._healHomeUsed = true;
     er.leaveCurrentPost();
     expect(er._inFlightSig).toBe(null);
-    expect(er._pageDownRetries).toBe(0);
     expect(er._healGotoCount).toBe(0);
     expect(er._healHomeUsed).toBe(false);
     expect(er.easyReadingReachedPageEnd).toBe(false);
@@ -1174,9 +1083,10 @@ describe("PageDown 在累積頁底部的自救", () => {
     return e;
   };
 
-  it("捲不動且還沒到底 → 補送 PageDown（並清掉卡住的 in-flight）", () => {
+  // 這一頁問過了、還在等的時候不送：見 easy_reading_reads_on.test.js。
+  it("捲不動、還沒到底、也沒有在等的那一頁 → 送 PageDown", () => {
     parseStatusRow.mockReturnValue({ pagePercent: 14, rowIndexStart: 1, rowIndexEnd: 23 });
-    const er = makeER({ lastPagedSig: "1~23", pageDownRetries: PAGE_DOWN_MAX_RETRIES });
+    const er = makeER();
     er._scrollBy = vi.fn(() => false);
     press(er);
     expect(er._send).toHaveBeenCalledWith("\x1b[6~");
@@ -1219,42 +1129,26 @@ describe("nextPageDownDecision（單一 in-flight 交易, P3/P4）", () => {
     pagePercent: 40,
     sig: "22~44",
     inFlightSig: null,
-    retries: 0,
-    recovery: false,
-    // 預設「送出後已久」，讓既有案例維持原意；grace 本身另有專屬案例。
-    sinceSentMs: 5000,
-    graceMs: PAGE_DOWN_GRACE_MS,
     ...o
   });
 
-  it("閒置 ＋ 未到底 → send，並記下本頁簽章為 in-flight", () => {
-    const d = decide();
-    expect(d.action).toBe("send");
-    expect(d.inFlightSig).toBe("22~44");
-    expect(d.retries).toBe(0);
+  it("閒置 ＋ 未到底 → send", () => {
+    expect(decide()).toEqual({ action: "send", reachedPageEnd: false });
   });
 
   // 主回歸：舊版 _onViewUpdated 寫入簽章卻從不檢查（只有 settle 路徑有去重），
   // 於是同一頁再出現一次完整幀（functionMode resume 的強制 notify、水球後游標歸位…）
   // 就會再送一個 PageDown → 命中 P4 → 掉一整頁。
   it("同一頁再次出現完整幀 → wait（絕不重送；掉頁主因）", () => {
-    const d = decide({ inFlightSig: "22~44" });
-    expect(d.action).toBe("wait");
-    expect(d.inFlightSig).toBe("22~44");
+    expect(decide({ inFlightSig: "22~44" }).action).toBe("wait");
   });
 
-  it("回應到了（簽章變了）→ send 下一頁，retries 歸零", () => {
-    const d = decide({ sig: "44~66", inFlightSig: "22~44", retries: 1 });
-    expect(d.action).toBe("send");
-    expect(d.inFlightSig).toBe("44~66");
-    expect(d.retries).toBe(0);
+  it("回應到了（簽章變了）→ send 下一頁", () => {
+    expect(decide({ sig: "44~66", inFlightSig: "22~44" }).action).toBe("send");
   });
 
-  it("progress 100% → done（P3），清掉 in-flight 並標記已到底", () => {
-    const d = decide({ pagePercent: 100 });
-    expect(d.action).toBe("done");
-    expect(d.reachedPageEnd).toBe(true);
-    expect(d.inFlightSig).toBeNull();
+  it("progress 100% → done（P3），標記已到底", () => {
+    expect(decide({ pagePercent: 100, inFlightSig: "22~44" })).toEqual({ action: "done", reachedPageEnd: true });
   });
 
   it("100% 判定不靠狀態列首格顏色：percent 為準", () => {
@@ -1262,9 +1156,7 @@ describe("nextPageDownDecision（單一 in-flight 交易, P3/P4）", () => {
   });
 
   it("半畫幀（complete=false）→ none（狀態不動）", () => {
-    const d = decide({ complete: false, inFlightSig: null });
-    expect(d.action).toBe("none");
-    expect(d.inFlightSig).toBeNull();
+    expect(decide({ complete: false })).toEqual({ action: "none" });
   });
 
   it("functionMode / 非狀態列 / 未啟用 → none", () => {
@@ -1272,73 +1164,6 @@ describe("nextPageDownDecision（單一 in-flight 交易, P3/P4）", () => {
     expect(decide({ isStatusRow: false }).action).toBe("none");
     expect(decide({ enabled: false }).action).toBe("none");
     expect(decide({ sig: null }).action).toBe("none");
-  });
-
-  // 送出後畫面靜止 SETTLE_MS 都沒回應 ⇒ PTT 已 flush 並卡在 dogetch（沒有進行中的
-  // 重繪可被 typeahead 吞），此時補送是安全的；但仍設上限，超過就放手（不再送，
-  // 避免一路重送把畫面推過頭；真的跳過去也還有 classifyPageTransition 的掉頁自癒接住）。
-  it("settle 時仍是同一頁 → retry 一次", () => {
-    const d = decide({ recovery: true, inFlightSig: "22~44", retries: 0 });
-    expect(d.action).toBe("retry");
-    expect(d.retries).toBe(1);
-  });
-
-  it("settle 重試達上限 → giveup（不再送）", () => {
-    const d = decide({ recovery: true, inFlightSig: "22~44", retries: 1 });
-    expect(d.action).toBe("giveup");
-  });
-
-  // 回歸：4700 行超長文的真實時序。
-  //   t=23047 送 PageDown（sig 4620~4642）
-  //   t=23124 settle 觸發 → 舊版判「同一頁 ⇒ 掉了」→ retry ⇒ 第二個 PageDown
-  //   t=23124 真正的回應（4642~4664）同一毫秒才到
-  // ⇒ 兩個 PageDown 同時在途 ⇒ P4 吞掉中間那頁 ⇒ 掉頁 ⇒ 自癒送 Home ⇒ 整篇重讀。
-  //
-  // settle 的「畫面已靜止 ⇒ PTT 已 flush」推論在長文會失效：settle 計時器是在**我們
-  // 送鍵之前**就 armed 的（長頁 4600+ 列，React render 讓 callback 延後到送鍵之後才
-  // 跑），它量到的靜止期與「送鍵後 PTT 沒回應」無關。改以「距離自己送鍵多久」為準。
-  it("recovery 但距離送鍵還沒超過 grace → wait（回應可能還在路上；掉頁根因）", () => {
-    const d = decide({
-      recovery: true, inFlightSig: "4620~4642", sig: "4620~4642",
-      retries: 0, sinceSentMs: 77
-    });
-    expect(d.action).toBe("wait");
-    expect(d.retries).toBe(0);
-  });
-
-  it("recovery 且已超過 grace → retry", () => {
-    const d = decide({
-      recovery: true, inFlightSig: "4620~4642", sig: "4620~4642",
-      retries: 0, sinceSentMs: PAGE_DOWN_GRACE_MS + 1
-    });
-    expect(d.action).toBe("retry");
-  });
-
-  it("recovery 且剛好等於 grace → retry（邊界含等於）", () => {
-    const d = decide({
-      recovery: true, inFlightSig: "22~44", retries: 0, sinceSentMs: PAGE_DOWN_GRACE_MS
-    });
-    expect(d.action).toBe("retry");
-  });
-
-  // 沒有時間戳（理論上不會發生：呼叫端一律與 _inFlightSig 同時寫入）時 fail-open，
-  // 維持舊行為，絕不可因為缺一個時間戳就把交易永久卡死。
-  it("sinceSentMs 為 null → 視為已過 grace（fail-open，不得卡死）", () => {
-    const d = decide({ recovery: true, inFlightSig: "22~44", retries: 0, sinceSentMs: null });
-    expect(d.action).toBe("retry");
-  });
-
-  it("grace 只約束 recovery：快路徑同頁一律 wait", () => {
-    expect(decide({ inFlightSig: "22~44", sinceSentMs: 5 }).action).toBe("wait");
-    expect(decide({ inFlightSig: "22~44", sinceSentMs: 9999 }).action).toBe("wait");
-  });
-
-  it("grace 不影響 ack（簽章已變）：照樣 send", () => {
-    const d = decide({
-      recovery: true, sig: "44~66", inFlightSig: "22~44", retries: 1, sinceSentMs: 5
-    });
-    expect(d.action).toBe("send");
-    expect(d.retries).toBe(0);
   });
 });
 

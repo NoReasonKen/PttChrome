@@ -15,7 +15,8 @@
 //             落地**可能 <100%**（maxdisps 只延長 wraplines，:2083-2108）——用
 //             `endShortfall` 模擬：落地頁的起點比真正的末頁早幾行。
 //   :N        goto-line：`if (i-- > 0) mf_goto(i)`，同樣被 maxdisps 夾住；先畫一幀
-//             「跳至第幾行:」提示（游標停在提示上，不是 park）再落地。
+//             「跳至第幾行:」提示（游標停在提示上，不是 park）再落地。落地就是目前這一頁
+//             ⇒ 畫面沒變，pfterm diff 後**零回應**（整串鍵一次到，提示那一幀也不畫，P4）。
 //   Home      mf_goTop；已在第 1 行 ⇒ 零回應。
 //
 // 用法：
@@ -118,6 +119,7 @@ function createPmoreSim({ total, wraps = {}, rows = 24, endShortfall = 0, lineTe
       const n = Number(m[1]);
       const prompt = promptFrame(m[1]);
       const t = n > 0 ? Math.min(n, endStart) : top;
+      if (t === top) { ++stats.silent; return null; }
       top = t;
       return { frames: [prompt, frameAt(t)] };
     }

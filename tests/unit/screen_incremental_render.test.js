@@ -3,9 +3,7 @@
 //
 // 背景：好讀文章每收到一頁就同步重繪整份累積頁。原本每幀對全部 n 列重跑
 // rowToText / annotateComment / detectRowExtras 並重建 n 個 <Row>，8500 行的長文
-// 翻頁週期從 55ms 惡化到 1196ms（實錄 ptt-debug-20260809），越過
-// PAGE_DOWN_GRACE_MS 之後還會誤判掉包 → 補送 PageDown → P4 吞頁 → 缺頁自癒 →
-// 「讀到一半跳回第一頁 / 卡住不讀」。
+// 翻頁週期從 55ms 惡化到 1196ms（實錄 ptt-debug-20260809）。
 //
 // 這裡守護兩件事，兩件缺一不可：
 //   1. 等價 —— 「一次 render 到位」與「每頁 append 逐步 rerender」的 DOM 完全相同。

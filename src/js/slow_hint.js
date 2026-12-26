@@ -38,6 +38,7 @@ export function readerWaits(core) {
   if (core.aidNavigation?.resumesByItself?.()) return false;
   const { view, commandQueue: queue } = core;
   if (view.isListLoading?.('stackEntry')) return true;
+  if (core.easyReading?.waitsForText?.()) return true;
   if (queue.idle) return false;
   if (view.isListLoading?.('list')) return true;
   const unaskedFavorites = !!core.homeDashboard?.readsUnasked?.();
@@ -46,7 +47,8 @@ export function readerWaits(core) {
 }
 
 export class SlowHint {
-  // `line`: ptt_line. `command()`: the one in flight, or null. `waits()`:
+  // `line`: ptt_line. `command()`: the one in flight (the queue's, or the page an
+  // article asked for), or null. `waits()`:
   // whether the reader waits. `show()`: shows the hint until the function it
   // returns is called.
   constructor({ line, command, waits, show }) {
