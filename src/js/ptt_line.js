@@ -108,7 +108,7 @@ PttLine.prototype = {
   // wait of the full SILENCE_MS is a give-up, recorded with `step` (what was
   // waited for) unless fn returns false.
   whenSilent: function(fn, { ms = SILENCE_MS, step = null } = {}) {
-    return this._wait({ fn, ms, step, silence: true, givesUp: ms === SILENCE_MS });
+    return this._wait({ fn, ms: step === "read-on" ? 500 : ms, step, silence: true, givesUp: ms === SILENCE_MS });
   },
 
   // Calls fn once the page has run for `ms`, whatever PTT sends meanwhile.
