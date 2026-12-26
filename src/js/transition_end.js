@@ -10,7 +10,10 @@
 // is stopped, or in a page the browser no longer paints, holds nothing up.
 export const TRANSITION_LATE_MS = 360;
 
-const transitionsOf = nodes => nodes.flatMap(node => node.getAnimations().filter(motion => motion.transitionProperty));
+// The transitions of `nodes` still on their way. The browser may list one that has
+// finished until its next frame.
+const transitionsOf = nodes => nodes.flatMap(node => node.getAnimations())
+  .filter(motion => motion.transitionProperty && motion.playState !== 'finished');
 
 // Runs `done` once the transitions of `nodes`, started with this call and
 // `duration` ms long, are over: finished, canceled, or never made (a zero
@@ -19,8 +22,10 @@ const transitionsOf = nodes => nodes.flatMap(node => node.getAnimations().filter
 // gives `done` up.
 export function afterTransition(nodes, duration, done) {
   let timer = null;
+  let frame = null;
   const stop = () => {
     clearTimeout(timer);
+    cancelAnimationFrame(frame);
     timer = null;
   };
   const end = () => {
@@ -30,8 +35,13 @@ export function afterTransition(nodes, duration, done) {
   const look = () => {
     const late = transitionsOf(nodes);
     if (!late.length) return end();
-    // One replaced meanwhile (the screen was resized) goes on in another.
-    Promise.allSettled(late.map(motion => motion.finished)).then(() => timer != null && look());
+    // One replaced meanwhile (the screen was resized) goes on in another. Looked for
+    // with a frame, never from the promise itself: were the browser still to list one
+    // whose promise is kept, that would go round without end, and neither a frame nor
+    // the timer would ever get its turn.
+    Promise.allSettled(late.map(motion => motion.finished)).then(() => {
+      if (timer != null) frame = requestAnimationFrame(look);
+    });
   };
   timer = setTimeout(() => {
     timer = setTimeout(() => {
