@@ -6,7 +6,8 @@
 // are real.
 const { test, expect } = require('@playwright/test');
 const {
-  bootNestedShortcutSearch, nativeBack, waitArticle, waitList, readToMiddle, topLine, tapShortcut, tapCard
+  bootNestedShortcutSearch, nativeBack, waitArticle, waitList, readToMiddle, topLine, tapShortcut, tapCard,
+  waitListAtRest
 } = require('../helpers/article_shortcut_search');
 const ptt = require('../helpers/ptt');
 const { MAIN, holdBackReply, heldBack, recordHints, recordedHints, dashboardVisible } = require('../helpers/stack_routes');
@@ -993,11 +994,12 @@ test('a swipe on the revealed source goes on while PTT reopens the source under 
 });
 
 test('the keypad\'s ← on the revealed source reveals its list at once, before PTT has answered', async ({ page }) => {
-  const release = await revealSourceHeld(page);
+  const release = await revealSourceHeld(page, { holdClock: true });
   await page.locator('#mobileToolbar [data-key="__keys"]').tap();
   await page.locator('#mobileKeypad [data-key="ArrowLeft"]').tap();
   await expect(page.locator(LIST_LAYER)).toBeVisible();
   await expect(page.locator(ARTICLE_LAYER)).toHaveCount(0);
+  await thawHandoffClock(page);
   await release();
   await expect(page.locator(LIST_LAYER)).toHaveCount(0, { timeout: 10000 });
   await waitList(page, FULL_LIST);
@@ -1026,7 +1028,7 @@ const countSearchStarts = page => page.evaluate(() => {
 const searchStarts = page => page.evaluate(() => window.__searchStarts);
 
 test('a left swipe on the revealed source opens its drawer at once, and a search from it runs once the source takes over', async ({ page }) => {
-  const release = await revealSourceHeld(page);
+  const release = await revealSourceHeld(page, { holdClock: true });
   await countSearchStarts(page);
   await swipeLeftOver(page, ARTICLE_LAYER);
   await expect(page.locator('[data-article-drawer]')).toHaveAttribute('data-state', 'open');
@@ -1034,6 +1036,7 @@ test('a left swipe on the revealed source opens its drawer at once, and a search
   await expect(page.locator('[data-article-drawer]')).toHaveCount(0);
   await expect.poll(() => pendingShown(page)).toBe(true);
   expect(await searchStarts(page)).toBe(0);
+  await thawHandoffClock(page);
   await release();
   await waitList(page, AUTHOR_RESULTS);
   await settled(page);
@@ -1100,6 +1103,9 @@ test('a rejected additional title search restores the original results after Bac
   await sourceFromList(page, { leadingArticles: 8 });
   await tapShortcut(page, 'author');
   await waitList(page, AUTHOR_RESULTS);
+  // Back restores the list as it was left: left before its top was found, it
+  // reads on only when scrolled, and the wait for rest below never ends.
+  await waitListAtRest(page);
   await tapCard(page, '[Talk] Beta topic');
   await waitArticle(page, 'Beta');
   await nativeBack(page);
@@ -1107,6 +1113,7 @@ test('a rejected additional title search restores the original results after Bac
   await settled(page);
 
   const view = page.locator(`${MAIN} .listBodyView`);
+  await waitListAtRest(page);
   await view.evaluate(el => { el.scrollTop = 100; });
   const position = await view.evaluate(el => el.scrollTop);
   expect(position).toBeGreaterThan(0);
@@ -1158,6 +1165,7 @@ test('the search dialog opens at once on a revealed list, and its search goes ou
   await sourceFromList(page);
   await recordReceived(page);
   const release = await holdSends(page, /./);
+  await holdHandoffClock(page);
   await nativeBack(page);
   await expect(page.locator(LIST_LAYER)).toBeVisible();
   await page.locator('#mobileToolbar [data-key="__search"]').tap();
@@ -1170,6 +1178,7 @@ test('the search dialog opens at once on a revealed list, and its search goes ou
   await expect.poll(() => pendingShown(page)).toBe(true);
   // Nothing of the search reaches PTT before the list takes over.
   expect(await page.evaluate(() => window.__received.join(''))).not.toContain('Beta');
+  await thawHandoffClock(page);
   await release();
   await waitList(page, { has: ['Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
   await settled(page);
@@ -1177,7 +1186,7 @@ test('the search dialog opens at once on a revealed list, and its search goes ou
 });
 
 test('Share on the revealed source shares its link at once, within the tap, without asking PTT', async ({ page }) => {
-  const release = await revealSourceHeld(page);
+  const release = await revealSourceHeld(page, { holdClock: true });
   await recordReceived(page);
   await page.evaluate(() => {
     window.__shared = [];
@@ -1193,6 +1202,7 @@ test('Share on the revealed source shares its link at once, within the tap, with
   expect(shared[0].url).toContain('#Test/M.1783270974.A.0CA');
   expect(shared[0].active).toBe(true);
   expect(await pendingShown(page)).toBe(false);
+  await thawHandoffClock(page);
   await release();
   await waitArticle(page, 'Alpha');
   await settled(page);
