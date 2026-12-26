@@ -23,9 +23,7 @@ const WORLD = {
 const HOME = { home: { favorites: ['Plain', 'Other', 'Third'] }, boardSize: 30, latency: 30 };
 const topic = (id, board = BOARD) => `${board} topic ${id}`;
 const body = id => `Body of article ${id} by`;
-// What the messages say of PTT not following, and of an action given up. A
-// list PTT is slow to leave has its own message meanwhile (#446).
-const LEAVE_SLOW = /^離開列表逾時/;
+// What the messages say of PTT not following, and of an action given up.
 const NOT_FOLLOWED = /PTT 沒有跟著|PTT did not follow/;
 const SILENT = /PTT 沒有回應，剛才的操作未執行|PTT did not answer; your last action was not run/;
 const NOT_RUN = /操作未執行|the action was not run/;
@@ -197,14 +195,13 @@ for (const [name, revealed] of Object.entries(REVEALED)) {
       await reveal(page, name, { limits: true });
       await tap(page, at);
       await shows(page, 'loading');
-      const hints = async () => (await recordedHints(page)).filter(hint => !LEAVE_SLOW.test(hint));
-      await expect.poll(hints, { timeout: 12000 }).not.toEqual([]);
+      await expect.poll(() => recordedHints(page), { timeout: 12000 }).not.toEqual([]);
       await shows(page, name);
-      expect(await hints()).toEqual([expect.stringMatching(SILENT)]);
+      expect(await recordedHints(page)).toEqual([expect.stringMatching(SILENT)]);
       // The page PTT did not follow opens none: its message only.
       await recordPages(page);
       await tap(page, at);
-      await expect.poll(async () => (await hints()).slice(1)).toEqual([expect.stringMatching(NOT_FOLLOWED)]);
+      await expect.poll(async () => (await recordedHints(page)).slice(1)).toEqual([expect.stringMatching(NOT_FOLLOWED)]);
       expect(await pagesShown(page)).toEqual([name]);
     });
   });
