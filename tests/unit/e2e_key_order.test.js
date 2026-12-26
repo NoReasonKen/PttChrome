@@ -23,7 +23,7 @@ const KEEPS_ORDER = "helpers/stack_routes.js";
 const ADVICE = `sends one key later while others go straight on, which PTT never does: use holdBackReply, holdLeaves or holdSends of ${KEEPS_ORDER}`;
 
 const CLOSES = { "(": ")", "[": "]", "{": "}" };
-const escaped = (name) => name.replace(/\$/g, "\\$&");
+const escaped = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // The end of the expression at `start`: its first `;`, `,` or closing bracket
 // outside any bracket, or a line end after a function's body.
