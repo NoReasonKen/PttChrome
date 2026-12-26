@@ -565,14 +565,18 @@ Chromium 長按**先選字、後發 contextmenu** ⇒ 事件到時選取必不�
 
 ## Phase 9：Bottom sheet（`components/MobileSheet`，Mantine Drawer position bottom）
 
-Menu-item touches keep the action pressed initially, even if an entrance animation
-moves another item under the finger before Chromium synthesizes its click.
+The control under the finger when it goes down is the one that runs, in every
+sheet: menu items, buttons, links, labels (the search kinds) and checkboxes. The
+200 ms slide in, or contents that arrive meanwhile (a Pixiv result), can move
+another control under a still finger before Chromium synthesizes its click.
 `MobileSheet` preserves ordinary native activation and redirects only a mismatched
-touch click to the original connected, enabled item. Movement beyond 10 CSS pixels,
-pointer cancellation or another contact cancels the action; a later contact starts
-fresh. It never activates on pointerup, so native scrolling and long-press suppression
-remain in charge. Mouse, keyboard, editable fields and non-menu buttons keep their
-existing behavior. Real-input coverage lives in `mobile_sheet_tap.offline.spec.js`.
+touch click to the original connected, enabled control; when that one is disabled
+or gone, nothing runs. Movement beyond 10 CSS pixels, pointer cancellation or
+another contact cancels the action; a later contact starts fresh. It never
+activates on pointerup, so native scrolling and long-press suppression remain in
+charge. Mouse, keyboard and text fields keep their existing behavior, and so does a
+touch that goes down between controls. Real-input coverage lives in
+`mobile_sheet_tap.offline.spec.js`.
 
 Sheet contents restore terminal focus after they unmount, including after an exit
 animation. Restoring on close alone can leave focus on the outgoing input until
