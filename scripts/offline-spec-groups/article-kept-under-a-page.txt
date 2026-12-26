@@ -4,6 +4,7 @@ src/js/article_comparison.js
 src/js/article_comparison_session.js
 src/js/stack_article_layer.js
 src/js/stack_kept_source.js
+src/js/stack_reading_layer.js
 
 tests/e2e/offline/mobile_article_aid_jump.offline.spec.js
 tests/e2e/offline/mobile_article_nested_search.offline.spec.js
