@@ -8,7 +8,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootOffline } = require('../helpers/replay');
 const { drawMainMenu } = require('../helpers/main_menu');
-const { waitRectStable } = require('../helpers/layout');
+const { waitRectStable, waitForSheetSettled } = require('../helpers/layout');
 
 const byKey = (page, k) => page.locator(`[data-key="${k}"]`);
 const sheet = (page, k) => page.locator(`[data-sheet="${k}"]`);
@@ -165,7 +165,8 @@ test.describe('手機 bottom sheet', () => {
     await bootMenu(page);
     await byKey(page, '__more').tap();
     await expect(sheet(page, 'more')).toBeVisible(); // Drawer 內容是非同步掛上的
-    // slide-up 動畫中量到的是還在視窗外的位置 ⇒ 等版面穩定再量。
+    // slide-up 動畫中量到的是還在視窗外的位置 ⇒ 等 sheet 停好再量。
+    await waitForSheetSettled(page, 'more');
     const b = await waitRectStable(page, '[data-sheet="more"] [data-sheet-handle]');
     const x = b.left + b.width / 2;
     const y = b.top + b.height / 2;

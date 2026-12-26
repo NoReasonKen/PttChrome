@@ -8,7 +8,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { loadCassette, bootOffline, replayListCassette } = require('../helpers/replay');
-const { waitScrollStable, waitRectStable, OVERRIDING_SEL } = require('../helpers/layout');
+const { waitForSheetSettled, waitScrollStable, waitRectStable, OVERRIDING_SEL } = require('../helpers/layout');
 const { waitListAtRest } = require('../helpers/article_shortcut_search');
 
 const nav = loadCassette('cchat-list-nav');
@@ -515,6 +515,7 @@ test.describe('手機 Phase 4：列表卡片（離線重放）', () => {
     await expect(sheet).toBeVisible();
     await expect(sheet).toHaveAttribute('data-position', 'float');
     await expect(sheet).toHaveAttribute('data-float-side', 'above');
+    await waitForSheetSettled(page, 'context');
     const box = await waitRectStable(page, '[data-sheet="context"]');
     expect(box.height).toBeGreaterThan(0);
     expect(box.top + box.height).toBeLessThanOrEqual(card.top + 0.5);

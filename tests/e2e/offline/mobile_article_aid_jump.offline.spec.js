@@ -13,7 +13,7 @@ const ptt = require('../helpers/ptt');
 const {
   bootNestedShortcutSearch, nativeBack, waitArticle, waitList, waitIdle, readToMiddle, topLine, tapCard, tapShortcut, visibleText
 } = require('../helpers/article_shortcut_search');
-const { MAIN, recordHints, recordedHints } = require('../helpers/stack_routes');
+const { MAIN, holdSends, recordHints, recordedHints } = require('../helpers/stack_routes');
 const { bootMailbox, mailListActive, mailSurface } = require('../helpers/mail_box');
 const { installPaintedFrameProbe, waitForSheetSettled } = require('../helpers/layout');
 const { beginArticleTouch } = require('../helpers/article_gestures');
@@ -149,25 +149,6 @@ const recordSends = page => page.evaluate(() => {
     return send(data);
   };
 });
-
-// Hold every key sent to PTT that `held` matches, until the returned
-// `release()` sends them in order and lets later ones through.
-async function holdSends(page, held) {
-  await page.evaluate(held => {
-    const send = window.__stubWSSent;
-    const match = new RegExp(held);
-    window.__heldSends = [];
-    window.__stubWSSent = data => {
-      if (!match.test(data)) return send(data);
-      window.__heldSends.push(() => send(data));
-    };
-    window.__releaseSends = () => {
-      window.__stubWSSent = send;
-      window.__heldSends.splice(0).forEach(sendHeld => sendHeld());
-    };
-  }, held.source);
-  return () => page.evaluate(() => window.__releaseSends());
-}
 
 // Back by `how` from Delta: Alpha shows at once from its live layer, before
 // PTT has been sent anything, and on every frame from then on; PTT is brought
