@@ -3,6 +3,7 @@ const { bootNestedShortcutSearch, tapShortcut, waitList, waitArticle } = require
 const { beginArticleTouch } = require('../helpers/article_gestures');
 const { nextFrames } = require('../helpers/real_input');
 const { waitRectStable, OVERRIDING_SEL } = require('../helpers/layout');
+const { stopLimits } = require('../helpers/phone_ptt');
 const { recordSearchTaps, attachSearchTapFailure } = require('../helpers/search_tap_diagnostics');
 
 test.afterEach(async ({ page }, info) => attachSearchTapFailure(page, info));
@@ -12,8 +13,11 @@ const TARGET = '.main:not([data-stack-layer]) .listCard[data-list-title*="Beta t
 // Hold the real background response so discovering the top can straddle a
 // browser touch. Neither reserve dimensions nor session geometry are mocked.
 // Both legs of the upward fill are held: the number jump that anchors it
-// already shows the rows above the first held row.
+// already shows the rows above the first held row. The app's limits on PTT stand
+// still until the release: the answer is late by what the test does meanwhile,
+// and a read given up is not asked again until the reader scrolls.
 async function holdUpwardFill(page) {
+  await stopLimits(page);
   await page.evaluate(() => {
     const app = window.__app;
     const receive = app.onData;
@@ -25,6 +29,7 @@ async function holdUpwardFill(page) {
     window.__heldListFill = {
       held,
       release() {
+        window.__startLimits?.();
         app.onData = receive;
         for (const data of held.splice(0)) receive.call(app, data);
       }
