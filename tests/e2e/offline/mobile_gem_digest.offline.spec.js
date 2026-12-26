@@ -47,9 +47,8 @@ const cardsUnder = (page, root) => page.evaluate((root) => {
   return { titles: all.map((card) => card.dataset.listTitle), selected: selected?.dataset.listTitle || null };
 }, root);
 // Back with PTT's Left held: what shows before PTT answers, then PTT's answer.
-// The hold is installed once: installed again it would hold its own sends.
 async function heldLeave(page) {
-  if (!(await page.evaluate(() => Array.isArray(window.__heldLeaves)))) await holdLeaves(page);
+  await holdLeaves(page);
   await nativeBack(page);
   await expect.poll(() => heldLeaves(page)).toBe(1);
 }

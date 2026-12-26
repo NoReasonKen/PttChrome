@@ -67,6 +67,7 @@ test('with no page below, the board list slides over the dark fallback and PTT\'
   await listShows(page, 'OtherBBS');
   await boardListEngaged(page);
   await expect(page.locator(BOARD_LAYER)).toHaveCount(0, { timeout: 10000 });
+  await holdLeaves(page);
   // The class list itself was opened from 分類看板, which is no stacked page.
   await recordHints(page);
   const contact = await beginArticleTouch(page, { x: 20, y });

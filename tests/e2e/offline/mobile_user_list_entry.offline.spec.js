@@ -13,6 +13,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { beginArticleTouch } = require('../helpers/article_gestures');
 const { installPaintedFrameProbe } = require('../helpers/layout');
+const { holdLeaves, heldLeaves, releaseLeave } = require('../helpers/stack_routes');
 const { bootUserList, userListActive, userListSurface } = require('../helpers/user_list');
 
 const UNSUPPORTED_KEY = '好讀模式目前不支援這個按鍵（關閉好讀模式可使用 PTT 原生操作）';
@@ -30,18 +31,6 @@ const cardIds = (page) => main(page).evaluate((el) => [...el.querySelectorAll('.
 // The pages of the page stack, bottom first.
 const stackPages = (page) => page.evaluate(() =>
   window.__app.navigationStack.stack.pages.map((p) => p.kind + (p.board ? ':' + p.board : '')));
-
-// Hold PTT's reply to every leave (←) until released, oldest first.
-const holdLeaves = (page) => page.evaluate(() => {
-  const send = window.__stubWSSent;
-  window.__heldLeaves = [];
-  window.__stubWSSent = (data) => {
-    if (data.indexOf('\x1b[D') < 0) return send(data);
-    window.__heldLeaves.push(() => send(data));
-  };
-});
-const heldLeaves = (page) => page.evaluate(() => window.__heldLeaves.length);
-const releaseLeave = (page) => page.evaluate(() => window.__heldLeaves.shift()());
 
 // An edge swipe right across the screen, released: returns the underlay's
 // preview kind before the release ('layer' for a live layer).

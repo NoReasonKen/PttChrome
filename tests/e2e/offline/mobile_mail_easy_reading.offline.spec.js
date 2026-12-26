@@ -14,6 +14,7 @@ const { beginArticleTouch } = require('../helpers/article_gestures');
 const { bootMailbox, deliverMail, mailListActive, mailSurface, MAILS } = require('../helpers/mail_box');
 const { touchDrag, rightClickElement } = require('../helpers/real_input');
 const { waitRectStable } = require('../helpers/layout');
+const { holdLeaves, heldLeaves, releaseLeave } = require('../helpers/stack_routes');
 
 const UNSUPPORTED_REFRESH = '好讀模式目前不支援重新整理信箱（關閉好讀模式可使用 PTT 原生操作）';
 const UNSUPPORTED_KEY = '好讀模式目前不支援這個按鍵（關閉好讀模式可使用 PTT 原生操作）';
@@ -272,18 +273,6 @@ const LIST_LAYER = '[data-stack-layer="articleList"]:not([data-stack-parked])';
 const UNDERLAY = '[data-article-exit-underlay]';
 const newestCard = (root) => root.locator('.listCard').filter({ has: root.page().locator('.listCardAuthor', { hasText: 'erin' }) });
 
-// Hold PTT's reply to every leave (←) until released, oldest first.
-const holdLeaves = (page) => page.evaluate(() => {
-  const send = window.__stubWSSent;
-  window.__heldLeaves = [];
-  window.__stubWSSent = (data) => {
-    if (data.indexOf('\x1b[D') < 0) return send(data);
-    window.__heldLeaves.push(() => send(data));
-  };
-});
-const heldLeaves = (page) => page.evaluate(() => window.__heldLeaves.length);
-const releaseLeave = (page) => page.evaluate(() => window.__heldLeaves.shift()());
-
 // An edge swipe right across the screen, released: the page goes back. Before
 // the release the page below shows beside it: returns the underlay's preview
 // kind then ('layer' for a live layer, 'fallback' for the dark backdrop).
@@ -369,6 +358,7 @@ test.describe('easy-reading mail in the page stack', () => {
     await releaseLeave(page);
     await mailListActive(page);
     await expect(page.locator(LIST_LAYER)).toHaveCount(0, { timeout: 10000 });
+    await holdLeaves(page);
     expect(await swipeBack(page)).toBe('layer');
     await expect.poll(() => heldLeaves(page)).toBe(1);
     await expect(page.locator(HOME_LAYER)).toBeVisible();

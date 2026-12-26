@@ -138,6 +138,7 @@ test('after a width change, the revealed list fits the new width at the same ent
   // The dashboard below follows the new width too.
   await releaseLeave(page);
   await expect(layer).toHaveCount(0, { timeout: 10000 });
+  await holdLeaves(page);
   await pressBack(page);
   await expect.poll(() => heldLeaves(page)).toBe(1);
   const home = page.locator('[data-stack-layer="home"]');

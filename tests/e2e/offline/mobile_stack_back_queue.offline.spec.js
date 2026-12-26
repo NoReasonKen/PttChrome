@@ -101,7 +101,7 @@ for (const [name, secondBack, afterLeave] of [
 
     // PTT answers the first leave with the list: it is sent the second Back
     // at once, while the dashboard stays shown.
-    await releaseLeave(page);
+    await releaseLeave(page, { thenHold: true });
     await expect.poll(async () => (await sentLeaves(page)).length).toBe(2);
     await expect(page.locator(HOME_LAYER)).toBeVisible();
     await expect(page.locator('[data-stack-layer="articleList"]')).toHaveCount(0);
@@ -125,7 +125,7 @@ test('a board tapped on the dashboard while PTT still follows the Backs opens on
   await twoQuickBacks(page, pressBack, true);
   const before = await sentCount(page);
   await page.locator(`${HOME_LAYER} [data-home-board="Fav2"]`).tap();
-  await releaseLeave(page);
+  await releaseLeave(page, { thenHold: true });
   await expect.poll(async () => (await sentLeaves(page)).length).toBe(2);
   // PTT is still on its way to the main menu: no board search starts yet.
   expect((await sentSince(page, before)).join('')).not.toContain('s');
@@ -138,7 +138,7 @@ test('a board tapped on the dashboard while PTT still follows the Backs opens on
 test('a third quick Back on the dashboard, the bottom page, sends PTT nothing more', async ({ page }) => {
   await twoQuickBacks(page, pressBack, true);
   await pressBack(page);
-  await releaseLeave(page);
+  await releaseLeave(page, { thenHold: true });
   await expect.poll(async () => (await sentLeaves(page)).length).toBe(2);
   await releaseLeave(page);
   await dashboardVisible(page);
