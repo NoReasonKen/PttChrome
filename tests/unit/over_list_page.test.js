@@ -4,11 +4,14 @@
 // which has none, the page moves alone.
 import { OverListPage } from '../../src/js/over_list_page';
 import { i18n, setupI18n } from '../../src/js/i18n';
+import { noTransitions } from './helpers/no_transitions';
 
 const SLIDE = 200;
 const BELOW = { kind: 'article', title: '[心得] Below', byline: 'someone (nick)', subtitle: 'Test', time: '12/25' };
 let nodes;
 
+// Vitest runs the function returned after each test.
+beforeEach(() => noTransitions());
 beforeEach(() => {
   setupI18n();
   vi.useFakeTimers();

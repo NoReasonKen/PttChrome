@@ -1,8 +1,12 @@
 // @unit-env browser
+import { noTransitions } from './helpers/no_transitions';
 import { StackEntry } from '../../src/js/stack_entry';
 import { HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS, PAGE } from '../../src/js/page_stack';
 
 let mounted;
+
+// Vitest runs the function returned after each test.
+beforeEach(() => noTransitions());
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => {

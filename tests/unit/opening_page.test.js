@@ -1,10 +1,13 @@
 // @unit-env browser
 // The page a next article opens on, under a finger (#455).
 import { OpeningPage } from '../../src/js/opening_page';
+import { noTransitions } from './helpers/no_transitions';
 
 const SLIDE = 200;
 let nodes;
 
+// Vitest runs the function returned after each test.
+beforeEach(() => noTransitions());
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => {
   for (const node of nodes) node.remove();

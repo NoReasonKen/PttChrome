@@ -51,6 +51,7 @@ import { CHUNK_CLASS } from '../render/screen_chunk';
 import { OpenOwner } from './open_owner';
 import { PAGE } from './page_stack';
 import { screenBox } from './stack_motion';
+import { afterTransition } from './transition_end';
 
 export const NEXT_ARTICLE_ID = 'nextArticleCard';
 export const NEXT_ARTICLE_VEIL_ID = 'nextArticleVeil';
@@ -198,7 +199,7 @@ export function NextArticle(core) {
   this._veil = null; // 遮罩 DOM（第一次換文時才建）
   this._veilWait = null; // 換文成功、等新文章畫出來再拿掉遮罩：{ timer }
   this._veilFrame = null; // the frame the veil waits for before it fades, once the article is drawn
-  this._veilFade = null; // 淡出中的 timer
+  this._veilFade = null; // 淡出中：呼叫它＝不等淡完（afterTransition）
   this._layoutRaf = 0; // _scheduleLayout
   // entry：下一篇；null 而 visible ⇒ 終點卡，end＝'last'（列表到底）｜'unknown'（下一篇沒看過）。
   // pull／progress：往下拉的進度（pull_next_article.js），pull＝null｜'pull'｜'armed'（手機
@@ -935,7 +936,7 @@ NextArticle.prototype = {
     if (this._veilWait) clearTimeout(this._veilWait.timer);
     this._veilWait = null;
     this._veilFrame = null;
-    if (this._veilFade) clearTimeout(this._veilFade);
+    this._veilFade?.();
     this._veilFade = null;
   },
 
@@ -1002,7 +1003,7 @@ NextArticle.prototype = {
       return;
     }
     veil.setAttribute('data-leaving', '');
-    this._veilFade = setTimeout(gone, VEIL_FADE_MS);
+    this._veilFade = afterTransition([veil], VEIL_FADE_MS, gone);
   },
 
   // 卡片 DOM：第一次要顯示時才建，放在 .main 裡 #screenRoot 的後面（_dock）。
