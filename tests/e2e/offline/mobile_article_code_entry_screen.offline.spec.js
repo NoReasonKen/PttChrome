@@ -13,7 +13,7 @@ const {
   MAIN, bootPhonePtt, cardWith, tapCardPart, tapAt, androidBack, listRests, quiet, readerSees, pageSees, appBar,
   pttWhere, pttPolls, sentSince, topRow
 } = require('../helpers/phone_ptt');
-const { waitRectStable } = require('../helpers/layout');
+const { waitForSheetSettled, waitRectStable } = require('../helpers/layout');
 
 const BOARD = 'Topics';
 const TARGET = 'Other';
@@ -63,6 +63,7 @@ async function openArticleWithCode(page, { notes = [], polls = [], footerless = 
 
   await tapAt(page, page.locator('#mobileToolbar [data-key="__search"]'));
   const sheet = page.locator('[data-sheet="search"]');
+  await waitForSheetSettled(page, 'search');
   await sheet.locator('.searchKindItem:has(input[value="title"]) label').tap();
   await sheet.locator('input[name="searchKeyword"]').fill('topic 2');
   await sheet.getByRole('button', { name: await page.evaluate(() => window.__i18n('searchModal_confirm')), exact: true }).tap();

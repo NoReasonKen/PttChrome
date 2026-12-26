@@ -5,6 +5,7 @@ const ptt = require('../helpers/ptt');
 const { bootOffline, loadCassette, replayListCassette, waitScreenSettled } = require('../helpers/replay');
 const { rightClickElement, rightClickPlainText } = require('../helpers/real_input');
 const { drawMainMenu } = require('../helpers/main_menu');
+const { waitForSheetSettled } = require('../helpers/layout');
 
 const text = (page, key) => page.evaluate(key => window.__i18n(key), key);
 const sent = page => page.evaluate(() => window.__dialogSent.join(''));
@@ -99,6 +100,7 @@ test('progress consumes Back; explicit cancel and error Back preserve the draft'
   await draw(page, { 23: FOOTER });
   await draw(page, ARTICLE);
   const draft = 'First unsent comment\nSecond unsent comment';
+  await waitForSheetSettled(page, 'longPush');
   await page.locator('[name="longPushText"]').fill(draft);
   await collect(page);
   await page.getByRole('button', { name: await text(page, 'longPushModal_confirm'), exact: true }).tap();

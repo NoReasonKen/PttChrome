@@ -15,7 +15,7 @@ const ptt = require('../helpers/ptt');
 const { bootOffline, waitScreenSettled } = require('../helpers/replay');
 const { startCapture, peekCapture, takeCapture } = require('../helpers/capture');
 const { touchDrag } = require('../helpers/real_input');
-const { waitRectStable } = require('../helpers/layout');
+const { waitForSheetSettled, waitRectStable } = require('../helpers/layout');
 const { MAIN, boardListEngaged } = require('../helpers/stack_routes');
 
 const LEFT = '\x1b[D';
@@ -246,6 +246,7 @@ const sheet = (page) => page.locator('[data-fav-sort-choice]');
 async function reorderTo(page, which, answer) {
   const sel = await selectedNum(page);
   const selName = BOARDS[sel - 1][0];
+  await waitForSheetSettled(page, 'favSort');
   await page.locator(`[data-fav-sort="${which}"]`).tap();
   await expect(sheet(page)).toHaveCount(0);
   expect(await sent(page, 'S')).toBe('S');
@@ -272,6 +273,7 @@ test('favorites, More → reorder: a confirmation sheet first; cancel sends noth
   expect(label).toBe('Reorder favorites');
   await expect(sheet(page)).toBeVisible();
   await expect(sheet(page)).toContainText('cannot be undone');
+  await waitForSheetSettled(page, 'favSort');
   await page.locator('[data-fav-sort="cancel"]').tap();
   await expect(sheet(page)).toHaveCount(0);
   expect(await peekCapture(page)).toBe('');
