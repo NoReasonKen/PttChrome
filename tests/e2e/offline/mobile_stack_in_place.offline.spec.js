@@ -7,6 +7,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { revealArticleDrawer } = require('../helpers/article_gestures');
+const { holdBackReply } = require('../helpers/stack_routes');
 const { THREAD, NEAR_REPLY_BOARD, bootThreadBoard, listActive, sent } = require('../helpers/thread_jump');
 
 const MAIN = '.main:not([data-stack-layer])';
@@ -33,22 +34,22 @@ const selected = (page, root) => page.locator(root).evaluate(el => {
   };
 });
 
-// PTT answers Back late, so the revealed layer can be read before the swap.
-async function delayBack(page, delay) {
-  await page.evaluate(delay => {
-    const send = window.__stubWSSent;
-    window.__stubWSSent = bytes => bytes.includes('\x1b[D') ? setTimeout(() => send(bytes), delay) : send(bytes);
-  }, delay);
+// Back, with PTT's answer held, so the revealed layer can be read before the
+// swap. Returns the release of the answer.
+async function backWithHeldReply(page) {
+  const release = await holdBackReply(page, { untimed: true });
+  await ptt.sendKey(page, 'ArrowLeft');
+  await expect(page.locator(UNDERLAY)).toHaveAttribute('data-preview', 'layer');
+  return release;
 }
 
 // Back reveals the list with the article of `card` ({ author } or { title })
 // selected, and the real list takes over with that article at the same place.
 async function backOverList(page, card) {
-  await delayBack(page, 700);
-  await ptt.sendKey(page, 'ArrowLeft');
-  await expect(page.locator(UNDERLAY)).toHaveAttribute('data-preview', 'layer');
+  const release = await backWithHeldReply(page);
   await expect.poll(() => selected(page, LIST_LAYER)).toMatchObject({ ...card, visible: true });
   const revealed = await selected(page, LIST_LAYER);
+  await release();
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
   await listActive(page);
   const real = await selected(page, MAIN);
@@ -169,12 +170,11 @@ test('an article on the list read after a jump off its rows shows read, on the r
   await jump(page, '=', 1);
   await jump(page, ']', 40);
   await jump(page, ']', 590);
-  await delayBack(page, 1500);
-  await ptt.sendKey(page, 'ArrowLeft');
-  await expect(page.locator(UNDERLAY)).toHaveAttribute('data-preview', 'layer');
+  const release = await backWithHeldReply(page);
   expect(await layerMarkOf(page, 590)).toBe('');
   expect(await layerMarkOf(page, 600)).toBe('');
   expect(await layerMarkOf(page, 599)).toBe('+');
+  await release();
   await expect(page.locator(UNDERLAY)).toHaveCount(0, { timeout: 10000 });
   await listActive(page);
   expect(await markOf(page, 590)).toBe('');

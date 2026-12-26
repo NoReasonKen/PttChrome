@@ -10,10 +10,11 @@ const {
   waitListAtRest
 } = require('../helpers/article_shortcut_search');
 const ptt = require('../helpers/ptt');
-const { MAIN, holdBackReply, heldBack, recordHints, recordedHints, dashboardVisible } = require('../helpers/stack_routes');
+const { MAIN, holdBackReply, heldBack, holdSends, recordHints, recordedHints, dashboardVisible } = require('../helpers/stack_routes');
 const { stopLimits } = require('../helpers/phone_ptt');
 const { waitScreenSettled } = require('../helpers/replay');
 const { installPaintedFrameProbe } = require('../helpers/layout');
+const { holdSlides, slideHeld, releaseSlides } = require('../helpers/held_slide');
 const { DRAWER, beginArticleTouch, revealArticleDrawer } = require('../helpers/article_gestures');
 
 const ARTICLE_LAYER = '[data-stack-layer="article"]';
@@ -848,25 +849,6 @@ test('Back from the results to the source never tells the reader the connection 
   }
 });
 
-// Hold every key sent to PTT that `held` matches, from now until the returned
-// `release()` sends them in order and lets later ones through.
-async function holdSends(page, held) {
-  await page.evaluate(held => {
-    const send = window.__stubWSSent;
-    const match = new RegExp(held);
-    window.__heldSends = [];
-    window.__stubWSSent = data => {
-      if (!match.test(data)) return send(data);
-      window.__heldSends.push(() => send(data));
-    };
-    window.__releaseSends = () => {
-      window.__stubWSSent = send;
-      window.__heldSends.splice(0).forEach(sendHeld => sendHeld());
-    };
-  }, held.source);
-  return () => page.evaluate(() => window.__releaseSends());
-}
-
 // A swipe right across the revealed source, from its left edge.
 async function swipeRightOver(page, root) {
   const box = await page.locator(root).boundingBox();
@@ -1247,11 +1229,13 @@ for (const [how, again] of [
     await nativeBack(page);
     await expect(page.locator(ARTICLE_LAYER)).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.__heldSends.length)).toBeGreaterThan(0);
+    await holdSlides(page);
     await swipeRightOver(page, ARTICLE_LAYER);
+    await slideHeld(page);
     await expect(page.locator(LIST_LAYER)).toBeVisible();
-    // The swipe's slide has not ended yet.
-    expect(await page.evaluate(() => !!window.__app.articleGestures.layerExit)).toBe(true);
+    expect(await page.evaluate(() => !!window.__app.articleGestures.layerExit), 'the swipe still settles').toBe(true);
     await again(page);
+    await releaseSlides(page);
     await expect(page.locator('[data-stack-layer="home"]')).toBeVisible();
     await expect(page.locator(LIST_LAYER)).toHaveCount(0);
     await release();
