@@ -16,6 +16,7 @@
 const { test, expect } = require('@playwright/test');
 const { bootThreadBoard, listActive } = require('../helpers/thread_jump');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
+const { waitForSheetSettled } = require('../helpers/layout');
 
 const MAIN = '.main:not([data-stack-layer])';
 const RESULT_NUMS = Array.from({ length: 20 }, (_, i) => 1100 + 5 * i);
@@ -49,7 +50,7 @@ const refuseSearch = (page, on) => page.evaluate(on => { window.__threadServer.s
 async function titleSearch(page, value) {
   const sheet = page.locator('[data-sheet="search"]');
   await page.locator('[data-key="__search"]').tap();
-  await expect(sheet).toBeVisible();
+  await waitForSheetSettled(page, 'search');
   await sheet.locator('.searchKindItem:has(input[value="title"]) label').tap();
   await sheet.locator('input[name="searchKeyword"]').fill(value);
   await sheet.getByRole('button', { name: await page.evaluate(() => window.__i18n('searchModal_confirm')) }).tap();
