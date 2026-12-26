@@ -350,6 +350,34 @@ describe('a Back after a kept action that opens nothing leaves the page', () => 
     expect(h.ran).toEqual([]);
   });
 
+  test.each([
+    ['a comment', 'comment', 'stack_commentNotSent'],
+    ['a mark read', 'markRead', 'stack_markReadNotRun']
+  ])('%s another action replaces is named, once, and that action runs', (name, lost, text) => {
+    const h = back();
+    h.slid();
+    h.stack.whenReady(() => h.ran.push(lost), { lost });
+    h.stack.refreshWhenReady(() => h.ran.push('refresh'));
+    expect(h.hints).toEqual([i18n(text)]);
+    h.stack.refreshWhenReady(() => h.ran.push('refresh again'));
+    h.presents();
+    h.takesOver();
+    vi.advanceTimersByTime(10);
+    expect(h.ran).toEqual(['refresh again']);
+    expect(h.hints).toEqual([i18n(text)]);
+  });
+
+  test('the same mark read made again is one request: nothing to name', () => {
+    const h = back();
+    h.slid();
+    const mark = row => h.stack.whenReady(() => h.ran.push(row), { lost: 'markRead', request: row });
+    mark('row 1');
+    mark('row 1');
+    expect(h.hints).toEqual([]);
+    mark('row 2');
+    expect(h.hints).toEqual([i18n('stack_markReadNotRun')]);
+  });
+
   test('a write PTT did not follow for is named in that one message', () => {
     const h = back();
     h.slid();

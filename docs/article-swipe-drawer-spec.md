@@ -178,6 +178,7 @@ The revealed page does not change meanwhile: the video starts in the real articl
 Where PTT did not follow or the connection is lost, no take-over is near, and a video needs nothing from PTT: it plays in the revealed page itself, also one tapped before (`StackArticleLayer.openHere`), until the reader leaves the page or refreshes it.
 A code link tapped there is not kept and the message is repeated; 「更新」 on a dashboard PTT did not follow retries, as a pull does, and once the reader has closed the connection alert it reconnects.
 A drawer action, a toolbar action and a keypad key that go to PTT wait for the real page with the progress bar showing; keys made one after another all run, in order, and any other action replaces the remembered one.
+A comment or a mark read replaced so is named as not sent or not run; the same mark read made again is one request.
 ← from the keypad or toolbar is a Back made meanwhile, even while PTT is still busy reopening the page.
 When PTT answers with a different page than the revealed one, or gives no answer within 5 s, PTT did not follow ([#346](https://github.com/NoReasonKen/PttChrome/issues/346)): the revealed page stays shown, a message says so, the event is logged as a bug, and every layer below it is kept.
 A remembered action is dropped, and that one message says so too: 「PTT 沒有回應，剛才的操作未執行，下拉可重試」, or 「PTT 沒有跟著回到這一頁，…」 when PTT answered with another page. It names a comment or a mark read that was lost.
