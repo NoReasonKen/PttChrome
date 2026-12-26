@@ -269,7 +269,7 @@ test('a retried dashboard already showing under the layer takes over at once and
 // is on the page of its own the page lies over (`rest`).
 const POST = { board: 'Test', aid: '1abcDEFG' };
 
-function setupOwnPage(rest, { pages, captured, level = PAGE.ARTICLE, follow } = {}) {
+function setupOwnPage(rest, { pages, captured, level = PAGE.ARTICLE, follow, bring } = {}) {
   const base = setup();
   const { core, stack } = base;
   // The Back of setup() is over: these cases make their own.
@@ -290,7 +290,7 @@ function setupOwnPage(rest, { pages, captured, level = PAGE.ARTICLE, follow } = 
   stack.begin({
     level, send: () => { base.sends.push('back'); return true; },
     follow: follow || (kind => { base.sends.push('follow ' + kind); return true; }), reveal: () => {},
-    finish: () => base.sends.push('finish'), cancel: () => {}
+    finish: () => base.sends.push('finish'), cancel: () => {}, bring
   });
   const presents = (kind, board) => {
     core.buf.pageState = kind === PAGE.ARTICLE_LIST ? 2 : 3;
@@ -385,4 +385,59 @@ test('quick Backs through a page of the app are followed one by one', () => with
   expect(stack.handingOff).toBe(false);
   expect(sends.at(-1)).toBe('finish');
   expect(bugs(logs)).toEqual([]);
+}));
+
+// The page left knows its own way to the page below (#546), which a retry
+// takes instead of the page route.
+function setupBring() {
+  const runs = [];
+  const bring = vi.fn((address, onEnd) => runs.push(onEnd));
+  const list = Object.assign(fakeLayer('list'), { alignReal: () => {} });
+  const home = fakeLayer('home');
+  const h = setupOwnPage(PAGE.ARTICLE_LIST, {
+    level: 'x', bring,
+    pages: own => [
+      { kind: PAGE.HOME, board: 'Test', layer: true, address: { kind: ADDRESS.HOME } },
+      { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: true, address: listAddress }, own
+    ],
+    captured: () => [{ kind: PAGE.HOME, board: 'Test', layer: home }, { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: list }]
+  });
+  vi.advanceTimersByTime(6000);
+  expect(h.stack.stalledLayer).toBe(true);
+  h.hints.length = 0;
+  return { ...h, runs, bring, list, home };
+}
+
+test('a retry takes the way home of the page left, and the page below takes over', () => withTimers(() => {
+  const { core, stack, sends, runs, bring, presents } = setupBring();
+  expect(stack.retryStalled(() => sends.push('refreshed'))).toBe(true);
+  expect(bring).toHaveBeenCalledExactlyOnceWith(listAddress, expect.any(Function));
+  expect(core.aidNavigation.runs).toEqual([]);
+  runs[0]({ ok: true });
+  presents(PAGE.ARTICLE_LIST, 'Test');
+  vi.advanceTimersByTime(1000);
+  expect(stack.handingOff).toBe(false);
+  expect(sends).toEqual(['back', 'finish', 'refreshed']);
+}));
+
+test('a way home that fails leaves the layer as one PTT did not follow, to be retried', () => withTimers(() => {
+  const { stack, list, hints, runs, bring } = setupBring();
+  stack.retryStalled();
+  runs[0]({ ok: false, error: 'elsewhere' });
+  expect(stack.stalledLayer).toBe(true);
+  expect(stack.shownLayer()).toBe(list);
+  expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttNotFollowing')]);
+  stack.retryStalled();
+  expect(bring).toHaveBeenCalledTimes(2);
+}));
+
+test('a way home needs no page address, and a later Back goes without it', () => withTimers(() => {
+  const { core, stack, hints, bring } = setupBring();
+  stack.handoff.address = null;
+  expect(stack.retryStalled()).toBe(true);
+  expect(bring).toHaveBeenCalledOnce();
+  stack.backDuringHandoff();
+  expect(hints.map(([text]) => text)).toEqual([i18n('stack_pttNotFollowing')]);
+  expect(stack.retryStalled()).toBe(true);
+  expect(core.aidNavigation.runs.map(run => run.address)).toEqual([{ kind: ADDRESS.HOME }]);
 }));

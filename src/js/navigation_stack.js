@@ -1373,15 +1373,16 @@ export class NavigationStack {
   // `level` that a later Back revealed past, and `reveal(layer, title, appBar)`
   // shows that Back's lower page under its own App Bar (#125). `cover(on)`
   // stacks PTT's login screens over the page shown, or takes them away, after
-  // a reconnect (#348).
-  begin({ level = PAGE.ARTICLE, waitFor = null, sliding = false, send, follow, reveal, finish, cancel, hint, cover }) {
+  // a reconnect (#348). `bring`: how the page left brings PTT to the page
+  // revealed when the reader retries (Handoff).
+  begin({ level = PAGE.ARTICLE, waitFor = null, sliding = false, send, follow, reveal, finish, cancel, hint, cover, bring }) {
     this._noteCurrentCode();
     const revealed = this._revealed();
     const leavingBar = sliding ? this.core._screenContext?.appBar : null;
     const h = this.handoff = new Handoff(this.core, revealed, {
       level, board: revealedListBoard(revealed) || revealed?.jumpBack?.board || this._top()?.board || articleBoard(this.core),
       left: this._top()?.board || null,
-      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
+      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover, bring
     });
     // A Back to a page stacked before a reconnect brings PTT there (#348), as
     // does one to a page left for the mailbox with no route back (#325):

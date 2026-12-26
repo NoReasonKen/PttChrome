@@ -67,8 +67,11 @@ export class Handoff {
   // `level`, `follow`, `reveal`, `finish`, `hint` and `cover`: see
   // NavigationStack.begin. `left`: the board of the page left, whose list
   // presenting itself again is no answer when it is a list of another key (a
-  // gem directory, #325).
-  constructor(core, revealed, { level, board, left = null, end, follow, reveal, finish, hint, cover }) {
+  // gem directory, #325). `bring(address, onEnd)`: the page left's own way to
+  // the page revealed, as AidNavigation.startBring, which a retry takes instead
+  // of it (#546). It goes with the page left: a later Back has none, and after
+  // a reconnect PTT is brought by address.
+  constructor(core, revealed, { level, board, left = null, end, follow, reveal, finish, hint, cover, bring }) {
     this.core = core;
     this.left = left;
     this.layer = revealed?.layer || null;
@@ -84,6 +87,7 @@ export class Handoff {
     this.jumpBack = revealed?.jumpBack || null;
     // Where PTT is brought to retry a stalled layer (#347), or null.
     this.address = revealed?.page.address || null;
+    this.bring = bring || null;
     this.identity = openArticleKey(core);
     this.appBar = revealed?.appBar || null;
     this.toolbar = revealed?.toolbar || null;
@@ -487,7 +491,7 @@ export class Handoff {
   // PTT gave no answer at all.
   notFollowed(what, { lost = null, silent = false } = {}) {
     if (what) this.diagAction('notFollowed', { what });
-    const retry = this.address ? '' : 'NoRetry';
+    const retry = this.address || this.bring ? '' : 'NoRetry';
     const text = lost
       ? i18n((silent ? 'stack_pttSilentLost' : 'stack_pttNotFollowingLost') + retry)
         .replace('{0}', i18n(LOST[lost.lost] || 'stack_lostAction'))
@@ -528,27 +532,28 @@ export class Handoff {
   }
 
   // Retries a stalled layer (#347): PTT is brought to the layer's page address
-  // through the page route, and once it is there the layer is a handoff
-  // PTT follows again; `run`, if any, is remembered as the action to run on
-  // the real page (a refresh, so the page shows PTT's current data). Without an
-  // address, a route that does not arrive, or a Back made meanwhile, the layer
-  // stays stalled with its message and the layers below are kept. Returns
-  // whether a retry is under way.
+  // through the page route, or by the way home of the page left (`bring`), and
+  // once it is there the layer is a handoff PTT follows again; `run`, if any,
+  // is remembered as the action to run on the real page (a refresh, so the page
+  // shows PTT's current data). Without either, a route that does not arrive, or
+  // a Back made meanwhile, the layer stays stalled with its message and the
+  // layers below are kept. Returns whether a retry is under way.
   retry(run) {
     if (!this.stalled || this.ended) return false;
     if (this.retrying) return true;
     const core = this.core;
     const nav = core.aidNavigation;
+    const bring = this.bring || (this.address && nav?.startBring && ((address, onEnd) => nav.startBring(address, onEnd)));
     const token = {};
     const failed = reason => {
       this.diagAction('retryFailed', { reason });
       this.notFollowed();
       return false;
     };
-    if (!this.address || !nav?.startBring || !core.conn?.isConnected) return failed('unavailable');
+    if (!bring || !core.conn?.isConnected) return failed('unavailable');
     this.retrying = token;
     core.view.setListLoading?.(true, PENDING_OWNER);
-    const started = nav.startBring(this.address, result => {
+    const started = bring(this.address, result => {
       if (this.retrying !== token) return;
       this.retrying = null;
       core.view.setListLoading?.(false, PENDING_OWNER);
@@ -604,6 +609,7 @@ export class Handoff {
     this.stalled = true;
     this.offline = true;
     this.routed = true;
+    this.bring = null;
     this.routing = null;
     this.retrying = null;
     this.presentedAt = null;
@@ -624,6 +630,7 @@ export class Handoff {
   // Returns true: the Back is under way, whether or not PTT can be brought.
   bringFirst() {
     this.routed = true;
+    this.bring = null;
     this.stalled = true;
     this.bringShown();
     return true;
@@ -841,7 +848,7 @@ export class Handoff {
     const leg = {
       level: left.kind, target: revealed?.page.kind || null, id: revealed?.page.id,
       expects: revealed?.page.rest || revealed?.page.kind || null,
-      address: revealed?.page.address || null,
+      address: revealed?.page.address || null, bring: null,
       results: !!revealed?.page.results,
       board: (revealed?.page.kind === PAGE.ARTICLE_LIST && revealed.page.board) || revealed?.jumpBack?.board || left.board,
       jumpBack: revealed?.jumpBack || null, left: left.board || null,

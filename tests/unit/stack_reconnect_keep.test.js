@@ -318,3 +318,23 @@ test('a login completing at once, with no login screen, reveals nothing new', ()
   expect(covers).toEqual([]);
   expect(core.aidNavigation.runs).toHaveLength(1);
 }));
+
+// The way home of the page left (#546) was the old connection's.
+test('after a reconnect PTT is brought by the page address, not by the way home of the page left', () => withTimers(() => {
+  const { core, stack, disconnect, reconnect } = setup();
+  stack._end('presented');
+  stack.stack = { pages: [
+    { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: true, address: listAddress },
+    { kind: PAGE.ARTICLE, board: 'Test', id: 'Test\nk' }
+  ] };
+  stack.captured = [{ kind: PAGE.ARTICLE_LIST, board: 'Test', layer: fakeLayer('list') }];
+  const bring = vi.fn(() => true);
+  expect(stack.begin({ send: () => true, finish: () => {}, cancel: () => {}, bring })).toBe(true);
+  disconnect();
+  reconnect();
+  expect(core.aidNavigation.runs.map(run => run.address)).toEqual([listAddress]);
+  core.aidNavigation.runs[0].onEnd({ ok: false });
+  expect(stack.retryStalled()).toBe(true);
+  expect(core.aidNavigation.runs).toHaveLength(2);
+  expect(bring).not.toHaveBeenCalled();
+}));
