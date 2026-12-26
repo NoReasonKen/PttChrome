@@ -268,6 +268,8 @@ async function installNestedServer(page, session) {
       backPause: null, pausing: null,
       terminalRows: session.dynamicRows ? app.buf.rows : 24,
       applicationRows: session.dynamicRows ? app.buf.rows : 24, sizeChanges: [],
+      // `findsNothing`: every search answers that no article matches.
+      findsNothing: false,
       replyDelayMs: 90, keyFrameMs: 0, noDigest: false, holdResponses: false, queuedResponses: 0,
       // Ctrl-Q on the list (read.c#read_cmd_query → talk.c#my_query): the
       // author's query screen, or nothing at all for an author in
@@ -786,7 +788,7 @@ async function installNestedServer(page, session) {
       const once = ['sameTitle', 'newPost', 'mark', 'solved'];
       if (mode && once.includes(mode) && state.filter && state.modes.has(mode)) return;
       const all = listed();
-      const hits = all.filter(match);
+      const hits = state.findsNothing ? [] : all.filter(match);
       state.notice = null;
       if (!hits.length) return void (state.surface = 'empty');
       if (!state.filter) state.modes = new Set();
