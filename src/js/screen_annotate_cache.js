@@ -6,9 +6,7 @@
 // view.update → redraw → _renderScreenLines(buf.pageLines) → renderInto 的
 // flushSync）。Screen#computeAnnotations 原本每幀對全部 n 列重跑 rowToText /
 // annotateComment / detectRowExtras，React 也重建 n 個 <Row> ⇒ 每頁 O(n)、整篇
-// O(n²)。實錄 ptt-debug-20260809（EZsoft 8512 行）翻頁週期從 55ms 惡化到 1196ms，
-// 越過 PAGE_DOWN_GRACE_MS(600) 後 watchdog 誤判掉包 → 補送 PageDown → P4 吞頁 →
-// 缺頁自癒 → 「讀到一半跳回第一頁 / 卡住不讀」。效能是那組 bug 的根因。
+// O(n²)。實錄 ptt-debug-20260809（EZsoft 8512 行）翻頁週期從 55ms 惡化到 1196ms。
 //
 // ---- 可以增量的根據 ----
 // 累積是**純 append**：term_view.accumulatePageLines 的 append 分支寫

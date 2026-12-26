@@ -219,8 +219,8 @@ export const App = function() {
     isCompleteFrame: () => !!this.buf.getRowText(this.buf.rows - 1, 0, this.buf.cols).trim(),
     // 線路空了就叫醒好讀：它的自動翻頁被 easy_reading._send 的閘門擋住時，是
     // **延後**不是丟棄，而文章落地那一幀好讀必定比 queue 早跑（見上面的 ORDER
-    // MATTERS）⇒ 第一個 PageDown 一定被擋。少了這條線就只剩好讀自己的 620ms
-    // watchdog 能救，等於每篇文章開頭固定卡一下。見 easy_reading.onWireIdle。
+    // MATTERS）⇒ 第一個 PageDown 一定被擋。少了這條線，每篇文章都停在第一頁。
+    // 見 easy_reading.onWireIdle。
     onIdle: () => {
       if (!this.listResize?.pump()) this.easyReading.onWireIdle();
     }
@@ -229,10 +229,10 @@ export const App = function() {
   const waits = () => readerWaits(this);
   this.slowHint = new SlowHint({
     line: this.pttLine,
-    command: () => this.commandQueue.inFlight,
+    command: () => this.commandQueue.inFlight || this.easyReading.textAsked(),
     waits,
     show: () => {
-      this.debugRecorder?.log('pttLine.slow', { step: this.commandQueue.inFlightKind });
+      this.debugRecorder?.log('pttLine.slow', { step: this.commandQueue.inFlightKind || 'read-on' });
       return this.view.holdListHint(i18n('ptt_slow'), waits);
     },
   });

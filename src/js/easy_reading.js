@@ -208,22 +208,10 @@ export function nextEasyReadingRowState({
   };
 }
 
-// How many times the recovery path may re-send a PageDown that produced no response.
-export const PAGE_DOWN_MAX_RETRIES = 1;
-
-// How long after OUR OWN send a recovery trigger must wait before it may conclude the
-// key was lost. See nextPageDownDecision's `recovery` note for why the settle event
-// alone is not evidence of a lost key.
-//
-// 600ms ≈ 3x the worst frame cycle and ~8x the worst send→receive RTT observed in the
-// 4700-line recording (ptt-debug-20260809). The two error costs are wildly asymmetric:
-// too short ⇒ a duplicate key ⇒ P4 ⇒ a page lost for good; too long ⇒ one extra pause
-// in the rare genuinely-lost-key case, invisible next to the 200ms frame period a long
-// article already has. Deliberately a constant, not an adaptive RTT estimate: the only
-// measurable input (settle latency) is itself polluted by render time, and a moving
-// threshold makes the decision untestable. Tune it from recordings — _maybeSendPageDown
-// logs sinceSentMs on every non-send/wait action.
-export const PAGE_DOWN_GRACE_MS = 600;
+const PAGE_DOWN = '\x1b[6~';
+const PAGE_UP = '\x1b[5~';
+const END = '\x1b[4~';
+const HOME = '\x1b[1~';
 
 // Precise gap seeks allowed per article before falling back to the whole-article
 // re-read. A seek costs one round trip and keeps everything already accumulated, so it
@@ -239,10 +227,10 @@ export const HEAL_GOTO_MAX = 3;
 //   second PageDown reaches PTT while it is still drawing the answer to the first, the
 //   intermediate screen is never sent — that page's text is lost for good. This is the
 //   "※ 發信站 / ※ 文章網址 那段消失" report: not a parse bug, a lost screen.
-//   The previous code only deduped on the settle path; the fast path (_onViewUpdated)
-//   recorded the page signature but never checked it, so any second "complete-looking"
-//   frame on the SAME page (functionMode resume's forced notify, a waterball repaint,
-//   any other forced notify) fired a duplicate PageDown.
+//   One key at a time, then: no page is asked for while the answer to an earlier key
+//   may still be on its way, however long PTT takes (#446). Only PTT's silence
+//   (ptt_line.js) ends the wait, and what is sent after it names a line
+//   (askAgain), never a second PageDown.
 //
 // The response ack is the page SIGNATURE — the status row's "第 S~E 行" range, which
 // changes on every successful page-down (P1/P2). While it still equals what we sent
@@ -257,48 +245,29 @@ export const HEAL_GOTO_MAX = 3;
 //   P6 — only a frame whose cursor is parked at (rows-1, cols-1) is a complete server
 //   response; anything else still carries the previous page's footer.
 //
-// `recovery` marks a path that is ALLOWED to re-send: the settle event, or the
-// send-anchored watchdog (_armWatchdog). A resend is only safe once PTT has flushed and
-// is blocked in dogetch, with no in-flight repaint left for the key to be swallowed by.
-//
-// `sinceSentMs` — ms since WE sent the outstanding key — is what actually establishes
-// that. The settle event does NOT: term_buf's settle timer is armed by the frames that
-// arrived BEFORE our send, and on a long article (4600+ accumulated rows) the React
-// render pushes its callback out past our own send, so the quiet period it measured
-// says nothing about whether PTT answered us. That is the 4700-line "自動跳回第一頁"
-// report: settle fired 77ms after the send, in the same millisecond the answer arrived,
-// concluded the key was lost, and the duplicate PageDown cost a whole page to P4 —
-// which the gap self-heal then "fixed" by re-reading the article from line 1.
-//
-// null sinceSentMs is treated as elapsed (fail-open): the caller always stamps it
-// alongside inFlightSig, and a missing stamp must never wedge the transaction.
-// Returns the next state alongside the action so the caller stays a thin shim.
 export function nextPageDownDecision({
-  enabled, functionMode, complete, isStatusRow, pagePercent,
-  sig, inFlightSig, retries, recovery, sinceSentMs, graceMs
+  enabled, functionMode, complete, isStatusRow, pagePercent, sig, inFlightSig
 }) {
-  const keep = { action: 'none', inFlightSig, retries, reachedPageEnd: undefined };
   if (!enabled || functionMode || !complete || !isStatusRow || sig == null)
-    return keep;
-  if (pagePercent >= 100)
-    return { action: 'done', inFlightSig: null, retries: 0, reachedPageEnd: true };
-  const gate = inFlightGate({ sig, inFlightSig, retries, recovery, sinceSentMs, graceMs });
-  if (gate)
-    return { action: gate.action, inFlightSig, retries: gate.retries, reachedPageEnd: false };
-  return { action: 'send', inFlightSig: sig, retries: 0, reachedPageEnd: false };
+    return { action: 'none' };
+  if (pagePercent >= 100) return { action: 'done', reachedPageEnd: true };
+  return { action: sig === inFlightSig ? 'wait' : 'send', reachedPageEnd: false };
 }
 
-// 單一 in-flight 交易的閘門（nextPageDownDecision 與 nextReverseReadDecision 共用）：
-// 畫面簽章仍等於送鍵當下的簽章 ⇒ 回應還沒到。回 null ＝ 線上沒有未回應的鍵（可以送下
-// 一個）；否則回 { action: 'wait' | 'retry' | 'giveup', retries }。grace／retry 的理由
-// 見 nextPageDownDecision 上方的長註解（P4、sinceSentMs）。
-export function inFlightGate({ sig, inFlightSig, retries, recovery, sinceSentMs, graceMs }) {
-  if (inFlightSig == null || sig !== inFlightSig) return null;
-  const elapsed = sinceSentMs == null ? Infinity : sinceSentMs;
-  const grace = graceMs == null ? PAGE_DOWN_GRACE_MS : graceMs;
-  if (!recovery || elapsed < grace) return { action: 'wait', retries };
-  if (retries < PAGE_DOWN_MAX_RETRIES) return { action: 'retry', retries: retries + 1 };
-  return { action: 'giveup', retries };
+// What asks PTT again for a page it went silent on: `line`, a line to go to, or
+// `keys`; null when neither would do. The first key may be lost, or may still be
+// read once PTT is back. A line, Home and End name the place, so both end on the
+// page wanted; a second PageDown or PageUp would skip a page of a PTT that reads
+// both. `endLine`: the last line loaded from the top; `tailStartLine` and
+// `tailEndLine`: those of the part read from the end.
+export function askAgain({ keys, endLine, tailStartLine, tailEndLine, pageRows }) {
+  if (keys === PAGE_UP) return tailStartLine == null ? null : { line: Math.max(1, tailStartLine - pageRows) };
+  if (keys !== PAGE_DOWN) {
+    const seek = /^:(\d+)\r$/.exec(keys);
+    return seek ? { line: Number(seek[1]) } : keys ? { keys } : null;
+  }
+  const line = tailEndLine ?? endLine;
+  return line >= 1 ? { line } : null;
 }
 
 // 反向讀取：wrap 缺口每個 tail 起點最多重新對準幾次（見 nextReverseReadDecision）。
@@ -306,9 +275,9 @@ export const REVERSE_RESEEK_MAX = 3;
 
 // debugRecorder `easyReading.reverse` 的送鍵事件名稱。
 const REVERSE_KEY_NAMES = {
-  '\x1b[4~': 'sendEnd',
-  '\x1b[5~': 'sendPageUp',
-  '\x1b[6~': 'sendPageDown'
+  [END]: 'sendEnd',
+  [PAGE_UP]: 'sendPageUp',
+  [PAGE_DOWN]: 'sendPageDown'
 };
 
 // 反向讀取（End）的純決策。docs/easy-reading.md「反向讀取」；協定依據 pmore.c：
@@ -321,7 +290,7 @@ const REVERSE_KEY_NAMES = {
 //        用 goto-line（`:N`，同 _healAtLine）重新對準，每個 S_t 最多 REVERSE_RESEEK_MAX 次。
 //
 // 交易模型與 forward 相同（單一 in-flight、ack＝簽章改變、stamp-after-send），所以先過
-// inFlightGate。`accumulated`＝這個畫面已經進過 accumulatePageLines（它的簽章等於
+// 「還在等」這一關。`accumulated`＝這個畫面已經進過 accumulatePageLines（它的簽章等於
 // view._lastAccumulatedSig）：決策一律建立在「累積狀態已反映這個畫面」之上。
 //
 // 輸入的 tail 事實來自 term_view._reverse；`result`＝它結束的方式（view._reverse 已清）：
@@ -329,55 +298,52 @@ const REVERSE_KEY_NAMES = {
 //              pagePercent===100 都假設指標在文末），然後 done
 //   'joined' / 'dropped' ⇒ cancel（回 forward：前者照常往下讀，後者什麼都不剩）
 //
-// 回傳 action：none | wait | retry | giveup | cancel | done | abort |
+// 回傳 action：none | wait | cancel | done | abort |
 //   send（keys 帶在 keys 欄位：End／PgUp／PgDn）| goto（line；reseek 旗標表示消耗重新
 //   對準額度）
 export function nextReverseReadDecision({
   enabled, functionMode, complete, isStatusRow, sig, accumulated,
   statusStart, statusEnd, pagePercent, pageRows,
   phase, result, headEndLine, tailStartLine, tailEndLine, tailComplete,
-  inFlightSig, retries, recovery, sinceSentMs, graceMs, reseeks
+  inFlightSig, reseeks
 }) {
-  const keep = { action: 'none', inFlightSig, retries };
   if (!enabled || functionMode || !complete || !isStatusRow || sig == null)
-    return keep;
-  const gate = inFlightGate({ sig, inFlightSig, retries, recovery, sinceSentMs, graceMs });
-  if (gate) return { action: gate.action, inFlightSig, retries: gate.retries };
-  if (!accumulated) return keep;
-  const free = { inFlightSig: null, retries: 0 };
+    return { action: 'none' };
+  if (sig === inFlightSig) return { action: 'wait' };
+  if (!accumulated) return { action: 'none' };
   if (phase === 'requested') {
     // 在途的 PageDown 已回來、也接進 head 了。剛好讀完 ⇒ 沒有反向的必要。
-    if (pagePercent >= 100) return { action: 'cancel', ...free };
-    return { action: 'send', keys: '\x1b[4~', begin: true, inFlightSig: sig, retries: 0 };
+    if (pagePercent >= 100) return { action: 'cancel' };
+    return { action: 'send', keys: END, begin: true };
   }
   if (result === 'stitched') {
-    if (pagePercent >= 100) return { action: 'done', ...free };
-    return { action: 'send', keys: '\x1b[4~', inFlightSig: sig, retries: 0 };
+    if (pagePercent >= 100) return { action: 'done' };
+    return { action: 'send', keys: END };
   }
-  if (result) return { action: 'cancel', ...free };
+  if (result) return { action: 'cancel' };
   // End 已回應卻什麼都沒建立（落地頁不在 head 之後）：不該發生，放棄反向。
-  if (tailStartLine == null) return { action: 'abort', ...free };
-  const send = (keys) => ({ action: 'send', keys, inFlightSig: sig, retries: 0 });
+  if (tailStartLine == null) return { action: 'abort' };
+  const send = (keys) => ({ action: 'send', keys });
   const goto = (line, reseek) =>
     line === statusStart || line < 1
-      ? { action: 'abort', ...free }   // 落地簽章不會變 ⇒ 等不到 ack
-      : { action: 'goto', line, reseek: !!reseek, inFlightSig: sig, retries: 0 };
+      ? { action: 'abort' }   // 落地簽章不會變 ⇒ 等不到 ack
+      : { action: 'goto', line, reseek: !!reseek };
   if (!tailComplete) {
     // 往下補 tail（End 落地 <100%）。指標在 tail 尾端 ⇒ PageDown；否則拉回尾端。
-    if (statusEnd === tailEndLine) return send('\x1b[6~');
+    if (statusEnd === tailEndLine) return send(PAGE_DOWN);
     return goto(tailEndLine, false);
   }
   // 往上讀。指標就停在 tail 的第一頁 ⇒ PgUp（S==1 絕不送：接合條件是 S_t ≤ H_E，而
   // head 一定含第 1 行，走到這裡還是 1 代表狀態壞了）。
   if (statusStart === tailStartLine)
-    return statusStart > 1 ? send('\x1b[5~') : { action: 'abort', ...free };
+    return statusStart > 1 ? send(PAGE_UP) : { action: 'abort' };
   // wrap 缺口：落地頁在 tail 之上、卻沒碰到 S_t（E' < S_t，缺了中間幾行）。把落地點往
   // 下挪「差了幾行」，最多挪到 S_t-1（該行一開頭就顯示 ⇒ 下一行 S_t 一定在畫面內，
   // 除非一行 wrap 超過一整頁）。
   if (statusStart < tailStartLine && statusEnd < tailStartLine) {
-    if (reseeks >= REVERSE_RESEEK_MAX) return { action: 'abort', ...free };
+    if (reseeks >= REVERSE_RESEEK_MAX) return { action: 'abort' };
     const line = Math.min(tailStartLine - 1, statusStart + (tailStartLine - statusEnd));
-    return line > statusStart ? goto(line, true) : { action: 'abort', ...free };
+    return line > statusStart ? goto(line, true) : { action: 'abort' };
   }
   // 指標在別處（剛補完 tail 停在文末、functionMode 裡被移動過…）⇒ 直接跳到「tail 上面
   // 那一頁」的起點，落地頁的結尾正好是 S_t（與 PgUp 同形，重疊一行）。
@@ -440,29 +406,21 @@ export function EasyReading(core, view, termBuf) {
   this.easyReadingReachedPageEnd = false;
   this.sendCommandAfterUpdate = '';
   this.ignoreOneUpdate = false;
-  // Auto-paging transaction state (see nextPageDownDecision). _inFlightSig = the page
-  // signature ("第 a~b 行" range) we issued the outstanding PageDown FROM, or null when
-  // idle; the response is acked by the signature CHANGING. BOTH the fast path
+  // The one key asked of PTT for this article (see _ask, nextPageDownDecision).
+  // _inFlightSig = the page signature ("第 a~b 行" range) it was sent FROM, or null
+  // when none is out; the answer is the signature CHANGING. BOTH the fast path
   // (_onViewUpdated) and the settle recovery (_onScreenSettled) go through it, so a
   // duplicate PageDown — which pttbbs' typeahead skip turns into a permanently lost
   // page (P4) — is impossible. Reset per article (enterEasyReading / leaveCurrentPost).
   this._inFlightSig = null;
-  this._pageDownRetries = 0;
-  // The exact bytes of the outstanding request, and when they went out. The watchdog
-  // re-sends _inFlightKeys (never the caller's keys — the transaction may be a gap
-  // heal, not a PageDown), and sinceSentMs is the ONLY evidence that a key was lost;
-  // see nextPageDownDecision. The send time is on performance.now(): a wall-clock
-  // correction (Date.now() jumped +8.7s on a loaded WSL host) would otherwise read
-  // as a lost key, and the re-send leaves two keys on the wire for the rest of the
-  // read (#23; same clock rule as list_session's resume probe).
+  // Its exact bytes: a page, a gap heal (':N\r'), End or Home.
   this._inFlightKeys = null;
-  this._inFlightSentAt = null;
-  // Send-anchored recovery timer. term_buf's settle timer is re-armed only by SERVER
-  // activity (term_buf.notify → _armSettleTimer), so a key that PTT never answered
-  // produces no further settle at all — grace-gating the settle path without this
-  // would turn a false retry into a permanent stall.
-  this._watchdogTimer = null;
-  this._watchdogSig = null;
+  // The wait for its answer ({ cancel }), which only PTT's silence ends
+  // (_answerSilent), and what came of that: 'told', the reader was told and reads
+  // on with a refresh, or 'quiet', another operation has the screen or the line and
+  // the page is asked for again after it (readOn). null while nothing is stopped.
+  this._awaiting = null;
+  this._stopped = null;
   // 被 _wireBusy 延後的那一次自動翻頁請求（bytes），等 onWireIdle 補送。這不是
   // 「已送出」的 in-flight，所以刻意跟 _inFlightKeys 分開放。per-article：
   // _resetPagingState 會清掉它。
@@ -757,13 +715,10 @@ EasyReading.prototype._readArticleKey = function() {
 
 // One clean auto-paging transaction per ARTICLE. Every field here is per-post state
 // that MUST NOT survive into the next article:
-//   _inFlightSig        — the page signature is NOT unique across articles: every
-//                         article's first page is "1~22". A leftover "1~22" makes the
-//                         next article's first page look like "the response we are
-//                         still waiting for" ⇒ 'wait' forever on the fast path,
-//                         'giveup' forever on the settle path ⇒ stuck on page 1.
-//   _pageDownRetries    — a spent retry budget would carry the giveup into the next
-//                         article as well.
+//   the key asked (_dropAsk) — the page signature is NOT unique across articles:
+//                         every article's first page is "1~22". A leftover "1~22"
+//                         makes the next article's first page look like "the answer we
+//                         are still waiting for" ⇒ 'wait' forever ⇒ stuck on page 1.
 //   easyReadingReachedPageEnd — set once an article is read to the bottom
 //                         (pagePercent 100); it used to veto the whole settle recovery
 //                         for the NEXT article, which is the "很容易卡在第一頁" report.
@@ -774,14 +729,10 @@ EasyReading.prototype._readArticleKey = function() {
 EasyReading.prototype._resetPagingState = function() {
   this.sendCommandAfterUpdate = '';
   this.easyReadingReachedPageEnd = false;
-  this._inFlightSig = null;
-  this._pageDownRetries = 0;
-  this._inFlightKeys = null;
-  this._inFlightSentAt = null;
+  this._dropAsk();
   // 待補送的鍵是「這一篇」的：跨文章帶過去就是在新文章上憑空多送一次 PageDown
   // （P4 重複送鍵）。與 _pendingScrollRestore / _pendingEnableOnArticle 同規。
   this._deferredPageDownKeys = null;
-  this._clearWatchdog();
   this._healGotoCount = 0;
   this._healHomeUsed = false;
   this._termBuf.easyReadingHealInFlight = false;
@@ -807,201 +758,211 @@ EasyReading.prototype._resetPagingState = function() {
   this._core?.articleResize?.cancel();
 };
 
-// Arm the recovery timer for the outstanding request. _watchdogSig is the identity
-// guard: if the answer arrives inside the grace the transaction has already moved on to
-// another page, and a timer that fired anyway would send a second key on top of an
-// in-flight repaint — exactly the P4 duplicate this whole transaction exists to prevent.
-EasyReading.prototype._armWatchdog = function() {
-  this._clearWatchdog();
-  this._watchdogSig = this._inFlightSig;
-  this._watchdogTimer = setTimeout(() => {
-    this._watchdogTimer = null;
-    if (this._inFlightSig == null || this._inFlightSig !== this._watchdogSig)
-      return;  // answered (or reset) in the meantime — nothing to recover
-    this._maybeSendPageDown(this._inFlightKeys, /* recovery */ true);
-  }, PAGE_DOWN_GRACE_MS + 20);
+// Sends `keys` for the article and waits for PTT to answer them, a page other than
+// `sig` (the page shown). Returns whether they went out: nothing is noted of keys
+// that did not (stamp-after-send).
+EasyReading.prototype._ask = function(keys, sig = this._currentPageSignature()) {
+  if (!this._send(keys)) return false;
+  this._noteAsked(keys, sig);
+  return true;
 };
 
-EasyReading.prototype._clearWatchdog = function() {
-  if (this._watchdogTimer != null) {
-    clearTimeout(this._watchdogTimer);
-    this._watchdogTimer = null;
+EasyReading.prototype._noteAsked = function(keys, sig) {
+  this._dropAsk();
+  this._inFlightSig = sig;
+  this._inFlightKeys = keys;
+  this._awaiting = {
+    cancel: this._core.pttLine?.whenSilent(() => this._answerSilent(), { step: 'read-on' })
+  };
+};
+
+// No key is out any more: answered for good, or its article is gone.
+EasyReading.prototype._dropAsk = function() {
+  this._awaiting?.cancel?.();
+  this._awaiting = null;
+  this._stopped = null;
+  this._inFlightSig = null;
+  this._inFlightKeys = null;
+};
+
+// PTT shows a whole page other than the one the key was sent from.
+EasyReading.prototype._answered = function() {
+  const sig = this._currentPageSignature();
+  return this._inFlightSig == null ||
+    (sig != null && sig !== this._inFlightSig && this._cursorParked());
+};
+
+// P6: the cursor is parked at (rows-1, cols-1) only at the end of a full response.
+EasyReading.prototype._cursorParked = function() {
+  const buf = this._termBuf;
+  return buf.cur_y === buf.rows - 1 && buf.cur_x === buf.cols - 1;
+};
+
+// PTT has sent nothing at all since the key, or since its last byte, for as long as
+// any wait lasts (ptt_line.SILENCE_MS). Reading stops with one message; what is loaded
+// stays. _inFlightSig stays too, so the page shown again does not ask by itself, while
+// the answer, should it still come, reads on. Returns false when nothing was given up
+// (ptt_line.whenSilent).
+EasyReading.prototype._answerSilent = function() {
+  const core = this._core;
+  this._awaiting = null;
+  // Answered, or another page than an article's is on screen (a goto-line's prompt
+  // may cover the status row).
+  const seeking = this._termBuf.easyReadingHealInFlight;
+  this._termBuf.easyReadingHealInFlight = false;
+  if (this._answered() || (!seeking && !this._functionMode && this._termBuf.pageState !== 3)) return false;
+  if (core.articleResize?.pending && !this._reverse) {
+    // A resize waits for this page: it opens the article again instead.
+    const { _inFlightSig: sig, _inFlightKeys: keys } = this;
+    this._dropAsk();
+    if (core.articleResize.pump() || core.articleResize.pending) return false;
+    this._inFlightSig = sig;
+    this._inFlightKeys = keys;
   }
-  this._watchdogSig = null;
+  if (!this._enabled || this._functionMode || core.connectState === 2 || leavingArticle(core) ||
+      this._wireBusy() || core.listResize?.active) {
+    // What has the screen or the line speaks for itself, and wakes reading after it.
+    this._stopped = 'quiet';
+    this._deferredPageDownKeys = PAGE_DOWN;
+    return false;
+  }
+  this._stopped = 'told';
+  this._view?.flashListHint?.(i18n('easyReading_silent'), 4000, HINT_ERROR);
+};
+
+// What asks PTT again once reading has stopped (askAgain), or null.
+EasyReading.prototype._askAgain = function() {
+  const tail = this._reverse?.phase === 'running' ? this._view?._reverse : null;
+  return this._stopped && askAgain({
+    keys: this._inFlightKeys,
+    endLine: this._view?._accEndRow,
+    tailStartLine: tail?.tailStartLine,
+    tailEndLine: tail?.tailEndLine,
+    pageRows: this._termBuf.rows - 2
+  });
+};
+
+// Whether the reader was told that PTT went silent on this article, and a refresh
+// reads on from there (screen_refresh.js).
+EasyReading.prototype.readingStopped = function() {
+  return this._stopped === 'told' && !!this._enabled && !this._functionMode && !!this._askAgain();
+};
+
+// Reads on where PTT went silent. Returns whether PTT was asked.
+EasyReading.prototype.readOn = function() {
+  const again = this._askAgain();
+  if (!again || !this._enabled || this._functionMode) return false;
+  // Still the page the first key was sent from: that is what an answer changes.
+  const sig = this._inFlightSig;
+  return again.keys ? this._ask(again.keys, sig) : this._seekLine(again.line, sig);
+};
+
+// The page PTT has been asked for and has not shown yet, or null.
+EasyReading.prototype.textAsked = function() {
+  return this._answered() ? null : this._awaiting;
+};
+
+// Whether the reader waits for that page (slow_hint.js): at the end of what is
+// loaded, on the way back to a line further down, or on the way to the article's end.
+EasyReading.prototype.waitsForText = function() {
+  if (!this._enabled || !this.startedEasyReading || this._functionMode ||
+      leavingArticle(this._core) || !this.textAsked()) return false;
+  if (this._pendingScrollRestore) return true;
+  if (this._reverse) return !this._view._reverse?.tailComplete;
+  const { mainDisplay: shown, chh } = this._view;
+  return !!shown && shown.scrollHeight - shown.clientHeight - shown.scrollTop <= chh;
 };
 
 // Single gate every auto page-down goes through — both the per-frame fast path
 // (_onViewUpdated) and the settle recovery (_onScreenSettled). Gathers the facts,
 // runs the pure nextPageDownDecision, writes the resulting transaction state back and
 // sends at most one key. See nextPageDownDecision for the pmore invariants behind it.
-EasyReading.prototype._maybeSendPageDown = function(keys, recovery) {
+EasyReading.prototype._maybeSendPageDown = function(keys) {
   if (this._core?.listResize?.active) return 'blocked';
   // Not postponed again: the page it was for is being left.
   if (leavingArticle(this._core)) {
     this._deferredPageDownKeys = null;
-    this._clearWatchdog();
     return 'left';
   }
   if (this._core.articleResize?.pump()) return 'blocked';
-  if (this._core.articleResize?.pending && !this._reverse &&
-      (!recovery || this._inFlightSig == null || this._currentPageSignature() !== this._inFlightSig)) {
-    // Keep only recovery of an already-sent command alive while a resize
-    // waits. Its response must be accumulated before another key is sent.
-    this._deferredPageDownKeys = keys || this._inFlightKeys || '\x1b[6~';
+  if (this._core.articleResize?.pending && !this._reverse) {
+    // The page asked for is accumulated before the resize takes the line.
+    this._deferredPageDownKeys = keys || PAGE_DOWN;
     return 'blocked';
   }
   // 線路上有別人的交易：這一次請求**延後**，不是丟棄。決策連跑都不跑，所以
-  // _inFlightSig／_inFlightSentAt／_pageDownRetries 全部原封不動，也不上膛 watchdog
-  // ——留下一筆「送出去了」的假紀錄正是 620ms 死時間與 giveup 的來源（見 onWireIdle）。
+  // 不會留下一筆「送出去了」的假紀錄：它會讓這一頁一直等一個沒人問過的回應（見
+  // onWireIdle）。
   if (this._wireBusy()) {
-    this._deferredPageDownKeys = keys || this._inFlightKeys || '\x1b[6~';
+    this._deferredPageDownKeys = keys || PAGE_DOWN;
     this._core.debugRecorder?.log('easyReading.pageDown', {
       action: 'blocked',
-      recovery: !!recovery,
       navActive: !!this._core.aidNavigation?.active,
       inFlightKind: this._core.commandQueue?.inFlightKind || null
     });
     return 'blocked';
   }
   // 反向讀取（End）接管翻頁：同一個 choke point ⇒ 延後補送、stamp-after-send、
-  // watchdog 重送 _inFlightKeys、onWireIdle 全部原樣沿用。
+  // onWireIdle 全部原樣沿用。
   if (this._reverse)
-    return this._maybeSendReverse(recovery);
+    return this._askedAgain(this._maybeSendReverse());
   const status = this._currentPageStatus();
-  const sinceSentMs = this._inFlightSentAt == null
-    ? null : performance.now() - this._inFlightSentAt;
+  const sig = statusSignature(status);
   const d = nextPageDownDecision({
     enabled: this._enabled,
     functionMode: this._functionMode,
-    // P6: the cursor is parked at (rows-1, cols-1) only at the end of a full response.
-    complete: this._termBuf.cur_y === this._termBuf.rows - 1 &&
-              this._termBuf.cur_x === this._termBuf.cols - 1,
+    complete: this._cursorParked(),
     isStatusRow: !!status,
     pagePercent: status ? status.pagePercent : null,
-    sig: statusSignature(status),
-    inFlightSig: this._inFlightSig,
-    retries: this._pageDownRetries,
-    recovery: !!recovery,
-    sinceSentMs: sinceSentMs,
-    graceMs: PAGE_DOWN_GRACE_MS
+    sig,
+    inFlightSig: this._inFlightSig
   });
   if (d.action === 'none')
     return d.action;
-  // Record the transaction's turning points. Without this, every way the auto-paging
-  // can stall looks the same in a debug capture — "not a single send event after the
-  // article opened" — and there is no way to tell a spent retry budget from a stale
-  // reachedPageEnd. 'send'/'wait' are left out: one is visible as the send event
-  // itself, the other fires on every frame.
-  if (d.action !== 'send' && d.action !== 'wait') {
+  this.easyReadingReachedPageEnd = d.reachedPageEnd;
+  if (d.action === 'done') {
     this._core.debugRecorder?.log('easyReading.pageDown', {
-      action: d.action,
-      recovery: !!recovery,
-      sig: statusSignature(status),
-      // state BEFORE the decision is applied — that is what explains the action
-      wasInFlightSig: this._inFlightSig,
-      wasRetries: this._pageDownRetries,
-      // The field that makes a recurrence self-diagnosing: a `retry` with a small
-      // sinceSentMs is the false-retry bug, a large one is a genuinely lost key.
-      sinceSentMs: sinceSentMs
+      action: d.action, sig, wasInFlightSig: this._inFlightSig
     });
-  }
-  const sends = d.action === 'send' || d.action === 'retry';
-  if (sends) {
-    // A retry re-sends the ORIGINAL bytes, never the caller's: the outstanding request
-    // may be a gap heal (':N\r'), and the watchdog has no idea what it is recovering.
-    const bytes = d.action === 'retry' ? (this._inFlightKeys || keys) : keys;
-    // ---- stamp-after-send（2026-09-20，防第 3 次復發）----
-    // 交易狀態是 **commit**，不是樂觀寫入：`_send` 回 false ＝ bytes 從來沒上線，
-    // 處置必須與本函式開頭的 `_wireBusy()` 早退**逐項相同**（存待補送、三件套一格
-    // 都不動、不上膛 watchdog）。
-    //
-    // 為什麼非這樣不可：a3aaa6e 只把 `_wireBusy()` 搬到最前面，沒有防住「`_send`
-    // 下游有別人吞掉」。78c276a 就在下游加了一道（`adoptUserBytes`），於是同一個
-    // 620ms 死時間原封回來 —— 而且假紀錄還會燒掉 `PAGE_DOWN_MAX_RETRIES`=1 的唯一
-    // 額度，再撞一次就 `giveup`（整篇停在第一頁）。
-    //
-    // 通則：**任何掛在送出下游的閘門，對機器狀態機而言都是「送出失敗」，呼叫端必須
-    // 看回傳值。** 這樣下一次有人在線路出口加東西，最壞只是「等下一次 idle 補送」。
-    //
-    // ⚠️ `d.retries`／`d.inFlightSig` 的寫回必須在這之後：`retry` 分支的 `d.retries`
-    // 已經 +1，送失敗時寫回去就是憑空消耗額度。
-    if (!this._send(bytes)) {
-      this._deferredPageDownKeys = bytes;
-      this._core.debugRecorder?.log('easyReading.pageDown', {
-        action: 'sendFailed',
-        decided: d.action,
-        recovery: !!recovery,
-        sig: statusSignature(status),
-        wasInFlightSig: this._inFlightSig,
-        wasRetries: this._pageDownRetries
-      });
-      return 'blocked';
-    }
-    this._inFlightKeys = bytes;
-    this._inFlightSentAt = performance.now();
-  }
-  // 單一 commit 點（刻意不複製成兩份：這三行漂移過一次就是整個交易機制失效）。
-  this._inFlightSig = d.inFlightSig;
-  this._pageDownRetries = d.retries;
-  if (d.reachedPageEnd !== undefined)
-    this.easyReadingReachedPageEnd = d.reachedPageEnd;
-  if (sends) {
-    this._armWatchdog(); // 讀 _inFlightSig ⇒ 必須在上面那行之後
-  } else if (d.action === 'done' || d.action === 'giveup') {
-    this._clearWatchdog();
-    // Bounded escape for a seek PTT never answered: without this the heal gate would
-    // stay up forever and the settle teardown could never run again.
+    this._dropAsk();
     this._termBuf.easyReadingHealInFlight = false;
   }
-  if (d.action === 'giveup' && this._core.articleResize?.pending) {
-    // The unanswered request is now retired. Let the bounded reopen own the
-    // next key rather than leaving a resize waiting for an abandoned signature.
-    this._inFlightSig = null;
-    this._inFlightKeys = null;
-    this._core.articleResize.pump();
+  // ---- stamp-after-send（2026-09-20，防第 3 次復發）----
+  // 交易狀態是 **commit**，不是樂觀寫入：`_send` 回 false ＝ bytes 從來沒上線，
+  // 處置必須與本函式開頭的 `_wireBusy()` 早退相同（存待補送，其餘一格都不動）。
+  //
+  // 為什麼非這樣不可：a3aaa6e 只把 `_wireBusy()` 搬到最前面，沒有防住「`_send`
+  // 下游有別人吞掉」。78c276a 就在下游加了一道（`adoptUserBytes`），於是每篇文章
+  // 都停在第一頁等一個從沒問過的回應。
+  //
+  // 通則：**任何掛在送出下游的閘門，對機器狀態機而言都是「送出失敗」，呼叫端必須
+  // 看回傳值。** 這樣下一次有人在線路出口加東西，最壞只是「等下一次 idle 補送」。
+  if (d.action === 'send' && !this._ask(keys || PAGE_DOWN, sig)) {
+    this._deferredPageDownKeys = keys || PAGE_DOWN;
+    this._core.debugRecorder?.log('easyReading.pageDown', {
+      action: 'sendFailed', sig, wasInFlightSig: this._inFlightSig
+    });
+    return 'blocked';
   }
-  return d.action;
+  return this._askedAgain(d.action);
 };
 
-// User-driven rescue for a stalled auto-paging transaction, wired to PageDown (key and
-// mouse) when the accumulated page cannot scroll any further. Auto-paging is supposed
-// to be invisible, but every failure mode of it looks identical to the user — the long
-// page just stops growing and PgDn does nothing at all. Clearing the transaction and
-// re-issuing is safe here by the same argument as the settle retry: this runs from a
-// user keypress, long after PTT flushed its response, so there is no in-flight repaint
-// for the key to be swallowed by (P4). Does nothing once the status row says 100%
-// (pmore answers a PageDown at the bottom with silence anyway, P3).
+// Reading stopped quietly ('quiet'), and what had the screen or the line is over:
+// the page shown still waits for its answer, so PTT is asked again.
+EasyReading.prototype._askedAgain = function(action) {
+  if (action !== 'wait' || this._stopped !== 'quiet' || !this.readOn()) return action;
+  return 'send';
+};
+
+// PageDown (key and mouse) when the accumulated page cannot scroll any further and the
+// article is not all loaded. A page still on its way is not asked for twice. One PTT
+// went silent on is asked for again, and one never asked for (a missed trigger) is
+// asked for now. Does nothing at 100% (P3).
 EasyReading.prototype._kickPageDown = function() {
-  // 反向讀取中：PTT 的指標本來就在文章中段（pagePercent < 100 是常態），送 PageDown
-  // 只會打亂 tail。而且反向時讀者**本來就停在底部**（tail 是文末），在底部按 PgDn
-  // 是常態、不代表卡住 ⇒ 不可以像 forward 那樣無條件清交易重送（在途的 PgUp 還沒
-  // 回來就再送一個 ＝ P4）。只在交易已經超過 grace（等同 giveup）時補一次額度，其餘
-  // 交給 inFlightGate 判斷（未過 grace ⇒ wait）。
-  if (this._reverse) {
-    const since = this._inFlightSentAt == null ? null : performance.now() - this._inFlightSentAt;
-    if (since == null || since >= PAGE_DOWN_GRACE_MS) {
-      this._core.debugRecorder?.log('easyReading.reverse', {
-        action: 'kick', inFlightSig: this._inFlightSig, retries: this._pageDownRetries,
-        sinceSentMs: since
-      });
-      this._pageDownRetries = 0;
-    }
-    this._maybeSendPageDown(null, /* recovery */ true);
-    return;
-  }
-  const status = this._currentPageStatus();
-  if (!status || status.pagePercent >= 100)
-    return;
   this._core.debugRecorder?.log('easyReading.pageDownKick', {
-    sig: statusSignature(status),
-    inFlightSig: this._inFlightSig,
-    retries: this._pageDownRetries
+    sig: this._currentPageSignature(), inFlightSig: this._inFlightSig, stopped: this._stopped
   });
-  this._inFlightSig = null;
-  this._pageDownRetries = 0;
-  this._inFlightSentAt = null;  // user-driven: the grace has nothing to measure against
-  this._clearWatchdog();
-  this._maybeSendPageDown('\x1b[6~', /* recovery */ true);
+  if (!this.readOn()) this._maybeSendPageDown(PAGE_DOWN);
 };
 
 // ---- 反向讀取（End）----
@@ -1035,28 +996,25 @@ EasyReading.prototype._requestReverse = function() {
   });
   if (this._view.flashListHint)
     this._view.flashListHint(String(i18n('hint_easyReadingReverse') || ''), 2500);
-  // 從按鍵觸發 ⇒ 不是 recovery：若有 PageDown 在途，決策回 wait，等它的回應（或它
-  // 自己的 watchdog）再推下一步 —— 同時只有一個鍵在線上（P4）。
-  this._maybeSendPageDown(null, /* recovery */ false);
+  // 若有 PageDown 在途，決策回 wait，等它的回應再推下一步 —— 同時只有一個鍵在線上
+  // （P4）。PTT 沒回應而停下來的那一頁先補問，回來之後才送 End。
+  if (!this.readOn()) this._maybeSendPageDown(null);
   return true;
 };
 
 // 反向讀取的單一出口（由 _maybeSendPageDown 轉進來，因此已經過 _wireBusy）。決策在純
 // 函式 nextReverseReadDecision，這裡只收集事實、寫回交易狀態、送至多一個鍵。
-EasyReading.prototype._maybeSendReverse = function(recovery) {
+EasyReading.prototype._maybeSendReverse = function() {
   const rv = this._reverse;
   const view = this._view;
   const vr = view ? view._reverse : null;
   const status = this._currentPageStatus();
   const sig = statusSignature(status);
-  const sinceSentMs = this._inFlightSentAt == null
-    ? null : performance.now() - this._inFlightSentAt;
   const tailStart = vr ? vr.tailStartLine : null;
   const d = nextReverseReadDecision({
     enabled: this._enabled,
     functionMode: this._functionMode,
-    complete: this._termBuf.cur_y === this._termBuf.rows - 1 &&
-              this._termBuf.cur_x === this._termBuf.cols - 1,
+    complete: this._cursorParked(),
     isStatusRow: !!status,
     sig: sig,
     accumulated: !!view && sig != null && view._lastAccumulatedSig === sig,
@@ -1071,44 +1029,21 @@ EasyReading.prototype._maybeSendReverse = function(recovery) {
     tailEndLine: vr ? vr.tailEndLine : null,
     tailComplete: vr ? vr.tailComplete : false,
     inFlightSig: this._inFlightSig,
-    retries: this._pageDownRetries,
-    recovery: !!recovery,
-    sinceSentMs: sinceSentMs,
-    graceMs: PAGE_DOWN_GRACE_MS,
     reseeks: rv.reseekFor === tailStart ? rv.reseeks : 0
   });
   if (d.action === 'none' || d.action === 'wait')
     return d.action;
   this._core.debugRecorder?.log('easyReading.reverse', {
     action: d.action === 'send' ? (REVERSE_KEY_NAMES[d.keys] || 'send') : d.action,
-    recovery: !!recovery,
     sig: sig,
     line: d.line,
     headEndLine: vr ? vr.headEndLine : null,
     tailStartLine: tailStart,
     tailEndLine: vr ? vr.tailEndLine : null,
     result: vr ? null : (view && view._reverseResult),
-    wasInFlightSig: this._inFlightSig,
-    wasRetries: this._pageDownRetries,
-    sinceSentMs: sinceSentMs
+    wasInFlightSig: this._inFlightSig
   });
   switch (d.action) {
-    case 'retry': {
-      const bytes = this._inFlightKeys;
-      if (!bytes || !this._send(bytes)) {
-        this._deferredPageDownKeys = bytes || '\x1b[6~';
-        return 'blocked';
-      }
-      this._inFlightSentAt = performance.now();
-      this._pageDownRetries = d.retries;
-      this._armWatchdog();
-      return d.action;
-    }
-    case 'giveup':
-      this._pageDownRetries = d.retries;
-      this._clearWatchdog();
-      this._termBuf.easyReadingHealInFlight = false;
-      return d.action;
     case 'cancel':
     case 'done':
       this._endReverse(d.action);
@@ -1120,7 +1055,7 @@ EasyReading.prototype._maybeSendReverse = function(recovery) {
       // _seekLine 自帶 stamp-after-send 與 heal 閘門（「跳至此行:」提示幀可能讓
       // pageState 掉出 3，見那裡的註解）。送不出去 ⇒ 留一個待補送的觸發，等 idle。
       if (!this._seekLine(d.line)) {
-        this._deferredPageDownKeys = '\x1b[6~';
+        this._deferredPageDownKeys = PAGE_DOWN;
         return 'blocked';
       }
       if (d.reseek) {
@@ -1130,7 +1065,7 @@ EasyReading.prototype._maybeSendReverse = function(recovery) {
       return d.action;
     case 'send': {
       // stamp-after-send（同 _maybeSendPageDown）：送不出去就什麼都不寫。
-      if (!this._send(d.keys)) {
+      if (!this._ask(d.keys, sig)) {
         this._deferredPageDownKeys = d.keys;
         return 'blocked';
       }
@@ -1140,11 +1075,6 @@ EasyReading.prototype._maybeSendReverse = function(recovery) {
         view.beginReverse();
         rv.phase = 'running';
       }
-      this._inFlightSig = d.inFlightSig;
-      this._inFlightKeys = d.keys;
-      this._inFlightSentAt = performance.now();
-      this._pageDownRetries = 0;
-      this._armWatchdog();
       return d.action;
     }
   }
@@ -1157,15 +1087,13 @@ EasyReading.prototype._endReverse = function(action) {
   this._reverse = null;
   if (this._view && typeof this._view.clearReverse === 'function')
     this._view.clearReverse('dropped');
-  this._inFlightSig = null;
-  this._pageDownRetries = 0;
-  this._clearWatchdog();
+  this._dropAsk();
   this._termBuf.easyReadingHealInFlight = false;
   if (action === 'done') {
     this.easyReadingReachedPageEnd = true;
     return;
   }
-  this._maybeSendPageDown('\x1b[6~', /* recovery */ false);
+  this._maybeSendPageDown(PAGE_DOWN);
 };
 
 // 放棄反向讀取：丟掉 tail，把 PTT 的指標拉回 head 尾（goto，落地與 _healAtLine 同形
@@ -1175,9 +1103,7 @@ EasyReading.prototype._abortReverse = function() {
   const headEnd = view && view._reverse ? view._reverse.headEndLine : null;
   this._reverse = null;
   if (view && typeof view.abortReverse === 'function') view.abortReverse();
-  this._inFlightSig = null;
-  this._pageDownRetries = 0;
-  this._clearWatchdog();
+  this._dropAsk();
   this._termBuf.easyReadingHealInFlight = false;
   // 刻意不 _forceRepaint：此刻畫面停在 tail 某處，以 H_E 為基準重跑 accumulate 會判成
   // forward 的 'gap' 而啟動缺頁自癒，與下面這個 goto 疊送。畫面由 goto 的落地幀重畫。
@@ -1207,12 +1133,12 @@ EasyReading.prototype._followReverseBottom = function() {
 EasyReading.prototype._healGap = function() {
   // 線路上有別人的交易：整個自癒延後到下一次 settle（旗標刻意還沒清）。不能往下走
   // 的理由是 _healFromTop 會先清掉 pageLines 才送 Home——被 _send 的閘門吞掉就只剩
-  // 一片空白畫面，而它沒有 watchdog 兜底。
+  // 一片空白畫面，而且沒有東西會再把它要回來。
   if (this._wireBusy())
     return;
   this._termBuf.easyReadingGapDetected = false;
   // Never stack heals: the outstanding one either lands (accumulatePageLines clears
-  // easyReadingHealInFlight on the append) or the watchdog gives up on it.
+  // easyReadingHealInFlight on the append) or PTT's silence ends it.
   if (this._termBuf.easyReadingHealInFlight) {
     this._core.debugRecorder?.log('easyReading.gapHeal', { mode: 'busy' });
     return;
@@ -1337,7 +1263,7 @@ EasyReading.prototype._realignAfterSeek = function() {
 
 // 送 pmore goto-line（`:N\r`）當成一筆 in-flight 交易。回傳 byte 有沒有真的上線；
 // 送不出去時交易狀態一格都不寫（stamp-after-send）。_healAtLine／_realignAfterSeek 共用。
-EasyReading.prototype._seekLine = function(line) {
+EasyReading.prototype._seekLine = function(line, sig = this._currentPageSignature()) {
   // Two separate gates, both needed while the prompt row is up. Upstream pmore draws
   // 「跳至此行: 」 on b_lines-1 and leaves the status row alone (pmore.c#pmore_do_goto,
   // pinned by tests/unit/ptt_src_screens.test.js), and the prompt frame's cursor sits in
@@ -1353,27 +1279,21 @@ EasyReading.prototype._seekLine = function(line) {
   //     `pageState !== 3 → teardown` calls hideEasyReadingOverlays(), which empties
   //     pageLines outright.
   this._termBuf.easyReadingHealInFlight = true;
-  // The seek is a transaction like any page-down: ack = the signature changing, and the
-  // watchdog re-sends _inFlightKeys if PTT never answers. Without this the paging
-  // machine would see the next complete frame with inFlightSig null and fire a
+  // The seek is a transaction like any page-down: ack = the signature changing. Without
+  // this the paging machine would see the next complete frame with inFlightSig null and fire a
   // PageDown on top of the in-flight seek — the very P4 duplicate we are recovering from.
   //
   // stamp-after-send（同 _maybeSendPageDown 的推導）：送不出去就整筆回滾。
   // **兩個回滾都是必要的**——`easyReadingHealInFlight` 留 true 會讓之後每一次
-  // `_healGap` 都判 'busy' 早退（掉頁永遠補不回來，唯一的逃生門在 done/giveup，
-  // 而這裡連交易都沒建立）；另一個是呼叫端 _healAtLine 的 `_healGotoCount`，留著會
+  // `_healGap` 都判 'busy' 早退（掉頁永遠補不回來，因為這裡連
+  // 交易都沒建立）；另一個是呼叫端 _healAtLine 的 `_healGotoCount`，留著會
   // 憑空消耗 HEAL_GOTO_MAX=3 的額度，用盡後退化成整篇重讀（＝「讀到一半自動從第一頁
   // 重讀」那個回報）。
   const keys = ':' + line + '\r';
-  if (!this._send(keys)) {
+  if (!this._ask(keys, sig)) {
     this._termBuf.easyReadingHealInFlight = false;
     return false;
   }
-  this._inFlightSig = this._currentPageSignature();
-  this._inFlightKeys = keys;
-  this._inFlightSentAt = performance.now();
-  this._pageDownRetries = 0;
-  this._armWatchdog();
   return true;
 };
 
@@ -1383,15 +1303,17 @@ EasyReading.prototype._seekLine = function(line) {
 EasyReading.prototype._healFromTop = function() {
   console.log('easy reading: lost page detected, re-reading from the top');
   // **先送再拆**（2026-09-20）：下面那一串會清掉 pageLines，而被下游閘門吞掉的 Home
-  // 沒有 watchdog 兜底 ⇒ 只剩一片空白畫面，永遠回不來（原本 `_healGap` 檔頭把這個
+  // 沒有人會再送一次 ⇒ 只剩一片空白畫面，永遠回不來（原本 `_healGap` 檔頭把這個
   // 情境列為「不能往下走」的理由）。送出是同步的、回應不可能在本函式返回前被解析，
   // 所以顛倒順序沒有競態，而且把那個最壞情況整個消掉。
   // 旗標留著 ⇒ 下一次 settle 會再試一次（與 `_healAtLine` 的失敗路徑同規）。
-  if (!this._send('\x1b[1~')) {  // KEY_HOME → mf_goTop
+  const sig = this._currentPageSignature();
+  if (!this._send(HOME)) {  // KEY_HOME → mf_goTop
     this._termBuf.easyReadingGapDetected = true;
     return;
   }
   this._resetPagingState();
+  this._noteAsked(HOME, sig);
   this._healHomeUsed = true;  // AFTER the reset — this article's Home budget is spent
   this._termBuf.easyReadingHealInFlight = false;
   this._termBuf.pageLines = [];
@@ -1452,7 +1374,7 @@ EasyReading.prototype._onScreenSettled = function() {
   // keeps the status row under it, but a server whose prompt covers it would make
   // pageState momentarily leave 3 (see _seekLine). The teardown below would
   // read that as "the user left the article" and empty the accumulated page. The screen
-  // WILL come back to 3 — and if it doesn't, the transaction watchdog gives up and
+  // WILL come back to 3 — and if it doesn't, PTT's silence ends the wait and
   // clears the flag, so this cannot wedge. See _healAtLine.
   if (this._termBuf.easyReadingHealInFlight)
     return;
@@ -1495,9 +1417,9 @@ EasyReading.prototype._onScreenSettled = function() {
   }
 
   // 反向讀取：End 落地是 100%，forward 的 row-state 不會再排任何指令，所以 settle
-  // 必須自己推一次（recovery：可以依 grace 判定重送）。
+  // 必須自己推一次。
   if (this._reverse && this.sendCommandAfterUpdate !== 'skipOne') {
-    this._maybeSendPageDown(null, /* recovery */ true);
+    this._maybeSendPageDown(null);
     return;
   }
 
@@ -1515,7 +1437,7 @@ EasyReading.prototype._onScreenSettled = function() {
     // A settle-path send has no following 'viewUpdate' to flush the queue, so never
     // leave the command queued — it would re-fire on the next frame's viewUpdate.
     this.sendCommandAfterUpdate = '';
-    this._maybeSendPageDown(rowState.sendCommandAfterUpdate, /* fromSettle */ true);
+    this._maybeSendPageDown(rowState.sendCommandAfterUpdate);
   }
 };
 
@@ -1870,7 +1792,7 @@ EasyReading.prototype._onViewUpdated = function(e) {
   if (this._reverse && this._enabled && !this._functionMode &&
       this.sendCommandAfterUpdate !== 'skipOne') {
     this.sendCommandAfterUpdate = '';
-    this._maybeSendPageDown(null, false);
+    this._maybeSendPageDown(null);
     this._followReverseBottom();
     this._advanceScrollRestore();
     return;
@@ -1896,7 +1818,7 @@ EasyReading.prototype._onViewUpdated = function(e) {
       // nextPageDownDecision.
       // 送鍵絕不可以寫在 log 的字串運算式裡：一旦哪天把 log 包進條件式就會連送鍵
       // 一起關掉，而那正是好讀唯一的翻頁動力。
-      const action = this._maybeSendPageDown(keys, false);
+      const action = this._maybeSendPageDown(keys);
       if (TRACE) console.log("send:" + keys + " -> " + action);
     }
   }
@@ -2007,7 +1929,7 @@ EasyReading.prototype._sendReaderKey = function(data) {
   // 使用者按鍵吞掉。文章落地那一瞬間的窗口是**決定性**的：`queue.onSettle` →
   // `queue.done` → `_maybeIdle` → `onWireIdle` 同步跑在 `list_session._dispatch`
   // **之前** ⇒ 送鍵當下 owner 還是 article-list、state 還是 `opening` ⇒ SWALLOW ⇒
-  // 零 byte 上線。症狀：每篇文章開頭固定卡 620ms（只剩 watchdog 能救）＋閃一次假的
+  // 零 byte 上線。症狀：每篇文章都停在第一頁＋閃一次假的
   // 「好讀列表：開啟文章中，請稍候…」。推導與實錄見 `docs/easy-reading.md`
   // 「送鍵閘門」與 `pttchrome.jsx` 的 `sendMachineBytes` 註解。
   //
@@ -2061,9 +1983,7 @@ EasyReading.prototype.resizeContext = function() {
 };
 
 EasyReading.prototype.yieldForResize = function() {
-  this._clearWatchdog();
-  this._inFlightSig = null;
-  this._inFlightKeys = null;
+  this._dropAsk();
   this._deferredPageDownKeys = null;
   this.sendCommandAfterUpdate = '';
 };
@@ -2082,9 +2002,7 @@ EasyReading.prototype.finishResize = function(outcome) {
 //
 // 為什麼一定要有這條路：文章落地的那一個 settle 上，好讀**必然**比 queue 早一步跑
 // （pttchrome.jsx 的「ORDER MATTERS」刻意保證的註冊順序），所以它送第一個 PageDown
-// 時 open-enter／aid-open 都還掛在線上 → 一定被擋。少了這個通知，就只剩 _armWatchdog
-// 的 620ms 能救，等於每篇文章開頭固定卡一下（2026-08-17 回報），而且那次 retry 若又
-// 撞上別的交易就 giveup，整篇停在第一頁。
+// 時 open-enter／aid-open 都還掛在線上 → 一定被擋。少了這個通知，每篇文章都停在第一頁。
 //
 // 刻意不做重試迴圈：仍然忙的話 _maybeSendPageDown 會把鍵原封不動存回 _deferredPageDownKeys，
 // 下一次 idle 通知再試——自我保持，沒有 timer。
@@ -2096,13 +2014,13 @@ EasyReading.prototype.finishResize = function(outcome) {
 // 取消長推文的路徑會退出文章再重開，那個文章邊界的 _resetPagingState 就把它清成
 // null 了（:600）。所以 force 要能在沒有待補送的鍵時也重新評估一次。
 // 多評估一次是安全的：真正要不要送鍵由 nextPageDownDecision 決定（functionMode／
-// 非完整幀／已 100%／同一頁簽章未過 grace 全都不送），不可能違反 P4。
+// 非完整幀／已 100%／同一頁還在等回應全都不送），不可能違反 P4。
 EasyReading.prototype.onWireIdle = function(opts) {
   this._core.articleComparison?.settled();
   if (this._core.articleComparison?.hidesFrames) return;
   if (this._core.articleResize?.pump()) return;
   const keys =
-    this._deferredPageDownKeys || (opts && opts.force ? '\x1b[6~' : null);
+    this._deferredPageDownKeys || (opts && opts.force ? PAGE_DOWN : null);
   if (!keys) return;
   // 好讀已關 / 進了鏡像模式：這個補送已無意義（換文章的清除見 _resetPagingState）。
   if (!this._enabled || this._functionMode) {
@@ -2110,8 +2028,7 @@ EasyReading.prototype.onWireIdle = function(opts) {
     return;
   }
   this._deferredPageDownKeys = null;
-  // recovery：這條路不是「畫面剛更新」的 fast path，而是補送一次從未上線的請求。
-  this._maybeSendPageDown(keys, /* recovery */ true);
+  this._maybeSendPageDown(keys);
 };
 
 // Turn easy reading back on for the post we are sitting in, and rewind to line 1 so the
@@ -2122,21 +2039,11 @@ EasyReading.prototype.onWireIdle = function(opts) {
 // otherwise issue a PageDown from the middle of the post — arming the rewind as the
 // outstanding transaction first is what keeps exactly one key in flight (P4).
 EasyReading.prototype.reenterFromTop = function(status) {
-  const sig = statusSignature(status);
-  this.enterEasyReading();
   // pfterm diffs the screen and parks the cursor with fterm_rawmove_opt, so a Home that
   // changes nothing is answered with ZERO bytes — an unanswerable transaction. Only
   // rewind when there is something to rewind.
-  if (status.rowIndexStart > 1) {
-    // stamp-after-send：送不出去就什麼都不記（模式切換本身已經發生，只是少了倒帶）。
-    if (!this._send('\x1b[1~'))  // KEY_HOME → mf_goTop
-      return;
-    this._inFlightSig = sig;
-    this._inFlightKeys = '\x1b[1~';
-    this._inFlightSentAt = performance.now();
-    this._pageDownRetries = 0;
-    this._armWatchdog();
-  }
+  // 送不出去就什麼都不記（模式切換照樣發生，只是少了倒帶）。
+  this.enterEasyReading(status.rowIndexStart > 1 ? statusSignature(status) : null);
 };
 
 // Single entry point that turns easy reading ON for the current article, symmetric
@@ -2145,7 +2052,9 @@ EasyReading.prototype.reenterFromTop = function(status) {
 // the normal per-frame 'change' loop. So, unlike the old inline `_enabled = true`,
 // we must replay one render+viewUpdate cycle ourselves to (a) repaint the
 // already-drawn page in easy-reading mode and (b) kick off the auto page-down loop.
-EasyReading.prototype.enterEasyReading = function() {
+//
+// `rewindFrom`: the page shown (its signature), when it is not the article's first.
+EasyReading.prototype.enterEasyReading = function(rewindFrom) {
   console.log('enter easy reading');
   this._core.debugRecorder?.log('easyReading.enter');
   this._enabled = true;
@@ -2166,6 +2075,8 @@ EasyReading.prototype.enterEasyReading = function() {
   this._termBuf.pageLines = [];
   this._termBuf.easyReadingGapDetected = false;
   this._resetPagingState();  // fresh article → nothing in flight, own heal budget
+  // Before the replay below, which would ask for the page after this one.
+  if (rewindFrom) this._ask(HOME, rewindFrom);  // KEY_HOME → mf_goTop
   // Mark every row dirty so the forced redraw actually paints (update() only redraws
   // changed rows), then replay a full notify so 'change' (_onChanged sets the first
   // page-down) and 'viewUpdate' (_onViewUpdated sends it) both fire.
@@ -2685,9 +2596,7 @@ EasyReading.prototype._onKeyDownProcessUI = function(e) {
       stop = true;
       break;
     case 'pageDown':
-      // Can't scroll any further AND the article isn't fully loaded ⇒ the auto-paging
-      // transaction is stuck, and PgDn would silently do nothing (the reported
-      // symptom). Kick it. See _kickPageDown.
+      // Can't scroll any further: read on if the article stopped loading.
       if (!this._scrollBy(this._turnPageLines)) {
         if (!this._core?.articleComparison?.requestContinuation()) this._kickPageDown();
       } else this._core?.articleComparison?.noteScrollInput();

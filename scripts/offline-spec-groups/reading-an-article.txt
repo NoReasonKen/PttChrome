@@ -10,6 +10,7 @@ tests/e2e/offline/easy_reading_reverse.offline.spec.js
 tests/e2e/offline/easy_reading_scroll_jump.offline.spec.js
 tests/e2e/offline/er_function_mode.offline.spec.js
 tests/e2e/offline/mobile_article_operations.offline.spec.js
+tests/e2e/offline/mobile_article_reads_on.offline.spec.js
 tests/e2e/offline/mobile_easy_reading_entry.offline.spec.js
 tests/e2e/offline/mobile_headerless_article.offline.spec.js
 tests/e2e/offline/mobile_list_open_verify.offline.spec.js

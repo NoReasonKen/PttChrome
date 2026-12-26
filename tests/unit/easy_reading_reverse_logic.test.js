@@ -6,10 +6,7 @@ import {
 } from "../../src/js/comment_parse";
 import {
   nextReverseReadDecision,
-  nextPageDownDecision,
-  inFlightGate,
   REVERSE_RESEEK_MAX,
-  PAGE_DOWN_GRACE_MS,
 } from "../../src/js/easy_reading";
 import { spliceShape } from "../../src/js/screen_annotate_cache";
 import { groupSameAuthorRuns } from "../../src/js/comment_merge";
@@ -99,38 +96,6 @@ describe("resolveJoinOverlap", () => {
   });
 });
 
-describe("inFlightGate（與 nextPageDownDecision 共用）", () => {
-  test("沒有在途 / 簽章已變 ⇒ null（可以送）", () => {
-    expect(inFlightGate({ sig: "1~23", inFlightSig: null, retries: 0 })).toBeNull();
-    expect(inFlightGate({ sig: "23~45", inFlightSig: "1~23", retries: 0 })).toBeNull();
-  });
-  test("同簽章：非 recovery 或未過 grace ⇒ wait；過了 ⇒ retry 一次再 giveup", () => {
-    const g = (x) => inFlightGate({ sig: "1~23", inFlightSig: "1~23", ...x });
-    expect(g({ retries: 0, recovery: false, sinceSentMs: 9999 }).action).toBe("wait");
-    expect(g({ retries: 0, recovery: true, sinceSentMs: 10 }).action).toBe("wait");
-    expect(g({ retries: 0, recovery: true, sinceSentMs: PAGE_DOWN_GRACE_MS })).toEqual({
-      action: "retry",
-      retries: 1,
-    });
-    expect(g({ retries: 1, recovery: true, sinceSentMs: PAGE_DOWN_GRACE_MS }).action).toBe(
-      "giveup",
-    );
-  });
-  test("nextPageDownDecision 的行為不變（抽出閘門之後）", () => {
-    const base = {
-      enabled: true, functionMode: false, complete: true, isStatusRow: true,
-      pagePercent: 40, sig: "1~23", inFlightSig: "1~23", retries: 0,
-      recovery: true, sinceSentMs: 700, graceMs: 600,
-    };
-    expect(nextPageDownDecision(base)).toEqual({
-      action: "retry", inFlightSig: "1~23", retries: 1, reachedPageEnd: false,
-    });
-    expect(nextPageDownDecision({ ...base, sig: "23~45" })).toEqual({
-      action: "send", inFlightSig: "23~45", retries: 0, reachedPageEnd: false,
-    });
-  });
-});
-
 describe("nextReverseReadDecision", () => {
   const base = {
     enabled: true,
@@ -146,10 +111,6 @@ describe("nextReverseReadDecision", () => {
     tailEndLine: 300,
     tailComplete: true,
     inFlightSig: null,
-    retries: 0,
-    recovery: false,
-    sinceSentMs: null,
-    graceMs: 600,
     reseeks: 0,
   };
   const d = (x) => nextReverseReadDecision({ ...base, ...x });
@@ -170,7 +131,7 @@ describe("nextReverseReadDecision", () => {
   test("requested：在途的 PageDown 回來後送 End；剛好讀完 ⇒ cancel", () => {
     const r = { phase: "requested", sig: "45~67", statusStart: 45, statusEnd: 67 };
     expect(d({ ...r, pagePercent: 22 })).toMatchObject({
-      action: "send", keys: "\x1b[4~", begin: true, inFlightSig: "45~67",
+      action: "send", keys: "\x1b[4~", begin: true,
     });
     expect(d({ ...r, pagePercent: 100 }).action).toBe("cancel");
   });
