@@ -3,6 +3,7 @@
 // stays fixed. Leaving an article slides them away (#20, #28); opening a page
 // slides them in (#36).
 import { ARTICLE_SETTLE_MS } from './article_horizontal_gesture';
+import { afterTransition } from './transition_end';
 
 export const slideDuration = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ARTICLE_SETTLE_MS;
 
@@ -110,4 +111,14 @@ export function releaseSurfaces(surfaces) {
 
 export function paintSurfaces(surfaces, distance) {
   for (const { node } of surfaces) node.style.translate = `${distance}px 0`;
+}
+
+// Slides `surfaces` to `distance` from where they are; `done` runs once they
+// are there. Returns the function that gives `done` up (afterTransition).
+export function slideSurfaces(surfaces, distance, done, easing = 'ease-out') {
+  const duration = slideDuration();
+  const nodes = surfaces.map(({ node }) => node);
+  for (const node of nodes) node.style.transition = `translate ${duration}ms ${easing}`;
+  paintSurfaces(surfaces, distance);
+  return afterTransition(nodes, duration, done);
 }

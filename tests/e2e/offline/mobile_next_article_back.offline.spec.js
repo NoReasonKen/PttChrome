@@ -110,12 +110,12 @@ const backAfterReplies = (page, n) => page.evaluate(async n => {
 const releaseAll = page => page.evaluate(() => window.__replyGate.openAll());
 
 // The open's veil has started to fade over the new article: its end is held
-// (the fade's timer stopped), so the Back lands while it still shows.
+// (what follows the fade given up), so the Back lands while it still shows.
 const holdVeilFade = page => page.evaluate(() => new Promise(resolve => {
   const step = () => {
     const veil = document.getElementById('nextArticleVeil');
     if (veil && !veil.hidden && veil.hasAttribute('data-leaving')) {
-      clearTimeout(window.__app.nextArticle._veilFade);
+      window.__app.nextArticle._veilFade();
       return resolve(true);
     }
     requestAnimationFrame(step);

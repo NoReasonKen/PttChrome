@@ -175,7 +175,7 @@ export class StackEntry extends SlidingPage {
   // the page it was opened from; the caller releases them. `onEnd` does not
   // run.
   yield() {
-    clearTimeout(this.timer);
+    this._dropSlideEnd();
     clearTimeout(this.bound);
     cancelAnimationFrame(this.frame);
     this.core.buf.removeEventListener('screenSettled', this.settled);
@@ -188,7 +188,7 @@ export class StackEntry extends SlidingPage {
 
   end() {
     this.state = 'ended';
-    clearTimeout(this.timer);
+    this._dropSlideEnd();
     this.held = false;
     clearTimeout(this.bound);
     cancelAnimationFrame(this.frame);
@@ -228,16 +228,14 @@ export class StackEntry extends SlidingPage {
     this._slideTo(distance, () => {
       this.arrived = true;
       if (this.state === 'answered') this.end();
-      else if (this.leaving) this._endOut(distance);
+      else if (this.leaving) this._endOut();
     });
   }
 
   // The page that slid out puts the real screen back in place: its frame
   // fully off screen is painted first.
-  _endOut(distance) {
-    const node = this.surfaces[0].node;
+  _endOut() {
     this.frame = requestAnimationFrame(() => {
-      if (parseFloat(getComputedStyle(node).translate) < distance - 1) return this._endOut(distance);
       this.frame = requestAnimationFrame(() => this.end());
     });
   }
