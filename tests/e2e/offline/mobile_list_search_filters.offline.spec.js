@@ -12,6 +12,10 @@ const {
   bootNestedShortcutSearch, waitList, waitArticle, waitIdle, hinted, tapShortcut, tapCard, nativeBack
 } = require('../helpers/article_shortcut_search');
 const { recordHints } = require('../helpers/stack_routes');
+const { waitForSheetSettled } = require('../helpers/layout');
+const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
+
+const UNSUPPORTED_KEY = '好讀模式目前不支援這個按鍵（關閉好讀模式可使用 PTT 原生操作）';
 
 const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
 const sheet = (page) => page.locator('[data-sheet="search"]');
@@ -44,8 +48,8 @@ const ownState = (page) => page.evaluate(() => {
   };
 });
 
-async function openList(page) {
-  await bootNestedShortcutSearch(page, { startAtMain: true });
+async function openList(page, options = {}) {
+  await bootNestedShortcutSearch(page, { startAtMain: true, ...options });
   await ptt.applyPrefs(page, { enableEasyReading: true, easyReadingListPrefetchCount: 0 });
   await page.evaluate(() => {
     const server = window.__shortcutServer;
@@ -66,7 +70,7 @@ async function openList(page) {
 
 async function openSheet(page, kind) {
   await page.locator('[data-key="__search"]').tap();
-  await expect(sheet(page)).toBeVisible();
+  await waitForSheetSettled(page, 'search');
   if (kind) await chip(page, kind).locator('label').tap();
 }
 
@@ -216,6 +220,42 @@ test.describe('the search sheet', () => {
     await page.goBack();
     await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
   });
+});
+
+// PTT's `#` finds an article in the board's full list only, and `v` answers for
+// the whole board, not for the results shown: over results both are refused.
+// Over the full list they open their sheets (aid_jump and list_read_state_choice).
+test.describe('the full list\'s own keys over search results', () => {
+  // The rows, their read marks, the row selected and the scroll position.
+  const shownList = (page) => page.evaluate(() => {
+    const view = document.querySelector('.main:not([data-stack-layer]) .listBodyView');
+    return { top: view.scrollTop, cards: [...view.querySelectorAll('.listCard')].map((el) => [el.dataset.listMark, el.textContent]) };
+  });
+
+  for (const [key, what] of [['#', 'the jump by article code'], ['v', 'the read-state choice']]) {
+    test(`${key} (${what}) is refused with the hint: no sheet, nothing sent, and the results stay usable`, async ({ page }) => {
+      await openList(page, { readMarks: true });
+      await openSheet(page, 'author');
+      await input(page).fill('alice');
+      await input(page).press('Enter');
+      await waitList(page, { has: ['Alpha topic', 'Beta topic'], lacks: ['Delta topic'] });
+      await listActive(page);
+      await expect(page.locator('.ListHint')).toHaveCount(0);
+      const before = await shownList(page);
+      await recordSends(page);
+      const step = await markStep(page);
+
+      await ptt.sendKey(page, key);
+      await expect(page.locator('.ListHint')).toHaveText(UNSUPPORTED_KEY);
+      await expect(page.locator('.ListHint')).toHaveAttribute('data-level', 'error');
+      await expect(page.locator('[data-sheet], [role="dialog"]')).toHaveCount(0);
+      expect(await sendsSince(page, step)).toEqual([]);
+      expect(await shownList(page)).toEqual(before);
+
+      await tapCard(page, '[Talk] Alpha topic');
+      await waitArticle(page, 'Alpha');
+    });
+  }
 });
 
 test.describe('the board jump, in the More sheet', () => {

@@ -30,6 +30,7 @@ const {
   androidBack, watchFor, watched, quiet
 } = require('../helpers/phone_ptt');
 const { recordBars, expectBarsKept } = require('../helpers/page_bars');
+const { waitForSheetSettled } = require('../helpers/layout');
 const { BOUNDS, LATENCY_MS } = require('./journey');
 const { articleRowPattern, articleBodyText, expectArticleList, expectArticle, openArticle, leaving, backToList } = require('./article_journeys');
 const { readerHasRowMatching, hintSays, pageShows } = require('./page_predicates');
@@ -90,6 +91,7 @@ async function jumpByCode(page, text) {
   await recordBars(page);
   await tapAt(page, page.locator('#mobileToolbar [data-key="__more"]'));
   await page.locator('[data-key="__aidJump"]').tap();
+  await waitForSheetSettled(page, 'aidJump');
   const input = page.locator('input[name="aidCode"]');
   await input.fill(text);
   await page.getByRole('button', { name: await page.evaluate(() => window.__i18n('aidJump_confirm')), exact: true }).tap();

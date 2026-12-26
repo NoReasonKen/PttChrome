@@ -26,3 +26,12 @@ export function screenPages(core) {
 export function screenPageHolding(core) {
   return screenPages(core).some((p) => p.holding);
 }
+
+// Whether what PTT shows now is a page's that lies over a list, its pager
+// included: easy reading must not take it for an article (article easy reading
+// stays on after the first article, over the list too). Each page says what it
+// lies over (`over`); one over an article ('article') leaves the article easy
+// reading's.
+export function listScreenPageHolding(core) {
+  return screenPages(core).some((p) => p.holding && p.over !== 'article');
+}

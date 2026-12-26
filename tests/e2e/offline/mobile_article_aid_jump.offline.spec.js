@@ -15,7 +15,7 @@ const {
 } = require('../helpers/article_shortcut_search');
 const { MAIN, recordHints, recordedHints } = require('../helpers/stack_routes');
 const { bootMailbox, mailListActive, mailSurface } = require('../helpers/mail_box');
-const { installPaintedFrameProbe } = require('../helpers/layout');
+const { installPaintedFrameProbe, waitForSheetSettled } = require('../helpers/layout');
 const { beginArticleTouch } = require('../helpers/article_gestures');
 
 const SHEET = '[data-sheet="aidJump"]';
@@ -327,6 +327,7 @@ test.describe('手機：在文章裡用文章代碼跳文 (#281)', () => {
     const row = await rowAtTop(page, MAIN);
     const before = (await sent(page)).length;
     await code.tap();
+    await waitForSheetSettled(page, 'aidBoardChoice');
     await page.locator('[data-aid-choice="pick"]').tap();
     await expect(page.locator('[data-board-suggest="ready"]')).toHaveCount(1);
     expect((await sent(page)).slice(before)).toMatch(/^Q[^]*\r[^]*s/);

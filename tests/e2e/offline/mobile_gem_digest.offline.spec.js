@@ -12,7 +12,7 @@ const {
   recordHints, recordedHints, holdLeaves, heldLeaves, releaseLeave, holdBackReply, heldBack: heldBackReply
 } = require('../helpers/stack_routes');
 const { reviewShot } = require('../helpers/shots');
-const { installPaintedFrameProbe, waitRectStable, waitScrollStable } = require('../helpers/layout');
+const { installPaintedFrameProbe, waitForSheetSettled, waitRectStable, waitScrollStable } = require('../helpers/layout');
 
 const SCREEN = '#mainContainer';
 // The live screen: a page stacked under it keeps a copy of its own.
@@ -364,7 +364,7 @@ test.describe('the digest in easy reading', () => {
     await openList(page, { extraArticles: 40 });
     await page.locator('[data-key="__search"]').tap();
     const sheet = page.locator('[data-sheet="search"]');
-    await expect(sheet).toBeVisible();
+    await waitForSheetSettled(page, 'search');
     await sheet.locator('.searchKindItem:has(input[value="title"]) label').tap();
     await sheet.locator('input[name="searchKeyword"]').fill('Extra');
     await sheet.locator('input[name="searchKeyword"]').press('Enter');

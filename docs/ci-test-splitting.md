@@ -65,8 +65,8 @@ Flaky Hunt. Normal CI uses `yarn test:e2e:offline:group --group=<scope>
 
 | Scope | Files | Existing projects | Shards |
 | --- | --- | --- | --- |
-| `desktop` | Non-mobile specs, including nested specs | `offline`, `offline-firefox` | 4 |
-| `mobile-ui` | Top-level `mobile_` specs except `mobile_stack_` | `offline-mobile` | 5 |
+| `desktop` | Non-mobile specs, including nested specs | `offline`, `offline-firefox` | 3 |
+| `mobile-ui` | Top-level `mobile_` specs except `mobile_stack_` | `offline-mobile` | 6 |
 | `mobile-stack` | Top-level `mobile_stack_` specs | `offline-mobile` | 2 |
 
 The runner discovers files rather than maintaining an allowlist, including
@@ -88,7 +88,50 @@ job name is the check name, so it needs no gate job; the owner adds
 suite takes one to two minutes on a 6-core machine; the job has a 30-minute
 timeout.
 
+## Dividing the 11 shards between the scopes
+
+The matrix has 11 offline shards: `desktop` 3, `mobile-ui` 6, `mobile-stack` 2. Until
+2026-12-26 it was 4/5/2, and the slowest shard took 1.5–1.9 times the median shard of
+its run.
+
+Measured in ten successful PR Test runs of 2026-12-25 and 26 (110 shard jobs, from
+[51826626770](https://github.com/NoReasonKen/PttChrome/actions/runs/51826626770) to
+[51880547081](https://github.com/NoReasonKen/PttChrome/actions/runs/51880547081)):
+
+| Scope | Shards then | Tests per shard | Seconds per test | Median job seconds by shard |
+| --- | --- | --- | --- | --- |
+| `desktop` | 4 | 164 | 6.8 | 334, 364, 347, 331 |
+| `mobile-ui` | 5 | 247 | 7.6 | 589, 449, 570, 610, 484 |
+| `mobile-stack` | 2 | 134 | 8.0 | 281, 337 |
+
+A test costs about the same in every scope, so the scope with the most tests per shard
+is the slowest. "Seconds per test" is corrected for the runner's CPU model, which alone
+changes a shard's time by up to 1.4 times. Setup takes about 57 seconds in every shard.
+
+Predicted from those durations, not measured:
+
+| Split | Tests per shard | Slowest shard, equal CPUs | Slowest shard, CPUs drawn at random |
+| --- | --- | --- | --- |
+| 4/5/2 (measured median 674) | 165, 247, 134 | 583 | 636 |
+| 3/6/2 | 220, 206, 134 | 491 | 557 |
+
+The whole run gains less, about 40 seconds on average in a replay of the ten runs:
+shards also wait for runners, and the adverse cells already take 454 and 529 seconds
+(measured medians).
+
+**When to retune.** Count the tests of each scope and divide by its shards:
+
+```bash
+node scripts/run-offline-e2e-group.mjs --group=mobile-ui --list | tail -1
+```
+
+When moving one shard from one scope to another would lower the highest number of tests
+per shard, move it in the matrix in `test.yml`. Keep 11 in total: jobs already wait
+for the account's 20 runner slots.
+
 ## Mobile UI at five shards
+
+This is the earlier step from three to five shards; the section above replaces its split.
 
 By December 2026 the three `mobile-ui` shards were the slowest jobs in every
 sampled run. In PR Test
@@ -151,7 +194,9 @@ becomes the new end of the run. Two merges remove seven jobs from the first wave
 - **Adverse buckets** run as two cells, each an `offline-slow` shard (8 workers)
   followed by one whole other bucket (4 workers). Playwright reported 2.2–3.1
   minutes per bucket run plus about 40 seconds of container and dependency setup
-  per job, so a cell is expected to take about 330–410 seconds.
+  per job, so a cell was expected to take about 330–410 seconds. With the new-mail
+  step below and later specs, the measured medians in December 2026 are 454
+  (`offline-broken`) and 529 seconds (`offline-mixed`).
   Each cell then runs one shard of the two new-mail buckets (`offline-new-mail`,
   `offline-mobile-new-mail`; 88 cases). Locally with 3 workers they took 0.3 and
   1.9 minutes in all (December 2026), so a half adds roughly 1–1.5 minutes per

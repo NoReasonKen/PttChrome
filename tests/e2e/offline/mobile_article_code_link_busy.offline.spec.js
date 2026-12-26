@@ -13,6 +13,7 @@ const { revealArticleDrawer } = require('../helpers/article_gestures');
 const { FAR_BOARD, bootThreadBoard } = require('../helpers/thread_jump');
 const { stopLimits, MAIN } = require('../helpers/phone_ptt');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
+const { waitForSheetSettled } = require('../helpers/layout');
 
 const i18n = (page, key) => page.evaluate(k => window.__i18n(k), key);
 
@@ -216,7 +217,7 @@ test.describe('手機：等待 PTT 時點文章裡的代碼連結 (#533)', () =>
     test(`the board sheet's ${choice} choice starts no jump while something else waits`, async ({ page }) => {
       await alpha(page, 'boardless');
       await tap(page, '#1gIeu-3B');
-      await expect(page.locator('[data-aid-board-choice]')).toBeVisible();
+      await waitForSheetSettled(page, 'aidBoardChoice');
       await page.evaluate(() => { window.__app.searchInFlight = true; });
       const from = await sends(page, '__gestureSent');
       await page.locator(`[data-aid-choice="${choice}"]`).tap();

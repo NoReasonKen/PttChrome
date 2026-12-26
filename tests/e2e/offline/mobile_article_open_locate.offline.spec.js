@@ -18,6 +18,7 @@ const { revealArticleDrawer, beginArticleTouch } = require('../helpers/article_g
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { waitScreenSettled } = require('../helpers/replay');
 const { markStep, sendsSince } = require('../helpers/step_sends');
+const { waitForSheetSettled } = require('../helpers/layout');
 
 const MAIN = '.main:not([data-stack-layer])';
 const ARTICLE_GONE = 'That article is no longer in the list';
@@ -332,7 +333,7 @@ const goneEdits = (list, ks) => ks.map(k => ({ num: seen(list, k).num, set: list
 async function searchFromSheet(page, list) {
   const sheet = page.locator('[data-sheet="search"]');
   await page.locator('[data-key="__search"]').tap();
-  await expect(sheet).toBeVisible();
+  await waitForSheetSettled(page, 'search');
   await sheet.locator(`.searchKindItem:has(input[value="${list.kind}"]) label`).tap();
   if (list.mark) await sheet.locator('label', { hasText: await page.evaluate(key => window.__i18n(key), list.mark) }).tap();
   if (list.value) await sheet.locator('input[name="searchKeyword"]').fill(list.value);

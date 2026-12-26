@@ -136,7 +136,8 @@ export const ARTICLE_UNDER = Object.freeze({
     reason: 'article-movie: left the article', message: 'articleMovie_lost'
   }),
   // Over the article's copy (hidden_article_route.coverWithArticle).
-  pageClass: 'overArticleCover'
+  pageClass: 'overArticleCover',
+  over: 'article'
 });
 
 // The article animation's kind of page (screen_page.js).
