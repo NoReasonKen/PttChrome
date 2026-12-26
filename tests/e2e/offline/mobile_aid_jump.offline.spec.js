@@ -6,6 +6,7 @@ const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const { bootNestedShortcutSearch, waitList, waitIdle } = require('../helpers/article_shortcut_search');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
+const { waitForSheetSettled } = require('../helpers/layout');
 
 const SHEET = '[data-sheet="aidJump"]';
 const INPUT = 'input[name="aidCode"]';
@@ -30,7 +31,7 @@ const hinted = (page, text) => recordedHints(page).then((hints) => hints.some((h
 async function openSheet(page) {
   await page.locator('[data-key="__more"]').tap();
   await page.locator('[data-key="__aidJump"]').tap();
-  await expect(page.locator(SHEET)).toBeVisible();
+  await waitForSheetSettled(page, 'aidJump');
 }
 
 test.describe('手機：用文章代碼跳到文章 (#253)', () => {

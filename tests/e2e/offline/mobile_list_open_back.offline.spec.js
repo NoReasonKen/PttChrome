@@ -17,6 +17,7 @@ const {
   quiet, readerSees, topRow, shownRows, watchFor, watched, androidBack, MAIN, ANY_LAYER
 } = require('../helpers/phone_ptt');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
+const { waitForSheetSettled } = require('../helpers/layout');
 
 const BOARD = 'Topics';
 const PINNED = ['[公告] Topics 板規', '[公告] 置底活動'];
@@ -70,7 +71,7 @@ async function bootOnList(page) {
 async function search(page) {
   await page.locator('#mobileToolbar [data-key="__search"]').tap();
   const sheet = page.locator('[data-sheet="search"]');
-  await expect(sheet).toBeVisible();
+  await waitForSheetSettled(page, 'search');
   await sheet.locator('.searchKindItem:has(input[value="title"]) label').tap();
   await sheet.locator('input[name="searchKeyword"]').fill(WORDS);
   await sheet.getByRole('button', { name: await page.evaluate(() => window.__i18n('searchModal_confirm')), exact: true }).tap();

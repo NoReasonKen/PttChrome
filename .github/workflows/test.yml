@@ -224,31 +224,31 @@ jobs:
         include:
           - group: desktop
             shard: 1
-            shards: 4
+            shards: 3
           - group: desktop
             shard: 2
-            shards: 4
+            shards: 3
           - group: desktop
             shard: 3
-            shards: 4
-          - group: desktop
-            shard: 4
-            shards: 4
+            shards: 3
           - group: mobile-ui
             shard: 1
-            shards: 5
+            shards: 6
           - group: mobile-ui
             shard: 2
-            shards: 5
+            shards: 6
           - group: mobile-ui
             shard: 3
-            shards: 5
+            shards: 6
           - group: mobile-ui
             shard: 4
-            shards: 5
+            shards: 6
           - group: mobile-ui
             shard: 5
-            shards: 5
+            shards: 6
+          - group: mobile-ui
+            shard: 6
+            shards: 6
           - group: mobile-stack
             shard: 1
             shards: 2
@@ -320,7 +320,7 @@ jobs:
   # Two cells, each one offline-slow shard followed by one whole other bucket. As four
   # cells (slow 1/2, slow 2/2, broken, mixed) each spent 3–4 minutes and two of them
   # took first-wave runner slots the long E2E cells then waited for. Paired, a cell
-  # takes about 5.5–6.5 minutes, below the slowest offline shard
+  # takes about 7.5–9 minutes, close to the slowest offline shard
   # (docs/ci-test-splitting.md). Both suites always run and report separately: the
   # second step runs after a failed first one, and each step uploads its own failure
   # artifacts at once, because the next Playwright run clears test-results/.

@@ -1,5 +1,6 @@
 src/js/article_movie.js
 src/js/board_notes.js
+src/js/input_page.js
 src/js/over_list_motion.js
 src/js/over_list_page.js
 src/js/poll_results.js
@@ -12,3 +13,4 @@ tests/e2e/offline/mobile_board_notes.offline.spec.js
 tests/e2e/offline/mobile_link_over_page.offline.spec.js
 tests/e2e/offline/mobile_over_list_app_bar.offline.spec.js
 tests/e2e/offline/mobile_poll_results.offline.spec.js
+tests/e2e/offline/mobile_screen_page_under.offline.spec.js

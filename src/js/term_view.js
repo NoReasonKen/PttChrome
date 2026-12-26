@@ -41,7 +41,7 @@ import icon128 from '../icon/icon_128.png';
 import { MOUSE_CURSOR_URLS } from './mouse_cursors';
 import { isAndroidApp, androidNotify } from './android_bridge';
 import { toolbarDiag, handoffState } from './toolbar_diag';
-import { inputPage, screenPageHolding } from './input_page';
+import { inputPage, listScreenPageHolding, screenPageHolding } from './input_page';
 
 // Alt remap 送鍵之後，多久之內把組字事件當成 dead key 的副產物吞掉。
 // macOS 的 ⌥E/⌥I/⌥N/⌥U 是組合重音的 dead key：即使 keydown 被 preventDefault，
@@ -946,8 +946,11 @@ TermView.prototype = {
     // Track the 原PO id for same-author comment highlighting. The "作者" header
     // only appears on the first page of an article, so keep the last parsed value
     // across page-downs; a new article's first page overwrites it.
-    if (comparing) {
-      // The raw pager frame belongs only to comparison.
+    // PTT's screen under a page over a list is that page's, not an article:
+    // nothing is read from it and it is held below whatever it looks like.
+    var listPage = listScreenPageHolding(this.bbscore);
+    if (comparing || listPage) {
+      // The raw pager frame belongs only to comparison, or to the page.
     } else if (this.buf.pageState === 3 && !this.buf.easyReadingResizeInFlight && !this.bbscore?.listResize?.active) {
       // Author AND board come from the SAME header line ("作者 x (y) 看板 Z"), so
       // they are adopted as one event: a 站內信 header has no 看板 field and must
@@ -997,6 +1000,7 @@ TermView.prototype = {
         ((!this.useEasyReadingMode && !this._listBufferFrame()) || this.buf.easyReadingFunctionMode ||
         (!this._listBufferFrame() && this.buf.pageState != 3 &&
           !(this.buf.settledPageState === 3 && this.buf.pageLines.length)) ||
+        listPage ||
         (this.buf.pageState != 3 && ((this.bbscore.articleHold && this.bbscore.articleHold.running) ||
           (this.bbscore.boardSearchHold && this.bbscore.boardSearchHold.holding && this.bbscore.boardSearchHold.overArticle))))) {
         // App-driven navigation (a jump by article code, a shortcut search)

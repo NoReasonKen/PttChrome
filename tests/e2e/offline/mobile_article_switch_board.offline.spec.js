@@ -8,6 +8,7 @@ const { drawMainMenu } = require('../helpers/main_menu');
 const { drawArticleList } = require('../helpers/home_screens');
 const { bootOffline, waitScreenSettled } = require('../helpers/replay');
 const { bootMailbox, mailListActive, mailSurface } = require('../helpers/mail_box');
+const { waitForSheetSettled } = require('../helpers/layout');
 
 const UNSUPPORTED_KEY = '好讀模式目前不支援這個按鍵（關閉好讀模式可使用 PTT 原生操作）';
 const sheet = (page) => page.locator('[data-search-modal]');
@@ -20,7 +21,7 @@ test('the More sheet of an article switches board; Cancel sends nothing', async 
   await bootGestureArticle(page);
   await openMore(page);
   await page.locator('[data-key="__switchBoard"]').tap();
-  await expect(sheet(page)).toBeVisible();
+  await waitForSheetSettled(page, 'search');
   expect(await gestureSent(page)).toBe('');
   await sheet(page).getByRole('button', { name: /Cancel|取消/  }).tap();
   await expect(sheet(page)).toHaveCount(0);

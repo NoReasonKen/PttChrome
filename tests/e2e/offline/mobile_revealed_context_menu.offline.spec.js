@@ -16,9 +16,12 @@ const startRecording = page => page.evaluate(async () => {
 const contactSamples = page => page.evaluate(() => window.__app.debugRecorder.events.filter(e => e.tag === 'contextMenu.contact').map(e => e.info));
 const menuItem = (page, key) => page.locator(`[data-sheet="context"] [data-cmenu="${key}"]`);
 const layerCard = (page, num) => page.locator(`${LAYER} .listCard`).filter({ has: page.locator('.listCardNum', { hasText: new RegExp(`^${num}$`) }) });
+// Untimed: the real input made meanwhile can outlast the app's repaint
+// request, whose answer must not overtake the held one (PTT answers in order).
+const holdReply = page => holdBackReply(page, { untimed: true });
 async function backWithHeldAnswer(page) {
   await bootThreadBoard(page, { open: 600, size: 620, fromList: true });
-  const release = await holdBackReply(page);
+  const release = await holdReply(page);
   await ptt.sendKey(page, 'ArrowLeft');
   await heldBack(page);
   await expect(page.locator(LAYER)).toBeVisible();
@@ -89,7 +92,7 @@ test('real touch hold reaches the revealed source article while the answer is de
   await tapShortcut(page, 'author');
   await waitList(page, AUTHOR_RESULTS);
   await settled(page);
-  const release = await holdBackReply(page);
+  const release = await holdReply(page);
   await nativeBack(page);
   await heldBack(page);
   const layer = page.locator(ARTICLE_LAYER);
@@ -151,7 +154,7 @@ test('browser context click on the revealed source article stays open through ha
   await tapShortcut(page, 'author');
   await waitList(page, AUTHOR_RESULTS);
   await settled(page);
-  const release = await holdBackReply(page);
+  const release = await holdReply(page);
   await nativeBack(page);
   await heldBack(page);
   const layer = page.locator(ARTICLE_LAYER);
