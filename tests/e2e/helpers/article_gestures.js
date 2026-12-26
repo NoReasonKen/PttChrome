@@ -92,4 +92,20 @@ async function revealArticleDrawer(page) {
 
 const gestureSent = page => page.evaluate(() => (window.__gestureSent || []).join(''));
 
-module.exports = { DRAWER, PANEL, bootGestureArticle, beginArticleTouch, revealArticleDrawer, gestureSent };
+// Puts what the article gestures hold as an exit slide ends, before and after,
+// into the failure trace (helpers/ptt_trace.js), which takes what the app's
+// debug recorder is told (#433).
+const noteSlideEnds = page => page.evaluate(() => {
+  const app = window.__app;
+  const gestures = app.articleGestures;
+  const afterSlide = gestures._afterSlide;
+  const screen = () => ({ pageState: app.buf.pageState, row0: app.buf.getRowText(0, 0, app.buf.cols).trim() });
+  gestures._afterSlide = function (...args) {
+    app.debugRecorder?.log('afterSlide.before', { exitHeld: this.exitHeld, listBelow: !!app.articleHold?.listBelow(), ...screen() });
+    const result = afterSlide.apply(this, args);
+    app.debugRecorder?.log('afterSlide.after', { exitHeldOnList: this.exitHeldOnList, hasBox: !!this.exitHeldBox, handingOff: !!this.stack.handingOff, ...screen() });
+    return result;
+  };
+});
+
+module.exports = { DRAWER, PANEL, bootGestureArticle, beginArticleTouch, revealArticleDrawer, gestureSent, noteSlideEnds };
