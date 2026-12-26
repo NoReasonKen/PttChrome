@@ -13,7 +13,7 @@ const {
   bootNestedShortcutSearch, waitList, waitArticle, nativeBack, tapCard, tapShortcut
 } = require('../helpers/article_shortcut_search');
 const { beginArticleTouch } = require('../helpers/article_gestures');
-const { waitRectStable, waitScrollStable, installPaintedFrameProbe } = require('../helpers/layout');
+const { waitForSheetSettled, waitRectStable, waitScrollStable, installPaintedFrameProbe } = require('../helpers/layout');
 const { waitScreenSettled } = require('../helpers/replay');
 const {
   MAIN, holdLeaves, heldLeaves, releaseLeave, sentLeaves, dashboardVisible, recordHints, recordedHints
@@ -54,7 +54,7 @@ async function openList(page, options = {}) {
 // A search from the sheet; a kind that asks for no text is confirmed.
 async function search(page, kind, text) {
   await page.locator('[data-key="__search"]').tap();
-  await expect(sheet(page)).toBeVisible();
+  await waitForSheetSettled(page, 'search');
   await chip(page, kind).locator('label').tap();
   if (text == null) {
     const confirm = await page.evaluate(() => window.__i18n('searchModal_confirm'));
@@ -128,6 +128,7 @@ test('two stacked conditions unwind one per Back, each shown at once', async ({ 
   expect(await pages(page)).toEqual(['articleList', 'articleList:results']);
 
   // Back from the first results reveals the full list at once.
+  await holdLeaves(page);
   await nativeBack(page);
   await expect.poll(() => heldLeaves(page)).toBe(1);
   await expect(page.locator(LAYER)).toBeVisible();
@@ -700,7 +701,7 @@ for (const [what, left] of [
 // Back from results and from an added condition, revealing the page below at
 // once while PTT's Left is held.
 async function backRevealing(page, below, server) {
-  if (!await page.evaluate(() => !!window.__heldLeaves)) await holdLeaves(page);
+  await holdLeaves(page);
   await nativeBack(page);
   await expect.poll(() => heldLeaves(page)).toBe(1);
   await expect(page.locator(LAYER)).toBeVisible();
@@ -729,6 +730,7 @@ for (const [what, run, results] of [
   }, PRICE_RESULTS],
   ['marks from the sheet', async (page) => {
     await page.locator('[data-key="__search"]').tap();
+    await waitForSheetSettled(page, 'search');
     await chip(page, 'mark').locator('label').tap();
     const solved = await page.evaluate(() => window.__i18n('searchModal_markS'));
     await sheet(page).locator('label', { hasText: solved }).tap();
