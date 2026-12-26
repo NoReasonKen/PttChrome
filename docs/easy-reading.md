@@ -155,8 +155,11 @@
   - **到底判定用 `pagePercent === 100`**（P3：`progress==100` ⟺ `mf_viewedAll()`，整數除法剛好等價）。狀態列首格顏色（VIEWALL `37;44`）降為 fallback——footer 是 per-cell patch（P6），單格顏色比讀百分比脆弱。到底後再送 PageDown PTT 是**零回應**，所以絕不能靠 timeout 判斷。
   - **等多久都不重問；只有 PTT 靜默才放棄**（#446）：`_ask` 向 `pttLine.whenSilent` 登記這一次等待，`easy_reading.js` 自己沒有計時器。PTT 每個答案要 1、2、4 秒，或手機一秒才收到一次資料，都是照樣等；**PTT 4.5 秒一個 byte 都沒送來**（`ptt_line.SILENCE_MS`）才由 `_answerSilent` 放棄。
     - **why**：先前是送鍵後 620ms 沒看到新的一頁就再送一次。PTT 只是慢的時候，第二個 PageDown 一定撞上第一個的回應 ⇒ P4 少一頁 ⇒ 自癒 ⇒ 又重問……（實測：資料一秒來一次時，300 行的文章最後只剩最後 85 行）。
-    - **放棄（`_stopped`）**：`'told'`＝出一次訊息（`easyReading_silent`），已讀進來的內容留著，不再送任何鍵；`'quiet'`＝當時畫面或線路屬於別的操作（functionMode、`_wireBusy`、斷線、離開中、改行數），不出訊息，等它結束後由 `onWireIdle`／下一次 settle 補問。`_inFlightSig` 刻意留著：同一頁重畫不會自己再問，而遲來的答案照樣接下去讀。
-    - **再問一次（`readOn`）永遠指名位置，不送第二個 PageDown**：第一個鍵可能掉了，也可能 PTT 回神後才讀到。純函式 `askAgain`：PageDown → `:<已讀到的最後一行>\r`、PgUp → `:<tail 起點−一頁>\r`、`:N\r`／End／Home 原樣重送。兩個鍵都被讀到也停在同一頁，不會少一頁。
+    - **放棄（`_stopped`）**：`'told'`＝讀者看到「文章停在這裡」，不再送任何鍵；`'quiet'`＝當時畫面或線路屬於別的操作（functionMode、`_wireBusy`、斷線、離開中、改行數），或整篇其實已經從兩頭接完，不告訴讀者，等它結束後由 `onWireIdle`／下一次 settle 自己補問、照常接下去讀。`_inFlightSig` 刻意留著：同一頁重畫不會自己再問。
+    - **`'told'` 之後，頁面等讀者（`holdsRows`）**：PTT 遲來的答案、重畫、甚至文末，都不加進頁面，也不會讓 app 自己送鍵；已載入的列、讀者的位置、行號基準都不動，直到 `readOn`。`_heldRows` 認的是 `buf.pageLines` 這個陣列本身：換文章、離開文章或把另一頁放回來都換掉陣列，凍結就自然結束。守門在 `accumulatePageLines`、`_onChanged`、`_onViewUpdated`、`_onScreenSettled`、`_maybeSendPageDown`（回 `held`）。從頭重讀（`_healFromTop`）在等第一頁的期間也用它留住舊的列。
+    - **停在哪裡，頁面自己說**：`stopLine()` 給一行提示（`reading_stopped`），由 `src/render/stop_line.js` 畫在最後一列下面；按了 End、文末已經到齊時畫在中間的缺口。它是 app 自己的一行，不是 PTT 的列：沒有 `type`／`srow`、不能選取、不影響任何以列計算的東西。它只告知，不是按鈕；接著讀靠重新整理。開始接著讀就消失。
+    - **訊息（同一句話 `reading_stopped`，4 秒）只在讀者正在等、又看不到那一行時才出**：等＝停在已載入內容的底部、等還原位置、按了 End 等文末（`_readerWaits`，與慢速提示同一個判斷）；看不看得到＝`term_view.stopLineInView`（扣掉推文列與底部導覽）。讀到一半的人不被打斷，捲到那裡自然看到。
+    - **再問一次（`readOn`）永遠指名位置，不送第二個 PageDown**：第一個鍵可能掉了，也可能 PTT 回神後才讀到。純函式 `askAgain`：PageDown → `:<已讀到的最後一行>\r`、PgUp → `:<tail 起點−一頁>\r`、`:N\r`／End／Home 原樣重送。兩個鍵都被讀到也停在同一頁，不會少一頁。**PTT 這時已經停在遲來的那一頁，就直接收下畫面上那一頁、不送鍵**：跳到 PTT 已經停著的地方是零回應（P4），送了會永遠等不到。
     - **誰叫它**：下拉／工具列「重整」／F5（`screen_refresh.js` 的 `article-read-on`，不重開文章）、`_kickPageDown`、End。
   - **PTT 慢的提示**：`textAsked()`（在等的那一頁）與 `waitsForText()`（讀者是不是在等它：停在已載入內容的底部、等還原位置、按了 End 等文末）交給 `slow_hint.js`，1.5 秒靜默後出提示。往前預讀時讀者不在等 ⇒ 不出。
   - **交易狀態是 per-article，重置點＝文章邊界（`_resetPagingState`）**。涵蓋在途的鍵（`_dropAsk`：`_inFlightSig`／`_inFlightKeys`／`_awaiting`／`_stopped`）／自癒額度／`easyReadingReachedPageEnd`／`sendCommandAfterUpdate`／**`ignoreOneUpdate`**。

@@ -72,12 +72,14 @@ export function readArticle(simOpts) {
         // functionMode：redraw 鏡像原生畫面，不累積
       } else {
         view.accumulatePageLines();
+        view.renderArticleRows();
         this.prevPageState = 3;
       }
       er._onViewUpdated();
     },
   };
   view.buf = buf;
+  view.bbscore = core;
   view.mainContainer = null;
   view.mainDisplay = { scrollTop: 0, scrollHeight: 100000, clientHeight: 600 };
   view.chh = 20;
@@ -88,7 +90,12 @@ export function readArticle(simOpts) {
   view._reverseResult = null;
   view._mirrorStatusRowToFooter = () => {};
   view.flashListHint = (text, ms, level) => messages.push({ text, error: isErrorHint(level) });
-  er = new EasyReading(core, view, buf);
+  // The line where the text stopped, as the renderer is asked to draw it: null
+  // or { text, at }. No layout here: whether it is in view is the caller's.
+  let stopLine = null;
+  view.renderArticleRows = () => { stopLine = view._pageRenderOverrides().stopLine || null; };
+  view.stopLineInView = () => false;
+  er = core.easyReading = new EasyReading(core, view, buf);
   er._enabled = true;
 
   const writeFrame = (f) => {
@@ -137,5 +144,5 @@ export function readArticle(simOpts) {
   const texts = () => buf.pageLines.map((r) => rowToText(r).replace(/\s+$/, ""));
   const expected = () => sim.allRows();
   return { sim, er, core, view, buf, wire, sent, logs, messages, step, stepUnflushed, stepSkipping, pump, open, key, texts, expected,
-    get overlaps() { return overlaps; } };
+    get overlaps() { return overlaps; }, get stopLine() { return stopLine; } };
 }
