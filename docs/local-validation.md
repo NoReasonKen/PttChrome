@@ -62,7 +62,7 @@ branch:
    specs, and the stress runs of new or changed specs. Jobs do not stop each other, and
    a job in which no test ran fails. `build` runs with a placeholder Firebase key: the
    workflow sees no secret, and its output is discarded.
-4. The entry prints the run's URL and waits, at most 60 minutes. A failure prints each
+4. The entry prints the run's URL and waits, at most 135 minutes. A failure prints each
    failed test with its first error and the command for the logs. A receipt is saved
    only when every job of the plan succeeded and HEAD and the staged tree are unchanged.
 5. The ref is deleted whatever happened, Ctrl-C included, and an unfinished run is
@@ -110,8 +110,8 @@ reruns only that step.
 
 A failing local run does not hold the shared queue for long. It starts no further step
 later than 15 minutes after its first failure (`failureLimitMinutes`). The step that runs
-at that moment still finishes: a stressed file takes at most 20 minutes, the other steps
-have no limit of their own. The steps left are named as `Not run (time limit after a
+at that moment still finishes: a stressed file runs up to its time limit
+([below](#new-or-changed-offline-specs)), the other steps have no limit of their own. The steps left are named as `Not run (time limit after a
 failure)`. Interrupt the run (Ctrl-C) when the first failure is all you need.
 
 The jobs of a GitHub run follow the same rules through the same code (`runSteps` in
@@ -194,9 +194,17 @@ runner. Every top-level `tests/e2e/offline/*.offline.spec.js` file that the
 staged diff adds, changes, copies or renames is therefore stressed before it
 can be committed: it runs pinned to CPU 0 with `taskset` (the pin that
 `PIN=0` and the local stress script use), 4 workers, `--repeat-each=3` and no
-retries, with a 20-minute limit per file. Any failed repeat or timeout fails
-validation and saves no receipt. The stress run replaces that file's single
+retries. Any failed repeat or timeout fails validation and saves no receipt. The stress run replaces that file's single
 run when a group or `--offline-spec` also selects it.
+
+Each file has a time limit that grows with its size: 12 seconds for each test times
+repeats, and never under 20 minutes (74 tests: 45 minutes). The tests are counted with
+Playwright's `--list`; when that fails the limit is 60 minutes. A run that reaches its
+limit is reported as `Time limit reached ...` with the number of finished tests, first
+in the failure report: failures from the stop on come from it, earlier ones are real.
+Playwright stops itself (`--global-timeout`); 3 minutes later a run that did not stop
+is killed. On GitHub a job with stressed files may run 120 minutes, which five very
+large files could still exceed.
 
 The pin covers Playwright, its workers and the browsers, not the dev server: the
 stress is about the spec's timing, and the first tests of a file start together, so

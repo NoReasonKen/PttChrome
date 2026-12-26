@@ -33,6 +33,8 @@ export function readerWaits(core) {
   // did on it, which waits for PTT to follow, or for a retry of it.
   const handoff = core.navigationStack?.handoff;
   if (handoff?.layer && handoff.presentedAt == null) return !!(handoff.action || handoff.retrying);
+  // A link waits for a page to leave PTT's screen, by keys of its own.
+  if (core.pageHold?.waiting) return true;
   if (core.aidNavigation?.resumesByItself?.()) return false;
   const { view, commandQueue: queue } = core;
   if (view.isListLoading?.('stackEntry')) return true;

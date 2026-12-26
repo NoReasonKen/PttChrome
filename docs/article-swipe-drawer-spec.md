@@ -178,6 +178,7 @@ The revealed page does not change meanwhile: the video starts in the real articl
 Where PTT did not follow or the connection is lost, no take-over is near, and a video needs nothing from PTT: it plays in the revealed page itself, also one tapped before (`StackArticleLayer.openHere`), until the reader leaves the page or refreshes it.
 A code link tapped there is not kept and the message is repeated; 「更新」 on a dashboard PTT did not follow retries, as a pull does, and once the reader has closed the connection alert it reconnects.
 A drawer action, a toolbar action and a keypad key that go to PTT wait for the real page with the progress bar showing; keys made one after another all run, in order, and any other action replaces the remembered one.
+A comment or a mark read replaced so is named as not sent or not run; the same mark read made again is one request.
 ← from the keypad or toolbar is a Back made meanwhile, even while PTT is still busy reopening the page.
 When PTT answers with a different page than the revealed one, or gives no answer within 5 s, PTT did not follow ([#346](https://github.com/NoReasonKen/PttChrome/issues/346)): the revealed page stays shown, a message says so, the event is logged as a bug, and every layer below it is kept.
 A remembered action is dropped, and that one message says so too: 「PTT 沒有回應，剛才的操作未執行，下拉可重試」, or 「PTT 沒有跟著回到這一頁，…」 when PTT answered with another page. It names a comment or a mark read that was lost.
@@ -206,6 +207,7 @@ Until then:
 A page that slides back into its place after a short swipe, and the loading page of a failed open sliding out, end their slide at once when the page that shows is touched or a Back is made; that input counts.
 
 A link opened in the app (`#Board/AID`) is not a Back, although the browser reports both the same way (`history_back_guard.js`).
+A page or sheet that holds PTT leaves for it first, by its own way out, and the linked article opens over the page below ([deep links](deep-link.md)).
 
 An in-session disconnect keeps the stack ([#348](https://github.com/NoReasonKen/PttChrome/issues/348)): when the page shown has a page address and a live layer below it (an article or a full article list opened over kept pages, or a Back still being answered), the reader stays on that page under the connection alert with every layer below it, with no message.
 A Back meanwhile reveals the next layer at once and sends nothing.

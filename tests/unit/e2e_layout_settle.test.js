@@ -83,6 +83,7 @@ const STACKING_ONLY = {
   "mobile_inbox_mail_jump.offline.spec.js": "samples which page shows on top while the mailbox opens and Back leaves it; picks no click point",
   "mobile_stack_back_slide_input.offline.spec.js": "names what a long press is on while a page slides; picks no click point",
   "mobile_stack_reconnect.offline.spec.js": "checks that PTT's login screen is the page on top over the kept page; picks no click point",
+  "mobile_link_over_page.offline.spec.js": "records which page is on top after a link is handed in; picks no click point",
 };
 
 describe("offline e2e 版面穩定契約", () => {

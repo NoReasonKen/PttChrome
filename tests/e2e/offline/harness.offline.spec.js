@@ -78,6 +78,9 @@ test.describe('failure trace', () => {
     await boot(page);
     await feedRaw(page, '\x1b[2J\x1b[H  FIRST SCREEN  ');
     await waitScreenSettled(page);
+    // The page sends its lines in batches: the note goes after the settled one once that has arrived.
+    await expect.poll(async () => (await traceRecords(page, 'settled')).map(r => r.text).join())
+      .toContain('FIRST SCREEN');
     traceNote(page, { step: 'press' });
     await page.keyboard.press('ArrowDown');
     await expect.poll(async () => tags(await traceRecords(page))).toContain('sent');

@@ -311,6 +311,8 @@ export class Handoff {
   // sheet; without it the action opens nothing. A Back cancels one that opens
   // something, and leaves the page over any other (cancelOpen). `lost`: what
   // the reader is told of a write that did not run ('comment', 'markRead').
+  // A write replaced by another action is named too, unless `request` says it
+  // is the same one made again.
   // `drop(how)`: called for one that will not run; returns whether nothing is
   // left to say of it.
   remember(action) {
@@ -319,7 +321,9 @@ export class Handoff {
     // action waits for it as for any Back.
     if (!this.takesActions()) return this.notFollowed('action');
     this.diagAction('remembered', { replaced: !!this.action, refresh: !!action.refresh, keys: action.sends?.length || 0 });
+    const replaced = this.action;
     this._keep(action);
+    if (replaced?.lost && !(action.request && action.request === replaced.request)) this.notRun(replaced);
     return true;
   }
 
@@ -332,7 +336,7 @@ export class Handoff {
   }
 
   // An action on the revealed page (#124), remembered until PTT has caught up.
-  // `about`: its `opens` and `lost` (remember).
+  // `about`: its `opens`, `lost` and `request` (remember).
   whenReady(run, about) {
     return this.remember({ ...about, run });
   }

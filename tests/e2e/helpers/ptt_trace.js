@@ -323,6 +323,7 @@ class Trace {
     this.dropped = 0;
     this.pages = new Map();
     this.batches = new Set();
+    this.latest = 0;
   }
 
   page(page) {
@@ -331,6 +332,7 @@ class Trace {
   }
 
   add(page, at, tag, text) {
+    this.latest = Math.max(this.latest, at);
     const record = { t: Math.round(at - this.start), page: this.page(page), tag, text };
     if (this.first.length < KEEP_FIRST) return void this.first.push(record);
     this.last.push(record);
@@ -345,8 +347,10 @@ class Trace {
     for (const [at, tag, text] of JSON.parse(records)) this.add(page, at, tag, text);
   }
 
+  // Node's own lines. One is written after every line already received, but a page
+  // stamps those with its own clock, which can read the same moment or a later one.
   note(page, tag, info) {
-    this.add(page, Date.now(), tag, info === undefined ? '' : JSON.stringify(info));
+    this.add(page, Math.max(Date.now(), this.latest), tag, info === undefined ? '' : JSON.stringify(info));
   }
 
   records() {

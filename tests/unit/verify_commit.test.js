@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { assertChecks, failureLimitMinutes, fixtureOfflineSpecs, assertOfflineSpecs, loadOfflineSpecGroups, parseOptions,
   receiptPath, requiredOfflineSpecs, runOfflineSpec, selectOfflineSpecs, snapshot, specStress, StepFailed, stressedOfflineSpecs,
-  stressPlan, stressPlanMessage, uncoveredSources, uncoveredSourceWarning, usageTestWarning, validate, validateOnGithub, verifyReceipt } from "../../scripts/verify-commit.mjs";
+  stressPlan, stressPlanMessage, stressKillGraceMs, uncoveredSources, uncoveredSourceWarning, usageTestWarning, validate, validateOnGithub, verifyReceipt } from "../../scripts/verify-commit.mjs";
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 // Every test gets a copy of one repository, built once: the git processes that build it cost
@@ -842,16 +842,18 @@ describe("stress runs of new or changed offline specs", () => {
   it("the stress runner pins the Playwright CLI with taskset, repeats without retries and bounds the time", () => {
     addFixture(poll.spec);
     const stress = { ...specStress, cpu: "0" };
-    const spawn = vi.fn(() => ({ status: 0 }));
+    const spawn = vi.fn(() => ({ status: 0, stdout: "Total: 6 tests in 1 file\n" }));
     runOfflineSpec(root, poll, spawn, {}, stress);
-    const [before, testRun, after] = spawn.mock.calls;
+    const [before, , testRun, after] = spawn.mock.calls;
     expect(before[0]).toBe(process.execPath);
     expect(after[0]).toBe(process.execPath);
     expect(testRun[0]).toBe("taskset");
     expect(testRun[1].slice(0, 4)).toEqual(["-c", "0", process.execPath,
       path.join(root, "node_modules", "@playwright", "test", "cli.js")]);
     expect(testRun[1]).toEqual(expect.arrayContaining(["--project=offline-mobile", "--retries=0", "--workers=4", "--repeat-each=3"]));
-    expect(testRun[2].timeout).toBe(20 * 60 * 1000);
+    expect(testRun[1]).toContain(`--global-timeout=${20 * 60 * 1000}`);
+    expect(testRun[2].timeout).toBe(20 * 60 * 1000 + stressKillGraceMs);
+    expect(testRun[2].killSignal).toBe("SIGKILL");
     expect(testRun[2].env.PTT_E2E_FRESH_SERVER).toBe("1");
     expect(testRun[2].env.PTT_E2E_STRESS).toBe("1");
 
@@ -861,16 +863,74 @@ describe("stress runs of new or changed offline specs", () => {
 
     spawn.mockClear();
     runOfflineSpec(root, poll, spawn, {}, { ...stress, cpu: null });
-    expect(spawn.mock.calls[1][0]).toBe(process.execPath);
-    expect(spawn.mock.calls[1][1]).toContain("--repeat-each=3");
+    expect(spawn.mock.calls[2][0]).toBe(process.execPath);
+    expect(spawn.mock.calls[2][1]).toContain("--repeat-each=3");
 
-    for (const [code, message] of [["ETIMEDOUT", "exceeded 20 minutes"], ["ENOENT", "taskset (util-linux) is required"]]) {
+    for (const [code, message] of [["ETIMEDOUT", "Time limit reached"], ["ENOENT", "taskset (util-linux) is required"]]) {
       const failing = vi.fn((command) => (command === "taskset" ? { error: Object.assign(new Error(code), { code }) } : { status: 0 }));
       expect(() => runOfflineSpec(root, poll, failing, {}, stress)).toThrow(message);
       // A stress run over its time is a result; a missing taskset is not.
       try { runOfflineSpec(root, poll, failing, {}, stress); } catch (error) { expect(error instanceof StepFailed).toBe(code === "ETIMEDOUT"); }
-      expect(failing).toHaveBeenCalledTimes(6);
+      expect(failing).toHaveBeenCalledTimes(8);
     }
+  });
+
+  // Stands in for Playwright: lists `tests` tests, then runs as `run(env)` does.
+  const playwright = (tests, run = () => ({ status: 0 })) => vi.fn((_command, args, options) => {
+    if (args.includes("--list")) {
+      return tests === null ? { status: 1, stdout: "" } : { status: 0, stdout: `Listing tests:\nTotal: ${tests} tests in 1 file\n` };
+    }
+    return args.includes("test") ? run(options.env) : { status: 0 };
+  });
+  const testRunOf = spawn => spawn.mock.calls.find(([, args]) => args.includes("test") && !args.includes("--list"));
+
+  it.each([
+    ["a small spec keeps the floor", 6, 20],
+    ["222 tests with repeats get 12 seconds each", 222, 45],
+    ["a failed listing falls back to a long limit", null, 60],
+  ])("the time limit: %s", (_, tests, minutes) => {
+    addFixture(poll.spec);
+    const spawn = playwright(tests);
+    runOfflineSpec(root, poll, spawn, {}, { ...specStress, cpu: "0" });
+    const list = spawn.mock.calls.find(([, args]) => args.includes("--list"));
+    expect(list[1]).toEqual(expect.arrayContaining(["--project=offline-mobile", "--repeat-each=3"]));
+    expect(testRunOf(spawn)[1]).toContain(`--global-timeout=${minutes * 60_000}`);
+    expect(testRunOf(spawn)[2].timeout).toBe(minutes * 60_000 + stressKillGraceMs);
+  });
+
+  it("a run stopped at its limit says so, with the spec, the time and the finished tests", () => {
+    addFixture(poll.spec);
+    const stopped = failed => playwright(222, env => {
+      fs.writeFileSync(env.PTT_E2E_PROGRESS, JSON.stringify({ status: "timedout", total: 222, finished: 150, failed }));
+      return { status: 1 };
+    });
+    const run = spawn => {
+      try { runOfflineSpec(root, poll, spawn, {}, { ...specStress, cpu: null }); } catch (error) { return error; }
+      return null;
+    };
+    const error = run(stopped(3));
+    expect(error).toBeInstanceOf(StepFailed);
+    expect(error.timeLimit).toBe(true);
+    expect(error.message).toMatch(new RegExp(`^Time limit reached \\(45 min\\): ${poll.spec} was stopped after \\d+\\.\\d min ` +
+      "with 150 of 222 tests finished\\. 3 failed before the stop: real failures\\. Failures from the stop on are its result\\.$"));
+    expect(run(stopped(0)).message).not.toContain("failed before the stop");
+    // A run that had to be killed left no count.
+    const killed = run(playwright(222, () => ({ error: Object.assign(new Error("t"), { code: "ETIMEDOUT" }) })));
+    expect(killed.message).toContain("with an unknown number of tests finished");
+    // A failed test within the limit stays an ordinary failure.
+    expect(run(playwright(222, () => ({ status: 1 }))).message).toContain("Offline validation command failed");
+  });
+
+  it("the failure report of a stopped stress run starts with the time limit", () => {
+    stageSpecs([poll.spec]);
+    let message = "";
+    try {
+      validate(root, [], args => {
+        if (args[0] !== "stress-spec") return;
+        throw Object.assign(new StepFailed("Time limit reached (45 min): stopped."), { timeLimit: true });
+      });
+    } catch (error) { message = error.message; }
+    expect(message.split("\n")[0]).toBe("Time limit reached (45 min): stopped.");
   });
 });
 

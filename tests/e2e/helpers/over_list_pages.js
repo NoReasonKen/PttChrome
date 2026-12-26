@@ -151,4 +151,4 @@ async function recordFrames(page) {
 }
 const recordedFrames = page => page.evaluate(() => window.__barFrames());
 
-module.exports = { PAGES, text, bootOver, quiet, pageRests, barsNow, recordFrames, recordedFrames };
+module.exports = { PAGES, text, fromMore, bootOver, quiet, pageRests, barsNow, recordFrames, recordedFrames };

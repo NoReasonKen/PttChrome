@@ -5,6 +5,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { choosePlace, collectTrial, githubSeconds, planSeconds, queueWait, readQueue, repositoryJobs, runTrial, specSeconds,
   splitTrial, staleTrialRefs, trialMessage, trialRef, trialTiming, TrialUnavailable } from "../../scripts/trial-run.mjs";
+import { specStress } from "../../scripts/verify-commit.mjs";
 
 const tree = "0123456789abcdef0123456789abcdef01234567";
 const specs = (count, prefix = "s") => Array.from({ length: count }, (_, index) =>
@@ -233,6 +234,15 @@ describe("running on GitHub", () => {
     }
   });
 
+  test("a stress run stopped at its time limit is named before the job's other failures", async () => {
+    const failed = index => ({ annotation_level: "failure", title: `case ${index}`, message: "Error: timed out" });
+    const io = fakeIo({ conclusion: "failure", jobs: ["plan", "stress-1"], failing: ["stress-1"], answer: text => text.includes("/annotations") &&
+      { status: 0, stderr: "", stdout: JSON.stringify([...Array.from({ length: 12 }, (_, index) => failed(index)),
+        { annotation_level: "failure", title: "", message: "Time limit reached (45 min): a.offline.spec.js was stopped." }]) } });
+    const error = await runTrial("root", emptyPlan, jobsOf("stress-1"), io).catch(caught => caught);
+    expect(error.message.split("\n")[1]).toBe("  stress-1: Time limit reached (45 min): a.offline.spec.js was stopped.");
+  });
+
   test("a red run names the failed test with its first error and the log command, and deletes the ref", async () => {
     const io = fakeIo({ conclusion: "failure", jobs: ["plan", "unit", "checks"], failing: ["unit"] });
     const error = await runTrial("root", emptyPlan, jobsOf("unit", "checks"), io).catch(caught => caught);
@@ -459,6 +469,13 @@ describe("trial.yml", () => {
     expect(job("rest")).toContain("if: needs.plan.outputs.jobs != '[]'");
     expect(job("rest")).toContain("name: ${{ matrix.job.name }}");
     expect(yaml).not.toContain("continue-on-error");
-    for (const name of ["plan", "unit", "rest"]) expect(job(name)).toMatch(/timeout-minutes: \d+/);
+    for (const name of ["plan", "unit", "rest"]) expect(job(name)).toMatch(/timeout-minutes: (\d+|\$\{\{ .*\d+ \}\})/);
+  });
+
+  test("a stress job outlasts the limits of its specs, and the entry outlasts the job", () => {
+    const [, stress] = job("rest").match(/timeout-minutes: \$\{\{ matrix\.job\.stressedSpecs && (\d+) \|\| \d+ \}\}/) || [];
+    // Every capped spec at its floor, and the job's own setup.
+    expect(Number(stress)).toBeGreaterThanOrEqual(specStress.maxSpecs * specStress.timeoutMinutes + 10);
+    expect(trialTiming.deadlineMs).toBeGreaterThan(Number(stress) * 60_000);
   });
 });

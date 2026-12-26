@@ -2275,6 +2275,7 @@ TermView.prototype = {
   // PTT sends nothing more; a frame arriving first draws it instead.
   navigationEnded: function() {
     var self = this;
+    this.bbscore?.pageHold?.changed();
     queueMicrotask(function() {
       if (self._heldFrame && !self._navigationHeld()) self.redraw(false);
       // The bars kept with the page (keepsPage) follow the screen again, even

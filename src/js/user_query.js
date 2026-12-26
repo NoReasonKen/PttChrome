@@ -23,7 +23,8 @@
 // PTT has drawn its list again (through the sleep), and the list takes that
 // frame back with its rows and selection (ListSession.resumeAfterHelp).
 // A failure stays on the list with a hint: no answer in time, the alert's
-// denial, an unknown ID. A query asked for while another operation runs is
+// denial, an unknown ID; a leave PTT never answers brings the page back with
+// the hint. A query asked for while another operation runs is
 // refused with a hint and sends nothing.
 //
 // The author of an article (#254) is queried the same way from the article
@@ -319,14 +320,16 @@ export class UserQuery {
   // waiting for a key: one more key (Enter leaves the prompt, the alert and the
   // query screen; a space after a leave) makes it draw its list, and only then
   // does the list take its frame back. When that cannot be sent, or is not
-  // answered either, the list takes the frame anyway, with the hint. Over the
+  // answered either: _gaveUp, with the hint. Over the
   // article list (#254) Enter opens an article, so the key goes out only while
-  // PTT shows the query screen or the alert.
-  _fail() {
+  // PTT shows the query screen or the alert. A leave PTT never answered gets no
+  // second key: the first is still on its way to PTT.
+  _fail(reason) {
     if (this.phase === 'idle') return;
     const text = this._alert ? i18n('userQuery_flood') : i18n('userQuery_failed');
     const core = this.core;
-    const waiting = ['typing', 'alert', 'leaving'].includes(this.phase) && !this._recovering &&
+    const keyOnTheWay = this.phase === 'leaving' && reason === 'timeout';
+    const waiting = !keyOnTheWay && ['typing', 'alert', 'leaving'].includes(this.phase) && !this._recovering &&
       !this._listShown() && (this._source !== 'author' || isUserQueryScreen(core.buf) ||
         !!userQueryAlert(screenTexts(core.buf)));
     if (waiting) {
@@ -337,11 +340,24 @@ export class UserQuery {
         kind: 'user-query-recover',
         expect: () => this._listShown(),
         onDone: () => queueMicrotask(() => this._backOnList('fail', text, HINT_ERROR)),
-        onFail: () => this._backOnList('fail', text, HINT_ERROR)
+        onFail: () => this._gaveUp(text)
       });
       if (sent) return;
     }
-    this._backOnList('fail', text, HINT_ERROR);
+    this._gaveUp(text);
+  }
+
+  // PTT answered no key: while it still shows the query screen the page comes
+  // back on it, where the reader can leave again (as ScreenPage._leaveFailed);
+  // otherwise the list takes the frame.
+  _gaveUp(text) {
+    if (this.phase === 'idle') return;
+    const buf = this.core.buf;
+    const query = isUserQueryScreen(buf) && parseUserQueryScreen(screenTexts(buf));
+    if (!query) return this._backOnList('fail', text, HINT_ERROR);
+    this._recovering = false;
+    this._show(query);
+    this._hint(text, HINT_ERROR);
   }
 
   // The list is PTT's screen again (or the query gave up): the page is gone,
@@ -400,6 +416,7 @@ export class UserQuery {
       this._onSettled = () => this._settled();
       core.buf.addEventListener('screenSettled', this._onSettled);
     }
+    core.pageHold?.changed();
   }
 
   _settled() {
@@ -437,7 +454,7 @@ export class UserQuery {
       kind: 'user-query-leave',
       expect: () => this._listShown(),
       onDone: () => queueMicrotask(() => this._backOnList('cancel')),
-      onFail: () => this._fail()
+      onFail: reason => this._fail(reason)
     });
     if (!sent) this._fail();
     return true;

@@ -53,7 +53,8 @@
 //   Ctrl-Z f opens 原生我的最愛 (menu.c#ZA_Select), q or ← there goes back to
 //   the menu; Ctrl-Z m the mail list and Ctrl-Z u the online users, each one
 //   short page whose rows only move the cursor (helpers/mail_box.js and
-//   helpers/user_list.js hold the full ones), and Ctrl-Z c the class root of
+//   helpers/user_list.js hold the full ones; `Q` and an ID show a user's
+//   query screen on the online users), and Ctrl-Z c the class root of
 //   `lists`' class rows; ← goes back from each; `s` asks for a board name
 //   (bbs.c#do_select's prompt on row 2, completing it the way name.c does: Space lists the boards it could be),
 //   Enter there, or `s<board>` Enter in one send, enters the board, and ← on
@@ -512,8 +513,34 @@ function pttModel(opts) {
     d += at(rowsNow()) + '\x1b[34;46m 休閒聊天 \x1b[30;47m ' + '(w)丟水球 (q)查詢 (→)聊天 (m)寄信 (Tab)排序       (←)離開 (h)說明  ' + OFF;
     return d + at(3 + state.pageCursor);
   };
+  // `Q` on the online users (talk.c): the 【查詢網友】 prompt, an ID and Enter
+  // there show the user's query screen, and any key goes back to the list.
+  const userPromptFrame = () => '\x1b[H\x1b[2J' + at(1) + '\x1b[1;37;44m【查詢網友】' + OFF +
+    at(2) + '請輸入使用者代號: \x1b[30;47m' + pad(state.typed, 13) + OFF + at(2, 19 + state.typed.length);
+  const userQueryFrame = () => '\x1b[H\x1b[2J' + at(1) + '\x1b[1;37;44m' + pad('【休閒聊天】', 79) + OFF + [
+    pad('《ＩＤ暱稱》' + state.queryUser + ' (暱稱)', 40) + '《經濟狀況》清寒',
+    pad('《登入次數》12 次 (同天內只計一次)', 40) + '《有效文章》3 篇 (退:0)',
+    pad('《目前動態》閱讀文章', 40) + '《私人信箱》最近無新信件',
+    pad('《上次上站》01/02/2026 03:04:05 Fri', 40) + '《上次故鄉》某地',
+    pad('《 五子棋 》    0 勝     0 敗     0 和', 40) + '《象棋戰績》    0 勝     0 敗     0 和',
+    '', '《個人名片》' + state.queryUser + ' 目前沒有名片'
+  ].map((t, i) => at(2 + i) + t).join('') +
+    at(rowsNow()) + '\x1b[1;34;44m' + '▄'.repeat(15) + ' \x1b[37m請按任意鍵繼續\x1b[34m ' + '▄'.repeat(15) + OFF + at(rowsNow(), 80);
+  const onUserPrompt = token => {
+    const entered = token.endsWith('\r');
+    state.typed += entered ? token.slice(0, -1) : token;
+    if (!entered) return;
+    state.queryUser = USERS.find(id => id === state.typed.toLowerCase()) || null;
+    state.typed = '';
+    state.surface = state.queryUser ? 'userQuery' : 'userList';
+  };
   const onPageList = token => {
     const last = pageRows[state.surface];
+    if (token === 'Q' && state.surface === 'userList') {
+      state.typed = '';
+      state.surface = 'userPrompt';
+      return;
+    }
     if (token === LEFT || token === 'e') state.surface = 'menu';
     else if (/^\d+\r$/.test(token)) state.pageCursor = Math.min(Math.max(1, parseInt(token, 10)), last);
     else if (token === '\x1b[A') state.pageCursor = Math.max(1, state.pageCursor - 1);
@@ -545,7 +572,7 @@ function pttModel(opts) {
   };
 
   // `log`: each send with the screen PTT was on before and after it.
-  // surface: menu | menuItem (`menuItem`: its text) | noMail | mailList | userList (`pageCursor`) | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
+  // surface: menu | menuItem (`menuItem`: its text) | noMail | mailList | userList (`pageCursor`) | userPrompt | userQuery | boardPrompt (`promptFrom`: menu | articleList) | boardList | keyword | vmsg | note | poll |
   // articleList | article (`info`: its Q box) | listInfo | query |
   // markReadPrompt | searchPrompt | listBox (`box`: its text) |
   // help (`help`: the list it is over and its page). `stack`: the
@@ -577,6 +604,8 @@ function pttModel(opts) {
       : state.surface === 'help' ? encode(helpFrame())
       : state.surface === 'mailList' ? encode(mailListFrame())
       : state.surface === 'userList' ? encode(userListFrame())
+      : state.surface === 'userPrompt' ? encode(userPromptFrame())
+      : state.surface === 'userQuery' ? encode(userQueryFrame())
       : state.surface === 'menuItem' ? encode(menuItemFrame())
       : ['menu', 'boardPrompt', 'noMail'].includes(state.surface) ? encode(menuFrame())
       : state.surface === 'poll' ? encode(pollFrame(state.board.name))
@@ -931,6 +960,8 @@ function pttModel(opts) {
       case 'noMail': state.surface = 'menu'; return;
       case 'menuItem': if (token === LEFT || token === 'q' || token === 'e') state.surface = 'menu'; return;
       case 'mailList': case 'userList': onPageList(token); return;
+      case 'userPrompt': onUserPrompt(token); return;
+      case 'userQuery': state.surface = 'userList'; return;
       case 'boardPrompt': onBoardPrompt(token); return;
       case 'note': state.surface = 'articleList'; return;
       case 'poll': onPoll(token); return;
@@ -1033,7 +1064,7 @@ function pttModel(opts) {
     },
     // PTT's list the reader is on, as it stands now: the innermost board
     // list's rows, or the open board's articles.
-    rows: () => (state.board && (listPrompt() || !['boardList', 'menu', 'menuItem', 'boardPrompt', 'noMail', 'mailList', 'userList'].includes(state.surface)) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
+    rows: () => (state.board && (listPrompt() || !['boardList', 'menu', 'menuItem', 'boardPrompt', 'noMail', 'mailList', 'userList', 'userPrompt', 'userQuery'].includes(state.surface)) ? listOf(state.board).map(a => a.id) : top() ? [...top().rows] : []),
     // New articles at the end of a board (posted meanwhile).
     post: (name, n) => { const b = boardOf(name); for (let i = 0; i < n; i++) b.articles.push(b.make()); },
     // PTT changes the board list the reader started on.
