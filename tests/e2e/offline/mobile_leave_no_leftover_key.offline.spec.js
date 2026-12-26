@@ -71,10 +71,6 @@ async function answerNext(page) {
   await page.waitForFunction(() => window.__settledAfter && !window.__app.buf._settleTimer);
 }
 
-// Easy reading has no key left to send again for want of an answer: it sends a
-// page key once more 620 ms after the first, and gives up after another 620 ms.
-const noResendDue = page => page.waitForFunction(() => window.__app.easyReading._watchdogTimer == null);
-
 const sentCount = page => page.evaluate(() => window.__gestureSent.length);
 const sentSince = (page, from) => page.evaluate(from => window.__gestureSent.slice(from), from);
 
@@ -95,9 +91,7 @@ async function sentUntilLeaveAnswered(page, back) {
   await expect.poll(async () => (await sentSince(page, before)).includes(BACK)).toBe(true);
   // A page key sent again before the Back had gone out is the article's own.
   const from = before + (await sentSince(page, before)).indexOf(BACK);
-  await noResendDue(page);
   await answerNext(page);
-  await noResendDue(page);
   return sentSince(page, from);
 }
 
@@ -136,8 +130,7 @@ for (const [way, back] of Object.entries(WAYS)) {
     expect(await sentSince(page, from)).toEqual([]);
     await answerNext(page);
     await expect.poll(() => sentSince(page, from)).toContain(BACK);
-    await noResendDue(page);
-    expect(await sentSince(page, from)).toEqual([BACK]);
+      expect(await sentSince(page, from)).toEqual([BACK]);
     await answerAll(page);
     await waitList(page, FULL_LIST);
   });
@@ -165,9 +158,7 @@ test('a card tapped on the list Back revealed opens right after the leave', asyn
   await nativeBack(page);
   await expect(LIST_LAYER(page)).toBeVisible();
   await LIST_LAYER(page).locator('.listCard', { hasText: '[Talk] Delta topic' }).locator('.listCardBody').tap();
-  await noResendDue(page);
   await answerNext(page);
-  await noResendDue(page);
   await answerAll(page);
   await waitArticle(page, 'Delta');
   // Delta is the list's fourth article: its number, then Enter.
@@ -183,7 +174,6 @@ test('PTT\'s message before the list shows as a notice, not lost to a page key o
   await page.evaluate(() => { window.__shortcutServer.state.backPause = { kind: 'pause', message: '此文章已被刪除' }; });
   await nativeBack(page);
   await expect(LIST_LAYER(page)).toBeVisible();
-  await noResendDue(page);
   await answerAll(page);
   await waitList(page, FULL_LIST);
   expect(await recordedHints(page)).toContain('此文章已被刪除');

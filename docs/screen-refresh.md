@@ -76,6 +76,8 @@ goes on answering (`docs/easy-reading-list.md` 7b).
   as `refreshTargetOf` does: an article is reopened by the article refresh (reading position restored), a list or the home dashboard is presented in easy reading (an article list
   engages the list session when the hold could not park it, as after a resize), an article the refresh cannot name (one without a header) is presented as shown and repainted (`\f`), whose settle reads its
   identity again (a gem item, #325, is recognised by gem.c's pager, whose footer never offers 回應, when the hold or its operation started over one, and is read over its directory again, `list_session.noteGemRoute`) (a repaint that times out holds again with 「重新整理逾時，下拉重新整理以重試。」), and a screen neither can read keeps the hold with 「無法辨識 PTT 目前的畫面，未重試。」 and a bug event, sending nothing.
+- An article whose reading on stopped because PTT went silent (#446, `EasyReading.readingStopped`): `target()` returns `{ kind: 'article-read-on' }`, and the refresh asks PTT again for
+  the page that did not come (`EasyReading.readOn`, `docs/easy-reading.md`) instead of opening the article again: what is loaded and the reading position stay.
 - Once a list refresh (article list or board list) is sent, it spends that list's live layer (`NavigationStack.spend('refresh', list)`,
   [#125](https://github.com/NoReasonKen/PttChrome/issues/125)): actions remembered during the handoff are void, the rows kept for that list (#120, #122) are released,
   and every row afterwards is PTT's current data. A refresh during a handoff takes the pending-action path above, and only the `refresh()` after the real screen takes over spends the layer.
@@ -157,7 +159,7 @@ above, and has no rate protection (1 second minimum). This feature leaves it unc
 
 - Unit: `screen_refresh.test.js` (criteria, keys, cooldown, sent sequences, busy), `reading_record.test.js` "landingCursorNum",
   `reading_record_list.test.js` "list refresh" (#279: where PTT's cursor is parked, the selection after landing, no page read afterwards), `aid_navigation.test.js` "refresh"
-  (sequence, free path, mail not taken over, position restore, no-AID fallback, failure messages), `mobile_toolbar.test.js(x)`, `pull_refresh.test.js`, `article_hold.test.js` (`article-retry`).
+  (sequence, free path, mail not taken over, position restore, no-AID fallback, failure messages), `mobile_toolbar.test.js(x)`, `pull_refresh.test.js`, `article_hold.test.js` (`article-retry`), `easy_reading_reads_on.test.js` and offline `mobile_article_reads_on` (`article-read-on`).
 - Offline e2e: `screen_refresh.offline.spec.js` (real F5: default action blocked, cooldown notice, handed back with the pref off),
   `mobile_refresh.offline.spec.js` (toolbar button, CDP touch pull-down; #279: a pull at #1 with the selection far below keeps #1 at the top on every
   painted frame and selects it, the toolbar refresh keeps a mid-list first row and selects it, and search results are not refreshed), `mobile_toolbar.offline.spec.js` (Share inside More),

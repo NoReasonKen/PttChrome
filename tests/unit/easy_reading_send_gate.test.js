@@ -17,6 +17,7 @@
 // 模式**之前**就排好的 PageDown 照樣送得出去。
 
 import { EasyReading } from "../../src/js/easy_reading";
+import { PttLine } from "../../src/js/ptt_line";
 import { decideUserBytes, SWALLOW, ADOPT } from "../../src/js/list_user_bytes";
 
 // 好讀是**機器狀態機**，它的 byte 走 App.sendMachineBytes（機器出口），不走
@@ -140,13 +141,9 @@ test("_send 的回傳值就是「byte 有沒有真的上線」", () => {
 //   → screenSettled → easyReading（同頁 sig，wait）
 //   → **最後**才是 list_session → queue.onSettle → open-enter 完成 → flush
 // （pttchrome.jsx「ORDER MATTERS」刻意保證的順序）。所以好讀送第一個 PageDown 時
-// `inFlightKind === 'open-enter'` 必然還在 → 被閘門吞掉。而舊碼在 _send **之前**就
-// 已寫好 _inFlightSig/_inFlightSentAt 並 armWatchdog ⇒ 留下一筆假的 in-flight，只能
-// 等 watchdog 的 620ms 才 retry。term_buf 的 settle timer 只由 server activity 重新
-// arm，中間不會有任何東西補送 ⇒ 每篇文章固定多出 620ms 死時間。
-//
-// 更糟：PAGE_DOWN_MAX_RETRIES = 1，那次 retry 若又撞上別的 in-flight 就直接 giveup
-// ⇒ 整篇卡在第一頁直到使用者自己按 PgDn。
+// `inFlightKind === 'open-enter'` 必然還在 → 被閘門吞掉。舊碼在 _send **之前**就寫好
+// 交易狀態 ⇒ 留下一筆假的 in-flight：這一頁在等一個從沒問過的回應，而 term_buf 的
+// settle timer 只由 server activity 重新 arm，中間不會有任何東西補送。
 const FIRST_PAGE_ROW =
   "  瀏覽 第 1/2 頁 ( 45%)  目前顯示: 第 1~23 行  (y)回應(X%)推文(h)說明(←)離開 ";
 
@@ -193,11 +190,9 @@ function pagingHarness({
     _functionMode: false,
     _inFlightSig: null,
     _inFlightKeys: null,
-    _inFlightSentAt: null,
-    _pageDownRetries: 0,
+    _awaiting: null,
+    _stopped: null,
     _deferredPageDownKeys: null,
-    _watchdogTimer: null,
-    _watchdogSig: null,
     easyReadingReachedPageEnd: false,
     _termBuf: {
       rows: 24,
@@ -212,6 +207,7 @@ function pagingHarness({
       aidNavigation: { active },
       commandQueue: { inFlightKind },
       longPush: { busy: longPushBusy },
+      pttLine: new PttLine(),
       sendMachineBytes: machineExit
     },
     _view: { _send: userExit },
@@ -220,17 +216,18 @@ function pagingHarness({
     _wireBusy: EasyReading.prototype._wireBusy,
     _currentPageStatus: EasyReading.prototype._currentPageStatus,
     _currentPageSignature: EasyReading.prototype._currentPageSignature,
-    _armWatchdog: EasyReading.prototype._armWatchdog,
-    _clearWatchdog: EasyReading.prototype._clearWatchdog,
+    _cursorParked: EasyReading.prototype._cursorParked,
+    _ask: EasyReading.prototype._ask,
+    _noteAsked: EasyReading.prototype._noteAsked,
+    _dropAsk: EasyReading.prototype._dropAsk,
+    _answered: EasyReading.prototype._answered,
+    _answerSilent: EasyReading.prototype._answerSilent,
+    _askedAgain: EasyReading.prototype._askedAgain,
     _maybeSendPageDown: EasyReading.prototype._maybeSendPageDown,
     _healAtLine: EasyReading.prototype._healAtLine,
     _seekLine: EasyReading.prototype._seekLine,
     _realignAfterSeek: EasyReading.prototype._realignAfterSeek,
     _needsRealign: EasyReading.prototype._needsRealign,
-    reenterFromTop: EasyReading.prototype.reenterFromTop,
-    enterEasyReading: function() {
-      this._enabled = true;
-    },
     _healGotoCount: 0,
     onWireIdle: EasyReading.prototype.onWireIdle
   };
@@ -241,20 +238,18 @@ describe("線路忙時的自動翻頁：延後而非丟棄", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  test("REGRESSION：被擋下時不得留下假的 in-flight（620ms 死時間的來源）", () => {
+  test("REGRESSION：被擋下時不得留下假的 in-flight（這一頁會等一個沒問過的回應）", () => {
     const h = pagingHarness({ inFlightKind: "open-enter" });
     expect(h.ctx._maybeSendPageDown("\x1b[6~")).toBe("blocked");
     expect(h.sent).toEqual([]);
-    // 交易狀態三件套必須原封不動，否則下一次判定會走 wait/retry 而不是 send
+    // 交易狀態必須原封不動，否則下一次判定會走 wait 而不是 send
     expect(h.ctx._inFlightSig).toBe(null);
-    expect(h.ctx._inFlightSentAt).toBe(null);
-    // retry budget 只有 1，被閘門擋掉不該算一次
-    expect(h.ctx._pageDownRetries).toBe(0);
-    // watchdog 也不該上膛：真正該做的是等線路空出來，不是等 620ms
+    expect(h.ctx._awaiting).toBe(null);
+    // 也不該開始等 PTT：真正該做的是等線路空出來
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  test("REGRESSION：線路一空就補送，完全不需要等 620ms", () => {
+  test("REGRESSION：線路一空就補送，不必等", () => {
     const h = pagingHarness({ inFlightKind: "open-enter" });
     h.ctx._maybeSendPageDown("\x1b[6~");
     expect(h.sent).toEqual([]);
@@ -299,7 +294,7 @@ describe("線路忙時的自動翻頁：延後而非丟棄", () => {
     expect(h.ctx._maybeSendPageDown("\x1b[6~")).toBe("send");
     expect(h.sent).toEqual(["\x1b[6~"]);
     expect(h.ctx._inFlightSig).toBe("1~23");
-    expect(vi.getTimerCount()).toBe(1); // 這條路才該上膛 watchdog
+    expect(vi.getTimerCount()).toBe(1); // 這條路才開始等 PTT
   });
 });
 
@@ -380,19 +375,13 @@ test("換文章時清掉待補送的鍵", () => {
   };
   const ctx = {
     _deferredPageDownKeys: "\x1b[6~",
-    _inFlightSig: null,
-    _pageDownRetries: 0,
-    _inFlightKeys: null,
-    _inFlightSentAt: null,
+    _dropAsk: EasyReading.prototype._dropAsk,
     _healGotoCount: 0,
     _healHomeUsed: false,
     ignoreOneUpdate: false,
     sendCommandAfterUpdate: "",
     easyReadingReachedPageEnd: false,
-    _termBuf: { easyReadingHealInFlight: false },
-    _watchdogTimer: null,
-    _watchdogSig: null,
-    _clearWatchdog: EasyReading.prototype._clearWatchdog
+    _termBuf: { easyReadingHealInFlight: false }
   };
   expect(clears(ctx)).toBe(null);
 });
@@ -400,7 +389,7 @@ test("換文章時清掉待補送的鍵", () => {
 // ---------------------------------------------------------------------------
 // 兩條出口：機器 byte 不得走使用者出口（2026-09-20 回報，a3aaa6e 的症狀第 2 次）
 //
-// 症狀：從好讀列表進文章，第一次自動翻頁固定延遲 ~620ms（體感卡 0.5 秒），而且每
+// 症狀：從好讀列表進文章，第一次自動翻頁固定卡住一段時間，而且每
 // 開一篇都閃一次假的「好讀列表：開啟文章中，請稍候…」。
 //
 // 根因：78c276a 把一道**使用者按鍵**的 fail-closed cursor-sync 守門掛在
@@ -410,12 +399,10 @@ test("換文章時清掉待補送的鍵", () => {
 //   queue.onSettle → queue.done → _maybeIdle → onWireIdle 同步跑在
 //   list_session._dispatch **之前** ⇒ 送鍵當下 owner 還是 article-list、state 還是
 //   'opening' ⇒ decideUserBytes 回 SWALLOW ⇒ term_view._send 靜默 return。
-// t=1187 決策送出、t=1187~1813 零 SEND、
-// t=1813 才 `retry sinceSentMs:626`（＝PAGE_DOWN_GRACE_MS+20 的 watchdog）。
 //
 // **為什麼舊測試沒攔到**：上面兩個 harness 的 _view._send 都是
 // `d => sent.push(d)`，完全沒有模擬 term_view 真實的守門 ⇒ 連
-// 「REGRESSION：線路一空就補送，完全不需要等 620ms」那一條都照樣綠。
+// 「REGRESSION：線路一空就補送，不必等」那一條都照樣綠。
 //
 // 這個 describe 的斷言**不綁修法**：只問「byte 有沒有在零時間前進的情況下上線」，
 // 不問它走哪條出口。
@@ -444,34 +431,12 @@ describe("兩條出口：機器 byte 不走使用者守門（REGRESSION 2026-09-
     // 時間一格都沒前進就上線（修前：被 SWALLOW 吞掉，sent 仍是空的）
     expect(h.sent).toEqual(["\x1b[6~"]);
     expect(h.ctx._inFlightSig).toBe("1~23");
-    expect(h.ctx._inFlightSentAt).not.toBe(null);
     expect(h.ctx._deferredPageDownKeys).toBe(null);
-    // retry 額度只有 1，這一發是正常 send 不該動它
-    expect(h.ctx._pageDownRetries).toBe(0);
-    expect(vi.getTimerCount()).toBe(1); // watchdog 上膛一次（正常交易）
+    expect(vi.getTimerCount()).toBe(1); // 開始等 PTT（正常交易）
     // 不得被列表 session 接手去跑 cursor-sync 腿（機器 byte 跑那一腿毫無意義）
     expect(h.adopted).toEqual([]);
     // 假提示：N7「吞鍵永不靜默」是給使用者按鍵的，機器翻頁不該觸發它
     expect(h.hints).toEqual([]);
-  });
-
-  test("REGRESSION：不得靠 620ms watchdog 才送出（那會燒掉唯一的 retry 額度）", () => {
-    const h = pagingHarness({
-      inFlightKind: "open-enter",
-      listGate: openingGate()
-    });
-    h.ctx._maybeSendPageDown("\x1b[6~");
-    h.ctx._core.commandQueue.inFlightKind = null;
-    h.ctx.onWireIdle();
-
-    // 修前的實際行為：這一刻 sent 還是空的，要等 620ms 的 watchdog 才會 retry，
-    // 而那一次 retry 會把 _pageDownRetries 推到 1 ⇒ PAGE_DOWN_MAX_RETRIES 用盡，
-    // 再撞一次交易就 giveup（整篇停在第一頁）。
-    //
-    // 所以判準是「watchdog 還沒到期時，鍵已經在線上、額度還完整」。
-    expect(vi.getTimerCount()).toBe(1); // watchdog 還掛著（正常交易的兜底）
-    expect(h.sent.length).toBe(1); // 但送出早就發生了，不是它救的
-    expect(h.ctx._pageDownRetries).toBe(0); // 額度完好
   });
 
   test("列表好讀 active（選取≠真游標）也一樣：機器翻頁不得被 ADOPT 去跑 sync 腿", () => {
@@ -491,8 +456,8 @@ describe("兩條出口：機器 byte 不走使用者守門（REGRESSION 2026-09-
 // ---------------------------------------------------------------------------
 // 第 2 層：stamp-after-send（防第 3 次復發）
 //
-// 上面那個 bug 之所以會變成 620ms 死時間而不是「等下一次 idle 補送」，是因為
-// _maybeSendPageDown 在 _send **之前**就寫好了交易狀態並上膛 watchdog ——
+// 上面那個 bug 之所以會讓文章停住而不是「等下一次 idle 補送」，是因為
+// _maybeSendPageDown 在 _send **之前**就寫好了交易狀態 ——
 // a3aaa6e 只把 _wireBusy() 那一道搬到最前面，沒有防住「_send 下游有別人吞掉」。
 //
 // 通則：**任何掛在送出下游的閘門，對機器狀態機而言都是「送出失敗」，呼叫端必須
@@ -501,32 +466,12 @@ describe("送不出去就等同 blocked：交易狀態是 commit 不是樂觀寫
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  test("機器出口回報沒送出：不留假 in-flight、不上膛 watchdog、存進待補送", () => {
+  test("機器出口回報沒送出：不留假 in-flight、不等 PTT、存進待補送", () => {
     const h = pagingHarness({ conn: false });
     expect(h.ctx._maybeSendPageDown("\x1b[6~")).toBe("blocked");
     expect(h.sent).toEqual([]);
     expect(h.ctx._inFlightSig).toBe(null);
-    expect(h.ctx._inFlightSentAt).toBe(null);
-    expect(h.ctx._pageDownRetries).toBe(0);
-    expect(h.ctx._deferredPageDownKeys).toBe("\x1b[6~");
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  test("REGRESSION：retry 送不出去時不得燒掉 retry 額度", () => {
-    // nextPageDownDecision 是純函式，retry 分支回傳的 d.retries 已經 +1 ⇒ 送失敗時
-    // 絕對不可以把它寫回去，否則一次失敗的補送就用掉 PAGE_DOWN_MAX_RETRIES。
-    const h = pagingHarness({ conn: false });
-    h.ctx._inFlightSig = "1~23";
-    h.ctx._inFlightKeys = "\x1b[6~";
-    h.ctx._inFlightSentAt = performance.now() - 700; // 已過 grace ⇒ 決策會回 retry
-    h.ctx._pageDownRetries = 0;
-    const stampBefore = h.ctx._inFlightSentAt;
-
-    expect(h.ctx._maybeSendPageDown(null, /* recovery */ true)).toBe("blocked");
-    expect(h.sent).toEqual([]);
-    expect(h.ctx._pageDownRetries).toBe(0); // 不是 1
-    expect(h.ctx._inFlightSig).toBe("1~23"); // 原封不動
-    expect(h.ctx._inFlightSentAt).toBe(stampBefore);
+    expect(h.ctx._awaiting).toBe(null);
     expect(h.ctx._deferredPageDownKeys).toBe("\x1b[6~");
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -540,12 +485,12 @@ describe("送不出去就等同 blocked：交易狀態是 commit 不是樂觀寫
 
     expect(h.sent).toEqual([]);
     // easyReadingHealInFlight 留 true 會讓之後每一次 _healGap 都判 'busy' 早退 ⇒
-    // 掉頁永遠補不回來（唯一的逃生門是 done/giveup，而這裡連交易都沒建立）。
+    // 掉頁永遠補不回來（這裡連交易都沒建立，沒有東西會把它放下）。
     expect(h.ctx._termBuf.easyReadingHealInFlight).toBe(false);
     // HEAL_GOTO_MAX 只有 3，失敗的跳行不該消耗額度（用盡就退化成整篇重讀）
     expect(h.ctx._healGotoCount).toBe(gotoBefore);
     expect(h.ctx._inFlightSig).toBe(null);
-    expect(h.ctx._inFlightSentAt).toBe(null);
+    expect(h.ctx._awaiting).toBe(null);
     expect(vi.getTimerCount()).toBe(0);
     // 旗標留著 ⇒ 下一次 settle 會再試一次
     expect(h.ctx._termBuf.easyReadingGapDetected).toBe(true);
@@ -611,36 +556,6 @@ describe("送不出去就等同 blocked：交易狀態是 commit 不是樂觀寫
     expect(h.sent).toEqual([]);
     expect(h.ctx._needsRealign()).toBe(false);
   });
-
-  test("reenterFromTop 送不出去：不留假 in-flight（模式切換本身仍要發生）", () => {
-    const h = pagingHarness({ conn: false });
-    h.ctx._enabled = false;
-    h.ctx.reenterFromTop({ rowIndexStart: 40, rowIndexEnd: 62 });
-    expect(h.sent).toEqual([]);
-    expect(h.ctx._enabled).toBe(true); // enterEasyReading 照跑
-    expect(h.ctx._inFlightSig).toBe(null);
-    expect(h.ctx._inFlightSentAt).toBe(null);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-});
-
-// #23：在途鍵的等待時間量的是真的經過時間，不是牆鐘。牆鐘會被校時往前跳（實測 WSL
-// 一次 +8.7 秒），用 Date.now() 算就像「等了 8 秒沒回應」⇒ 回應還在路上就補送，
-// 之後每個回應各觸發一次送鍵，線上一直有兩個鍵。
-describe("在途鍵的等待時間：牆鐘校時不算", () => {
-  beforeEach(() => vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }));
-  afterEach(() => vi.useRealTimers());
-
-  test("REGRESSION：剛送出的翻頁鍵，牆鐘往前跳也不補送", () => {
-    const h = pagingHarness();
-    expect(h.ctx._maybeSendPageDown("\x1b[6~")).toBe("send");
-    expect(h.sent).toEqual(["\x1b[6~"]);
-
-    vi.setSystemTime(Date.now() + 9000); // 只有牆鐘跳，實際時間幾乎沒過
-    expect(h.ctx._maybeSendPageDown(null, /* recovery */ true)).toBe("wait");
-    expect(h.sent).toEqual(["\x1b[6~"]);
-    expect(h.ctx._pageDownRetries).toBe(0);
-  });
 });
 
 describe("PTT has been asked to leave the article (#522)", () => {
@@ -670,7 +585,6 @@ describe("PTT has been asked to leave the article (#522)", () => {
       leave(h);
       vi.advanceTimersByTime(5000);
       expect(h.sent).toEqual([PAGE_DOWN]);
-      expect(h.ctx._watchdogTimer).toBe(null);
     } finally {
       vi.useRealTimers();
     }

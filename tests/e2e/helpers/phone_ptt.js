@@ -46,6 +46,11 @@
 //   (the results stay), Q shows the article's info box. `boards[name]
 //   .comments` gives an article comment rows: { [id]: [text] }, where
 //   {aid:N} stands for `#<AID of article N> (<board>)`.
+//   `.long` makes an article of several pages, { [id]: lines }: PgDn and PgUp
+//   overlap by a line, End, Home and `:N` Enter go to a line, and a key that
+//   moves nothing gets no answer (pmore.c; helpers/pmore_sim.js holds the rules,
+//   here without wrapped lines and with a goto drawn once). Its
+//   line n says `Line n of article <id>`.
 //   `.headerTitles` gives an article a header title that differs from its
 //   list title, { [id]: title } (bbs.c#edit_title, `T`, changes only the
 //   list's).
@@ -211,7 +216,7 @@ function pttModel(opts) {
     const { size: count, pages, kept } = opts.boards?.[name] || {};
     const size = pages != null ? pages * articlePage() : count ?? opts.boardSize;
     const board = { name, articles: [], cursor: 1, nextId: 1, words: [], comments: opts.boards?.[name]?.comments || {},
-      headerTitles: opts.boards?.[name]?.headerTitles || {}, movies: opts.boards?.[name]?.movies || [] };
+      headerTitles: opts.boards?.[name]?.headerTitles || {}, long: opts.boards?.[name]?.long || {}, movies: opts.boards?.[name]?.movies || [] };
     board.make = () => {
       const n = board.nextId++;
       return { id: n, author: AUTHORS[n % AUTHORS.length], title: `[閒聊] ${name} topic ${n}`, date: `${1 + (n % 12)}/${String(1 + (n % 28)).padStart(2, '0')}`, mark: '+' };
@@ -264,9 +269,48 @@ function pttModel(opts) {
   // pmore.c PMORE_MSG_MOVIE_DETECTED and mf_moviePromptPlaying.
   const MOVIE_QUESTION = ' ★ 這份文件是可播放的文字動畫，要開始播放嗎？ [Y/n]';
   const MOVIE_PLAYING = ' >>> 動畫播放中... 可按 q, Ctrl-C 或其它任意鍵停止';
+  // The pager over an article of `.long`: a page is the terminal's rows less the
+  // status row, and `state.articleTop` the line it starts at.
+  const longLines = () => state.board.long[state.open.id];
+  const longEnd = () => Math.max(1, longLines() - rowsNow() + 2);
+  const pageLong = token => {
+    const goto = /^:(\d+)\r$/.exec(token);
+    const top = goto ? Math.max(1, Number(goto[1]))
+      : token === '\x1b[6~' ? state.articleTop + rowsNow() - 2
+      : token === '\x1b[5~' ? Math.max(1, state.articleTop - rowsNow() + 2)
+      : token === '\x1b[4~' ? longEnd()
+      : token === '\x1b[1~' ? 1 : state.articleTop;
+    state.articleTop = Math.min(top, longEnd());
+  };
+  // Q: the post's info box over the page (bbs.c view_postinfo).
+  const infoBox = rows => {
+    const { board, open: a } = state;
+    rows[12] = `│ 文章代碼(AID): #${aidOf(board, a)} (${board.name}) [ptt.cc] ${a.title}`;
+    rows[13] = '│ ' + urlLine(board, a).slice(2);
+    rows[rowsNow() - 1] = '                    請按任意鍵繼續';
+  };
+  const longFrame = () => {
+    const { board, open: a, articleTop } = state;
+    const BODY = rowsNow() - 1;
+    const total = longLines();
+    const last = Math.min(total, articleTop + BODY - 1);
+    const head = {
+      1: `作者  ${a.author} (${a.author}) 看板 ${board.name}`,
+      2: `標題  ${board.headerTitles[a.id] ?? a.title}`,
+      3: '時間  Mon Jan  5 10:00:00 2026',
+      5: `Body of article ${a.id} by ${a.author}.`
+    };
+    const rows = {};
+    for (let n = articleTop; n <= last; n++) rows[n - articleTop] = head[n] ?? (n > 5 ? `Line ${n} of article ${a.id}` : '');
+    const pages = Math.ceil(total / (BODY - 1));
+    rows[BODY] = `  瀏覽 第 ${Math.min(pages, Math.ceil(last / (BODY - 1)))}/${pages} 頁 (${String(Math.floor(last * 100 / total)).padStart(3)}%)  目前顯示: 第 ${String(articleTop).padStart(2, '0')}~${last} 行  (h)說明(←)離開 `;
+    if (state.info) infoBox(rows);
+    return screen(rows, [rowsNow(), state.info ? 1 : 80], []);
+  };
   const articleListFrame = () => {
     const board = state.board;
     const BODY = rowsNow() - 1;
+    if (state.surface === 'article' && longLines()) return longFrame();
     if (state.surface === 'article') {
       const a = state.open;
       const rows = {
@@ -278,12 +322,7 @@ function pttModel(opts) {
         ...Object.fromEntries((board.comments[a.id] || []).map((text, i) => [8 + i, commentRow(board, text)])),
         [BODY]: '  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 01~23 行  (y)回應(X%)推文(h)說明(←)離開 '
       };
-      // Q: the post's info box over the page (bbs.c view_postinfo).
-      if (state.info) {
-        rows[12] = `│ 文章代碼(AID): #${aidOf(board, a)} (${board.name}) [ptt.cc] ${a.title}`;
-        rows[13] = '│ ' + urlLine(board, a).slice(2);
-        rows[BODY] = '                    請按任意鍵繼續';
-      }
+      if (state.info) infoBox(rows);
       if (state.movie === 'asking') rows[BODY] = '\x1b[1;33;44m' + pad(MOVIE_QUESTION, 79);
       if (state.movie === 'playing') {
         rows[4] = `Movie frame of article ${a.id}.`;
@@ -935,6 +974,7 @@ function pttModel(opts) {
       state.open = articles[board.cursor - 1];
       state.open.mark = READ[state.open.mark] ?? state.open.mark;
       state.surface = 'article';
+      state.articleTop = 1;
       state.movie = board.movies.includes(state.open.id) ? 'asking' : null;
     } else if (token === LEFT || token === 'q') {
       state.surface = state.boardFrom;
@@ -985,6 +1025,7 @@ function pttModel(opts) {
         else if (token === 'Q') state.info = true;
         else if (token === 'p' && state.board.movies.includes(state.open.id)) state.movie = 'playing';
         else if (/^s\w+\r$/.test(token)) reselect(token, state.open);
+        else if (longLines()) pageLong(token);
         return;
       case 'markReadPrompt': {
         if (token !== '\r') return void (state.typed += token);
@@ -1015,7 +1056,7 @@ function pttModel(opts) {
   };
   // What PTT sends for each send (ptt_answer.js); login clears the screen.
   let answer = window.__pttAnswer();
-  const TOKEN = /\x1b\[[0-9;]*[A-Za-z~]|\d+\r|s\w+\r|#[\w-]{8}\r|[\s\S]/g;
+  const TOKEN = /\x1b\[[0-9;]*[A-Za-z~]|:?\d+\r|s\w+\r|#[\w-]{8}\r|[\s\S]/g;
   window.__stubWSSent = bytes => {
     state.sent.push(bytes);
     // PTT can throw a Ctrl-L away (docs/pttbbs-screen-protocol.md §6).

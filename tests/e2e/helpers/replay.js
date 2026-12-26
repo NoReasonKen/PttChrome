@@ -471,8 +471,6 @@ async function replayCassette(page, cassette, opts = {}) {
           sig: er._currentPageSignature(),
           t: performance.now(),
           inFlightSig: er._inFlightSig,
-          inFlightSentAt: er._inFlightSentAt,
-          retries: er._pageDownRetries,
         };
         window.__replay.sends.push(request);
         // **必须 return**（2026-09-20）：easy_reading._send 现在回传「bytes 有没有

@@ -402,4 +402,21 @@ describe("ScreenRefresh.refresh", () => {
     expect(core.aidNavigation.refresh).toHaveBeenCalledTimes(2);
     expect(r._lastAt).toBe(5000);
   });
+
+  // #446: easy_reading.js told the reader that PTT went silent on the article.
+  test("an article PTT went silent on ⇒ read on from there, not opened again", () => {
+    const { core, hints } = makeCore({ 23: READ_ROW }, { pageState: 3, extra: { articleBoard: "Test" } });
+    let stopped = true;
+    core.easyReading = {
+      readingStopped: () => stopped,
+      readOn: vi.fn(() => !(stopped = false)),
+    };
+    const r = new ScreenRefresh(core);
+    r._now = () => 5000;
+    expect(r.refresh("pull")).toBe(true);
+    expect(core.easyReading.readOn).toHaveBeenCalledTimes(1);
+    expect(core.aidNavigation.refresh).not.toHaveBeenCalled();
+    expect(hints).toEqual([]);
+    expect(r.target()).toEqual({ kind: "article", board: "Test" });
+  });
 });

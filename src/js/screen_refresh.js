@@ -16,6 +16,7 @@
 //             接著離開再從進來的那一列重新進入（#411，list_refresh.js 的 reenter）。
 // The key sequences live in list_refresh.js.
 //   文章：    aid_navigation.refresh()（取 AID → s<板>⏎ → #AID⏎ → ⏎，還原閱讀位置）。
+//             PTT 沒有回應而停在半路的文章：接著讀（easy_reading.readOn），不重開。
 //   首頁儀表板（主功能表上的面板畫著時）：重抓我的最愛（home_dashboard.fetchFavorites：
 //             Ctrl+Z f → 讀頁 → q）。面板收起後的原生主功能表不接。
 // 認不出畫面 ⇒ 不接管（F5 交還瀏覽器、工具列不顯示按鈕）。
@@ -168,6 +169,8 @@ ScreenRefresh.prototype = {
     if (failedList(core)) return { kind: 'list-retry' };
     // So does an article held after a failed operation (#193).
     if (core.articleHold?.held) return { kind: 'article-retry' };
+    // An article PTT went silent on reads on from there (#446).
+    if (core.easyReading?.readingStopped?.()) return { kind: 'article-read-on' };
     return refreshTargetOf(core);
   },
 
@@ -290,6 +293,7 @@ ScreenRefresh.prototype = {
     const core = this._core;
     if (target.kind === 'list-retry') return failedList(core).retry();
     if (target.kind === 'article-retry') return core.articleHold.retry();
+    if (target.kind === 'article-read-on') return core.easyReading.readOn();
     if (target.kind === 'article') {
       core.articleComparison?.abandon();
       if (core.aidNavigation && core.aidNavigation.refresh()) return true;
