@@ -319,14 +319,27 @@ export class NavigationStack {
   // meanwhile runs once PTT is back, and a route PTT does not follow leaves
   // the page as one PTT did not follow, with its message and pull to retry.
   // The other options are begin's. Returns whether the page stays.
-  keepMissed(captured, board, origin, { present, send, follow, reveal, finish, hint, cover }) {
+  keepMissed(captured, board, origin, options) {
+    if (!origin) return false;
+    return this.keepShown(captured, {
+      ...options, board, jumpBack: origin,
+      standIn: { kind: PAGE.ARTICLE_LIST, board, jumped: true, kept: true }
+    });
+  }
+
+  // What the reader asked for from `captured`, the page shown, opened no page
+  // (#461, #546): the page stays shown in its own place, as if Back had
+  // revealed it from `standIn`, a page of the kind and `board` PTT is on that
+  // goes when the handoff ends. `jumpBack`: the way back of a jump, which
+  // `send` is given; without it the page is the one PTT's own Back leads to.
+  // The other options are begin's. Returns whether the page stays.
+  keepShown(captured, { board, standIn, jumpBack = null, present, send, waitFor, follow, reveal, finish, hint, cover, bring }) {
     const core = this.core;
-    if (!captured?.layer || this.pending !== captured || this.handoff || !origin || !board) return false;
-    captured.jumpBack = origin;
-    // A page left for a jump read none of its rows.
+    if (!captured?.layer || this.pending !== captured || this.handoff || !board) return false;
+    if (jumpBack) captured.jumpBack = jumpBack;
+    // None of its rows was read.
     captured.layer.notOpened?.();
-    // The list PTT shows: a stand-in that goes when the handoff ends.
-    this._enter({ kind: PAGE.ARTICLE_LIST, board, jumped: true, kept: true }, pending => pending === captured);
+    this._enter(standIn, pending => pending === captured);
     const revealed = this._revealIn(this.stack);
     if (!revealed) {
       this._discard();
@@ -334,20 +347,35 @@ export class NavigationStack {
     }
     present(revealed.layer, revealed.title, revealed.appBar);
     const h = this.handoff = new Handoff(core, revealed, {
-      level: PAGE.ARTICLE_LIST, board: revealedListBoard(revealed) || origin.board, left: board,
-      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
+      level: standIn.kind, board: revealedListBoard(revealed) || jumpBack?.board || board, left: board,
+      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover, bring
     });
+    return this._startHandoff(h, { send, waitFor }, () => {
+      finish();
+      this._discard();
+    });
+  }
+
+  // Starts the handoff `h`, which `send`, `waitFor` (begin) or, for a page
+  // `routed`, its address brings PTT after. Returns whether its Back is under
+  // way; when it is not, the handoff goes and `undo` puts back the rest.
+  _startHandoff(h, { send, waitFor = null, routed = false }, undo) {
+    const leave = () => send(h.jumpBack, !!h.layer && !h.legs.length);
     let sent = false;
     try {
-      sent = h.start(() => send(h.jumpBack, !!h.layer));
+      sent = h.start(() => {
+        if (!waitFor) return routed ? h.bringFirst() : leave();
+        h.routed = routed;
+        h.waitFor(waitFor, leave);
+        return true;
+      });
     } finally {
       if (!sent) {
         if (this.handoff === h) this.handoff = null;
-        finish();
-        this._discard();
+        undo();
       }
     }
-    if (sent) core.commentBar?.refresh();
+    if (sent) this.core.commentBar?.refresh();
     return sent;
   }
 
@@ -1373,38 +1401,23 @@ export class NavigationStack {
   // `level` that a later Back revealed past, and `reveal(layer, title, appBar)`
   // shows that Back's lower page under its own App Bar (#125). `cover(on)`
   // stacks PTT's login screens over the page shown, or takes them away, after
-  // a reconnect (#348).
-  begin({ level = PAGE.ARTICLE, waitFor = null, sliding = false, send, follow, reveal, finish, cancel, hint, cover }) {
+  // a reconnect (#348). `bring`: how the page left brings PTT to the page
+  // revealed when the reader retries (Handoff).
+  begin({ level = PAGE.ARTICLE, waitFor = null, sliding = false, send, follow, reveal, finish, cancel, hint, cover, bring }) {
     this._noteCurrentCode();
     const revealed = this._revealed();
     const leavingBar = sliding ? this.core._screenContext?.appBar : null;
     const h = this.handoff = new Handoff(this.core, revealed, {
       level, board: revealedListBoard(revealed) || revealed?.jumpBack?.board || this._top()?.board || articleBoard(this.core),
       left: this._top()?.board || null,
-      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
+      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover, bring
     });
     // A Back to a page stacked before a reconnect brings PTT there (#348), as
     // does one to a page left for the mailbox with no route back (#325):
     // without an address it stalls at once, with no retry.
     const routed = !!revealed && (!!this._top()?.routed || revealed.jumpBack?.kind === NO_ROUTE_BACK.kind);
-    const leave = () => send(h.jumpBack, !!h.layer && !h.legs.length);
     if (sliding) h.slidingAway(leavingBar);
-    let sent = false;
-    try {
-      sent = h.start(() => {
-        if (!waitFor) return routed ? h.bringFirst() : leave();
-        h.routed = routed;
-        h.waitFor(waitFor, leave);
-        return true;
-      });
-    } finally {
-      if (!sent) {
-        if (this.handoff === h) this.handoff = null;
-        cancel();
-      }
-    }
-    if (sent) this.core.commentBar?.refresh();
-    return sent;
+    return this._startHandoff(h, { send, waitFor, routed }, cancel);
   }
 
   // The owning session presented a real page of `kind`: an article list

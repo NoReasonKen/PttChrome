@@ -842,17 +842,14 @@ AidNavigation.prototype = {
   // Returns whether the run was started (false = busy / bad arguments).
   // `opts.link` false: the reader made the jump from the page shown (a list's
   // jump by code to another board), not a link handed to the app.
+  // `opts.from`: the page left when it is not the screen PTT shows (#546):
+  // `left`, the page as its caller captured it, and `origin`, the route back
+  // to it.
   startExternal: function(aid, board, onEnd, opts) {
     if (this.active) return false;
     if (!aid || !board) return false;
     this._onRunEnd = onEnd || null;
-    const bm = recordFor(this._core).begin('deep-link-jump', this._ctx());
-    // The list left stays as a live layer, with its board as the route back.
-    // Without one, a list of the target's own board is no origin
-    // (externalOriginAnchor): PTT's place in it moves to the article.
-    const list = externalOriginAnchor(bm);
-    const left = list && this._core.navigationStack?.captureList();
-    const origin = left ? list : externalOriginAnchor(bm, board);
+    const { left, origin } = opts?.from || this._leaveShownList(board);
     this._history.beginJump(origin, { board: board, aid: aid });
     if (left) {
       left.jump = true;
@@ -865,6 +862,17 @@ AidNavigation.prototype = {
     run.link = !(opts && opts.link === false);
     this._begin(run);
     return true;
+  },
+
+  // The list shown, left for an article of `board`, and the route back to it.
+  // It stays as a live layer, with its board as the route back. Without one, a
+  // list of the target's own board is no origin (externalOriginAnchor): PTT's
+  // place in it moves to the article.
+  _leaveShownList: function(board) {
+    const bm = recordFor(this._core).begin('deep-link-jump', this._ctx());
+    const list = externalOriginAnchor(bm);
+    const left = list && this._core.navigationStack?.captureList();
+    return { left, origin: left ? list : externalOriginAnchor(bm, board) };
   },
 
   // agent 工具（agent_tools.js）的兩種跳法，與 AID 跳文共用逃生前導／板跳／進板畫面
