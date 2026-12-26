@@ -12,7 +12,7 @@ const { drawFavorites, drawArticleList } = require('../helpers/home_screens');
 const { startCapture, peekCapture, takeCapture } = require('../helpers/capture');
 const { touchDrag, imeCommit } = require('../helpers/real_input');
 const { ITEMS, drawHelpPage } = require('../helpers/help_menu');
-const { waitRectStable, waitScrollStable, installPaintedFrameProbe } = require('../helpers/layout');
+const { waitForSheetSettled, waitRectStable, waitScrollStable, installPaintedFrameProbe } = require('../helpers/layout');
 const { bootDashboard, boardOpened, dashboardVisible } = require('../helpers/stack_routes');
 
 const ZA_FAV = '\x1af';
@@ -373,6 +373,7 @@ test.describe('手機首頁儀表板（離線重放）', () => {
 
   test('首頁用軟鍵盤打 h ⇒ 說明選單 sheet；讀完送一個 q 分離，關掉什麼都不送，每一幀面板都在、原生說明畫面一幀都沒畫', async ({ page }) => {
     const first = await openDetachedHelp(page);
+    await waitForSheetSettled(page, 'help');
     const b = await waitRectStable(page, '[data-sheet="help"] [data-help-close]');
     await page.touchscreen.tap(b.left + b.width / 2, b.top + b.height / 2);
     await expect(page.locator('[data-sheet="help"]')).toHaveCount(0);

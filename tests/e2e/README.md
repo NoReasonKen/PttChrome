@@ -382,6 +382,13 @@ does not prove which action the browser's final click activated; assert the
 intended action and that neighboring actions did not run. Waiting for the
 animation to finish before input would remove this failure window.
 
+Everywhere else a tap in a phone's bottom sheet waits by itself until the sheet
+has slid in: `helpers/sheet_rest.js`, attached by `playwright.config.js`, does it
+for every `tap()`, `click()`, `dblclick()`, `check()` and `uncheck()` of a
+locator, and `tapAt` calls it too. So a plain tap cannot test the slide itself;
+use the raw touches of `sheet_entrance.js` for that. A touch at coordinates the
+spec measured itself (`page.touchscreen.tap`) needs `waitForSheetSettled` first.
+
 ## 規範：會疊在畫面上的功能要進「浮層不蓋文末」矩陣
 
 各功能的 offline spec 預設把別的功能關掉（`helpers/replay.js#bootOffline`），單獨看都對、疊在一起才壞
