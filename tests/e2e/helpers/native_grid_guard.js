@@ -5,7 +5,8 @@
 // (docs/offline-replay-testing.md, "Page guards").
 //
 // Signal: PTT's grid reaches paint visible and uncovered, while the
-// easy-reading pref is on and after the main menu has been seen once (login).
+// easy-reading pref is on and after the main menu or a board list has been seen
+// once (login).
 // Two things draw it:
 //   the terminal   a frame TermView draws on the grid (_gridRender, not the
 //                  list easy-reading window).
@@ -143,7 +144,8 @@ function pageGuard({ tag, log, diagnostics }) {
       const result = render.apply(this, arguments);
       try {
         const buf = app.buf;
-        if (buf.getRowText(0, 0, buf.cols).includes('主功能表')) state.loggedIn = true;
+        // A spec can start on a board list, past the main menu (#494).
+        if (/主功能表|看板列表/.test(buf.getRowText(0, 0, buf.cols))) state.loggedIn = true;
         else if (state.loggedIn && loginPrompt(buf)) state.loggedIn = false;
         latest = overrides;
         hookPages(view.componentScreen);
@@ -338,13 +340,6 @@ const ALLOWED = [
   // (helpers/article_shortcut_search.js without `homeMenu`) does not.
   { issue: 'fixture', why: 'a fixture main menu without My Favorites is no home screen and stays native',
     match: (hit) => hit.title.includes('主功能表') && hit.favorites === false },
-  // PTT silent past the app's key to a board's poll question: the app stops
-  // waiting and uncovers that question, as it did before the swipe (#455)
-  // this one test makes on it. An easy-reading gap of its own.
-  { issue: '#494', why: 'a poll question PTT leaves unanswered, under the finger of the one test about it',
-    match: (hit, where) => hit.title === '本看板正在進行以下投票：' &&
-      where?.spec === 'offline/mobile_loading_swipe_back.offline.spec.js' &&
-      where.test.startsWith("PTT slow past a board's entry screen (its poll question, opened from the home dashboard)") },
   // Pages that show PTT's own 80-column screen (screen_page.js), each by its
   // kind: easy reading gives their content no presentation of its own yet.
   { issue: '#546', why: "the poll results page shows PTT's pager",

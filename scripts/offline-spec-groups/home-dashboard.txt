@@ -7,6 +7,7 @@ tests/e2e/offline/home_context_menu.offline.spec.js
 tests/e2e/offline/home_dashboard.offline.spec.js
 tests/e2e/offline/mobile_board_search_hold.offline.spec.js
 tests/e2e/offline/mobile_easy_reading_gaps.offline.spec.js
+tests/e2e/offline/mobile_entry_waits.offline.spec.js
 tests/e2e/offline/mobile_home_dashboard.offline.spec.js
 tests/e2e/offline/mobile_recent_boards.offline.spec.js
 tests/e2e/offline/mobile_recovery_hold.offline.spec.js

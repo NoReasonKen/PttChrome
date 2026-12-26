@@ -45,11 +45,10 @@ import { HINT_ERROR } from './status_hint';
 const BACK_KEYS = ['\x1b[D', '\x1bOD'];
 
 // How long PTT's answer to Back is awaited: the stack handoff's bound
-// (page_stack.js#HANDOFF_TIMEOUT_MS) and the board search hold's
-// (article_search.js#BOARD_SEARCH_HOLD_MS).
+// (page_stack.js#HANDOFF_TIMEOUT_MS).
 export const ANSWER_MS = 5000;
 // How long the list is awaited after the pause, for list easy reading to take
-// it over (article_search.js#BOARD_SEARCH_LANDING_MS).
+// it over.
 export const LANDING_MS = 6000;
 // Pauses dismissed for one Back. PTT shows one; a second is dismissed too, a
 // third is drawn as before.

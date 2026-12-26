@@ -1682,17 +1682,17 @@
   "home_updatingBusy": {
     "message": "正在更新我的最愛，請稍候…"
   },
+  "ptt_openLost": {
+    "message": "PTT 沒有回應，沒有開啟那一頁"
+  },
   "home_updateFailed": {
     "message": "更新我的最愛失敗"
-  },
-  "home_updateFailedNative": {
-    "message": "更新我的最愛失敗（已停在原生畫面）"
   },
   "home_openBoardLater": {
     "message": "開不了看板 {0}，請稍候再試"
   },
   "home_openBoardFailed": {
-    "message": "開不了看板 {0}（已停在原生畫面）"
+    "message": "開不了看板 {0}"
   },
   "home_openMailFailed": {
     "message": "開不了信箱"
@@ -1704,7 +1704,7 @@
     "message": "開不了分組討論區，請稍候再試"
   },
   "home_openGroupsFailed": {
-    "message": "開不了分組討論區（已停在原生畫面）"
+    "message": "開不了分組討論區"
   },
   "home_updatedAt": {
     "message": "更新於 {time}"

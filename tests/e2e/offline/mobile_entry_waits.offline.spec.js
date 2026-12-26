@@ -1,0 +1,203 @@
+// A board that opens over a slow PTT (#446, #494), with the app's limits as
+// they are (no stopLimits): from a board list, from a button of the home
+// dashboard and from a search there. PTT needing 2, 3 or 4 s for each answer
+// is not a failure: the loading page stays until the board shows, and the page
+// below never comes back in between. Only a PTT that says nothing for 4.5 s
+// ends the open: the reader is back on the page it was made on, with a message,
+// and PTT's late answer changes nothing there. PTT's own screens on the way, a
+// board's notes and its poll question above all, never show.
+const { test, expect } = require('@playwright/test');
+const {
+  MAIN, bootPhonePtt, homeQuiet, boardListQuiet, boardCard, cardWith, tapCard, tapCardPart, tapAt, androidBack, quiet,
+  setSerial, holdPtt, holdFrom, releasePtt, heldAnswers, pullToRefresh, POLL_HINT
+} = require('../helpers/phone_ptt');
+const { touchDrag } = require('../helpers/real_input');
+const { openSearchField } = require('../helpers/search_sheet');
+const { recordHints, recordedHints } = require('../helpers/stack_routes');
+const { installPaintedFrameProbe } = require('../helpers/layout');
+
+// Noted shows its notes and waits for a key; Polled asks its poll question;
+// Both shows long notes first, then the question.
+const BOARDS = ['Plain', 'Other', 'Noted', 'Polled', 'Both'];
+const BOARD_SCREENS = { notes: ['Noted'], polls: ['Polled', 'Both'], pollNotes: ['Both'] };
+const LISTED = { kind: 'class', rows: BOARDS, boardSize: 30, ...BOARD_SCREENS };
+const HOME = { home: { favorites: BOARDS }, boardSize: 30, ...BOARD_SCREENS };
+
+const homeButton = (page, board) => page.locator(`#homeDashboard [data-home-board="${board}"]`);
+const search = async (page, board) => {
+  const input = await openSearchField(page);
+  await input.pressSequentially(board);
+  await input.press('Enter');
+};
+// Pull to refresh from a button of the dashboard.
+const pullHome = async page => {
+  const r = await homeButton(page, 'Plain').boundingBox();
+  const x = r.x + r.width / 2;
+  await touchDrag(page, { x, y: r.y + 10 }, { x, y: r.y + 290 }, 10);
+};
+// `open` taps the board on the real page, `openRevealed` on the page Back has
+// just revealed.
+const WAYS = {
+  'a board list': {
+    world: LISTED, origin: 'boards', failed: /進入看板逾時/,
+    open: (page, board) => tapCard(page, boardCard(page, board)),
+    openRevealed: (page, board) => tapCardPart(page,
+      page.locator(`[data-stack-layer]:not([data-stack-parked]) .listCard[data-list-board="${board}"]`).first(), '.listCardBody')
+  },
+  'the home dashboard': {
+    world: HOME, origin: 'home', failed: /Could not open|開不了看板/,
+    open: (page, board) => tapAt(page, homeButton(page, board)),
+    openRevealed: (page, board) => tapAt(page, page.locator(`[data-stack-layer="home"] [data-home-board="${board}"]`).first())
+  },
+  'a search on the home dashboard': {
+    world: HOME, origin: 'home', failed: /Could not open|開不了看板/,
+    open: search, openRevealed: search
+  }
+};
+
+// Every page the reader sees from now on, in order: 'home', 'boards', 'board
+// <name>', 'loading', or what else stands on the screen.
+async function recordJourney(page) {
+  await installPaintedFrameProbe(page);
+  await page.evaluate(boards => {
+    const journey = window.__journey = [];
+    window.__paintedFrame.add(() => {
+      const seen = window.__readerSees();
+      const text = seen.rows.join(' ');
+      const board = /(\w+) topic \d+/.exec(text)?.[1];
+      const now = window.__homeSees() ? 'home' : seen.blank ? 'loading' : board ? `board ${board}`
+        : boards.every(name => text.includes(name)) ? 'boards' : `other: ${seen.rows.slice(0, 2).join(' / ')}`;
+      if (now !== journey.at(-1)) journey.push(now);
+    });
+  }, BOARDS);
+}
+const journey = page => page.evaluate(() => window.__journey);
+const opened = (page, board) => expect(cardWith(page, `${board} topic 30`)).toBeVisible({ timeout: 60000 });
+// The page Back revealed takes taps: the page left has slid away.
+const takesTaps = page => expect.poll(() => page.evaluate(() => {
+  const { handoff } = window.__app.navigationStack;
+  return !!handoff && !handoff.leavingBar;
+})).toBe(true);
+// What the app told the reader of the open: a board's poll is not about it.
+const told = async page => (await recordedHints(page)).filter(hint => !POLL_HINT.test(hint));
+
+for (const [from, way] of Object.entries(WAYS)) {
+  const { world, origin, failed, open, openRevealed } = way;
+  test.describe(`a board opened from ${from}`, () => {
+    test.beforeEach(async ({ page }, info) => {
+      info.setTimeout(150000);
+      await bootPhonePtt(page, world);
+      await quiet(page);
+      await recordHints(page);
+      await recordJourney(page);
+    });
+
+    for (const s of [2, 3, 4]) {
+      test(`PTT takes ${s} s for each answer: it loads until it shows`, async ({ page }) => {
+        await setSerial(page, s * 1000);
+        await open(page, 'Both');
+        await opened(page, 'Both');
+        expect(await journey(page)).toEqual([origin, 'loading', 'board Both']);
+        expect(await told(page)).toEqual([]);
+      });
+    }
+
+    // 2 s only: slower, the Back itself still ends 5 s after its last key
+    // (page_stack.js#HANDOFF_TIMEOUT_MS) and drops the tap with a message.
+    test('PTT takes 2 s for each answer: a board opened right after a Back loads until it shows', async ({ page }) => {
+      await open(page, 'Both');
+      await opened(page, 'Both');
+      await quiet(page);
+      await setSerial(page, 2000);
+      await androidBack(page);
+      await takesTaps(page);
+      await openRevealed(page, 'Other');
+      await opened(page, 'Other');
+      expect(await journey(page)).toEqual([origin, 'loading', 'board Both', origin, 'loading', 'board Other']);
+      expect(await told(page)).toEqual([]);
+    });
+
+    // `hold`: from when on PTT says nothing. The reader is back where the open
+    // was made, told once; what PTT says afterwards changes nothing.
+    async function openLost(page, board, hold) {
+      await hold();
+      await open(page, board);
+      await expect.poll(() => heldAnswers(page), { timeout: 15000 }).toBeGreaterThan(0);
+      await expect.poll(async () => (await told(page)).length, { message: 'the reader is told', timeout: 20000 }).toBe(1);
+      expect((await told(page))[0]).toMatch(failed);
+      expect((await told(page))[0], 'the reader is not on PTT\'s own screen').not.toMatch(/own screen|原生畫面/);
+      await expect.poll(() => journey(page)).toEqual([origin, 'loading', origin]);
+      await releasePtt(page);
+      await quiet(page);
+      expect(await journey(page), "PTT's late answer changes nothing").toEqual([origin, 'loading', origin]);
+      expect(await told(page)).toHaveLength(1);
+    }
+
+    test('PTT says nothing from the start: back with a message, and a refresh and a tap open it', async ({ page }) => {
+      await openLost(page, 'Other', () => holdPtt(page));
+      if (origin === 'home') {
+        await pullHome(page);
+        await homeQuiet(page, BOARDS.length);
+      } else {
+        await pullToRefresh(page);
+        await boardListQuiet(page);
+      }
+      await quiet(page);
+      await open(page, 'Other');
+      await opened(page, 'Other');
+      expect(await journey(page)).toEqual([origin, 'loading', origin, 'loading', 'board Other']);
+    });
+
+    // Where PTT falls silent: on the entry key, on the key that leaves the
+    // notes, or on the one that leaves long notes for the poll question.
+    for (const [board, surface] of from === 'a search on the home dashboard' ? [['Both', 'poll']]
+      : [['Noted', 'articleList'], ['Polled', 'poll'], ['Both', 'poll']]) {
+      test(`PTT falls silent inside ${board}: back with a message, and trying again opens it`, async ({ page }) => {
+        await openLost(page, board, () => holdFrom(page, { surface }));
+        if (origin === 'home') await open(page, board);
+        else await pullToRefresh(page);
+        await opened(page, board);
+        await quiet(page);
+        expect(await journey(page)).toEqual([origin, 'loading', origin, 'loading', `board ${board}`]);
+      });
+    }
+
+    test('a Back while PTT is silent inside the board shows the page at once, and PTT follows once it answers', async ({ page }) => {
+      await holdFrom(page, { surface: 'poll' });
+      await open(page, 'Both');
+      await expect.poll(() => heldAnswers(page), { timeout: 15000 }).toBeGreaterThan(0);
+      await androidBack(page);
+      await expect.poll(() => journey(page), { timeout: 1500 }).toEqual([origin, 'loading', origin]);
+      await releasePtt(page);
+      await expect.poll(() => page.evaluate(() => !!window.__app.navigationStack.handoff), { timeout: 20000 }).toBe(false);
+      await quiet(page);
+      expect(await journey(page)).toEqual([origin, 'loading', origin]);
+      await expect(page.locator(MAIN)).toHaveCount(1);
+      expect(await told(page)).toEqual([]);
+    });
+  });
+}
+
+// The favorites read passes PTT through 原生我的最愛, where it may still stand
+// once the read was given up: a board tapped then opens from the main menu all
+// the same, and Back from it leads home.
+test('a board tapped after a favorites update PTT did not answer opens once PTT answers, and Back from it shows the dashboard', async ({ page }) => {
+  await bootPhonePtt(page, HOME);
+  await quiet(page);
+  await recordHints(page);
+  await recordJourney(page);
+  await holdPtt(page);
+  await tapAt(page, page.locator('[data-home-refresh]'));
+  await expect.poll(async () => (await told(page)).length, { message: 'the reader is told', timeout: 20000 }).toBe(1);
+  const before = await heldAnswers(page);
+  await tapAt(page, homeButton(page, 'Other'));
+  await expect.poll(() => heldAnswers(page)).toBeGreaterThan(before);
+  await releasePtt(page);
+  await opened(page, 'Other');
+  await quiet(page);
+  await androidBack(page);
+  await homeQuiet(page, BOARDS.length);
+  await expect(page.locator(MAIN)).toHaveCount(1);
+  expect(await journey(page)).toEqual(['home', 'loading', 'board Other', 'home']);
+  expect(await told(page), 'nothing but the update failed').toHaveLength(1);
+});

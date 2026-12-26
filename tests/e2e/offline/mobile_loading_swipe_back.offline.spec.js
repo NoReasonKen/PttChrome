@@ -29,7 +29,9 @@ const topic = id => `${BOARD} topic ${id}`;
 const body = id => `Body of article ${id} by`;
 // Hints that must never show over a page a swipe revealed: busy, timeout and
 // failure messages, the leave-site hint and the stack's not-followed message.
-const FORBIDDEN = /開啟文章中|處理中|逾時|開啟文章失敗|離開本站|開不了看板|沒有開出|PTT 沒有跟著|PTT did not follow/;
+const FORBIDDEN = /開啟文章中|處理中|逾時|開啟文章失敗|離開本站|開不了看板|Could not open|沒有開出|PTT 沒有跟著|PTT did not follow/;
+// The message of an open PTT went silent on.
+const LOST = /進入看板逾時|開不了看板|Could not open/;
 const GONE = /已不在列表中|no longer in the list/;
 const LEFT = '\x1b[D';
 const VEIL = '#nextArticleVeil:not([hidden])';
@@ -301,10 +303,11 @@ const ENTRY_SCREENS = {
   }
 };
 
-// PTT slow to answer that key: the app stops waiting and shows PTT's screen,
-// which no list has taken over, under the finger.
+// PTT silent on that key: the app stops waiting (#494). The page under the
+// finger stays the loading page, never PTT's own screen, and the page left
+// shows once the finger lifts, held whatever PTT answers later.
 for (const [name, entry] of Object.entries(ENTRY_SCREENS)) {
-  test(`PTT slow past a board's entry screen (${name}), under the finger: released past half the screen, the page left shows at once`, async ({ page }) => {
+  test(`PTT silent past a board's entry screen (${name}), under the finger: told, and once released the page left shows`, async ({ page }) => {
     const o = {
       ...entry,
       slow: true,
@@ -316,7 +319,8 @@ for (const [name, entry] of Object.entries(ENTRY_SCREENS)) {
     const left = await start(page, o);
     const contact = await finger(page, o);
     const at = await contact.to(PAST);
-    await expect(page.locator('.main.stackEntryLoading'), 'PTT\'s own screen shows').toHaveCount(0, { timeout: 15000 });
+    await expect.poll(async () => (await recordedHints(page)).filter(h => LOST.test(h)).length, { message: 'the reader is told', timeout: 15000 }).toBe(1);
+    await expect(page.locator('.main.stackEntryLoading'), 'the loading page stays under the finger').toHaveCount(1);
     await contact.follows(at);
     const before = await sentCount(page);
     const [sees, arg] = o.reveals;
@@ -324,11 +328,12 @@ for (const [name, entry] of Object.entries(ENTRY_SCREENS)) {
     await contact.release();
     expect(await watched(page, 'revealed'), 'the page left shows within a second').toBeLessThan(1000);
     expect(await sentSince(page, before), 'nothing more went out').toEqual([]);
-    await releasePtt(page);
-    await o.settled(page, left);
     await stackIdle(page);
-    expect((await sentSince(page, before)).filter(k => k === LEFT).length, 'PTT\'s one Back from the board').toBe(1);
-    expect((await recordedHints(page)).filter(h => FORBIDDEN.test(h))).toEqual([]);
+    await releasePtt(page);
+    await quiet(page);
+    await stackIdle(page);
+    expect(await page.evaluate(`(${sees})(${JSON.stringify(arg(left))})`), "PTT's late answer changes nothing").toBe(true);
+    expect((await recordedHints(page)).filter(h => FORBIDDEN.test(h)), 'told once').toHaveLength(1);
   });
 }
 

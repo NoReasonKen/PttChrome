@@ -341,6 +341,20 @@ describe("the page's bars during a run", () => {
     expect(ctx).toMatchObject({ appBar: SHOWN.appBar, held: false, locked: false, refresh: true });
     expect(toolbarSlots(ctx)).toEqual(toolbarSlots(SHOWN));
   });
+  test("the dashboard held after a failed open has its own entries, over PTT's poll question or an article", () => {
+    const at = (rows, pageState) => ({
+      ...core(SHOWN, false),
+      conn: { isConnected: true },
+      buf: { ...core(SHOWN, false).buf, pageState, getRowText: (r) => rows[r] || "", isCursorOnInputField: () => true },
+      homeDashboard: { state: { visible: true }, holdsLostOpen: () => true },
+    });
+    for (const home of [at({ 0: "本看板正在進行以下投票：" }, 1), at({ 0: "作者 someone", 23: READ_ROW }, 3)]) {
+      const ctx = mobileToolbarContext(home);
+      expect(toolbarSlots(ctx).slice(0, 2)).toEqual(["search", null]);
+      expect(ctx).toMatchObject({ search: ["board"], refresh: true, end: false, share: false });
+      expect(ctx.appBar.kind).toBe("menu");
+    }
+  });
   test("a menu or no page yet has no bars of its own to keep", () => {
     const menu = { ...SHOWN, appBar: { ...SHOWN.appBar, kind: "menu", title: "主功能表" } };
     for (const shown of [EMPTY_TOOLBAR_CONTEXT, menu])

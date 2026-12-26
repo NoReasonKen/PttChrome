@@ -19,6 +19,7 @@ import { recordFor } from "../../src/js/reading_record";
 import { HelpMenuController, parseHelpMenuScreen, helpItemKey, splitHelpKeys } from "../../src/js/help_menu";
 import { submitSearch } from "../../src/js/article_search";
 import { HELP_FAV_PAGE1, HELP_FAV_PAGE2 } from "./fixtures/help_menu_rows";
+import { stillLine } from "./helpers/ptt_line";
 
 const listRows = fixture.pageScreens[0]; // 真實 C_Chat 一頁：350024..350039＋置底
 
@@ -112,6 +113,7 @@ function makeSession({ curY = 5, topNum = 350010, landing = [350024, 350039], ro
     buf: termBuf,
     view: view,
     commandQueue: queue,
+    pttLine: stillLine(),
     activeListSession: () => s,
   };
   s = new ListSession(core, view, termBuf, queue);

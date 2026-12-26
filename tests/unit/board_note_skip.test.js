@@ -13,11 +13,11 @@ import {
   pollHint,
   pollHintText,
   isBoardEntryKey,
-  ARM_MS,
   KEY_LEFT,
 } from "../../src/js/board_note_skip";
 import { POLL_DECLINE } from "../../src/js/board_poll";
 import { i18n, setupI18n } from "../../src/js/i18n";
+import { PttLine, SILENCE_MS } from "../../src/js/ptt_line";
 import { classifyListScreen } from "../../src/js/list_session";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 
@@ -76,6 +76,15 @@ const PAUSE = screen({
 });
 // PMORE_AUTO_EXIT 多頁公告：沒有 footer、游標停末列。
 const AUTOEXIT_PAGER = screen({ 2: "  本板規", 10: "  一、禁止…" });
+// PTT's poll question (poll.c), #416.
+const POLL = screen(
+  {
+    0: "本看板正在進行以下投票：",
+    2: "(1) Android 板規修訂意見調查",
+    22: "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ",
+  },
+  { curX: 48, curY: 22 }
+);
 const VMSG_ERROR = screen({ 23: " ◆ 您沒有進入此看板的權限！                        [按任意鍵繼續]" });
 const ARTICLE_LIST = (() => {
   const rows = {
@@ -133,30 +142,45 @@ function makeHarness(initial, { stored = null } = {}) {
   };
   const sent = [];
   let skip = null;
+  // PTT's screen clears, one per \f it has read (ptt_line.js).
+  let clears = 0;
+  const line = new PttLine({ serverClears: () => clears, screen: () => buf.cur.rows.join("\n") });
+  // 真的 App：queue.send → conn.send → telnet._sendEscaped → onDataSent。
+  const onDataSent = (bytes) => {
+    skip.noteSent(bytes);
+    line.noteSent(bytes);
+  };
   const queue = new CommandQueue({
+    line,
     send: (d) => {
       sent.push(d);
-      // 真的 App：queue.send → conn.send → telnet._sendEscaped → onDataSent。
-      skip.noteSent(d);
+      onDataSent(d);
     },
   });
-  const core = { aidNavigation: { active: false }, commandQueue: queue };
+  // Where an open that failed on the way is told (article_gestures.js).
+  const openLost = vi.fn();
+  const core = { aidNavigation: { active: false }, commandQueue: queue, pttLine: line, articleGestures: { openLost } };
   skip = new BoardNoteSkip(core, {}, buf, queue);
   core.boardNoteSkip = skip;
   // 使用者／別的 session 送出的 bytes（同一個送出出口）。
   const userSend = (bytes) => {
     sent.push(bytes);
-    skip.noteSent(bytes);
+    onDataSent(bytes);
   };
   // server 畫好一幀並靜止：list_session 先跑 queue.onSettle（真 App 的 listener 順序），
   // 然後才輪到我們的 listener。
   // server 資料到達（App.onData → noteRecv）。settle() 自帶一次；單獨呼叫用來模擬
   // 「回應已到、還沒 settle」。
-  const recv = () => skip.noteRecv();
+  const recv = () => {
+    skip.noteRecv();
+    line.noteReceived();
+  };
   // beforeOurs：同一個 settle 裡排在我們前面的 listener（例如 board_list_session 在
   // 這裡送出開板鍵）。
-  const settle = (next, beforeOurs, { withRecv = true } = {}) => {
+  // It brings the clears of every \f sent so far, or `brings` of them.
+  const settle = (next, beforeOurs, { withRecv = true, brings = null } = {}) => {
     if (withRecv) recv();
+    clears = brings == null ? line._clearsOwed() : clears + brings;
     buf.cur = next;
     buf.cur_x = next.curX;
     buf.cur_y = next.curY;
@@ -165,6 +189,7 @@ function makeHarness(initial, { stored = null } = {}) {
       cursorMoved: true,
       curX: next.curX,
       curY: next.curY,
+      serverClears: clears,
     };
     buf.settleSnapshot = snap;
     const facts = {
@@ -184,7 +209,7 @@ function makeHarness(initial, { stored = null } = {}) {
     for (const fn of listeners) fn();
   };
   const settleThen = (next, fn) => settle(next, fn);
-  return { buf, queue, sent, skip, core, userSend, settle, settleThen, recv };
+  return { buf, queue, sent, skip, core, userSend, settle, settleThen, recv, openLost };
 }
 
 afterEach(() => {
@@ -244,7 +269,7 @@ describe("純函式", () => {
     expect(boardNoteDecision(f(ARTICLE_LIST))).toEqual({ action: "landed", board: "Android" });
     expect(boardNoteDecision(f(BOARD_LIST))).toEqual({ action: "landed" });
     // 進板失敗的 vmsg 要留給使用者看
-    expect(boardNoteDecision(f(VMSG_ERROR))).toEqual({ action: "wait" });
+    expect(boardNoteDecision(f(VMSG_ERROR))).toEqual({ action: "message" });
   });
 });
 
@@ -327,13 +352,90 @@ describe("完整流程", () => {
     expect(h.skip.active).toBe(false);
   });
 
-  test("進板失敗的 vmsg 不收；逾時後解除", () => {
+  // The page the reader waits on shows it from here (StackEntry).
+  test("進板失敗的 vmsg 不收，立刻解除：那是 PTT 給使用者看的", () => {
     const h = makeHarness(BOARD_LIST);
     h.userSend("\r");
     h.settle(VMSG_ERROR);
     expect(h.sent).toEqual(["\r"]);
-    vi.advanceTimersByTime(ARM_MS + 1);
     expect(h.skip.active).toBe(false);
+    expect(h.openLost).not.toHaveBeenCalled();
+  });
+
+  test("a message PTT shows after the notes is the reader's too", () => {
+    const h = makeHarness(BOARD_LIST);
+    h.userSend("\r");
+    h.settle(PAUSE);
+    h.settle(VMSG_ERROR);
+    expect(h.sent).toEqual(["\r", " \f"]);
+    expect(h.skip.active).toBe(false);
+    expect(h.openLost).not.toHaveBeenCalled();
+  });
+});
+
+// How long PTT takes in all decides nothing (#446, #494): the entry goes on
+// until PTT has sent nothing for SILENCE_MS.
+describe("a slow or silent PTT", () => {
+  test.each([2000, 3000, 4000])("a long note and a poll question at %i ms for each answer: answered to the end", (each) => {
+    const h = makeHarness(BOARD_LIST);
+    h.userSend("\r");
+    for (const next of [AUTOEXIT_PAGER, PAUSE, POLL, ARTICLE_LIST]) {
+      vi.advanceTimersByTime(each);
+      expect(h.skip.active).toBe(true);
+      h.settle(next);
+    }
+    expect(h.sent.filter((k) => k !== "\f")).toEqual(["\r", KEY_LEFT + "\f", " \f", "\x03\f"]);
+    expect(h.skip.active).toBe(false);
+    expect(h.openLost).not.toHaveBeenCalled();
+  });
+
+  test("the first answer comes 12 s late in pieces: still skipped", () => {
+    const h = makeHarness(BOARD_LIST);
+    h.userSend("\r");
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(4000);
+      h.recv();
+    }
+    h.settle(PAUSE);
+    expect(h.sent).toEqual(["\r", " \f"]);
+  });
+
+  test("silent after the entry key: the open is lost, and no key goes out", () => {
+    const h = makeHarness(BOARD_LIST);
+    h.userSend("\r");
+    vi.advanceTimersByTime(SILENCE_MS - 1);
+    expect(h.skip.active).toBe(true);
+    expect(h.openLost).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(h.openLost).toHaveBeenCalledOnce();
+    expect(h.skip.active).toBe(false);
+    h.settle(PAUSE);
+    expect(h.sent).toEqual(["\r"]);
+  });
+
+  test("silent after a key of the skip's: the open is lost once, and nothing is drawn before it is", () => {
+    const h = makeHarness(BOARD_LIST);
+    h.skip._view.navigationEnded = vi.fn(() => expect(h.openLost).toHaveBeenCalledOnce());
+    h.userSend("\r");
+    h.settle(PAUSE);
+    vi.advanceTimersByTime(SILENCE_MS * 2);
+    expect(h.openLost).toHaveBeenCalledOnce();
+    expect(h.skip._view.navigationEnded).toHaveBeenCalledOnce();
+    expect(h.skip.active).toBe(false);
+  });
+
+  // The Back before this open asked for a redraw (\f) PTT has yet to send: it
+  // shows the page left, whatever that page is.
+  test("a redraw asked for before the entry is no answer to it", () => {
+    const h = makeHarness(BOARD_LIST);
+    h.userSend("\f");
+    h.userSend("\r");
+    h.settle(BOARD_LIST, null, { brings: 0 });
+    expect(h.skip.active).toBe(true);
+    h.settle(BOARD_LIST);
+    expect(h.skip.active, "the owed redraw alone").toBe(true);
+    h.settle(PAUSE);
+    expect(h.sent).toEqual(["\f", "\r", " \f"]);
   });
 });
 
@@ -400,6 +502,7 @@ describe("停手條件", () => {
     const machine = h.sent.filter((s) => s !== "\r");
     expect(machine.length).toBeLessThanOrEqual(4);
     expect(h.skip.busy).toBe(false);
+    expect(h.openLost, "the reader is told").toHaveBeenCalledOnce();
   });
 });
 
@@ -413,14 +516,6 @@ describe("the poll question", () => {
     RUNNING = pollHintText("Android");
     expect(RUNNING).toContain("Android");
   });
-  const POLL = screen(
-    {
-      0: "本看板正在進行以下投票：",
-      2: "(1) Android 板規修訂意見調查",
-      22: "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ",
-    },
-    { curX: 48, curY: 22 }
-  );
   const POLLS = screen(
     {
       0: "本看板正在進行以下投票：",

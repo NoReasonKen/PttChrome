@@ -18,6 +18,7 @@ import { aidToFn } from "../../src/js/aid_codec";
 // Preloads the chunk ContextMenu loads with React.lazy: otherwise the first test
 // to open the palette pays for that module graph inside waitFor's 1 s limit.
 import "../../src/components/ContextMenu/CommandPalette";
+import { stillLine } from "./helpers/ptt_line";
 
 vi.mock("../../src/js/pref_sync", { spy: true });
 
@@ -39,6 +40,7 @@ const makePttchrome = () => ({
   unreadJump: { available: () => false, start: vi.fn() },
   markAllRead: { available: () => false, start: vi.fn() },
   commandQueue: { enqueue: vi.fn() },
+  pttLine: stillLine(),
   searchInFlight: false,
   longPush: { start: vi.fn(), cancel: vi.fn(), disarm: vi.fn() },
   imageUpload: { setInsertTarget: vi.fn(), clearInsertTarget: vi.fn() },
@@ -166,6 +168,7 @@ const atMainMenu = (pttchrome) => {
   pttchrome.buf = { pageState: 0, rows: 24, cols: 80, getRowText: (r) => (r === 0 ? "【主功能表】" : "") };
   pttchrome.homeDashboard = {
     quickBoards: () => ({ recent: ["C_Chat", "Stock"], favorites: [{ name: "Baseball", desc: "棒球" }] }),
+    holdsLostOpen: () => false,
   };
   return pttchrome;
 };
@@ -187,6 +190,19 @@ test("最近／最愛的看板：空白時排最前，↓ Enter 前往剛剛的�
   const stored = Object.keys(window.localStorage).map((k) => window.localStorage.getItem(k)).join("\n");
   expect(stored).toContain("Stock");
   expect(stored).not.toContain("C_Chat");
+});
+
+test("a board named over the home dashboard opens as from its card there", async () => {
+  const pttchrome = atMainMenu(makePttchrome());
+  const openBoard = vi.fn(() => true);
+  Object.assign(pttchrome.homeDashboard, { state: { visible: true }, openBoard });
+  mount(pttchrome);
+  openPalette(pttchrome);
+  await waitFor(() => expect(input()).not.toBeNull());
+  key("ArrowDown");
+  key("Enter");
+  await waitFor(() => expect(openBoard).toHaveBeenCalledWith("Stock", { typed: true }));
+  expect(pttchrome.commandQueue.enqueue).not.toHaveBeenCalled();
 });
 
 test("最近／最愛的看板：開關關掉就不列", async () => {

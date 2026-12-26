@@ -11,8 +11,9 @@
 // of the open is sent. Once PTT is there the open starts and the page goes on
 // as its loading page (goOn); an open given up meanwhile slides it out again
 // (withdraw).
-import { HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS } from './page_stack';
+import { i18n } from './i18n';
 import { SlidingPage } from './sliding_page';
+import { HINT_ERROR } from './status_hint';
 import { createUnderlay, holdSurfaces, releaseSurfaces, paintSurfaces, freezeScroll } from './stack_motion';
 
 // The loading state's owner while a page slides in.
@@ -32,6 +33,8 @@ export class StackEntry extends SlidingPage {
     this.underlay = null;
     this.onEnd = onEnd;
     this.owner = null;
+    // Cancels the wait on PTT's silence (restartBound).
+    this.bound = null;
     // 'waiting' for PTT to follow the Back before the open, 'loading' until
     // PTT answers ('answered') or the open fails ('failed'); 'withdrawn' when
     // the open is given up while waiting, and 'ended' or 'yielded' once this
@@ -96,22 +99,36 @@ export class StackEntry extends SlidingPage {
     this._slide(0);
   }
 
-  // The bound on PTT's answer, counted from the open's first key. An unknown
-  // outcome retains the normal fallback, but it must not uncover a notice
-  // another bounded navigation owner is still handling, nor PTT's way back to
-  // the main menu, which the open starts from (home_dashboard.js, #472).
+  // The page loads for as long as PTT answers, however slowly (#446): only a
+  // silent PTT ends it, counted from the open's first key or PTT's last byte
+  // (ptt_line.js). A command still out ends on the same silence and tells the
+  // open's session itself, so the page waits for that; with none, the open is
+  // lost here. Either way the reader is back on the page left: what PTT has on
+  // its screen is never uncovered for want of an answer (#494).
   restartBound() {
+    this._endBound();
     if (!this.loading) return;
-    clearTimeout(this.bound);
     const { core } = this;
-    const timeout = () => {
-      if (this.loading && (core.boardNoteSkip?.active || core.homeDashboard?.leavesFavorites?.())) {
-        this.bound = setTimeout(timeout, HANDOFF_REACH_POLL_MS);
-        return;
-      }
-      this.answered();
-    };
-    this.bound = setTimeout(timeout, HANDOFF_TIMEOUT_MS);
+    this.bound = core.pttLine.whenSilent(() => {
+      this.bound = null;
+      if (core.commandQueue?.idle && !core.aidNavigation?.active) return this.lose();
+      this.restartBound();
+      return false;
+    }, { step: 'open' });
+  }
+
+  _endBound() {
+    this.bound?.();
+    this.bound = null;
+  }
+
+  // The open will not show its page: its session says so on the page left, or
+  // for an open without one, this page does.
+  lose() {
+    if (!this.loading || this.owner?.lose()) return;
+    const { core } = this;
+    core.articleGestures.dropPendingLayer();
+    core.view.flashListHint?.(i18n('ptt_openLost'), 0, HINT_ERROR);
   }
 
   get loading() {
@@ -135,6 +152,7 @@ export class StackEntry extends SlidingPage {
   answered() {
     if (!this.loading) return;
     this.state = 'answered';
+    this._endBound();
     this._showContent();
     if (this.arrived) this.end();
   }
@@ -145,6 +163,7 @@ export class StackEntry extends SlidingPage {
   failed(layer) {
     if (this.waiting) return;
     this.state = 'failed';
+    this._endBound();
     this.dropped = layer;
     if (!this.held) this._slide(window.innerWidth);
   }
@@ -176,7 +195,7 @@ export class StackEntry extends SlidingPage {
   // run.
   yield() {
     clearTimeout(this.timer);
-    clearTimeout(this.bound);
+    this._endBound();
     cancelAnimationFrame(this.frame);
     this.core.buf.removeEventListener('screenSettled', this.settled);
     this.state = 'yielded';
@@ -190,7 +209,7 @@ export class StackEntry extends SlidingPage {
     this.state = 'ended';
     clearTimeout(this.timer);
     this.held = false;
-    clearTimeout(this.bound);
+    this._endBound();
     cancelAnimationFrame(this.frame);
     if (this.settled) this.core.buf.removeEventListener('screenSettled', this.settled);
     this._showContent();

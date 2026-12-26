@@ -2008,6 +2008,62 @@ describe("an open the reader left while the board's page loaded", () => {
     expect(h.hints).toEqual([]);
   });
 
+  // PTT took the Enter, showed the board's notes and went silent (#494).
+  describe("lost past the Enter", () => {
+    const ARTICLES = ["【板主:none】   看板《B40》", ...Array(22).fill(""), " 文章選讀  (y)回應(X)推文(^X)轉錄 "];
+    const lost = () => {
+      const h = opening();
+      const enter = h.cmd("open-board");
+      enter.onSend();
+      enter.expect(null, { ctx: "other" });
+      enter.onDone();
+      expect(h.s.state).toBe("suspended");
+      h.owner.lose();
+      return h;
+    };
+
+    test("the list is the reader's page again, held where it was, with the message", () => {
+      const h = lost();
+      expect(h.dropped).toBe(1);
+      expect(h.s.failed()).toBe(true);
+      expect(h.s.holdsLostOpen()).toBe(true);
+      expect(h.s._topNum).toBe(21);
+      expect(h.hints.at(-1)).toContain("進入看板逾時");
+      // The board PTT shows late changes nothing.
+      h.termBuf.feed(ARTICLES);
+      expect(h.s.holdsLostOpen()).toBe(true);
+      expect(h.s._topNum).toBe(21);
+    });
+
+    test("a pull that finds PTT inside the board opens it from there, as an open a Back may leave", () => {
+      const h = lost();
+      h.termBuf._rowTexts = ARTICLES;
+      h.enqueued.length = 0;
+      expect(h.s.retry()).toBe(true);
+      expect(h.enqueued.map((c) => c.keys)).toEqual(["\f"]);
+      h.enqueued[0].onDone();
+      expect(h.owners).toHaveLength(2);
+      expect(h.s.state).toBe("opening");
+      const again = h.cmd("open-board");
+      expect(again.keys).toBe("\f");
+      again.expect(null, { ctx: "article-list" });
+      again.onDone();
+      expect(h.s.state).toBe("suspended");
+      h.owners[1].lose();
+      expect(h.s.holdsLostOpen()).toBe(true);
+    });
+
+    test("a pull that finds PTT on the list shows it again", () => {
+      const h = lost();
+      Object.assign(h.termBuf, { _rowTexts: brdScreenRows({ startNum: 21, count: 20 }), cur_x: 0, cur_y: 5 });
+      h.enqueued.length = 0;
+      h.s.retry();
+      h.enqueued[0].onDone();
+      expect(h.owners).toHaveLength(1);
+      expect(h.s.holdsLostOpen()).toBe(false);
+    });
+  });
+
   test("without a Back, a stuck open still fails with its message", () => {
     const h = opening();
     vi.advanceTimersByTime(FROZEN_WATCHDOG_MS);

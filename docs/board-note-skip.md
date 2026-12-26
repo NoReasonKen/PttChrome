@@ -44,14 +44,35 @@ multi-page notice and an interactive movie that ignores the backtick.
 | row 0 「本看板正在進行以下投票」 ∧ 游標列是 poll.c 的投票問題 prompt（`board_poll.pollQuestion`） | 送 Ctrl-C（晚點再說，`POLL_DECLINE`，#416）；落地後提示「<看板> 看板正在進行投票」（`pollHint`） |
 | kind article（pmore footer） | 送 ← |
 | kind prompt ∧ 末列空白 ∧ row0 無《板名》（PMORE_AUTO_EXIT 多頁） | 送 ← |
-| 其他（半繪、進板失敗 vmsg） | wait；`ARM_MS`=8s 後解除 |
+| 末列是 vmsg「…[按任意鍵繼續]」（進板失敗的訊息） | message：不按鍵，解除並讓載入頁顯示它 |
+| 其他（半繪） | wait，直到 PTT 沉默 4.5 秒（下節） |
 
 - 送鍵：CommandQueue kind `board-note-skip`、fullRepaint。expect：landed→done；非動畫的 skip 形→`again`
   （← 之後的 pressanykey）；**動畫幀→false**（送鍵前已在路上的舊幀，重送會落進文章列表）。上限 `MAX_ROUNDS`=4。
-  失敗不重試，停在原生畫面。
+  失敗不重試，回到使用者開看板的那一頁（下節）。
 - `busy`（in-flight）⇒ `serialized_op_gate` 吞使用者鍵；`active`（arm∨busy）⇒ `easy_reading._navActive`
   為真（進板公告是 pmore，否則好讀在 1|2→3 edge 把它當文章開）。
 - arm 期間有非我們的資料 bytes（裸 `\f` 除外）⇒ 解除，不搶使用者的鍵。
+
+## A slow or silent PTT (#446, #494)
+
+- The entry waits for PTT's answers, not for a time: `whenSilent` (`ptt_line.js`) ends it after 4.5 s in which
+  PTT sent nothing. PTT needing 4 s for each screen is still answered to the end, a long note followed by the
+  poll question included.
+- A list on the screen is the landing only once PTT has answered the entry's own bytes (`pttLine.mark`,
+  `answers`, `mayBeOwedRedraw`): the page left, drawn again for a `\f` sent before, is not.
+- When it gives up (silence, `MAX_ROUNDS`, a key PTT did not take), it tells the open before it lets PTT's frames
+  go: `articleGestures.openLost()` → the loading page's `StackEntry.lose()` → `OpenOwner.lose()` → the session the
+  open came from. That session shows its page again, with a message, and **holds** it (`holdsLostOpen`,
+  `open_owner.js`): the board list as after any failed check, the home dashboard in `_strand`
+  ([home-dashboard.md](home-dashboard.md)). While a page is held so, `active` stays true, so nothing PTT shows of
+  that open late (its notes, its poll question, the board's list) is drawn, taken for a page or answered with a key.
+- The reader's next action finds PTT first. On the board list, pull-to-refresh asks PTT for its screen: on that same
+  list it is shown again; inside the board the open goes on from there under a new loading page (`_resumeOpen`,
+  which arms this skip itself). On the dashboard, the next open, search or 「更新」 brings PTT to the main menu first
+  (`_walkHome`).
+- Coverage: `mobile_entry_waits.offline.spec.js` (2, 3 and 4 s per answer, right after a Back too, and silence at
+  each step, with the app's real limits), `stack_entry.test.js`, `board_note_skip.test.js`.
 
 ## 不變量
 

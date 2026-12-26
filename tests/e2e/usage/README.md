@@ -160,7 +160,7 @@ for the owner's final number; change it only with the owner. Current bounds:
 | 讀取中 after PTT's last answer | 1500 ms | docs/easy-reading-list.md fast-fail budget |
 | 讀取中 at most | 10 s | command queue default |
 | Blank slid-in page after PTT's last answer | 1200 ms | fast-fail budget per command |
-| Blank slid-in page at most | 6 s | page stack handoff timeout plus 1 s |
+| Blank slid-in page, PTT sending nothing | 6 s | the 4.5 s silence limit (docs/board-note-skip.md) plus margin |
 
 Back's time is what the reader waits: after the right swipe from the finger
 lifting, so the simulated finger's travel is not counted; after Android's Back

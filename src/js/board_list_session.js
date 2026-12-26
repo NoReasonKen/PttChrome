@@ -256,6 +256,9 @@ export function transitionBoardListSession(state, event) {
       }
       if (event.type === 'settle') {
         if (event.inFlightKind) return stay; // 序列化交易在飛，繼續鏡像
+        // The list is held after an open PTT went silent on (#494): whatever
+        // PTT shows of that open late, the list stays until the reader pulls.
+        if (event.lostOpen) return stay;
         // 黏性原生（同 list_session 的 holdReason）：切原生之後就**停在原生**，
         // 只有真正的情境變換（進板／回選單）或上面那個靜置探針才放開；否則反覆
         // 按 y/v 會讓畫面在緩衝與原生之間閃動。
@@ -313,6 +316,10 @@ export function BoardListSession(core, view, termBuf, queue) {
   // returns to a count view PTT keeps but whose page does not say where it is.
   this._trail = [];
   this._openFrom = null;
+  // The board the last open asked for, { name, namesBoard }, and whether PTT
+  // went silent on it after the Enter: the list is held then (_openLost).
+  this._openBoard = null;
+  this._lostOpen = false;
   // A refresh of 即時熱門看板 that has left it for 分類看板 (list_refresh.js,
   // #411): { parentVariant, retry }, until it lands or the list is reset.
   this._reenter = null;
@@ -511,6 +518,7 @@ BoardListSession.prototype = {
       sameVariant: !!(facts.brd && facts.brd.variant === this._variant),
       landedSameList: this._landedSameList(facts),
       holdReason: this._holdReason,
+      lostOpen: this.holdsLostOpen(),
       withinResumeGrace: performance.now() - this._resumedAt < RESUME_GRACE_MS,
       engageEligible: this._engageEligible()
     };
@@ -2316,11 +2324,13 @@ BoardListSession.prototype = {
     const opensList = this._variant === 'classroot' || isBoardListFolderRow(text);
     const open = this._open = new OpenOwner(opensList ? PAGE.BOARD_LIST : PAGE.ARTICLE_LIST, {
       onAbandon: () => this._abandonOpen(open),
-      onResumeLeft: () => this._resumeLeft(open)
+      onResumeLeft: () => this._resumeLeft(open),
+      onLost: () => this._openLost(open)
     });
+    this._openBoard = { name: rowName(text, this._variant), namesBoard: this._variant !== 'classroot' };
     // This board list stays alive under the board's article list (#31).
     // A class root row names no board: whichever board it opens stacks (#229).
-    this._core.articleGestures?.captureBoardListLayer(rowName(text, this._variant), this._variant !== 'classroot', open);
+    this._core.articleGestures?.captureBoardListLayer(this._openBoard.name, this._openBoard.namesBoard, open);
     // A board whose title row hides its name is known by the entry (#361).
     if (this._variant !== 'classroot') noteBoardEntry(rowName(text, this._variant));
     this._freezeForTransaction();
@@ -2373,6 +2383,48 @@ BoardListSession.prototype = {
     this._view.hideCursor();
     this._forceRedraw();
     this._presented();
+  },
+
+  // PTT took the Enter and then went silent, or its screens before the board
+  // could not be left (#446, #494): this list, kept since the open, is the
+  // reader's page again, held with the message as after any failed check.
+  _openLost: function(open) {
+    if (this._open !== open) return;
+    // PTT answered with a list easy reading does not show, and nothing of this
+    // one is left: that list shows.
+    if (this.state !== 'suspended') return void this._core.articleGestures?.entry?.answered();
+    this._core.articleGestures?.dropPendingLayer();
+    this._openedAnother = false;
+    this._openFrom = null;
+    this._renderMode = 'frozen';
+    this._lostOpen = true;
+    this._fail('進入看板逾時');
+  },
+
+  // Whether this list is held after such an open, until the reader's pull has
+  // found PTT: what PTT shows of it late is no page of the reader's
+  // (open_owner.js#holdsLostOpen). Another operation the reader starts on the
+  // held list takes PTT over.
+  holdsLostOpen: function() {
+    return this._lostOpen && this.state === 'functionMode' && (this._holdReason === 'failed' || this._holdReason === null);
+  },
+
+  // The reader's pull found PTT inside the board such an open went to: the open
+  // goes on from there, its page loading over this list as at the tap.
+  _resumeOpen: function() {
+    this._lostOpen = false;
+    const kind = this._open.kind;
+    const open = this._open = new OpenOwner(kind, {
+      onAbandon: () => this._abandonOpen(open),
+      onResumeLeft: () => this._resumeLeft(open),
+      onLost: () => this._openLost(open)
+    });
+    const { name, namesBoard } = this._openBoard;
+    this.state = 'opening';
+    this._core.articleGestures?.captureBoardListLayer(name, namesBoard, open);
+    if (namesBoard) noteBoardEntry(name);
+    this._freezeForTransaction();
+    this._enqueueLandingKey('\f', 'open-board', '進入看板逾時', { enteringBoard: true, open: open });
   },
 
   // An open the reader left is still settling: nothing of it is a failure
@@ -2433,7 +2485,11 @@ BoardListSession.prototype = {
     this._queue.enqueue({
       keys: keys,
       kind: BRD_CMD_PREFIX + kind,
-      onSend: open ? function() { open.entered = true; } : undefined,
+      onSend: open ? function() {
+        open.entered = true;
+        // A redraw alone enters nothing the board's entry skip would see.
+        if (keys === '\f') self._core.boardNoteSkip?.arm(keys);
+      } : undefined,
       expect: function(snap, facts) {
         landedCtx = facts ? facts.ctx : null;
         landed = facts || null;
@@ -2465,7 +2521,10 @@ BoardListSession.prototype = {
         // Left meanwhile (#450): the stack keeps the list revealed and says
         // PTT did not follow; nothing flashes here.
         if (open?.abandoned) return open.settle('failed');
-        if (opts && opts.enteringBoard) self._core.articleGestures?.dropPendingLayer();
+        if (opts && opts.enteringBoard) {
+          self._core.articleGestures?.dropPendingLayer();
+          self._lostOpen = true;
+        }
         self._fail(failMsg);
       }
     });
@@ -2622,9 +2681,10 @@ BoardListSession.prototype = {
 
   // From the leave until the list is entered again, or while it is held after
   // that failed, PTT's screens are not the page the reader sees: the App Bar
-  // and toolbar keep the list's (App#_refreshScreenContext).
+  // and toolbar keep the list's (App#_refreshScreenContext). Nor are they while
+  // it is held after an open PTT went silent on (_openLost).
   hidesFrames: function() {
-    return !!this._reenter && this.state !== 'idle';
+    return (!!this._reenter && this.state !== 'idle') || this.holdsLostOpen();
   },
 
   // The list is held after that refresh failed, with PTT on the list it left
@@ -2677,6 +2737,11 @@ BoardListSession.prototype = {
       },
       onDone: function() {
         const landed = self._collectFacts(null);
+        if (self._lostOpen) {
+          const sameList = landed.ctx === 'brdlist' && landed.brd.variant === self._variant && self._landedSameList(landed);
+          if (!sameList && landed.ctx !== 'menu') return self._resumeOpen();
+          self._lostOpen = false;
+        }
         if (landed.ctx !== 'brdlist') return;
         const event = self._settleEvent(landed, null);
         event.type = 'resume-probe';
@@ -2696,6 +2761,7 @@ BoardListSession.prototype = {
   // opts.keepFrozen: the list is rebuilt by a leg sent next
   // (_beginCountsReturn); the screen stays as it is until then.
   _reset: function(opts) {
+    this._lostOpen = false;
     this._breakScroll();
     this._dropPendingViewport('reset');
     this._helpList = null;
@@ -2781,6 +2847,7 @@ BoardListSession.prototype = {
   // opts.flush：reducer 那條路要清掉自己還在排的補頁命令（進板後那些鍵不能再送）；
   // 交易 onDone 那條路**不可以** flush（in-flight 就是我們自己剛完成的那一條）。
   _suspend: function(opts) {
+    this._lostOpen = false;
     this._breakScroll();
     this._dropPendingViewport('suspend');
     this._holdReason = null;
