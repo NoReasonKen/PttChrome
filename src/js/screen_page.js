@@ -327,6 +327,7 @@ export class ScreenPage {
       core.buf.addEventListener('screenSettled', this._onSettled);
     }
     this._settled();
+    core.pageHold?.changed();
   }
 
   // Every settled frame while the page shows: drawn on the page (a movie's

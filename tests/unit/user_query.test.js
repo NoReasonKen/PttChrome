@@ -418,6 +418,27 @@ describe("the user query's lifecycle (#199 review)", () => {
     await settled();
   });
 
+  // A silent PTT still has the key on the way: no second one goes out.
+  test("the page's way out: silence brings the page back, a screen that is no list gets one more key", () => {
+    const { core, ls, hints } = liveCore();
+    const q = core.userQuery;
+    q.query("user005");
+    q._show = vi.fn(() => { q.phase = "shown"; });
+    const texts = ["【休閒聊天】", "《ＩＤ暱稱》user005 (測試)          《經濟狀況》小康 ($1234)",
+      "《登入次數》345 次 (同天內只計一次)     《有效文章》67 篇 (退:1)", "《目前動態》看板列表"];
+    core.buf = { listRenderMode: "buffer", rows: 24, cols: COLS, getRowText: r => texts[r] || "" };
+    q.phase = "shown";
+    q.dismiss();
+    expect(ls.continueUserQuery.mock.calls.map(([step]) => step.kind)).toEqual(["user-query-leave"]);
+    ls.continueUserQuery.mock.calls[0][0].onFail("timeout");
+    expect(ls.continueUserQuery).toHaveBeenCalledTimes(1);
+    expect(q._show).toHaveBeenCalledTimes(1);
+    expect(hints).toEqual([i18n("userQuery_failed")]);
+    q.dismiss();
+    ls.continueUserQuery.mock.calls[1][0].onFail("miss");
+    expect(ls.continueUserQuery.mock.calls[2][0]).toMatchObject({ kind: "user-query-recover", keys: " " });
+  });
+
   test("a leave that could not be sent falls back to the list at once", () => {
     const { core, ls } = liveCore();
     const q = core.userQuery;
