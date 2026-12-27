@@ -143,6 +143,8 @@ const json = (v, status = 200, cache = "public, max-age=60") =>
 function publicBoard(h) {
   return {
     board: h.board,
+    // PTT 的看板標題，照 hotboards.html 的原樣（開頭的 ◎ 和 [分類] 由 App 處理）；沒抓過 ⇒ null。
+    title: h.title ?? null,
     nuser: h.nuser,
     size: h.size,
     updated: new Date(h.updated * 1000).toISOString(),
@@ -161,6 +163,7 @@ function publicBoard(h) {
       score: Number(i.score.toPrecision(4)),
       detailed: i.detailed,
       cached: !!i.cached,
+      picture: i.picture ?? null,
     })),
   };
 }

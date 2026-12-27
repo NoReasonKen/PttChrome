@@ -6,6 +6,8 @@ import {
   parseHotboards,
   parseSearch,
   countTags,
+  findLinks,
+  MAX_PICTURE_URL,
   pickDetail,
   buildHeadline,
   score,
@@ -84,7 +86,7 @@ import {
   JPTT_PAUSE_MS,
 } from "../src/core.js";
 import { MemoryStore } from "./memory-store.js";
-import { hotHtml, searchHtml, realSearchSample, articleHtml, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl, coverStory } from "./fixtures.js";
+import { hotHtml, searchHtml, realSearchSample, articleHtml, linkHtml, SIGNATURE_HTML, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl, coverStory } from "./fixtures.js";
 
 // store 裡這板本輪的 candidates（搜尋頁＋內文計數；不含 job 裡還沒 finish 的計數）。
 const candsOf = async (store, b, round) => {
@@ -2564,5 +2566,193 @@ describe("ptt.cc 掛了或在維護", () => {
     expect(searched(ptt.calls)).toEqual(["A", "B"]);
     expect(store.job.errors.filter((e) => e.task.t === "search").map((e) => e.error)).toEqual([expect.stringContaining("不是搜尋結果頁"), expect.stringContaining("不是搜尋結果頁")]);
     expect(kept(store)).toEqual({ A: "舊", B: "舊", C: "舊", D: "舊", E: "舊" });
+  });
+});
+
+describe("文章自己的圖片：findLinks（內文頁的 bytes）", () => {
+  const find = (page) => findLinks(new TextEncoder().encode(page));
+  const of = (...body) => find(articleHtml({ body }));
+  const img = "https://i.imgur.com/abc1234.jpg";
+  const cover = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg";
+  const news = "https://news.example.com/a/1";
+
+  test("第一個圖片連結", () => {
+    expect(of(img, "https://example.com/2.png")).toEqual({ picture: img, link: null });
+  });
+
+  test("YouTube 連結 ⇒ 影片封面", () => {
+    for (const u of [
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "https://m.youtube.com/watch?app=desktop&v=dQw4w9WgXcQ&t=3",
+      "https://youtu.be/dQw4w9WgXcQ?si=xyz",
+      "https://youtube.com/shorts/dQw4w9WgXcQ",
+      "https://www.youtube.com/live/dQw4w9WgXcQ",
+      "https://www.youtube.com/embed/dQw4w9WgXcQ",
+    ])
+      expect(of(u).picture, u).toBe(cover);
+  });
+
+  test("圖片和 YouTube 都有 ⇒ 排前面的那個", () => {
+    expect(of("https://youtu.be/dQw4w9WgXcQ", img).picture).toBe(cover);
+    expect(of(img, "https://youtu.be/dQw4w9WgXcQ").picture).toBe(img);
+  });
+
+  test("App 能預覽的圖片網頁也算：imgur、twimg、meee、flickr、tenor、catbox", () => {
+    for (const u of [
+      "https://imgur.com/abc1234",
+      "https://imgur.com/a/AbCdE",
+      "https://pbs.twimg.com/media/GAbc_1-2?format=jpg&name=large",
+      "https://meee.com.tw/AbC123",
+      "https://flic.kr/p/2nAbCd",
+      "https://www.flickr.com/photos/someone@N00/123456",
+      "https://tenor.com/view/cat-gif-123456",
+      "https://files.catbox.moe/abc123.png",
+      "http://example.com/a.JPG?x=1",
+    ])
+      expect(of(u).picture, u).toBe(u);
+  });
+
+  test("影片、直播、其他網頁不是圖片；第一個這樣的連結另外交出來", () => {
+    for (const u of [
+      "https://i.imgur.com/abc1234.mp4",
+      "https://example.com/v.webm",
+      "https://clips.twitch.tv/SomeClip",
+      "https://www.youtube.com/@channel",
+      "https://youtube.com.example.com/watch?v=dQw4w9WgXcQ",
+      news,
+    ])
+      expect(of(u), u).toEqual({ picture: null, link: u });
+    expect(of(news, "https://example.com/b", img)).toEqual({ picture: img, link: news });
+    expect(of(news, "https://example.com/b")).toEqual({ picture: null, link: news });
+  });
+
+  test("沒有連結 ⇒ 都是 null", () => {
+    expect(of()).toEqual({ picture: null, link: null });
+    expect(find(articleHtml({ push: 3 }))).toEqual({ picture: null, link: null });
+  });
+
+  test("推文和簽名行之後的不算（有簽名行、沒有簽名行都一樣）", () => {
+    expect(find(articleHtml({ body: [], push: 1, comments: [img] }))).toEqual({ picture: null, link: null });
+    expect(find(articleHtml({ body: [], push: 1, comments: [img], signature: false }))).toEqual({ picture: null, link: null });
+    expect(find(`<div id="main-content">內文\n${SIGNATURE_HTML}${linkHtml(img)}`)).toEqual({ picture: null, link: null });
+    expect(find(articleHtml({ body: [img], push: 1, signature: false })).picture).toBe(img);
+  });
+
+  test("網址裡的 HTML entity 解回來", () => {
+    const u = `https://example.com/a.jpg?a=1&b='2'`;
+    expect(linkHtml(u)).toContain("&amp;b=&#39;2&#39;");
+    expect(of(u).picture).toBe(u);
+  });
+
+  test("只認 http 和 https", () => {
+    expect(of("ftp://example.com/a.jpg", "httpx://example.com/a.jpg", "javascript:alert(1)//a.jpg")).toEqual({ picture: null, link: null });
+  });
+
+  test("太長的圖片網址不存，往下找", () => {
+    const long = (n) => `https://example.com/${"a".repeat(n - "https://example.com/.jpg".length)}.jpg`;
+    expect(MAX_PICTURE_URL).toBe(300);
+    expect(of(long(300)).picture).toHaveLength(300);
+    expect(of(long(301), img)).toEqual({ picture: img, link: null });
+    expect(of(long(5000), img)).toEqual({ picture: img, link: null });
+  });
+
+  test("subarray（不從 buffer 開頭）也要對", () => {
+    const bytes = new TextEncoder().encode(articleHtml({ body: [img] }));
+    const padded = new Uint8Array(bytes.length + 7);
+    padded.set(bytes, 7);
+    expect(findLinks(padded.subarray(7)).picture).toBe(img);
+  });
+});
+
+describe("頭條文章的圖片（整輪）", () => {
+  const pic = (n) => `https://i.imgur.com/pic${n}.jpg`;
+  const links = { "001": [pic(1)], "002": ["https://youtu.be/dQw4w9WgXcQ"], "003": ["https://news.example.com/3"], "004": [pic(4)] };
+  const old = file(NOW - 20 * 3600, "004");
+  const pictures = async (store) => Object.fromEntries((await store.headlines())[0].items.map((i) => [i.title, i.picture]));
+  const found = { 爆文: pic(1), 四十: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", 十五: undefined, 二十小時: pic(4) };
+  const round = async (store, cs, site) => {
+    const ptt = fakePtt(site);
+    await runRound(store, ptt, cs);
+    return ptt;
+  };
+
+  test("新頭條和圖片一起寫進去；排名和沒有圖片時一樣；沒有圖片的文章不多欄位", async () => {
+    const plain = new MemoryStore();
+    await round(plain, clockSleep(T0), siteFor());
+    const store = new MemoryStore();
+    const ptt = await round(store, clockSleep(T0), siteFor(links));
+    expect(await pictures(store)).toEqual(found);
+    const heads = await store.headlines();
+    const strip = (hs) => hs.map((h) => ({ ...h, items: h.items.map(({ picture: _p, ...i }) => i) }));
+    expect(strip(heads)).toEqual(await plain.headlines());
+    expect(heads[0].items.find((i) => i.title === "十五")).not.toHaveProperty("picture");
+    // 沒有多任何請求
+    expect(ptt.calls).toHaveLength(1 + 2 + 4 + 1 + 1);
+    // 每一次寫進 D1 的 job.counts 還是舊版讀得懂的 [推, 噓, →]（圖片另外放）
+    const counts = store.written.filter((op) => op.type === "job").flatMap((op) => Object.values(op.job.counts ?? {})).flatMap(Object.values);
+    expect(counts.every((c) => c === 0 || c.length === 3)).toBe(true);
+    expect(store.job.pics ?? {}).toEqual({});
+  });
+
+  test("本輪沒重讀的文章留著圖片；超過 24 小時、靠快取留在頭條的也是", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await round(store, cs, siteFor(links));
+    cs.advance(ROUND_SEC * 1000);
+    const ptt = await round(store, cs, siteFor(links));
+    expect(ptt.calls.some((u) => u.includes(old))).toBe(false);
+    expect(await pictures(store)).toEqual(found);
+
+    cs.advance(5 * 3600 * 1000);
+    await round(store, cs, siteFor(links));
+    expect((await store.headlines())[0].items.find((i) => i.title === "二十小時")).toMatchObject({ cached: true, picture: pic(4) });
+  });
+
+  test("找到過的圖片不再換：重讀時內文沒有連結了、或換了別的，留第一次找到的", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await round(store, cs, siteFor(links));
+    cs.advance(ROUND_SEC * 1000);
+    const ptt = await round(store, cs, siteFor({ ...links, "001": [], "002": [pic(9)] }));
+    expect(ptt.calls.some((u) => u.includes(file(NOW - 1800, "001")))).toBe(true);
+    expect(await pictures(store)).toEqual(found);
+  });
+
+  test("改版前存的資料沒有圖片欄：照常排名，重讀到的那次才有圖片", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await round(store, cs, siteFor());
+    cs.advance(ROUND_SEC * 1000);
+    await round(store, cs, siteFor(links));
+    // 「二十小時」本輪沒重讀 ⇒ 還沒有
+    expect(await pictures(store)).toEqual({ ...found, 二十小時: undefined });
+    cs.advance(2 * 3600 * 1000);
+    await round(store, cs, siteFor(links));
+    expect(await pictures(store)).toEqual(found);
+  });
+
+  test("文章被刪：不在頭條，也不留它的圖片", async () => {
+    const store = new MemoryStore();
+    const site = siteFor(links);
+    const gone = file(NOW - 1800, "001");
+    await round(store, clockSleep(T0), (u) => (u.includes(gone) ? undefined : site(u)));
+    expect(await pictures(store)).toEqual({ 四十: found.四十, 十五: undefined, 二十小時: pic(4) });
+    expect(store.boards.get("Stock").v[gone]).toBeUndefined();
+    expect(JSON.stringify(store.job)).not.toContain(pic(1));
+  });
+
+  test("finish 放棄了的板：publish 寫回內文計數時帶著圖片", async () => {
+    class Broken extends MemoryStore {
+      async finishData(b, ...a) {
+        if (b === "Stock") throw new Error("D1 掛了");
+        return super.finishData(b, ...a);
+      }
+    }
+    const store = new Broken();
+    await round(store, clockSleep(T0), siteFor(links));
+    const v = store.boards.get("Stock").v;
+    expect(v[file(NOW - 1800, "001")][4]).toBe(pic(1));
+    expect(v[file(NOW - 7200, "003")]).toHaveLength(4);
+    expect(store.job.pics).toBeUndefined();
   });
 });
