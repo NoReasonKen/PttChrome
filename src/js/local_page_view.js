@@ -5,6 +5,7 @@
 //
 // The element lies over the terminal's (`mainDisplay`), in its box, and scrolls by
 // itself. The terminal's keeps the list the text was asked from.
+import { createBottomStick } from './bottom_stick';
 import { rowToText } from './comment_parse';
 import { i18n } from './i18n';
 import { articleReadingKey, handleArticleFindKey } from './easy_reading';
@@ -38,21 +39,31 @@ const SCROLL_KEYS = Object.freeze({
   bottom: { to: 'bottom' }
 });
 
-// What the key `e` does on such a page in `scroller`, the page itself or the live
-// layer of it a Back shows: 'browser' (its own), 'scrolled', 'leave', 'ignored', or
-// null when the page has no use for it.
-export function readingPageKey(core, scroller, e) {
+// How the reading key `e` scrolls such a page, or undefined: asked for the key itself
+// and for the toolbar's entry that sends it (LocalPage.scrollsBy).
+export const readingPageScroll = e => SCROLL_KEYS[articleReadingKey(e)];
+
+// What the key `e` does on such a page, `page` itself or the live layer of it a Back
+// shows ({ el, stick }): 'browser' (its own), 'scrolled', 'leave', 'ignored', or null
+// when the page has no use for it. The end is kept in sight as in an article
+// (bottom_stick.js), whatever is read on, until the reader scrolls or types.
+export function readingPageKey(core, { el: scroller, stick }, e) {
+  const scroll = readingPageScroll(e);
+  if (scroll?.to === 'bottom') {
+    stick.engage();
+    return 'scrolled';
+  }
+  stick.release();
   const find = handleArticleFindKey(core.view, e, readValuesWithDefault());
   if (find) return find === 'browser' ? 'browser' : 'ignored';
   if (!e.ctrlKey && !e.altKey && (e.key === 'Escape' || e.key === 'q')) return 'leave';
   const reading = articleReadingKey(e);
   if (reading === 'leave') return 'leave';
   if (reading === 'swallow') return 'ignored';
-  const scroll = SCROLL_KEYS[reading];
   if (!scroll) return null;
-  const end = scroller.scrollHeight - scroller.clientHeight;
-  if (scroll.to) scroller.scrollTop = scroll.to === 'top' ? 0 : end;
+  if (scroll.to === 'top') scroller.scrollTop = 0;
   else {
+    const end = scroller.scrollHeight - scroller.clientHeight;
     const by = scroll.pages || scroll.lines;
     if (scroll.leaves && (by < 0 ? scroller.scrollTop <= 0 : scroller.scrollTop >= end - 1)) return 'leave';
     const lines = scroll.pages ? core.easyReading?._turnPageLines || core.buf.rows - 2 : 1;
@@ -60,6 +71,9 @@ export function readingPageKey(core, scroller, e) {
   }
   return 'scrolled';
 }
+
+// The stick of `el`, an element the screen's renderer has drawn in.
+export const endStick = el => createBottomStick({ scroller: el, content: el.querySelector('#mainContainer') });
 
 let instances = 0;
 
@@ -96,6 +110,12 @@ export class LocalPageView {
     return this.el.isConnected;
   }
 
+  // Keeps the end in sight once the reader asked for it. The renderer keeps its
+  // container for as long as the page shows its rows.
+  get stick() {
+    return this._stick ||= endStick(this.el);
+  }
+
   show() {
     const { view } = this.core;
     view.syncLocalPageSurface();
@@ -105,6 +125,7 @@ export class LocalPageView {
   }
 
   hide() {
+    this._stick?.release();
     this.el.remove();
   }
 
@@ -113,6 +134,7 @@ export class LocalPageView {
     if (this.shown || this.layers) return;
     releaseScreenLater(this.screen);
     this.screen = null;
+    this._stick = null;
   }
 
   // Over the terminal's box, wherever its own page has scrolled or slid to.
@@ -157,7 +179,9 @@ export class LocalPageView {
     this.rows = complete ? rows.slice(0, rows.findLastIndex(row => rowToText(row).trim()) + 1) : rows;
     this.endText = endText;
     if (this.shown) this._render();
-    if (another) this.el.scrollTop = 0;
+    if (!another) return;
+    this._stick?.release();
+    this.el.scrollTop = 0;
   }
 
   _render() {

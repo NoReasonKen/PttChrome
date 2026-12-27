@@ -9,7 +9,7 @@ const {
 const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const {
-  PAGE, LAYER, BOARD, OTHER, bootAtList, listPlace, openFromMore, readPages, pageShown, pageRows, endLine, readWhole, place, settled, allRows,
+  PAGE, LAYER, BOARD, OTHER, bootAtList, listPlace, openFromMore, readPages, pageShown, pageRows, endLine, readWhole, place, atEnd, settled, allRows,
   watchFrames, framesSeen, swipePage, tapListCard, guardHits
 } = require('../helpers/poll_page');
 const { openSearchField } = require('../helpers/search_sheet');
@@ -45,6 +45,13 @@ async function tapCode(page, n) {
 async function articleShown(page, id) {
   await expect.poll(() => openId(page)).toBe(id);
   await settled(page);
+  await quiet(page);
+}
+
+// The article shown, scrolled to the end PTT has sent.
+async function readToEnd(page) {
+  await page.waitForFunction(() => window.__app.easyReading.easyReadingReachedPageEnd);
+  await page.locator('[data-key="__end"]').tap();
   await quiet(page);
 }
 
@@ -128,6 +135,76 @@ test.describe('the poll results under other pages', () => {
     expect(await place(page)).toEqual(at);
     expect(await pageRows(page)).toEqual(await allRows(page));
     expect(await endLine(page)).toBe('');
+    expect(await guardHits(page)).toEqual([]);
+  });
+
+  test('到底 on the page Back shows while PTT is on its way: the end at once, and the true end once the rest is read', async ({ page }) => {
+    await start(page);
+    const list = await listPlace(page);
+    await readPages(page, 2);
+    await setLatency(page, 60);
+    await tapCode(page, 1);
+    const at = await place(page);
+    await releasePtt(page);
+    await articleShown(page, `${OTHER} 7`);
+    await backShowsPage(page, at);
+    const end = page.locator('[data-key="__end"]');
+    await expect(end).toBeEnabled();
+    await end.tap();
+    await expect.poll(() => atEnd(page)).toBe(true);
+    await expect(page.locator(LAYER)).toBeVisible();
+    const read = await pageRows(page, LAYER);
+    expect(read.length).toBeLessThan((await allRows(page)).length);
+    await releasePtt(page);
+    await settled(page);
+    await pageShown(page);
+    await readWhole(page);
+    expect(await pageRows(page)).toEqual(await allRows(page));
+    await expect.poll(() => atEnd(page)).toBe(true);
+    await quiet(page);
+    await androidBack(page);
+    await articleListQuiet(page);
+    expect(await listPlace(page)).toEqual(list);
+    expect(await guardHits(page)).toEqual([]);
+  });
+
+  // docs/next-article.md, "No card on an article reached by its code".
+  test('an article opened by its code has no next-article card; the list\'s own articles keep theirs', async ({ page }) => {
+    const card = page.locator('#nextArticleCard');
+    await start(page);
+    const list = await listPlace(page);
+    const id = Number(list.top) + 2;
+    // The card of the row, read to its end from the list.
+    const cardFromList = async () => {
+      await tapListCard(page, id);
+      await articleShown(page, `${BOARD} ${id}`);
+      await readToEnd(page);
+      await expect(card).toBeVisible();
+      return card.textContent();
+    };
+    const next = await cardFromList();
+    await androidBack(page);
+    await settled(page);
+    await articleListQuiet(page);
+
+    await page.evaluate(([board, id]) => window.__phonePtt.setPollLines(board,
+      ['The rules', 'of the next poll', 'are in the article', 'named below:', '', `see {aid:${id}@${board}} first`]), [BOARD, id]);
+    await openFromMore(page);
+    await pageShown(page);
+    await readWhole(page);
+    await tapCode(page, 0);
+    await articleShown(page, `${BOARD} ${id}`);
+    await readToEnd(page);
+    await expect(card).toBeHidden();
+    await androidBack(page);
+    await settled(page);
+    await quiet(page);
+    await pageShown(page);
+    await androidBack(page);
+    await settled(page);
+    await articleListQuiet(page);
+    expect(await listPlace(page)).toMatchObject({ top: list.top, offset: list.offset });
+    expect(await cardFromList()).toBe(next);
     expect(await guardHits(page)).toEqual([]);
   });
 

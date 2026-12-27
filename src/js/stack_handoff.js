@@ -17,7 +17,6 @@ import { isFullBoardListFrame } from './search_results_screen';
 import { homeKeyAction } from './home_dashboard';
 import { articleLeftoverKey, articleReadingKey, handleArticleFindKey } from './easy_reading';
 import { ctrlAliasKey, isAltRemapEvent, isBrowserClipboardEvent, keyEventToBytes } from './term_keyboard';
-import { readingPageKey } from './local_page_view';
 import { isPushKey } from './long_push_gate';
 import { HINT_ERROR } from './status_hint';
 import { UNSUPPORTED_KEY_HINT } from './unsupported_hint';
@@ -434,7 +433,7 @@ export class Handoff {
       }
     } else if (kind === PAGE.LOCAL) {
       // The page is the app's own: its layer scrolls at once, as the page would.
-      const does = readingPageKey(core, this.layer.el, event);
+      const does = this.layer.takeKey(event);
       if (does === 'browser') return null;
       if (does === 'leave') core.articleGestures?.backDuringHandoff();
       if (does) return does === 'leave' ? 'leftLayer' : 'scrolledLayer';

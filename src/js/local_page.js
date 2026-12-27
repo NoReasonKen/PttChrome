@@ -43,7 +43,7 @@ import { keyEventPredatesModalClose } from './modal_key_gate';
 import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
 import { isAltRemapEvent, isBrowserClipboardEvent, keyEventToBytes } from './term_keyboard';
 import { takePageKey } from './over_list_page';
-import { LocalPageView, endLineText, readingPageKey } from './local_page_view';
+import { LocalPageView, endLineText, readingPageKey, readingPageScroll } from './local_page_view';
 import { StackLocalLayer } from './stack_local_layer';
 
 const HINT_MS = 4000;
@@ -650,6 +650,12 @@ export class LocalPage {
     this.core.view.flashListHint?.(text, HINT_MS, HINT_ERROR);
   }
 
+  // Whether the page shown scrolls by the reading key `e`: the toolbar offers the
+  // entry that sends it (mobile_toolbar.js).
+  scrollsBy(e) {
+    return !!this._shown && !!readingPageScroll(e);
+  }
+
   // A key for the page (screen_page.js#takeKey): none reaches PTT. Returns whether
   // the page took it.
   takeKey(e, synthetic) {
@@ -664,7 +670,7 @@ export class LocalPage {
       else core.view.flashListHint?.(this.busyHint, 3000);
       return true;
     }
-    const does = readingPageKey(core, this.element, e);
+    const does = readingPageKey(core, this._shown.page, e);
     if (does === 'browser') return false;
     if (does === 'leave') this.dismiss();
     if (does) return true;

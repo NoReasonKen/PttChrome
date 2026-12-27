@@ -122,6 +122,17 @@ const place = page => page.evaluate(([real, layer]) => {
   return row && { srow: Number(row.getAttribute('srow')), offset: Math.round(row.getBoundingClientRect().top - top) };
 }, [PAGE, LAYER]);
 
+// Whether the reader sees the very end of what the page holds: its last line, and
+// nothing left to scroll to.
+const atEnd = page => page.evaluate(([real, layer]) => {
+  const el = [...document.querySelectorAll(`${layer}, ${real}`)].find(e => e.getClientRects().length);
+  const last = el && ([...el.querySelectorAll('.stopLine')].at(-1) || [...el.querySelectorAll('[type="bbsrow"][srow]')].at(-1));
+  if (!last) return false;
+  const box = el.getBoundingClientRect();
+  const { top, bottom } = last.getBoundingClientRect();
+  return el.scrollTop + el.clientHeight >= el.scrollHeight - 1 && top >= box.top && bottom <= box.bottom + 1;
+}, [PAGE, LAYER]);
+
 // The page's box on the screen and the height of its first line of text: an article's.
 const layout = (page, root = EITHER) => page.locator(root).first().evaluate(el => {
   const { top, height, width } = el.getBoundingClientRect();
@@ -198,6 +209,6 @@ async function tapListCard(page, id) {
 const guardHits = page => page.evaluate(() => window.__nativeGridGuard.hits);
 
 module.exports = {
-  readPages, PAGE, LAYER, BOARD, OTHER, LONG, results, bootAtList, listPlace, openFromMore, pageShown, pageRows, layout, allRows, endLine, readWhole, place,
+  readPages, PAGE, LAYER, BOARD, OTHER, LONG, results, bootAtList, listPlace, openFromMore, pageShown, pageRows, layout, allRows, endLine, readWhole, place, atEnd,
   settled, watchFrames, framesSeen, swipePage, pullPage, dragList, tapListCard, guardHits
 };

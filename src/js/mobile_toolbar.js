@@ -267,7 +267,9 @@ export function mobileToolbarContext(core) {
     return {
       ...EMPTY_TOOLBAR_CONTEXT, appBar: over.appBar(), locked: !shown, queryPage: shown,
       // A page the app holds itself is asked for again at its reader's refresh.
-      refresh: over === shownLocalPage(core)
+      refresh: over === shownLocalPage(core),
+      // By the page's own word, whatever kind it is: the key it takes.
+      end: !!over.scrollsBy?.(TOOLBAR_KEYS.end)
     };
   }
   // A far thread jump keeps its source article on screen until it lands, so

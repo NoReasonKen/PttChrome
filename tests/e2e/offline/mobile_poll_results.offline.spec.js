@@ -17,13 +17,18 @@ const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { hinted } = require('../helpers/article_shortcut_search');
 const { reviewShot } = require('../helpers/shots');
 const {
-  PAGE, BOARD, OTHER, results, bootAtList, listPlace, openFromMore, readPages, pageShown, pageRows, endLine, readWhole, place, settled, allRows,
+  PAGE, BOARD, OTHER, results, bootAtList, listPlace, openFromMore, readPages, pageShown, pageRows, endLine, readWhole, place, atEnd, settled, allRows,
   watchFrames, framesSeen, swipePage, pullPage, dragList, tapListCard, guardHits
 } = require('../helpers/poll_page');
 
 const LEFT = '\x1b[D';
 const PGDN = '\x1b[6~';
 const tapRefresh = page => page.locator('[data-key="__refresh"]').tap();
+async function tapEnd(page) {
+  const end = page.locator('[data-key="__end"]');
+  await expect(end).toBeEnabled();
+  await end.tap();
+}
 const text = (page, key) => page.evaluate(k => window.__i18n(k), key);
 
 async function start(page, pollResults, more) {
@@ -222,6 +227,62 @@ test.describe('the poll results on the phone', () => {
     expect(await place(page)).toEqual(at);
     expect(await pageRows(page)).toEqual(await allRows(page));
     expect(await endLine(page)).toBe('');
+  });
+
+  test('到底 shows the end of the results, with no key; a refresh and Back go on as before', async ({ page }) => {
+    await start(page);
+    const before = await listPlace(page);
+    await openFromMore(page);
+    await pageShown(page);
+    await readWhole(page);
+    expect(await atEnd(page)).toBe(false);
+    const mark = await markStep(page);
+    await tapEnd(page);
+    await expect.poll(() => atEnd(page)).toBe(true);
+    await quiet(page);
+    expect(await keysSince(page, mark)).toEqual([]);
+    await tapRefresh(page);
+    await expect.poll(async () => (await keysSince(page, mark))[0]).toBe('R');
+    await readWhole(page);
+    await quiet(page);
+    expect(await atEnd(page)).toBe(true);
+    await androidBack(page);
+    await articleListQuiet(page);
+    expect(await listPlace(page)).toEqual(before);
+    expect(await framesSeen(page)).not.toContain('ptt');
+    expect(await guardHits(page)).toEqual([]);
+  });
+
+  test('到底 while the results are read: the end stays in sight until the true one', async ({ page }) => {
+    await start(page);
+    await stopLimits(page);
+    await readPages(page, 2);
+    await tapEnd(page);
+    await expect.poll(() => atEnd(page)).toBe(true);
+    const rows = (await pageRows(page)).length;
+    await releasePtt(page, { thenHold: true });
+    await expect.poll(async () => (await pageRows(page)).length).toBeGreaterThan(rows);
+    await expect.poll(() => atEnd(page)).toBe(true);
+    await releasePtt(page);
+    await readWhole(page);
+    await expect.poll(() => atEnd(page)).toBe(true);
+    expect(await pageRows(page)).toEqual(await allRows(page));
+    expect(await guardHits(page)).toEqual([]);
+  });
+
+  test('到底 while the results are read, then a swipe: the reader stays where the finger left the page', async ({ page }) => {
+    await start(page);
+    await stopLimits(page);
+    await readPages(page, 2);
+    await tapEnd(page);
+    await expect.poll(() => atEnd(page)).toBe(true);
+    await swipePage(page, 220, async () => !await atEnd(page));
+    const at = await place(page);
+    const rows = (await pageRows(page)).length;
+    await releasePtt(page);
+    await readWhole(page);
+    expect((await pageRows(page)).length).toBeGreaterThan(rows);
+    expect(await place(page)).toEqual(at);
   });
 
   test('a board without results: PTT\'s message is the hint, no page shows, the list stays', async ({ page }) => {

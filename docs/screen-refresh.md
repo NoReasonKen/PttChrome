@@ -136,7 +136,8 @@ pref `refreshMinIntervalSec` (5 seconds by default, 0 = no limit), counted only 
 
 - The toolbar's 「重整」 ("refresh") and 「到底」 ("to bottom", End): `refresh`/`end` from `mobile_toolbar.toolbarContextFromFacts`, fixed in slots 3 and 4
   (`toolbarSlots`), greyed out rather than hidden when unavailable. During the refresh cooldown the button is greyed out with a seconds countdown (`ScreenRefresh.cooldownLeftMs`/`onCooldown`,
-  whether the cooldown came from the toolbar, F5 or a pull). Share moved into 「更多」 ("More").
+  whether the cooldown came from the toolbar, F5 or a pull). Over a page the app holds itself (`local_page.js`), both are offered by what that page can do
+  (`mobileToolbarContext`: `end` asks `LocalPage.scrollsBy`). Share moved into 「更多」 ("More").
 - **Pull-to-refresh** (`pull_refresh.js`): starts only on `core.mobile`, outside selection mode, with no modal, on a screen that can be refreshed, and when the scroll
   viewport under the touch point is already at the top; it listens passively and never calls `preventDefault`; offset damping 0.5, threshold 64px, maximum 96px; it takes effect on release,
   and pulling back or turning horizontal cancels it.
