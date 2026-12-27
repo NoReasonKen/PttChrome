@@ -40,7 +40,7 @@ bottom sheet（手機）一次列出**全部頁**的指令，點一下＝執行�
 - **好讀頁留在彈窗底下（#160、#191）**：從好讀文章、好讀文章列表或首頁儀表板按 `h`（或說明按鈕）時，文章好讀／`ListSession._beginHelp`／`HomeDashboard.takeKey` 先呼叫
   `helpMenu.expect()` 再切原生鏡像。`holding` 為真期間 `term_view._navigationHeld()` 成立 ⇒ redraw 走 held 分支，PTT 的說明幀一張都不畫，
   好讀長頁與閱讀位置原封不動。結束條件：說明選單結束回 idle、這一次交給原生（`_toNative`：
-  認不出起點、頁數變了、離開逾時）、或 PTT 沉默 `HOLD_TIMEOUT_MS` 仍沒有說明選單；結束時 `view.navigationEnded()` 補畫被擋下的那一幀。
+  認不出起點、頁數變了、`q` 送出 30 秒後 PTT 仍畫著說明選單）、或 PTT 沉默 `HOLD_TIMEOUT_MS` 仍沒有說明選單；結束時 `view.navigationEnded()` 補畫被擋下的那一幀。
   首頁儀表板在 hold 期間不因說明畫面收起，hold 解除後照常判定（見 `docs/home-dashboard.md`）。
   A dashboard held after an open PTT lost brings PTT back to the main menu before `expect()`, so the sheet opens once PTT is there.
   看板列表平滑捲動按 `h` 也一樣（#192）：`BoardListSession._beginHelp` 呼叫 `helpMenu.expect(this)`，原生說明幀不畫、看板列表留在彈窗底下。
@@ -67,7 +67,10 @@ PTT 完全沒有送東西達 `SILENCE_MS`（4.5 秒；任何收到的位元組�
 |---|---|
 | 說明畫面第 1 頁（`expect()` 起算，`HOLD_TIMEOUT_MS`＝`SILENCE_MS`＋一個 tick，讓送說明鍵的命令先自己收尾） | 彈窗收起、hold 解除，提示「PTT 沒有回應，操作說明未開啟，重新整理以更新畫面」（`helpMenu_noAnswer`；讀者自己收起的載入中彈窗不提示） |
 | 下一頁（`PgDn` 之後） | 只列已拿到的頁 |
-| 離開說明選單（`q`、執行某一項、小天使之後） | `_toNative` |
+| 離開說明選單，從 PTT 自己畫面要求的（`q`、執行某一項、小天使之後） | `_toNative` |
+| 離開說明選單，好讀頁 hold 住的（`q`） | 不放棄：只記一次 log（`helpMenu.leaveUnanswered`），好讀頁照舊留著、不提示，晚到的回答照常接回頁面。只有 PTT 送出並停下來的畫面在 30 秒後仍是說明選單才 `_toNative` |
+
+`q` 永遠沒有回答的 hold 頁面沒有任何提示，維持原樣；原生畫面不得蓋掉好讀頁。
 
 ## 從好讀頁要求的說明：彈窗與 PTT 分離（#222）
 
@@ -99,7 +102,7 @@ PTT 完全沒有送東西達 `SILENCE_MS`（4.5 秒；任何收到的位元組�
 - **分離**：全部頁讀到（或補頁逾時放棄）⇒ 在彈窗後面送一個 `q`（phase `detaching`；線上有命令在途就延後重試）。
   畫面離開說明選單 ⇒ phase `detached`：解除 hold（`navigationEnded` 補畫）、把同一幀交給要求者的 `resumeAfterHelp(true)`、閱讀紀錄書籤以「離開」交回。
   整段好讀頁都留在畫面上，原生的說明幀一張都不畫；hold 一路涵蓋 `q` 的來回與頁面接回。
-  `q` 之後離開不了（下面「等 PTT 多久」）⇒ `_toNative`（彈窗收起、交給原生）。
+  `q` 送出 30 秒後 PTT 仍畫著說明選單 ⇒ `_toNative`（彈窗收起、交給原生）；PTT 沒有回答則 hold 照舊（上面「等 PTT 多久」）。
 - **點一項**：彈窗收起，把該項**第一個這一頁不擋的鍵**（`helpItemKey(item, refuses)`：`^X`→Ctrl+X、`←`／`Enter`／`PgDn`…→ 同名鍵、單一字元→ 本身；
   有非數字鍵就先試非數字鍵，所以 `0/Home` 在兩種列表都送 Home，因為文章列表的 `0` 會開始數字跳號）
   經 `view.sendKeyAsUser` 交給這一頁自己的按鍵處理，與實體鍵盤同一條分派（搜尋鍵會開搜尋彈窗、列表鍵走列表…）。

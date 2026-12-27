@@ -27,6 +27,7 @@
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { SILENCE_MS, TICK_MS } from './ptt_line';
 import { whenAnswerLost } from './answer_wait';
+import { STEP_MAX_MS } from './command_queue';
 import { recordFor } from './reading_record';
 import { HINT_ERROR } from './status_hint';
 import { i18n } from './i18n';
@@ -339,12 +340,23 @@ HelpMenuController.prototype = {
     this._cancelLeave = null;
   },
 
-  // `q` or a pick is on its way: still on the help screen once PTT is given up
-  // ⇒ PTT's own screen, and no sheet again.
+  // `q` or a pick is on its way. A visit over PTT's own screen (`leaving`):
+  // still on the help screen once PTT is given up ⇒ PTT's own screen, and no
+  // sheet again. A held page (`detaching`) is only logged: PTT's screen never
+  // replaces it for a PTT that is silent, and a late answer is taken as usual.
+  // noteScreen ends that hold only for a help screen PTT still sends.
   _awaitLeave: function() {
-    this._cancelLeave = this._waitForPtt(() => {
+    this._leftAt = Date.now();
+    const lost = (name) => () => {
       this._cancelLeave = null;
-      this._log('leaveStuck', { phase: this.phase });
+      this._log(name, { phase: this.phase });
+    };
+    if (this.holding) {
+      this._cancelLeave = this._core.pttLine.whenSilent(lost('leaveUnanswered'), { step: 'help-leave' });
+      return;
+    }
+    this._cancelLeave = this._waitForPtt(() => {
+      lost('leaveStuck')();
       this._toNative();
     }, { step: 'help-leave' });
   },
@@ -508,7 +520,14 @@ HelpMenuController.prototype = {
     }
     if (this.phase === 'native' || this.phase === 'detached') return;
     // Still on the help screen: PTT has not answered `q` or the pick yet.
-    if (this.phase === 'leaving' || this.phase === 'detaching') return;
+    if (this.phase === 'leaving') return;
+    if (this.phase === 'detaching') {
+      if (this.holding && Date.now() - this._leftAt >= STEP_MAX_MS) {
+        this._log('leaveStuck', { phase: this.phase });
+        this._toNative();
+      }
+      return;
+    }
     if (this.phase === 'idle' || this.phase === 'loading') {
       const loading = this.phase === 'loading';
       // 列表切原生那一刻凍結的視野（鏡像期間 current() 回的就是它）。

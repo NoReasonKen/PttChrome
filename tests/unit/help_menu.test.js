@@ -564,8 +564,7 @@ describe("the detached sheet (#222)", () => {
     const h = page();
     h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
     h.ctrl.select(itemIndex(h, "s"));
-    h.answers(1000, HELP_FAV_PAGE1); // still on the help screen
-    h.silence(); // and nothing more
+    h.answers(STEP_MAX_MS, HELP_FAV_PAGE1); // still on the help screen
     expect(h.ctrl.phase).toBe("native");
     expect(h.ctrl.holding).toBe(false);
     h.ctrl.noteScreen(null);
@@ -916,6 +915,50 @@ describe("waits on a slow PTT", () => {
     }
     for (let t = 0; t < STEP_MAX_MS; t += 4000) h.answers(4000, HELP_FAV_PAGE1);
     ended(h);
+  });
+
+  // A visit from an easy-reading page keeps that page on screen: PTT's help
+  // screen never replaces it for a PTT that is only silent.
+  function detaching() {
+    const h = asked();
+    h.unanswered = 0;
+    h.core.debugRecorder = { log: (name) => name === "helpMenu.leaveUnanswered" && h.unanswered++ };
+    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
+    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE2));
+    expect(h.ctrl.phase).toBe("detaching");
+    return h;
+  }
+
+  test("a held page whose q PTT is silent about stays held, and takes the late answer", () => {
+    const h = detaching();
+    h.silence(2 * STEP_MAX_MS);
+    expect(h.ctrl.phase).toBe("detaching");
+    expect(h.ctrl.holding).toBe(true);
+    expect(h.ended).toBe(0);
+    expect(h.sent).toEqual([KEY_PGDN, "q"]);
+    expect(h.unanswered).toBe(1);
+    h.answers(0, null);
+    expect(h.ctrl.phase).toBe("detached");
+    expect(h.ctrl.holding).toBe(false);
+    expect(h.ended).toBe(1);
+  });
+
+  test("a held page is given to PTT's screen only when it still sends its help after 30 s", () => {
+    const h = detaching();
+    for (let t = 4000; t < STEP_MAX_MS; t += 4000) h.answers(4000, HELP_FAV_PAGE1);
+    expect(h.ctrl.phase).toBe("detaching");
+    h.answers(4000, HELP_FAV_PAGE1);
+    expect(h.ctrl.phase).toBe("native");
+  });
+
+  test("a held page stays held while PTT sends what never settles into a screen", () => {
+    const h = detaching();
+    for (let t = 0; t < 2 * STEP_MAX_MS; t += 1000) {
+      h.silence(1000);
+      h.line.noteReceived();
+    }
+    expect(h.ctrl.phase).toBe("detaching");
+    expect(h.ctrl.holding).toBe(true);
   });
 
   test.each([

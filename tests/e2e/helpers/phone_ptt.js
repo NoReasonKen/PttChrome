@@ -991,7 +991,7 @@ function pttModel(opts) {
     else if (token === '\x1b[4~' || token === '$') board.cursor = last;
   };
   const apply = token => {
-    if (token === 'h' && ['menu', 'boardList', 'articleList'].includes(state.surface)) {
+    if (token === 'h' && ['menu', 'boardList', 'articleList', 'article'].includes(state.surface)) {
       state.help = { from: state.surface, page: 1 };
       state.surface = 'help';
       return;

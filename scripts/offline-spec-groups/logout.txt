@@ -1,0 +1,7 @@
+# Logging out from the app: its waits on PTT, what a logout PTT does not follow leaves on
+# screen, and the message said then.
+src/js/answer_wait.js
+src/js/logout_session.js
+
+tests/e2e/offline/mobile_article_operations.offline.spec.js
+tests/e2e/offline/mobile_logout_waits.offline.spec.js

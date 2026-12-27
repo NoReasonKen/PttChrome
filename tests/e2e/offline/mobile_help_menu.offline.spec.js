@@ -11,6 +11,7 @@ const { installPaintedFrameProbe, scrollIntoViewStable, waitForSheetSettled, wai
 const { imeCommit } = require('../helpers/real_input');
 const {
   bootPhonePtt, tapAt, setSerial, holdFrom, releasePtt, heldAnswers, pttWhere,
+  tapCard, androidBack,
 } = require('../helpers/phone_ptt');
 
 const nav = loadCassette('cchat-list-nav');
@@ -232,20 +233,56 @@ test.describe('說明選單 on a slow PTT', () => {
     expect(await page.evaluate(() => window.__nativeHelpFrames)).toBe(0);
   });
 
-  test('PTT silent after the page key: page 1 is listed, then the sheet gives up the visit', async ({ page }) => {
+  // Longer than the app's silence limit (ptt_line.js SILENCE_MS, 4.5 s).
+  const PAST_SILENCE_MS = 6000;
+
+  const nothingGivenUp = async (page) => {
+    expect(await page.evaluate(() => [window.__app.helpMenu.phase, window.__app.helpMenu.holding]))
+      .toEqual(['detaching', true]);
+    await expect(sheet(page)).toBeVisible();
+  };
+
+  test('PTT silent after the page key: page 1 is listed, and the list stays held until PTT answers', async ({ page }) => {
     // From the page key on, PTT's answers are held.
-    // The give-up leaves PTT's help screen on the grid, natively, as before.
-    await askOverList(page, 30, {
-      nativeGridGuard: 'off', beforeAsk: () => holdFrom(page, { sent: '\\x1b\\[6~' }),
-    });
+    await askOverList(page, 30, { beforeAsk: () => holdFrom(page, { sent: '\\x1b\\[6~' }) });
     await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
     await expect(items(page).first()).toBeVisible();
     // 4.5 s of silence: the pages there are listed, and `q` goes out.
     await expect(page.locator('[data-help-loading]')).toHaveCount(0, { timeout: 8000 });
     expect(await items(page).count()).toBeLessThan(ITEMS.length);
-    // 4.5 s more with `q` unanswered: the screen is PTT's to show.
-    await expect(sheet(page)).toHaveCount(0, { timeout: 8000 });
+    await page.waitForTimeout(PAST_SILENCE_MS); // sleep-ok: PTT silence past the app limit is the case itself
+    await nothingGivenUp(page);
     await releasePtt(page);
     await listIsBack(page);
+    expect(await page.evaluate(() => window.__nativeHelpFrames)).toBe(0);
+  });
+
+  test('PTT silent after `q` over an article: the article stays, and works once PTT answers', async ({ page }) => {
+    await bootPhonePtt(page, { desktop: true, board: 'TestBoard' });
+    await installPaintedFrameProbe(page);
+    await page.evaluate(() => {
+      window.__nativeHelpFrames = 0;
+      window.__paintedFrame.add(() => {
+        if (document.getElementById('mainContainer').textContent.includes('操作說明 (Help)'))
+          window.__nativeHelpFrames++;
+      });
+    });
+    await tapCard(page, page.locator('#mainContainer .listCard').last());
+    await expect.poll(() => page.evaluate(() => window.__app.buf.startedEasyReading)).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.__app.commandQueue.inFlightKind)).toBeFalsy();
+    await holdFrom(page, { sent: '^q$' });
+    await page.keyboard.press('h');
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await page.waitForTimeout(PAST_SILENCE_MS); // sleep-ok: PTT silence past the app limit is the case itself
+    await nothingGivenUp(page);
+    await releasePtt(page);
+    await page.waitForFunction(() => window.__app.helpMenu.phase === 'detached' && !window.__app.helpMenu.holding);
+    expect((await pttWhere(page)).surface).toBe('article');
+    await waitForSheetSettled(page, 'help');
+    await tapAt(page, page.locator('[data-sheet="help"] [data-help-close]'));
+    await expect(sheet(page)).toHaveCount(0);
+    await androidBack(page);
+    await listIsBack(page);
+    expect(await page.evaluate(() => window.__nativeHelpFrames)).toBe(0);
   });
 });
