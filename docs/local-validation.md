@@ -261,8 +261,10 @@ Successful validation writes a local receipt in this worktree's Git directory.
 The receipt records HEAD, the staged tree and where the tests ran (`where`, and for
 GitHub the run id and URL in `trial`), and is saved only if content stays unchanged
 through validation. The pre-commit hook retains file/credential guards
-and formatting, then requires a matching receipt. It does not run a second full
-unit suite. Any later content or HEAD change invalidates the receipt and requires
+and formatting (the file guard, `scripts/edit-guard.mjs --staged`, also refuses a
+new or renamed `.diff`, `.patch`, `.orig` or `.rej` file outside `.yarn/patches/`
+and `tests/`: keep such notes in the worktree's git dir), then requires a matching receipt. It does
+not run a second full unit suite. Any later content or HEAD change invalidates the receipt and requires
 validation again. A failed check removes the old receipt instead of allowing
 an earlier successful run to authorize the new commit.
 
