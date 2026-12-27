@@ -14,6 +14,7 @@ const {
   bootNestedShortcutSearch, nativeBack, tapCard, waitArticle, waitList, waitListAtRest
 } = require('../helpers/article_shortcut_search');
 const { holdBackReply, heldBack, recordHints, recordedHints } = require('../helpers/stack_routes');
+const { PAGE, LAYER } = require('../helpers/poll_page');
 const { nextFrames } = require('../helpers/real_input');
 const { installPaintedFrameProbe, waitForSheetSettled } = require('../helpers/layout');
 
@@ -80,6 +81,19 @@ async function boardList(page, options = {}) {
   await expect(page.locator(`${APP_BAR_INBOX} [data-inbox-bell]`)).toBeVisible();
   await recordHints(page);
   await clearSent(page);
+}
+
+// The poll results over the list: read to their end, or `half` read, PTT slow from
+// then on.
+async function openPolls(page, half) {
+  if (half) await page.evaluate(() => { window.__shortcutServer.state.replyDelayMs = 700; });
+  await moreAction(page, '__pollResults');
+  await expect(page.locator(PAGE)).toContainText('Lunch poll 6');
+  if (half) await expect(page.locator(PAGE)).not.toContainText('Lunch poll 1');
+  else {
+    await expect(page.locator(PAGE)).toContainText('Lunch poll 1');
+    await expect.poll(() => surface(page)).toBe('list');
+  }
 }
 
 // The mailbox list over the board list; Back reveals the list at once while
@@ -317,6 +331,58 @@ test.describe('the inbox new-mail item opens the mailbox list', () => {
   test('from an article: the mailbox list stacks over it, and Back reveals the article by its code', async ({ page }) => {
     await openArticle(page);
     await mailboxFromArticleAndBack(page);
+  });
+
+  // The poll results' page (#546): read to its end, PTT rests on the list under it;
+  // half read, PTT leaves the results first, and the rest is read once Back shows it.
+  for (const half of [false, true]) {
+    test(`from the poll results${half ? ' still being read' : ''}: the mailbox list stacks over them, and Back reveals them, then the list`, async ({ page }) => {
+      await boardList(page, { dynamicRows: true });
+      await openPolls(page, half);
+      await clearSent(page);
+      await tapNewMail(page, APP_BAR_INBOX);
+      await mailListShown(page);
+      expect(await sent(page)).toContain(ZA_MAIL);
+      expect(await recordedHints(page)).toEqual([]);
+      expect((await stackPages(page)).map(([kind]) => kind)).toEqual(['articleList', 'localPage', 'articleList']);
+      await expect(page.locator(PAGE)).toHaveCount(0);
+
+      await page.evaluate(() => { window.__shortcutServer.state.replyDelayMs = 0; });
+      await clearSent(page);
+      const release = await holdBackReply(page);
+      await nativeBack(page);
+      await heldBack(page);
+      await expect(page.locator(LAYER)).toContainText('Lunch poll 6');
+      await expect(page.locator('#mobileAppBar')).toContainText(await label(page, 'pollResults_title'));
+      await release();
+      await expect.poll(() => page.evaluate(() => window.__app.commandQueue.idle && !window.__app.navigationStack.handingOff)).toBe(true);
+      await expect(page.locator(PAGE)).toContainText('Lunch poll 1');
+      const keys = await sent(page);
+      expect(keys).toMatch(/sTest\r/);
+      expect(keys.includes('R'), 'PTT is asked for the results again only for an unread end').toBe(half);
+
+      await nativeBack(page);
+      await expect(page.locator(PAGE)).toHaveCount(0);
+      await waitList(page, FULL_LIST);
+      await settled(page);
+      expect(await surface(page)).toBe('list');
+      // The jump back to a board says so, whatever page Back shows over it.
+      expect(await recordedHints(page)).toEqual(['返回 Test 看板…', '已回到 Test 看板']);
+    });
+  }
+
+  test('an empty mailbox from the poll results still being read: they stay, and are read to their end', async ({ page }) => {
+    await boardList(page, { homeMenu: true, dynamicRows: true });
+    await openPolls(page, true);
+    await page.evaluate(() => { window.__shortcutServer.state.mails = []; });
+    await tapNewMail(page, APP_BAR_INBOX);
+    await expect.poll(() => recordedHints(page), { timeout: 15000 }).toContain('信箱裡沒有信');
+    await page.evaluate(() => { window.__shortcutServer.state.replyDelayMs = 0; });
+    await expect(page.locator(PAGE)).toContainText('Lunch poll 1', { timeout: 15000 });
+    await nativeBack(page);
+    await expect(page.locator(PAGE)).toHaveCount(0);
+    await waitList(page, FULL_LIST);
+    await settled(page);
   });
 
   // PTT left the article for its list but never showed the mailbox (#325):

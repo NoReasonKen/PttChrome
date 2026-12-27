@@ -1,5 +1,5 @@
-// Journey: look at a page PTT shows over what is being read (進板畫面, 投票結果
-// or 查詢作者 over a board's list, 動畫 over an article), pull it aside with the
+// Journey: look at a page over what is being read (進板畫面, 投票結果 or
+// 查詢作者 over a board's list, 動畫 over an article), pull it aside with the
 // finger to see what is under it, let it go, and leave it: once by the right
 // swipe, once by Android's Back.
 //
@@ -41,7 +41,7 @@ for (const [name, over] of Object.entries(O.PAGES)) {
       expect(await barText(page)).toContain(title);
 
       await leave(page);
-      await expect(page.locator('.screenPage, .userQueryPage')).toHaveCount(0);
+      await expect(page.locator('.screenPage, .userQueryPage, .localPage')).toHaveCount(0);
       await O.quiet(page);
       expect(await barText(page)).toBe(below);
       expect(await cards(page)).toEqual(list);

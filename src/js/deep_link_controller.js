@@ -22,6 +22,7 @@ import { buildDeepLink, stripDeepLink } from './deep_link';
 import { parseStatusRow } from './string_util';
 import { HINT_ERROR } from './status_hint';
 import { recordFor } from './reading_record';
+import { shownLocalPage } from './input_page';
 import { i18n } from './i18n';
 import { reportBug } from './bug_event';
 
@@ -401,6 +402,8 @@ DeepLinkController.prototype = {
     // 本篇 AID 當錨點，跳完就有「← 返回原文」可按。原生 pmore（好讀關著）也算：
     // 狀態列證明是 pager、看得出看板。其餘（列表、主功能表…）用 startExternal：
     // 出發點取自閱讀紀錄（文章列表 ⇒ 返回回到那份列表，見 externalOriginAnchor）。
+    const local = shownLocalPage(this._core);
+    if (local) return local.openAid(target.aid, target.board, { link });
     if (this._termBuf.startedEasyReading) {
       nav.start(target.aid, target.board, { link });
       return nav.active;

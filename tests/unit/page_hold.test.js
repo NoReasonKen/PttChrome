@@ -59,6 +59,11 @@ describe('which page holds PTT', () => {
     expect(setup({ [name]: page }).hold.page).toBe(page);
   });
 
+  test('a page giving PTT way to another open stays where it is, and takes the next one itself', () => {
+    const page = Object.assign(fakePage('leaving'), { givingWay: true });
+    expect(setup({ pollResults: page }).hold.page).toBeNull();
+  });
+
   test('a board on its way in, from the key that enters it to its list', () => {
     const skip = { active: true, busy: false };
     expect(setup({ boardNoteSkip: skip }).hold.page).toBe(skip);

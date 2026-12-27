@@ -1,6 +1,6 @@
 import {
   createPageStack, pushPage, popPage, revealTarget, withLayer, handoffStep, HANDOFF_IDLE_MS, HANDOFF_TIMEOUT_MS, HANDOFF_REACH_POLL_MS,
-  backPastRevealed, spendsLayer, pageShown, withAddress, withArticleCode
+  backPastRevealed, spendsLayer, pageShown, withAddress, withArticleCode, PAGE
 } from '../../src/js/page_stack';
 
 const list = (board, extra) => ({ kind: 'articleList', board, layer: true, ...extra });
@@ -413,5 +413,50 @@ describe('stacked page addresses', () => {
     stack = pushPage(stack, { kind: 'article', board: 'C_Chat', id: 'A' }, { fromBelow: true });
     const shown = pageShown(stack, { kind: 'article', board: 'C_Chat', id: 'B', aid: '1gIeu-3A' }).stack;
     expect(shown.pages[1].address).toEqual({ kind: 'article', board: 'C_Chat', aid: '1gIeu-3A' });
+  });
+});
+
+// A page the app holds itself (#546): PTT rests on the page it was opened from,
+// and only that one has an address.
+describe('a page the app holds itself', () => {
+  const polls = board => ({ kind: PAGE.LOCAL, doc: 'polls', board });
+  const over = (below, page) => pushPage(withLayer(pushPage(createPageStack(), below)), page, { fromBelow: true });
+
+  test.each([
+    ['the full list', list('C_Chat')],
+    ['search results', list('C_Chat', { results: true })]
+  ])('Back from it reveals %s it was opened from', (_name, below) => {
+    const stack = over(below, polls('c_chat'));
+    expect(popPage(stack).revealed).toMatchObject(below);
+  });
+
+  test('its address is that of the list PTT rests on, also over search results', () => {
+    const stack = over(list('C_Chat', { results: true }), polls('C_Chat'));
+    expect(stack.pages[1].address).toEqual({ kind: 'articleList', board: 'C_Chat', anchor: null, list: 'full' });
+  });
+
+  test('Back from an article opened from it by its code reveals it, on its board and on another', () => {
+    for (const board of ['C_Chat', 'Gossiping']) {
+      let stack = over(list('C_Chat'), { ...polls('C_Chat'), jumpBack: { kind: 'board', board: 'C_Chat' } });
+      stack = pushPage(withLayer(stack), { ...article(board), id: 'A', aid: '1gIeu-3A' }, { fromBelow: true });
+      expect(popPage(stack).revealed).toMatchObject({ kind: PAGE.LOCAL, doc: 'polls', board: 'C_Chat' });
+      // No article was opened from the list's own rows.
+      expect(stack.pages[0].address.anchor).toBeNull();
+    }
+  });
+
+  test('two in one stack are pages of their own', () => {
+    let stack = over(list('C_Chat'), { ...polls('C_Chat'), jumpBack: { kind: 'board', board: 'C_Chat' } });
+    stack = pushPage(withLayer(stack), { ...article('Gossiping'), id: 'A' }, { fromBelow: true });
+    stack = pushPage(withLayer(stack), list('Gossiping'), { fromBelow: true });
+    stack = pushPage(withLayer(stack), polls('Gossiping'), { fromBelow: true });
+    expect(revealTarget(stack)).toMatchObject({ kind: 'articleList', board: 'Gossiping' });
+    expect(stack.pages.filter(page => page.kind === PAGE.LOCAL).map(page => page.board)).toEqual(['C_Chat', 'Gossiping']);
+  });
+
+  test('its list reached without a handoff is the real page again', () => {
+    const { stack, kept } = pageShown(over(list('C_Chat'), polls('C_Chat')), { kind: 'articleList', board: 'C_Chat' });
+    expect(stack.pages).toHaveLength(1);
+    expect(kept).toBe(0);
   });
 });

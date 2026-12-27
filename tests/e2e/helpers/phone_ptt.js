@@ -54,6 +54,12 @@
 //   `.headerTitles` gives an article a header title that differs from its
 //   list title, { [id]: title } (bbs.c#edit_title, `T`, changes only the
 //   list's).
+// - A board's poll results (`R` on its article list, bbs.c#bbs_cmd_poll_results):
+//   `boards[name].pollResults`, the lines of the file (helpers/poll_pager.js,
+//   whose pager answers the keys), `{aid:N}` standing for the bare code of the
+//   board's article N and `{aid:N@Other}` for `#<AID of N on Other> (Other)`; a board without
+//   has no results. `state.pollPager` is the pager open.
+// - Ctrl-Z m on an article list opens the mail list too (menu.c#ZA_Select).
 // - The main menu (menu.c#domenu, `home`): what the home dashboard sits on.
 //   Ctrl-Z f opens 原生我的最愛 (menu.c#ZA_Select), q or ← there goes back to
 //   the menu; Ctrl-Z m the mail list and Ctrl-Z u the online users, each one
@@ -103,6 +109,7 @@ const { touchDrag, cdp, nextFrames } = require('./real_input');
 const { installPaintedFrameProbe, waitRectStable } = require('./layout');
 const { installPttAnswer } = require('./ptt_answer');
 const { MAIN_MENU, ART, FIRST_ITEM_ROW } = require('./main_menu');
+const { installPollPager } = require('./poll_pager');
 const { ITEMS: HELP_ITEMS } = require('./help_menu');
 
 // The owner's phone: CSS viewport 411×840 at device pixel ratio 2.625 (the
@@ -332,6 +339,13 @@ function pttModel(opts) {
       }
       return screen(rows, [rowsNow(), state.info ? 1 : 80], []);
     }
+    if (state.surface === 'pollResults') {
+      const { texts, cursor } = state.pollPager.screen();
+      // PTT's banner stands on the last row, over the list it is about to give back.
+      if (!texts.at(-1).includes('任意鍵')) {
+        return screen(texts.map(window.__pollColored), [cursor.y + 1, cursor.x + 1], [BODY]);
+      }
+    }
     if (state.surface === 'query') {
       const id = state.queryUser;
       return screen({
@@ -376,6 +390,10 @@ function pttModel(opts) {
     if (state.surface === 'searchPrompt') {
       rows[BODY] = '搜尋標題: ' + state.typed;
       cursorAt = [rowsNow(), 11 + state.typed.length];
+    }
+    if (state.surface === 'pollResults') {
+      rows[BODY] = state.pollPager.screen().texts.at(-1);
+      cursorAt = [rowsNow(), 80];
     }
     // A pressanykey box over the list (read.c#select_by_aid → vmsg).
     if (state.surface === 'listBox') {
@@ -653,7 +671,7 @@ function pttModel(opts) {
       : state.surface === 'notePager' ? encode(notePagerFrame(state.board.name))
       : VOTE_SURFACES.includes(state.surface) ? voteFrame()
       : state.surface === 'note' ? encode(noteFrame(state.board.name))
-      : state.board && ['articleList', 'article', 'listInfo', 'query', 'markReadPrompt', 'searchPrompt', 'listBox'].includes(state.surface) ? articleListFrame()
+      : state.board && ['articleList', 'article', 'listInfo', 'query', 'markReadPrompt', 'searchPrompt', 'listBox', 'pollResults'].includes(state.surface) ? articleListFrame()
       : encode(boardListFrame(top()) + (state.surface === 'keyword'
         ? at(rowsNow() - 1) + '\x1b[K' + '請輸入看板中文關鍵字: ' + at(rowsNow() - 1, 23)
         : state.surface === 'vmsg'
@@ -965,6 +983,33 @@ function pttModel(opts) {
       return;
     }
     if (token === '/') { state.typed = ''; state.surface = 'searchPrompt'; return; }
+    if (state.za) {
+      state.za = false;
+      if (token === 'm') {
+        state.surface = opts.home?.noMail ? 'noMail' : 'mailList';
+        state.pageCursor = MAILS.length;
+      }
+      return;
+    }
+    if (token === '\x1a') return void (state.za = true);
+    if (token === 'R') {
+      const text = opts.boards?.[board.name]?.pollResults;
+      const code = (m, n, other) => {
+        const of = other ? boardOf(other) : board;
+        const aid = '#' + aidOf(of, of.articles[n - 1]);
+        return other ? `${aid} (${other})` : aid;
+      };
+      // A pager still open belongs to a session that is gone.
+      if (board.pollPager && !board.pollPager.left) board.pollPager = null;
+      board.pollPager ||= window.__createPollPager({
+        lines: (text || []).map(line => line.replace(/\{aid:(\d+)(?:@(\w+))?\}/g, code)), rows: rowsNow(), empty: !text,
+        question: !!opts.boards?.[board.name]?.pollQuestion
+      });
+      board.pollPager.resize(rowsNow());
+      state.pollPager = board.pollPager;
+      state.surface = 'pollResults';
+      return void state.pollPager.press('R');
+    }
     if ((token === LEFT || token === 'q') && searching(board)) return leaveSearch(board, articles[board.cursor - 1]);
     if (/^\d+\r$/.test(token)) board.cursor = Math.min(Math.max(1, parseInt(token, 10)), numbered || 1);
     else if (token === 'Q') state.surface = 'listInfo';
@@ -1054,6 +1099,10 @@ function pttModel(opts) {
         return;
       }
       case 'listBox': state.surface = 'articleList'; return;
+      case 'pollResults':
+        state.pollPager.press(token);
+        if (state.pollPager.left) state.surface = 'articleList';
+        return;
       case 'articleList': onArticleList(token); return;
       default: onBoardList(token);
     }
@@ -1104,6 +1153,7 @@ function pttModel(opts) {
     setLatency: ms => { state.latency = ms; },
     setSerial: ms => { state.serial = ms; },
     setDelivery: periods => { state.delivery = { periods, moments: [performance.now()] }; },
+    setPollLines: (name, lines) => { opts.boards[name].pollResults = lines; boardOf(name).pollPager = null; },
     setFavorites: rows => { opts.home.favorites = rows; },
     // A new connection after a login: PTT is on the main menu, nothing opened,
     // and it asks each poll question again (bnote_lastbid is per connection).
@@ -1257,6 +1307,7 @@ async function bootPhonePtt(page, {
   await ptt.applyPrefs(page, { enableEasyReading: true, refreshMinIntervalSec: 0 });
   await page.evaluate(readerProbe);
   await installPttAnswer(page);
+  await installPollPager(page);
   const menu = home && {
     title: MAIN_MENU.title, art: ART, items: MAIN_MENU.items, cursor: MAIN_MENU.cursor,
     status: MAIN_MENU.status, right: MAIN_MENU.right, firstRow: FIRST_ITEM_ROW

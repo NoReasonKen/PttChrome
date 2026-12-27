@@ -24,7 +24,7 @@
 //   queue). One that has says so itself first, so that both come together;
 // - the connection closes, or the reader presses Back: the caller cancels.
 import { STEP_MAX_MS } from './command_queue';
-import { screenPages } from './input_page';
+import { screenPages, shownLocalPage } from './input_page';
 import { TICK_MS } from './ptt_line';
 
 export class PageHold {
@@ -45,12 +45,13 @@ export class PageHold {
     return !!this._waiting;
   }
 
-  // The page that holds PTT now, or null.
+  // The page that holds PTT now, or null. One that is giving PTT way to another open
+  // stays where it is, and takes the next open in its place itself (LocalPage.giveWay).
   get page() {
     const core = this.core;
     if (core.boardNoteSkip?.active) return core.boardNoteSkip;
     const pages = [core.helpMenu, core.userQuery, core.postInfo, core.boardInfo, core.whereAmI, ...screenPages(core)];
-    return pages.find(page => page?.busy) || null;
+    return pages.find(page => page?.busy && !page.givingWay) || null;
   }
 
   // Make the page leave, then done(true) once PTT is on the page below, or
@@ -138,6 +139,8 @@ export class PageHold {
   // with a message, or a list still without its frame, does not.
   _belowReady() {
     const core = this.core;
+    // A page the app holds itself keeps its list so, and gives PTT way by itself.
+    if (shownLocalPage(core)) return true;
     return !core.articleHold?.held && ![core.listSession, core.boardListSession].some(s => s?.state === 'functionMode');
   }
 

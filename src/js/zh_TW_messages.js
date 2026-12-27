@@ -367,10 +367,16 @@
     "message": "只能在看板的文章列表看投票結果"
   },
   "pollResults_failed": {
-    "message": "投票結果沒有回應，請再試一次"
+    "message": "投票結果沒有回應，重新整理以回到列表"
   },
-  "pollResults_wait": {
-    "message": "投票結果還沒畫完，請稍候再離開"
+  "localPage_reading": {
+    "message": "讀取中…"
+  },
+  "localPage_changed": {
+    "message": "投票結果已更新，重新整理以重新讀取"
+  },
+  "localPage_unexpected": {
+    "message": "PTT 顯示了別的畫面，重新整理以繼續讀"
   },
   "postInfo_code": {
     "message": "文章代碼"

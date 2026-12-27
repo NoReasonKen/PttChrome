@@ -1,5 +1,5 @@
-// A page that shows PTT's own screen over the list (進板畫面, 投票結果): leaving
-// it reveals the list as left, with nothing of PTT's screen in between, also
+// A page PTT shows a screen of its own behind, over the list (進板畫面, 投票結果):
+// leaving it reveals the list as left, with nothing of PTT's screen in between, also
 // after the reader has read an article (article easy reading stays enabled).
 const { test, expect } = require('@playwright/test');
 const { waitList, waitArticle, tapCard } = require('../helpers/article_shortcut_search');
@@ -7,12 +7,13 @@ const { PAGES, bootOver, pageRests } = require('../helpers/over_list_pages');
 const { beginArticleTouch } = require('../helpers/article_gestures');
 
 const CASES = [
-  { name: '投票結果', state: { pollPages: 6 }, text: 'Lunch poll' },
-  { name: '進板畫面', state: { notes: 'long' }, text: 'Entry screen, page' }
+  // Read page by page, and PTT is brought out of it again (#546).
+  { name: '投票結果', state: {}, text: 'Lunch poll', keys: /^R(\x1b\[6~)+\x1b\[D$/ },
+  { name: '進板畫面', state: { notes: 'long' }, text: 'Entry screen, page', keys: /^b$/ }
 ];
 const WAYS = {
-  swipe: async page => {
-    const box = await page.locator('[data-board-notes-page]').boundingBox();
+  swipe: async (page, shown) => {
+    const box = await page.locator(shown).boundingBox();
     const y = box.y + box.height / 2;
     const contact = await beginArticleTouch(page, { x: box.x + 20, y });
     for (const x of [36, 160, box.width - 20]) await contact.move({ x: box.x + x, y });
@@ -52,9 +53,9 @@ const readingState = page => page.evaluate(() => {
 });
 // What lies in every terminal surface that is not the page itself.
 const underText = (page, text) => page.evaluate(t =>
-  [...document.querySelectorAll('.main:not(.screenPageScreen)')].some(el => el.textContent.includes(t)), text);
+  [...document.querySelectorAll('.main:not(.screenPageScreen):not(.localPage)')].some(el => el.textContent.includes(t)), text);
 
-for (const { name, state, text } of CASES) {
+for (const { name, state, text, keys } of CASES) {
   for (const read of [true, false]) {
     for (const way of Object.keys(WAYS)) {
       test(`${name}, ${read ? 'after reading an article' : 'no article read'}, ${way}`, async ({ page }) => {
@@ -85,17 +86,17 @@ for (const { name, state, text } of CASES) {
           let on = true;
           const step = () => {
             if (!on) return;
-            if ([...document.querySelectorAll('.main:not(.screenPageScreen)')].some(el => el.textContent.includes(t))) seen++;
+            if ([...document.querySelectorAll('.main:not(.screenPageScreen):not(.localPage)')].some(el => el.textContent.includes(t))) seen++;
             requestAnimationFrame(step);
           };
           requestAnimationFrame(step);
           window.__underFrames = () => { on = false; return seen; };
         }, text);
-        await WAYS[way](page);
+        await WAYS[way](page, PAGES[name].shown);
         await expect(page.locator(PAGES[name].shown)).toHaveCount(0);
         await settled(page);
         const seen = await page.evaluate(() => window.__underFrames());
-        expect.soft(opened, 'keys sent to open the page').toHaveLength(1);
+        expect.soft(opened.join(''), 'keys sent to open the page').toMatch(keys);
         expect.soft(under, 'PTT\'s screen drawn under the page at rest').toBe(false);
         expect.soft(seen, 'frames with PTT\'s screen under the page on the way back').toBe(0);
         expect.soft(await readingState(page)).toEqual(before);

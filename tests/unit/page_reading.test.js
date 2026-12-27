@@ -331,12 +331,31 @@ describe("silence and a lost connection", () => {
     expect(reading.state.stopped).toBeNull();
   });
 
-  test("pull() after the page never came: asks for it from the pager again", () => {
+  // The page may still be on its way: a second PageDown would skip what follows it.
+  test("pull() after the page never came: asks for it by its line, not one page further", () => {
     const { tty, reading } = open({ lines: linesOf("poll", 60) });
     tty.fail("timeout");
     reading.pull();
+    expect(tty.inFlight).toBe(":23\r");
     tty.run();
-    expect(tty.sent).toEqual([PGDN, PGDN, PGDN, LEFT]);
+    expect(tty.sent).toEqual([PGDN, ":23\r", PGDN, LEFT]);
+    expectWholeFile(reading, tty);
+  });
+
+  test("pull() with the late page still on its way: no page is skipped", () => {
+    const { tty, reading } = open({ lines: linesOf("poll", 90) });
+    tty.fail("timeout");
+    reading.pull();
+    // PTT answers the PageDown first, then `:23`: the same page twice.
+    const { step, handlers } = tty.take();
+    tty.pager.press(PGDN);
+    const late = factsOf(tty.pager.screen());
+    expect(step.expect(late)).toBe(true);
+    tty.pager.press(step.keys);
+    expect(factsOf(tty.pager.screen()).rowTexts).toEqual(late.rowTexts);
+    handlers.done(late);
+    tty.run();
+    expect(tty.sent).toEqual([PGDN, ":23\r", PGDN, PGDN, PGDN, LEFT]);
     expectWholeFile(reading, tty);
   });
 
