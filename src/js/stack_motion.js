@@ -3,6 +3,7 @@
 // stays fixed. Leaving an article slides them away (#20, #28); opening a page
 // slides them in (#36).
 import { ARTICLE_SETTLE_MS } from './article_horizontal_gesture';
+import { shownSurface } from './input_page';
 import { afterTransition } from './transition_end';
 
 export const slideDuration = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ARTICLE_SETTLE_MS;
@@ -74,9 +75,10 @@ export function screenBox(main) {
   return { left: box.left - shift, top: box.top, right: box.right - shift, bottom: box.bottom, width: box.width, height: box.height };
 }
 
-// The real screen and its title bar, raised over the underlay to slide.
+// The page shown, PTT's or one the app holds itself, and its title bar, raised over
+// the underlay to slide.
 export function holdSurfaces(core) {
-  return raiseSurfaces([core.view.mainDisplay, document.getElementById('mobileAppBar')]);
+  return raiseSurfaces([shownSurface(core), document.getElementById('mobileAppBar')]);
 }
 
 // `nodes`, raised over the underlay to slide.

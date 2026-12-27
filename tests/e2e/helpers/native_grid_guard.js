@@ -342,8 +342,6 @@ const ALLOWED = [
     match: (hit) => hit.title.includes('主功能表') && hit.favorites === false },
   // Pages that show PTT's own 80-column screen (screen_page.js), each by its
   // kind: easy reading gives their content no presentation of its own yet.
-  { issue: '#546', why: "the poll results page shows PTT's pager",
-    match: (hit) => hit.surface === 'page' && hit.page === 'pollResults' },
   { issue: '#547', why: "an article's animation plays on PTT's own screen",
     match: (hit) => hit.surface === 'page' && hit.page === 'articleMovie' },
   { issue: '#547', why: "the board entry screen page shows PTT's own screen",

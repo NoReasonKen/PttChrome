@@ -656,6 +656,12 @@ span.listCard[data-gem-dir] .listCardTitleText::before {
   padding: 0 5px;
 }
 
+/* A page the app holds itself (js/local_page_view.js: 投票結果, #546), over the
+   terminal's box with an article's geometry: opaque, as the list behind it stays. */
+.main.localPage {
+  background-color: black;
+}
+
 /* 手機 Phase 5：主功能表大按鈕（render/menu_card.js，docs/mobile.md「Phase 5」）。
    ANSI 圖／標題／狀態列仍是縮小的 80 欄格線；選單項換成這個。高度與字級寫死 px
    （＝MENU_CARD_PX／MOBILE_ROW_FONT_PX，守護 tests/unit/menu_card.test.js），不跟 .main

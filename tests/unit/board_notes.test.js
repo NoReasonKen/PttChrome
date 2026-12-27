@@ -200,8 +200,11 @@ describe("the board entry screen (#292)", () => {
     const { ls, notes, feed } = liveCore();
     notes.start();
     const step = ls.beginScreenPage.mock.calls[0][0][0];
-    feed(VMSG);
-    expect(step.expect()).toBe(false);
+    // The banner of a board without poll results (#301) is no entry screen either.
+    for (const screen of [VMSG, VMSG.replace("系統忙碌中", "目前沒有任何投票的結果。")]) {
+      feed(screen);
+      expect(step.expect()).toBe(false);
+    }
     for (const screen of [PLAIN, NONE, movie(1), INTERACTIVE]) {
       feed(screen);
       expect(step.expect()).toEqual({ page: true });

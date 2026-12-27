@@ -77,7 +77,8 @@ import { OWNER_ARTICLE_LIST } from './list_render_owner';
 import { appBarFromFacts, sameAppBar, EMPTY_APP_BAR } from './mobile_app_bar';
 import { MOBILE_KEYPAD_PUSH_KEY } from './mobile_layout';
 import { userListToggleTarget } from './user_list';
-import { screenPages } from './input_page';
+import { serializedOpHint } from './serialized_op_gate';
+import { screenPages, shownLocalPage } from './input_page';
 
 export const EMPTY_TOOLBAR_CONTEXT = Object.freeze({
   push: false, reply: false, mail: false, share: false, threadNav: false, post: false, postMail: false,
@@ -263,7 +264,13 @@ export function mobileToolbarContext(core) {
   // off (the empty context). Until then the whole bar is locked.
   if (over) {
     const shown = over.pageShown;
-    return { ...EMPTY_TOOLBAR_CONTEXT, appBar: over.appBar(), locked: !shown, queryPage: shown };
+    return {
+      ...EMPTY_TOOLBAR_CONTEXT, appBar: over.appBar(), locked: !shown, queryPage: shown,
+      // A page the app holds itself is asked for again at its reader's refresh.
+      refresh: over === shownLocalPage(core),
+      // By the page's own word, whatever kind it is: the key it takes.
+      end: !!over.scrollsBy?.(TOOLBAR_KEYS.end)
+    };
   }
   // A far thread jump keeps its source article on screen until it lands, so
   // does the reopen that reads a headerless article's list row, and so does a
@@ -275,7 +282,10 @@ export function mobileToolbarContext(core) {
     (core.articleShortcutSearch && core.articleShortcutSearch.toolbarContext()));
   if (covered) return covered;
   // PTT's screens on the way are not the page the reader sees.
-  const kept = keptPageContext(core) || failedListContext(core);
+  // A failed list is still held for a page PTT may show the screens of (#546): nothing
+  // runs over it then, and refresh is the reader's way on.
+  const failed = failedListContext(core);
+  const kept = (!serializedOpHint(core) && failed) || keptPageContext(core) || failed;
   if (kept) return kept;
   const facts = shownPageFacts(core);
   const view = (core && core.view) || {};

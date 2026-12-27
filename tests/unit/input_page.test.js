@@ -2,7 +2,6 @@ import { listScreenPageHolding } from "../../src/js/input_page";
 import { EasyReading } from "../../src/js/easy_reading";
 import { ARTICLE_MOVIE, ArticleMovie } from "../../src/js/article_movie";
 import { BoardNotes } from "../../src/js/board_notes";
-import { PollResults } from "../../src/js/poll_results";
 
 // listScreenPageHolding: whether PTT's screen is a page's that lies over a
 // list, so that article easy reading must not read it.
@@ -14,13 +13,12 @@ const coreWith = (name, Page, phase) => {
 };
 
 describe("listScreenPageHolding", () => {
-  const overList = [["boardNotes", BoardNotes], ["pollResults", PollResults]];
-
-  it.each(overList)("%s holds from the asking key until the list is back", (name, Page) => {
+  // The poll results' page: local_page.test.js.
+  it("the board notes hold from the asking key until the list is back", () => {
     for (const phase of ["asking", "shown", "leaving"])
-      expect(listScreenPageHolding(coreWith(name, Page, phase))).toBe(true);
+      expect(listScreenPageHolding(coreWith("boardNotes", BoardNotes, phase))).toBe(true);
     for (const phase of ["idle", "ended"])
-      expect(listScreenPageHolding(coreWith(name, Page, phase))).toBe(false);
+      expect(listScreenPageHolding(coreWith("boardNotes", BoardNotes, phase))).toBe(false);
   });
 
   it("an animation is over an article, which stays easy reading's", () => {

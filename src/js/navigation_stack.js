@@ -21,6 +21,7 @@ import {
   NO_ROUTE_BACK
 } from './page_stack';
 import { ADDRESS } from './page_address';
+import { listScreenPageHolding, shownLocalPage } from './input_page';
 import { postedAt } from './article_position';
 import { gemTitleText } from './gem_list';
 import { StackListLayer } from './stack_list_layer';
@@ -63,6 +64,10 @@ export function revealedListBoard(revealed) {
 // by the address its kind would have (an article list that cannot prove it
 // is the board's full list), so a Back to it stalls with the no-retry message.
 const unrouted = page => ({ ...page, jumpBack: NO_ROUTE_BACK, address: null });
+
+// The page of the stack a captured page is, before anything stacks on it. A
+// page the app holds itself (#546) names what it shows and where PTT rests.
+const pageOf = ({ kind, board, id, doc, rest }) => ({ kind, board, id, ...(doc && { doc, rest }) });
 
 export class NavigationStack {
   constructor(core) {
@@ -168,6 +173,19 @@ export class NavigationStack {
     return this.pending;
   }
 
+  // The list captured (captureList), as it stands now: the reader may have scrolled
+  // it while PTT was asked. Returns the captured page, or null.
+  captureListAgain() {
+    const { pending, core } = this;
+    if (pending?.kind !== PAGE.ARTICLE_LIST) return null;
+    const layer = StackListLayer.capture(core.view, 'article', pending.layer.listPage.session);
+    if (layer) {
+      pending.layer.destroy();
+      pending.layer = layer;
+    }
+    return pending;
+  }
+
   // A list search is about to go out from the shown easy-reading article list
   // (#303): `/`, `a`, `Z` and the filters (#298), from the full list or as a
   // condition added to results. The list stays alive under the results, at
@@ -271,6 +289,26 @@ export class NavigationStack {
     if (!this.pending) return null;
     this.notePost(this.pending, this.core.aidNavigation?.findLocalPostAid?.());
     return this.pending;
+  }
+
+  // A page the app holds itself (#546) is about to be left for a page opened
+  // from it. Returns the captured page, or null.
+  captureLocal() {
+    const local = shownLocalPage(this.core);
+    const page = local?.localPage();
+    if (!this.core.mobile || !page) {
+      this.dropPending();
+      return null;
+    }
+    this._capture(PAGE.LOCAL, page.board, () => local.captureLayer());
+    if (!this.pending) return null;
+    return Object.assign(this.pending, { doc: page.doc, rest: page.rest });
+  }
+
+  // The page the app holds itself, asked for from the shown article list, shows.
+  enterLocal({ kind, doc, board, rest }) {
+    this._enter({ kind, doc, board, rest },
+      pending => pending.kind === PAGE.ARTICLE_LIST && !pending.jump && sameBoard(pending.board, board));
   }
 
   // Once the target article opens, keep the source page with the verified
@@ -390,6 +428,10 @@ export class NavigationStack {
   captureMailbox() {
     const core = this.core;
     if (this.handoff || !this._stacksBoards()) return null;
+    if (shownLocalPage(core)) {
+      const captured = this.captureLocal();
+      return captured && Object.assign(captured, { jump: true, toMailbox: true });
+    }
     const bl = core.boardListSession;
     if (bl?.state === 'active' && bl._renderMode === 'buffer') return this._captureBoardListForMailbox(bl);
     if (core.buf.pageState === 3) {
@@ -511,7 +553,7 @@ export class NavigationStack {
     // The page left heads the stack, or starts one of its own.
     if (!top || top.kind !== captured.kind || !sameBoard(top.board, captured.board) || top.id !== captured.id) {
       this._discard();
-      top = { kind: captured.kind, board: captured.board, id: captured.id };
+      top = pageOf(captured);
       this.stack = { pages: [top] };
     }
     const n = this.stack.pages.length;
@@ -662,8 +704,7 @@ export class NavigationStack {
     if (!top || top.kind !== pending.kind || !sameBoard(top.board, pending.board) || top.id !== pending.id ||
         (pending.search && !!top.results !== results)) {
       this._discard();
-      const base = { kind: pending.kind, board: pending.board, id: pending.id };
-      this.stack = pushPage(createPageStack(), { ...base, ...(results && { results }) });
+      this.stack = pushPage(createPageStack(), { ...pageOf(pending), ...(results && { results }) });
     }
     const depth = this.stack.pages.length - 1;
     this.stack = withLayer(this.stack);
@@ -810,6 +851,8 @@ export class NavigationStack {
     // read in the list revealed.
     if (this.core.articleGestures?.leavesOpen?.() || this.core.nextArticle?.leaving) return;
     if (this.core.articleResize?.active || this.core.listResize?.active) return;
+    // A page over the list has PTT (input_page.js): its pager is no article.
+    if (listScreenPageHolding(this.core)) return;
     // A list search reached an article instead of its results.
     if (this.pending?.search && this.core.buf.pageState === 3) this.dropPending();
     // An article being opened is entered once its open is bound.
@@ -914,8 +957,8 @@ export class NavigationStack {
   // shown is kept as a live layer of its own, shown in its place by
   // `present(layer, title, appBar)`, with the stack under it, as if Back had
   // revealed it and PTT had not followed yet. The other options are begin's.
-  // Covered pages: an article and an article list, each with its address
-  // (see awaitConnection). Returns whether the page is kept.
+  // Covered pages: an article, an article list and a page the app holds
+  // itself, each with its address (see awaitConnection). Returns whether the page is kept.
   keepCurrent({ present, follow, reveal, finish, hint, cover }) {
     const core = this.core;
     const n = this.stack.pages.length;
@@ -929,7 +972,7 @@ export class NavigationStack {
     this.captured[n - 1] = pending;
     // The page left by the Back that reveals the kept page: a stand-in that
     // goes when the handoff ends.
-    this.stack = { ...this.stack, pages: [...this.stack.pages, { kind: top.kind, board: top.board, id: top.id, kept: true }] };
+    this.stack = { ...this.stack, pages: [...this.stack.pages, { ...pageOf(top), kept: true }] };
     const revealed = this._revealIn(this.stack);
     if (!revealed?.page.address) {
       this.captured.length = n - 1;
@@ -951,6 +994,7 @@ export class NavigationStack {
   // or null.
   _captureCurrent(top) {
     const core = this.core;
+    if (top.kind === PAGE.LOCAL) return this.captureLocal();
     if (top.kind === PAGE.ARTICLE) {
       const page = this._articlePage();
       if (core.buf.pageState !== 3 || !page.id || page.id !== top.id) return null;

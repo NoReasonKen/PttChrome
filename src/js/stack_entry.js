@@ -45,11 +45,12 @@ export class StackEntry extends SlidingPage {
     this.frame = null;
     if (from) this.goOn(from, owner);
     // The screen still holds the page opened from, and any fling on it.
-    freezeScroll(core.view.mainDisplay);
+    const page = this.surfaces[0].node;
+    freezeScroll(page);
     this._blank();
     paintSurfaces(this.surfaces, window.innerWidth);
     // Commit the start position, so the slide starts from it.
-    void core.view.mainDisplay.offsetWidth;
+    void page.offsetWidth;
     this._slide(0);
   }
 

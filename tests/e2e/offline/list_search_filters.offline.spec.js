@@ -75,7 +75,7 @@ test.describe('the sheet offers the new kinds next to the old four', () => {
   test('S as a kind shows the title it will match and runs on submit', async ({ page }) => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(102);
+    await expect.poll(() => selectedNum(page)).toBe(2);
     await page.keyboard.press('/');
     await waitForModalSettled(page);
     await chip(page, 'sameTitle').locator('label').click();
@@ -267,7 +267,7 @@ test.describe('same title (S) and thread starters (Backspace) keys', () => {
   test('S sends its key alone and lists the thread of the selected article', async ({ page }) => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(102);
+    await expect.poll(() => selectedNum(page)).toBe(2);
     await markSent(page);
     await page.keyboard.press('Shift+S');
     await waitList(page, { has: ['Beta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
@@ -327,7 +327,7 @@ test.describe('digest (Tab)', () => {
   test('Tab opens the digest in the board\'s gem area; Left returns to the full list where it was', async ({ page }) => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(102);
+    await expect.poll(() => selectedNum(page)).toBe(2);
     await markSent(page);
     await page.keyboard.press('Tab');
     await expect.poll(() => gemShown(page)).toBe(true);
@@ -336,6 +336,6 @@ test.describe('digest (Tab)', () => {
     await page.keyboard.press('ArrowLeft');
     await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
     await listActive(page);
-    await expect.poll(() => selectedNum(page)).toBe(102);
+    await expect.poll(() => selectedNum(page)).toBe(2);
   });
 });

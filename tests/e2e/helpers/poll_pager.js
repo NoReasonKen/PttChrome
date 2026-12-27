@@ -171,4 +171,24 @@ function createPollPager({ lines, rows = 24, empty = false, question = false }) 
   };
 }
 
-module.exports = { createPollPager, pollReport };
+// write_report's colours, on a row of the screen.
+const colored = text => text.replace(/^(○使用者)( \S+ )(的建議：)$/, '\x1b[36m$1\x1b[1;36m$2\x1b[;36m$3');
+
+// `window.__createPollPager` and `window.__pollColored` in the page.
+async function installPollPager(page) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const sources = ['pmore_sim.js', 'poll_pager.js'].map(name => fs.readFileSync(path.join(__dirname, name), 'utf8'));
+  await page.evaluate(([sim, pager]) => {
+    const load = (src, required) => {
+      const module = { exports: {} };
+      new Function('module', 'exports', 'require', src)(module, module.exports, () => required);
+      return module.exports;
+    };
+    const loaded = load(pager, load(sim));
+    window.__createPollPager = loaded.createPollPager;
+    window.__pollColored = loaded.colored;
+  }, sources);
+}
+
+module.exports = { createPollPager, pollReport, colored, installPollPager };

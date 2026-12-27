@@ -67,6 +67,7 @@ Horizontal article gestures are an easy-reading behaviour and apply only to mobi
     | 信件 pager | （空） | 回信 y | 同上 |
     | 文章列表（非輸入欄） | 搜尋 | 發文 Ctrl+P（`{key:'p',altKey}` Alt remap，避開瀏覽器列印；列表好讀開著時 Alt+字母＝Ctrl+字母會被拒絕並提示，等發文有好讀入口前要先關好讀） | 同上 |
     | 看板列表／主功能表 | 搜尋 | （空） | 同上 |
+    | App 自己拿著的頁面（投票結果，`local_page.js`） | （空） | （空） | 同上（「到底」照頁面自己收不收 End：`scrollsBy`） |
     | 其他 | 搜尋（`availableSearchKinds` 非空）或空 | （空） | 同上（重整／到底反灰） |
 
     重整＝`screenRefresh.refresh('toolbar')`，顯示與否和桌機 F5 同一個判準（`screen_refresh.refreshTargetFromFacts`）；

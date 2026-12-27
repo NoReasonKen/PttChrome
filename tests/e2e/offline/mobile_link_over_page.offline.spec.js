@@ -1,7 +1,7 @@
 // A link to an article of another board handed to the app while a page or a
 // sheet holds PTT on a screen of its own (#560): 進板畫面, 投票結果, 查詢作者,
 // 動畫, 看板資訊, 文章資訊, 我在哪, 操作說明, the online user list's query, and
-// the board's poll question on the way in. The page leaves by its own way out
+// the board's poll question on the way in. PTT leaves that screen by its own way out
 // first; the linked article then opens as after any link, and no key of the
 // jump reaches the page's PTT screen.
 //
@@ -11,14 +11,13 @@
 // (deep_link_entry.js#serveHandoff).
 //
 // Back from the linked article shows the list or the article the page was
-// opened over. Until #546 (查詢作者), #547 (進板畫面, 投票結果) and #553 (動畫)
-// make these pages layers of the page stack, the page itself is not shown
-// again.
+// opened over. 投票結果 is a layer of the page stack itself (#546), so Back shows it
+// first; until the others are (#547, #553), they are not shown again.
 //
 // PTT is the controlled one of helpers/article_shortcut_search.js or
 // helpers/phone_ptt.js.
 const { test, expect } = require('@playwright/test');
-const { PAGES, fromMore, bootOver, pageRests } = require('../helpers/over_list_pages');
+const { PAGES, fromMore, bootOver, openHalfRead, pageRests } = require('../helpers/over_list_pages');
 const P = require('../helpers/phone_ptt');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { reviewShot } = require('../helpers/shots');
@@ -143,6 +142,7 @@ for (const [name, over] of Object.entries(PAGES)) {
       if (over.over === 'article') below.push('Beta topic');
       await over.open(page);
       await pageRests(page, over);
+      if (over.stacks) below.unshift(await sees(page));
       await reviewShot(page, `${name}-before`);
       await logSends(page);
       await page.evaluate(() => { window.__hints.length = 0; });
@@ -314,7 +314,9 @@ for (const name of ['投票結果', '查詢作者', '動畫']) {
       const over = PAGES[name];
       await bootOver(page, over.over);
       const below = await sees(page);
-      await over.open(page);
+      // PTT is on a screen of 投票結果 only while they are read.
+      if (over.stacks) await openHalfRead(page);
+      else await over.open(page);
       await pageRests(page, over);
       const opened = await sees(page);
       await logSends(page);
@@ -345,6 +347,34 @@ for (const name of ['投票結果', '查詢作者', '動畫']) {
     });
   }
 }
+
+// Results read to their end hold no screen of PTT's: the link starts at once, and the
+// page stays when PTT does not answer it.
+test('PTT does not answer a link over 投票結果 read to their end: one message, and the page stays', async ({ page }) => {
+  const over = PAGES['投票結果'];
+  await bootOver(page);
+  await logSends(page);
+  const list = await sees(page);
+  await over.open(page);
+  await pageRests(page, over);
+  await settled(page);
+  const poll = await sees(page);
+  await pttSilent(page);
+  await page.evaluate(() => { window.__linkLog.length = 0; });
+  await page.evaluate(() => { window.__hints.length = 0; });
+  await WAYS['a navigation'](page, LINK);
+  await expect.poll(async () => (await sends(page)).length).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.__app.aidNavigation.active), { timeout: 15000 }).toBe(false);
+  await reviewShot(page, 'whole-polls-silent');
+  const now = await sees(page);
+  expect({ page: now.page, bar: now.bar }, 'the page stays').toEqual({ page: poll.page, bar: poll.bar });
+  // After the hint of the jump under way, one says that it failed.
+  const [jumping, ...failed] = await recordedHints(page);
+  expect(jumping).toContain('…');
+  expect(failed).toEqual([expect.stringMatching(/^AID 跳文失敗：[^（]*（timeout）$/)]);
+  await page.evaluate(() => window.__pttAnswers());
+  await backsThrough(page, [list]);
+});
 
 // The same while PTT is asked for a sheet: with no answer the sheet does not
 // come, and neither does the link.
@@ -403,8 +433,21 @@ test('PTT answers too late while the help leaves for a link: one message, and th
   await linkOnTop(page, 'Mine topic 30');
 });
 
-// The message in the hints' place, and that a link was not opened.
-const slowHint = async page => expect(page.locator('.ListHint')).toHaveText(await page.evaluate(() => window.__i18n('ptt_slow')));
+// The reader sees the message that PTT is slow. It shows only until PTT's answer, half
+// a second at 2 s for each, so it is watched for from before the link is handed in.
+const watchSlowHint = page => page.evaluate(() => {
+  const slow = window.__i18n('ptt_slow');
+  window.__slowSeen = false;
+  const watch = new MutationObserver(() => {
+    const el = document.querySelector('.ListHint');
+    if (el?.style.opacity !== '1' || el.textContent !== slow) return;
+    window.__slowSeen = true;
+    watch.disconnect();
+  });
+  watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+});
+const slowHint = page => expect.poll(() => page.evaluate(() => window.__slowSeen), { message: 'told that PTT is slow', timeout: 15000 }).toBe(true);
+// That a link was not opened.
 const saidNotOpened = async page => {
   const message = await page.evaluate(() => window.__i18n('deepLink_notOpened'));
   return (await recordedHints(page)).filter(hint => hint === message);
@@ -426,10 +469,12 @@ for (const ms of [2000, 4000]) {
       if (over.over === 'article') below.push('Beta topic');
       await over.open(page);
       await pageRests(page, over);
+      if (over.stacks) below.unshift(await sees(page));
       await logSends(page);
       const setDelay = ms => page.evaluate(ms => { window.__shortcutServer.state.replyDelayMs = ms; }, ms);
       await pttClearsItself(page);
       await setDelay(ms);
+      await watchSlowHint(page);
       await WAYS['a navigation'](page, LINK);
       await slowHint(page);
       await linkOnTop(page, TITLE, 90000);
@@ -452,6 +497,7 @@ for (const ms of [2000, 4000]) {
     await setLatency(ms);
     await fromMore(page, '__help', 'mobileToolbar_help');
     await expect.poll(() => page.evaluate(() => window.__phonePtt.state.surface)).toBe('help');
+    await watchSlowHint(page);
     await WAYS['a navigation'](page, link);
     await slowHint(page);
     await linkOnTop(page, PHONE_TITLE, 90000);
@@ -533,8 +579,9 @@ test('Back while a page leaves for a link gives the link up', async ({ page }) =
   const over = PAGES['投票結果'];
   await bootOver(page);
   const list = await sees(page);
-  await over.open(page);
+  await openHalfRead(page);
   await pageRests(page, over);
+  const poll = await sees(page);
   await logSends(page);
   await hold(page);
   await page.evaluate(() => { window.__hints.length = 0; });
@@ -547,8 +594,8 @@ test('Back while a page leaves for a link gives the link up', async ({ page }) =
   expect(await jumpMet(page), 'the link opens nothing').toBeUndefined();
   expect(await recordedHints(page), 'the reader gave it up: nothing to say').toEqual([]);
   const now = await sees(page);
-  expect({ page: now.page, bar: now.bar }, 'the page below shows').toEqual({ page: list.page, bar: list.bar });
-  await backsThrough(page, []);
+  expect({ page: now.page, bar: now.bar }, 'the page the link was given on stays').toEqual({ page: poll.page, bar: poll.bar });
+  await backsThrough(page, [list]);
 });
 
 // A second link while the page is still leaving for the first one.
@@ -556,8 +603,9 @@ test('a second link while the page leaves replaces the first', async ({ page }) 
   const over = PAGES['投票結果'];
   await bootOver(page);
   const list = await sees(page);
-  await over.open(page);
+  await openHalfRead(page);
   await pageRests(page, over);
+  const poll = await sees(page);
   await logSends(page);
   await hold(page);
   await WAYS['a navigation'](page, LINK);
@@ -569,5 +617,5 @@ test('a second link while the page leaves replaces the first', async ({ page }) 
   await settled(page);
   expect((await sends(page)).filter(s => s.keys.includes(LINK.aid)), 'the first link is not asked for').toEqual([]);
   expect((await recordedHints(page)).join(), 'nothing about logging in').not.toContain('登入');
-  await backsThrough(page, [list]);
+  await backsThrough(page, [poll, list]);
 });

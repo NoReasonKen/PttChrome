@@ -12,6 +12,7 @@ import { FROZEN_WATCHDOG_MS } from "../../src/js/frozen_wait";
 import { BRD_CMD_PREFIX } from "../../src/js/list_render_owner";
 import { PAGE } from "../../src/js/page_stack";
 import { LIST_CARD_ROWS } from "../../src/js/mobile_layout";
+import { i18n } from "../../src/js/i18n";
 
 const pad7 = (n) => String(n).padStart(7, " ");
 const brdRow = (num, name) =>
@@ -53,12 +54,15 @@ function makeSession({ prefOn = true, rows = 24 } = {}) {
   );
   const enqueued = [];
   const hints = [];
+  const joined = [];
   const core = { conn: { isConnected: true, send() {} } };
   const view = {
     chh: 0, // 沒有 DOM ⇒ 捲動數學一律走「量不到」的分支
     hideCursor() {},
     showCursor() {},
     resetBoardListAccumulation() {},
+    copyListScreen: () => [...termBuf._rowTexts],
+    accumulateBoardListLines: (screen) => joined.push(screen),
     flashListHint: (m) => hints.push(m),
     promptListInput: null,
     componentScreen: null,
@@ -121,7 +125,7 @@ function makeSession({ prefOn = true, rows = 24 } = {}) {
     flushKind() {},
   };
   const s = new BoardListSession(core, view, termBuf, queue);
-  return { s, termBuf, queue, enqueued, hints, view, core };
+  return { s, termBuf, queue, enqueued, hints, joined, view, core };
 }
 
 // 把一頁畫面塞進緩衝（term_view.accumulateBoardListLines 在真實路徑上做的事）。
@@ -150,6 +154,97 @@ const keyEvent = (key, mods = {}) => ({
 afterEach(() => localStorage.clear());
 
 // ---------------------------------------------------------------------------
+
+// PTT opens a board list on its last page, which is shorter than the screen
+// (#569, first_page.js).
+describe("a short first page: the page before is read before the list shows", () => {
+  // Boards 21-24 of 24, PTT's cursor on 23.
+  const SHORT = brdScreenRows({ startNum: 21, count: 4 });
+  const land = () => {
+    const h = makeSession();
+    h.termBuf.feed(SHORT, { curY: 5 });
+    return h;
+  };
+  const answer = (h) => {
+    h.termBuf._rowTexts = brdScreenRows({ startNum: 1, count: 20 });
+    h.termBuf.cur_y = 5;
+    return h.s._collectFacts(null);
+  };
+
+  test("the reducer: wherever the list would start, unless another owner's command is on the line", () => {
+    const short = { type: "settle", ctx: "brdlist", engageEligible: true, shortPage: true };
+    const wait = { next: "opening", actions: ["first-page"] };
+    expect(transitionBoardListSession("idle", short)).toEqual(wait);
+    expect(transitionBoardListSession("suspended", short)).toEqual(wait);
+    expect(transitionBoardListSession("active", { ...short, sameVariant: false })).toEqual(wait);
+    expect(transitionBoardListSession("functionMode", { ...short, type: "resume-probe", holdReason: "passthrough" })).toEqual(wait);
+    expect(transitionBoardListSession("idle", { ...short, inFlightKind: BRD_CMD_PREFIX + "open-board" })).toEqual(wait);
+    expect(transitionBoardListSession("idle", { ...short, inFlightKind: "aid-escape" })).toEqual({ next: "active", actions: ["seed", "start-fill"] });
+    // The same list again keeps its rows.
+    expect(transitionBoardListSession("active", { ...short, sameVariant: true }).actions).toEqual(["continue-fill"]);
+    expect(transitionBoardListSession("suspended", { ...short, sameVariant: true, landedSameList: true }).actions).toEqual(["resume-in-place"]);
+  });
+
+  test("one Page Up; the list starts from both pages with PTT's row selected, and asks for nothing below", () => {
+    const h = land();
+    expect(h.enqueued.map((c) => [c.kind, c.keys])).toEqual([[BRD_CMD_PREFIX + "first-page", "\x1b[5~"]]);
+    expect([h.s.state, h.s.awaitingPresentation()]).toEqual(["opening", true]);
+    expect(h.enqueued[0].expect(null, h.s._collectFacts(null))).toBe(false);
+    const landed = h.enqueued[0].expect(null, answer(h));
+    expect(landed).toBeTruthy();
+    h.enqueued[0].onDone(landed);
+    expect([h.s.state, h.s._renderMode, h.s.awaitingPresentation()]).toEqual(["active", "buffer", false]);
+    expect(h.joined).toEqual([SHORT]);
+    expect([h.s._selectedNum, h.s._serverNum]).toEqual([23, 3]);
+    expect([h.s._edgeUp, h.s._edgeDown]).toEqual([true, true]);
+    expect(h.enqueued).toHaveLength(1);
+  });
+
+  test("PTT silent: the boards read, with a message, and nothing more is asked", () => {
+    const h = land();
+    h.enqueued[0].onFail("miss", null);
+    expect(h.s.state).toBe("active");
+    expect(h.joined).toEqual([SHORT]);
+    expect(h.hints).toEqual([i18n("boardList_pageBeforeTimeout")]);
+    seedBuffer(h.termBuf, 21, 4);
+    h.s._maybeFill();
+    expect(h.enqueued).toHaveLength(1);
+  });
+
+  test("PTT silent under a layer a Back revealed: the stack speaks for that page", () => {
+    const h = land();
+    h.core.navigationStack = { handingOff: true };
+    h.enqueued[0].onFail("miss", null);
+    expect(h.s.state).toBe("active");
+    expect(h.hints).toEqual([]);
+  });
+
+  test("PTT silent and on another screen: that screen decides", () => {
+    const h = land();
+    h.termBuf._rowTexts = new Array(24).fill("");
+    h.enqueued[0].onFail("miss", null);
+    expect([h.s.state, h.s._renderMode]).toEqual(["functionMode", "native"]);
+    expect(h.joined).toEqual([]);
+  });
+
+  test("the reader acts: the list shows now, and the page before joins it", () => {
+    const h = land();
+    expect(h.s.startNow()).toBe(true);
+    expect([h.s.state, h.s.startNow()]).toEqual(["active", false]);
+    expect(h.s._edgeUp).toBe(false);
+    h.enqueued[0].onDone(h.enqueued[0].expect(null, answer(h)));
+    expect([h.s._edgeUp, h.s._serverNum, h.s._selectedNum]).toEqual([true, 3, 23]);
+  });
+
+  test("a full page, and a list that is whole, start at once", () => {
+    for (const page of [{ startNum: 5, count: 20 }, { startNum: 1, count: 4 }]) {
+      const h = makeSession();
+      h.termBuf.feed(brdScreenRows(page));
+      expect(h.s.state).toBe("active");
+      expect(h.enqueued.some((c) => c.kind === BRD_CMD_PREFIX + "first-page")).toBe(false);
+    }
+  });
+});
 
 describe("transitionBoardListSession（純 reducer）", () => {
   const settle = (o) => ({ type: "settle", ctx: "brdlist", ...o });
@@ -676,7 +771,7 @@ describe("抓頁（跳號一腿，不用會 wrap 的 PgUp/PgDn）", () => {
     // 進來常常直接落在最後一頁。只往下填的話那一腿一次就撞到板尾，背景填充就此
     // 結束，畫面只剩落點那幾列 ＋ 一整片空白列（2026-09-03 live 實測 buffered=4）。
     const { s, termBuf, enqueued } = makeSession();
-    termBuf.feed(brdScreenRows({ startNum: 21, count: 4 }), { curY: 3 });
+    termBuf.feed(brdScreenRows({ startNum: 5, count: 20 }), { curY: 3 });
     seedBuffer(termBuf, 21, 4); // 落點頁＝板尾那 4 項
     expect(s.state).toBe("active");
     s._fillTarget = 200;

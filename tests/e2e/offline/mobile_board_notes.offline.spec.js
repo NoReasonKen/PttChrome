@@ -101,7 +101,7 @@ test.describe('the board entry screen on the phone', () => {
     // A viewport away from the top: the newest article selected.
     await page.keyboard.press('End');
     await waitQuiet(page);
-    await expect.poll(async () => (await listView(page)).selected).toBe(134);
+    await expect.poll(async () => (await listView(page)).selected).toBe(34);
     await expect.poll(async () => (await listView(page)).scrollTop).toBeGreaterThan(0);
     const before = await listView(page);
     await markSent(page);

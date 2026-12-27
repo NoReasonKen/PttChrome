@@ -87,7 +87,7 @@ async function openArticle(page, { imageProfile, waitLoaded = true } = {}) {
         texts[0] = '【板主：test】看板《Test》';
         texts[1] = '[←]離開 [→]閱讀 [^P]發表文章';
         texts[2] = '  編號    日 期 作  者       文  章  標  題';
-        texts[3] = '    101       9/01 reader       □ [Test] Rotating an article';
+        texts[3] = '      1       9/01 reader       □ [Test] Rotating an article';
         texts[serverRows - 1] = ' 文章選讀 (y)回應(X)推文(^X)轉錄 ';
         responses.push({ texts, list: true, cursor: { x: 0, y: 3 } });
         drain();

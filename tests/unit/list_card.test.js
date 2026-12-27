@@ -16,6 +16,7 @@ import {
   isListCardBodyTarget,
   listViewportGeometry,
   listFillRows,
+  listScreenRows,
   LIST_CARD_ROWS,
   LIST_CARD_LINES,
 } from "../../src/js/mobile_layout";
@@ -500,6 +501,17 @@ describe.each([
     s._sequence = () => new Array(5).fill(0);
     s._sequenceLength = () => 5;
     expect(Session.prototype._maxScrollTop.call(s)).toBe(0);
+  });
+});
+
+describe("listScreenRows: the rows that cover the list's part of the screen", () => {
+  test("cards count the pixels of the viewport, a card cut off at its end too", () => {
+    const screen = mobileRowsPx => listScreenRows({ rows: 45, headerRows: 3, cards: true, view: { mobileRowsPx, chh: 15 } });
+    expect(screen(45 * 16)).toBe(16);
+    expect(screen(45 * 16 + 1)).toBe(17);
+  });
+  test("terminal rows cover it exactly", () => {
+    expect(listScreenRows({ rows: 24, headerRows: 3, cards: false, view: { chh: 20 } })).toBe(20);
   });
 });
 

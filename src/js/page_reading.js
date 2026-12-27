@@ -14,10 +14,10 @@
 // The reading is what a page over a list answers input_page's screen pages with
 // (`over`, `holding`), so easy reading reads nothing of PTT's screens meanwhile.
 //
-// Only one key is ever in flight. There is no timer or time limit here: the port
-// says when PTT is silent (in the app, command_queue over ptt_line). Space and → are never sent to the pager, and PageDown never at 100%: at the
-// end PTT leaves on the first two and gives no answer at all to the third
-// (pmore.c#pmore_cmd_space, #pmore_cmd_pgdn).
+// Only one key is ever in flight. There is no timer or time limit here: the port says
+// when PTT is silent (in the app, command_queue over ptt_line). Space and → are never
+// sent to the pager, and PageDown never at 100%: at the end PTT leaves on the first two
+// and gives no answer at all to the third (pmore.c#pmore_cmd_space, #pmore_cmd_pgdn).
 import { rowToText } from './comment_parse';
 import { joinPage } from './pager_join';
 import { KEY_LEFT, PRESS_ANY_KEY_RE } from './page_route';
@@ -133,9 +133,21 @@ export class PageReading {
   pull() {
     if (this._busy) return;
     if (this._port.home()) return this._complete ? this._arrive() : this.readOn();
+    const { stopped, rows, endLine, sig } = this._state;
     this._resume();
     this._state.phase = 'reading';
-    this._take(this._port.screen());
+    const facts = this._port.screen();
+    // PTT was silent after PageDown and still shows the last page read. Its answer
+    // may be on the way, and a second PageDown would go one page past it: ask for
+    // the line where the rows held end, where that answer starts too.
+    if (stopped === 'silent' && !this._complete && rows.length && endLine != null &&
+        readScreen(facts).kind === 'page' && signatureOf(facts) === sig) {
+      this._busy = true;
+      this._away = true;
+      this._port.changed(this);
+      return this._seek(facts, endLine);
+    }
+    this._take(facts);
   }
 
   _resume() {

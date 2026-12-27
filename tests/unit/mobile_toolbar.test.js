@@ -355,6 +355,20 @@ describe("the page's bars during a run", () => {
       expect(ctx.appBar.kind).toBe("menu");
     }
   });
+  // #546: a page the app holds itself (local_page.js), of any kind, over the list.
+  test("a page the app holds: the entries of what it can do itself, by its own word", () => {
+    const over = (page) => mobileToolbarContext({
+      ...core(SHOWN, false),
+      pollResults: { appBar: () => SHOWN.appBar, pageShown: true, localPage: () => ({}), ...page },
+    });
+    const taken = [];
+    expect(over({ scrollsBy: (e) => !!taken.push(e) })).toMatchObject({ end: true, refresh: true, locked: false, post: false });
+    expect(taken).toEqual([TOOLBAR_KEYS.end]);
+    expect(over({ scrollsBy: () => false }).end).toBe(false);
+    expect(over({ scrollsBy: () => false, pageShown: false, localPage: () => null })).toMatchObject({ end: false, refresh: false, locked: true });
+    // A page that shows PTT's own screen sends the key to PTT.
+    expect(over({ localPage: () => null }).end).toBe(false);
+  });
   test("a menu or no page yet has no bars of its own to keep", () => {
     const menu = { ...SHOWN, appBar: { ...SHOWN.appBar, kind: "menu", title: "主功能表" } };
     for (const shown of [EMPTY_TOOLBAR_CONTEXT, menu])

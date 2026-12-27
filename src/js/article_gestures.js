@@ -19,6 +19,7 @@ import { recordFor } from './reading_record';
 import { isPlainBack } from './term_keyboard';
 import { DrawerDiagnostics } from './article_gesture_diag';
 import { articleIdentity } from './article_shortcut_search';
+import { askedLocalPage, shownLocalPage, shownSurface } from './input_page';
 import '../css/article_gestures.css';
 
 const MODAL_SOURCE = 'articleShortcutDrawer';
@@ -83,6 +84,8 @@ export class ArticleGestures {
     // The list layer below a held article as the exit found it, before its
     // handoff hides it from the hold (article_hold.js#layerBelow).
     this.exitBelow = null;
+    // The controller of the page the app holds itself that the exit left (#546).
+    this.exitLocal = null;
     // The terminal's content, hidden while the login screens leave (#348).
     this.blankTerminal = null;
     // PTT's last login screen that sat still, as drawn ({ lines, forceWidth,
@@ -175,6 +178,7 @@ export class ArticleGestures {
 
   // The kind of page a contact starting now would swipe, or null.
   _swipeLevel() {
+    if (easyReadingOn(readValuesWithDefault()) && this._leaveable(PAGE.LOCAL)) return PAGE.LOCAL;
     return this.available() || this.mailSwipeable() || this._heldLeaveable() ? PAGE.ARTICLE : this.listSwipeLevel();
   }
 
@@ -234,9 +238,11 @@ export class ArticleGestures {
   }
 
   // The browser leaves horizontal moves on the real screen to a swipe while
-  // its page can be swiped, a page whose open a Back may leave included.
+  // its page can be swiped, a page whose open a Back may leave included. So does it
+  // under a page the app holds itself, beside which a finger may come down.
   _updateSwipeable(available = this.available() || this.mailSwipeable()) {
-    const swipeable = available || this._leavableEntry(this.entry) || !!this.listSwipeLevel();
+    const swipeable = available || this._leavableEntry(this.entry) || !!this.listSwipeLevel() ||
+      !!(askedLocalPage(this.core) || shownLocalPage(this.core));
     this.core.view.mainDisplay.classList.toggle('articleHorizontalGestures', swipeable);
     this._setNativeTouchMove(swipeable);
   }
@@ -277,7 +283,10 @@ export class ArticleGestures {
     }
     if (this._openingLeaveable()) return this._startOnLoading(event, null);
     this.opening?.land();
-    const level = this._swipeLevel();
+    // The list shown while a page of the app's own is asked for from it: a swipe
+    // right gives the open up, with no page to slide away.
+    const asked = !!askedLocalPage(this.core);
+    const level = asked ? PAGE.LOCAL : this._swipeLevel();
     if (!event.isPrimary || !level || this._otherModalOpen()) return;
     if (this.settling) {
       if (!this.opened || !this.root) return;
@@ -287,7 +296,7 @@ export class ArticleGestures {
     const target = this._under(event);
     // A held article shows on its hold's cover, over the real screen.
     const held = level === PAGE.ARTICLE && !this.opened && this._heldLeaveable();
-    const surface = held ? this.core.articleHold.cover?.el : this.core.view.mainDisplay;
+    const surface = held ? this.core.articleHold.cover?.el : shownSurface(this.core);
     if (!this.opened && (!surface?.contains(target) || target.closest(EXCLUDED))) return;
     if (!this.opened && (this.core.mobileSelectMode || !window.getSelection().isCollapsed)) return;
     const width = window.innerWidth;
@@ -299,6 +308,7 @@ export class ArticleGestures {
       id: event.pointerId,
       level,
       held,
+      asked,
       touched,
       gesture: new ArticleHorizontalGesture({
         width, opened: this.opened, allowExit: true, allowOpen: level === PAGE.ARTICLE && this.available(), x: event.clientX, y: event.clientY, t: event.timeStamp
@@ -451,7 +461,7 @@ export class ArticleGestures {
       track.held = track.level === PAGE.ARTICLE && this._heldLeaveable();
       if (!track.level) return this._cancel();
     }
-    const left = track.layer ? this.stack.shownLayer() !== track.layer : this._swipeLevel() !== track.level;
+    const left = track.layer ? this.stack.shownLayer() !== track.layer : track.asked ? !askedLocalPage(this.core) : this._swipeLevel() !== track.level;
     if (left || this._otherModalOpen()) return this._cancel();
     const previousAxis = track.gesture.axis;
     const snapshot = track.gesture.move(event.clientX, event.clientY, event.timeStamp);
@@ -468,6 +478,7 @@ export class ArticleGestures {
           });
           return;
         }
+        if (track.asked) return;
         if (snapshot.operation === 'exit') {
           this.exitLevel = track.level;
           this.exitHeld = !!track.held;
@@ -508,6 +519,7 @@ export class ArticleGestures {
     this._consume(event);
     this.skipClick();
     const result = track.gesture.release(event.timeStamp, canceled);
+    if (track.asked) return result.exit && askedLocalPage(this.core)?.dismiss();
     if (track.loading) return result.exit ? this._leaveDragged({ fromSwipe: true }) : (this.entry || this.opening)?.letGo();
     if (track.gesture.operation === 'exit') {
       return track.layer ? this._settleLayerExit(result.exit) : this._settleExit(result.exit, { fromSwipe: true });
@@ -674,7 +686,67 @@ export class ArticleGestures {
   // from the right over `left`, as an opened entry does (#36), and stacks on
   // it; otherwise `left` is no lower page.
   landJump(left, origin) {
-    if (this.stack.jumpLanded(left, origin, () => this._beginEntry())) this.entry?.answered();
+    const over = () => {
+      this._coverLocal();
+      this._beginEntry();
+    };
+    if (this.stack.jumpLanded(left, origin, over)) this.entry?.answered();
+  }
+
+  // The page the app holds itself, shown until now, lies under the page coming in:
+  // its live layer shows it from here on.
+  _coverLocal() {
+    shownLocalPage(this.core)?.cover();
+  }
+
+  // A page the app holds itself (#546), which PTT was asked for from the shown
+  // article list (NavigationStack.captureList), has its first rows: `open` puts it
+  // on screen, and it slides in over that list and stacks on it. `page()`: the page
+  // of the stack it is. Returns whether it opened.
+  openLocalPage(open, page) {
+    if (!this.core.mobile || this.stack.handingOff) return false;
+    this.stack.captureListAgain();
+    this._endPages();
+    open();
+    this._beginEntry();
+    this.stack.enterLocal(page());
+    this.entry?.answered();
+    this._updateSwipeable();
+    return true;
+  }
+
+  // Leaves that page, or the open of it while PTT is asked. Returns whether it did;
+  // without the list's live layer under it the page closes in place.
+  leaveLocalPage() {
+    if (!this.core.mobile) return false;
+    if (askedLocalPage(this.core)) return this._leaveAsked();
+    if (this.sendingBack || this.stack.handingOff) return false;
+    this._landBack();
+    this.entry?.land();
+    return !this.exitUnderlay && !this.root && this._leaveable(PAGE.LOCAL) && this._leaveShown();
+  }
+
+  // The reader leaves the open before its page shows: the list stays, as a page a
+  // Back revealed, usable at once, while PTT leaves what it was asked for.
+  _leaveAsked() {
+    const page = askedLocalPage(this.core);
+    if (!page || this.exitUnderlay || this.stack.handingOff) return false;
+    const owner = page.asking;
+    const captured = this.stack.captureListAgain();
+    if (!captured) return false;
+    this._dropTrack();
+    this.exitOwner = owner;
+    const kept = this.stack.keepShown(captured, {
+      board: captured.board, standIn: { kind: PAGE.LOCAL, doc: page.doc.name, board: captured.board, kept: true },
+      present: this._presentKept(PAGE.LOCAL),
+      waitFor: [next => this._awaitPtt(next)],
+      send: () => this._sendBack(PAGE.LOCAL),
+      ...this._handoffParts(),
+      bring: page.bringList()
+    });
+    if (kept) return owner.abandon();
+    this.exitOwner = null;
+    return false;
   }
 
   // The real screen, which PTT has already answered, slides in from the right
@@ -852,6 +924,7 @@ export class ArticleGestures {
   // the right over that page and stacks on it. Returns whether it did.
   landMailbox() {
     if (!this.stack.mailboxLanding()) return false;
+    this._coverLocal();
     this._beginEntry();
     this.stack.pagePresented(PAGE.ARTICLE_LIST);
     this.entry?.answered();
@@ -866,6 +939,12 @@ export class ArticleGestures {
     if (this._abandonedPresented(kind, another)) return;
     this.openOwner = null;
     if (kind === PAGE.ARTICLE_LIST && this.landMailbox()) return;
+    // The list under a page the app holds itself, back after a jump from that page
+    // that opened nothing: it is the page's again. A mailbox opened from the page is
+    // presented in steps, the first before the list knows it is one (landMailbox).
+    const local = kind === PAGE.ARTICLE_LIST && !this.stack.handingOff && !this.stack.pending?.toMailbox &&
+      shownLocalPage(this.core);
+    if (local) return local.restPresented();
     // The digest or a gem directory (#325), which PTT has already answered,
     // slides in over the list it was opened from and stacks on it.
     if (kind === PAGE.ARTICLE_LIST && this.stack.gemLanding()) {
@@ -915,8 +994,8 @@ export class ArticleGestures {
   _leaveShown(options) {
     const core = this.core;
     const page = this.entry || this.opening;
-    const level = [PAGE.ARTICLE, PAGE.ARTICLE_LIST, PAGE.BOARD_LIST].find(level => this._leaveable(level));
-    const shown = level === PAGE.ARTICLE ? core.buf.pageState === 3 : this._showsList();
+    const level = [PAGE.LOCAL, PAGE.ARTICLE, PAGE.ARTICLE_LIST, PAGE.BOARD_LIST].find(level => this._leaveable(level));
+    const shown = level === PAGE.LOCAL || (level === PAGE.ARTICLE ? core.buf.pageState === 3 : this._showsList());
     const layer = this.stack.revealable();
     if (!level || !shown || !layer || (page && page.layer !== layer)) return false;
     this.exitLevel = level;
@@ -976,6 +1055,7 @@ export class ArticleGestures {
   // The open under way, or the article held after one (leaveHeld).
   _leaveOpen(options) {
     if (this._leaveAhead()) return true;
+    if (askedLocalPage(this.core)) return !!askedLocalPage(this.core).dismiss();
     // A page still loading over the page it was opened from (#450).
     // One a finger holds is left the same way while no session has taken it
     // over: PTT answered with a message for the reader (openShowsMessage).
@@ -1024,7 +1104,8 @@ export class ArticleGestures {
   // `kind` is: the opened page, which settles that open (_leaveEntry).
   _abandonedPresented(kind, another) {
     const owner = this.exitOwner;
-    if (!owner?.pending) return false;
+    // The page a list was asked for lies over that list, which presents nothing.
+    if (!owner?.pending || owner.kind === PAGE.LOCAL) return false;
     // An article open (#453) is settled by its article only.
     const opened = owner.kind === PAGE.ARTICLE ? kind === PAGE.ARTICLE
       : kind === PAGE.BOARD_LIST ? another || owner.fromHome : kind === PAGE.ARTICLE_LIST;
@@ -1051,7 +1132,7 @@ export class ArticleGestures {
     if (this.exitHeld) raiseCovers(this.core, this.exitSurfaces);
     const veil = this.core.nextArticle?.veilShown?.();
     this.exitVeil = !!veil && this.exitSurfaces.some(surface => surface.node === veil);
-    freezeScroll(this.core.view.mainDisplay);
+    freezeScroll(this.exitSurfaces[0].node);
     this.core.setModalOpen(MODAL_SOURCE, true);
   }
 
@@ -1091,6 +1172,9 @@ export class ArticleGestures {
     // the hold (_sendHeldBack). Whether PTT shows it is read later (_awaitPtt).
     this.exitBelow = this.exitHeld ? this.core.articleHold?.layerBelow() || null : null;
     const identity = this._shownIdentity();
+    // PTT is asked for no further page from the moment the reader leaves.
+    const local = this.exitLevel === PAGE.LOCAL ? shownLocalPage(this.core) : null;
+    local?.whenHome(() => {});
     this.stack.begin({
       level: this.exitLevel,
       sliding: true,
@@ -1100,13 +1184,15 @@ export class ArticleGestures {
       ],
       send: (jumpBack, revealed) => this._sendBack(this.exitLevel, jumpBack, revealed),
       cancel: () => this._settleExit(false),
-      ...this._handoffParts()
+      ...this._handoffParts(),
+      bring: local ? local.bringList() : null
     });
   }
 
   // The page left is off the screen.
   _afterSlide(next, fromSwipe) {
     const h = this.stack.handoff;
+    this._localSlidAway();
     // The veil slid away with the page (#361).
     if (this.exitVeil) this.core.nextArticle?.releaseVeil?.();
     this.exitVeil = false;
@@ -1115,6 +1201,21 @@ export class ArticleGestures {
     h?.slidAway();
     this.syncAhead();
     next();
+  }
+
+  // A page the app holds itself is gone for good once it has slid away: the
+  // terminal's screen, which holds the list, stands in for it off the screen until
+  // that list is presented, as for any page left.
+  _localSlidAway() {
+    const page = this.exitLevel === PAGE.LOCAL && shownLocalPage(this.core);
+    if (!page) return;
+    this.exitLocal = page;
+    page.left();
+    const [left, ...others] = this.exitSurfaces;
+    releaseSurfaces([left]);
+    this.exitSurfaces = [...raiseSurfaces([this.core.view.mainDisplay]), ...others];
+    freezeScroll(this.core.view.mainDisplay);
+    this._paintExit(window.innerWidth);
   }
 
   // What PTT's Back waits for once the page left has slid away. An open left
@@ -1129,6 +1230,15 @@ export class ArticleGestures {
     const h = this.stack.handoff;
     const owner = this.exitOwner || this.exitOpen;
     if (owner) return void owner.whenAbandonSettled(result => setTimeout(() => this._sendAfterOpen(h, owner, result, next)));
+    // The text PTT still shows is left by its own keys. From any other screen PTT is
+    // brought to the page by its address.
+    if (this.exitLevel === PAGE.LOCAL) {
+      return this.exitLocal.whenHome(({ on }) => {
+        if (h.routed || on === 'left') next();
+        else if (on === 'elsewhere') next(() => h.bringLast());
+        else h.openFailed();
+      });
+    }
     if (this.exitHeld) {
       const below = this.exitBelow;
       return this.core.buf.whenSettled(() =>
@@ -1184,6 +1294,11 @@ export class ArticleGestures {
   // PTT's Back from a page of kind `level`, sent past the exit's modal gate.
   _sendBack(level, jumpBack, revealed) {
     const core = this.core;
+    // PTT is on the list already, or was brought there: no key leads to it.
+    if (level === PAGE.LOCAL) {
+      core.listSession.pageRelease();
+      return true;
+    }
     const record = recordFor(core);
     const bookmark = record.begin(level === PAGE.ARTICLE ? 'article-swipe-exit' : 'list-back-reveal');
     core.noteUserAction();
@@ -1261,6 +1376,8 @@ export class ArticleGestures {
   }
 
   _leaveable(level) {
+    if (level === PAGE.LOCAL)
+      return !!(this.core.mobile && shownLocalPage(this.core) && this.core.conn?.isConnected && !serializedOpHint(this.core));
     if (level === PAGE.ARTICLE) return this._articleLeaveable();
     return level === PAGE.ARTICLE_LIST ? this._listLeaveable() : this._boardListLeaveable();
   }
@@ -1294,6 +1411,7 @@ export class ArticleGestures {
     this.exitOwner = null;
     this.exitOpen = null;
     this.exitBelow = null;
+    this.exitLocal = null;
     this.exitHeld = false;
     this.exitVeil = false;
     this.exitHeldOnList = false;
@@ -1558,6 +1676,7 @@ export class ArticleGestures {
   // slid away under it at once.
   _presentKept(level) {
     return (layer, title, appBar) => {
+      this._coverLocal();
       this.exitLevel = level;
       this._ensureExit({ layer, title, appBar });
       this._paintExit(window.innerWidth);

@@ -25,7 +25,7 @@
 // 詳細設計與 PTT 端事實見 docs/board-list-smooth-scroll.md。
 
 import { noteBoardEntry } from './board_identity';
-import { listRowSpan, listFillRows } from './mobile_layout';
+import { listRowSpan, listFillRows, listScreenRows } from './mobile_layout';
 import {
   BRD_HEADER_ROWS,
   classifyBoardListScreen,
@@ -82,10 +82,13 @@ import { HINT_ERROR } from './status_hint';
 import { reportBug } from './bug_event';
 import { recordFor, boardListRecordMatches } from './reading_record';
 import { PAGE } from './page_stack';
+import { localPageHolding } from './input_page';
 import { OpenOwner } from './open_owner';
 import { reachStep, stepStop } from './serialized_step';
 import { FROZEN_WATCHDOG_MS, answerWaitMs } from './frozen_wait';
 import { UnansweredRead } from './unanswered_read';
+import { FirstPage, isShortFirstPage } from './first_page';
+import { i18n } from './i18n';
 
 // 待還原捲動錨（_pendingViewport）的壽命與往回補頁的上限（同 list_session）。
 const PENDING_VIEWPORT_MAX_MS = 10000;
@@ -175,6 +178,18 @@ function prefersReducedMotion() {
 //   'external'    aid_navigation／long_push 的多步序列停泊 —— **永不自動解除**
 //   null          沒有停泊
 export function transitionBoardListSession(state, event) {
+  const landing = nextBoardListSession(state, event);
+  // A list starts from PTT's page only when that page fills the screen or is
+  // the whole list; otherwise the page before is read first (first_page.js).
+  // Another owner's command on the line may take PTT off this list, so no key
+  // goes behind it.
+  const othersInFlight = event.inFlightKind && !isBoardListCommandKind(event.inFlightKind);
+  return event.shortPage && !othersInFlight && landing.actions.some(a => a === 'seed' || a === 'rebuild')
+    ? { next: 'opening', actions: ['first-page'] }
+    : landing;
+}
+
+function nextBoardListSession(state, event) {
   const stay = { next: state, actions: [] };
 
   if (event.type === 'pref-off')
@@ -373,6 +388,8 @@ export function BoardListSession(core, view, termBuf, queue) {
   this._scrollAnim = null;
   this._lastNavAt = 0;
 
+  this._firstPage = new FirstPage(cmd => queue.enqueue(cmd), BRD_CMD_PREFIX + 'first-page');
+
   defineOwnedRenderMode(this, termBuf, OWNER_BOARD_LIST);
   termBuf.addEventListener('screenSettled', this._onScreenSettled.bind(this));
 }
@@ -380,10 +397,12 @@ export function BoardListSession(core, view, termBuf, queue) {
 BoardListSession.prototype = {
   // Recognition may finish before the settled frame that owns initial entry.
   // Reuse that transition without seeding a page or sending anything early.
+  // The page before a short first one is waited for too (first_page.js).
   awaitingPresentation: function() {
+    if (this._firstPage.waiting) return true;
     if (this.state !== 'idle' || !this._engageEligible()) return false;
     const facts = this._collectFacts(null);
-    return transitionBoardListSession(this.state, this._settleEvent(facts, null)).next === 'active';
+    return transitionBoardListSession(this.state, this._settleEvent(facts, null)).next !== 'idle';
   },
 
   // ---- settle pipeline ------------------------------------------------------
@@ -412,6 +431,8 @@ BoardListSession.prototype = {
     // The lists a board list route passes are not the reader's (#325): it
     // lands the list when it ends (landRoute).
     if (this._core.listRoute?.active) return;
+    // Nor is one PTT shows behind a page the app holds itself (#546).
+    if (localPageHolding(this._core)) return;
     // Nor is 原生我的最愛 while the home dashboard reads it or leaves it (#472).
     if (this.state === 'idle' && this._core.homeDashboard?.passesFavorites?.()) return;
     // The Back command may complete on a partial response. A later complete
@@ -516,6 +537,7 @@ BoardListSession.prototype = {
       inFlightKind: this._queue.inFlightKind,
       consumed: !!consumed,
       sameVariant: !!(facts.brd && facts.brd.variant === this._variant),
+      shortPage: this._isShortPage(facts),
       landedSameList: this._landedSameList(facts),
       holdReason: this._holdReason,
       lostOpen: this.holdsLostOpen(),
@@ -676,10 +698,10 @@ BoardListSession.prototype = {
     for (let i = 0; i < r.actions.length; ++i) this._runAction(r.actions[i], facts);
   },
 
-  _runAction: function(action, facts) {
+  _runAction: function(action, facts, firstRows = null) {
     switch (action) {
       case 'seed': {
-        this._seed(facts);
+        this._seed(facts, firstRows);
         // An open that landed on another board list, such as a class group's.
         const another = this._openedAnother;
         this._openedAnother = false;
@@ -687,6 +709,8 @@ BoardListSession.prototype = {
         this._openFrom = null;
         return this._presented(another);
       }
+      case 'first-page':
+        return this._readFirstPage(facts);
       case 'start-fill':
         return this._startFill();
       case 'continue-fill':
@@ -2047,7 +2071,8 @@ BoardListSession.prototype = {
 
   // ---- actions ---------------------------------------------------------------
 
-  _seed: function(facts) {
+  // `firstRows`: the pages it starts from, when the first one was short.
+  _seed: function(facts, firstRows = null) {
     this._helpList = null;
     this._holdReason = null;
     this._cancelResumeProbe();
@@ -2058,8 +2083,99 @@ BoardListSession.prototype = {
     this._view.hideCursor();
     this._adoptPendingViewport(facts);
     this._adoptLanding(facts);
+    if (firstRows) this._joinFirstPage(firstRows);
     this._forceRedraw(); // 同步：這一趟 redraw 會把當前這頁累積進緩衝
     // 背景填充由 reducer 緊接著的 'start-fill' 動作啟動（_startFill → _maybeFill）。
+  },
+
+  // Whether PTT's page is too short to start this list from (first_page.js).
+  // An article-count page prints no positions, so it cannot tell.
+  _isShortPage: function(facts) {
+    const brd = facts.brd;
+    if (!brd || !brd.engageable || brd.newflag) return false;
+    const nums = brd.nums.filter(n => n != null);
+    const screenRows = listScreenRows({
+      rows: this._termBuf.rows, headerRows: this.headerRows(), cards: !!this._core?.mobile, view: this._view
+    });
+    return isShortFirstPage({ firstNum: nums[0] ?? null, rowCount: nums.length, screenRows });
+  },
+
+  // PTT's page `facts` is too short to start the list from: the page before it
+  // is read first (first_page.js), and the page or the loading page the reader
+  // sees stays until the list shows (awaitingPresentation).
+  _readFirstPage: function(facts) {
+    const { variant, nums } = facts.brd;
+    const first = nums.find(n => n != null);
+    this.state = 'opening';
+    this._holdReason = null;
+    this._cancelResumeProbe();
+    this._breakScroll();
+    this._queue.flushPendingKind(BRD_CMD_PREFIX);
+    if (this._renderMode === 'buffer') this._renderMode = 'frozen';
+    this._setLoading(true);
+    this._armFrozenWatchdog();
+    this._firstPage.read({
+      page: { facts: facts, screen: this._view.copyListScreen() },
+      answers: ({ brd }) => !!brd && brd.engageable && brd.variant === variant && brd.nums.find(n => n != null) < first,
+      holds: () => this.state === 'opening',
+      start: landing => this._startFromFirstPage(landing),
+      joinLate: landed => this._joinPageBefore(landed),
+      dropped: () => this._enterNativeUntilQuiet()
+    });
+  },
+
+  // The reader acts while the list is not shown yet: it shows now, with the
+  // rows read, for the action to run on. Returns whether it did. On a loading
+  // page the actions are the page's own (open_owner.js, stack_handoff.js).
+  startNow: function() {
+    if (!this._firstPage.waiting || this._core.articleGestures?.entry?.waiting) return false;
+    return this._firstPage.startNow();
+  },
+
+  _startFromFirstPage: function(landing) {
+    const { page, silent } = landing;
+    const now = silent ? this._collectFacts(null) : null;
+    // PTT shows something else, which decides as any screen does.
+    if (now && now.brd?.variant !== page.facts.brd.variant) return this._enterNativeUntilQuiet();
+    const left = !!this._core.articleGestures?.leavesOpen?.();
+    this.state = 'active';
+    this._runAction('seed', page.facts, landing);
+    this._runAction('start-fill', page.facts);
+    // Under a Back's handoff the reader sees the layer revealed, and the stack
+    // speaks for it.
+    if (silent && !left && !this._core.navigationStack?.handingOff && this._view.flashListHint)
+      this._view.flashListHint(i18n('boardList_pageBeforeTimeout'), 4000, HINT_ERROR);
+  },
+
+  // The wait ended on no list: PTT's screen shows, and the list again once it
+  // is quiet.
+  _enterNativeUntilQuiet: function() {
+    this.state = 'functionMode';
+    this._enterNative();
+  },
+
+  // The rows of the first page join the list being seeded, which PTT's page now
+  // follows, and with them which ends of the list are known.
+  _joinFirstPage: function({ page, before, silent }) {
+    this._edgeDown = true; // a short page ends the list
+    this._view.accumulateBoardListLines(page.screen);
+    if (silent) this._unanswered.stop(-1);
+    if (before) this._noteRowsAbove(before);
+  },
+
+  _noteRowsAbove: function(landed) {
+    this._fillPages++;
+    this._serverNum = landed.brd.cursorNum;
+    if (landed.brd.nums.includes(1)) this._edgeUp = true;
+  },
+
+  // The page before came for a list the reader started without it (startNow).
+  _joinPageBefore: function(landed) {
+    if (this.state !== 'active' || this._renderMode !== 'buffer') return;
+    if (landed) this._noteRowsAbove(landed);
+    else this._unanswered.stop(-1);
+    this._forceRedraw();
+    this._maybeFill();
   },
 
   _rebuild: function(facts) {
@@ -2564,6 +2680,7 @@ BoardListSession.prototype = {
       fullRepaint: true,
       onDone: function() {
         // 落點可能離緩衝很遠（search_num 會夾到 brdnum）⇒ 整份重建，別 resume 舊錨。
+        if (self._isShortPage(landed)) return self._readFirstPage(landed);
         self.state = 'active';
         self._renderMode = 'buffer';
         self._setLoading(false);

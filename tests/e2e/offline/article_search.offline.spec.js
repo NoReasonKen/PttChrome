@@ -31,7 +31,7 @@ const toBig5 = (page, s) =>
 // 底列「文章選讀」、游標停在條目區第 0 欄）。
 //
 // 好讀開著（搜尋彈窗是好讀的一部分），列表好讀會接手這一幀、送 jump 把游標帶到某篇：
-// 這裡照 PTT 回應，重畫同一頁、游標停在那一篇（`cursor`）。
+// 這裡照 PTT 回應，重畫同一頁、游標停在那一篇（`cursor`）。整個看板就這三篇，從 1 編號。
 async function drawArticleList(page, cursor) {
   await page.evaluate(({ src, cursor }) => {
     const u2b = new Function('return ' + src)();
@@ -42,9 +42,9 @@ async function drawArticleList(page, cursor) {
     d += '\x1b[2;1H' + u2b('[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄');
     d += '\x1b[3;1H' + REV + u2b('  編號    日 期 作  者       文  章  標  題'.padEnd(70)) + OFF;
     const rows = [
-      [1233, 'testuser', '[閒聊] 測試文章'],
-      [1234, 'someoneElse', '[公告] 別篇'],
-      [1235, 'thirdGuy', '[問卦] 又一篇'],
+      [1, 'testuser', '[閒聊] 測試文章'],
+      [2, 'someoneElse', '[公告] 別篇'],
+      [3, 'thirdGuy', '[問卦] 又一篇'],
     ];
     let at = 0;
     rows.forEach(([n, a, t], i) => {
@@ -263,7 +263,7 @@ async function installNameComplete(page) {
         let d = '\x1b[2J';
         d += '\x1b[1;1H' + REV + u2b(('【板主：test】看板《' + st.board + '》').padEnd(80)) + OFF;
         d += '\x1b[3;1H' + REV + u2b('  編號    日 期 作  者       文  章  標  題'.padEnd(70)) + OFF;
-        d += '\x1b[4;1H' + u2b('   1233     9/01 testuser     □[閒聊] 測試文章');
+        d += '\x1b[4;1H' + u2b('      1     9/01 testuser     □[閒聊] 測試文章');
         d += '\x1b[24;1H' + u2b(' 文章選讀  (y)回應(X)推文(^X)轉錄 ');
         return d + '\x1b[4;1H';
       };

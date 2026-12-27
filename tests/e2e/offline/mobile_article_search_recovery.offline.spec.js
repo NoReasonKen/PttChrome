@@ -66,10 +66,10 @@ test('ordinary list recovery without searches restores its board and selection',
   await keyboardBack(page);
   await waitList(page, { has: ['Alpha topic', 'Delta topic'] });
   await ptt.sendKey(page, 'Home');
-  await expect.poll(() => page.evaluate(() => window.__app.listSession.readingPosition()?.cursorNum)).toBe(101);
+  await expect.poll(() => page.evaluate(() => window.__app.listSession.readingPosition()?.cursorNum)).toBe(1);
   await disconnectAndReconnect(page);
   await waitList(page, { has: ['Alpha topic', 'Delta topic'] });
-  await expect.poll(() => page.evaluate(() => window.__app.listSession.readingPosition()?.cursorNum)).toBe(101);
+  await expect.poll(() => page.evaluate(() => window.__app.listSession.readingPosition()?.cursorNum)).toBe(1);
 });
 
 test('ordinary article recovery without a known identity falls back to its board without searches', async ({ page }) => {

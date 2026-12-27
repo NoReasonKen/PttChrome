@@ -88,7 +88,7 @@ test.describe('querying an article\'s author from the article list', () => {
     await queryFromSheet(page, 'Re: [Talk] Beta topic', 'bob');
     await pageShown(page, 'bob');
     // PTT's cursor goes to that article first: Ctrl-Q queries the cursor's author.
-    expect(await sentSinceMark(page)).toEqual(['103\r', '\x11']);
+    expect(await sentSinceMark(page)).toEqual(['3\r', '\x11']);
     await expect(field(page, 'id')).toHaveText('bob');
     await expect(field(page, 'nick')).toHaveText('bob 的暱稱');
     await expect(field(page, 'lastHost')).toHaveText('某地');
@@ -110,9 +110,9 @@ test.describe('querying an article\'s author from the article list', () => {
     await expect(queryPage(page)).toHaveCount(0);
     expect(await holding(page)).toBe(true);
     await expect(page.locator('.main:not([data-stack-layer]) .listCard', { hasText: 'Re: [Talk] Beta topic' })).toBeVisible();
-    expect(await selectedNum(page)).toBe(103);
+    expect(await selectedNum(page)).toBe(3);
     await listActive(page);
-    expect(await selectedNum(page)).toBe(103);
+    expect(await selectedNum(page)).toBe(3);
     // One key for PTT's 請按任意鍵繼續.
     expect(await sentSinceMark(page)).toEqual([' ']);
     expect(await guardHits(page)).toEqual([]);
@@ -126,9 +126,9 @@ test.describe('querying an article\'s author from the article list', () => {
     await expect(page.locator('.ListHint')).toHaveText(await text(page, 'authorQuery_notFound'));
     await listActive(page);
     await expect(queryPage(page)).toHaveCount(0);
-    expect(await selectedNum(page)).toBe(103);
+    expect(await selectedNum(page)).toBe(3);
     // Ctrl-Q only: PTT drew nothing, so no key answers a screen that is not there.
-    expect(await sentSinceMark(page)).toEqual(['103\r', '\x11']);
+    expect(await sentSinceMark(page)).toEqual(['3\r', '\x11']);
     expect(await page.evaluate(() => window.__shortcutServer.state.surface)).toBe('list');
     expect(await guardHits(page)).toEqual([]);
   });

@@ -104,19 +104,19 @@ test.describe('手機：已讀／未讀設定 (#299)', () => {
   test('W: read up to the selected article, unread after', async ({ page }) => {
     await bootList(page);
     await waitIdle(page);
-    // Select Beta (102): a tap on its card would open it, so move the
-    // selection with the list's own key path (the list starts on 101).
+    // Select Beta (2): a tap on its card would open it, so move the
+    // selection with the list's own key path (the list starts on 1).
     await page.evaluate(() => window.__app.view.sendKeyAsUser('ArrowDown'));
-    await expect.poll(() => selected(page)).toBe(102);
+    await expect.poll(() => selected(page)).toBe(2);
     await openSheet(page);
     await pick(page, 'W');
     await expect.poll(async () => (await serverState(page)).answers).toEqual(['w']);
     await listSettled(page);
     const all = await sent(page);
-    expect(all.lastIndexOf('102\r')).toBeLessThan(all.lastIndexOf('v'));
+    expect(all.lastIndexOf('2\r')).toBeLessThan(all.lastIndexOf('v'));
     expect(all.lastIndexOf('v')).toBeLessThan(all.indexOf('w\r'));
     expect((await serverState(page)).unread).toEqual(['1gIeu-3C', '1gIeu-3D']);
-    expect(await selected(page)).toBe(102);
+    expect(await selected(page)).toBe(2);
   });
 
   test('the entry is offered on the article list only', async ({ page }) => {
