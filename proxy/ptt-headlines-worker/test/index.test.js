@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { JPTT_EVERY_SEC } from "../src/core.js";
 import { D1Store } from "../src/store.js";
-import { coverStory, file } from "./fixtures.js";
+import { coverStory, file, articleHtml, previewHtml } from "./fixtures.js";
 
 vi.mock("cloudflare:workers", () => ({
   WorkerEntrypoint: class {
@@ -86,4 +86,36 @@ describe("Worker 殼", () => {
     expect(boards.map((b) => [b.board, b.title])).toEqual([["Pic", "◎[股板] 範例"], ["NoTitle", null]]);
     expect(boards[0].items.map((i) => i.picture)).toEqual(["https://i.imgur.com/a.jpg", null]);
   });
+
+  test("連到的網頁的圖片：Ticker 讀到的在 API 的 picture；連結和試過幾次不外流；讀其他網站的請求不帶 cookie", async () => {
+    const { default: worker, Ticker } = await import("../src/index.js");
+    const env = { DB: db };
+    const now = Math.floor(Date.now() / 1000);
+    const slot = Math.floor(now / 1800) * 1800;
+    const lease = Date.now() + 90_000;
+    const [a, b] = [file(now - 3600), file(now - 3700, "DEF")];
+    const row = (f, title) => ({ file: f, title, author: "someone", posted: Number(f.slice(2, 12)), nrec: 30 });
+    await db.prepare("UPDATE lease SET until = ?1 WHERE id = 1").bind(lease).run();
+    await new D1Store(db).commit([
+      { type: "seen", board: "News", page: 1, round: slot, rows: [row(a, "有圖"), row(b, "失敗")] },
+      { type: "job", job: { slot, now, startedAt: Date.now(), queue: [{ t: "detail", b: "News", f: a }, { t: "detail", b: "News", f: b }, { t: "finish", b: "News", n: 2 }, { t: "publish" }], boards: { News: { nuser: 100, size: 2, s: 0 } }, fetches: 0, done: 99, errors: [] } },
+    ]);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const other = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (u, init) => {
+      const url = String(u);
+      if (url.startsWith("https://www.ptt.cc/")) return new Response(articleHtml({ push: 9, body: [url.includes(a) ? "https://news.example.com/ok" : "https://news.example.org/busy"] }));
+      other.push(init.headers);
+      return url.endsWith("/ok") ? new Response(previewHtml("/a.jpg"), { headers: { "content-type": "text/html" } }) : new Response("", { status: 503 });
+    });
+    const ticker = new Ticker({}, env);
+    let s;
+    for (let i = 0; i < 9 && !s?.finished; i++) s = await ticker.run(3.6, false, { token: lease, careful: false });
+    expect(s.finished).toBe(true);
+    expect(other).toHaveLength(2);
+    for (const h of other) expect(Object.keys(h).sort()).toEqual(["accept", "user-agent"]);
+    const text = await (await worker.fetch(new Request("https://worker.example/api/headlines?boards=News"), env)).text();
+    expect(JSON.parse(text).boards[0].items.map((i) => [i.title, i.picture])).toEqual([["有圖", "https://news.example.com/a.jpg"], ["失敗", null]]);
+    expect(text).not.toContain("example.org");
+  }, 60_000);
 });

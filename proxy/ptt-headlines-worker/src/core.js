@@ -19,11 +19,12 @@
 //   3. 到期的文章（從沒抓過內文，或離上次抓已滿重抓間隔：發文 < 6 小時每輪、6–12 小時每 60 分鐘、
 //      12–18 小時每 90 分鐘、18–24 小時每 120 分鐘）全部抓內文頁數 推／噓／→（DETAIL_TOP 可設上限）。
 //      連續 OUTAGE_ARTICLES 篇重試後都失敗 ⇒ 本輪不再抓內文，用已有的計數排名，下一輪照常。
-//      同一頁順便找文章自己的圖片網址（findLinks），跟計數一起存，找到後不再換。
+//      同一頁順便找文章自己的圖片網址（findLinks），跟計數一起存，照內文、推文、引文的順序；前面的區有其他連結的也記下來。
 //   4. 分子：抓過內文 ⇒ 最後一次的 推 + 0.5→ − 0.5噓 − 2；沒有 ⇒ 列表推文分數 − 2。
 //      分數 ＝ 分子 / (小時 + 1.5)^1.5。
 //   5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子、用新的 now 重算；24 小時內的
 //      一律以本輪搜尋結果為準（搜不到 ⇒ 推文分數已低於門檻或被刪，移出頭條）。
+//      頭條裡還有連結排在圖片前面的文章：先讀連到的網頁的預覽圖（news task，自己一個 child），再排一次、寫頭條。
 //   6. 搜尋整個失敗（一頁都沒搜到，例如 ptt.cc 掛了；回 200 但不是列表的維護頁也算失敗）的板保留上一輪頭條，
 //      下一輪再試。連續 OUTAGE_BOARDS 板這樣 ⇒ 本輪其餘的板也不搜、保留頭條，這一輪直接做完。
 //      24 小時內最高人氣都不到 50 的板（本輪沒處理）移除頭條。
@@ -42,8 +43,11 @@
 // 這個檔只用 Web 標準 API ＋ node:buffer（Worker 開 nodejs_compat）＋ App 的圖片網址規則（image_url_detect.js，純模組）：
 // wrangler 會把它們打包進 Worker，unit test 用 test/memory-store.js 代替 D1。
 import { Buffer } from "node:buffer";
+import { decodeEntities } from "./html.js";
+import { MAX_PICTURE_URL, lookupPictures, publicUrl } from "./news.js";
 import { RE_VIDEO_EXT, isImageLikeUrl } from "../../../src/js/image_url_detect.js";
 
+export { MAX_PICTURE_URL };
 export const PTT = "https://www.ptt.cc";
 export const HOT_URL = `${PTT}/bbs/hotboards.html`;
 export const WINDOW_SEC = 24 * 3600;
@@ -135,6 +139,28 @@ export const JPTT_BOARDS = 4;
 export const JPTT_BOARD_MS = 0.08;
 export const JPTT_TIMEOUT_MS = 5000;
 export const JPTT_PAUSE_MS = 24 * 3600 * 1000;
+// 連到的網頁的圖片（news task，src/news.js）。一篇文章的連結照順序開，開到有圖為止，不限頁數；下面都是保護平台限制和
+// 排名的時間，理由見 docs/ptt-headlines.md「連到的網頁的圖片」。
+// 一個 child 同時讀幾篇。請求數和讀的 bytes 的上限在 src/news.js（STEP_REQUESTS、STEP_BYTES）。
+export const NEWS_PER_CHILD = 3;
+// 一次讀內文最多記下幾個還沒開過的連結（job 和 detail_board 都要帶著它們）。都開過了 ⇒ 下次重讀內文時記下後面的。
+export const LINKS_PER_READ = 30;
+// 一次讀內文最多看幾個連結（一個約 0.005 ms；1,500 則推文每則都有連結時，全部看完要 8 ms）。
+export const LINKS_SCANNED = 300;
+// 一個連結失敗幾次（每輪最多一次）就不再試。
+export const NEWS_TRIES = 3;
+// 上一輪已經在頭條上的文章，一輪最多補幾篇（部署後的第一輪約 200 篇，分幾輪補完；重試、沒開完的也算在裡面）。
+// 新上頭條的不佔名額：圖片要跟頭條一起出現。
+export const NEWS_BACKLOG = 40;
+// 花在讀其他網站的時間上限（ms），一板、一輪：到了就先寫頭條，沒開到的不算試過，下一輪接著開。
+export const NEWS_BOARD_MS = 15_000;
+export const NEWS_ROUND_MS = 60_000;
+// 在同一個 news task 上被中止幾次（小心模式記下的）就放棄。只是圖片，不值得多花 child。
+export const NEWS_KILLS = 1;
+// 一頁通常讀多少 bytes 就找到圖，predictCost 用。
+export const NEWS_PAGE_BYTES = 50_000;
+// 存的連結最長幾個字元（中文網址會變成三倍長的 percent-encoding）。
+const MAX_LINK_URL = 1000;
 // 每段搜尋最多翻幾頁。
 export const MAX_SEARCH_PAGES = 30;
 // 連續幾板搜尋整個失敗（一頁都沒搜到）就當 ptt.cc 掛了：本輪其餘的板不搜、保留上一輪頭條，這一輪直接 publish。
@@ -195,17 +221,6 @@ export const WARMUP_TASKS = 6;
 // 改這條規則要同時改 store.js hotBoards 的 SQL（在 SQLite 裡算第 N 篇用）；store.test.js 檢查兩邊一樣。
 export function headlineSize(nuser) {
   return nuser >= 1000 ? 25 : Math.floor(nuser / 100 + 0.5);
-}
-
-export function decodeEntities(s) {
-  return s
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&amp;/g, "&");
 }
 
 const B64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
@@ -293,14 +308,12 @@ export function countTags(bytes) {
   return counts;
 }
 
-// 文章自己的圖片（API 的 picture）：內文裡第一個「App 能預覽成圖片」的連結，或第一個 YouTube 連結的封面，看誰排前面。
+// 文章頁上的圖片（API 的 picture）：第一個「App 能預覽成圖片」的連結，或第一個 YouTube 連結的封面，看誰排前面。
 // 哪些網址算圖片跟 App 共用 image_url_detect.js；YouTube 和 flickr 的規則在 App 是 ImagePreviewer.jsx 的 resolver，
 // 這裡抄一份（網域限在開頭）。
 const RE_YOUTUBE =
   /^https?:\/\/(?:[\w-]+\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{9,12})/i;
 const RE_FLICKR = /^https?:\/\/(?:www\.)?(?:flic\.kr\/p\/\w+|flickr\.com\/photos\/[\w@]+\/\d+)/i;
-// 存的圖片網址最長幾個字元：更長的當沒有（job、detail_board、頭條都帶著它）。
-export const MAX_PICTURE_URL = 300;
 // href 的原文（跳脫過）超過這麼多 bytes 就不解碼。
 const MAX_HREF_BYTES = 1000;
 
@@ -317,29 +330,157 @@ const MAIN_CONTENT = Buffer.from('id="main-content"');
 const HREF = Buffer.from('<a href="');
 const LINK_KEY = Buffer.from('<a href="http');
 const PUSH_DIV = Buffer.from('<div class="push">');
+// 內文區（main-content）後面的第一個東西。
+const MAIN_END = Buffer.from('<div id="article-polling"');
+const CLOSE_DIV = Buffer.from("</div>");
 
-// 內文頁（UTF-8 bytes）→ { picture, link }：picture 是文章自己的圖片網址；link 是它前面第一個不是圖片的 http(s) 網址
-// （沒有圖片時就是內文第一個其他連結，之後讀連到的新聞頁用）。都沒有 ⇒ null。只看內文：到第一個簽名行（※ 發信站，
-// 同 countTags）為止，沒有簽名行就到第一則推文。跟 countTags 一樣在 bytes 上找，只解碼找到的網址。
-export function findLinks(bytes) {
+// 圖片從哪一區來：數字小的優先（存在 detail_board，見 entryOf）。每一區先看圖片連結，再看其他連結那一頁的預覽圖。
+// 簽名檔不屬於任何一區，圖片和連結都不用。
+export const RANK_BODY = 1;
+export const RANK_COMMENT = 2;
+export const RANK_QUOTE = 3;
+
+const LF = 10;
+const DASH = 45;
+// 簽名檔最多佔簽名行前面幾行。pttbbs mbbsd/edit.c：addsignature 寫「\n--\n」＋簽名檔最多 MAX_SIGLINES（6）行，接著
+// addsimplesignature 寫「\n--\n」＋「※ 發信站」。從簽名行往上數：這一行自己（空的）、--、空行、6 行、--，共 10 行。
+const SIGNATURE_TAIL_LINES = 10;
+
+// 從 at 開始跳過 HTML 標籤，回傳文字從哪裡開始。
+function skipTags(page, at) {
+  while (page[at] === 60) {
+    const close = page.indexOf(62, at);
+    if (close === -1) break;
+    at = close + 1;
+  }
+  return at;
+}
+
+// at 這裡的文字是不是單獨一行「--」（行尾的空白和標籤不算）。
+function isDashes(page, at) {
+  if (page[at] !== DASH || page[at + 1] !== DASH) return false;
+  at = skipTags(page, at + 2);
+  while (page[at] === 32) at = skipTags(page, at + 1);
+  return page[at] === LF;
+}
+
+// [from, end) 的最後面（end ＝簽名行，或沒有簽名行時內文的結尾）是簽名檔 ⇒ 回傳它的「--」那行開始的位置，否則 end。
+// 作者自己在最後幾行裡打的「--」分不出來，當成簽名檔（寧可少一張圖，也不放簽名檔的圖）；更上面的「--」是內文。
+function beforeSignatureFile(page, from, end) {
+  let cut = end;
+  let at = end;
+  for (let n = 0; n < SIGNATURE_TAIL_LINES && at > from; n++) {
+    const lf = page.lastIndexOf(LF, at - 1);
+    const line = Math.max(from, lf + 1);
+    if (isDashes(page, skipTags(page, line))) cut = line;
+    at = lf;
+  }
+  return cut;
+}
+
+// at 所在的那一行屬於哪一區：引文 ＝「: 」「> 」開頭（pttweb pttbbs/string.go QuotePrefixStrings），或「※ 引述」那行；
+// 其他 ⇒ 內文。引文裡的簽名檔（前 MAX_SIGLINES 行裡有「: --」）⇒ null。
+const QUOTED = [Buffer.from(": "), Buffer.from("&gt; ")];
+const QUOTE_HEAD = Buffer.from("※ 引述");
+const startsWith = (page, key, at) => page.compare(key, 0, key.length, at, Math.min(page.length, at + key.length)) === 0;
+const afterQuoteMark = (page, at) => {
+  const mark = QUOTED.find((q) => startsWith(page, q, at));
+  return mark ? at + mark.length : -1;
+};
+function areaOf(page, from, at) {
+  let lf = page.lastIndexOf(LF, at);
+  const text = skipTags(page, Math.max(from, lf + 1));
+  if (startsWith(page, QUOTE_HEAD, text)) return RANK_QUOTE;
+  if (afterQuoteMark(page, text) === -1) return RANK_BODY;
+  for (let n = 0; n < SIGNATURE_TAIL_LINES - 1 && lf > from; n++) {
+    lf = page.lastIndexOf(LF, lf - 1);
+    const mark = afterQuoteMark(page, skipTags(page, Math.max(from, lf + 1)));
+    if (mark !== -1 && isDashes(page, skipTags(page, mark))) return null;
+  }
+  return RANK_QUOTE;
+}
+
+// 網址的 32 位元代號（FNV-1a）：記「開過了」用，比存整個網址短。
+export function urlId(url) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < url.length; i++) h = Math.imul(h ^ url.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+// [from, end) 裡的 http(s) 連結：{ at, url }。只解碼找到的網址。
+function* linksIn(page, from, end) {
+  for (let i = page.indexOf(LINK_KEY, from); i !== -1 && i < end; i = page.indexOf(LINK_KEY, i + LINK_KEY.length)) {
+    const start = i + HREF.length;
+    const stop = page.indexOf(34, start); // "
+    if (stop === -1) return;
+    if (stop - start > MAX_HREF_BYTES) continue;
+    const url = decodeEntities(page.toString("utf8", start, stop));
+    if (/^https?:\/\//i.test(url)) yield { at: i, url };
+  }
+}
+
+// 文章頁（UTF-8 bytes）→ { picture, rank, links }。依序看內文、推文、引文：
+// - picture、rank：第一個有圖片連結的那區的第一張，和是哪一區（RANK_*）；沒有 ⇒ null。
+// - links：[[網址, rank], …]，圖片連結輪到之前要先讀預覽圖的頁（picture 前面那幾區的其他連結），照順序，最多 LINKS_PER_READ 個。
+//   不能連的（publicUrl，包括 ptt.cc）、影片檔、不用再開的（done：urlId 的陣列）跳過，換下一個。
+// 整頁最多看 LINKS_SCANNED 個連結。
+// 區怎麼分：
+// - 內文：到第一個簽名行（※ 發信站，同 countTags）為止，沒有簽名行就到第一則推文；去掉最後的簽名檔和引文。轉錄的文章，
+//   被轉錄的內容就是內文。
+// - 推文：第一個簽名行之後的全部，包括作者編輯時加在推文之間的文字。內文有圖片就不找。
+// 跟 countTags 一樣在 bytes 上找。
+export function findLinks(bytes, done = []) {
   const page = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const from = Math.max(0, page.indexOf(MAIN_CONTENT));
-  let end = page.indexOf(SIGNATURE, from);
-  if (end === -1) end = page.indexOf(PUSH_DIV, from);
-  const body = page.subarray(from, end === -1 ? page.length : end);
-  let link = null;
-  for (let i = body.indexOf(LINK_KEY); i !== -1; i = body.indexOf(LINK_KEY, i + LINK_KEY.length)) {
-    const start = i + HREF.length;
-    const stop = body.indexOf(34, start); // "
-    if (stop === -1) break;
-    if (stop - start > MAX_HREF_BYTES) continue;
-    const url = decodeEntities(body.toString("utf8", start, stop));
-    if (!/^https?:\/\//i.test(url)) continue;
-    const picture = pictureOf(url);
-    if (!picture) link ??= url;
-    else if (picture.length <= MAX_PICTURE_URL) return { picture, link };
+  let bodyEnd = page.indexOf(SIGNATURE, from);
+  if (bodyEnd === -1) bodyEnd = page.indexOf(PUSH_DIV, from);
+  // 簽名行被作者刪掉、又沒有推文 ⇒ 到 main-content 結束。
+  if (bodyEnd === -1) {
+    const after = page.indexOf(MAIN_END, from);
+    bodyEnd = after === -1 ? page.length : Math.max(from, page.lastIndexOf(CLOSE_DIV, after));
   }
-  return { picture: null, link };
+  const links = { [RANK_BODY]: [], [RANK_COMMENT]: [], [RANK_QUOTE]: [] };
+  const result = (picture, rank) => ({
+    picture,
+    rank,
+    links: Object.entries(links)
+      .flatMap(([r, urls]) => (rank === null || r < rank ? urls.map((u) => [u, Number(r)]) : []))
+      .filter(([u], i, all) => all.findIndex(([v]) => v === u) === i)
+      .slice(0, LINKS_PER_READ),
+  });
+  // 不是圖片的記進 links，回傳 null。
+  const take = (url, rank) => {
+    const picture = pictureOf(url);
+    if (picture) return picture.length <= MAX_PICTURE_URL ? picture : null;
+    const list = links[rank];
+    if (list.length < LINKS_PER_READ && !RE_VIDEO_EXT.test(url)) {
+      const u = publicUrl(url)?.href;
+      if (u && u.length <= MAX_LINK_URL && !list.includes(u) && !done.includes(urlId(u))) list.push(u);
+    }
+    return null;
+  };
+  let quoted = null;
+  let left = LINKS_SCANNED;
+  for (const { at, url } of linksIn(page, from, beforeSignatureFile(page, from, bodyEnd))) {
+    if (left-- <= 0) break;
+    const area = areaOf(page, from, at);
+    if (!area || (area === RANK_QUOTE && quoted)) continue;
+    const picture = take(url, area);
+    if (picture && area === RANK_BODY) return result(picture, area);
+    quoted ??= picture;
+  }
+  // 推文區裡還有簽名行（轉錄的文章、把別篇整篇貼進來）⇒ 每一個前面都可能是簽名檔。
+  for (let at = bodyEnd; at < page.length && left > 0; ) {
+    const next = page.indexOf(SIGNATURE, at + 1);
+    const end = next === -1 ? page.length : next;
+    for (const { url } of linksIn(page, at, next === -1 ? end : beforeSignatureFile(page, at, end))) {
+      if (left-- <= 0) break;
+      const picture = take(url, RANK_COMMENT);
+      if (picture) return result(picture, RANK_COMMENT);
+    }
+    at = end;
+  }
+  return result(quoted, quoted && RANK_QUOTE);
 }
 
 // 內文的重抓間隔，依本輪的發文經過時間（秒）：< 6 小時每輪（30 分鐘）、6–12 小時 60 分鐘、
@@ -610,15 +751,16 @@ const HANDLERS = {
     // finish 讀的列數 ＝ pick 讀到的 ＋ 這輪新增的內文列（從沒抓過的文章；內文頁 404 也會多一列）。
     const picked = new Set(files);
     const added = cands.filter((c) => c.detailRound == null && picked.has(c.file)).length;
-    // detail 帶著推文數 n，tick 開始前估得到內文頁多大（predictCost）。
+    // detail 帶著推文數 n，tick 開始前估得到內文頁多大（predictCost）；done 是這篇不用再開的連結。
     const byFile = new Map(cands.map((c) => [c.file, c]));
-    return { next: [...files.map((f) => ({ t: "detail", b, f, n: commentsOf(byFile.get(f)) })), { t: "finish", b, n: n + added }] };
+    return { next: [...files.map((f) => ({ t: "detail", b, f, n: commentsOf(byFile.get(f)), ...(byFile.get(f).done && { done: byFile.get(f).done }) })), { t: "finish", b, n: n + added }] };
   },
 
   // 文章的圖片另外記在 job.pics[板][檔名]：counts 的格式不動，部署後又退回舊版時，舊版才不會把網址當成「哪一輪抓的」。
   // 抓到的計數先記在 job.counts[板][檔名]（[推, 噓, →]；被刪了 ⇒ 0），不寫 D1：這板 finish 時一次寫進
   // detail_board 的一列（一板一列，不是一篇一列）。job 照常每幾個 task 寫一次，child 被中止時重做的跟以前一樣。
-  async detail({ b, f }, { get, job, read }) {
+  // 從哪一區來的記在 job.ranks（也分開放：舊版把 job.pics 的值當網址），比它優先的連結記在 job.links（finish 要用時才讀）。
+  async detail({ b, f, done }, { get, job, read }) {
     const url = articleUrl(b, f);
     const res = await get(url);
     // 被刪了 ⇒ 本輪的 candidates 不算這篇（finish 不放進頭條）。
@@ -633,38 +775,86 @@ const HANDLERS = {
     delete job.detailFails;
     const { push, boo, arrow } = countTags(bytes);
     countsOf(job, b)[f] = [push, boo, arrow];
-    const { picture } = findLinks(bytes);
-    if (picture) ((job.pics ??= {})[b] ??= {})[f] = picture;
+    const { picture, rank, links } = findLinks(bytes, done);
+    if (picture) {
+      ((job.pics ??= {})[b] ??= {})[f] = picture;
+      ((job.ranks ??= {})[b] ??= {})[f] = rank;
+    }
+    if (links.length) ((job.links ??= {})[b] ??= {})[f] = links;
     return {};
   },
 
   // 寫這板的內文計數（D1 那列疊上本輪 job.counts 裡的，只留發文在 24 小時內的），清掉 job.counts[b]：兩個在同一次
   // flush 寫進 D1（寫入在前、job 在後）。這板本輪沒抓到內文 ⇒ 不寫（那列沒變）。
   // 同一次 flush 也寫這板本輪的紀錄（history）。搜尋整個失敗的板沒有 finish ⇒ 本輪沒有紀錄。
-  async finish({ b }, { store, job, rowsRead, cpu, ops }) {
+  // 頭條裡有文章要讀連到的網頁 ⇒ 先不寫任何東西，排 news 和第二次 finish（looked）：同樣的資料和 now，排出來一樣，
+  // 圖片跟頭條一起寫。
+  async finish({ b, n, looked }, { store, job, rowsRead, cpu, ops, clock }) {
     const { nuser, size, cls, title, s } = job.boards[b];
     // 還沒寫進 D1 的寫入、candidates 和上一輪頭條一次（一個 D1 呼叫）。
     const data = await store.finishData(b, job.slot, ops);
     const { cands, entries, merged } = candidatesOf(data, job, b);
     rowsRead(cands.length + entries);
     const items = buildHeadline({ cands, prev: data.prev, size, now: job.now });
+    const links = looked ? [] : linksToOpen({ items, cands, prev: data.prev, job });
+    if (links.length) {
+      (job.news ??= {})[b] = { at: clock(), ms: 0, runs: 0, log: [] };
+      return { next: [{ t: "news", b, links }, { t: "finish", b, n, looked: true }] };
+    }
     const out = [
       items.length
         ? { type: "headline", board: b, nuser, size, cls, title, round: job.slot, updated: job.now, items }
         : { type: "dropHeadline", board: b },
     ];
-    if (Object.values(job.counts?.[b] ?? {}).some(Array.isArray)) {
+    if (job.news?.[b] || Object.values(job.counts?.[b] ?? {}).some(Array.isArray)) {
       const floor = detailFloor(job.slot);
       const keep = Object.fromEntries(Object.entries(merged).filter(([f]) => f >= floor));
       out.push({ type: "detailBoard", board: b, round: job.slot, entries: keep });
     }
     cpu(RECORD_CAND_MS * cands.length);
-    out.push({ type: "history", board: b, round: job.slot, v: historyOf({ cands, items, nuser, size, s, round: job.slot, now: job.now }) });
-    if (job.counts) delete job.counts[b];
-    if (job.pics) delete job.pics[b];
+    out.push({ type: "history", board: b, round: job.slot, v: { ...historyOf({ cands, items, nuser, size, s, round: job.slot, now: job.now }), ...lookupsOf({ items, cands, news: job.news?.[b], now: clock() }) } });
+    for (const k of PER_BOARD) if (job[k]) delete job[k][b];
     // 本輪做完的板：publish 只替它們抓 JPTT。
     job.boards[b].done = true;
     return { ops: out };
+  },
+
+  // 讀這板頭條文章連到的網頁的預覽圖，自己一個 child（SOLO）。links：[[檔名, [[網址, 區, 失敗過幾次], …]], …]。
+  // 一次讀前面 NEWS_PER_CHILD 篇，每篇照順序開到有圖為止；這次沒開完的排到最後，下一個 child 接著，直到全部開完，或這板、
+  // 這一輪的時間用完。結果都在 job.news[板].log（一頁一筆，lookupsOf），第二次 finish 併進內文計數。
+  // 失敗不重試、不停下這一分鐘：頭條不等它。
+  async news({ b, links }, { lookup, job, log }) {
+    const news = job.news?.[b];
+    if (!news || job.newsMs >= NEWS_ROUND_MS || news.ms >= NEWS_BOARD_MS) return {};
+    // 本輪開過的網址（跨板）：別篇連到同一頁不再開。
+    const opened = (job.opened ??= {});
+    const now = links.slice(0, NEWS_PER_CHILD);
+    const { results, requests, bytes, ms } = await lookup(now.map(([, l]) => l.map(([url]) => url)), (url) => opened[urlId(url)]);
+    news.ms += ms;
+    news.runs++;
+    const rest = links.slice(NEWS_PER_CHILD);
+    const failed = [];
+    let found = 0;
+    let pages = 0;
+    now.forEach(([f, l], i) => {
+      const read = results[i];
+      read.forEach((p, n) => {
+        const [url, rank, tries = 0] = l[n];
+        const state = p.picture ? FOUND : p.error ? FAILED : NOTHING;
+        opened[urlId(url)] ??= p.picture ? { picture: p.picture } : p.error ? { error: p.error } : { why: p.why };
+        news.log.push([f, url, rank, state, p.picture ?? p.error ?? p.why, tries + 1, ...(p.reused ? [] : [p.ms, Math.round(p.bytes / 1000), ...(p.host ? [p.host] : [])])]);
+        if (p.reused) return;
+        pages++;
+        if (state === FOUND) found++;
+        if (state === FAILED) failed.push(`${new URL(url).hostname} ${p.error}`);
+      });
+      if (read.length < l.length && !read.at(-1)?.picture) rest.push([f, l.slice(read.length)]);
+    });
+    log(
+      `圖片：${b} ${now.length} 篇，讀 ${pages} 頁：有圖 ${found}、沒有圖 ${pages - found - failed.length}、失敗 ${failed.length}，還有 ${rest.length} 篇，` +
+        `${ms} ms、${requests} 個請求、${Math.round(bytes / 1000)} KB${failed.length ? `（${failed.join("；")}）` : ""}`,
+    );
+    return rest.length ? { next: [{ t: "news", b, links: rest }] } : {};
   },
 
   // 收掉本輪沒處理的板（24 小時內最高人氣不到 50）的頭條、別輪的搜尋頁、24 小時沒再寫的板的內文計數
@@ -677,11 +867,10 @@ const HANDLERS = {
     const keepSec = recordKeepSec(dbSize);
     if (keepSec < RECORD_KEEP_SEC) log(`資料庫 ${Math.round(dbSize / 1e6)} MB，每輪紀錄只留 ${(keepSec / 86400).toFixed(1)} 天`);
     const left = Object.entries(job.counts ?? {}).flatMap(([b, counts]) => {
-      const entries = Object.fromEntries(Object.entries(counts).flatMap(([f, c]) => (Array.isArray(c) ? [[f, entryOf(c, job.slot, job.pics?.[b]?.[f])]] : [])));
+      const entries = Object.fromEntries(Object.entries(counts).flatMap(([f, c]) => (Array.isArray(c) ? [[f, entryOf(c, job.slot, foundIn(job, b, f))]] : [])));
       return Object.keys(entries).length ? [{ type: "detailPatch", board: b, round: job.slot, entries }] : [];
     });
-    delete job.counts;
-    delete job.pics;
+    for (const k of PER_BOARD) delete job[k];
     return {
       ops: [
         ...left,
@@ -719,13 +908,45 @@ function jpttTasks(job) {
   return out;
 }
 
+// job 裡本輪這板還沒寫進 detail_board 的東西：finish 寫完就清掉這板的，publish 全部清掉。
+const PER_BOARD = ["counts", "pics", "ranks", "links", "news"];
+// 開一頁的結果（job.news[板].log 的第 4 欄）：有圖；開了但沒有圖，不再開；沒開成，之後的輪次再試。
+const FOUND = 1;
+const NOTHING = 0;
+const FAILED = -1;
+
+// 這板本輪開其他網頁的紀錄，放在 history 的 p（scripts/lookup-stats.mjs 讀它統計）；沒有開、也沒有等著開的 ⇒ 不帶。
+// ms：頭條因此晚了多久寫；runs：用了幾個 child；left：頭條裡還有連結一次都沒開過的文章數；
+// l：每一頁 [檔名, 網址, 區（RANK_*）, FOUND／NOTHING／FAILED, 圖片網址或原因, 第幾次試, 花幾 ms, 讀幾 KB, 最後的 host（轉到別的網站才有）]，
+// 照開的順序。本輪別篇開過、直接用它的結果的，沒有最後三欄。
+function lookupsOf({ items, cands, news, now }) {
+  const waiting = new Set(cands.filter((c) => c.links?.some(([, , tries]) => !tries)).map((c) => c.file));
+  const left = items.filter((i) => waiting.has(i.file)).length;
+  if (!news && !left) return {};
+  return { p: { ms: news ? now - news.at : 0, runs: news?.runs ?? 0, left, l: news?.log ?? [] } };
+}
+
+// 頭條 items 裡要讀連到的網頁的文章（還沒有圖片，或圖片前面的區還有連結沒讀到）：[[檔名, 連結], …]，給 news task。
+// 新上頭條的全部、排前面；上一輪（prev）就在的本輪最多 NEWS_BACKLOG 篇（job.newsOld 跨板累計）。
+// 一篇的連結：沒開過的先、失敗過的後，各自照順序。本輪的時間用完了 ⇒ 都不讀。
+function linksToOpen({ items, cands, prev, job }) {
+  if (job.newsMs >= NEWS_ROUND_MS) return [];
+  const linksOf = new Map(cands.filter((c) => c.links).map((c) => [c.file, [...c.links].sort((a, b) => !!a[2] - !!b[2])]));
+  const wanted = items.filter((i) => linksOf.has(i.file));
+  if (!wanted.length) return [];
+  const before = new Set(prev.map((p) => p.file));
+  const old = wanted.filter((i) => before.has(i.file)).slice(0, NEWS_BACKLOG - (job.newsOld ?? 0));
+  job.newsOld = (job.newsOld ?? 0) + old.length;
+  return [...wanted.filter((i) => !before.has(i.file)), ...old].map((i) => [i.file, linksOf.get(i.file)]);
+}
+
 // job.counts[b]（沒有就建；舊版開始的一輪沒有 job.counts）。
 const countsOf = (job, b) => ((job.counts ??= {})[b] ??= {});
 
 // 搜尋頁＋內文計數合成 candidates。列表翻頁時有新文章擠進來，同一篇可能出現在
 // 相鄰兩頁，也可能兩段搜尋（searchPlan）都搜到 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新；
 // 第二段的頁碼加 PASS2_PAGE，排在第一段之後）。gone（本輪內文頁 404）的不算。
-// entries：{ 檔名: [推, 噓, →, 哪一輪抓的, 圖片網址（有才有）] }。search 只存合格（qualifies）的列，這裡不再濾門檻。
+// entries：見 entryOf。links、done 有才帶。search 只存合格（qualifies）的列，這裡不再濾門檻。
 export function mergeCandidates(pages, entries, gone = new Set()) {
   const out = new Map();
   for (const rows of pages) {
@@ -744,27 +965,60 @@ export function mergeCandidates(pages, entries, gone = new Set()) {
         detailRound: d?.[3] ?? null,
       };
       if (d?.[4]) c.picture = d[4];
+      if (d?.[6]?.length) c.links = d[6];
+      if (d?.[7]) c.done = d[7];
       out.set(r.file, c);
     }
   }
   return [...out.values()];
 }
 
-// detail_board 裡一篇的值。沒有圖片就不留位置（改版前存的也是 4 個）。
-const entryOf = ([push, boo, arrow], round, picture) => (picture ? [push, boo, arrow, round, picture] : [push, boo, arrow, round]);
+// detail_board 裡一篇的值：[推, 噓, →, 哪一輪抓的, 圖片網址, 哪一區（RANK_*）, 連結, 不用再開的]，後面沒有的不留位置。
+// - 沒有圖片、後面還有 ⇒ 圖片是 null（舊版當沒有圖片）、區是 0。
+// - 連結：還要開的 [[網址, 哪一區, 失敗過幾次（有才有）], …]，只留比圖片優先的區的；沒有圖片 ⇒ 全部。
+// - 不用再開的：開了沒有圖、或失敗滿 NEWS_TRIES 次的網址（urlId），重讀內文時跳過它們。內文區有圖片了 ⇒ 不留。
+// - 以前的版本存的只有 4 個（沒有圖片），或 5 個：圖片不知道是哪一區，可能來自引文或簽名檔 ⇒ 下次重讀時整個換掉。
+function entryOf([push, boo, arrow], round, { picture, rank, links = [], done = [] } = {}) {
+  const better = links.filter(([, r]) => !picture || r < rank);
+  const tail = [picture ?? null, picture ? rank : 0, better, picture && rank === RANK_BODY ? [] : done];
+  while (tail.length && !(Array.isArray(tail.at(-1)) ? tail.at(-1).length : tail.at(-1))) tail.pop();
+  return [push, boo, arrow, round, ...tail];
+}
+// 本輪讀文章頁找到的（detail 記在 job 的）。
+const foundIn = (job, b, f) => ({ picture: job.pics?.[b]?.[f], rank: job.ranks?.[b]?.[f], links: job.links?.[b]?.[f] ?? [] });
 
 // D1 讀到的這板（store.candidates／finishData：{ pages, entries }）疊上本輪還在 job.counts[b] 的計數（還沒 finish
 // 的；一般只有 finish 時有，pick 時只有 child 被中止、重做的時候才有），合成 candidates。
 // 回傳 { cands, entries（讀到幾篇的內文計數，CPU 估計用）, merged（疊好的，finish 寫回 D1）}。
-// 圖片找到過就不換：D1 裡有的優先於本輪讀到的。
+// 圖片找到過就不換，除非本輪找到的那區比較優先（rank 比較小）；D1 裡不知道哪一區的（以前的版本存的）一律用本輪的。
+// 連結用本輪讀到的，同一個網址沿用試過幾次。最後疊上本輪讀連到的網頁的結果（job.news）。
 // 本輪 404 的不算進 candidates，D1 裡舊的計數照樣留著（以前一篇一列時，gone_round 也不清掉內文計數；
 // 被刪的文章也不會再出現在搜尋結果）。
 function candidatesOf({ pages, entries }, job, b) {
   const merged = { ...entries };
   const gone = new Set();
   for (const [f, c] of Object.entries(job.counts?.[b] ?? {})) {
-    if (Array.isArray(c)) merged[f] = entryOf(c, job.slot, entries[f]?.[4] ?? job.pics?.[b]?.[f]);
-    else gone.add(f);
+    if (Array.isArray(c)) {
+      const [, , , , picture, rank, links = [], done] = entries[f] ?? [];
+      const found = foundIn(job, b, f);
+      if (picture && rank && !(found.rank < rank)) Object.assign(found, { picture, rank });
+      merged[f] = entryOf(c, job.slot, { ...found, links: found.links.map(([url, r]) => [url, r, ...(links.find((l) => l[0] === url)?.slice(2) ?? [])]), done });
+    } else gone.add(f);
+  }
+  for (const [f, url, , state, picture] of job.news?.[b]?.log ?? []) {
+    const e = merged[f];
+    const link = e?.[6]?.find((l) => l[0] === url);
+    if (!link) continue;
+    const [push, boo, arrow, round, old, rank, links, done = []] = e;
+    const tries = (link[2] ?? 0) + 1;
+    const others = links.filter((l) => l !== link);
+    const now =
+      state === FOUND
+        ? { picture, rank: link[1], links: others, done }
+        : state === FAILED && tries < NEWS_TRIES
+          ? { picture: old, rank, links: links.map((l) => (l === link ? [url, link[1], tries] : l)), done }
+          : { picture: old, rank, links: others, done: [...done, urlId(url)] };
+    merged[f] = entryOf([push, boo, arrow], round, now);
   }
   return { cands: mergeCandidates(pages, merged, gone), entries: Object.keys(entries).length, merged };
 }
@@ -780,10 +1034,16 @@ const afterSearch = (b, pass, rows, plan) => (pass === 1 && plan.age2 > 0 ? sear
 //   而且沒有第二段、或第二段的第 1 頁也失敗：failed）⇒ 不 pick／finish，頭條留著上一輪的（publish 的 keep），下一輪再試。
 //   搜到了但沒有合格的文章不算失敗，照常 finish。連續 OUTAGE_BOARDS 板這樣失敗 ⇒ 拿掉本輪其餘的搜尋（那些板
 //   同樣保留上一輪頭條），記一筆 job.errors，這一輪接著 publish。下一輪照常全部再試。
+// - news：這幾篇的第一個連結算失敗一次，本輪不再讀它們；其他篇照常。
 // - 其他直接略過（detail 略過 ⇒ 該篇用最後一次的內文計數，沒抓過就用列表分數；連續幾篇都失敗見 detailFailed）。
 // at：記進 job.errors 的時間。
 function giveUp(task, job, at) {
   if (task.t === "hot") return task.history ? [] : [{ t: "hot", history: true }];
+  if (task.t === "news") {
+    for (const [f, [[url, rank, tries = 0]]] of task.links.slice(0, NEWS_PER_CHILD)) job.news?.[task.b]?.log.push([f, url, rank, FAILED, "killed", tries + 1]);
+    const links = task.links.slice(NEWS_PER_CHILD);
+    return links.length ? [{ t: "news", b: task.b, links }] : [];
+  }
   if (task.t !== "search") return [];
   const pass = task.pass ?? 1;
   const next = afterSearch(task.b, pass, task.rows ?? 0, searchPlan(job.boards[task.b]?.s));
@@ -836,6 +1096,8 @@ function jpttFailed(job, part, e, at) {
 }
 
 const FETCHING = new Set(["hot", "search", "detail"]);
+// 自己一個 child 的 task：請求的不是 ptt.cc，前面的寫入先進 D1，不等它；它的 CPU 也不會連累排名的 task。
+const SOLO = new Set(["jptt", "news"]);
 
 // 內文頁（解碼後）的大小：2026-12-06 實抓 68 頁，約 10,000 B ＋ 每則推文（推＋噓＋→）245 B（R² 0.99，
 // 推文數取 D1 存的內文計數）；看過最大的約 360 KB。
@@ -861,6 +1123,7 @@ export function commentsOf(c) {
 // - hot：fetch ＋ 讀 hotboards.html（HOT_PAGE_BYTES；history 的 hot 不抓）＋ 讀人氣紀錄和上一輪頭條第 N 篇的
 //   1 次 D1（hotBoards）＋ HOT_BOARDS 列（還不知道有幾板）＋ HOT_CPU_MS（實際比單位成本多的）。一輪只有 1 個 hot，
 //   而且是每輪開頭自己一個 child（WARMUP_TASKS）。本輪人氣的寫入是收尾 flush 的 batch 裡多一個語句，不多一次 D1。
+// - news：每篇一頁、一個請求 ＋ 讀 NEWS_PAGE_BYTES。
 // - search：0，照舊做完再看 cpuEst（搜尋頁大小差不多，約 30–100 KB）。
 export function predictCost(task, needFlush) {
   const flush = needFlush ? CPU_COST.store : 0;
@@ -869,6 +1132,7 @@ export function predictCost(task, needFlush) {
     const page = task.history ? 0 : CPU_COST.fetch + (CPU_COST.perMB * HOT_PAGE_BYTES) / 1e6;
     return flush + page + CPU_COST.store + CPU_COST.row * HOT_BOARDS + HOT_CPU_MS;
   }
+  if (task.t === "news") return flush + (CPU_COST.fetch + (CPU_COST.perMB * NEWS_PAGE_BYTES) / 1e6) * Math.min(NEWS_PER_CHILD, task.links.length);
   if (task.t === "jptt") return flush + CPU_COST.fetch + JPTT_BOARD_MS * (task.boards.length + 2);
   if (FETCHING.has(task.t)) return flush;
   const rows = task.t === "pick" ? (task.rows ?? (task.pages ?? 0) * ROWS_PER_PAGE) * 2 : task.t === "finish" ? (task.n ?? 0) : 0;
@@ -956,6 +1220,7 @@ export async function tick({
   let pending = [];
   let fetches = 0;
   let jpttFetches = 0;
+  let newsFetches = 0;
   let bytes = 0;
   let rows = 0;
   let tasks = 0;
@@ -974,7 +1239,7 @@ export async function tick({
     CPU_COST.fixed +
     young +
     extra +
-    CPU_COST.fetch * (fetches + jpttFetches) +
+    CPU_COST.fetch * (fetches + jpttFetches + newsFetches) +
     (CPU_COST.perMB * bytes) / 1e6 +
     CPU_COST.store * storeCalls +
     CPU_COST.row * rows;
@@ -1008,6 +1273,17 @@ export async function tick({
         return fetch(url, { headers: { key }, redirect: "manual", signal: AbortSignal.timeout(JPTT_TIMEOUT_MS) });
       }
     : null;
+  // 讀其他網站：不等 ptt.cc 的請求間隔，也不算進 job.lastFetchAt／job.fetches。同一個網站的間隔跨 child 記在 job.sites；
+  // 花的時間記在 job.newsMs（NEWS_ROUND_MS）。
+  const lookup = async (articles, known) => {
+    const t = clock();
+    const r = await lookupPictures({ articles, known, fetch, clock, sleep, sites: (job.sites ??= {}) });
+    const ms = clock() - t;
+    newsFetches += r.requests;
+    read(r.bytes);
+    job.newsMs = (job.newsMs ?? 0) + ms;
+    return { ...r, ms };
+  };
   const read = (n) => {
     bytes += n;
     readBy[kind] = (readBy[kind] ?? 0) + n;
@@ -1018,9 +1294,8 @@ export async function tick({
     const RESERVE = 5;
     while (job.queue.length) {
       const task = job.queue[0];
+      if (tasks > 0 && (SOLO.has(task.t) || SOLO.has(kind))) break;
       if (task.t === "jptt") {
-        // 自己一個 child：前面的寫入（頭條、清理）先進 D1，不等 JPTT 回應。
-        if (tasks > 0) break;
         // 它是 child 的第一個 task 而上一個 child 被中止 ⇒ 多半是在它上面中斷的：不重做，本輪不再抓。
         if (careful) {
           jpttFailed(job, task.part, new JpttError("上一個 child 被中止"), clock());
@@ -1036,10 +1311,10 @@ export async function tick({
         log(`第一個 child 不做 ${task.t} ${task.b ?? ""}（預估 ${cost.toFixed(1)}ms），留給下一個`);
         break;
       }
-      if (fetches + jpttFetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs || clock() > stopAt) break;
+      if (fetches + jpttFetches + newsFetches + storeCalls + RESERVE >= subrequestLimit || clock() - t0 > wallMs || clock() > stopAt) break;
       if (careful) {
         const kills = task.kills ?? 0;
-        if (kills >= MAX_KILLS) {
+        if (kills >= (task.t === "news" ? NEWS_KILLS : MAX_KILLS)) {
           log(`${task.t} ${task.b ?? ""} ${task.p ?? task.f ?? ""} 已經有 ${kills} 個 child 在它上面中斷，放棄`);
           job.queue.shift();
           job.errors.push({ task, error: `child 在這個 task 上中斷 ${kills} 次`, at: clock() });
@@ -1069,6 +1344,7 @@ export async function tick({
           log,
           clock,
           jptt,
+          lookup,
           dbSize: got.size,
           rowsRead: (n) => (rows += n),
           cpu: (ms) => (extra += ms),
@@ -1087,7 +1363,7 @@ export async function tick({
         }
         const tries = (task.tries ?? 0) + 1;
         log(`${task.t} ${task.b ?? ""} ${task.p ?? task.f ?? ""} 失敗（第 ${tries} 次）：${e.message}`);
-        if (tries < MAX_TRIES) {
+        if (tries < MAX_TRIES && task.t !== "news") {
           job.queue.unshift({ ...task, tries });
           retry = true;
           break; // ptt.cc 不穩時不要連打，下一分鐘的 cron 再試
@@ -1109,7 +1385,7 @@ export async function tick({
     log("寫 job 時 lease 已經不是這個 cron 的：停下，不再抓也不再寫");
     return { lost: true };
   }
-  return { job, tasks, retry, careful, fetches, storeCalls, bytes, rows, cpuEst: cpuEst(), kinds, readBy, jobLen };
+  return { job, tasks, retry, careful, fetches, newsFetches, storeCalls, bytes, rows, cpuEst: cpuEst(), kinds, readBy, jobLen };
 }
 
 // tick 的結果縮成給 fanOut 的小物件（RPC 回傳值，不帶整個 job）。
@@ -1124,6 +1400,7 @@ export function tickSummary(r) {
     left: r.job.queue.length,
     tasks: r.tasks,
     fetches: r.fetches,
+    newsFetches: r.newsFetches,
     storeCalls: r.storeCalls,
     kb: Math.round(r.bytes / 1000),
     rows: r.rows,
@@ -1159,6 +1436,7 @@ export function childLog(s, invocation) {
   const list = (o) => Object.entries(o ?? {}).map(([k, v]) => `${k} ${v}`).join(" ");
   return (
     `child：${s.tasks} 個 task（${list(s.kinds)}）、${s.fetches} 個請求、${s.kb} KB（${list(s.kbBy)}）、` +
+    `${s.newsFetches ? `另讀其他網站 ${s.newsFetches} 次、` : ""}` +
     `${s.storeCalls} 次 D1、${s.rows} 列、job ${s.jobLen} 字元，估計 ${s.cpuEst} ms，` +
     `isolate 第 ${invocation} 次呼叫${invocation <= YOUNG_INVOCATIONS ? "（新）" : ""}`
   );

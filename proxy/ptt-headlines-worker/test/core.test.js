@@ -84,9 +84,21 @@ import {
   JPTT_BOARD_MS,
   JPTT_TIMEOUT_MS,
   JPTT_PAUSE_MS,
+  NEWS_TRIES,
+  NEWS_BACKLOG,
+  NEWS_PER_CHILD,
+  LINKS_PER_READ,
+  LINKS_SCANNED,
+  NEWS_BOARD_MS,
+  urlId,
+  RANK_BODY,
+  RANK_COMMENT,
+  RANK_QUOTE,
+  NEWS_ROUND_MS,
 } from "../src/core.js";
+import { NEWS_MS } from "../src/news.js";
 import { MemoryStore } from "./memory-store.js";
-import { hotHtml, searchHtml, realSearchSample, articleHtml, linkHtml, SIGNATURE_HTML, file, fakePtt, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl, coverStory } from "./fixtures.js";
+import { hotHtml, searchHtml, realSearchSample, articleHtml, linkHtml, SIGNATURE_HTML, file, fakePtt, previewHtml, clockSleep, T0, NOW, siteFor, runRound, parseSearchUrl, coverStory } from "./fixtures.js";
 
 // store 裡這板本輪的 candidates（搜尋頁＋內文計數；不含 job 裡還沒 finish 的計數）。
 const candsOf = async (store, b, round) => {
@@ -2577,7 +2589,7 @@ describe("文章自己的圖片：findLinks（內文頁的 bytes）", () => {
   const news = "https://news.example.com/a/1";
 
   test("第一個圖片連結", () => {
-    expect(of(img, "https://example.com/2.png")).toEqual({ picture: img, link: null });
+    expect(of(img, "https://example.com/2.png")).toEqual({ picture: img, rank: RANK_BODY, links: [] });
   });
 
   test("YouTube 連結 ⇒ 影片封面", () => {
@@ -2612,30 +2624,112 @@ describe("文章自己的圖片：findLinks（內文頁的 bytes）", () => {
       expect(of(u).picture, u).toBe(u);
   });
 
-  test("影片、直播、其他網頁不是圖片；第一個這樣的連結另外交出來", () => {
-    for (const u of [
-      "https://i.imgur.com/abc1234.mp4",
-      "https://example.com/v.webm",
-      "https://clips.twitch.tv/SomeClip",
-      "https://www.youtube.com/@channel",
-      "https://youtube.com.example.com/watch?v=dQw4w9WgXcQ",
-      news,
-    ])
-      expect(of(u), u).toEqual({ picture: null, link: u });
-    expect(of(news, "https://example.com/b", img)).toEqual({ picture: img, link: news });
-    expect(of(news, "https://example.com/b")).toEqual({ picture: null, link: news });
+  const none = { picture: null, rank: null, links: [] };
+
+  test("影片、直播、其他網頁不是圖片：網頁照順序放進 links，讀它們的預覽圖；影片檔不讀；同一區有圖片連結 ⇒ 用圖片連結", () => {
+    for (const u of ["https://clips.twitch.tv/SomeClip", "https://www.youtube.com/@channel", "https://youtube.com.example.com/watch?v=dQw4w9WgXcQ", news])
+      expect(of(u), u).toEqual({ ...none, links: [[u, RANK_BODY]] });
+    for (const u of ["https://i.imgur.com/abc1234.mp4", "https://example.com/v.webm"]) expect(of(u), u).toEqual(none);
+    expect(of(news, "https://example.com/b", img)).toEqual({ picture: img, rank: RANK_BODY, links: [] });
+    expect(of(news, "https://example.com/b", news)).toEqual({ ...none, links: [[news, RANK_BODY], ["https://example.com/b", RANK_BODY]] });
   });
 
-  test("沒有連結 ⇒ 都是 null", () => {
-    expect(of()).toEqual({ picture: null, link: null });
-    expect(find(articleHtml({ push: 3 }))).toEqual({ picture: null, link: null });
+  test("不能連的網址（ptt.cc、內部網路）跳過，換下一個；最多記 LINKS_PER_READ 個；開過的（done）不記，換後面的", () => {
+    const many = Array.from({ length: LINKS_PER_READ + 5 }, (_, i) => `https://news${i}.example.com/`);
+    expect(of("https://www.ptt.cc/bbs/Stock/M.1.A.001.html", "http://192.168.1.1/", `https://example.com/${"a".repeat(1500)}`, ...many).links).toEqual(many.slice(0, LINKS_PER_READ).map((u) => [u, RANK_BODY]));
+    const page = new TextEncoder().encode(articleHtml({ body: many }));
+    expect(findLinks(page, many.slice(0, 10).map(urlId)).links.map(([u]) => u)).toEqual(many.slice(10));
   });
 
-  test("推文和簽名行之後的不算（有簽名行、沒有簽名行都一樣）", () => {
-    expect(find(articleHtml({ body: [], push: 1, comments: [img] }))).toEqual({ picture: null, link: null });
-    expect(find(articleHtml({ body: [], push: 1, comments: [img], signature: false }))).toEqual({ picture: null, link: null });
-    expect(find(`<div id="main-content">內文\n${SIGNATURE_HTML}${linkHtml(img)}`)).toEqual({ picture: null, link: null });
-    expect(find(articleHtml({ body: [img], push: 1, signature: false })).picture).toBe(img);
+  test("一頁最多看 LINKS_SCANNED 個連結（CPU）：前面的照樣找得到", () => {
+    const urls = (n) => Array.from({ length: n }, (_, i) => `https://news${i}.example.com/`);
+    const comments = (n) => find(articleHtml({ body: [], push: n + 1, comments: [...urls(n), img] }));
+    // 「※ 文章網址」那行也是一個連結
+    expect(comments(LINKS_SCANNED - 2).picture).toBe(img);
+    expect(comments(LINKS_SCANNED - 1)).toEqual({ picture: null, rank: null, links: urls(LINKS_PER_READ).map((u) => [u, RANK_COMMENT]) });
+  });
+
+  test("沒有連結 ⇒ 都沒有", () => {
+    expect(of()).toEqual(none);
+    expect(find(articleHtml({ push: 3 }))).toEqual(none);
+  });
+
+  // 一整頁：lines 是內文的每一行（"--" 這種純文字，或連結），after 是簽名行後面的東西。照 pttbbs addsignature 接簽名檔。
+  const line = (l) => (l.startsWith("http") ? linkHtml(l) : l.startsWith(": http") ? `<span class="f6">: ${linkHtml(l.slice(2))}` : l.startsWith("> http") ? `<span class="f6">&gt; ${linkHtml(l.slice(2))}` : l);
+  const push = (u) => `<div class="push"><span class="hl push-tag">推 </span><span class="f3 push-content">: ${linkHtml(u)}</span></div>`;
+  const doc = ({ body = [], sig, after = [], origin = true }) =>
+    find(
+      '<html><body><div id="main-content" class="bbs-screen bbs-content"><div class="article-metaline"></div>\n' +
+        body.map((l) => line(l) + (l.startsWith(": ") || l.startsWith("> ") ? "\n</span>" : "\n")).join("") +
+        (sig ? `\n--\n${sig.map((l) => `${line(l)}\n`).join("")}` : "") +
+        (origin ? `\n--\n${SIGNATURE_HTML}` : "") +
+        after.join("") +
+        '</div>\n    \n    <div id="article-polling" data-pollurl="/poll/x"></div>\n</body></html>',
+    );
+  const [p1, p2, p3] = [1, 2, 3].map((n) => `https://i.imgur.com/order${n}.jpg`);
+  const [l1, l2, l3] = [1, 2, 3].map((n) => `https://site${n}.example.com/a`);
+
+  test("順序：內文、推文、引文；每一區先看圖片連結，前面的區的其他連結放進 links", () => {
+    expect(doc({ body: [`: ${p3}`, p1], after: [push(p2)] })).toEqual({ picture: p1, rank: RANK_BODY, links: [] });
+    expect(doc({ body: [`: ${p3}`, "文字"], after: [push(p2)] })).toEqual({ picture: p2, rank: RANK_COMMENT, links: [] });
+    expect(doc({ body: [`: ${p3}`, "文字"], after: [push(l2)] })).toEqual({ picture: p3, rank: RANK_QUOTE, links: [[l2, RANK_COMMENT]] });
+    // 推文有圖片連結 ⇒ 推文的其他連結不讀，內文的要讀
+    expect(doc({ body: [l1], after: [push(l2), push(p2)] })).toEqual({ picture: p2, rank: RANK_COMMENT, links: [[l1, RANK_BODY]] });
+    // 都沒有圖片連結 ⇒ 三區的連結照順序，不是照在頁面上的位置
+    expect(doc({ body: [`: ${l3}`, l1], after: [push(l2)] })).toEqual({ ...none, links: [[l1, RANK_BODY], [l2, RANK_COMMENT], [l3, RANK_QUOTE]] });
+    // 同一個網址在兩區 ⇒ 算前面的
+    expect(doc({ body: [`: ${l1}`, l1], after: [push(l1)] }).links).toEqual([[l1, RANK_BODY]]);
+  });
+
+  test("引文：「: 」「> 」開頭的行、「※ 引述」那行；同一行畫了顏色、前一行有圖片預覽也認得", () => {
+    expect(doc({ body: [`> ${p3}`] })).toEqual({ picture: p3, rank: RANK_QUOTE, links: [] });
+    expect(find(`<div id="main-content">\n<span class="f2">※ 引述《a (${linkHtml(p3)})》之銘言：\n</span>${SIGNATURE_HTML}`).rank).toBe(RANK_QUOTE);
+    expect(find(`<div id="main-content">\n文字\n<div class="richcontent"><img src="x"></div><span class="f6">: </span><span class="f1">看</span>${linkHtml(p3)}\n${SIGNATURE_HTML}`).rank).toBe(RANK_QUOTE);
+    // 行中間的冒號不是引文
+    expect(doc({ body: [`圖: `, p1] }).rank).toBe(RANK_BODY);
+    expect(find(`<div id="main-content">\n圖: ${linkHtml(p1)}\n${SIGNATURE_HTML}`).rank).toBe(RANK_BODY);
+  });
+
+  test("簽名檔（最多 6 行）的圖片和連結都不用", () => {
+    expect(doc({ body: ["文字"], sig: [p1] })).toEqual(none);
+    expect(doc({ body: ["文字"], sig: ["1", "2", "3", l1, "5", p1] })).toEqual(none);
+    expect(doc({ body: [l1], sig: [p1, l2] })).toEqual({ ...none, links: [[l1, RANK_BODY]] });
+    expect(doc({ body: [p2], sig: [p1] }).picture).toBe(p2);
+    // 簽名檔裡自己有「--」、有顏色的「--」
+    expect(doc({ body: ["文字"], sig: [p1, "--", "x"] })).toEqual(none);
+    expect(doc({ body: ["文字", "", '<span class="f2">--', "</span>" + "簽名", p1] })).toEqual(none);
+    // 作者把 ※ 發信站 那行刪了：有推文、沒有推文
+    expect(doc({ body: ["文字"], sig: [p1], origin: false })).toEqual(none);
+    expect(doc({ body: ["文字"], sig: [p1], origin: false, after: [push(l2)] })).toEqual({ ...none, links: [[l2, RANK_COMMENT]] });
+  });
+
+  test("沒有簽名檔、內文自己有「--」：上面和下面的圖片照樣是內文的（太靠近結尾、分不出來的除外）", () => {
+    expect(doc({ body: [p1] }).picture).toBe(p1);
+    const long = Array(8).fill("文字");
+    expect(doc({ body: ["前言", "--", p1, ...long] })).toEqual({ picture: p1, rank: RANK_BODY, links: [] });
+    expect(doc({ body: ["前言", "--", ...long, p1], sig: [p2] }).picture).toBe(p1);
+    expect(doc({ body: ["前言", "-----", p1] }).picture).toBe(p1);
+    expect(doc({ body: ["前言", "--", p1] })).toEqual(none);
+  });
+
+  test("引文裡的簽名檔也不用", () => {
+    expect(doc({ body: [": 文字", ": --", `: ${p3}`] })).toEqual(none);
+    expect(doc({ body: [`: ${p2}`, ": --", `: ${p3}`] }).picture).toBe(p2);
+  });
+
+  test("推文區：簽名行後面全部都算，包括作者加在推文之間的文字；裡面轉錄的簽名檔不用", () => {
+    expect(doc({ after: [`編輯：${linkHtml(p2)}\n`, push(p3)] })).toEqual({ picture: p2, rank: RANK_COMMENT, links: [] });
+    // 轉錄：原文是內文，原文的推文在推文區；最後是轉錄的簽名行
+    const forwarded = (body) => doc({ body: ["※ [本文轉錄自 Stock 看板 #1abc]", "", ...body], after: [push(p2), `\n${SIGNATURE_HTML}`, push(p3)] });
+    expect(forwarded([p1])).toEqual({ picture: p1, rank: RANK_BODY, links: [] });
+    expect(forwarded([]).picture).toBe(p2);
+    // 內文貼了別篇整篇：後面那個簽名行前面是作者自己的簽名檔
+    expect(doc({ after: [`文字\n\n--\n${linkHtml(p1)}\n\n--\n${SIGNATURE_HTML}`, push(p3)] }).picture).toBe(p3);
+  });
+
+  test("沒有簽名行：推文還是推文", () => {
+    expect(find(articleHtml({ body: [], push: 1, comments: [img], signature: false }))).toEqual({ picture: img, rank: RANK_COMMENT, links: [] });
+    expect(find(articleHtml({ body: [img], push: 1, signature: false })).rank).toBe(RANK_BODY);
   });
 
   test("網址裡的 HTML entity 解回來", () => {
@@ -2645,15 +2739,16 @@ describe("文章自己的圖片：findLinks（內文頁的 bytes）", () => {
   });
 
   test("只認 http 和 https", () => {
-    expect(of("ftp://example.com/a.jpg", "httpx://example.com/a.jpg", "javascript:alert(1)//a.jpg")).toEqual({ picture: null, link: null });
+    expect(of("ftp://example.com/a.jpg", "httpx://example.com/a.jpg", "javascript:alert(1)//a.jpg")).toEqual(none);
   });
 
   test("太長的圖片網址不存，往下找", () => {
     const long = (n) => `https://example.com/${"a".repeat(n - "https://example.com/.jpg".length)}.jpg`;
     expect(MAX_PICTURE_URL).toBe(300);
     expect(of(long(300)).picture).toHaveLength(300);
-    expect(of(long(301), img)).toEqual({ picture: img, link: null });
-    expect(of(long(5000), img)).toEqual({ picture: img, link: null });
+    expect(of(long(301), img).picture).toBe(img);
+    expect(of(long(5000), img).picture).toBe(img);
+    expect(of(long(301))).toEqual(none);
   });
 
   test("subarray（不從 buffer 開頭）也要對", () => {
@@ -2752,7 +2847,465 @@ describe("頭條文章的圖片（整輪）", () => {
     await round(store, clockSleep(T0), siteFor(links));
     const v = store.boards.get("Stock").v;
     expect(v[file(NOW - 1800, "001")][4]).toBe(pic(1));
-    expect(v[file(NOW - 7200, "003")]).toHaveLength(4);
+    expect(v[file(NOW - 7200, "003")][4]).toBeNull();
     expect(store.job.pics).toBeUndefined();
+  });
+});
+
+describe("連到的網頁的圖片（整輪）", () => {
+  const news = (n) => `https://news${n}.example.com/a`;
+  const pic = (n) => `https://cdn.example.com/${n}.jpg`;
+  const web = (u) => {
+    const m = /^https:\/\/news(\w+)\.example\.com\/a$/.exec(u);
+    return m ? previewHtml(pic(m[1])) : undefined;
+  };
+  // 連著叫 child 直到這輪做完，之間不等（一輪的時間看得準）。回傳每個 child 的結果。
+  const round = async (store, ptt, cs, opts = {}) => {
+    const out = [];
+    for (let i = 0; i < 400; i++) {
+      out.push(await tick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, warmupTasks: 0, cpuBudgetMs: 3.6, ...opts }));
+      if (out.at(-1).idle || out.at(-1).job?.finishedAt) return out;
+    }
+    throw new Error("一輪跑不完");
+  };
+  const nextRound = (cs) => cs.advance(ROUND_SEC * 1000 - (cs.clock() % (ROUND_SEC * 1000)) + 30_000);
+  const pictures = async (store, b = "Stock") => Object.fromEntries((await store.headlines()).find((h) => h.board === b).items.map((i) => [i.title, i.picture]));
+  const strip = (hs) => hs.map((h) => ({ ...h, items: h.items.map(({ picture: _p, ...i }) => i) }));
+  const headlinesWritten = (store, b) => store.written.filter((op) => op.type === "headline" && op.board === b);
+  const links = { "002": [news(2)], "003": [news(3), "https://other.example.com/"], "004": ["https://i.imgur.com/own.jpg"] };
+
+  test("新頭條和圖片一起寫進去：頭條只寫一次；排名、ptt.cc 的請求和時間跟沒有連結時一樣；找到後不再讀", async () => {
+    const plain = new MemoryStore();
+    const pcs = clockSleep(T0);
+    const pptt = fakePtt(siteFor());
+    await round(plain, pptt, pcs);
+
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    // 每頁 300 ms：在 ptt.cc 的請求間隔裡就做完。
+    const ptt = fakePtt(siteFor(links), { web: (u) => (cs.advance(300), web(u)) });
+    const children = await round(store, ptt, cs);
+    expect(headlinesWritten(store, "Stock")).toHaveLength(1);
+    expect(await pictures(store)).toEqual({ 爆文: undefined, 四十: pic(2), 十五: pic(3), 二十小時: "https://i.imgur.com/own.jpg" });
+    expect(ptt.webCalls.sort()).toEqual([news(2), news(3)]);
+    expect(strip(await store.headlines())).toEqual(await plain.headlines());
+    expect(ptt.calls).toEqual(pptt.calls);
+    expect(cs.clock()).toBe(pcs.clock());
+    // 讀其他網站的 child 不做別的
+    expect(children.filter((c) => c.kinds.news).map((c) => c.kinds)).toEqual([{ news: 1 }]);
+    expect(children.reduce((n, c) => n + c.fetches, 0)).toBe(ptt.calls.length);
+    // job 裡不留東西
+    for (const k of ["links", "news", "pics", "ranks", "counts"]) expect(store.job[k] ?? {}, k).toEqual({});
+    // 開每一頁的紀錄跟頭條同一次寫入，放在 history 的 p
+    const f = (hex, ago) => file(NOW - ago, hex);
+    const { p } = [...store.history.values()].find((r) => r.board === "Stock").v;
+    expect(p).toEqual({ ms: expect.any(Number), runs: 1, left: 0, l: [[f("002", 3600), news(2), RANK_BODY, 1, pic(2), 1, 600, 0], [f("003", 7200), news(3), RANK_BODY, 1, pic(3), 1, 300, 0]] });
+    expect(p.ms).toBeGreaterThanOrEqual(600);
+    expect([...store.history.values()].find((r) => r.board === "Small").v).not.toHaveProperty("p");
+
+    nextRound(cs);
+    const again = fakePtt(siteFor(links), { web });
+    await round(store, again, cs);
+    expect(again.webCalls).toEqual([]);
+    expect((await pictures(store)).四十).toBe(pic(2));
+    expect([...store.history.values()].at(-1).v).not.toHaveProperty("p");
+  });
+
+  test("很慢的網站：這板的頭條照樣在這一輪寫進去、最多晚 NEWS_MS；下一輪再試，成功就有圖片", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const slow = () => {
+      cs.advance(NEWS_MS);
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    };
+    const pcs = clockSleep(T0);
+    await round(new MemoryStore(), fakePtt(siteFor()), pcs);
+    await round(store, fakePtt(siteFor(links), { web: (u) => (u === news(2) ? slow() : web(u)) }), cs);
+    expect(await pictures(store)).toMatchObject({ 四十: undefined, 十五: pic(3) });
+    expect((await store.headlines()).map((h) => h.board)).toEqual(["Stock", "Small"]);
+    expect(store.job.errors).toEqual([]);
+    expect(cs.clock() - pcs.clock()).toBeLessThanOrEqual(NEWS_MS);
+
+    nextRound(cs);
+    const ptt = fakePtt(siteFor(links), { web });
+    await round(store, ptt, cs);
+    expect(ptt.webCalls).toEqual([news(2)]);
+    expect(await pictures(store)).toMatchObject({ 四十: pic(2), 十五: pic(3) });
+  });
+
+  test("一直失敗的網站：每輪試一次，共 NEWS_TRIES 次就不再試；作者換了連結 ⇒ 重新試", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    let tried = 0;
+    const down = (u) => (u === news(2) ? (tried++, new Response("busy", { status: 503 })) : web(u));
+    for (let i = 0; i < NEWS_TRIES + 2; i++) {
+      await round(store, fakePtt(siteFor(links), { web: down }), cs);
+      expect(tried).toBe(Math.min(i + 1, NEWS_TRIES));
+      expect((await pictures(store)).四十).toBeUndefined();
+      nextRound(cs);
+    }
+    await round(store, fakePtt(siteFor({ ...links, "002": [news(9)] }), { web: down }), cs);
+    expect((await pictures(store)).四十).toBe(pic(9));
+  });
+
+  test("讀到了但沒有預覽圖、或網址不能連：不再讀，重讀內文也一樣", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const site = siteFor({ "002": [news(2)], "003": ["https://www.ptt.cc/bbs/Stock/M.1.A.001.html"], "001": ["http://192.168.1.1/admin"] });
+    const first = fakePtt(site, { web: () => "<html><head></head></html>" });
+    await round(store, first, cs);
+    expect(first.webCalls).toEqual([news(2)]);
+    nextRound(cs);
+    const again = fakePtt(site, { web });
+    await round(store, again, cs);
+    expect(again.webCalls).toEqual([]);
+  });
+
+  test("自己的圖片優先：重讀時作者加了圖片，就不讀連到的網頁", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await round(store, fakePtt(siteFor({ "002": [news(2)] }), { web: () => new Response("", { status: 500 }) }), cs);
+    nextRound(cs);
+    const ptt = fakePtt(siteFor({ "002": [news(2), "https://i.imgur.com/new.jpg"] }), { web });
+    await round(store, ptt, cs);
+    expect(ptt.webCalls).toEqual([]);
+    expect((await pictures(store)).四十).toBe("https://i.imgur.com/new.jpg");
+  });
+
+  // 一板多篇：boards 是 { 板: [[代號, 幾秒前發的, 列表推文分數], …] }，每篇內文連到 news<代號>。
+  const manySite = (boards, now, link = news) => (u) => {
+    if (u === "https://www.ptt.cc/bbs/hotboards.html") return hotHtml(Object.keys(boards).map((b, i) => [b, 9000 - i]));
+    const q = parseSearchUrl(u);
+    if (q) return q.page === 1 ? searchHtml(q.board, boards[q.board].map(([hex, posted, nrec]) => ({ file: file(posted, hex), nrec, title: hex })).filter((r) => r.nrec >= q.min)) : undefined;
+    const m = /\/M\.\d+\.A\.(\w+)\.html$/.exec(u);
+    return m ? articleHtml({ push: 50, body: link ? [link(m[1])] : [] }) : undefined;
+  };
+  const hexOf = (n) => n.toString(16).toUpperCase().padStart(3, "0");
+  const many = (names, per) => Object.fromEntries(names.map((b, i) => [b, Array.from({ length: per }, (_, k) => [hexOf(i * 100 + k + 1), NOW - 600 - k * 60, 50])]));
+
+  test("部署後的第一輪：已經在頭條上的一輪最多補 NEWS_BACKLOG 篇、分幾輪補完；新上頭條的不佔名額，同一輪就有圖片", async () => {
+    const boards = many(["Aa", "Bb", "Cc"], 25);
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    // 改版前的資料：沒有連結、沒有圖片。
+    await round(store, fakePtt(manySite(boards, NOW, null)), cs);
+    const missing = async () => (await store.headlines()).flatMap((h) => h.items).filter((i) => !i.picture).map((i) => i.title);
+    expect(await missing()).toHaveLength(75);
+
+    nextRound(cs);
+    // 最後一板有一篇新的。
+    boards.Cc.push(["FFF", Math.floor(cs.clock() / 1000) - 60, 90]);
+    const seen = [];
+    for (let left = 75; left > 0; ) {
+      const ptt = fakePtt(manySite(boards, NOW), { web });
+      await round(store, ptt, cs);
+      expect(ptt.webCalls.length).toBeLessThanOrEqual(NEWS_BACKLOG + 1);
+      seen.push(...ptt.webCalls);
+      const now = await missing();
+      expect(now).not.toContain("FFF");
+      expect(now.length).toBeLessThan(left);
+      left = now.length;
+      nextRound(cs);
+    }
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen.length).toBeGreaterThan(NEWS_BACKLOG);
+  });
+
+  test("每個 child 最多讀 NEWS_PER_CHILD 篇；連線全都逾時：一輪最多花 NEWS_ROUND_MS 在這上面，頭條照樣全部寫進去，沒讀到的不算試過", async () => {
+    const boards = many(["Aa", "Bb", "Cc"], 25);
+    const plain = clockSleep(T0);
+    await round(new MemoryStore(), fakePtt(manySite(boards, NOW, null)), plain);
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    // 同一個 child 的請求同時逾時：時間只走一次。
+    let until = 0;
+    const ptt = fakePtt(manySite(boards, NOW), {
+      web: () => {
+        if (cs.clock() >= until) cs.advance((until = cs.clock() + NEWS_MS) - cs.clock());
+        throw new DOMException("timeout", "TimeoutError");
+      },
+    });
+    const children = await round(store, ptt, cs);
+    expect((await store.headlines()).map((h) => h.items.length)).toEqual([25, 25, 25]);
+    expect(cs.clock() - plain.clock()).toBeLessThanOrEqual(NEWS_ROUND_MS + NEWS_MS);
+    const newsChildren = children.filter((c) => c.kinds.news);
+    expect(newsChildren.every((c) => Object.keys(c.kinds).length === 1 && c.kinds.news === 1)).toBe(true);
+    expect(ptt.webCalls.length).toBeLessThanOrEqual(newsChildren.length * NEWS_PER_CHILD);
+    const tries = [...store.boards.values()].flatMap((r) => Object.values(r.v)).filter((e) => e[6]?.[0][2] === 1).length;
+    expect(tries).toBe(ptt.webCalls.length);
+    expect(tries).toBeLessThan(75);
+  });
+
+  test("這一輪沒重讀內文的文章上了頭條：用上次讀到的連結，照樣跟圖片一起出現", async () => {
+    // Small 只有 1 篇頭條：第一輪是 001；第二輪 001 被刪，七小時前的 002 上來，它 60 分鐘才重讀一次。
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const rows = [["001", NOW - 600, 60], ["002", NOW - 7 * 3600, 90]];
+    const site = (list) => (u) => (u.endsWith("hotboards.html") ? hotHtml([["Small", 100]]) : manySite({ Small: list }, NOW)(u));
+    const first = fakePtt(site(rows), { web });
+    await round(store, first, cs);
+    expect(await pictures(store, "Small")).toEqual({ "001": pic("001") });
+    expect(first.webCalls).toEqual([news("001")]);
+    nextRound(cs);
+    const second = fakePtt(site(rows.slice(1)), { web });
+    await round(store, second, cs);
+    expect(second.calls.some((u) => u.includes(".A.002.html"))).toBe(false);
+    expect(headlinesWritten(store, "Small").at(-1).items.map((i) => [i.title, i.picture])).toEqual([["002", pic("002")]]);
+  });
+
+  test("同一個網站的兩篇在不同的板（不同的 child）：請求也隔 1 秒以上；轉址後的網站也算", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const at = [];
+    const ptt = fakePtt(siteFor({ "002": ["https://s.example.net/1"], "006": ["https://site.example.com/2"] }), {
+      web: (u) => {
+        if (u.includes("s.example.net")) return new Response("", { status: 302, headers: { location: "https://site.example.com/1" } });
+        at.push(cs.clock());
+        return previewHtml(pic(1));
+      },
+    });
+    await round(store, ptt, cs);
+    expect(at).toHaveLength(2);
+    expect(at[1] - at[0]).toBeGreaterThanOrEqual(1000);
+    expect(store.job.errors).toEqual([]);
+  });
+
+  test("child 在讀其他網站時被中止：小心模式再試一次，又被中止就放棄、算一次失敗；頭條照樣寫進去", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    let hits = 0;
+    const slot = Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC;
+    const fetches = fakePtt(siteFor(links), { web: (u) => (u === news(2) ? (hits++, new Promise(() => {})) : web(u)) });
+    // tick 停在永遠不回來的請求 ⇒ 當作這個 child 被中止。
+    const run = (_ms, _first, lease) =>
+      new Promise((ok, no) => {
+        const before = hits;
+        const poll = setInterval(() => hits > before && (clearInterval(poll), no(new Error("Worker exceeded CPU time limit."))), 1);
+        runTick({ fetch: fetches.fetch, store, clock: cs.clock, sleep: cs.sleep, warmupTasks: 0, cpuBudgetMs: 3.6, lease: lease.token, careful: lease.careful }).then((r) => (clearInterval(poll), ok(r)), no);
+      });
+    let m;
+    for (let i = 0; i < 10 && !(store.job?.finishedAt && store.job.slot === slot); i++) {
+      m = await cronMinute({ store, clock: cs.clock, sleep: cs.sleep, run });
+      cs.advance(60_000 - (cs.clock() % 60_000));
+    }
+    expect(m.results.at(-1).finished).toBe(true);
+    expect(hits).toBe(2);
+    expect((await pictures(store)).四十).toBeUndefined();
+    expect(Object.keys(await pictures(store))).toHaveLength(4);
+    const entry = store.boards.get("Stock").v[file(NOW - 3600, "002")];
+    expect(entry.slice(4)).toEqual([null, 0, [[news(2), RANK_BODY, 1]]]);
+  });
+
+  test("存的格式舊版讀得懂：前 4 個是數字，第 5 個是圖片網址或 null；頭條的文章不多欄位", async () => {
+    const store = new MemoryStore();
+    const site = siteFor({ ...links, "001": [news(1)] });
+    await round(store, fakePtt(site, { web: (u) => (u === news(1) ? new Response("", { status: 500 }) : u === news(2) ? "<html></html>" : web(u)) }), clockSleep(T0));
+    const v = store.boards.get("Stock").v;
+    const tail = (hex) => Object.entries(v).find(([f]) => f.endsWith(hex))[1].slice(4);
+    expect([tail("001"), tail("002"), tail("003"), tail("004")]).toEqual([[null, 0, [[news(1), RANK_BODY, 1]]], [null, 0, [], [urlId(news(2))]], [pic(3), RANK_BODY], ["https://i.imgur.com/own.jpg", RANK_BODY]]);
+    expect(Object.values(v).every((e) => e.slice(0, 4).every(Number.isFinite))).toBe(true);
+    const keys = new Set((await store.headlines()).flatMap((h) => h.items).flatMap(Object.keys));
+    expect([...keys].filter((k) => ["link", "links", "area", "tries", "done"].includes(k))).toEqual([]);
+  });
+
+  test("finish 放棄了的板：publish 寫回的內文計數帶著連結，下一輪照樣讀得到圖片", async () => {
+    class Broken extends MemoryStore {
+      async finishData(b, ...a) {
+        if (b === "Stock" && this.broken) throw new Error("D1 掛了");
+        return super.finishData(b, ...a);
+      }
+    }
+    const store = new Broken();
+    store.broken = true;
+    const cs = clockSleep(T0);
+    await round(store, fakePtt(siteFor(links), { web }), cs);
+    expect(store.boards.get("Stock").v[file(NOW - 3600, "002")].slice(4)).toEqual([null, 0, [[news(2), RANK_BODY]]]);
+    for (const k of ["links", "news", "pics", "ranks", "counts"]) expect(store.job[k], k).toBeUndefined();
+    store.broken = false;
+    nextRound(cs);
+    await round(store, fakePtt(siteFor(links), { web }), cs);
+    expect(await pictures(store)).toMatchObject({ 四十: pic(2), 十五: pic(3) });
+  });
+
+  // 一篇文章的整頁（"003"）換成 html，其他照 siteFor。
+  const withPage = (page) => (u) => (u.includes(file(NOW - 7200, "003")) ? page() : siteFor()(u));
+  const comment = (u) => `<div class="push"><span class="hl push-tag">推 </span>: ${linkHtml(u)}</div>`;
+  const doc003 = (body, comments = []) => () => `<div id="main-content">\n${body}\n\n--\n${SIGNATURE_HTML}${comments.map(comment).join("")}`;
+  const entry003 = (store) => store.boards.get("Stock").v[file(NOW - 7200, "003")].slice(4);
+
+  test("內文的連結這一輪沒讀到 ⇒ 先用推文的圖片、同一輪就有；之後讀到了就換成內文的，之後不再換", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const mine = "https://i.imgur.com/comment.jpg";
+    const site = withPage(doc003(linkHtml(news(3)), [mine]));
+    await round(store, fakePtt(site, { web: () => new Response("", { status: 503 }) }), cs);
+    expect((await pictures(store)).十五).toBe(mine);
+    expect(entry003(store)).toEqual([mine, RANK_COMMENT, [[news(3), RANK_BODY, 1]]]);
+    nextRound(cs);
+    await round(store, fakePtt(site, { web }), cs);
+    expect((await pictures(store)).十五).toBe(pic(3));
+    expect(entry003(store)).toEqual([pic(3), RANK_BODY]);
+    nextRound(cs);
+    const last = fakePtt(withPage(doc003("沒有連結了", ["https://i.imgur.com/other.jpg"])), { web });
+    await round(store, last, cs);
+    expect((await pictures(store)).十五).toBe(pic(3));
+    expect(last.webCalls).toEqual([]);
+  });
+
+  test("推文、引文的連結也照順序讀：前一個沒有圖才讀下一個；讀到推文的，內文失敗的下一輪還會再試", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const site = withPage(doc003(`<span class="f6">: ${linkHtml(news("q"))}\n</span>${linkHtml(news(3))}`, [news("c")]));
+    let down = true;
+    const w = (u) => (u === news(3) && down ? new Response("", { status: 503 }) : web(u));
+    const first = fakePtt(site, { web: w });
+    await round(store, first, cs);
+    expect(first.webCalls).toEqual([news(3), news("c")]);
+    expect((await pictures(store)).十五).toBe(pic("c"));
+    expect(entry003(store)).toEqual([pic("c"), RANK_COMMENT, [[news(3), RANK_BODY, 1]]]);
+    nextRound(cs);
+    down = false;
+    const second = fakePtt(site, { web: w });
+    await round(store, second, cs);
+    expect(second.webCalls).toEqual([news(3)]);
+    expect((await pictures(store)).十五).toBe(pic(3));
+  });
+
+  const many003 = (n) => Array.from({ length: n }, (_, i) => `https://many${i}.example.com/`);
+  const lookups = (store) => [...store.history.values()].filter((r) => r.board === "Stock").at(-1).v.p;
+
+  test("不限頁數：推文很多連結，這一輪一個一個開到有圖為止，頭條只寫一次；開過沒有圖的之後不再開", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const urls = many003(LINKS_PER_READ + 10);
+    const site = withPage(doc003("", urls));
+    const empty = (u) => (cs.advance(100), u === urls[27] ? previewHtml(pic("last")) : "<html></html>");
+    const ptt = fakePtt(site, { web: empty });
+    const children = await round(store, ptt, cs);
+    expect(ptt.webCalls).toEqual(urls.slice(0, 28));
+    expect(headlinesWritten(store, "Stock")).toHaveLength(1);
+    expect((await pictures(store)).十五).toBe(pic("last"));
+    expect(entry003(store).slice(0, 2)).toEqual([pic("last"), RANK_COMMENT]);
+    expect(lookups(store)).toMatchObject({ runs: children.filter((c) => c.kinds.news).length, left: 0 });
+    expect(lookups(store).l.map(([, u, , state]) => [u, state])).toEqual(urls.slice(0, 28).map((u, i) => [u, i === 27 ? 1 : 0]));
+    nextRound(cs);
+    const again = fakePtt(site, { web: empty });
+    await round(store, again, cs);
+    expect(again.webCalls).toEqual([]);
+  });
+
+  test("一篇的連結比 LINKS_PER_READ 多：都沒有圖 ⇒ 下一輪重讀內文時接著開後面的，不從頭來", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const urls = many003(LINKS_PER_READ + 3);
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+      const ptt = fakePtt(withPage(doc003("", urls)), { web: () => (cs.advance(50), "<html></html>") });
+      await round(store, ptt, cs);
+      seen.push(ptt.webCalls);
+      nextRound(cs);
+    }
+    expect(seen).toEqual([urls.slice(0, LINKS_PER_READ), urls.slice(LINKS_PER_READ), []]);
+    expect(entry003(store)).toEqual([null, 0, [], urls.map(urlId)]);
+  });
+
+  test("一板的時間（NEWS_BOARD_MS）用完：先寫頭條，紀錄寫還有幾篇沒開完；下一輪從沒開過的接著，失敗的排後面", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const urls = many003(12);
+    const site = withPage(doc003("", urls));
+    const plain = clockSleep(T0);
+    await round(new MemoryStore(), fakePtt(siteFor()), plain);
+    const slow = (u) => {
+      cs.advance(2900);
+      if (u === urls[1]) throw new DOMException("timeout", "TimeoutError");
+      return "<html></html>";
+    };
+    const first = fakePtt(site, { web: slow });
+    await round(store, first, cs);
+    const n = first.webCalls.length;
+    expect(first.webCalls).toEqual(urls.slice(0, n));
+    expect(n).toBeGreaterThan(3);
+    expect(n).toBeLessThan(12);
+    expect(cs.clock() - plain.clock()).toBeLessThanOrEqual(NEWS_BOARD_MS + NEWS_MS);
+    expect(headlinesWritten(store, "Stock")).toHaveLength(1);
+    expect(lookups(store).left).toBe(1);
+    nextRound(cs);
+    const second = fakePtt(site, { web: () => "<html></html>" });
+    await round(store, second, cs);
+    expect(second.webCalls).toEqual([...urls.slice(n), urls[1]]);
+    expect(lookups(store).l.at(-1).slice(1, 6)).toEqual([urls[1], RANK_COMMENT, 0, "none", 2]);
+    expect(lookups(store).left).toBe(0);
+  });
+
+  test("失敗的連結每輪試一次、共 NEWS_TRIES 次；第幾次和原因記在紀錄裡", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const urls = many003(5);
+    const log = [];
+    for (let i = 0; i < NEWS_TRIES + 1; i++) {
+      const ptt = fakePtt(withPage(doc003("", urls)), { web: () => new Response("", { status: 500 }) });
+      await round(store, ptt, cs);
+      expect(ptt.webCalls).toEqual(i < NEWS_TRIES ? urls : []);
+      log.push(lookups(store)?.l.map(([, , , state, why, n]) => [state, why, n]));
+      nextRound(cs);
+    }
+    expect(log).toEqual([...[1, 2, 3].map((n) => urls.map(() => [-1, "HTTP 500", n])), undefined]);
+  });
+
+  test("好幾篇（不同的板）連到同一頁：一輪只開一次，每篇都有結果，紀錄也都有", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const ptt = fakePtt(siteFor({ "002": [news(1)], "003": [news(2), news(1)], "006": [news(2), news(1)] }), { web: (u) => (u === news(2) ? "<html></html>" : web(u)) });
+    await round(store, ptt, cs);
+    expect(ptt.webCalls.sort()).toEqual([news(1), news(2)]);
+    expect(await pictures(store)).toMatchObject({ 四十: pic(1), 十五: pic(1) });
+    expect(Object.values(await pictures(store, "Small"))).toContain(pic(1));
+    const small = [...store.history.values()].find((r) => r.board === "Small").v.p.l;
+    expect(small.map((l) => l.slice(1))).toEqual([[news(2), RANK_BODY, 0, "none", 1], [news(1), RANK_BODY, 1, pic(1), 1]]);
+  });
+
+  test("比較優先的區後來才有圖片連結 ⇒ 換；同一區或比較後面的不換", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    const [q, c1, c2, b] = ["q", "c1", "c2", "b"].map((n) => `https://i.imgur.com/${n}.jpg`);
+    const quote = `<span class="f6">: ${linkHtml(q)}\n</span>`;
+    const steps = [[quote, [], q], [quote, [c1], c1], [quote, [c2], c1], [quote, [], c1], [quote + linkHtml(b), [c2], b], [quote, [c2], b]];
+    for (const [body, comments, want] of steps) {
+      await round(store, fakePtt(withPage(doc003(body, comments))), cs);
+      expect((await pictures(store)).十五, want).toBe(want);
+      nextRound(cs);
+    }
+  });
+
+  test("以前的版本存的圖片（不知道哪一區）：沒重讀時照用；重讀後照新的規則換掉，沒有就拿掉", async () => {
+    const store = new MemoryStore();
+    const cs = clockSleep(T0);
+    await round(store, fakePtt(siteFor()), cs);
+    const v = store.boards.get("Stock").v;
+    const [f2, f3, f4] = [file(NOW - 3600, "002"), file(NOW - 7200, "003"), file(NOW - 20 * 3600, "004")];
+    for (const f of [f2, f3, f4]) v[f] = [...v[f].slice(0, 4), "https://i.imgur.com/signature.jpg"];
+    nextRound(cs);
+    await round(store, fakePtt(withPage(doc003(`<span class="f6">: ${linkHtml("https://i.imgur.com/q.jpg")}\n</span>`))), cs);
+    expect(await pictures(store)).toMatchObject({ 四十: undefined, 十五: "https://i.imgur.com/q.jpg", 二十小時: "https://i.imgur.com/signature.jpg" });
+  });
+
+  test("child 的 log 寫讀了幾次其他網站；每個 news task 一行結果", async () => {
+    const store = new MemoryStore();
+    const logs = [];
+    const out = await round(store, fakePtt(siteFor(links), { web: (u) => (u === news(2) ? new Response("", { status: 403 }) : web(u)) }), clockSleep(T0), { log: (m) => logs.push(m) });
+    const line = childLog(tickSummary(out.find((c) => c.kinds.news)), 9);
+    expect(line).toContain("1 個 task（news 1）、0 個請求");
+    expect(line).toContain("另讀其他網站 2 次");
+    const own = logs.filter((m) => m.startsWith("圖片："));
+    expect(own).toHaveLength(1);
+    expect(own[0]).toContain("有圖 1");
+    expect(own[0]).toContain("news2.example.com HTTP 403");
+  });
+
+  test("預估的 CPU：滿的一次在一個 child 的預算附近，cron 的第一個 child（1.7）不做它", () => {
+    const task = { t: "news", b: "Stock", links: Array.from({ length: NEWS_PER_CHILD + 20 }, (_, i) => ["M.1.A.001", [[news(i), RANK_BODY]]]) };
+    expect(predictCost(task, false)).toBeGreaterThan(FIRST_BUDGET_MS);
+    expect(predictCost(task, false)).toBeLessThan(BUDGET_MS);
   });
 });

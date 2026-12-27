@@ -7,7 +7,7 @@ export class MemoryStore {
     this.leaseUntil = 0;
     this.job = null;
     this.seen = new Map(); // `${board}/${page}` → { board, page, round, rows }
-    this.boards = new Map(); // board → { round, v: { 檔名: [推, 噓, →, 哪一輪抓的] } }（detail_board）
+    this.boards = new Map(); // board → { round, v: { 檔名: [推, 噓, →, 哪一輪抓的, …] } }（detail_board）
     this.heads = new Map();
     this.popularity = new Map(); // `${board}/${slot}` → { board, slot, nuser }
     this.history = new Map(); // `${round}/${board}` → { round, board, v }
