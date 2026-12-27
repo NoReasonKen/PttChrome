@@ -93,12 +93,38 @@ export const realSearchSample = `<div id="action-bar-container">
 		</div>
 	</div>`;
 
-export const articleHtml = ({ push = 0, boo = 0, arrow = 0 }) =>
+const pushes = ({ push = 0, boo = 0, arrow = 0 }) =>
   [
     ...Array(push).fill('<div class="push"><span class="hl push-tag">推 </span></div>'),
     ...Array(boo).fill('<div class="push"><span class="f1 hl push-tag">噓 </span></div>'),
     ...Array(arrow).fill('<div class="push"><span class="f1 hl push-tag">→ </span></div>'),
   ].join("\n");
+
+// pttweb 的跳脫（Go 的 html.EscapeString 和內文的 fastWriteHtmlEscapedRune）。
+const escapeHtml = (s) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&#34;", "'": "&#39;" })[c]);
+
+// 內文和推文裡的網址（pttweb article/render.go makeExternalUrlLink）。
+export const linkHtml = (url) => `<a href="${escapeHtml(url)}" target="_blank" rel="nofollow">${escapeHtml(url)}</a>`;
+
+export const SIGNATURE_HTML =
+  '<span class="f2">※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 1.2.3.4 (臺灣)\n</span><span class="f2">※ 文章網址: <a href="https://www.ptt.cc/bbs/Stock/M.1.A.001.html" target="_blank" rel="nofollow">https://www.ptt.cc/bbs/Stock/M.1.A.001.html</a>\n</span>';
+
+// 只給推文數 ⇒ 只有推文。給了 body（內文的網址，依序）⇒ 照 pttweb 的結構組整頁：標頭、內文（圖片網址後面還有
+// richcontent 的預覽）、簽名行、推文。comments：推文裡的網址。signature: false ⇒ 沒有簽名行。
+export const articleHtml = ({ push = 0, boo = 0, arrow = 0, body, comments = [], signature = true }) => {
+  if (!body) return pushes({ push, boo, arrow });
+  return [
+    '<a class="board" href="/bbs/Stock/index.html">看板 Stock</a>',
+    '<div id="main-content" class="bbs-screen bbs-content"><div class="article-metaline"><span class="article-meta-tag">標題</span><span class="article-meta-value">範例</span></div>',
+    ...body.map((u) => `看這個 ${linkHtml(u)}\n<div class="richcontent"><img src="//cache.ptt.cc/c/https/example.com/x.jpg" alt="" /></div>`),
+    "--",
+    signature ? SIGNATURE_HTML : "",
+    ...comments.map((u) => `<div class="push"><span class="hl push-tag">推 </span><span class="f3 push-content">: ${linkHtml(u)}</span></div>`),
+    pushes({ push: push - comments.length, boo, arrow }),
+    "</div>",
+  ].join("\n");
+};
 
 export const file = (ts, hex = "ABC") => `M.${ts}.A.${hex}`;
 
@@ -143,7 +169,8 @@ export function clockSleep(start) {
 export const T0 = Date.UTC(2026, 10, 29, 14, 0, 30); // 22:00:30 台灣
 export const NOW = Math.floor(T0 / 1000);
 
-export function siteFor() {
+// links：{ 文章代號（"001"…）: 內文的網址 }，沒列的照舊只有推文。
+export function siteFor(links = {}) {
   // Stock：爆文 1 篇、普通 3 篇、一篇超過 24h（第二頁）；Small：1 篇。
   const stock1 = [
     { file: file(NOW - 1800, "001"), nrec: 100, title: "爆文" },
@@ -170,7 +197,7 @@ export function siteFor() {
     const list = q && pages[q.board]?.[q.page - 1];
     if (list) return searchHtml(q.board, list.filter((r) => r.nrec >= q.min), { older: q.board === "Stock" });
     const m = /\/bbs\/\w+\/M\.\d+\.A\.(\w+)\.html$/.exec(u);
-    if (m && counts[m[1]]) return articleHtml(counts[m[1]]);
+    if (m && counts[m[1]]) return articleHtml({ ...counts[m[1]], body: links[m[1]] });
     return undefined;
   };
 }

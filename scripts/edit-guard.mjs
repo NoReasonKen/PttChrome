@@ -12,6 +12,7 @@
 //   --post-tool  PostToolUse（Edit|Write|MultiEdit|Bash|PowerShell）：檢查剛被寫的檔案。
 //                Edit／Write 查該檔；shell 查本次指令期間 mtime 有變的 git 變更檔（起點由 pre-tool 記）。
 //   --staged     husky pre-commit：檢查 staged 內容，exit 1 擋 commit。
+//                Also refuses a new or renamed .diff／.patch／.orig／.rej file (leftoverIssues).
 // 檢查項目（inspectContent）：文字檔出現 NUL 位元組（git 會整檔當二進位）、CRLF（*.bat 除外，
 // `.gitattributes` 強制 LF）、相對 HEAD 新冒出的大段重複區塊（`$` 序列把全文重貼的特徵）。
 //
@@ -238,10 +239,22 @@ function runPostTool(input, root) {
   return 2;
 }
 
+// Saved hunks and merge leftovers are working notes: a new one stays out of the project. Yarn's
+// own patches and test fixtures are part of it.
+const LEFTOVER_EXT = /\.(?:diff|patch|orig|rej)$/i;
+const LEFTOVER_ALLOWED = /^(?:\.yarn\/patches|tests)\//;
+
+function leftoverIssues(root) {
+  // New paths only: a file already committed can still be edited or removed.
+  return nulList(git(root, ['diff', '--cached', '--name-only', '--diff-filter=ACR', '-z']))
+    .filter((rel) => LEFTOVER_EXT.test(rel) && !LEFTOVER_ALLOWED.test(rel))
+    .map((rel) => `${rel}: a new .diff/.patch/.orig/.rej file is not committed. Unstage it and keep such notes in the worktree's git dir (git rev-parse --git-dir).`);
+}
+
 function runStaged() {
   const root = git(process.cwd(), ['rev-parse', '--show-toplevel']).toString().trim();
   const files = nulList(git(root, ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z']));
-  const issues = [];
+  const issues = leftoverIssues(root);
   for (const rel of files) {
     const staged = gitBlob(root, `:${rel}`);
     if (!staged || staged.length > 2 * 1024 * 1024) continue;
