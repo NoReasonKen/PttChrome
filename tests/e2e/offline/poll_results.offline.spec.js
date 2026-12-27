@@ -74,7 +74,7 @@ test.describe('the poll results on the desktop', () => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(103);
+    await expect.poll(() => selectedNum(page)).toBe(3);
     await markSent(page);
     await page.keyboard.press('R');
     await pageShown(page);
@@ -91,7 +91,7 @@ test.describe('the poll results on the desktop', () => {
     await expect(pollPage(page)).toHaveCount(0);
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['R', ' ', '\x1b[D']);
-    await backOnList(page, 103);
+    await backOnList(page, 3);
   });
 
   test('a board without results: PTT\'s message is the hint, the banner is answered, no page shows', async ({ page }) => {
@@ -103,7 +103,7 @@ test.describe('the poll results on the desktop', () => {
     await listActive(page);
     await expect(pollPage(page)).toHaveCount(0);
     expect(await sentSinceMark(page)).toEqual(['R', ' ']);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 
   test('q leaves too, and 投票結果 in the list\'s context menu shows the results', async ({ page }) => {
@@ -116,10 +116,10 @@ test.describe('the poll results on the desktop', () => {
     await pageShown(page);
     await expect(pollPage(page)).toContainText('Lunch poll, page 1');
     // The board's results, not the row's: the selection did not move.
-    expect(await selectedNum(page)).toBe(101);
+    expect(await selectedNum(page)).toBe(1);
     await page.keyboard.press('q');
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['R', '\x1b[D']);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 });

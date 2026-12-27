@@ -17,12 +17,12 @@ test('Back while a background read is on the wire leaves PTT on the selected art
   await ptt.applyPrefs(page, { enableEasyReading: true });
   await page.evaluate(() => {
     const server = window.__shortcutServer;
-    // The article PTT's cursor is on when Back reaches it (articles number from 101).
+    // The article PTT's cursor is on when Back reaches it (articles number from 1).
     window.__cursorAtBack = null;
     const answer = window.__stubWSSent;
     window.__stubWSSent = (bytes) => {
       if (bytes.includes('\x1b[D') && server.state.surface === 'list' && window.__cursorAtBack == null)
-        window.__cursorAtBack = 101 + server.state.cursor;
+        window.__cursorAtBack = 1 + server.state.cursor;
       answer(bytes);
     };
     // The list shows at once, and every answer after it is held, so the
@@ -36,7 +36,7 @@ test('Back while a background read is on the wire leaves PTT on the selected art
   // The list learned PTT's cursor from the page it showed: the selection.
   await expect.poll(() => page.evaluate(() => {
     const s = window.__app.listSession;
-    return s.state === 'active' && s._selectedNum === 164 && s._serverNum === 164 &&
+    return s.state === 'active' && s._selectedNum === 64 && s._serverNum === 64 &&
       /^prefetch/.test(window.__app.commandQueue.inFlightKind || '');
   })).toBe(true);
   // The read already moved PTT's cursor; its answer has not come back.
@@ -45,5 +45,5 @@ test('Back while a background read is on the wire leaves PTT on the selected art
   await ptt.sendKey(page, 'ArrowLeft');
   await page.evaluate(() => window.__shortcutServer.releaseResponses());
   await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.surface)).toBe('main');
-  expect(await page.evaluate(() => window.__cursorAtBack)).toBe(164);
+  expect(await page.evaluate(() => window.__cursorAtBack)).toBe(64);
 });

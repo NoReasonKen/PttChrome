@@ -586,7 +586,8 @@ describe("passthrough 黏性原生（2026-07-10 UX：不自動彈回好讀）", 
   function cleanList(boardName, num) {
     const rowTexts = new Array(24).fill("");
     const nums = new Array(24).fill(null);
-    nums[5] = num;
+    // PTT's whole page, its cursor on row 5.
+    for (let r = 3; r <= 22; ++r) nums[r] = num + r - 5;
     return {
       kind: "clean-list",
       boardName,
@@ -670,7 +671,8 @@ describe("native excursion 一律拋棄 cache（多輪搜尋/過濾汙染回歸�
   function cleanListFacts(boardName, num) {
     const rowTexts = new Array(24).fill("");
     const nums = new Array(24).fill(null);
-    nums[5] = num;
+    // PTT's whole page, its cursor on row 5.
+    for (let r = 3; r <= 22; ++r) nums[r] = num + r - 5;
     return {
       kind: "clean-list",
       boardName,

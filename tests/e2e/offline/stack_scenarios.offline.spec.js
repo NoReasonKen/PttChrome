@@ -50,7 +50,9 @@ test('article list → article → back → the same article again replays end t
 
 test('board list → board → back replays end to end', async ({ page }) => {
   // Easy reading is on from the first frame, so the board list takes it over.
-  await bootScenario(page, ptt, boardList);
+  // Background loading is off: the recording has no page of the board above
+  // the one it opened on.
+  await bootScenario(page, ptt, boardList, { prefs: { easyReadingListPrefetchCount: 0 } });
   await boardListEngaged(page);
   await ptt.sendKey(page, 'Enter');
   await listActive(page);

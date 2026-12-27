@@ -1436,6 +1436,9 @@ export const en_US = {
   "list_pageBeforeTimeout": {
     "message": "PTT did not answer with the articles before these. Refresh to retry."
   },
+  "boardList_pageBeforeTimeout": {
+    "message": "PTT did not answer with the boards before these. Refresh to retry."
+  },
   "list_unopenable": {
     "message": "This article can't be opened (deleted, locked or blacklisted)"
   },

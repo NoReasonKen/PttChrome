@@ -259,6 +259,10 @@ So `_maybeFill` is "down first, then up once the bottom edge is reached", and **
 (that is not prefetching; this page itself cannot be drawn full); after `_enqueueFetch` decides edge, it must call
 `_maybeFill` again to switch direction. Regression guards in `board_list_session.test.js`.
 
+A first page shorter than the screen is not shown: the page before it is read first, and the list shows once
+(`first_page.js`; the rule is invariant 17b of [easy-reading-list.md](easy-reading-list.md)). A page of article
+counts (「總數」) prints no positions, so it cannot tell and starts as it is.
+
 ### 4.4 Transactions
 
 | Transaction | Sequence | expect |

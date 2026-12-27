@@ -1806,13 +1806,9 @@ TermView.prototype = {
       this._keyOutcome = 'leftHomeOpen';
       return;
     }
-    // A Back while the list asks PTT for its first page (#481) leaves that
-    // list once it shows; other keys are refused below.
-    if (isPlainBack(e) && this.bbscore.listSession?.takeBackWhileWaiting?.()) {
-      e.preventDefault();
-      this._keyOutcome = 'backHeldForList';
-      return;
-    }
+    // A key while the list reads its first page (first_page.js) is a key on
+    // that list: it shows now, with the rows read.
+    if (MODIFIER_KEY_NAMES.indexOf(e.key) < 0) this.bbscore.startListNow?.();
     // 序列化操作（AID 跳文／長推文）在途：程式化的鍵序列擁有這條線路，使用者的鍵
     // 會與它競態（typeahead，協定 §2）。吞掉並給提示——條件與提示文字四條入口共用，
     // 見 serialized_op_gate.js。
@@ -3898,6 +3894,16 @@ TermView.prototype = {
     this.componentScreen.setSelectedPusher(this._selectedPusher);
   },
 
+  // PTT's screen as it is now, for accumulateListLines or
+  // accumulateBoardListLines to read later.
+  copyListScreen: function() {
+    return Object.assign(Object.create(this.buf), {
+      lines: this.buf.lines.map(cloneRow),
+      cur_x: this.buf.cur_x,
+      cur_y: this.buf.cur_y
+    });
+  },
+
   // Accumulate the currently painted board page into buf.listLines for list easy
   // reading. ASCENDING (matches native top→bottom: oldest at top, newest at the bottom,
   // ★pinned rows last). Accumulation is keyed in two maps on the view (reset via
@@ -3912,8 +3918,10 @@ TermView.prototype = {
   // flattenListBuffer rebuilds buf.listLines/buf.listLineNums (ascending + pinned tail).
   // pageArticleNums recovers the digit an old ● cursor covered; cloneRow (not JSON) keeps
   // TermChar methods. The caller (redraw) handles scroll-anchoring when older rows prepend.
-  accumulateListLines: function() {
-    var buf = this.buf;
+  // `screen`: a screen PTT showed before (copyListScreen), in place of the one
+  // it shows now.
+  accumulateListLines: function(screen) {
+    var buf = screen || this.buf;
     if (!this._listNumMap) this._listNumMap = new Map();
     if (!this._listPinnedMap) this._listPinnedMap = new Map();
     var rowTexts = [];
@@ -4404,8 +4412,8 @@ TermView.prototype = {
   // 把當前畫面上的看板列表頁累積進 buf.brdListLines（升冪＝原生的上到下）。
   // 看板編號是 1-based 絕對位置且分頁對齊（board.c:1710-1716）⇒ 跨頁零重疊，
   // 不需要文章列表那套 findPageOverlap／置底 map／last-read 還原。
-  accumulateBoardListLines: function() {
-    var buf = this.buf;
+  accumulateBoardListLines: function(screen) {
+    var buf = screen || this.buf;
     if (!this._brdNumMap) this._brdNumMap = new Map();
     var rowTexts = [];
     for (var r = 0; r < buf.rows; ++r) rowTexts.push(buf.getRowText(r, 0, buf.cols));

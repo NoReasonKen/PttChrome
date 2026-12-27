@@ -44,7 +44,7 @@ test.describe('手機：用文章代碼跳到文章 (#253)', () => {
     await expect(page.locator(SHEET)).toHaveCount(0);
     await expect.poll(() => sent(page)).toContain('#1gIeu-3C\r');
     await waitIdle(page);
-    await expect.poll(() => selected(page)).toBe(103);
+    await expect.poll(() => selected(page)).toBe(3);
     expect(await page.evaluate(() => window.__shortcutServer.state.surface)).toBe('list');
   });
 
