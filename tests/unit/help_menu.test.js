@@ -21,6 +21,7 @@ import {
   helpItemKey,
 } from "../../src/js/help_menu";
 import { PttLine, SILENCE_MS } from "../../src/js/ptt_line";
+import { setupI18n, i18n } from "../../src/js/i18n";
 import { STEP_MAX_MS } from "../../src/js/command_queue";
 import { boardEntryArms } from "../../src/js/board_note_skip";
 import { DEFAULT_PREFS } from "../../src/js/pref_storage";
@@ -133,6 +134,8 @@ describe("小工具", () => {
     expect(mergeHelpPages(new Map([[2, [c]]]), 2)).toEqual([]);
   });
 });
+
+beforeAll(() => setupI18n());
 
 // The controller's clock is the line's: every wait runs on fake time.
 beforeEach(() => vi.useFakeTimers());
@@ -853,6 +856,26 @@ describe("waits on a slow PTT", () => {
     expect(h.ctrl.holding).toBe(true);
     h.answers(4000, HELP_FAV_PAGE1);
     expect(h.ctrl.phase).toBe("open");
+  });
+
+  test("no help screen at all: the sheet closes and the reader is told once", () => {
+    const h = asked();
+    const hints = [];
+    h.core.view.flashListHint = (text) => hints.push(text);
+    h.silence(HOLD_TIMEOUT_MS);
+    expect(h.ctrl.open).toBe(false);
+    h.silence(2 * STEP_MAX_MS);
+    expect(hints).toEqual([i18n("helpMenu_noAnswer")]);
+    expect(i18n("helpMenu_noAnswer")).not.toBe("helpMenu_noAnswer");
+  });
+
+  test("a loading sheet the reader closed: nothing is said when no help screen comes", () => {
+    const h = asked();
+    const hints = [];
+    h.core.view.flashListHint = (text) => hints.push(text);
+    h.ctrl.close();
+    h.silence(HOLD_TIMEOUT_MS);
+    expect(hints).toEqual([]);
   });
 
   test("the next page: waited for until PTT is silent 4.5 s, bytes starting the silence anew", () => {

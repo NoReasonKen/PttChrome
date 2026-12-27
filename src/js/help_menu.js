@@ -28,6 +28,8 @@ import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { SILENCE_MS, TICK_MS } from './ptt_line';
 import { whenAnswerLost } from './answer_wait';
 import { recordFor } from './reading_record';
+import { HINT_ERROR } from './status_hint';
+import { i18n } from './i18n';
 
 export const HELP_TITLE = '操作說明 (Help)';
 export const KEY_HOME = '\x1b[1~';
@@ -309,7 +311,9 @@ HelpMenuController.prototype = {
       this._log('loadTimeout', { shown: this._shown });
       const wasOpen = this._sheetOpen();
       this._reset();
-      if (wasOpen) this._emit();
+      if (!wasOpen) return;
+      this._emit();
+      this._core.view?.flashListHint?.(i18n('helpMenu_noAnswer'), 4000, HINT_ERROR);
     }, { ms: HOLD_TIMEOUT_MS, step: 'help' });
     this._log('loading', {});
     this._emit();

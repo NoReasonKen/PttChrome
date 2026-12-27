@@ -65,7 +65,7 @@ PTT 完全沒有送東西達 `SILENCE_MS`（4.5 秒；任何收到的位元組�
 
 | 等什麼 | 放棄時 |
 |---|---|
-| 說明畫面第 1 頁（`expect()` 起算，`HOLD_TIMEOUT_MS`＝`SILENCE_MS`＋一個 tick，讓送說明鍵的命令先自己收尾） | 彈窗收起、hold 解除 |
+| 說明畫面第 1 頁（`expect()` 起算，`HOLD_TIMEOUT_MS`＝`SILENCE_MS`＋一個 tick，讓送說明鍵的命令先自己收尾） | 彈窗收起、hold 解除，提示「PTT 沒有回應，操作說明未開啟，重新整理以更新畫面」（`helpMenu_noAnswer`；讀者自己收起的載入中彈窗不提示） |
 | 下一頁（`PgDn` 之後） | 只列已拿到的頁 |
 | 離開說明選單（`q`、執行某一項、小天使之後） | `_toNative` |
 
