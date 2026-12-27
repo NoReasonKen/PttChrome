@@ -26,6 +26,8 @@
 // 不會被多送的鍵帶去別處。回覆畫面是 scr_dump／scr_restore 包起來的，回完原畫面原樣回來
 // ⇒ 不經閱讀紀錄（同第一下 ^R）。
 
+import { whenAnswerLost } from './answer_wait';
+
 // wmsg.c#PROMPT_OFO "丟%s:"；PROMPT_TO "訊息傳過去: "。
 const OFO_PROMPT_RE = /^丟(\S+?):/;
 const DEFAULT_PROMPT = '訊息傳過去: ';
@@ -43,7 +45,6 @@ const CHAT_PROMPT_RE = /^(?:丟|傳給)(\S+?):(?:\s|$)/;
 export const MAX_SWITCH_STEPS = 8;
 // The chat window keeps at most CHAT_MAX_PEERS = 16 senders plus [全部].
 export const MAX_CHAT_SWITCH_STEPS = 17;
-export const STEP_TIMEOUT_MS = 3000;
 
 // 認畫面。rows＝整頁每列文字。回傳：
 //   { mode: 'ofo', selected: id }
@@ -105,16 +106,15 @@ function switchKey(screen) {
   return screen && screen.mode === 'chat' ? TAB : CTRL_R;
 }
 
-// 一趟回覆。core 要有 buf（screenSettled／getRowText／rows）與 view.sendKeyAsUser。
+// 一趟回覆。core 要有 buf（screenSettled／getRowText／rows）、view.sendKeyAsUser 與 pttLine。
 // onEnd(outcome) 收 'done'／'stop'／'timeout'（認不出的畫面一直沒換掉）／'cancel'。回傳 cancel 函式。
 export function startWaterballReply(core, target, latest, opts) {
   const buf = core.buf;
   const view = core.view;
-  const setTimer = (opts && opts.setTimeout) || setTimeout;
-  const clearTimer = (opts && opts.clearTimeout) || clearTimeout;
+  const line = core.pttLine;
   const onEnd = (opts && opts.onEnd) || function() {};
   let steps = 0;
-  let timer = null;
+  let cancelWait = () => {};
   let ended = false;
   // The screen the last key was sent on: settling again unchanged is not PTT's
   // answer to it (a repaint, the cursor parked late), so it gets no second key.
@@ -123,7 +123,7 @@ export function startWaterballReply(core, target, latest, opts) {
   const finish = (outcome) => {
     if (ended) return;
     ended = true;
-    if (timer) clearTimer(timer);
+    cancelWait();
     buf.removeEventListener('screenSettled', onSettled);
     onEnd(outcome);
   };
@@ -134,8 +134,9 @@ export function startWaterballReply(core, target, latest, opts) {
   };
   const press = (key, rows) => {
     pressedOn = rows.join('\n');
-    if (timer) clearTimer(timer);
-    timer = setTimer(() => finish('timeout'), STEP_TIMEOUT_MS);
+    cancelWait();
+    // A slow PTT is not a failure (#446): only its silence ends the wait.
+    cancelWait = whenAnswerLost(line, () => finish('timeout'), { step: 'waterball-reply' });
     if (key.mods) view.sendKeyAsUser(key.key, key.mods);
     else view.sendKeyAsUser(key.key);
   };

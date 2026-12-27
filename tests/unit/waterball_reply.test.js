@@ -9,8 +9,9 @@ import {
   startWaterballReply,
   MAX_SWITCH_STEPS,
   MAX_CHAT_SWITCH_STEPS,
-  STEP_TIMEOUT_MS,
 } from "../../src/js/waterball_reply";
+import { PttLine, SILENCE_MS } from "../../src/js/ptt_line";
+import { STEP_MAX_MS } from "../../src/js/command_queue";
 
 // Since pttbbs d5d1a743 (chat.c#chat_ui_write): one full-screen window. Row 0 the
 // 訊息對話 header (vs_draw_hdr2), row 1 the tabs, the prompt `丟<id>: ` on the
@@ -134,7 +135,15 @@ describe("startWaterballReply", () => {
     };
     const view = { sendKeyAsUser: (k, m) => sent.push(k + (m && m.ctrlKey ? "^" : "")) };
     const ends = [];
-    return { buf, view, sent, show, ends, onEnd: (o) => ends.push(o) };
+    const line = new PttLine();
+    const core = { buf, view, pttLine: line };
+    // PTT takes `ms`, then its bytes arrive and `rows` settles.
+    const answers = (ms, rows) => {
+      vi.advanceTimersByTime(ms);
+      line.noteReceived();
+      show(rows);
+    };
+    return { core, line, buf, view, sent, show, answers, ends, onEnd: (o) => ends.push(o) };
   }
 
   beforeEach(() => vi.useFakeTimers());
@@ -142,7 +151,7 @@ describe("startWaterballReply", () => {
 
   test("一般模式：第一下 → 開回顧面板 → 往舊的選到 aaa 為止", () => {
     const t = setup();
-    startWaterballReply({ buf: t.buf, view: t.view }, "aaa", "bbb", { onEnd: t.onEnd });
+    startWaterballReply(t.core, "aaa", "bbb", { onEnd: t.onEnd });
     expect(t.sent).toEqual(["r^"]);
     t.show(firstDefault());
     expect(t.sent).toHaveLength(2);
@@ -158,7 +167,7 @@ describe("startWaterballReply", () => {
 
   test("一對一模式：換到對象為止", () => {
     const t = setup();
-    startWaterballReply({ buf: t.buf, view: t.view }, "ccc", "aaa", { onEnd: t.onEnd });
+    startWaterballReply(t.core, "ccc", "aaa", { onEnd: t.onEnd });
     t.show(ofo("aaa"));
     t.show(ofo("bbb"));
     t.show(ofo("ccc"));
@@ -168,7 +177,7 @@ describe("startWaterballReply", () => {
 
   test("chat window: Tab to the next sender's tab until the prompt names the target", () => {
     const t = setup();
-    startWaterballReply({ buf: t.buf, view: t.view }, "aaa", "ccc", { onEnd: t.onEnd });
+    startWaterballReply(t.core, "aaa", "ccc", { onEnd: t.onEnd });
     t.show(chatWindow("ccc"));
     t.show(chatWindow("bbb"));
     t.show(chatWindow("aaa"));
@@ -178,7 +187,7 @@ describe("startWaterballReply", () => {
 
   test("chat window: the target is not among the tabs ⇒ stop after one round", () => {
     const t = setup();
-    startWaterballReply({ buf: t.buf, view: t.view }, "zzz", "aaa", { onEnd: t.onEnd });
+    startWaterballReply(t.core, "zzz", "aaa", { onEnd: t.onEnd });
     for (let i = 0; i < 40 && !t.ends.length; i++) t.show(chatWindow(i % 2 ? "bbb" : "aaa"));
     expect(t.ends).toEqual(["stop"]);
     expect(t.sent).toEqual(["r^", ...Array(MAX_CHAT_SWITCH_STEPS).fill("Tab")]);
@@ -186,7 +195,7 @@ describe("startWaterballReply", () => {
 
   test("按下第一下時先停一次舊畫面（好讀切原生鏡像）：不送鍵，等 PTT 的回應", () => {
     const t = setup();
-    startWaterballReply({ buf: t.buf, view: t.view }, "aaa", "bbb", { onEnd: t.onEnd });
+    startWaterballReply(t.core, "aaa", "bbb", { onEnd: t.onEnd });
     t.show(["作者 someone 看板 Test", "標題 hello"]);
     expect(t.sent).toEqual(["r^"]);
     t.show(ofo("aaa"));
@@ -195,16 +204,16 @@ describe("startWaterballReply", () => {
 
   test("一直認不出（例如小天使提示）⇒ 逾時收手，一個鍵都不多送", () => {
     const t = setup();
-    startWaterballReply({ buf: t.buf, view: t.view }, "aaa", "bbb", { onEnd: t.onEnd });
+    startWaterballReply(t.core, "aaa", "bbb", { onEnd: t.onEnd });
     t.show(["問小天使: ", OFO_LIST]);
-    vi.advanceTimersByTime(STEP_TIMEOUT_MS);
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(t.ends).toEqual(["timeout"]);
     expect(t.sent).toEqual(["r^"]);
   });
 
   test("對象不在名單裡（離線、超過回顧則數）⇒ 換滿一輪就停手", () => {
     const t = setup();
-    startWaterballReply({ buf: t.buf, view: t.view }, "zzz", "aaa", { onEnd: t.onEnd });
+    startWaterballReply(t.core, "zzz", "aaa", { onEnd: t.onEnd });
     for (let i = 0; i < 20 && !t.ends.length; i++) t.show(ofo(i % 2 ? "bbb" : "aaa"));
     expect(t.ends).toEqual(["stop"]);
     expect(t.sent).toHaveLength(MAX_SWITCH_STEPS + 1);
@@ -212,21 +221,63 @@ describe("startWaterballReply", () => {
 
   test("按了沒有反應（名單只有一人時 ofo_switch_user 不重畫）⇒ 逾時收手", () => {
     const t = setup();
-    startWaterballReply({ buf: t.buf, view: t.view }, "aaa", "bbb", { onEnd: t.onEnd });
+    startWaterballReply(t.core, "aaa", "bbb", { onEnd: t.onEnd });
     t.show(ofo("bbb"));
     expect(t.sent).toHaveLength(2);
-    vi.advanceTimersByTime(STEP_TIMEOUT_MS);
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(t.ends).toEqual(["timeout"]);
     expect(t.sent).toHaveLength(2);
   });
 
   test("cancel：之後的畫面不再送鍵", () => {
     const t = setup();
-    const cancel = startWaterballReply({ buf: t.buf, view: t.view }, "aaa", "bbb", { onEnd: t.onEnd });
+    const cancel = startWaterballReply(t.core, "aaa", "bbb", { onEnd: t.onEnd });
     cancel();
     t.show(ofo("bbb"));
     expect(t.sent).toEqual(["r^"]);
     expect(t.ends).toEqual(["cancel"]);
+  });
+
+  test("PTT answering every 4 s: every key is waited for", () => {
+    const t = setup();
+    startWaterballReply(t.core, "aaa", "ccc", { onEnd: t.onEnd });
+    t.answers(4000, chatWindow("ccc"));
+    t.answers(4000, chatWindow("bbb"));
+    t.answers(4000, chatWindow("aaa"));
+    expect(t.sent).toEqual(["r^", "Tab", "Tab"]);
+    expect(t.ends).toEqual(["done"]);
+  });
+
+  test("given up after 4.5 s of silence, bytes starting the silence anew", () => {
+    const t = setup();
+    startWaterballReply(t.core, "aaa", "bbb", { onEnd: t.onEnd });
+    vi.advanceTimersByTime(SILENCE_MS - 1);
+    t.line.noteReceived();
+    vi.advanceTimersByTime(SILENCE_MS - 1);
+    expect(t.ends).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(t.ends).toEqual(["timeout"]);
+    t.show(ofo("bbb"));
+    expect(t.sent).toEqual(["r^"]);
+  });
+
+  test("PTT sending something else for 30 s: given up", () => {
+    const t = setup();
+    startWaterballReply(t.core, "aaa", "bbb", { onEnd: t.onEnd });
+    for (let at = 0; at < STEP_MAX_MS; at += 4000) t.answers(4000, ["問小天使: ", OFO_LIST]);
+    expect(t.ends).toEqual(["timeout"]);
+    expect(t.sent).toEqual(["r^"]);
+  });
+
+  test.each([
+    ["a reply that found its sender", (t) => t.show(ofo("aaa")), "done"],
+    ["a cancelled one", (t, cancel) => cancel(), "cancel"],
+  ])("no late give-up after %s", (_name, end, outcome) => {
+    const t = setup();
+    const cancel = startWaterballReply(t.core, "aaa", "bbb", { onEnd: t.onEnd });
+    end(t, cancel);
+    vi.advanceTimersByTime(2 * STEP_MAX_MS);
+    expect(t.ends).toEqual([outcome]);
   });
 });
 
@@ -244,20 +295,19 @@ describe("the chat window on an angel's tab", () => {
     expect(classifyReplyScreen(angelTab(prompt))).toBeNull();
   });
 
-  test("opening on it: no further key, the reply gives up after the step timeout", () => {
+  test("opening on it: no further key, the reply gives up once PTT is silent", () => {
     vi.useFakeTimers();
     try {
       const sent = [];
       const ends = [];
       const buf = Object.assign(new EventTarget(), { rows: 24, screen: [] });
       buf.getRowText = (i) => buf.screen[i] || "";
-      startWaterballReply({ buf, view: { sendKeyAsUser: (k) => sent.push(k) } }, "aaa", "aaa", {
+      startWaterballReply({ buf, view: { sendKeyAsUser: (k) => sent.push(k) }, pttLine: new PttLine() }, "aaa", "aaa", {
         onEnd: (o) => ends.push(o),
       });
       buf.screen = angelTab("再問一次: ");
       buf.dispatchEvent(new CustomEvent("screenSettled"));
-      expect(STEP_TIMEOUT_MS).toBe(3000);
-      vi.advanceTimersByTime(STEP_TIMEOUT_MS - 1);
+      vi.advanceTimersByTime(SILENCE_MS - 1);
       expect(ends).toEqual([]);
       vi.advanceTimersByTime(1);
       expect(ends).toEqual(["timeout"]);

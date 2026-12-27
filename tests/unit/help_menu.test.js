@@ -17,11 +17,11 @@ import {
   KEY_HOME,
   KEY_PGDN,
   KEY_DOWN,
-  FETCH_TIMEOUT_MS,
   HOLD_TIMEOUT_MS,
-  LEAVE_TIMEOUT_MS,
   helpItemKey,
 } from "../../src/js/help_menu";
+import { PttLine, SILENCE_MS } from "../../src/js/ptt_line";
+import { STEP_MAX_MS } from "../../src/js/command_queue";
 import { boardEntryArms } from "../../src/js/board_note_skip";
 import { DEFAULT_PREFS } from "../../src/js/pref_storage";
 import { HELP_FAV_PAGE1, HELP_FAV_PAGE2 } from "./fixtures/help_menu_rows";
@@ -134,29 +134,33 @@ describe("小工具", () => {
   });
 });
 
+// The controller's clock is the line's: every wait runs on fake time.
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
 // 假 TermBuf：只需要 addEventListener（控制器在建構時掛 settle）；畫面由 noteScreen 直餵。
 function makeController(opts = {}) {
   const sent = [];
-  const timers = [];
-  const core = { commandQueue: { inFlightKind: opts.busy ? "brd-native-key" : null } };
+  const line = new PttLine();
+  const core = { pttLine: line, commandQueue: { inFlightKind: opts.busy ? "brd-native-key" : null } };
   const ctrl = new HelpMenuController(core, { addEventListener() {} }, {
     send: (b) => sent.push(b),
     enabled: () => opts.enabled !== false,
-    ...(opts.now ? { now: opts.now } : {}),
-    setTimeout: (fn, ms) => {
-      timers.push({ fn, ms });
-      return timers.length;
-    },
-    clearTimeout: (id) => {
-      if (timers[id - 1]) timers[id - 1].fn = null;
-    },
   });
   const changes = [];
   ctrl.onChange = (s) => changes.push(s);
-  const fire = (ms) => {
-    for (const t of timers.splice(0)) if (t.fn && (ms == null || t.ms === ms)) t.fn();
+  // Runs what is due within `ms`: a retry of a busy queue, a kept pick.
+  const fire = (ms = 1000) => vi.advanceTimersByTime(ms);
+  // PTT says nothing for `ms`.
+  const silence = (ms = SILENCE_MS) => vi.advanceTimersByTime(ms);
+  // PTT takes `ms`, then its bytes arrive and `rows` (null: the page's own
+  // screen) settles.
+  const answers = (ms, rows) => {
+    vi.advanceTimersByTime(ms);
+    line.noteReceived();
+    ctrl.noteScreen(rows ? parseHelpMenuScreen(rows) : null);
   };
-  return { ctrl, core, sent, changes, fire };
+  return { ctrl, core, line, sent, changes, fire, silence, answers };
 }
 
 describe("HelpMenuController", () => {
@@ -255,7 +259,7 @@ describe("HelpMenuController", () => {
   test("PgDn 沒回應 ⇒ 逾時後只列已拿到的頁，不重送", () => {
     const { ctrl, sent, changes, fire } = makeController();
     ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
-    fire(FETCH_TIMEOUT_MS);
+    fire(SILENCE_MS);
     expect(changes.at(-1)).toMatchObject({ open: true, loading: false });
     expect(changes.at(-1).items).toHaveLength(25);
     ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
@@ -296,7 +300,7 @@ describe("開關：好讀開關", () => {
     });
     try {
       const sent = [];
-      const ctrl = new HelpMenuController({ commandQueue: {} }, { addEventListener() {} }, {
+      const ctrl = new HelpMenuController({ commandQueue: {}, pttLine: new PttLine() }, { addEventListener() {} }, {
         send: (b) => sent.push(b),
       });
       ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
@@ -327,7 +331,7 @@ describe("hold of the page under the sheet", () => {
     expect(ctrl.holding).toBe(true);
     ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
     expect(ctrl.phase).toBe("open");
-    h.fire(HOLD_TIMEOUT_MS); // the wait for the menu is over once it is open
+    h.silence(HOLD_TIMEOUT_MS); // the wait for the menu is over once it is open
     expect(ctrl.holding).toBe(true);
     ctrl.close();
     expect(ctrl.holding).toBe(true);
@@ -396,7 +400,7 @@ describe("hold of the page under the sheet", () => {
     const log = [];
     const board = { resumeAfterHelp: (kept) => log.push("board:" + kept) };
     h.ctrl.expect(board);
-    h.fire(HOLD_TIMEOUT_MS);
+    h.silence(HOLD_TIMEOUT_MS);
     // A later help menu begun on PTT's own screen is nobody's request.
     h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
     h.ctrl.noteScreen(null);
@@ -406,7 +410,7 @@ describe("hold of the page under the sheet", () => {
   test("no help menu in time ⇒ the hold ends and the held frame is drawn", () => {
     const h = held();
     h.ctrl.expect();
-    h.fire(HOLD_TIMEOUT_MS);
+    h.silence(HOLD_TIMEOUT_MS);
     expect(h.ctrl.holding).toBe(false);
     expect(h.ended).toBe(1);
   });
@@ -491,7 +495,7 @@ describe("the detached sheet (#222)", () => {
   test("a page that never comes ⇒ the sheet lists what it has and detaches", () => {
     const h = page();
     h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
-    h.fire(FETCH_TIMEOUT_MS);
+    h.silence();
     expect(h.sent).toEqual([KEY_PGDN, "q"]);
     expect(h.ctrl.phase).toBe("detaching");
   });
@@ -554,12 +558,11 @@ describe("the detached sheet (#222)", () => {
   });
 
   test("a kept pick is dropped when the visit falls back to the native screen", () => {
-    let now = 0;
-    const h = page({ now: () => now });
+    const h = page();
     h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
     h.ctrl.select(itemIndex(h, "s"));
-    now = LEAVE_TIMEOUT_MS + 1;
-    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1)); // still on the help screen
+    h.answers(1000, HELP_FAV_PAGE1); // still on the help screen
+    h.silence(); // and nothing more
     expect(h.ctrl.phase).toBe("native");
     expect(h.ctrl.holding).toBe(false);
     h.ctrl.noteScreen(null);
@@ -700,7 +703,7 @@ describe("the loading sheet (#222)", () => {
   test("closed while loading and no help screen ever comes ⇒ nothing is sent, the page is let go", () => {
     const h = asked();
     h.ctrl.close();
-    h.fire(HOLD_TIMEOUT_MS);
+    h.silence(HOLD_TIMEOUT_MS);
     expect(h.ctrl.phase).toBe("idle");
     expect(h.ctrl.holding).toBe(false);
     expect(h.log).toEqual(["drawn"]);
@@ -710,7 +713,7 @@ describe("the loading sheet (#222)", () => {
 
   test("no help screen in time ⇒ the loading sheet closes, nothing is sent, the hold ends", () => {
     const h = asked();
-    h.fire(HOLD_TIMEOUT_MS);
+    h.silence(HOLD_TIMEOUT_MS);
     expect(h.ctrl.phase).toBe("idle");
     expect(h.changes.at(-1)).toMatchObject({ open: false });
     expect(h.ctrl.holding).toBe(false);
@@ -758,11 +761,9 @@ describe("the loading sheet (#222)", () => {
       };
       const sent = [];
       const changes = [];
-      const ctrl = new HelpMenuController({ commandQueue: { inFlightKind: null } }, buf, {
+      const ctrl = new HelpMenuController({ commandQueue: { inFlightKind: null }, pttLine: new PttLine() }, buf, {
         send: (b) => sent.push(b),
         enabled: () => true,
-        setTimeout: () => 1,
-        clearTimeout: () => {},
       });
       ctrl.onChange = (s) => changes.push(s);
       ctrl.expect({ resumeAfterHelp() {}, wouldRefuse: () => false });
@@ -800,5 +801,113 @@ describe("the loading sheet (#222)", () => {
       b.frame(HELP_FAV_PAGE2);
       expect(b.changes.at(-1).items).toHaveLength(HELP_FAV_PAGE1.length - 3);
     });
+  });
+});
+
+// #446: a slow PTT is not a failure. Only a PTT silent for SILENCE_MS ends a
+// wait of the help menu, or one that sends something else for STEP_MAX_MS.
+describe("waits on a slow PTT", () => {
+  function asked() {
+    const h = makeController();
+    h.ended = 0;
+    h.core.view = { navigationEnded: () => h.ended++, sendKeyAsUser: () => {} };
+    h.ctrl.expect({ resumeAfterHelp: () => {}, wouldRefuse: () => false });
+    return h;
+  }
+
+  test("PTT answering every 4 s: both pages are listed and it detaches", () => {
+    const h = asked();
+    h.answers(4000, HELP_FAV_PAGE1);
+    h.answers(4000, HELP_FAV_PAGE2);
+    expect(h.changes.at(-1).items).toHaveLength(35);
+    expect(h.sent).toEqual([KEY_PGDN, "q"]);
+    h.answers(4000, null);
+    expect(h.ctrl.phase).toBe("detached");
+  });
+
+  test("a q sent behind a page still on its way is waited for over both answers", () => {
+    const h = asked();
+    h.answers(1000, HELP_FAV_PAGE1);
+    h.ctrl.close();
+    h.answers(4200, HELP_FAV_PAGE2); // the PgDn's answer
+    expect(h.ctrl.phase).toBe("detaching");
+    expect(h.ctrl.holding).toBe(true);
+    h.answers(4200, null);
+    expect(h.ctrl.phase).toBe("idle");
+  });
+
+  test("a run item's help frames every 4 s do not hand the visit to PTT's screen", () => {
+    const h = makeController();
+    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
+    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE2));
+    h.ctrl.select(30);
+    h.answers(4000, HELP_FAV_PAGE1);
+    h.answers(4000, HELP_FAV_PAGE2);
+    expect(h.ctrl.phase).toBe("leaving");
+  });
+
+  test("the help screen arriving after several answers' time is still the request's", () => {
+    const h = asked();
+    h.answers(4000, null);
+    h.answers(4000, null);
+    expect(h.ctrl.holding).toBe(true);
+    h.answers(4000, HELP_FAV_PAGE1);
+    expect(h.ctrl.phase).toBe("open");
+  });
+
+  test("the next page: waited for until PTT is silent 4.5 s, bytes starting the silence anew", () => {
+    const h = makeController();
+    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
+    h.silence(SILENCE_MS - 1);
+    h.line.noteReceived();
+    h.silence(SILENCE_MS - 1);
+    expect(h.changes.at(-1).loading).toBe(true);
+    h.silence(1);
+    expect(h.changes.at(-1)).toMatchObject({ open: true, loading: false });
+    expect(h.changes.at(-1).items).toHaveLength(25);
+  });
+
+  test.each([
+    ["leaving", (c) => c.select(0)],
+    ["closing", (c) => c.close()],
+  ])("%s with no answer at all: PTT's screen after 4.5 s of silence", (_name, act) => {
+    const h = makeController();
+    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
+    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE2));
+    act(h.ctrl);
+    h.silence(SILENCE_MS - 1);
+    expect(h.ctrl.phase).toBe("leaving");
+    h.silence(1);
+    expect(h.ctrl.phase).toBe("native");
+  });
+
+  test.each([
+    ["the next page", [], (h) => expect(h.changes.at(-1).loading).toBe(false)],
+    ["leaving", [HELP_FAV_PAGE2], (h) => expect(h.ctrl.phase).toBe("native")],
+  ])("PTT sending something else for 30 s ends the wait for %s", (_name, pages, ended) => {
+    const h = makeController();
+    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
+    for (const rows of pages) {
+      h.ctrl.noteScreen(parseHelpMenuScreen(rows));
+      h.ctrl.close();
+    }
+    for (let t = 0; t < STEP_MAX_MS; t += 4000) h.answers(4000, HELP_FAV_PAGE1);
+    ended(h);
+  });
+
+  test.each([
+    ["a finished detach", (h) => h.ctrl.noteScreen(null)],
+    ["a disconnect", (h) => h.ctrl.reset()],
+  ])("no late give-up after %s", (_name, end) => {
+    const h = asked();
+    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE1));
+    h.ctrl.noteScreen(parseHelpMenuScreen(HELP_FAV_PAGE2));
+    end(h);
+    const phase = h.ctrl.phase;
+    const changes = h.changes.length;
+    h.silence(2 * STEP_MAX_MS);
+    expect(h.ctrl.phase).toBe(phase);
+    expect(h.changes).toHaveLength(changes);
+    expect(h.sent).toEqual([KEY_PGDN, "q"]);
   });
 });

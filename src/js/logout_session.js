@@ -37,9 +37,6 @@ export const MAX_ESCAPE_STEPS = 8;
 // 確認之後最多再按幾次「任意鍵」等 server 關線（開源碼只有 1 個）。
 export const MAX_FINAL_KEYS = 3;
 
-// 最後一鍵送出後等多久還沒斷線就宣告失敗（server 端存檔在關 fd 之後，關線本身很快）。
-const CLOSE_WAIT_MS = 5000;
-
 // 確認列：getdata 畫在 b_lines-1，看最後兩列。
 const CONFIRM_RE = /您確定要離開/;
 
@@ -80,7 +77,6 @@ export function LogoutSession(core, view, termBuf, queue) {
   // 最後一鍵已送出、在等 server 關線 ⇒ App.onClose 看到它就知道這次斷線是登出。
   this.awaitingClose = false;
   this.opHint = '';
-  this._closeTimer = null;
 }
 
 LogoutSession.prototype = {
@@ -114,19 +110,11 @@ LogoutSession.prototype = {
     if (!this.active) return;
     this.active = false;
     this.awaitingClose = false;
-    this._clearCloseTimer();
     this.opHint = '';
     // Over an easy-reading article the article stays, held (#209).
     const text = '登出失敗：' + msg;
     if (this._core?.articleHold?.fail('logout', { reason: msg, text: text + '，重新整理以重試。', parked: true })) return;
     this._hint(text + '（已停在原生畫面，可手動操作）', 6000, HINT_ERROR);
-  },
-
-  _clearCloseTimer: function() {
-    if (this._closeTimer) {
-      clearTimeout(this._closeTimer);
-      this._closeTimer = null;
-    }
   },
 
   // 回 true ＝開始了。沒連線／已在跑 ⇒ false。
@@ -230,7 +218,6 @@ LogoutSession.prototype = {
       return;
     }
     this.awaitingClose = true;
-    this._armCloseTimer();
     this._queue.enqueue({
       keys: KEY_DISMISS,
       kind: 'logout-final',
@@ -246,23 +233,15 @@ LogoutSession.prototype = {
       },
       onDone: function(result) {
         if (!self.active) return;
-        self._clearCloseTimer();
         if (result.again) self._enqueueFinalKey(n + 1);
         else self._fail('PTT 回到了主功能表');
       },
+      // The queue gave the key up (PTT silent, or sending something else for
+      // too long; #446) and the connection is still open.
       onFail: function() {
-        // 逾時：_closeTimer 會給結論（兩者同長，交給 timer 以免重複提示）。
+        self._fail('送出後 PTT 沒有斷線');
       }
     });
-  },
-
-  _armCloseTimer: function() {
-    const self = this;
-    this._clearCloseTimer();
-    this._closeTimer = setTimeout(function() {
-      self._closeTimer = null;
-      if (self.active && self.awaitingClose) self._fail('送出後 PTT 沒有斷線');
-    }, CLOSE_WAIT_MS + 500);
   },
 
   // App.onClose 呼叫。回 true ＝這次斷線是我們登出造成的（App 改顯示「已登出」）。
@@ -276,6 +255,5 @@ LogoutSession.prototype = {
     this.active = false;
     this.awaitingClose = false;
     this.opHint = '';
-    this._clearCloseTimer();
   }
 };

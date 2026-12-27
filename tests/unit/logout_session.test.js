@@ -14,6 +14,9 @@ import {
   MAX_ESCAPE_STEPS,
 } from "../../src/js/logout_session";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
+import { SILENCE_MS } from "../../src/js/ptt_line";
+import { STEP_MAX_MS } from "../../src/js/command_queue";
+import { countedQueue } from "./helpers/ptt_line";
 
 const ROWS = 24;
 const blank = () => Array.from({ length: ROWS }, () => "");
@@ -262,5 +265,75 @@ describe("over an easy-reading article", () => {
     h.respond(MAIN_MENU);
     h.miss();
     expect(h.hints.some((m) => /^登出失敗：.*（已停在原生畫面，可手動操作）$/.test(m))).toBe(true);
+  });
+});
+
+// #446: the logout on the app's queue and clock. A slow PTT is not a failure:
+// only a PTT silent for SILENCE_MS, or one that keeps sending something else
+// for STEP_MAX_MS, has not logged the reader out.
+describe("waits on a slow PTT", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function slow() {
+    const h = makeHarness(MAIN_MENU);
+    const queue = countedQueue({ send: (keys) => h.sent.push(keys) });
+    const session = new LogoutSession(h.core, { flashListHint: (m) => h.hints.push(m) }, h.buf, queue);
+    // PTT takes `ms`, then draws `next`.
+    const answers = (ms, next) => {
+      vi.advanceTimersByTime(ms);
+      h.buf.cur = next;
+      queue.onSettle(queue.pttShows(), { rowTexts: next.rows.slice(), rows: ROWS });
+    };
+    session.start();
+    return { ...h, session, queue, answers };
+  }
+  // Up to the last key: the confirmation and the stay-time pause answered.
+  const toFinalKey = () => {
+    const h = slow();
+    h.answers(4000, CONFIRM);
+    h.answers(4000, STAY);
+    expect(h.sent.at(-1)).toBe(" ");
+    return h;
+  };
+  const failed = (h) => h.hints.filter((m) => m.startsWith("登出失敗"));
+
+  test("PTT answering every 4 s: logged out", () => {
+    const h = toFinalKey();
+    vi.advanceTimersByTime(4000);
+    expect(h.session.onConnectionClosed()).toBe(true);
+    expect(failed(h)).toEqual([]);
+  });
+
+  test("the connection not closed after 4.5 s of silence: failed", () => {
+    const h = toFinalKey();
+    vi.advanceTimersByTime(SILENCE_MS - 1);
+    expect(h.session.active).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(h.session.active).toBe(false);
+    expect(failed(h)).toEqual([expect.stringContaining("送出後 PTT 沒有斷線")]);
+  });
+
+  test("bytes from PTT start the silence anew", () => {
+    const h = toFinalKey();
+    h.answers(4000, screen({ row0: "leaving" }));
+    vi.advanceTimersByTime(4000);
+    expect(h.session.active).toBe(true);
+    expect(h.session.onConnectionClosed()).toBe(true);
+  });
+
+  test("PTT sending something else for 30 s: failed", () => {
+    const h = toFinalKey();
+    for (let t = 0; t < STEP_MAX_MS; t += 4000) h.answers(4000, screen({ row0: "something else " + t }));
+    expect(failed(h)).toHaveLength(1);
+  });
+
+  test("no late failure after the connection closed", () => {
+    const h = toFinalKey();
+    h.session.onConnectionClosed();
+    // App.onClose flushes the queue after it asked the session.
+    h.queue.flush();
+    vi.advanceTimersByTime(2 * STEP_MAX_MS);
+    expect(failed(h)).toEqual([]);
   });
 });

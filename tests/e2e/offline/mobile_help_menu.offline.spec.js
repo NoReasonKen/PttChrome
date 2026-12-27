@@ -9,6 +9,9 @@ const { startCapture, peekCapture, takeCapture } = require('../helpers/capture')
 const { ITEMS, answerHelpKey, drawHelpPage } = require('../helpers/help_menu');
 const { installPaintedFrameProbe, scrollIntoViewStable, waitForSheetSettled, waitRectStable } = require('../helpers/layout');
 const { imeCommit } = require('../helpers/real_input');
+const {
+  bootPhonePtt, tapAt, setSerial, holdFrom, releasePtt, heldAnswers, pttWhere,
+} = require('../helpers/phone_ptt');
 
 const nav = loadCassette('cchat-list-nav');
 
@@ -175,5 +178,74 @@ test.describe('說明選單從手機文章列表要求（#222）', () => {
     const heights = frames.filter((f) => f.sheetH).map((f) => f.sheetH);
     expect([...new Set(heights)]).toEqual([heights[0]]);
     expect(frames.filter((f) => !f.list || f.helpDrawn)).toEqual([]);
+  });
+});
+
+// #446: a slow PTT is not a failure, with the app's limits as they are. The
+// controlled PTT paginates its help over two pages at this project's size.
+test.describe('說明選單 on a slow PTT', () => {
+  const sheet = (page) => page.locator('[data-sheet="help"]');
+
+  // 更多 → 操作說明 over the article list, PTT taking `ms` for each answer. Every
+  // painted frame is watched for PTT's own help screen.
+  async function askOverList(page, ms, { beforeAsk, ...boot } = {}) {
+    await bootPhonePtt(page, { desktop: true, board: 'TestBoard', ...boot });
+    await installPaintedFrameProbe(page);
+    await page.evaluate(() => {
+      window.__nativeHelpFrames = 0;
+      window.__paintedFrame.add(() => {
+        if (document.getElementById('mainContainer').textContent.includes('操作說明 (Help)'))
+          window.__nativeHelpFrames++;
+      });
+    });
+    await setSerial(page, ms);
+    await beforeAsk?.();
+    await tapAt(page, page.locator('[data-key="__more"]'));
+    await waitForSheetSettled(page, 'more');
+    // This short viewport leaves the item below the sheet's fold.
+    await scrollIntoViewStable(page, '[data-sheet="more"] [data-key="__help"]');
+    await tapAt(page, page.locator('[data-sheet="more"] [data-key="__help"]'));
+    await expect(sheet(page)).toBeVisible();
+  }
+
+  const listIsBack = async (page) => {
+    await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 30000 }).toBe('articleList');
+    await page.waitForFunction(() => window.__app.listSession.state === 'active' && !window.__app.helpMenu.holding,
+      null, { timeout: 20000 });
+  };
+
+  test('PTT taking 4 s for each answer: both pages are listed over the list', async ({ page }) => {
+    await askOverList(page, 4000);
+    await expect(items(page)).toHaveCount(ITEMS.length, { timeout: 20000 });
+    await listIsBack(page);
+    await expect(items(page)).toHaveCount(ITEMS.length);
+    expect(await page.evaluate(() => window.__nativeHelpFrames)).toBe(0);
+  });
+
+  test('closed while the second page is on its way: PTT is waited for over both answers', async ({ page }) => {
+    await askOverList(page, 4200);
+    await expect(items(page).first()).toBeVisible({ timeout: 20000 });
+    await waitForSheetSettled(page, 'help');
+    await tapAt(page, page.locator('[data-sheet="help"] [data-help-close]'));
+    await expect(sheet(page)).toHaveCount(0);
+    await listIsBack(page);
+    expect(await page.evaluate(() => window.__nativeHelpFrames)).toBe(0);
+  });
+
+  test('PTT silent after the page key: page 1 is listed, then the sheet gives up the visit', async ({ page }) => {
+    // From the page key on, PTT's answers are held.
+    // The give-up leaves PTT's help screen on the grid, natively, as before.
+    await askOverList(page, 30, {
+      nativeGridGuard: 'off', beforeAsk: () => holdFrom(page, { sent: '\\x1b\\[6~' }),
+    });
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await expect(items(page).first()).toBeVisible();
+    // 4.5 s of silence: the pages there are listed, and `q` goes out.
+    await expect(page.locator('[data-help-loading]')).toHaveCount(0, { timeout: 8000 });
+    expect(await items(page).count()).toBeLessThan(ITEMS.length);
+    // 4.5 s more with `q` unanswered: the screen is PTT's to show.
+    await expect(sheet(page)).toHaveCount(0, { timeout: 8000 });
+    await releasePtt(page);
+    await listIsBack(page);
   });
 });

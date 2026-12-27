@@ -18,6 +18,7 @@ import { u2b } from "../../src/js/string_util";
 import { DEFAULT_PREFS, writeValues } from "../../src/js/pref_storage";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import { setupI18n, i18n } from "../../src/js/i18n";
+import { PttLine } from "../../src/js/ptt_line";
 
 beforeAll(() => loadBig5Tables());
 
@@ -134,7 +135,8 @@ describe("回覆（只代按使用者自己會按的 Ctrl+R）", () => {
     };
     const inbox = new MessageInbox({
       buf,
-      view: { sendKeyAsUser: (key, mods) => sent.push([key, mods]) }
+      view: { sendKeyAsUser: (key, mods) => sent.push([key, mods]) },
+      pttLine: new PttLine()
     });
     inbox.noteData(wire("aaa", "一"));
     inbox.noteData(wire("bbb", "二"));
@@ -166,7 +168,8 @@ describe("回覆（只代按使用者自己會按的 Ctrl+R）", () => {
     };
     const inbox = new MessageInbox({
       buf,
-      view: { sendKeyAsUser: (key, mods) => sent.push([key, mods]) }
+      view: { sendKeyAsUser: (key, mods) => sent.push([key, mods]) },
+      pttLine: new PttLine()
     });
     inbox.noteData(wire("aaa", "一"));
     inbox.noteData(wire("bbb", "二"));
