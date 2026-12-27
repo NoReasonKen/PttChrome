@@ -285,6 +285,12 @@ export function mobileToolbarContext(core) {
   // A failed list is still held for a page PTT may show the screens of (#546): nothing
   // runs over it then, and refresh is the reader's way on.
   const failed = failedListContext(core);
+  const ctx = pageToolbarContext(core, failed);
+  // A tab of the main view that PTT is not behind (#596) refreshes without PTT.
+  return core?.screenRefresh?.shownTab?.() ? { ...ctx, refresh: true } : ctx;
+}
+
+function pageToolbarContext(core, failed) {
   const kept = (!serializedOpHint(core) && failed) || keptPageContext(core) || failed;
   if (kept) return kept;
   const facts = shownPageFacts(core);

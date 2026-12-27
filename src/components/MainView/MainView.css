@@ -1,0 +1,137 @@
+/* The main view's pages and tab strip (MainView/index.jsx, docs/home-dashboard.md
+   "Main view"). A tab's page has the box of the dashboard (HomeDashboard.css), and both
+   end where the strip begins. */
+.mainViewPage {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  background: #101014;
+  color: var(--mobile-chrome-text-secondary);
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Over HomeDashboard.css, in whichever order the two load. */
+:is(.homeDashboard, .mainViewPage)[data-main-view-page] {
+  top: 64px;
+}
+
+:is(.homeDashboard, .mainViewPage)[data-main-view-page][data-mobile] {
+  top: calc(64px + var(--safe-top, 0px));
+  bottom: calc(48px + var(--safe-bottom, 0px));
+  /* Sideways moves are the swipe between tabs (js/article_gestures.js). */
+  touch-action: pan-y pinch-zoom;
+}
+
+/* A page beside the shown one. It keeps its size and place in it while it waits. */
+[data-main-view-page][data-side] {
+  visibility: hidden;
+  translate: 100% 0;
+}
+
+[data-main-view-page][data-side="left"] {
+  translate: -100% 0;
+}
+
+/* The two pages of a slide (js/tab_slide.js). */
+[data-main-view-page].mainViewMoving {
+  visibility: visible;
+  will-change: translate;
+}
+
+/* While the main view is away, and while its live copy is shown (stack_home_layer.js). */
+.mainViewPage[data-hidden],
+body.stackHoldHome .mainViewReal {
+  visibility: hidden;
+}
+
+.mainViewTabs {
+  display: flex;
+  align-self: stretch;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: system-ui, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* In the App Bar the strip fills the bar, over its padding. */
+.mobileAppBar .mainViewTabs {
+  margin: -4px 0 0 -6px;
+}
+
+.mainViewTabs--desktop,
+.mainViewTabs--layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 141;
+  height: 64px;
+  box-sizing: border-box;
+  background: var(--mobile-chrome-bar-background);
+  border-bottom: 1px solid var(--mobile-chrome-border);
+  color: var(--mobile-chrome-text);
+}
+
+/* Opaque: the title of the page it was left as is under it (stack_motion.js#lowerAppBar). */
+.mainViewTabs--layer {
+  height: calc(64px + var(--safe-top, 0px));
+  padding-top: var(--safe-top, 0px);
+  background: var(--mobile-chrome-background);
+}
+
+/* Over the column of the page under it (HomeDashboard.css, .homeInner). */
+.mainViewTabs--desktop {
+  padding: 0 max(0px, (100% - 960px) / 2);
+}
+
+.mainViewTab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 64px;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 3px 18px 0;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: #8a8a90;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mainViewTab[aria-selected="true"] {
+  flex-shrink: 1;
+  min-width: 0;
+  color: #fff;
+  border-bottom-color: #fff;
+}
+
+.mainViewTab svg {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  fill: currentColor;
+}
+
+.mainViewTab .mobileAppBarTitle {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

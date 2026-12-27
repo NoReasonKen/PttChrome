@@ -50,7 +50,9 @@ function Button({ className, onClick, children, ...rest }) {
 
 // `layer`: a second render kept under an article list entered from it (#31).
 // It is not the dashboard the app talks to: no id, no root registration.
-export const HomeDashboard = ({ pttchrome, layer = false }) => {
+// `page`: its place among the main view's tabs (MainView/index.jsx), which name it
+// instead of its heading; none while it is the only one.
+export const HomeDashboard = ({ pttchrome, layer = false, page }) => {
   const home = pttchrome && pttchrome.homeDashboard;
   const [state, setState] = useState(() => (home ? home.state : null));
   const [mobile, setMobile] = useState(() => !!(pttchrome && pttchrome.mobile));
@@ -145,12 +147,15 @@ export const HomeDashboard = ({ pttchrome, layer = false }) => {
       onMouseDown={keepFocus}
       onMouseUp={swallow}
       onClick={swallow}
+      {...page}
     >
       <div className="homeInner">
         {/* 手機：標題「首頁」在 App Bar（MobileAppBar），這一行只放「開信箱」鈕。
           「開信箱」一直都在（#196，進列表好讀的信箱），有新信時只標紅並閃動（#325，文字不變）。 */}
         <div className="homeHeader">
-          {!mobile && <h2 className="homeTitle">{i18n("home_title")}</h2>}
+          {!mobile && !page && (
+            <h2 className="homeTitle">{i18n("home_title")}</h2>
+          )}
           <Button
             className="homeMail"
             data-home-mail

@@ -10,7 +10,7 @@ const { bootOffline } = require('../helpers/replay');
 const { drawMainMenu, drawPressAnyKey, drawUserMenu } = require('../helpers/main_menu');
 const { drawFavorites, drawArticleList } = require('../helpers/home_screens');
 const { startCapture, peekCapture, takeCapture } = require('../helpers/capture');
-const { touchDrag, imeCommit } = require('../helpers/real_input');
+const { cdp, nextFrames, touchDrag, imeCommit } = require('../helpers/real_input');
 const { ITEMS, drawHelpPage } = require('../helpers/help_menu');
 const { waitForSheetSettled, waitRectStable, waitScrollStable, installPaintedFrameProbe } = require('../helpers/layout');
 const { bootDashboard, boardOpened, dashboardVisible } = require('../helpers/stack_routes');
@@ -238,6 +238,25 @@ test.describe('手機首頁儀表板（離線重放）', () => {
     expect(gaps.card).toBeLessThan(80);
     await expect(page.locator('#mobileAppBar [data-key="__homeNative"]')).toHaveCount(0);
     await expect(page.locator('#mobileAppBar button')).toHaveCount(0);
+    expect(await takeCapture(page)).toBe('');
+  });
+
+  // The main view with the dashboard as its only tab (#596).
+  test('the dashboard alone has no tab strip, and a sideways drag moves nothing', async ({ page }) => {
+    await bootHome(page);
+    await drawMainMenu(page);
+    await answerFetch(page);
+    await expect(page.locator('[role="tablist"], .mainViewPage')).toHaveCount(0);
+    const session = await cdp(page);
+    const touch = (type, x) => session.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 420 }] });
+    await touch('touchStart', 380);
+    for (const x of [340, 260, 160, 60]) await touch('touchMove', x);
+    await nextFrames(page);
+    expect((await dashboard(page).boundingBox()).x).toBe(0);
+    await touch('touchEnd');
+    await nextFrames(page);
+    expect((await dashboard(page).boundingBox()).x).toBe(0);
+    await expect(dashboard(page)).toBeVisible();
     expect(await takeCapture(page)).toBe('');
   });
 

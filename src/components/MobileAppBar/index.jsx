@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { i18n } from "../../js/i18n";
 import { EMPTY_APP_BAR } from "../../js/mobile_app_bar";
-import { scrollContentToTop } from "../../js/app_bar_scroll_top";
-import { readValuesWithDefault } from "../../js/pref_storage";
+import { titleTapped } from "../../js/app_bar_scroll_top";
+import { MainViewTabs } from "../MainView/MainViewTabs";
+import { useMainView } from "../MainView/useMainView";
 import MessageInbox from "../MessageInbox";
 import "./MobileAppBar.css";
 
@@ -48,6 +49,10 @@ export const MobileAppBar = ({ pttchrome }) => {
     return home.onChange((s) => setHomeVisible(!!(s && s.visible)));
   }, [home]);
 
+  // With more than one tab the strip takes the title's place (docs/home-dashboard.md "Main view").
+  const mainView = useMainView(pttchrome.mainView);
+  const tabbed = homeVisible && mainView.tabs.length > 1;
+
   // 等待 PTT 回應的進度條（App._busyEvent ← mobile_busy.js）。
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -56,17 +61,7 @@ export const MobileAppBar = ({ pttchrome }) => {
   }, [pttchrome]);
 
   // 點標題捲回頂端（app_bar_scroll_top.js）。新信徽章、收件匣不在這塊裡，點它們不捲。
-  const onTitleClick = () => {
-    if (!readValuesWithDefault().mobileAppBarScrollTop) return;
-    const reduced =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    scrollContentToTop({
-      home: pttchrome.homeDashboard?.rootElement?.() || null,
-      view: pttchrome.view,
-      reducedMotion: reduced,
-    });
-  };
+  const onTitleClick = () => titleTapped(pttchrome);
 
   if (!mobile) return null;
 
@@ -79,31 +74,35 @@ export const MobileAppBar = ({ pttchrome }) => {
       onMouseUp={swallow}
       onClick={swallow}
     >
-      <div className="mobileAppBarText" onClick={onTitleClick}>
-        <div className="mobileAppBarTitle" data-key="__title">
-          {homeVisible
-            ? i18n("home_title")
-            : appBar.title || i18n("mobileAppBar_defaultTitle")}
-        </div>
-        {/* 文章的第二行：作者 ID（暱稱）（#66）。 */}
-        {!homeVisible && appBar.byline ? (
-          <div className="mobileAppBarByline" data-key="__byline">
-            {appBar.byline}
+      {tabbed ? (
+        <MainViewTabs mainView={pttchrome.mainView} onShownTap={onTitleClick} />
+      ) : (
+        <div className="mobileAppBarText" onClick={onTitleClick}>
+          <div className="mobileAppBarTitle" data-key="__title">
+            {homeVisible
+              ? i18n("home_title")
+              : appBar.title || i18n("mobileAppBar_defaultTitle")}
           </div>
-        ) : null}
-        {!homeVisible && (appBar.subtitle || appBar.time) ? (
-          <div className="mobileAppBarSubline">
-            <span className="mobileAppBarSubtitle" data-key="__subtitle">
-              {appBar.subtitle}
-            </span>
-            {appBar.time ? (
-              <span className="mobileAppBarTime" data-key="__time">
-                {appBar.time}
+          {/* 文章的第二行：作者 ID（暱稱）（#66）。 */}
+          {!homeVisible && appBar.byline ? (
+            <div className="mobileAppBarByline" data-key="__byline">
+              {appBar.byline}
+            </div>
+          ) : null}
+          {!homeVisible && (appBar.subtitle || appBar.time) ? (
+            <div className="mobileAppBarSubline">
+              <span className="mobileAppBarSubtitle" data-key="__subtitle">
+                {appBar.subtitle}
               </span>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+              {appBar.time ? (
+                <span className="mobileAppBarTime" data-key="__time">
+                  {appBar.time}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      )}
       <MessageInbox pttchrome={pttchrome} inline />
       {busy ? (
         <div

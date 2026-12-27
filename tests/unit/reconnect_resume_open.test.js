@@ -137,6 +137,7 @@ describe("開站接回", () => {
     h.home = document.createElement("div");
     document.body.append(h.home);
     h.core.homeDashboard = { rootElement: () => h.home };
+    h.core.mainView = { rootElement: () => h.home };
     h.view.flashListHint = vi.fn();
     return h;
   }

@@ -30,7 +30,8 @@ const ACTIONS = [
   { key: ']', label: 'mobileToolbar_threadNext' },
   { key: 'author', label: 'articleShortcutSearch_author' }
 ];
-const EXCLUDED = 'input, textarea, select, button, [contenteditable="true"], video, audio, iframe, [role="slider"], .easyReadingVideo';
+const EXCLUDED_ON_TABS = 'input, textarea, select, [contenteditable="true"], video, audio, iframe, [role="slider"], .easyReadingVideo';
+const EXCLUDED = `button, ${EXCLUDED_ON_TABS}`;
 // Drawer geometry (docs/article-swipe-drawer-spec.md): a share of the viewport
 // width, and of the usable height above the toolbar, centered in that height.
 const DRAWER_WIDTH = 0.75;
@@ -224,6 +225,7 @@ export class ArticleGestures {
     // An open left while loading (#450), or whose page a finger is on (#455),
     // stays so whatever PTT draws meanwhile.
     const lost = this.exitOwner || this.track?.loading ? false
+      : this.track?.tabs ? !this.core.mainView.rootElement()
       : this.exitHeld || this.track?.held ? !this.core.articleHold?.layerBelow()
       : leaving && leaving !== PAGE.ARTICLE ? !this._leaveable(leaving) :
         !available || (this.identity && identity !== this.identity);
@@ -281,6 +283,7 @@ export class ArticleGestures {
       this._cancel();
       return;
     }
+    if (this._startOnTabs(event)) return;
     if (this._openingLeaveable()) return this._startOnLoading(event, null);
     this.opening?.land();
     // The list shown while a page of the app's own is asked for from it: a swipe
@@ -372,6 +375,7 @@ export class ArticleGestures {
       if (!this.opened) return;
       this._finishDrawerSettle(true);
     }
+    if (this._startOnTabs(event)) return;
     const allowExit = !!this.stack.nextReveal();
     const allowOpen = this.stack.showsArticleLayer();
     if (!this.opened) {
@@ -388,6 +392,43 @@ export class ArticleGestures {
       })
     };
     this.track.touched.addEventListener('touchmove', this._nativeTouchMove, { capture: true, passive: false });
+  }
+
+  // A swipe on a page of the main view goes to the tab beside it (#596,
+  // main_view.js), on the real page as on its live copy: left as an open to the
+  // next one, right as an exit to the one before. A card is a button there and
+  // the swipe may begin on it. Returns whether the contact is the main view's.
+  _startOnTabs(event) {
+    const { mainView } = this.core;
+    if (!event.isPrimary || !mainView?.tabbed) return false;
+    mainView.land();
+    const target = this._under(event);
+    const sides = mainView.swipe(target);
+    if (!sides) return false;
+    if (target.closest(EXCLUDED_ON_TABS) || this._otherModalOpen() ||
+        this.core.mobileSelectMode || !window.getSelection().isCollapsed) return true;
+    const width = window.innerWidth;
+    this.track = {
+      id: event.pointerId,
+      level: null,
+      tabs: true,
+      touched: event.target,
+      gesture: new ArticleHorizontalGesture({
+        width, openWidth: width, opened: false, allowExit: sides.prev, allowOpen: sides.next, x: event.clientX, y: event.clientY, t: event.timeStamp
+      })
+    };
+    event.target.addEventListener('touchmove', this._nativeTouchMove, { capture: true, passive: false });
+    return true;
+  }
+
+  _moveTabs(event, track) {
+    if (this._otherModalOpen()) return this._cancel();
+    const previousAxis = track.gesture.axis;
+    const { operation, distance } = track.gesture.move(event.clientX, event.clientY, event.timeStamp);
+    this.diag.move(event, track, previousAxis);
+    if (!operation) return;
+    this._consume(event);
+    this.core.mainView.drag(operation === 'open' ? 1 : -1, distance);
   }
 
   // A page whose open is still under way (#455): `entry`, sliding in or in
@@ -454,6 +495,7 @@ export class ArticleGestures {
   _move(event) {
     const track = this.track;
     if (!track || event.pointerId !== track.id) return;
+    if (track.tabs) return this._moveTabs(event, track);
     if (track.loading) {
       if (!this._loadingOver(track)) return this._moveLoading(event, track);
       track.loading = false;
@@ -519,6 +561,7 @@ export class ArticleGestures {
     this._consume(event);
     this.skipClick();
     const result = track.gesture.release(event.timeStamp, canceled);
+    if (track.tabs) return this.core.mainView.release(result.opened || result.exit);
     if (track.asked) return result.exit && askedLocalPage(this.core)?.dismiss();
     if (track.loading) return result.exit ? this._leaveDragged({ fromSwipe: true }) : (this.entry || this.opening)?.letGo();
     if (track.gesture.operation === 'exit') {
@@ -535,6 +578,7 @@ export class ArticleGestures {
     this._dropTrack();
     if (!operation) return;
     this.skipClick();
+    if (track.tabs) return this.core.mainView.release(false);
     if (track.loading) return (this.entry || this.opening)?.letGo();
     if (operation === 'exit') return track.layer ? this._settleLayerExit(false) : this._settleExit(false);
     this._settle(opened);
@@ -1594,7 +1638,7 @@ export class ArticleGestures {
   }
 
   close(immediate = false) {
-    if (this.track?.layer || this.track?.loading) this._cancel();
+    if (this.track?.layer || this.track?.loading || this.track?.tabs) this._cancel();
     this._dropTrack();
     if (this.root) return immediate ? this._remove() : this._settle(false);
     // Leaving the article is what a handoff expects; it ends on its own.
@@ -1606,6 +1650,8 @@ export class ArticleGestures {
   // width when it is shown (fitViewport). A handoff keeps its swipes and
   // drawer, and the page left stays clear of the new width.
   _resize() {
+    if (this.track?.tabs) this._cancel();
+    this.core.mainView?.land();
     if (this.stack.handingOff && !this.entry) this._paintExit(window.innerWidth);
     if (!this.stack.handingOff && !this.exitOwner && (this.track || this.exitUnderlay)) this.close(true);
     else if (this.root) {

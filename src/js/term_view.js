@@ -714,7 +714,7 @@ export function TermView() {
       if (!gestures.acceptsHandoffInput()) return;
       // Refresh replaces the pending action on the revealed page (#124).
       if (isRefreshKeyEvent(e) && easyReadingOn(readValuesWithDefault()) &&
-          this.bbscore.screenRefresh?.target()?.kind === 'revealed') {
+          ['revealed', 'main-view-tab'].includes(this.bbscore.screenRefresh?.target()?.kind)) {
         e.preventDefault();
         this.bbscore.screenRefresh.refresh('key');
       } else if (keyEventFilter(e)) {
@@ -1834,6 +1834,12 @@ TermView.prototype = {
     if (isPlainBack(e) && this.bbscore.homeDashboard?.takeBackKey?.()) {
       e.preventDefault();
       this._keyOutcome = 'leftHomeOpen';
+      return;
+    }
+    // On the main view a Back shows its first tab (#596).
+    if (isPlainBack(e) && this.bbscore.mainView?.takeBackKey()) {
+      e.preventDefault();
+      this._keyOutcome = 'leftTab';
       return;
     }
     // A key while the list reads its first page (first_page.js) is a key on
