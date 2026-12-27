@@ -1,5 +1,6 @@
 // @unit-env browser
 import { restoreSearchResultPosition } from '../../src/js/search_result_position';
+import { stillLine } from './helpers/ptt_line';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -20,7 +21,7 @@ function facts(entries, selected, { board = 'Test', caption = '系列文章' } =
 function harness(saved = anchor) {
   const pending = [];
   const sent = [];
-  const core = { commandQueue: { enqueue: vi.fn(step => pending.push(step)) } };
+  const core = { pttLine: stillLine(), commandQueue: { enqueue: vi.fn(step => pending.push(step)) } };
   const done = vi.fn();
   restoreSearchResultPosition(core, { board: 'Test' }, saved, done);
   const next = () => {

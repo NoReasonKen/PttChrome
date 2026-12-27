@@ -585,12 +585,12 @@ HomeDashboard.prototype = {
     return this._inTransit();
   },
 
-  // Another operation drives the screen: an AID run, search backtracking or a
-  // resume escapes to the main menu and goes on from there, so the menu is a
+  // Another operation drives the screen: an AID run, search backtracking, a
+  // route back to a list (list_route.js) or a resume escapes to the main menu and goes on from there, so the menu is a
   // screen it passes, not the home the reader came back to.
   _inTransit: function() {
     const core = this._core;
-    if (serializedOpHint(core)) return true;
+    if (serializedOpHint(core) || core.listRoute?.active) return true;
     const dl = core.deepLinkController;
     if (dl && dl.hasPending && dl.hasPending()) return true;
     const rr = core.reconnectResume;

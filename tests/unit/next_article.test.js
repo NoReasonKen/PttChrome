@@ -11,13 +11,15 @@ vi.mock("../../src/js/pref_storage", async (importOriginal) => {
   return { ...real, readValuesWithDefault: () => ({ ...real.readValuesWithDefault(), ...prefOverride }) };
 });
 import { rowIdentity } from "../../src/js/row_identity";
-import { NextArticle, nextEntryAfter, listEndsAfter, SKIP_WIRE_WAIT_MS } from "../../src/js/next_article";
+import { NextArticle, nextEntryAfter, listEndsAfter } from "../../src/js/next_article";
 import { ShownList, shownListEntries } from "../../src/js/shown_list";
 import { fakeListSession, heldPage } from "./helpers/shown_list_fake";
 import { parseBlacklist, parseTitleBlacklist } from "../../src/js/comment_parse";
 import { RESTORE_TABLE } from "../../src/js/reading_record";
 import { HINT_ERROR } from "../../src/js/status_hint";
 import { OpenOwner } from "../../src/js/open_owner";
+import { PttLine, SILENCE_MS } from "../../src/js/ptt_line";
+import { pttAnswers } from "./helpers/ptt_line";
 import { setupI18n, i18n } from "../../src/js/i18n";
 
 // Hints are real text (an empty one would read as "not busy").
@@ -161,6 +163,7 @@ function makeCore() {
   const easyReading = { _enabled: true, _functionMode: false, _reverse: null, easyReadingReachedPageEnd: true };
   const core = {
     easyReading,
+    pttLine: new PttLine(),
     buf: {
       rows: ROWS,
       cols: 80,
@@ -557,14 +560,16 @@ describe("NextArticle：點卡片換文", () => {
     expect(t.next.open()).toBe(false);
     expect(t.next.state.pending).toBe(false);
   });
-  test("看門狗：結束回呼一直沒來 ⇒ 清掉開啟中", () => {
+  test("PTT 每個答案要 4 秒、整段超過 45 秒 ⇒ 照樣開", () => {
     vi.useFakeTimers();
     try {
       const t = makeCore();
       t.show(PAGE());
       t.read("C_Chat", "alice", "[閒聊] 第一篇");
       t.next.open();
-      vi.advanceTimersByTime(45000);
+      pttAnswers(t.core.pttLine, 60000);
+      expect(t.next.state.pending).toBe(true);
+      t.starts[0].onEnd({ ok: true });
       expect(t.next.state.pending).toBe(false);
     } finally {
       vi.useRealTimers();
@@ -897,7 +902,7 @@ describe("NextArticle：卡片那一列 PTT 已經沒有了 ⇒ 略過，開下�
     t.busyQueue(true);
     t.core.aidNavigation.active = true;
     t.gone(0);
-    vi.advanceTimersByTime(SKIP_WIRE_WAIT_MS / 2);
+    pttAnswers(t.core.pttLine, 12000);
     expect(t.starts).toHaveLength(1);
     expect(t.hints).toEqual([]);
     expect(t.hold.retryWith).not.toHaveBeenCalled();
@@ -912,12 +917,12 @@ describe("NextArticle：卡片那一列 PTT 已經沒有了 ⇒ 略過，開下�
     expect(goneNotices(t)).toHaveLength(0);
   });
 
-  test("線路忙得比上限久 ⇒ 停在這篇、錯誤提示，下拉重新整理重開這篇", () => {
+  test("線路忙著、PTT 沒有回應 ⇒ 停在這篇、錯誤提示，下拉重新整理重開這篇", () => {
     const t = heldCore(LONG(), "alice", "[閒聊] 第一篇");
     t.next.open();
     t.busyQueue(true);
     t.gone(0);
-    vi.advanceTimersByTime(SKIP_WIRE_WAIT_MS + 100);
+    vi.advanceTimersByTime(SILENCE_MS + 100);
     expect(t.starts).toHaveLength(1);
     expect(goneNotices(t)).toEqual([{ m: i18n("stack_articleGone"), level: HINT_ERROR }]);
     expect(t.hold.retryWith).toHaveBeenCalledWith(expect.any(Function));
@@ -935,7 +940,7 @@ describe("NextArticle：卡片那一列 PTT 已經沒有了 ⇒ 略過，開下�
     t.gone(0);
     Object.assign(t.hold, { held: false, cover: null });
     t.busyQueue(false);
-    vi.advanceTimersByTime(SKIP_WIRE_WAIT_MS + 100);
+    vi.advanceTimersByTime(SILENCE_MS + 100);
     expect(t.starts).toHaveLength(1);
     expect(goneNotices(t)).toHaveLength(0);
   });

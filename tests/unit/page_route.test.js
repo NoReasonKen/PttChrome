@@ -67,6 +67,15 @@ describe("PageRoute.bring: the home dashboard", () => {
     expect(results).toEqual([{ arrived: true, address: homeAddress(), landing: null }]);
   });
 
+  // PTT's own prompt takes ← as an edit of the text typed.
+  it("leaves PTT's board prompt with its abort key", () => {
+    const prompt = facts("prompt", { curX: 34, curY: 1 }, { 0: "【 選擇看板 】", 1: "請輸入看板名稱(按空白鍵自動搜尋): " });
+    const port = recordedPttPort({ screen: prompt, answers: { [CTRL_C]: [boardList()], [LEFT]: [mainMenu()] } });
+    const { results } = bring(port, homeAddress());
+    expect(port.sent).toEqual([CTRL_C, LEFT]);
+    expect(results[0]).toMatchObject({ arrived: true });
+  });
+
   it("backs out with ← until the main menu", () => {
     const port = recordedPttPort({ screen: mailArticle(), answers: { [LEFT]: [mailList(), mainMenu()] } });
     const { results } = bring(port, homeAddress());

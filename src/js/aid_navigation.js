@@ -377,6 +377,12 @@ export function AidNavigation(core, view, termBuf, queue, history) {
   this._switching = false;
   // The openRow run whose results' search runs again now, or null.
   this._searching = null;
+  // The page the run in flight was asked for on, when it is no article
+  // (startExternal): { home, aid }, `home` its dashboard or null (_keepPage).
+  this._askedOn = null;
+  // The easy-reading article the run in flight was started from: { board, aid,
+  // bookmark, failLabel }, or null while its code is not known (_leaveArticle).
+  this._leftArticle = null;
 }
 
 AidNavigation.prototype = {
@@ -395,6 +401,9 @@ AidNavigation.prototype = {
   // caller speaks (next_article.js skipping a row PTT no longer lists).
   _fail: function(msg, failExtra) {
     const { stays = false, notice = null, bug = true, quiet = false, ...extra } = failExtra || {};
+    // Before the run ends, which draws the screen PTT is on.
+    const onList = !this._askedOn?.home;
+    const kept = !extra.missed && this._keepPage(msg);
     this.active = false;
     this.opHint = null;
     // 停在哪裡都一樣：把列表 session 的外部 hold 交回靜置探針（否則列表好讀會
@@ -403,7 +412,9 @@ AidNavigation.prototype = {
     // Back (abandon): leaving the hold releases them.
     // A jump the list keeps its page for (selectArticle) holds the list with
     // its message when PTT did not get back to it.
-    if (!this._abandoned && recordFor(this._core).releaseExternal(extra.landed ? { landed: true, unchanged: true }
+    // A list kept stays held: what brings PTT back to it releases it, and until
+    // then it sends nothing to a PTT whose screen nobody knows.
+    if (!this._abandoned && !(kept && onList) && recordFor(this._core).releaseExternal(kept ? undefined : extra.landed ? { landed: true, unchanged: true }
       : this._listFailure ? { failed: { reason: msg, message: this._listFailure() } } : undefined)) extra.held = true;
     // A run started over an easy-reading article leaves the reader on it, held
     // (#209): the frames it held still show that article. Elsewhere PTT's
@@ -414,8 +425,10 @@ AidNavigation.prototype = {
     // its failure says so, whatever step failed.
     const switching = this._switching;
     const failed = (what) => {
-      if (this._quietEnd) return;
+      if (this._quietEnd || kept || extra.held) return;
       if (overArticle) {
+        // A refresh brings PTT back to that article (retryRecovery).
+        if (this._leftArticle) this._recovery = this._leftArticle;
         const text = notice || (switching ? i18n('openRow_failedHeld').replace('{0}', msg) : what + msg + '，重新整理以重試。');
         this._core.articleHold.hold({ source: 'aidNavigation', reason: msg, text, bug, quiet });
       } else if (!quiet) {
@@ -437,7 +450,7 @@ AidNavigation.prototype = {
       this._history.abort();
       this._updateBackButton();
       if (!quiet || overArticle) failed(failLabel || '回到斷線前的位置失敗：');
-      this._endRun({ ok: false, error: msg });
+      this._endRun({ ok: false, error: msg, ...(extra.lost && { lost: true }) });
       return;
     }
     // Where we ended up is unknown, so every anchor below is suspect: drop the
@@ -450,6 +463,35 @@ AidNavigation.prototype = {
     if (extra.missed && this._pollDeclined && !overArticle && !quiet && !this._quietEnd)
       pollHint(this._view, this._pollDeclined);
     this._endRun({ ok: false, error: msg, ...extra });
+  },
+
+  // Whether the page a run was asked for on, no article, stays shown while PTT
+  // is led elsewhere (term_view's held branch): the lists on the way are data.
+  keepsAskedPage: function() {
+    return this.active && !!this._askedOn;
+  },
+
+  // The jump asked for on the dashboard or a list failed with PTT silent, or
+  // on a screen no step knows (#495): that page stays shown as it was, with
+  // its message, and what the reader does there next brings PTT back to it
+  // (home_dashboard.js#openFailed, NavigationStack.keepLost). Returns whether
+  // it stays.
+  _keepPage: function(msg) {
+    const core = this._core;
+    const asked = this._askedOn;
+    if (!asked || this._overArticle || this._abandoned || !core.conn?.isConnected ||
+        !easyReadingOn(readValuesWithDefault())) return false;
+    const text = key => i18n(key).replace('{0}', '#' + asked.aid);
+    if (asked.home) {
+      asked.home.openFailed(null, text('aidJump_failedArticle'));
+      reportBug(core, 'aidNavigation', msg);
+      return true;
+    }
+    const left = this._jumpPresentation?.left;
+    const notice = refreshes => text(refreshes ? 'aidJump_unanswered' : 'aidJump_failed');
+    if (!left || !core.articleGestures?.keepLost?.(left, notice)) return false;
+    this._jumpPresentation.left = null;
+    return true;
   },
 
   // The back affordance is a pure projection of (active, stack) — never
@@ -618,7 +660,23 @@ AidNavigation.prototype = {
     }
     this._onRunEnd = (opts && opts.onEnd) || null;
     this._jumpPresentation = this._prepareArticleJump();
+    // A gem item's code is that of the post it copies, no way back to the item.
+    if (articlePresented(this._core) && !run.gem) this._leaveArticle(this.currentPostAid(), bm);
     this._begin(run);
+  },
+
+  // The article a jump leaves, by its code `post`, with the reading position
+  // `bm` holds: a jump PTT was lost on keeps that article shown, and a refresh
+  // opens it again.
+  _leaveArticle: function(post, bm) {
+    this._leftArticle = this._wayBackTo(post, bm);
+  },
+
+  _wayBackTo: function(post, bm) {
+    return post && post.aid && post.board ? {
+      board: post.board, aid: post.aid, bookmark: { ...bm, feature: 'article-switch-return' },
+      failLabel: i18n('aidJump_returnFailed')
+    } : null;
   },
 
   // Jump by code from the easy-reading article on screen (#281): `#` on its
@@ -775,6 +833,17 @@ AidNavigation.prototype = {
     this._updateBackButton();
   },
 
+  // PTT was silent while the board was chosen: the article left stays shown,
+  // held, and a refresh opens it again by its code. Returns whether it does.
+  losePicked: function(token) {
+    const core = this._core;
+    if (!token || this._picking !== token || !token.presentation?.covered || !core.conn?.isConnected) return false;
+    this._recovery = this._wayBackTo(token.localAid, token.bm);
+    core.articleHold.hold({ source: 'aidNavigation', reason: 'board choice unanswered', message: 'aidBoardChoice_unanswered' });
+    this.endPicked(token, false);
+    return true;
+  },
+
   // 挑板取消（原生 `s` prompt 收到 Ctrl-C）：pager 收掉後的 `s` 取消只會停在原文所在的
   // 那份列表（do_select 失敗回 FULLUPDATE：不是 NEWDIRECT，read loop 的游標不動、搜尋
   // 結果也還在）⇒ 游標就停在原文上，直接 ⏎ 開它。不用 #AID：搜尋結果裡 # 被拒，
@@ -796,10 +865,8 @@ AidNavigation.prototype = {
     }
     const run = makeRun({ board: token.articleBoard, kind: 'aid', aid: null }, 'reopen');
     run.bookmark = token.bm;
-    run.picked = true;
-    this._jumpPresentation = token.presentation;
+    this._beginPicked(run, token);
     this.opHint = '回到原文中';
-    this._begin(run);
     return true;
   },
 
@@ -829,13 +896,24 @@ AidNavigation.prototype = {
     const run = makeRun({ board: board, kind: 'aid', aid: token.aid }, 'forward');
     run.originLineIndex = token.lineIndex;
     run.originList = token.bm?.list;
-    run.picked = true;
     // Its own board is a jump's origin already, as startExternal's.
     run.external = !!token.page;
     if (token.page) this._onRunEnd = token.page.ended;
-    this._jumpPresentation = token.presentation;
-    this._begin(run);
+    this._beginPicked(run, token);
     return true;
+  },
+
+  // A run from the list PTT is on once the reader chose or refused a board:
+  // the page on screen is still the article it was asked for on (`token`),
+  // which a failure holds as after start().
+  _beginPicked: function(run, token) {
+    run.picked = true;
+    this._jumpPresentation = token.presentation;
+    if (token.presentation?.covered) {
+      run.overArticle = true;
+      this._leaveArticle(token.localAid, token.bm);
+    }
+    this._begin(run);
   },
 
   // 閱讀紀錄量文章用的畫面（unit 的假 core 沒掛 view／buf）。
@@ -871,6 +949,13 @@ AidNavigation.prototype = {
     if (this.active) return false;
     if (!aid || !board) return false;
     this._onRunEnd = onEnd || null;
+    // A page the app holds itself keeps itself (local_page.js#_jumpEnded).
+    if (!opts?.from) {
+      const home = this._core.homeDashboard;
+      // The list says so itself where no layer keeps it (list_session.js#failExternalNavigation).
+      this._listFailure = () => i18n('aidJump_unanswered').replace('{0}', '#' + aid);
+      this._askedOn = { home: home?.state?.visible ? home : null, aid };
+    }
     const { left, origin } = opts?.from || this._leaveShownList(board);
     this._history.beginJump(origin, { board: board, aid: aid });
     if (left) {
@@ -887,14 +972,16 @@ AidNavigation.prototype = {
   },
 
   // The list shown, left for an article of `board`, and the route back to it.
-  // It stays as a live layer, with its board as the route back. Without one, a
-  // list of the target's own board is no origin (externalOriginAnchor): PTT's
-  // place in it moves to the article.
+  // It stays as a live layer, with its board as the route back. Without a
+  // layer, a list of the target's own board is no origin
+  // (externalOriginAnchor): PTT's place in it moves to the article. A list
+  // with no board to go back to (search results, a board list) goes once the
+  // article shows, and stays only when PTT is lost (_keepPage).
   _leaveShownList: function(board) {
     const bm = recordFor(this._core).begin('deep-link-jump', this._ctx());
     const list = externalOriginAnchor(bm);
-    const left = list && this._core.navigationStack?.captureList();
-    return { left, origin: left ? list : externalOriginAnchor(bm, board) };
+    const left = this._core.navigationStack?.captureShownList?.() || null;
+    return { left, origin: left && list ? list : externalOriginAnchor(bm, board) };
   },
 
   // agent 工具（agent_tools.js）的兩種跳法，與 AID 跳文共用逃生前導／板跳／進板畫面
@@ -951,7 +1038,7 @@ AidNavigation.prototype = {
     const started = this.startResume(
       {
         kind: 'article', board: origin.board, aid: origin.aid, bookmark: origin.bookmark, quiet: true,
-        failLabel: '切換看板失敗，也無法回到原文：'
+        failLabel: origin.failLabel || '切換看板失敗，也無法回到原文：'
       },
       (result) => {
         if (!result.ok) return;
@@ -967,6 +1054,12 @@ AidNavigation.prototype = {
 
   retryRecovery: function() {
     return !this.active && !!this._recovery && this._recover(this._recovery);
+  },
+
+  // A refresh of the held article opens it again by `post`'s code at the
+  // position `bookmark` holds; null: the hold is over, and nothing is.
+  recoverBy: function(post, bookmark) {
+    this._recovery = this._wayBackTo(post, bookmark);
   },
 
   // Select a stable article identity in the full board list without opening
@@ -1224,7 +1317,9 @@ AidNavigation.prototype = {
     }
     // A digest page (#325) that could not be reached: nothing claims a
     // native screen, as on a Back to one (_backToDigestEnded).
-    this._fail(routeFailure(result, address), { stays: address.kind === ADDRESS.DIGEST });
+    this._fail(routeFailure(result, address), {
+      stays: address.kind === ADDRESS.DIGEST, ...(result.reason === NOT_ARRIVED.TIMEOUT && { lost: true })
+    });
   },
 
   // The article the route opened: hand it the list row it was opened from
@@ -1321,6 +1416,8 @@ AidNavigation.prototype = {
     this._abandoned = false;
     this._switching = false;
     this._searching = null;
+    this._askedOn = null;
+    this._leftArticle = null;
     this._finishJumpPresentation(presentation, result, origin);
     if (!result.ok) this._core.shownList?.notOpened?.();
     if (cb) cb(result);
@@ -1724,6 +1821,7 @@ AidNavigation.prototype = {
     this._pollDeclined = false;
     this._toArticle = !run.target.listOnly && (!!run.target.aid || run.target.pinnedIndex != null || !!run.target.row);
     this._takeOver({ keepsListing: run.target.kind === 'num' && !run.target.subList });
+    if (run.overArticle) this._overArticle = true;
 
     // Already where the escape preamble would have taken us. Skipping it is not
     // just an optimisation: _enqueueEscape SENDS ← and only then judges, and ←
@@ -1834,7 +1932,8 @@ AidNavigation.prototype = {
         // 被 pager 當成 PageDown。
         self._enqueueBoardJump(run, false, meta.boxOpen);
       },
-      onFail: function() {
+      onFail: function(reason) {
+        if (reason === 'timeout') return self._stepFailed('取得文章代碼失敗', reason);
         // Degrade, never fail: the jump itself is still perfectly doable, the
         // back anchor just stays at whatever tier chooseAnchor picked.
         // onFail 只可能來自 Q 那條路（免費路徑沒有失敗這回事）⇒ 框一定開著。
@@ -1845,6 +1944,7 @@ AidNavigation.prototype = {
 
   // The article a returnOnMiss run left, once the Q step has named it.
   _noteOrigin: function(run, info) {
+    if (info && this._overArticle && run.bookmark && !run.gem) this._leaveArticle(info, run.bookmark);
     if (run.returnOnMiss && info && info.aid && sameBoard(info.board, run.target.board)) run.originAid = info.aid;
   },
 
@@ -1881,7 +1981,8 @@ AidNavigation.prototype = {
         // Free path: nothing was sent, READING is still unproven.
         else self._enqueueEscape(run, 0, self._screenSignature());
       },
-      onFail: function() {
+      onFail: function(reason) {
+        if (reason === 'timeout') return self._stepFailed('取得文章代碼失敗', reason);
         self._enqueueEscape(run, 0, self._screenSignature());
       }
     });
@@ -2072,8 +2173,8 @@ AidNavigation.prototype = {
   // A key of the run failed with `reason` ('timeout': PTT did not answer it).
   // A run the reader left says so (abandon).
   _stepFailed: function(what, reason) {
-    const unanswered = this._abandoned && reason === NOT_ARRIVED.TIMEOUT;
-    this._fail(what + '（' + reason + '）', unanswered ? { unanswered: true } : undefined);
+    const lost = reason === NOT_ARRIVED.TIMEOUT;
+    this._fail(what + '（' + reason + '）', lost && { lost, ...(this._abandoned && { unanswered: true }) });
   },
 
   // Step 0 (only when the pager is not currstat == READING): ← until 【主功能表】.
@@ -2497,7 +2598,7 @@ AidNavigation.prototype = {
             self._dismissMissBox(run, facts, function() { self._missedOnList(run); })) return;
         self._fail(
           reason === 'miss' ? '找不到文章 #' + aid : 'AID 搜尋逾時',
-          { missed: reason === 'miss' }
+          reason === 'miss' ? { missed: true } : { missed: false, lost: true }
         );
       }
     });

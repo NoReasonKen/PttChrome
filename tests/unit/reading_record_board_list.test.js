@@ -114,6 +114,7 @@ function makeSession() {
     conn: { isConnected: true, send() {} },
     buf: termBuf,
     view: view,
+    pttLine: stillLine(),
     commandQueue: queue,
     pttLine: stillLine(),
     activeListSession: () => s,

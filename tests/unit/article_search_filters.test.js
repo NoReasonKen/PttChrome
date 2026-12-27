@@ -25,7 +25,7 @@ import {
   tryOpenSearchModal,
   filterRefusal,
 } from "../../src/js/article_search";
-import { countedQueue } from "./helpers/ptt_line";
+import { countedQueue, stillLine } from "./helpers/ptt_line";
 import { writeValues, readValuesWithDefault } from "../../src/js/pref_storage";
 import {
   recordSearchResults,
@@ -94,6 +94,7 @@ function nativeCore(frame) {
   const queue = countedQueue({ line: { setTimeout: () => 1, clearTimeout: () => {} }, send: (d) => sent.push(d) });
   const flashListHint = vi.fn();
   const core = {
+    pttLine: stillLine(),
     commandQueue: queue,
     activeListSession: () => null,
     openSearchModal: vi.fn(() => true),

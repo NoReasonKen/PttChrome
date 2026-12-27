@@ -614,17 +614,22 @@ describe("PageRoute.locate: what it refuses and what supersedes it", () => {
     expect(second).toEqual([{ arrived: true, num: 65610, pinned: false, acted: null }]);
   });
 
-  it("times out once the run has taken 4 s, sending nothing more", () => {
+  it("goes on while PTT answers, however long the steps take together", () => {
     const now = results(65605, 4);
     let clock = 1000;
     const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
     try {
-      const port = recordedPttPort({ screen: screen(), answers: { "65619\r": resultsPage(now, 65619) }, manual: true });
+      const port = recordedPttPort({
+        screen: screen(),
+        answers: { "65619\r": resultsPage(now, 65619), "65639\r": resultsPage(now, 65628), "65623\r": resultsPage(now, 65623) },
+        manual: true
+      });
       const { ended } = locate(port, { board: "C_Chat", list: "results", row: identityOf(was, 65619), lastNum: 65619 });
-      clock += 4001;
-      port.reply();
-      expect(port.sent).toEqual(["65619\r"]);
-      expect(ended).toEqual([{ arrived: false, reason: NOT_ARRIVED.TIMEOUT, stoppedAt: "scan" }]);
+      for (let i = 0; i < 3; i++) {
+        clock += 4000;
+        port.reply();
+      }
+      expect(ended).toEqual([{ arrived: true, num: 65623, pinned: false, acted: null }]);
     } finally {
       spy.mockRestore();
     }

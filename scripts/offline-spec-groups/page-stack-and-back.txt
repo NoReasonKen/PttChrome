@@ -5,6 +5,7 @@ src/js/page_stack.js
 src/js/stack_handoff.js
 
 tests/e2e/offline/mobile_back_pause.offline.spec.js
+tests/e2e/offline/mobile_jump_waits.offline.spec.js
 tests/e2e/offline/mobile_list_open_back.offline.spec.js
 tests/e2e/offline/mobile_next_article_back.offline.spec.js
 tests/e2e/offline/mobile_pinned_only_page.offline.spec.js

@@ -1074,6 +1074,8 @@ function pttModel(opts) {
         else if (token === 'Q') state.info = true;
         else if (token === 'p' && state.board.movies.includes(state.open.id)) state.movie = 'playing';
         else if (/^s\w+\r$/.test(token)) reselect(token, state.open);
+        // more.c: the pager ends first, so a cancel lands on the list.
+        else if (token === 's') askBoard('articleList');
         else if (longLines()) pageLong(token);
         return;
       case 'markReadPrompt': {
@@ -1445,20 +1447,19 @@ async function holdFrom(page, when) {
   }, { surface, depth, sent });
 }
 // The app's own limits on how long PTT may take stand still from now until
-// releasePtt, each then running in full: PTT's silence (ptt_line.js), every wait
-// of a second or more (a list's watchdog, the page's 5 s bound) and the time
-// left to locate a row. The repaint request still goes out, as on the phone.
+// releasePtt, each then running in full: PTT's silence (ptt_line.js) and every
+// wait of a second or more (a list's watchdog, the page's 5 s bound). The
+// repaint request still goes out, as on the phone.
 // For a spec that withholds an answer while it moves a finger: the answer is
 // late by what the test does meanwhile, and a loaded machine must not turn
 // that into PTT not answering. Before the reader's tap, once a page.
 async function stopLimits(page) {
   await page.evaluate(() => {
-    const { pttLine: line, pageRoute } = window.__app;
+    const { pttLine: line } = window.__app;
     const set = window.setTimeout.bind(window);
     const clear = window.clearTimeout.bind(window);
     const wait = line._wait;
     const silences = new Set();
-    const stoppedAt = Date.now();
     const parked = new Map();
     const started = new Map();
     let last = 0;
@@ -1482,7 +1483,6 @@ async function stopLimits(page) {
       window.setTimeout = set;
       line._wait = wait;
       for (const start of silences) start();
-      if (pageRoute._run?.deadline) pageRoute._run.deadline += Date.now() - stoppedAt;
       for (const [id, start] of parked) started.set(id, start());
       parked.clear();
     };

@@ -20,12 +20,12 @@ import {
   withAddress,
   NO_ROUTE_BACK
 } from './page_stack';
-import { ADDRESS } from './page_address';
+import { ADDRESS, articleListAddress, homeAddress } from './page_address';
 import { listScreenPageHolding, shownLocalPage } from './input_page';
 import { postedAt } from './article_position';
 import { gemTitleText } from './gem_list';
 import { StackListLayer } from './stack_list_layer';
-import { boardListRouteOf, userListRoute } from './list_route';
+import { boardListRouteOf, listRouter, userListRoute } from './list_route';
 import { StackHomeLayer } from './stack_home_layer';
 import { StackArticleLayer } from './stack_article_layer';
 import { EMPTY_TOOLBAR_CONTEXT } from './mobile_toolbar';
@@ -426,26 +426,27 @@ export class NavigationStack {
   // once PTT shows it and the route back is known (mailboxEnded). Returns
   // the captured page, or null.
   captureMailbox() {
+    if (this.handoff || !this._stacksBoards() || sameBoard(listBoard(this.core), MAIL_LIST_KEY)) return null;
+    const captured = shownLocalPage(this.core) ? this.captureLocal()
+      : this.captureShownList() || (this.core.buf.pageState === 3 ? this.captureArticle() : null);
+    return captured && Object.assign(captured, { jump: true, toMailbox: true });
+  }
+
+  // The easy-reading list shown, an article list or a board list, captured as
+  // the page a jump leaves, with the way back to it (`listRoute`) where it is
+  // no board's full list. Returns the captured page, or null.
+  captureShownList() {
     const core = this.core;
-    if (this.handoff || !this._stacksBoards()) return null;
-    if (shownLocalPage(core)) {
-      const captured = this.captureLocal();
-      return captured && Object.assign(captured, { jump: true, toMailbox: true });
-    }
+    if (this.handoff || !this._stacksBoards() || shownLocalPage(core)) return null;
     const bl = core.boardListSession;
-    if (bl?.state === 'active' && bl._renderMode === 'buffer') return this._captureBoardListForMailbox(bl);
-    if (core.buf.pageState === 3) {
-      const captured = this.captureArticle();
-      if (captured) Object.assign(captured, { jump: true, toMailbox: true });
-      return captured;
-    }
-    if (core.buf.pageState !== 2 || listBoard(core) == null || sameBoard(listBoard(core), MAIL_LIST_KEY)) return null;
+    if (bl?.state === 'active' && bl._renderMode === 'buffer') return this._captureShownBoardList(bl);
+    if (core.buf.pageState !== 2 || listBoard(core) == null) return null;
     // A gem directory (#325) is reached again by its page address
     // (gemOrigin): taken before the capture, while it is the top of the stack.
     const gem = isGemListKey(listBoard(core)) ? this.gemOrigin() : null;
     const captured = this.captureList();
     if (!captured) return null;
-    Object.assign(captured, { jump: true, toMailbox: true });
+    captured.jump = true;
     // A page with no way back (a gem page without an address, results whose
     // search cannot run again, a user list whose view is unknown) stays all
     // the same: Back reveals it as a page PTT cannot follow (mailboxEnded).
@@ -460,6 +461,14 @@ export class NavigationStack {
     // its board would show the full list, maybe not the one left.
     if (!captured.fullList && !captured.layer?.listPage?.search) captured.noRoute = true;
     return captured;
+  }
+
+  // A board search was opened from the easy-reading list shown: the list, kept
+  // only for a PTT lost on that search (keepLost). The next list presented, the
+  // board's or this one again, lets it go (_enterList).
+  captureSearched() {
+    const captured = this.captureShownList();
+    return captured && Object.assign(captured, { jump: false, searched: true });
   }
 
   // The title of the gem directory on top of the stack (#325) when it is the
@@ -508,7 +517,7 @@ export class NavigationStack {
   // root (list_route.js), known from the board lists stacked over the
   // dashboard; the page keeps it as `listRoute`. A list whose chain is not
   // known (reached by PTT's own keys) is kept with no way back (#325).
-  _captureBoardListForMailbox(session) {
+  _captureShownBoardList(session) {
     const top = this._top();
     const route = top?.kind === PAGE.BOARD_LIST
       ? boardListRouteOf(this.stack.pages, this.captured, session._variant, top.board) : null;
@@ -516,7 +525,7 @@ export class NavigationStack {
     this._capture(PAGE.BOARD_LIST, board, () => StackListLayer.capture(this.core.view, 'board', session.listPage?.()));
     if (!this.pending) return null;
     this.pending.boardListVariant = session._variant;
-    return Object.assign(this.pending, { jump: true, toMailbox: true }, route && { listRoute: route });
+    return Object.assign(this.pending, { jump: true }, route && { listRoute: route });
   }
 
   // A route back to the page a jump left could not reach it (#325): PTT's
@@ -580,8 +589,42 @@ export class NavigationStack {
       level: mailbox.kind, board: top.board, left: mailbox.board, end: how => this.handoff === h && this._end(how),
       follow, reveal, finish, hint, cover
     });
-    h.notice = notice || null;
+    h.notice = notice ? i18n(notice) : null;
     h.start(() => h.bringFirst());
+    core.commentBar?.refresh();
+    return true;
+  }
+
+  // What the reader asked for from `captured`, the list shown (a jump by code,
+  // a board search), failed with PTT silent or on a screen its steps do not
+  // know (#495): the list stays shown in its own place, with the message
+  // `notice(refreshes)` gives (whether a refresh can bring PTT back to it), as
+  // a page PTT did not follow. What the reader does next brings PTT back to it
+  // by its address or its route (Handoff.lost), and so does a Back to each page
+  // below. The other options are begin's. Returns whether it stays.
+  keepLost(captured, { present, notice, follow, reveal, finish, hint, cover }) {
+    const core = this.core;
+    if (!captured?.layer || this.pending !== captured || this.handoff) return false;
+    // None of its rows was read.
+    captured.layer.notOpened?.();
+    // The page the open was going to: a stand-in that goes when the handoff ends.
+    const left = { kind: PAGE.ARTICLE_LIST, board: captured.board, jumped: true, kept: true };
+    // A board list's route lands on it as on a page a jump left (landRoute).
+    if (captured.listRoute) captured.jumpBack = captured.listRoute;
+    else if (captured.noRoute || captured.kind === PAGE.BOARD_LIST) captured.jumpBack = NO_ROUTE_BACK;
+    this._enter(left, pending => pending === captured);
+    this._markRouted();
+    const revealed = this._revealIn(this.stack);
+    if (!revealed) {
+      this._discard();
+      return false;
+    }
+    present(revealed.layer, revealed.title, revealed.appBar);
+    const h = this.handoff = new Handoff(core, revealed, {
+      level: left.kind, board: revealedListBoard(revealed) || captured.board, left: left.board,
+      end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
+    });
+    h.start(() => h.lost(notice));
     core.commentBar?.refresh();
     return true;
   }
@@ -814,6 +857,7 @@ export class NavigationStack {
       else if (this.pending.landed) this.dropPending();
       return;
     }
+    if (this.pending?.searched) this.dropPending();
     // An article being opened from this list stays captured.
     if (this.pending?.jump || this.pending?.kind === PAGE.ARTICLE_LIST) return;
     const shown = this._listShown(board);
@@ -1086,7 +1130,29 @@ export class NavigationStack {
     // Fitting a list layer to a changed width renders it again. Where PTT's
     // selection is does not matter: the real list takes over from the layer
     // and moves it back (#127).
-    return lower?.layer.fitViewport() ? { page: target, ...lower } : null;
+    return lower?.layer.fitViewport() ? { page: target, ...lower, route: this._routeTo(stack.pages, n - 2) } : null;
+  }
+
+  // How PTT is brought to the page at `depth` of `pages`, `(onEnd) => started`
+  // as Handoff._way, when it has no address but PTT can be led to it: a board
+  // list or the user list by its route (list_route.js), search results by
+  // their board's list, on which their search runs again behind the layer
+  // (list_session repeat-layer-search). Null for any other page.
+  _routeTo(pages, depth) {
+    const page = pages[depth];
+    const lower = this.captured[depth];
+    const nav = this.core.aidNavigation;
+    if (page.address || page.jumpBack?.kind === NO_ROUTE_BACK.kind || !nav?.startBring) return null;
+    const route = page.kind === PAGE.BOARD_LIST
+      ? boardListRouteOf(pages.slice(0, depth + 1), this.captured, lower.boardListVariant, page.board)
+      : lower.listRoute?.kind === 'userList' ? lower.listRoute : null;
+    if (route) return onEnd => nav.startBring(homeAddress(), result => {
+      if (!result.ok) return onEnd(result);
+      if (!listRouter(this.core).run(route, onEnd)) onEnd({ ok: false, error: 'busy' });
+    });
+    if (page.kind !== PAGE.ARTICLE_LIST || !page.results || !lower.layer.listPage?.search) return null;
+    const address = articleListAddress(page.board);
+    return address && (onEnd => nav.startBring(address, onEnd));
   }
 
   // Whether a lower article list holds PTT's selection: the article now open,
@@ -1320,6 +1386,12 @@ export class NavigationStack {
   returnsToArticle() {
     const h = this.handoff;
     return !!h && h.level === PAGE.ARTICLE_LIST && h.target === PAGE.ARTICLE;
+  }
+
+  // The page shown is kept after an open PTT was lost on (keepLost), and PTT
+  // has not been brought back to it.
+  keepsLost() {
+    return !!this.handoff?.finds && this.handoff.stalled;
   }
 
   // Whether a Back is being answered (#120).

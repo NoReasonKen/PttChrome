@@ -860,7 +860,7 @@ describe("AidNavigation 返回", () => {
   test("a link to an article of the board whose list shows keeps that list as a live layer, its board the route back", () => {
     const h = withListRecord(makeHarness(), Object.assign({}, BEHIND, { board: "Gossiping" }));
     const left = { kind: "articleList", board: "Gossiping", layer: {} };
-    h.core.navigationStack = { captureList: () => left, notePost: vi.fn() };
+    h.core.navigationStack = { captureShownList: () => left, notePost: vi.fn() };
     h.core.articleGestures = { landJump: vi.fn() };
     h.termBuf.rowTexts = MAIN_MENU_SCREEN;
     h.nav.startExternal("1gIeu-3A", "Gossiping");
@@ -872,7 +872,7 @@ describe("AidNavigation 返回", () => {
 
   test("the same link with no live layer of the list: no way back, PTT's place in it has moved to the article", () => {
     const h = withListRecord(makeHarness(), Object.assign({}, BEHIND, { board: "Gossiping" }));
-    h.core.navigationStack = { captureList: () => null, notePost: vi.fn() };
+    h.core.navigationStack = { captureShownList: () => null, notePost: vi.fn() };
     h.termBuf.rowTexts = MAIN_MENU_SCREEN;
     h.nav.startExternal("1gIeu-3A", "Gossiping");
     settle(h.queue, facts("clean-list", { boardName: "gossiping" }));
@@ -1095,6 +1095,76 @@ describe("AidNavigation 返回", () => {
     expect(order.slice(-2)).toEqual([["land", left, origin], ["done", "articleAidJump", { uncover: true }]]);
   });
 
+  // PTT may answer late and be anywhere: the refresh opens the article by its code.
+  test("a jump PTT was lost on keeps the article held, and a refresh opens it again by its code", () => {
+    const h = makeHarness({ listAnchor: LIST_ANCHOR });
+    presentArticle(h);
+    h.nav.start("1gIeu-3A", "Android");
+    answerOriginInfo(h.queue, ORIGIN);
+    vi.advanceTimersByTime(SILENCE_MS);
+    expect(h.nav.active).toBe(false);
+    expect(h.core.articleHold.hold).toHaveBeenCalledTimes(1);
+    h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+    h.termBuf.pageState = 1;
+    const sent = h.sent.length;
+    expect(h.nav.retryRecovery()).toBe(true);
+    expect(h.sent.slice(sent)).toEqual(["sC_Chat\r\f"]);
+  });
+
+  test("once its hold is over, nothing of the lost jump is left to refresh", () => {
+    const h = makeHarness({ listAnchor: LIST_ANCHOR });
+    presentArticle(h);
+    h.nav.start("1gIeu-3A", "Android");
+    answerOriginInfo(h.queue, ORIGIN);
+    vi.advanceTimersByTime(SILENCE_MS);
+    h.nav.recoverBy(null);
+    expect(h.nav.retryRecovery()).toBe(false);
+  });
+
+  // A code without a board (#495): the reader chooses the board first, on
+  // PTT's own prompt, which leaves the article.
+  describe("a jump to a board the reader chooses, started from the article", () => {
+    const choose = () => {
+      const h = makeHarness({ articleBoard: "C_Chat" });
+      presentArticle(h);
+      h.core.conn = { isConnected: true };
+      h.nav.findLocalPostAid = () => ({ board: "C_Chat", aid: ORIGIN });
+      const token = h.nav.preparePicked("1gIeu-3A");
+      h.termBuf.pageState = 2;
+      return { h, token };
+    };
+    const refreshes = h => {
+      h.termBuf.rowTexts = MAIN_MENU_SCREEN;
+      h.termBuf.pageState = 1;
+      const sent = h.sent.length;
+      expect(h.nav.retryRecovery()).toBe(true);
+      expect(h.sent.slice(sent)).toEqual(["sC_Chat\r\f"]);
+    };
+
+    test("PTT lost on the jump: the article stays held, and a refresh opens it again", () => {
+      const { h, token } = choose();
+      h.nav.continuePicked(token, "Android");
+      vi.advanceTimersByTime(SILENCE_MS);
+      expect(h.nav.active).toBe(false);
+      expect(h.core.articleHold.hold).toHaveBeenCalledTimes(1);
+      refreshes(h);
+    });
+
+    test("PTT lost on the board's name: the article stays held, and a refresh opens it again", () => {
+      const { h, token } = choose();
+      expect(h.nav.losePicked(token)).toBe(true);
+      expect(h.core.articleHold.hold).toHaveBeenCalledTimes(1);
+      expect(h.core.articleHold.hold.mock.calls[0][0]).toMatchObject({ message: "aidBoardChoice_unanswered" });
+      refreshes(h);
+    });
+
+    test("PTT answered, and there is no such board: nothing is held", () => {
+      const { h, token } = choose();
+      h.nav.endPicked(token, false);
+      expect(h.core.articleHold.hold).not.toHaveBeenCalled();
+    });
+  });
+
   test("a failed jump drops the captured layer and releases its cover", () => {
     const h = makeHarness({ listAnchor: LIST_ANCHOR });
     const { left, order } = presentArticle(h);
@@ -1211,16 +1281,17 @@ describe("AidNavigation origin AID 錨點（/ 搜尋清單回不去的修法）"
     expect(h.backButton.label).toBe("#1gIeu-3A");
   });
 
-  test("Q 逾時 → 照樣跳（不算失敗），但不拿篩選序號當返回錨點", () => {
+  test("Q 沒有讀到代碼 → 照樣跳（不算失敗），但不拿篩選序號當返回錨點", () => {
     const h = makeHarness({ listAnchor: FILTERED_ANCHOR });
     h.nav.start("2AbCdEf0", "Gossiping");
     expect(h.sent[0]).toBe("Q");
-    vi.advanceTimersByTime(ASK_REDRAW_MS); // Q 自己沒有 \f → 要一次重畫
-    expect(h.sent[1]).toBe("\f");
-    vi.advanceTimersByTime(SILENCE_MS - ASK_REDRAW_MS); // PTT 一直沉默 → timeout
-    // 不可 _fail：跳文本身還有救，今日行為就是地板
+    // PTT 一直有回，只是沒有資訊框 → miss
+    for (let i = 0; i < 20 && h.sent.at(-1) !== " sGossiping\r\f"; ++i) {
+      settle(h.queue, facts("article"));
+      vi.advanceTimersByTime(ASK_REDRAW_MS);
+    }
     expect(h.nav.active).toBe(true);
-    expect(h.sent[2]).toBe(" sGossiping\r\f");
+    expect(h.sent.at(-1)).toBe(" sGossiping\r\f");
 
     settle(h.queue, facts("clean-list", { boardName: "Gossiping" }));
     settle(
@@ -1231,6 +1302,14 @@ describe("AidNavigation origin AID 錨點（/ 搜尋清單回不去的修法）"
     // 問不到 AID、也沒有文章 header 的看板 ⇒ 沒有返回（舊版會留一個「movie 第 3 篇」
     // 的序號錨點，那正是本 describe 開頭說的「回到別篇」）。
     expect(h.nav.canGoBack()).toBe(false);
+  });
+
+  test("Q 之後 PTT 完全沉默 → 跳文結束，不再送板跳", () => {
+    const h = makeHarness({ listAnchor: FILTERED_ANCHOR });
+    h.nav.start("2AbCdEf0", "Gossiping");
+    vi.advanceTimersByTime(SILENCE_MS);
+    expect(h.nav.active).toBe(false);
+    expect(h.sent).toEqual(["Q", "\f"]);
   });
 
   test("REGRESSION 關資訊框的鍵不可以是 \\f（Ctrl-L 根本送不到 handler）", () => {
@@ -1683,7 +1762,7 @@ describe("startExternal（deep link）", () => {
       const h = makeHarness();
       const left = { kind: "articleList", board: "Android", layer: {} };
       h.core.listSession.readingPosition = () => ({ kind: "list", board: "Android", mode: "plain", topNum: 1, cursorNum: 3 });
-      h.core.navigationStack = { pending: left, handingOff: false, captureList: () => left, jumpMissed: vi.fn(), notePost: vi.fn(), routeMissed: vi.fn() };
+      h.core.navigationStack = { pending: left, handingOff: false, captureShownList: () => left, jumpMissed: vi.fn(), notePost: vi.fn(), routeMissed: vi.fn() };
       h.core.articleGestures = { landJump: vi.fn(), keepMissed: vi.fn(() => true) };
       const ended = missed(h);
       h.termBuf.rowTexts = screen({ row0: "【板主:someone】     看板《Android》" });
@@ -1794,6 +1873,65 @@ describe("startExternal（deep link）", () => {
       expect(h.nav.active).toBe(false);
       expect(h.sent.at(-1)).not.toBe(" \f");
       expect(h.hints.at(-1)).toBe("AID 跳文失敗：找不到文章 #1gIeu-3A（已停在原生畫面）");
+    });
+  });
+
+  // PTT silent, or on a screen no step knows (#495): the page the jump was
+  // asked for on stays, and hears of it before PTT's screen can be drawn.
+  describe("PTT lost on a jump asked for on a list or the dashboard", () => {
+    const lostOn = ({ home = false, list = false, kept = true, connected = true, wait = 60000 } = {}) => {
+      const h = makeHarness({ pageState: 1, screenRows: MAIN_MENU_SCREEN });
+      const told = [];
+      const running = () => h.nav.active;
+      const left = { kind: "articleList", board: "Test", layer: {} };
+      Object.assign(h.core, {
+        mobile: true,
+        conn: { isConnected: connected },
+        homeDashboard: { state: { visible: home }, openFailed: (open, text) => told.push({ page: "home", text, running: running() }) },
+        navigationStack: { captureShownList: () => (list ? left : null), dropPending() {} },
+        articleGestures: {
+          keepLost: (page, notice) => kept && !!told.push({ page, text: notice(true), noWay: notice(false), running: running() }),
+          landJump: vi.fn()
+        }
+      });
+      const ended = [];
+      h.nav.startExternal("1gIeu-3A", "Android", r => ended.push(r));
+      vi.advanceTimersByTime(wait);
+      return { ...h, told, left, ended };
+    };
+
+    test("the dashboard stays, with its message", () => {
+      const h = lostOn({ home: true });
+      expect(h.told).toEqual([{ page: "home", text: i18n("aidJump_failedArticle").replace("{0}", "#1gIeu-3A"), running: true }]);
+      expect(h.hints.filter(t => /失敗|原生/.test(t))).toEqual([]);
+      expect(h.nav.active).toBe(false);
+      expect(h.ended).toEqual([expect.objectContaining({ ok: false })]);
+    });
+
+    test("the list stays, with a message that names a refresh only where one can bring PTT back", () => {
+      const h = lostOn({ list: true });
+      expect(h.told).toEqual([{
+        page: h.left, running: true,
+        text: i18n("aidJump_unanswered").replace("{0}", "#1gIeu-3A"),
+        noWay: i18n("aidJump_failed").replace("{0}", "#1gIeu-3A")
+      }]);
+      expect(h.hints.filter(t => /失敗|原生/.test(t))).toEqual([]);
+      expect(h.core.articleGestures.landJump).not.toHaveBeenCalled();
+      expect(h.ended).toEqual([expect.objectContaining({ ok: false })]);
+    });
+
+    test("a PTT that is slow but answering ends nothing", () => {
+      const h = lostOn({ list: true, wait: 4000 });
+      expect(h.told).toEqual([]);
+      expect(h.nav.active).toBe(true);
+    });
+
+    test("without a page to keep, or a connection, the jump ends as before", () => {
+      for (const h of [lostOn(), lostOn({ list: true, kept: false }), lostOn({ home: true, connected: false })]) {
+        expect(h.told).toEqual([]);
+        expect(h.hints.at(-1)).toMatch(/^AID 跳文失敗/);
+        expect(h.nav.active).toBe(false);
+      }
     });
   });
 

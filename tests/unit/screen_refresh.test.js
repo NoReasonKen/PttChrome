@@ -16,6 +16,7 @@ import { DEFAULT_PREFS } from "../../src/js/pref_storage";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { OWNER_ARTICLE_LIST } from "../../src/js/list_render_owner";
 import { UNSUPPORTED_REFRESH_HINT } from "../../src/js/unsupported_hint";
+import { stillLine } from "./helpers/ptt_line";
 
 const ROWS = 24;
 const frame = (rows, extra) => {
@@ -222,6 +223,7 @@ function makeCore(rows, { pageState = 2, extra = {} } = {}) {
       isCursorOnInputField: () => !!extra.inputField,
     },
     view: { flashListHint: (m) => hints.push(m), _articleBoard: extra.articleBoard },
+    pttLine: stillLine(),
     commandQueue: { enqueue: (cmd) => enqueued.push(cmd) },
     aidNavigation: { active: false, refresh: vi.fn(() => true) },
   };

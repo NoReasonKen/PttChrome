@@ -45,6 +45,7 @@ import { parseHelpMenuScreen, HelpMenuController } from "../../src/js/help_menu"
 import { HELP_FAV_PAGE1 } from "./fixtures/help_menu_rows";
 import { submitSearch } from "../../src/js/article_search";
 import { CommandQueue } from "../../src/js/command_queue";
+import { stillLine } from "./helpers/ptt_line";
 
 const LISTS = {
   "C_Chat（24 列，有《板名》）": {
@@ -134,6 +135,7 @@ describe("search condition limit notice", () => {
     rows[0] = "【板主:none】系列《Test》";
     rows[23] = " 系列文章 [←]離開 [→]閱讀";
     const core = {
+      pttLine: stillLine(),
       commandQueue: queue,
       buf: { rows: 24, cols: 80, cur_y: 5, getRowText: (row) => rows[row] },
     };

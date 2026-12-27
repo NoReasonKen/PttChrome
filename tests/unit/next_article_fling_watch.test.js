@@ -13,6 +13,7 @@ import {
   NEXT_ARTICLE_VEIL_ID,
 } from "../../src/js/next_article";
 import { keepShownList } from "./helpers/shown_list_fake";
+import { stillLine } from "./helpers/ptt_line";
 import mainCss from "../../src/css/main.css?raw";
 import { setupI18n } from "../../src/js/i18n";
 
@@ -72,6 +73,7 @@ function setup() {
   let settled = null;
   const starts = [];
   const core = {
+    pttLine: stillLine(),
     easyReading: {
       _enabled: true,
       _functionMode: false,

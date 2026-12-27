@@ -83,6 +83,12 @@ DeepLinkController.prototype = {
       this._hint(i18n('deepLink_heldList'), 4000, HINT_ERROR);
       return 'held';
     }
+    // A list kept after PTT was lost on an open (NavigationStack.keepLost):
+    // PTT is brought back to it first, and the jump starts from there.
+    if (this._core.navigationStack?.keepsLost?.()) {
+      this._core.navigationStack.remember({ opens: 'result', run: () => this._start(target, link) });
+      return 'leaving';
+    }
     if (this._afterPage(target, link) || this._afterHome(target, link)) return 'leaving';
     return this._dispatch(target, link) ? 'navigating' : this._hold(target);
   },

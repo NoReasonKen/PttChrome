@@ -8,3 +8,4 @@ tests/e2e/offline/mobile_article_switch_board.offline.spec.js
 tests/e2e/offline/mobile_board_search_hold.offline.spec.js
 tests/e2e/offline/mobile_entry_waits.offline.spec.js
 tests/e2e/offline/mobile_home_open_back.offline.spec.js
+tests/e2e/offline/mobile_search_waits.offline.spec.js

@@ -1672,6 +1672,14 @@ export class ArticleGestures {
     });
   }
 
+  // What the reader asked for from `left`, the list shown, failed with PTT
+  // silent or on an unknown screen (#495): it stays shown in its own place
+  // with the message of `notice` (NavigationStack.keepLost). Returns whether it stays.
+  keepLost(left, notice) {
+    if (!left || this.exitUnderlay || this.track || this.sendingBack) return false;
+    return this.stack.keepLost(left, { present: this._presentKept(PAGE.ARTICLE_LIST), notice, ...this._handoffParts() });
+  }
+
   // Shows a kept page of kind `level` in place of the page shown, which has
   // slid away under it at once.
   _presentKept(level) {

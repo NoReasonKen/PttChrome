@@ -775,6 +775,18 @@ export const en_US = {
   "searchModal_failed": {
     "message": "PTT did not open the search prompt; the keyword was not sent"
   },
+  "searchModal_unfinished": {
+    "message": "PTT did not answer, so the search did not finish; the list stays where it was"
+  },
+  "searchModal_unanswered": {
+    "message": "PTT did not answer, so the search did not finish; the list stays where it was. Refresh to retry"
+  },
+  "searchModal_boardFailed": {
+    "message": "Could not open {0}; the list stays where it was"
+  },
+  "searchModal_boardUnanswered": {
+    "message": "Could not open {0}; the list stays where it was. Refresh to retry"
+  },
   "searchModal_conditionLimit": {
     "message": "The search condition limit has been reached. Return to the full article list to start a new search."
   },
@@ -863,6 +875,9 @@ export const en_US = {
   },
   "aidBoardChoice_failed": {
     "message": "AID jump: could not switch to the chosen board"
+  },
+  "aidBoardChoice_unanswered": {
+    "message": "PTT did not answer. Refresh to return to the article"
   },
   "aidBoardChoice_reopenFailed": {
     "message": "Could not return to the article; stopped at the article list"
@@ -2040,6 +2055,7 @@ export const en_US = {
   "articleShortcutSearch_results": { "message": "Same-author search results. Back returns to the source article." },
   "articleShortcutSearch_empty": { "message": "No matching articles. Returned to the source article." },
   "articleShortcutSearch_failed": { "message": "Article search stopped because the current screen could not be verified." },
+  "articleShortcutSearch_unanswered": { "message": "PTT did not answer, so the search did not finish. Refresh to return to this article" },
   "articleShortcutSearch_missing": { "message": "The source article could not be verified or was deleted. Stopped safely without opening a replacement." },
   "articleShortcutSearch_recovered": { "message": "Search trail restored. Back retraces the search trail." },
   "articleShortcutSearch_recoveryInactive": { "message": "The search trail was not restored because the article or search could not be verified. Back works normally." },
@@ -2149,6 +2165,9 @@ export const en_US = {
   },
   "aidJump_failedArticle": {
     "message": "Could not jump to {0}"
+  },
+  "aidJump_returnFailed": {
+    "message": "Could not return to the article: "
   },
   "mobileToolbar_markReadChoice": {
     "message": "Read / unread settings…"

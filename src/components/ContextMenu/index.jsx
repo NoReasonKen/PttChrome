@@ -1521,7 +1521,7 @@ export const ContextMenu = ({ pttchrome }) => {
       if (!pickTarget) return new BoardSearchBridge(pttchrome, onUpdate);
       const nav = pttchrome.aidNavigation;
       const token = pickTarget.token;
-      return new BoardSearchBridge(pttchrome, onUpdate, {
+      const bridge = new BoardSearchBridge(pttchrome, onUpdate, {
         onCancel: {
           onDone: () => {
             if (!nav.reopenPicked(token))
@@ -1531,9 +1531,13 @@ export const ContextMenu = ({ pttchrome }) => {
                 HINT_ERROR,
               );
           },
-          onFail: (reason) => nav.endPicked(token, reason === "no-prompt"),
+          onFail: (reason) => {
+            if (!bridge.unanswered || !nav.losePicked(token))
+              nav.endPicked(token, reason === "no-prompt");
+          },
         },
       });
+      return bridge;
     },
     [pttchrome, pickTarget],
   );
@@ -1573,11 +1577,13 @@ export const ContextMenu = ({ pttchrome }) => {
               hint(i18n("aidBoardChoice_failed"), HINT_ERROR);
           },
           onFail: (reason) => {
+            if (bridge.unanswered && nav.losePicked(aidTarget.token)) return;
             nav.endPicked(aidTarget.token, reason === "no-prompt");
             hint(i18n("aidBoardChoice_failed"), HINT_ERROR);
           },
         };
         if (bridge && bridge.submit(value, cb)) return;
+        if (bridge?.unanswered && nav.losePicked(aidTarget.token)) return;
         // prompt 沒開出來 ⇒ 人還在文章裡：走一般的 AID 跳轉（s<板> 由它自己送）。
         nav.endPicked(aidTarget.token, true);
         openAidLink(pttchrome, aidTarget.aid, value);
