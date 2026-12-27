@@ -1,4 +1,5 @@
 # What the App Bar and the bottom toolbar show for each page.
+src/js/app_bar_scroll_top.js
 src/js/mobile_app_bar.js
 src/js/mobile_toolbar.js
 

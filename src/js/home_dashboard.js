@@ -376,17 +376,18 @@ export function withFavPageUnread(boards, entries) {
 // 首頁紀錄：{ kind:'home', key, offset, scrollTop }。key ＝ 視窗頂端那張卡片
 // （'board:<板>'／'recent:<板>'），offset ＝ 它的上緣離面板上緣幾 px。只存身分＋列錨：
 // 清單更新後順序、張數會變，視窗寬度不同時一列放幾張也不同，像素對不上。
-const ANCHOR_SELECTOR = '[data-home-board], [data-home-recent]';
+// A row of another tab of the main view (main_view.js) is held the same way, as 'row:<id>'.
+const ANCHOR_ATTRS = { board: 'data-home-board', recent: 'data-home-recent', row: 'data-main-view-row' };
+const ANCHOR_SELECTOR = Object.values(ANCHOR_ATTRS).map(attr => '[' + attr + ']').join(', ');
 
 function anchorKeyOf(el) {
-  const b = el.getAttribute('data-home-board');
-  if (b != null) return 'board:' + b;
-  return 'recent:' + el.getAttribute('data-home-recent');
+  const kind = Object.keys(ANCHOR_ATTRS).find(kind => el.hasAttribute(ANCHOR_ATTRS[kind]));
+  return kind + ':' + el.getAttribute(ANCHOR_ATTRS[kind]);
 }
 
 function anchorSelector(key) {
   const i = key.indexOf(':');
-  const attr = key.slice(0, i) === 'board' ? 'data-home-board' : 'data-home-recent';
+  const attr = ANCHOR_ATTRS[key.slice(0, i)];
   const v = key.slice(i + 1);
   const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(v) : v.replace(/["\\]/g, '\\$&');
   return '[' + attr + '="' + esc + '"]';
@@ -845,7 +846,9 @@ HomeDashboard.prototype = {
   // (term_view.onTextInput).
   refuseText: function(text, what) {
     if (!this.ownsInput()) return false;
-    this._refuse(what === 'paste' ? unsupportedPasteHint('首頁') : unsupportedTextHint('首頁'));
+    const tab = this._core.mainView?.shownTab;
+    const page = tab && tab.id !== 'home' ? i18n(tab.title) : '首頁';
+    this._refuse(what === 'paste' ? unsupportedPasteHint(page) : unsupportedTextHint(page));
     return true;
   },
 
@@ -1563,11 +1566,9 @@ HomeDashboard.prototype = {
   }
 };
 
-// 滑鼠入口（App 掛在 window 的 mouse_*）要放過面板：點面板不是點終端機。
+// The real dashboard's id. 滑鼠入口（App 掛在 window 的 mouse_*）要放過面板：點面板不是點終端機
+// （main_view.js#isMainViewTarget）。
 export const HOME_DASHBOARD_ID = 'homeDashboard';
-export function isHomeDashboardTarget(el) {
-  return !!(el && el.closest && el.closest('#' + HOME_DASHBOARD_ID));
-}
 
 // 面板上維持瀏覽器原生右鍵選單的目標：連結與文字輸入（複製連結、貼上、拼字檢查要靠它）。
 // 與預覽圖的放行同一個精神（preview_targets.js#NATIVE_MENU_SELECTOR）。

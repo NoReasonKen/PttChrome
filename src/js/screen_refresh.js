@@ -161,6 +161,9 @@ ScreenRefresh.prototype = {
   // 現在這個畫面能不能重整（F5 攔不攔、工具列顯不顯示按鈕）。
   target: function() {
     const core = this._core;
+    // A tab of the main view that PTT is not behind (#596) is refreshed by itself,
+    // also before PTT has followed a Back to it, and without a connection.
+    if (this.shownTab()) return { kind: 'main-view-tab' };
     // Disconnected, a refresh is the reader's way back to PTT once the
     // connection alert was closed: refresh() reconnects (#469).
     if (!core.conn || !core.conn.isConnected) return core.alertClosedOffline ? { kind: 'reconnect' } : null;
@@ -177,6 +180,14 @@ ScreenRefresh.prototype = {
     return refreshTargetOf(core);
   },
 
+  // The main view's tab a refresh acts on, or null. Not under the connection alert,
+  // where a refresh key stays the browser's.
+  shownTab: function() {
+    const core = this._core;
+    if (!core.conn?.isConnected && !core.alertClosedOffline) return null;
+    return core.mainView?.refreshTarget() || null;
+  },
+
   // Whether the screen's top is what the reader sees at scrollTop 0. False on
   // an easy-reading list whose rows above the first held one are still to be
   // read in (#278): a pull there is the reader reaching for them, not a
@@ -191,6 +202,7 @@ ScreenRefresh.prototype = {
 
   // 還要等幾毫秒才能再重整（0 ＝現在就可以）。與 refresh() 的冷卻判斷同一個式子。
   cooldownLeftMs: function() {
+    if (this.shownTab()) return 0;
     return refreshCooldownLeftMs(
       this._lastAt,
       this._now(),
@@ -208,10 +220,24 @@ ScreenRefresh.prototype = {
     };
   },
 
+  // The cooldown the reader sees may have changed with the page shown.
+  noteCooldown: function() {
+    const left = this.cooldownLeftMs();
+    this._listeners.forEach(function(fn) {
+      fn(left);
+    });
+  },
+
   // 回 true ＝這次請求歸我們（呼叫端吞掉 F5）；false ＝這個畫面不支援，交還原生。
   // 冷卻中／線路忙碌也回 true：使用者是要重整這個畫面，不該變成整頁重新載入。
   refresh: function(source) {
     const core = this._core;
+    const tab = this.shownTab();
+    if (tab) {
+      toolbarDiag(core, 'refresh', { source: source || null, kind: 'main-view-tab', outcome: 'dispatched' });
+      tab.refresh(source);
+      return true;
+    }
     // After the reader closed the connection alert, a refresh reconnects
     // (#469); the page shown stays until the login.
     if (core.reconnectForReader && core.reconnectForReader()) {
@@ -284,10 +310,7 @@ ScreenRefresh.prototype = {
       if (target.kind === 'article-list' || target.kind === 'board-list')
         core.navigationStack?.spend('refresh', target.kind === 'board-list' ? 'board' : 'article');
       this._lastAt = this._now();
-      const next = this.cooldownLeftMs();
-      this._listeners.forEach(function(fn) {
-        fn(next);
-      });
+      this.noteCooldown();
     }
     return true;
   },

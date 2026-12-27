@@ -92,7 +92,8 @@ import { ImageUploadController, isUploadLayerTarget } from './image_upload_contr
 import { ImageViewer } from './image_viewer';
 import { ArticleGestures } from './article_gestures';
 import { NavigationStack } from './navigation_stack';
-import { HomeDashboard, isHomeDashboardTarget } from './home_dashboard';
+import { HomeDashboard } from './home_dashboard';
+import { MainView, isMainViewTarget } from './main_view';
 import { MessageInbox, isMessageInboxTarget } from './message_inbox';
 import { NewComments } from './new_comments';
 import { SplitReader, isSplitReaderTarget } from './split_reader';
@@ -374,6 +375,8 @@ export const App = function() {
   // 首頁儀表板（主功能表上的我的最愛／最近看板面板，home_dashboard.js）。要在 inputArea 之後
   // （聽 #t 的按鍵收起面板），screenSettled 監聽也排在 deep link／斷線回到原處之後。
   this.homeDashboard = new HomeDashboard(this);
+  // The main view's tabs (主畫面, main_view.js), the dashboard first.
+  this.mainView = new MainView(this);
   // The list the reader saw, which the split reader and the next article follow (#361).
   this.shownList = new ShownList(this);
   // 寬螢幕雙欄閱讀（讀文章時左邊空白列出剛才的文章列表，split_reader.js）。
@@ -462,6 +465,14 @@ export const App = function() {
   });
   // 首頁儀表板收起／出現不一定伴隨 settle（打字收起是 keydown）：工具列的「重整」跟著它。
   this.homeDashboard.onChange(() => this._refreshScreenContext());
+  // So does another tab of the main view, which has a refresh of its own.
+  let shownTab = this.mainView.state.shown;
+  this.mainView.onChange(({ shown }) => {
+    if (shown === shownTab) return;
+    shownTab = shown;
+    this._refreshScreenContext();
+    this.screenRefresh?.noteCooldown();
+  });
   //   _busy           ：手機 App Bar 的等待進度條（mobile_busy.js），唯一寫入點 _busyEvent。
   this._busy = BUSY_IDLE;
   this._busyListeners = new Set();
@@ -2737,10 +2748,10 @@ App.prototype.checkClass = function(cn) {
 // **capture** listener，浮層自己 stopPropagation 也攔不到 —— 少了這道，點面板的
 // 「插入」會順便在 PTT 上送出一次滑鼠動作、面板裡滾動會變成 PTT 翻頁。
 App.prototype._onUploadLayer = function(e) {
-  // 首頁儀表板、雙欄閱讀的左欄、文章工具側欄、文末的下一篇標題卡同理：點／捲面板不是點終端機（放過去會被當成滑鼠瀏覽送鍵）。
+  // 主畫面（首頁儀表板）、雙欄閱讀的左欄、文章工具側欄、文末的下一篇標題卡同理：點／捲面板不是點終端機（放過去會被當成滑鼠瀏覽送鍵）。
   const t = e && e.target;
   return (
-    isUploadLayerTarget(t) || isHomeDashboardTarget(t) || isSplitReaderTarget(t) || isArticleToolsTarget(t) ||
+    isUploadLayerTarget(t) || isMainViewTarget(t) || isSplitReaderTarget(t) || isArticleToolsTarget(t) ||
     isCommentBarTarget(t) || isMessageInboxTarget(t) || isNextArticleTarget(t) || isResumeToastTarget(t)
   );
 };

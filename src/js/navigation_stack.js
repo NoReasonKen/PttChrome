@@ -1470,6 +1470,8 @@ export class NavigationStack {
     const h = this.handoff;
     if (!h) return false;
     if (h.cancelOpen('back')) return true;
+    // On the main view it shows the first tab (#596); PTT goes on to its menu.
+    if (this.core.mainView?.back()) return true;
     h.forget('back');
     // The dark fallback waits for whatever PTT shows; nothing is known below.
     const next = h.lastLeg().target && backPastRevealed(this.stack);

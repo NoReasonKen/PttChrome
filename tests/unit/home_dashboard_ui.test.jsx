@@ -5,17 +5,19 @@
 //  1. 只照 homeDashboard.state 畫：不可見就不畫；卡片、未讀標記、狀態文字、新信、最近看板；
 //  2. 點卡片／最近看板 → openBoard，「更新」→ fetchFavorites，新信 → openMail；沒有切回原生畫面的按鈕（#191）；
 //  3. mousedown preventDefault（不搶 #t 焦點 ⇒ 打字照常送 PTT）、滑鼠事件不外洩到 window；
-//  4. #homeDashboard 被 App 的滑鼠入口認得（isHomeDashboardTarget），滾輪才不會變成翻頁；
+//  4. #homeDashboard 被 App 的滑鼠入口認得（isMainViewTarget），滾輪才不會變成翻頁；
 //  5. 捲動位置是閱讀紀錄的 home 紀錄：點看板離開、回來時捲回同一張卡片（真版面量）。
 import { render, fireEvent, act } from "@testing-library/react";
 import { HomeDashboard } from "../../src/components/HomeDashboard";
 import {
-  isHomeDashboardTarget,
   HOME_DASHBOARD_ID,
   HomeDashboard as HomeController,
   homeAnchorOf,
   applyHomeAnchor,
 } from "../../src/js/home_dashboard";
+import { MainView } from "../../src/components/MainView";
+import { MobileAppBar } from "../../src/components/MobileAppBar";
+import { MainView as MainViewController, isMainViewTarget } from "../../src/js/main_view";
 import { recordFor } from "../../src/js/reading_record";
 import { setupI18n, i18n } from "../../src/js/i18n";
 
@@ -165,12 +167,12 @@ test("mousedown 不搶焦點、滑鼠事件不外洩到 window", () => {
   }
 });
 
-test("isHomeDashboardTarget：面板裡的節點才算", () => {
+test("isMainViewTarget：面板裡的節點才算", () => {
   const home = fakeHome({ boards: [{ name: "C_Chat", desc: "", unread: false }] });
   render(<HomeDashboard pttchrome={{ homeDashboard: home }} />);
-  expect(isHomeDashboardTarget(q("[data-home-board]"))).toBe(true);
-  expect(isHomeDashboardTarget(document.body)).toBe(false);
-  expect(isHomeDashboardTarget(null)).toBe(false);
+  expect(isMainViewTarget(q("[data-home-board]"))).toBe(true);
+  expect(isMainViewTarget(document.body)).toBe(false);
+  expect(isMainViewTarget(null)).toBe(false);
 });
 
 test("手機：讓開 App Bar 與底部工具列，不顯示桌機打字提示", () => {
@@ -336,4 +338,160 @@ test("新信閃動由 data-new-mail 驅動；CSS 有 reduced-motion 時關動畫
   expect(reduced).toMatch(/\.homeMail\[data-new-mail\][^}]*animation:\s*none/);
   expect(reduced).toMatch(/background:\s*#d71f1f/);
   expect(reduced).not.toMatch(/box-shadow|border/);
+});
+
+// ── The main view (#596): the dashboard is its first tab ─────────────────────
+const NEWS_ROWS = Array.from({ length: 80 }, (_, i) => i + 1);
+const News = () => (
+  <div>
+    {NEWS_ROWS.map((n) => (
+      <p key={n} data-main-view-row={n} style={{ height: 40, margin: 0 }}>
+        {n}
+      </p>
+    ))}
+  </div>
+);
+function realMainView({ mobile, tabs = [] }) {
+  const real = realHome();
+  const { core } = real;
+  Object.assign(core, {
+    mobile,
+    onMobileChange: () => () => {},
+    onScreenContextChange: () => () => {},
+    onBusyChange: () => () => {},
+  });
+  core.mainView = new MainViewController(core);
+  tabs.forEach((tab) => core.mainView.register(tab));
+  act(() => real.home._set({ boards: manyBoards(1, 6), savedAt: 0 }));
+  const drawn = render(
+    <>
+      <MainView pttchrome={core} />
+      <MobileAppBar pttchrome={core} />
+    </>,
+  );
+  real.show(menuFrame());
+  return { ...real, ...drawn, mainView: core.mainView };
+}
+const newsTab = (more) => ({ id: "news", title: "home_recents", icon: "M0 0h24v24H0z", View: News, refresh: () => true, ...more });
+const newsPage = () => q('[data-main-view-page="news"]');
+const strip = () => q(".mainViewTabs");
+const onScreen = (el) => {
+  const r = el.getBoundingClientRect();
+  return getComputedStyle(el).visibility === "visible" && r.left < window.innerWidth && r.right > 0;
+};
+
+test.each([true, false])("the main view with the dashboard alone is the dashboard, unchanged (mobile: %s)", (mobile) => {
+  const { core, container } = realMainView({ mobile });
+  const drawn = container.querySelector(".homeDashboard").outerHTML;
+  const bare = render(<HomeDashboard pttchrome={core} />);
+  expect(drawn).toBe(bare.container.innerHTML);
+  expect(container.querySelectorAll(".mainViewTabs, .mainViewPage")).toHaveLength(0);
+  if (mobile) {
+    expect(q("#mobileAppBar .mobileAppBarText").innerHTML).toBe(
+      '<div class="mobileAppBarTitle" data-key="__title">' + i18n("home_title") + "</div>",
+    );
+  } else expect(root().getBoundingClientRect().top).toBe(0);
+});
+
+test("two tabs on the phone: the App Bar holds the strip, the current tab with its name, the other its icon", () => {
+  const { mainView } = realMainView({ mobile: true, tabs: [newsTab()] });
+  expect(strip().closest("#mobileAppBar")).not.toBeNull();
+  const bar = q("#mobileAppBar").getBoundingClientRect();
+  expect(bar.height).toBe(64);
+  const tabs = () => [...strip().querySelectorAll('[role="tab"]')];
+  expect(tabs().map((t) => [t.textContent, t.getAttribute("aria-label"), t.getAttribute("aria-selected")])).toEqual([
+    [i18n("home_title"), i18n("home_title"), "true"],
+    ["", i18n("home_recents"), "false"],
+  ]);
+  for (const tab of tabs()) {
+    expect(tab.querySelector("svg")).not.toBeNull();
+    const box = tab.getBoundingClientRect();
+    expect(box.width).toBeGreaterThanOrEqual(64);
+    expect(box.bottom).toBeLessThanOrEqual(bar.bottom);
+  }
+  fireEvent.click(tabs()[1]);
+  expect(mainView.state.shown).toBe("news");
+  expect(tabs().map((t) => t.textContent)).toEqual(["", i18n("home_recents")]);
+});
+
+test("the tab beside the shown one is off the screen and inert, and has the dashboard's box", async () => {
+  const { mainView } = realMainView({ mobile: true, tabs: [newsTab()] });
+  const box = root().getBoundingClientRect();
+  expect([onScreen(root()), onScreen(newsPage())]).toEqual([true, false]);
+  expect([root().inert, newsPage().inert]).toEqual([false, true]);
+  act(() => void mainView.switchTo("news"));
+  await vi.waitFor(() => expect(onScreen(root())).toBe(false));
+  expect([root().inert, newsPage().inert]).toEqual([true, false]);
+  const { left, top, right, bottom } = newsPage().getBoundingClientRect();
+  expect([left, top, right, bottom]).toEqual([box.left, box.top, box.right, box.bottom]);
+});
+
+test("each tab keeps its place, also while PTT is away from its main menu", async () => {
+  const { home, mainView, show } = realMainView({ mobile: true, tabs: [newsTab()] });
+  act(() => home._set({ boards: manyBoards(1, 300) }));
+  root().scrollTop = 500;
+  act(() => void mainView.switchTo("news"));
+  newsPage().scrollTop = 700;
+  act(() => void mainView.switchTo("home"));
+  expect(root().scrollTop).toBe(500);
+  act(() => void mainView.switchTo("news"));
+  show(listFrame());
+  expect(onScreen(newsPage())).toBe(false);
+  expect(newsPage().inert).toBe(true);
+  show(menuFrame());
+  await vi.waitFor(() => expect(onScreen(newsPage())).toBe(true));
+  expect(newsPage().scrollTop).toBe(700);
+});
+
+test("two tabs on a desktop: the strip is on top of the page, takes the title's place and switches at once", () => {
+  realMainView({ mobile: false, tabs: [newsTab()] });
+  expect(strip().closest("#mobileAppBar")).toBeNull();
+  const bar = strip().getBoundingClientRect();
+  expect([bar.top, bar.height]).toEqual([0, 64]);
+  expect(root().getBoundingClientRect().top).toBe(64);
+  expect(q(".homeTitle")).toBeNull();
+  fireEvent.click(strip().querySelectorAll('[role="tab"]')[1]);
+  expect([onScreen(root()), onScreen(newsPage())]).toEqual([false, true]);
+  expect(newsPage().getBoundingClientRect().left).toBe(0);
+});
+
+test("a click on another tab's page or on the strip stays in the main view and leaves the focus", () => {
+  realMainView({ mobile: false, tabs: [newsTab()] });
+  const seen = [];
+  const spy = (e) => seen.push(e.type);
+  const types = ["mousedown", "mouseup", "click"];
+  for (const t of types) window.addEventListener(t, spy);
+  try {
+    for (const el of [strip().querySelector("svg"), newsPage().querySelector("p")]) {
+      expect(fireEvent.mouseDown(el)).toBe(false);
+      fireEvent.mouseUp(el);
+      fireEvent.click(el);
+    }
+    expect(seen).toEqual([]);
+  } finally {
+    for (const t of types) window.removeEventListener(t, spy);
+  }
+});
+
+test("a row of another tab holds the reading position like a board's card", () => {
+  const { mainView } = realMainView({ mobile: true, tabs: [newsTab()] });
+  act(() => void mainView.switchTo("news"));
+  newsPage().scrollTop = 410;
+  const at = homeAnchorOf(newsPage());
+  expect(at).toMatchObject({ key: "row:11", offset: -10 });
+  newsPage().scrollTop = 0;
+  expect(applyHomeAnchor(newsPage(), at)).toBe(true);
+  expect(newsPage().scrollTop).toBe(410);
+});
+
+test("a tab is told when the reader comes to it: a switch, and the main view shown again with it", () => {
+  const entered = vi.fn();
+  const { mainView, show } = realMainView({ mobile: true, tabs: [newsTab({ entered })] });
+  expect(entered).toHaveBeenCalledTimes(0);
+  act(() => void mainView.switchTo("news"));
+  expect(entered).toHaveBeenCalledTimes(1);
+  show(listFrame());
+  expect(entered).toHaveBeenCalledTimes(1);
+  show(menuFrame());
+  expect(entered).toHaveBeenCalledTimes(2);
 });

@@ -60,7 +60,8 @@ goes on answering (`docs/easy-reading-list.md` 7b).
   search results, so refreshing such a screen returns to the full list.
 - Board list: the screens `classifyBoardListScreen` recognises. 即時熱門看板 and a class's 看板列表 draw the same screen and cannot be told apart, and `/` on
   即時熱門看板 is refused by a vmsg, so the second step's ⏎ closes the message; that refusal is what tells the refresh it is on 即時熱門看板 (see "即時熱門看板" below).
-- Home dashboard: `home_dashboard`'s `state.visible` (it recognises the main menu itself). It is checked first; while favorites are being fetched, a screen on the favorites list also counts as the home dashboard, so sending is blocked by the busy notice.
+- Another tab of the main view (#596, [home-dashboard.md](home-dashboard.md) "Main view"): `ScreenRefresh.shownTab`, checked before everything else. The tab refreshes itself: no keys to PTT, no busy check, no cooldown.
+- Home dashboard: `home_dashboard`'s `state.visible` (it recognises the main menu itself). It is checked before the screens below it; while favorites are being fetched, a screen on the favorites list also counts as the home dashboard, so sending is blocked by the busy notice.
 - Anything else (the native main menu once the panel is collapsed, the mailbox list, an open prompt, the editor…): not taken over. F5 goes back to the browser (while connected, beforeunload asks first),
   and the toolbar does not show 「重整」.
 - A list, home dashboard or article shown first from its live layer on Back, before PTT has caught up (`NavigationStack.refreshesRevealed`, [#124](https://github.com/NoReasonKen/PttChrome/issues/124)):

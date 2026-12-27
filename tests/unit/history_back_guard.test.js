@@ -796,6 +796,28 @@ describe("home dashboard", () => {
     expect(t.hints).toEqual([]);
   });
 
+  // The main view (#596): Back on a tab beside the first shows the first.
+  test("Back on another tab shows the first one, sends nothing and gives no hint; the next Back is the dashboard's", () => {
+    const t = atHome();
+    const tabs = ["home"];
+    t.app.mainView = { back: () => tabs.length > 0 && !!tabs.pop() };
+    t.activate();
+    t.back();
+    expect([t.keys, t.hints, tabs]).toEqual([[], [], []]);
+    t.settleForward(1);
+    t.back();
+    expect([t.keys, t.hints]).toEqual([[], [ESCAPE_HINT]]);
+  });
+
+  test("Back under a dialog leaves the tab where it is", () => {
+    const t = atHome();
+    t.app.mainView = { back: vi.fn(() => true) };
+    t.app.modalShown = true;
+    t.activate();
+    t.back();
+    expect(t.app.mainView.back).not.toHaveBeenCalled();
+  });
+
   test("the debug log names the home block", () => {
     const t = atHome();
     const logs = [];
