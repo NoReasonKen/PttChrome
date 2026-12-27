@@ -918,6 +918,9 @@
   "helpMenu_close": {
     "message": "離開"
   },
+  "helpMenu_noAnswer": {
+    "message": "PTT 沒有回應，操作說明未開啟，重新整理以更新畫面"
+  },
 
   // options nav
   "optionsDesc_general": {

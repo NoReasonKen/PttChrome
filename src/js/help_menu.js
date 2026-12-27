@@ -26,7 +26,11 @@
 // 認不出 ⇒ 原生：指紋任一要素失配、任一項目列解析不了、第一張不是第 1 頁 ⇒ 不接管。
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { SILENCE_MS, TICK_MS } from './ptt_line';
+import { whenAnswerLost } from './answer_wait';
+import { STEP_MAX_MS } from './command_queue';
 import { recordFor } from './reading_record';
+import { HINT_ERROR } from './status_hint';
+import { i18n } from './i18n';
 
 export const HELP_TITLE = '操作說明 (Help)';
 export const KEY_HOME = '\x1b[1~';
@@ -36,12 +40,12 @@ export const KEY_ENTER = '\r';
 export const KEY_QUIT = 'q';
 export const KEY_ANGEL = 'h';
 
-// 送了 PgDn 之後等下一頁的上限；逾時就只列已拿到的頁（不重送：PgDn 在最後一頁不會動）。
-export const FETCH_TIMEOUT_MS = 3000;
-// 送出執行／離開鍵之後，畫面還停在說明選單多久就放手（保持原生，不再彈出）。
-export const LEAVE_TIMEOUT_MS = 4000;
-// How long an easy-reading page is kept on screen waiting for the help menu
-// it asked for (expect()): past the asking command's own end.
+// Every wait for PTT here ends only on its silence (answer_wait.js; #446):
+// for the next page (only the pages read are listed, no resend: PgDn on the
+// last page moves nothing), for PTT to leave its help screen (PTT's own screen,
+// no sheet again), and for the help menu an easy-reading page asked for
+// (expect()). The last waits this much silence: past the asking command's own
+// end.
 export const HOLD_TIMEOUT_MS = SILENCE_MS + TICK_MS;
 // 佇列有別人的命令在途時，等多久再看一次。
 const WIRE_RETRY_MS = 150;
@@ -241,7 +245,6 @@ export function HelpMenuController(core, termBuf, opts) {
   const o = opts || {};
   this._send = o.send || ((bytes) => core && core.view && core.view._send(bytes));
   this._enabled = o.enabled || (() => helpMenuPopupEnabled(readValuesWithDefault()));
-  this._now = o.now || (() => Date.now());
   this._setTimeout = o.setTimeout || ((fn, ms) => setTimeout(fn, ms));
   this._clearTimeout = o.clearTimeout || ((t) => clearTimeout(t));
   // React 端（components/HelpMenu）訂閱：每次狀態變動呼叫一次，參數＝snapshot()。
@@ -263,7 +266,6 @@ HelpMenuController.prototype = {
     this._angel = false;
     this._fetchPage = 0;
     this._incomplete = false;
-    this._leavingAt = 0;
     this._bookmark = null;
     this._outcome = 'cancel';
     this._requester = null;
@@ -288,7 +290,7 @@ HelpMenuController.prototype = {
   // to the native screen, or when no help menu shows up in time.
   // The sheet opens now, empty (phase `loading`), as the search sheet opens at
   // its key: the rows fill in when PTT's help screen arrives. No help screen
-  // within HOLD_TIMEOUT_MS ⇒ the sheet closes and the page is let go.
+  // and PTT silent for HOLD_TIMEOUT_MS ⇒ the sheet closes and the page is let go.
   // requester: the page that asked. Optional members:
   //   resumeAfterHelp(listKept)  given the frame back when PTT left its help
   //                              screen (the lists; an article and home stay
@@ -303,22 +305,60 @@ HelpMenuController.prototype = {
     this.phase = 'loading';
     this._detachable = true;
     this._shown = true;
-    this._holdTimer = this._setTimeout(() => {
-      this._holdTimer = null;
+    this._cancelHold = this._waitForPtt(() => {
+      this._cancelHold = null;
       if (this.phase !== 'loading') return;
       // No help screen came: nothing was asked of it, so nothing is sent.
       this._log('loadTimeout', { shown: this._shown });
       const wasOpen = this._sheetOpen();
       this._reset();
-      if (wasOpen) this._emit();
-    }, HOLD_TIMEOUT_MS);
+      if (!wasOpen) return;
+      this._emit();
+      this._core.view?.flashListHint?.(i18n('helpMenu_noAnswer'), 4000, HINT_ERROR);
+    }, { ms: HOLD_TIMEOUT_MS, step: 'help' });
     this._log('loading', {});
     this._emit();
   },
 
+  // Returns a cancel; `fn` runs once PTT's answer is given up.
+  _waitForPtt: function(fn, opts) {
+    return whenAnswerLost(this._core.pttLine, fn, opts);
+  },
+
   _clearHoldTimer: function() {
-    if (this._holdTimer) this._clearTimeout(this._holdTimer);
-    this._holdTimer = null;
+    if (this._cancelHold) this._cancelHold();
+    this._cancelHold = null;
+  },
+
+  _clearFetchWait: function() {
+    if (this._cancelFetch) this._cancelFetch();
+    this._cancelFetch = null;
+  },
+
+  _clearLeaveWait: function() {
+    if (this._cancelLeave) this._cancelLeave();
+    this._cancelLeave = null;
+  },
+
+  // `q` or a pick is on its way. A visit over PTT's own screen (`leaving`):
+  // still on the help screen once PTT is given up ⇒ PTT's own screen, and no
+  // sheet again. A held page (`detaching`) is only logged: PTT's screen never
+  // replaces it for a PTT that is silent, and a late answer is taken as usual.
+  // noteScreen ends that hold only for a help screen PTT still sends.
+  _awaitLeave: function() {
+    this._leftAt = Date.now();
+    const lost = (name) => () => {
+      this._cancelLeave = null;
+      this._log(name, { phase: this.phase });
+    };
+    if (this.holding) {
+      this._cancelLeave = this._core.pttLine.whenSilent(lost('leaveUnanswered'), { step: 'help-leave' });
+      return;
+    }
+    this._cancelLeave = this._waitForPtt(() => {
+      lost('leaveStuck')();
+      this._toNative();
+    }, { step: 'help-leave' });
   },
 
   _releaseHold: function() {
@@ -342,10 +382,10 @@ HelpMenuController.prototype = {
   },
 
   _clearTimers: function() {
-    if (this._fetchTimer) this._clearTimeout(this._fetchTimer);
+    this._clearFetchWait();
+    this._clearLeaveWait();
     if (this._retryTimer) this._clearTimeout(this._retryTimer);
     if (this._pickTimer) this._clearTimeout(this._pickTimer);
-    this._fetchTimer = null;
     this._retryTimer = null;
     this._pickTimer = null;
   },
@@ -479,8 +519,10 @@ HelpMenuController.prototype = {
       return;
     }
     if (this.phase === 'native' || this.phase === 'detached') return;
-    if (this.phase === 'leaving' || this.phase === 'detaching') {
-      if (this._now() - this._leavingAt > LEAVE_TIMEOUT_MS) {
+    // Still on the help screen: PTT has not answered `q` or the pick yet.
+    if (this.phase === 'leaving') return;
+    if (this.phase === 'detaching') {
+      if (this.holding && Date.now() - this._leftAt >= STEP_MAX_MS) {
         this._log('leaveStuck', { phase: this.phase });
         this._toNative();
       }
@@ -532,8 +574,7 @@ HelpMenuController.prototype = {
     }
     if (this._fetchPage && parsed.page >= this._fetchPage) {
       this._fetchPage = 0;
-      if (this._fetchTimer) this._clearTimeout(this._fetchTimer);
-      this._fetchTimer = null;
+      this._clearFetchWait();
     }
     this._maybeFetch(parsed.page);
     this._maybeDetach();
@@ -565,15 +606,15 @@ HelpMenuController.prototype = {
       return;
     }
     this._fetchPage = currentPage + 1;
-    this._fetchTimer = this._setTimeout(() => {
-      this._fetchTimer = null;
+    this._cancelFetch = this._waitForPtt(() => {
+      this._cancelFetch = null;
       if (!this._fetchPage) return;
       this._log('fetchTimeout', { page: this._fetchPage });
       this._fetchPage = 0;
       this._incomplete = true;
       this._maybeDetach();
       this._emit();
-    }, FETCH_TIMEOUT_MS);
+    }, { step: 'help-page' });
     this._log('fetch', { page: this._fetchPage });
     this._send(KEY_PGDN);
   },
@@ -601,7 +642,7 @@ HelpMenuController.prototype = {
     this._clearTimers();
     this._fetchPage = 0;
     this.phase = 'detaching';
-    this._leavingAt = this._now();
+    this._awaitLeave();
     this._log('detach', { pages: this._pages.size, totalPages: this._totalPages, shown: this._shown });
     this._send(KEY_QUIT);
   },
@@ -613,6 +654,7 @@ HelpMenuController.prototype = {
     const bm = this._bookmark;
     const page = this._pageToResume();
     const pick = this._pick;
+    this._clearLeaveWait();
     this._bookmark = null;
     this._pick = null;
     this._log('detached', { shown: this._shown, pick: !!pick });
@@ -676,7 +718,7 @@ HelpMenuController.prototype = {
     this._fetchPage = 0;
     this.phase = 'leaving';
     this._shown = false;
-    this._leavingAt = this._now();
+    this._awaitLeave();
     // 閱讀紀錄：離開（q）回原處；執行某一項／小天使＝那個指令接手畫面。
     this._outcome = reason === 'close' ? 'cancel' : 'done';
     this._log('leave', { reason: reason });

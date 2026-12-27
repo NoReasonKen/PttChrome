@@ -24,6 +24,7 @@ import {
   KEY_DOWN,
 } from "../../src/js/help_menu";
 import { HELP_FAV_PAGE1, HELP_FAV_PAGE2 } from "./fixtures/help_menu_rows";
+import { PttLine } from "../../src/js/ptt_line";
 
 beforeAll(() => {
   setupI18n();
@@ -35,6 +36,7 @@ function setup({ mobile = false } = {}) {
   const pttchrome = {
     setModalOpen: (source, open) => modal.set(source, open),
     registerSheetDismiss: () => () => {},
+    pttLine: new PttLine(),
   };
   pttchrome.helpMenu = new HelpMenuController(pttchrome, null, {
     send: (b) => sent.push(b),

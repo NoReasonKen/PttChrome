@@ -113,11 +113,11 @@ test.describe('通知', () => {
   // inbox holds alice, bob, carol (carol newest), as the scenes' seed sends
   // them; PTT's screen starts as the scene's frame `from`; each key the app or
   // the reader sends that the scene recorded next makes PTT draw that frame
-  // 30 ms later. Any other key draws nothing, as for a key PTT ignores. The
-  // fence key x then proves nothing more went out and the terminal keeps focus.
+  // 30 ms later (`ms` changes it). Any other key draws nothing, as for a key
+  // PTT ignores. The fence key x then proves nothing more went out and the terminal keeps focus.
   // Easy reading is off: over the main menu it shows the home dashboard, which
   // refuses Ctrl+R (#191) as its article does (the last test below).
-  async function playScene(page, fx, from, senders = ['alice', 'bob', 'carol']) {
+  async function playScene(page, fx, from, senders = ['alice', 'bob', 'carol'], ms = 30) {
     await ptt.applyPrefs(page, { enableEasyReading: false });
     for (const id of senders) await feedBig5(page, waterball(id, `wb ${id}`));
     const at = fx.frames.findIndex((f) => f.name === from);
@@ -132,7 +132,7 @@ test.describe('通知', () => {
     for (let i = 1; i <= at; i++) drawn.push(fx.frames[i].bytes);
     await feedRaw(page, drawn.join(''));
     await page.evaluate(
-      ({ frames, at }) => {
+      ({ frames, at, ms }) => {
         let typed = '';
         window.__sentLog = [];
         window.__stubWSSent = (sent) => {
@@ -143,11 +143,11 @@ test.describe('通知', () => {
           else if (typed === next.keys) {
             typed = '';
             at++;
-            setTimeout(() => window.__app.onData(next.bytes), 30);
+            setTimeout(() => window.__app.onData(next.bytes), ms);
           }
         };
       },
-      { frames: fx.frames.map((f) => ({ keys: f.keys, bytes: f.bytes })), at }
+      { frames: fx.frames.map((f) => ({ keys: f.keys, bytes: f.bytes })), at, ms }
     );
   }
   // PTT drew `rows` (row number → text) and the reply sent `keys` and nothing more.
@@ -202,6 +202,21 @@ test.describe('通知', () => {
     },
   ];
   for (const { name, replies, full, header, prompt } of chatWindows) {
+    // #446: a slow PTT is not a failure; each key waits for its own answer.
+    test(`${name}: PTT taking 4 s for each answer: the reply still reaches its sender`, async ({ page }) => {
+      await playScene(page, replies, 'menu', undefined, 4000);
+      await tapReply(page, 'bob');
+      await expect.poll(() => page.evaluate(() => window.__sentLog.join('')), { timeout: 15000 }).toBe('\x12\t');
+      await waitScreenSettled(page, { 0: header('bob'), 22: prompt('bob') });
+    });
+
+    test(`${name}: PTT silent for longer than 4.5 s: no key follows its late answer`, async ({ page }) => {
+      await playScene(page, replies, 'menu', undefined, 6000);
+      await tapReply(page, 'bob');
+      await waitScreenSettled(page, { 0: header('carol') });
+      await expectReplyEnds(page, { 0: header('carol') }, '\x12');
+    });
+
     test(`${name}: an earlier sender is one Tab from the newest`, async ({ page }) => {
       await playScene(page, replies, 'menu');
       await tapReply(page, 'bob');

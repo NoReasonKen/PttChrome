@@ -116,6 +116,7 @@ function makeSession() {
     view: view,
     pttLine: stillLine(),
     commandQueue: queue,
+    pttLine: stillLine(),
     activeListSession: () => s,
   };
   s = new BoardListSession(core, view, termBuf, queue);
