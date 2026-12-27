@@ -135,10 +135,25 @@ inside `tests/e2e/offline/`, with no glob, traversal, or symlink escape. Live,
 recording, triage, and measurement projects are rejected.
 
 Staged changes to certain shared sources automatically add the offline specs
-that depend on them ([below](#source-to-spec-groups)). When a staged `src/js/` file
-matches no group, `verify:commit` prints a `No offline spec group covers: ...` warning
-(it does not fail or change the selection): add `--offline-spec` for the specs it
-affects, or add a group.
+that depend on them ([below](#source-to-spec-groups)).
+
+A staged script under `src/js/` that matches no group stops `verify:commit` before
+it runs or dispatches anything (`No offline spec group covers: ...`), until the author
+chooses one of these:
+
+- add the file to a group (best: it covers the next change too);
+- `--offline-spec <project>:<file>` for the specs the change can break;
+- `--check test:e2e:usage`, `--check test:e2e:offline` or one of its variants
+  (`test:e2e:offline:firefox` and the like);
+- `--no-offline-spec "<reason>"` when no screen test applies. The reason is printed
+  and saved in the receipt.
+
+Deleted files, files that are not scripts, and the message files
+(`src/js/en_US_messages.js`, `src/js/zh_TW_messages.js`) never stop it. While a merge
+is in progress, only files whose staged content differs from both sides count (such as
+a conflict resolved by hand): the other side's files never ask, and the branch's own
+were asked about at their commit.
+
 A staged non-script file under `tests/` (a fixture such as a `.json`) also
 selects every `tests/e2e/offline/*.offline.spec.js` that names its exact path, or the
 directory directly containing it, in a relative `require`/path literal, directly or
@@ -246,8 +261,10 @@ Successful validation writes a local receipt in this worktree's Git directory.
 The receipt records HEAD, the staged tree and where the tests ran (`where`, and for
 GitHub the run id and URL in `trial`), and is saved only if content stays unchanged
 through validation. The pre-commit hook retains file/credential guards
-and formatting, then requires a matching receipt. It does not run a second full
-unit suite. Any later content or HEAD change invalidates the receipt and requires
+and formatting (the file guard, `scripts/edit-guard.mjs --staged`, also refuses a
+new or renamed `.diff`, `.patch`, `.orig` or `.rej` file outside `.yarn/patches/`
+and `tests/`: keep such notes in the worktree's git dir), then requires a matching receipt. It does
+not run a second full unit suite. Any later content or HEAD change invalidates the receipt and requires
 validation again. A failed check removes the old receipt instead of allowing
 an earlier successful run to authorize the new commit.
 

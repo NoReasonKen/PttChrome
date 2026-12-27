@@ -184,16 +184,42 @@ export function stressPlanMessage(plan, cpu = stressCpu()) {
   return lines.join("\n");
 }
 
-// Staged src/js files that no group covers (they select no offline spec).
+// src/js files of texts only: no screen test is chosen for a changed message.
+const messageFiles = new Set(["src/js/en_US_messages.js", "src/js/zh_TW_messages.js"]);
+
+// The src/js scripts that no group covers (they select no offline spec).
 export function uncoveredSources(files, groups = loadOfflineSpecGroups()) {
-  return files.filter(file => file.startsWith("src/js/") && !groups.some(group => groupMatches(group, file)));
+  return files.filter(file => file.startsWith("src/js/") && scriptExtension.test(file) && !messageFiles.has(file) &&
+    !groups.some(group => groupMatches(group, file)));
 }
 
-export function uncoveredSourceWarning(files, groups = loadOfflineSpecGroups()) {
-  const uncovered = uncoveredSources(files, groups);
-  return uncovered.length
-    ? `No offline spec group covers: ${uncovered.join(", ")} - consider --offline-spec or a group in scripts/offline-spec-groups/`
-    : "";
+const screenCheck = /^test:e2e:(?:usage|offline(?::[\w-]+)?)$/;
+
+// The staged files the author answers for, deleted ones aside. While a merge is in progress, those
+// that differ from both sides (what the merge itself changed, such as a resolved conflict): the
+// other side's files are not the author's, and the branch's own were asked about at their commit.
+function authoredFiles(root) {
+  const stagedAgainst = commit => git(root, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d", "-z", commit)
+    .split("\0").filter(Boolean);
+  const ours = stagedAgainst("HEAD");
+  if (!fs.existsSync(path.resolve(root, git(root, "rev-parse", "--git-path", "MERGE_HEAD")))) return ours;
+  const notTheirs = new Set(stagedAgainst("MERGE_HEAD"));
+  return ours.filter(file => notTheirs.has(file));
+}
+
+// Stops a validation whose author chose no screen test for a source that selects none.
+// Deleted files have nothing left to test.
+function assertScreenTestChosen(root, checks, { offlineSpecs = [], noOfflineSpec }) {
+  if (offlineSpecs.length || noOfflineSpec || checks.some(check => screenCheck.test(check))) return;
+  const uncovered = uncoveredSources(authoredFiles(root));
+  if (!uncovered.length) return;
+  throw new Error([`No offline spec group covers: ${uncovered.join(", ")}`,
+    "Nothing ran. Choose one, then run again:",
+    "  - add the file to a group in scripts/offline-spec-groups/ and stage it (best: it covers the next change too)",
+    "  - --offline-spec <project>:<spec> for each spec the change can break",
+    "  - --check test:e2e:usage or --check test:e2e:offline",
+    '  - --no-offline-spec "<reason>" when no screen test applies (the reason is saved in the receipt)',
+  ].join("\n"));
 }
 
 // The owner is asked to walk on the phone only what a passing usage test walks first.
@@ -215,13 +241,19 @@ export function parseOptions(args) {
   const checks = [];
   const offlineSpecs = [];
   let where = "auto";
+  let noOfflineSpec;
   for (let index = 0; index < args.length; index += 2) {
     const value = args[index + 1];
+    if (args[index] === "--no-offline-spec" && !value) throw new Error('Use --no-offline-spec "<reason>" with a non-empty reason.');
     if (!value) throw new Error("Use --check <package-script> or --offline-spec <project>:<spec>.");
     if (args[index] === "--check") checks.push(value);
     else if (args[index] === "--where") {
       if (!["local", "github", "auto"].includes(value)) throw new Error("Use --where local, github or auto.");
       where = value;
+    }
+    else if (args[index] === "--no-offline-spec") {
+      noOfflineSpec = value.trim();
+      if (!noOfflineSpec || noOfflineSpec.startsWith("--")) throw new Error('Use --no-offline-spec "<reason>" with a non-empty reason.');
     }
     else if (args[index] === "--offline-spec") {
       const match = /^([^:]+):(.+)$/.exec(value);
@@ -229,7 +261,7 @@ export function parseOptions(args) {
       offlineSpecs.push({ project: match[1], spec: match[2] });
     } else throw new Error("Use --check <package-script> or --offline-spec <project>:<spec>.");
   }
-  return { checks, offlineSpecs, where };
+  return { checks, offlineSpecs, where, noOfflineSpec };
 }
 
 // Two git processes: a validation takes a snapshot before every step and after the last one.
@@ -463,6 +495,7 @@ function failureReport(root, { failed, skipped, late, stopped }) {
 // What a validation runs, wherever it runs: `onceSpecs` once, `plan.stressed` repeatedly.
 function selectCoverage(root, checks, options) {
   assertChecks(root, checks);
+  assertScreenTestChosen(root, checks, options);
   const plan = stressedOfflineSpecs(root);
   const touchedOverCap = plan.overCap.map(({ project, spec }) => ({ project, spec }));
   assertOfflineSpecs(root, [...plan.stressed, ...touchedOverCap]);
@@ -482,14 +515,14 @@ function prepareValidation(root, checks, run, options) {
   fs.rmSync(destination, { force: true });
   run(["lint-staged"]);
   const before = snapshot(root);
-  const files = stagedFiles(root);
-  for (const warning of [uncoveredSourceWarning(files), usageTestWarning(files)]) {
-    if (warning) console.warn(`Warning: ${warning}`);
-  }
+  const warning = usageTestWarning(stagedFiles(root));
+  if (warning) console.warn(`Warning: ${warning}`);
+  const { noOfflineSpec } = options;
+  if (noOfflineSpec) console.log(`No offline spec chosen: ${noOfflineSpec}`);
   if (onceSpecs.length) console.log(`Offline specs: ${onceSpecs.map(selectionKey).join(", ")}`);
   const stressMessage = stressPlanMessage(plan);
   if (stressMessage) console.log(stressMessage);
-  return { before, plan, onceSpecs };
+  return { before, plan, onceSpecs, noOfflineSpec };
 }
 
 export function validate(root, checks, run = args => execute(root, args), options = {}) {
@@ -538,13 +571,13 @@ function assertUnchanged(root, before) {
   }
 }
 
-function saveReceipt(root, checks, { before, plan, onceSpecs }, origin, cpu) {
+function saveReceipt(root, checks, { before, plan, onceSpecs, noOfflineSpec }, origin, cpu) {
   const destination = receiptPath(root);
   const offlineSpecs = [...onceSpecs, ...plan.stressed.map(({ project, spec }) => ({ project, spec }))];
   const stressedSpecs = plan.stressed.map(({ project, spec }) =>
     ({ project, spec, repeatEach: specStress.repeatEach, workers: specStress.workers, cpu }));
   assertUnchanged(root, before);
-  const receipt = { schemaVersion: 1, ...before, unitPassed: true, checks, offlineSpecs, stressedSpecs, ...origin,
+  const receipt = { schemaVersion: 1, ...before, unitPassed: true, checks, offlineSpecs, stressedSpecs, ...origin, noOfflineSpec,
     completedAt: new Date().toISOString() };
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const temporary = `${destination}.${process.pid}.tmp`;
