@@ -125,7 +125,7 @@ test.describe('read-state choice on the desktop article list', () => {
   test('W: the cursor article and everything above it end read, the rest unread', async ({ page }) => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(102);
+    await expect.poll(() => selectedNum(page)).toBe(2);
     await markSent(page);
     await page.keyboard.press('v');
     await waitForModalSettled(page);
@@ -134,11 +134,11 @@ test.describe('read-state choice on the desktop article list', () => {
     await settled(page);
     const sent = await sentSinceMark(page);
     // PTT's cursor goes to the article first; the answer follows the prompt.
-    expect(sent.indexOf('102\r')).toBeLessThan(sent.indexOf('v'));
+    expect(sent.indexOf('2\r')).toBeLessThan(sent.indexOf('v'));
     expect(sent.indexOf('v')).toBeLessThan(sent.indexOf('w\r'));
     expect(sent).not.toContain('vw\r');
     expect((await serverState(page)).unread).toEqual(['1gIeu-3C', '1gIeu-3D']);
-    expect(await selectedNum(page)).toBe(102);
+    expect(await selectedNum(page)).toBe(2);
   });
 
   test('right-click 設為全部已讀 stays a direct entrance: no sheet, same two steps', async ({ page }) => {

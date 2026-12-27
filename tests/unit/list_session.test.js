@@ -561,30 +561,53 @@ describe("transitionListSession (full table)", () => {
   // a revealed layer takes over as from any landing, and with nothing held
   // the list starts from the page before.
   test("a page of ★ rows only", () => {
-    const pinned = extra => settle("clean-list", { hasNumberedRow: false, pinnedOnly: true, engageEligible: true, ...extra });
+    const pinned = extra => settle("clean-list", { hasNumberedRow: false, pinnedOnly: true, shortPage: true, engageEligible: true, ...extra });
     const held = { holdsRows: true };
     T("active", pinned(held), "active", []);
-    T("active", pinned({ ...held, boardNameMatch: false }), "functionMode", ["page-before"]);
-    T("idle", pinned({ boardNameMatch: false }), "functionMode", ["page-before"]);
+    T("active", pinned({ ...held, boardNameMatch: false }), "functionMode", ["first-page"]);
+    T("idle", pinned({ boardNameMatch: false }), "functionMode", ["first-page"]);
     T("idle", pinned({ boardNameMatch: false, engageEligible: false }), "idle", []);
     for (const state of ["functionMode", "suspended"]) {
       T(state, pinned(held), "active", ["resume-in-place"]);
       T(state, pinned({ ...held, keepsLayer: true }), "active", ["resume-layer"]);
-      T(state, pinned({ keepsLayer: true, layerResultsLeft: true, layerSearch: null }), "functionMode", ["drop-search-context", "page-before"]);
-      T(state, pinned(), "functionMode", ["page-before"]);
-      T(state, pinned({ ...held, boardNameMatch: false }), "functionMode", ["page-before"]);
+      T(state, pinned({ keepsLayer: true, layerResultsLeft: true, layerSearch: null }), "functionMode", ["drop-search-context", "first-page"]);
+      T(state, pinned(), "functionMode", ["first-page"]);
+      T(state, pinned({ ...held, boardNameMatch: false }), "functionMode", ["first-page"]);
       T(state, pinned({ ...held, pageHeld: true }), state === "suspended" ? "suspended" : "active", state === "suspended" ? [] : ["resume-in-place"]);
     }
     // Another sequence's command on the wire: no key goes in between.
     for (const state of ["idle", "active", "functionMode", "suspended"])
       T(state, pinned({ boardNameMatch: false, inFlightKind: "aid-search" }), state, []);
     // The page before is on its way.
-    T("functionMode", pinned({ holdReason: "page-before" }), "functionMode", []);
-    T("functionMode", settle("clean-list", { holdReason: "page-before" }), "functionMode", []);
+    T("functionMode", pinned({ holdReason: "first-page" }), "functionMode", []);
+    T("functionMode", settle("clean-list", { holdReason: "first-page" }), "functionMode", []);
     const probe = extra => ({ ...pinned(extra), type: "resume-probe", holdReason: "passthrough" });
     T("functionMode", probe(held), "active", ["resume-in-place"]);
     T("functionMode", probe({ ...held, keepsLayer: true }), "active", ["resume-layer"]);
-    T("functionMode", probe({ boardNameMatch: false }), "functionMode", ["page-before"]);
+    T("functionMode", probe({ boardNameMatch: false }), "functionMode", ["first-page"]);
+  });
+
+  // PTT's page is shorter than the screen (#569): the list does not start from
+  // it where it would seed or rebuild.
+  test("a short page: a fresh list reads the page before first", () => {
+    const short = extra => settle("clean-list", { shortPage: true, engageEligible: true, boardNameMatch: false, ...extra });
+    T("idle", short(), "functionMode", ["first-page"]);
+    T("active", short(), "functionMode", ["first-page"]);
+    T("functionMode", short(), "functionMode", ["first-page"]);
+    T("suspended", short(), "functionMode", ["first-page"]);
+    T("functionMode", { ...short(), type: "resume-probe", holdReason: "passthrough" }, "functionMode", ["first-page"]);
+    // Rows held stay as they are.
+    T("suspended", short({ boardNameMatch: true, landedNumInBuffer: true, holdsRows: true }), "active", ["resume-in-place"]);
+    // The command that opened the board from a board list is still on the line.
+    T("idle", short({ inFlightKind: "brd-open-board" }), "functionMode", ["first-page"]);
+    // Another owner's command: the list starts from what PTT shows.
+    for (const [state, kind] of [["idle", "aid-search"], ["functionMode", "aid-search"]]) {
+      const landing = transitionListSession(state, short({ inFlightKind: kind }));
+      expect(landing).toEqual(transitionListSession(state, short({ inFlightKind: kind, shortPage: false })));
+      expect(landing.actions).not.toContain("first-page");
+    }
+    // Its answer is on the way: nothing else decides.
+    T("functionMode", short({ holdReason: "first-page" }), "functionMode", []);
   });
 
   test("opening", () => {
@@ -2793,6 +2816,11 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
     return rowTexts;
   }
 
+  // PTT's page of a list with articles before it, down to its last row.
+  const fullFrame = (totalRows = 24) => frame(Object.fromEntries(
+    Array.from({ length: totalRows - 4 }, (_, i) => [i + 3, `${i ? " " : ">"}  ${3400 + i} + 7/11 SaberMyWifi  □ [閒聊] 第 ${i} 篇`])
+  ), totalRows);
+
   // 進板落點 session：state=idle、pref 開，termBuf 的 notify 模擬 accumulate
   // 把當前幀收進 buffer（真實 _forceRedraw 的同步累積）。
   function landingSession(rowTexts, curY, totalRows = 24) {
@@ -2808,11 +2836,27 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
       resetListAccumulation() {},
       setListLoading() {},
       flashListHint: (msg) => banners.push(msg),
+      copyListScreen: () => [...rowTexts],
+      accumulateListLines: (screen) => accumulate(screen),
       blacklist: new Set(),
       titleBlacklist: [],
     };
     const mkRow = (text) =>
       [...text.padEnd(80)].map((ch) => ({ ch, isLeadByte: false }));
+    // The rows of `texts` join the list by number, as held_list.js does.
+    const accumulate = (texts) => {
+      const at = new Map(termBuf.listLineNums.map((n, i) => [n ?? "★" + i, [n, termBuf.listLines[i]]]));
+      let pinned = 0;
+      for (let r = 3; r <= totalRows - 2; ++r) {
+        const text = texts[r];
+        if (!text || !text.trim()) continue;
+        const n = /^[>\s]*(\d+)\s/.exec(text);
+        at.set(n ? +n[1] : "★" + pinned++, [n ? +n[1] : null, mkRow(text)]);
+      }
+      const rows = [...at.values()].sort((a, b) => (a[0] ?? 1e9) - (b[0] ?? 1e9));
+      termBuf.listLineNums = rows.map(([n]) => n);
+      termBuf.listLines = rows.map(([, row]) => row);
+    };
     const termBuf = {
       rows: totalRows,
       cols: 80,
@@ -2826,14 +2870,7 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
       isUnicolor: () => true,
       settleSnapshot: { changedRows: new Set([3, 4]), cursorMoved: true, curX: 0, curY },
       notify() {
-        if (this.listLineNums.length) return;
-        for (let r = 3; r <= totalRows - 2; ++r) {
-          const text = rowTexts[r];
-          if (!text || !text.trim()) continue;
-          const n = /^[>\s]*(\d+)\s/.exec(text);
-          this.listLineNums.push(n ? parseInt(n[1], 10) : null);
-          this.listLines.push(mkRow(text));
-        }
+        if (!this.listLineNums.length || s.readsListRows() != null) accumulate(rowTexts);
       },
     };
     const queue = {
@@ -2852,7 +2889,7 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
   }
 
   test("initial presentation query uses the numbered-row guard without seeding or sending", () => {
-    const rowTexts = frame({ 3: ">" + NUMBERED.slice(1), 4: PINNED });
+    const rowTexts = fullFrame();
     const { s, enqueued, termBuf } = landingSession(rowTexts, 3);
     termBuf.cur_x = 0;
     termBuf.cur_y = 3;
@@ -2906,7 +2943,7 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
     const { s, enqueued, banners, termBuf } = pinnedLanding();
     expect(s.state).toBe("functionMode");
     expect(s.awaitingPresentation()).toBe(true);
-    expect(enqueued.map(c => [c.kind, c.keys, c.fullRepaint])).toEqual([["page-before", "\x1b[5~", true]]);
+    expect(enqueued.map(c => [c.kind, c.keys, c.fullRepaint])).toEqual([["first-page", "\x1b[5~", true]]);
     expect(banners).toEqual([]);
     expect(termBuf.listLines).toEqual([]);
     // The same page settling again asks for nothing more.
@@ -2954,7 +2991,7 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
     s._onScreenSettled();
     expect(s._termBuf.listLines).toHaveLength(2);
     expect(s.state).toBe("functionMode");
-    expect(enqueued.map(c => c.kind)).toEqual(["page-before", "page-before"]);
+    expect(enqueued.map(c => c.kind)).toEqual(["first-page", "first-page"]);
   });
 
   test("on a board of ★ rows only PTT's cursor reaches a row from End, with no number to jump to", () => {
@@ -2974,33 +3011,169 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
     expect(banners).toEqual([i18n("list_pageBeforeTimeout")]);
   });
 
-  test("a Back while the page before is on its way runs once the list shows", () => {
-    const { s, enqueued, answer } = pinnedLanding();
-    const keys = [];
-    s._view.sendKeyAsUser = k => keys.push([k, s.state]);
-    expect(s.waitsForPageBefore()).toBe(true);
-    expect(s.takeBackWhileWaiting()).toBe(true);
-    expect(keys).toEqual([]);
+  test("the reader acts while the page before is on its way: the list shows now, and the page joins it", () => {
+    const { s, enqueued, answer, termBuf } = pinnedLanding();
+    expect(s.waitsForFirstPage()).toBe(true);
+    expect(s.startNow()).toBe(true);
+    expect([s.state, s._renderMode]).toEqual(["active", "buffer"]);
+    expect(s.waitsForFirstPage()).toBe(false);
+    expect(s.startNow()).toBe(false);
+    expect(termBuf.listLineNums).toEqual([null, null]);
     const page = answer({ 3: "> 3499 + 7/11 SaberMyWifi  □ [閒聊] 前一篇", 4: "   3500 + 7/11 SaberMyWifi  □ [閒聊] 最後一篇" });
+    s._queue.inFlightKind = "first-page";
+    termBuf.notify();
     enqueued[0].onDone(enqueued[0].expect(null, page));
-    expect(keys).toEqual([["ArrowLeft", "active"]]);
-    expect(s.waitsForPageBefore()).toBe(false);
-    expect(s.takeBackWhileWaiting()).toBe(false);
+    expect(termBuf.listLineNums.filter(n => n != null)).toEqual([3499, 3500]);
+    expect(s.state).toBe("active");
   });
 
-  test("a Back whose wait ended on no list is told as not run, and never sent", () => {
+  test("on a loading page the wait goes on: what the reader does there is the page's own", () => {
+    const { s } = pinnedLanding();
+    s._core.articleGestures = { entry: { waiting: true } };
+    expect(s.startNow()).toBe(false);
+    expect(s.waitsForFirstPage()).toBe(true);
+  });
+
+  test("a wait whose command left the queue looks at PTT's screen again", () => {
     const { s, enqueued, banners } = pinnedLanding();
-    const keys = [];
-    s._view.sendKeyAsUser = k => keys.push(k);
-    s.takeBackWhileWaiting();
     enqueued[0].onFlushed();
-    expect(keys).toEqual([]);
-    expect(banners).toEqual([i18n("stack_actionNotRun")]);
+    expect(s.waitsForFirstPage()).toBe(false);
+    expect([s.state, s._holdReason]).toEqual(["functionMode", "passthrough"]);
+    expect(banners).toEqual([]);
+  });
+
+  // Entering a board where PTT kept a place near its end (#569): its page
+  // ends in the middle of the screen.
+  const shortLanding = () => {
+    const rowTexts = frame({
+      3: "   3499 + 7/11 SaberMyWifi  □ [閒聊] 前一篇",
+      4: "> 3500 + 7/11 SaberMyWifi  □ [閒聊] 游標在這",
+      5: "   3501 + 7/11 SaberMyWifi  □ [閒聊] 最後一篇",
+    });
+    const h = landingSession(rowTexts, 4);
+    h.termBuf.cur_x = 0;
+    h.termBuf.cur_y = 4;
+    h.s._onScreenSettled();
+    h.answer = entryRows => {
+      const next = frame(entryRows);
+      for (let r = 0; r < next.length; ++r) rowTexts[r] = next[r];
+      h.termBuf.cur_y = 3;
+      return h.s._collectFacts(null);
+    };
+    return h;
+  };
+
+  test("a short page: one Page Up, and the list starts with both pages, PTT's row selected", () => {
+    const { s, enqueued, answer, termBuf } = shortLanding();
+    expect(s.awaitingPresentation()).toBe(true);
+    expect(enqueued.map(c => [c.kind, c.keys])).toEqual([["first-page", "\x1b[5~"]]);
+    expect(termBuf.listLines).toEqual([]);
+    // PTT's first page again is no answer.
+    expect(enqueued[0].expect(null, s._collectFacts(null))).toBe(false);
+    const page = answer({ 3: "> 3497 + 7/11 SaberMyWifi  □ [閒聊] 三", 4: "   3498 + 7/11 SaberMyWifi  □ [閒聊] 四" });
+    enqueued[0].onDone(enqueued[0].expect(null, page));
+    expect([s.state, s._renderMode]).toEqual(["active", "buffer"]);
+    expect(s._selectedNum).toBe(3500);
+    expect(termBuf.listLineNums).toEqual([3497, 3498, 3499, 3500, 3501]);
+    // Nothing is below a short page, and reading on goes up only.
+    expect([s._edgeUp, s._edgeDown]).toEqual([false, true]);
+    expect(enqueued.slice(1).every(c => c.kind === "prefetch-up" || c.kind === "prefetch-anchor-up")).toBe(true);
+  });
+
+  test("a short page PTT stays silent after: its rows show with a message", () => {
+    const { s, enqueued, banners, termBuf } = shortLanding();
+    enqueued[0].onFail("miss", null);
+    expect([s.state, s._renderMode]).toEqual(["active", "buffer"]);
+    expect(termBuf.listLineNums).toEqual([3499, 3500, 3501]);
+    expect(s._selectedNum).toBe(3500);
+    expect(banners).toEqual([i18n("list_pageBeforeTimeout")]);
+    // Nothing more is asked until the reader does.
+    expect(enqueued).toHaveLength(1);
+  });
+
+  test("a short page with number 1 on it is the whole list: it starts at once", () => {
+    const { s, enqueued, termBuf } = landingSession(frame({
+      3: ">    1 + 7/11 SaberMyWifi  □ [閒聊] 一",
+      4: "      2 + 7/11 SaberMyWifi  □ [閒聊] 二",
+    }), 3);
+    termBuf.cur_x = 0;
+    termBuf.cur_y = 3;
+    s._onScreenSettled();
+    expect(s.state).toBe("active");
+    expect(enqueued.some(c => c.kind === "first-page")).toBe(false);
+  });
+
+  test("a list started while the command that opened its board was on PTT's line reads on once that is free, unless it was left", () => {
+    for (const kind of ["brd-open-board", "aid-open"]) for (const left of [false, true]) {
+      const { s, enqueued, termBuf } = landingSession(fullFrame(), 3);
+      termBuf.cur_x = 0;
+      termBuf.cur_y = 3;
+      Object.assign(s._queue, { idle: false, inFlightKind: kind });
+      s._onScreenSettled();
+      expect(enqueued).toEqual([]);
+      Object.assign(s._queue, { idle: true, inFlightKind: null });
+      if (left) s.state = "suspended";
+      s.onWireIdle();
+      const reads = kind === "brd-open-board" && !left;
+      expect(enqueued.length > 0).toBe(reads);
+      const sent = enqueued.length;
+      s.onWireIdle();
+      expect(enqueued).toHaveLength(sent);
+    }
+  });
+
+  test("a whole list opened from a board list asks for nothing once the line is free", () => {
+    const { s, enqueued, termBuf } = landingSession(frame({
+      3: ">    1 + 7/11 SaberMyWifi  □ [閒聊] 一",
+      4: "      2 + 7/11 SaberMyWifi  □ [閒聊] 二",
+    }), 3);
+    termBuf.cur_x = 0;
+    termBuf.cur_y = 3;
+    Object.assign(s._queue, { idle: false, inFlightKind: "brd-open-board" });
+    s._onScreenSettled();
+    termBuf.listLineNums = [1, 2];
+    Object.assign(s._queue, { idle: true, inFlightKind: null });
+    s.onWireIdle();
+    expect(enqueued).toEqual([]);
+  });
+
+  test("the short page a link's route left behind is no list to come back to: the page before is read", () => {
+    const { s, enqueued, termBuf } = landingSession(frame({
+      3: "   3499 + 7/11 SaberMyWifi  □ [閒聊] 前一篇",
+      4: "> 3500 + 7/11 SaberMyWifi  □ [閒聊] 最後一篇",
+    }), 4);
+    termBuf.cur_x = 0;
+    termBuf.cur_y = 4;
+    Object.assign(s._queue, { idle: false, inFlightKind: "aid-search" });
+    s._onScreenSettled();
+    expect([s.state, enqueued.length]).toEqual(["active", 0]);
+    // The article the link opened, then Back.
+    s.state = "suspended";
+    s._renderMode = "native";
+    Object.assign(s._queue, { idle: true, inFlightKind: null });
+    expect(s.awaitingPresentation()).toBe(true);
+    s._onScreenSettled();
+    expect(enqueued.map(c => c.kind)).toEqual(["first-page"]);
+    // PTT silent: the rows stay, and the next Back asks for nothing.
+    enqueued[0].onFail("miss", null);
+    s.state = "suspended";
+    s._renderMode = "native";
+    s._onScreenSettled();
+    expect(s.state).toBe("active");
+    expect(enqueued).toHaveLength(1);
   });
 
   test("no answer to the Page Up of a board a Back left: nothing is told over the page revealed", () => {
     const { s, enqueued, banners } = pinnedLanding();
     s._core.articleGestures = { leavesOpen: () => true, pagePresented() {} };
+    enqueued[0].onFail("miss", null);
+    expect(s.state).toBe("active");
+    expect(banners).toEqual([]);
+  });
+
+  test("no answer to the Page Up under a layer a Back revealed: the stack speaks for that page", () => {
+    const { s, enqueued, banners } = shortLanding();
+    s._core.navigationStack = { handingOff: true };
     enqueued[0].onFail("miss", null);
     expect(s.state).toBe("active");
     expect(banners).toEqual([]);
@@ -3017,12 +3190,16 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
 
   test("板尾短頁只剩 1 列編號＋置底 → 照常 engage（不變量 3a 不被誤殺）", () => {
     const rowTexts = frame({ 3: ">" + NUMBERED.slice(1), 4: PINNED, 5: PINNED });
-    const { s, enqueued } = landingSession(rowTexts, 3);
+    const { s, enqueued, termBuf } = landingSession(rowTexts, 3);
+    termBuf.cur_x = 0;
+    termBuf.cur_y = 3;
     s._onScreenSettled();
+    frame({ 3: ">" + NUMBERED.slice(1).replace("353500", "353499") }).forEach((text, r) => { rowTexts[r] = text; });
+    enqueued[0].onDone(enqueued[0].expect(null, s._collectFacts(null)));
     expect(s.state).toBe("active");
     expect(s._renderMode).toBe("buffer");
     // 有錨點 ⇒ 背景 fill 真的送得出去（無錨點時這裡會是空陣列＝卡死）
-    expect(enqueued.some((c) => c.kind === "prefetch-anchor-up")).toBe(true);
+    expect(enqueued.slice(1).some((c) => c.kind.startsWith("prefetch"))).toBe(true);
   });
 
   // REGRESSION：設定頁「BBS 終端機大小 → 固定字體大小」的列數由視窗高度反推
@@ -3031,7 +3208,7 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
   // 也一起消失（它要 listSession.markReadTargetAtRow，session 沒 active 就回 null）。
   // 下界 24 照 server 端的 clamp（mbbsd/term.c:55）。
   test("REGRESSION：非 24 列的終端機（固定字體大小模式）照常 engage", () => {
-    const rowTexts = frame({ 3: ">" + NUMBERED.slice(1), 4: PINNED, 5: PINNED }, 40);
+    const rowTexts = fullFrame(40);
     const { s } = landingSession(rowTexts, 3, 40);
     expect(s._engageEligible()).toBe(true);
     s._onScreenSettled();
@@ -3039,7 +3216,7 @@ describe("無編號列的 clean-list 幀（只剩置底文的頁）不得 seed �
     expect(s._renderMode).toBe("buffer");
     // 接管了 ⇒ 右鍵選單的「前已讀後未讀」拿得到目標（消失的那個症狀）。
     expect(s.markReadTargetAtRow(LIST_HEADER_ROWS)).toEqual({
-      num: parseInt(NUMBERED.trim().split(/\s+/)[0], 10),
+      num: 3400,
     });
   });
 });

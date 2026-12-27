@@ -587,11 +587,11 @@ test.describe('長推文一鍵發送（離線）', () => {
   // it is refused: no modal, nothing sent to PTT, the refusal hint shows.
   test('on the article list X is refused: no long push, nothing sent', async ({ page }) => {
     await boot(page);
-    const nums = [1233, 1234, 1235];
+    const nums = [1, 2, 3];
     const rows = [
-      boardListRow(1233, 'testuser', '[閒聊] 測試文章'),
-      boardListRow(1234, 'someoneElse', '[公告] 別篇'),
-      boardListRow(1235, 'thirdGuy', '[問卦] 又一篇'),
+      boardListRow(1, 'testuser', '[閒聊] 測試文章'),
+      boardListRow(2, 'someoneElse', '[公告] 別篇'),
+      boardListRow(3, 'thirdGuy', '[問卦] 又一篇'),
     ];
     await drawListForEasyReading(page, (num) => drawBoardList(page, rows, num == null ? 0 : nums.indexOf(num)));
     await collectSent(page);

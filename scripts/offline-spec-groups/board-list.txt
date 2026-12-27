@@ -2,10 +2,12 @@
 # switches, opening a board or a group, and Back to the list.
 src/js/board_list_parse.js
 src/js/board_list_session.js
+src/js/first_page.js
 
 tests/e2e/offline/board_list.offline.spec.js
 tests/e2e/offline/home_dashboard.offline.spec.js
 tests/e2e/offline/mobile_board_groups.offline.spec.js
+tests/e2e/offline/mobile_board_list_first_page.offline.spec.js
 tests/e2e/offline/mobile_board_list_toggles.offline.spec.js
 tests/e2e/offline/mobile_board_open_back.offline.spec.js
 tests/e2e/offline/mobile_easy_reading_entry.offline.spec.js

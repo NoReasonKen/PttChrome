@@ -69,7 +69,7 @@ async function search(page, kind, text) {
 test('a swipe back from title results shows the full list at once, with the same rows and selection, before PTT answers', async ({ page }) => {
   await openList(page);
   await page.keyboard.press('ArrowDown');
-  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
   const before = await cards(page, `${MAIN} .listBodyView`);
   expect(before.selected).toBeTruthy();
 
@@ -96,7 +96,7 @@ test('a swipe back from title results shows the full list at once, with the same
   await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
   await listActive(page);
   expect(await cards(page, `${MAIN} .listBodyView`)).toEqual(before);
-  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
   expect(await ptState(page)).toBe('full');
   expect(await pages(page)).toEqual(['articleList']);
 });
@@ -554,7 +554,7 @@ test('Back from a condition added to a same-title search shows the S results at 
   await ptt.sendKey(page, 'Home');
   await listActive(page);
   await page.keyboard.press('ArrowDown');
-  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+  await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
   await search(page, 'sameTitle');
   await waitList(page, { has: ['Beta topic', 'Re: [Talk] Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });
   await listActive(page);
@@ -674,7 +674,7 @@ for (const [what, left] of [
   test(`${what} on title results shows the full list at once, before PTT answers`, async ({ page }) => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
     const before = await cards(page, VIEW);
     await search(page, 'title', 'Beta');
     await waitList(page, { has: ['Beta topic'], lacks: ['Alpha topic', 'Delta topic'] });

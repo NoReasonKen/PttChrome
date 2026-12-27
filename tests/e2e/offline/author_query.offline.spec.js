@@ -54,22 +54,22 @@ test.describe('querying an article\'s author from the article list (desktop)', (
     await openList(page);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(103);
+    await expect.poll(() => selectedNum(page)).toBe(3);
     await markSent(page);
     await page.keyboard.press('Control+q');
     await pageShown(page, 'bob');
-    expect(await sentSinceMark(page)).toEqual(['103\r', '\x11']);
+    expect(await sentSinceMark(page)).toEqual(['3\r', '\x11']);
     await markSent(page);
     await page.keyboard.press('Escape');
     await expect(queryPage(page)).toHaveCount(0);
     await listActive(page);
-    expect(await selectedNum(page)).toBe(103);
+    expect(await selectedNum(page)).toBe(3);
     expect(await sentSinceMark(page)).toEqual([' ']);
   });
 
   test('查詢作者 in a row\'s context menu queries that row\'s author', async ({ page }) => {
     await openList(page);
-    expect(await selectedNum(page)).toBe(101);
+    expect(await selectedNum(page)).toBe(1);
     await rightClickElement(page, 'span[type="bbsrow"][data-list-title*="Delta topic"]');
     const item = menuItem(page, await text(page, 'authorQuery_title'));
     await expect(item).toBeVisible();
@@ -77,11 +77,11 @@ test.describe('querying an article\'s author from the article list (desktop)', (
     await markSent(page);
     await item.click();
     await pageShown(page, 'bob');
-    expect(await sentSinceMark(page)).toEqual(['104\r', '\x11']);
-    expect(await selectedNum(page)).toBe(104);
+    expect(await sentSinceMark(page)).toEqual(['4\r', '\x11']);
+    expect(await selectedNum(page)).toBe(4);
     await page.keyboard.press('Escape');
     await expect(queryPage(page)).toHaveCount(0);
     await listActive(page);
-    expect(await selectedNum(page)).toBe(104);
+    expect(await selectedNum(page)).toBe(4);
   });
 });

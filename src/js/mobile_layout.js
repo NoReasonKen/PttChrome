@@ -308,6 +308,16 @@ export function listFillRows({ rows, headerRows, cards }) {
   return listPageRows(listViewportGeometry({ rows, headerRows, cards }).viewportRows, cards);
 }
 
+// How many rows cover the list's viewport, the last one perhaps cut off: a list
+// with fewer leaves empty space (first_page.js). `view`: the terminal view, whose
+// `mobileRowsPx` is the card viewport's height, a little more than `rows` lines
+// (App._applyMobileGeometry).
+export function listScreenRows({ rows, headerRows, cards, view }) {
+  const span = listRowSpan(cards);
+  if (cards && view.mobileRowsPx > 0 && view.chh > 0) return Math.ceil(view.mobileRowsPx / (span * view.chh));
+  return Math.ceil(listViewportGeometry({ rows, headerRows, cards }).viewportRows / span);
+}
+
 // The full-height card body includes its separator-adjacent padding. Space
 // outside cards (including the viewport's reserve and tail) is not a target;
 // blank filler rows are rejected by the list session's entry lookup.

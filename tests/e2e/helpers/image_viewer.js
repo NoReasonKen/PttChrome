@@ -40,7 +40,7 @@ async function bootImageArticle(page, opts = {}) {
     0: '【板主：test】看板《Test》',
     1: '[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄',
     2: '  編號    日 期 作  者       文  章  標  題',
-    3: '    101       9/01 test         □ [Test] Image viewing',
+    3: '      1       9/01 test         □ [Test] Image viewing',
     23: ' 文章選讀  (y)回應(X)推文(^X)轉錄 ',
   });
   await waitScreenSettled(page, { 2: '編號', 23: '文章選讀' });

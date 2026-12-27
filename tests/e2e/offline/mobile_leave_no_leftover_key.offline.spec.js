@@ -164,7 +164,7 @@ test('a card tapped on the list Back revealed opens right after the leave', asyn
   // Delta is the list's fourth article: its number, then Enter.
   const keys = (await sentSince(page, from)).map(k => k.replace(/\f/g, '')).filter(Boolean);
   const leave = keys.indexOf(BACK);
-  expect(keys.slice(leave, keys.indexOf('\r') + 1)).toEqual([BACK, '104\r', '\r']);
+  expect(keys.slice(leave, keys.indexOf('\r') + 1)).toEqual([BACK, '4\r', '\r']);
 });
 
 test('PTT\'s message before the list shows as a notice, not lost to a page key of the article left', async ({ page }) => {

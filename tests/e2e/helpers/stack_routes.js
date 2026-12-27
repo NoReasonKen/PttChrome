@@ -104,9 +104,11 @@ const boardListEngaged = page => page.waitForFunction(() => {
 });
 
 // A board list engaged in smooth scrolling, the recorded board selected
-// (scn-stack-boardlist-board.json).
-async function bootBoardList(page) {
-  await bootScenario(page, ptt, boardList);
+// (scn-stack-boardlist-board.json; `route`: a copy of it with other answers).
+// Background loading is off: the recording has no page of the board above the
+// one it opened on, and PTT would seem silent when asked for it.
+async function bootBoardList(page, route = boardList) {
+  await bootScenario(page, ptt, route, { prefs: { easyReadingListPrefetchCount: 0 } });
   await boardListEngaged(page);
 }
 
