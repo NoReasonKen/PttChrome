@@ -35,7 +35,7 @@ async function feed(page, map, cursor, col) {
   );
 }
 
-const POSTS = [101, 102, 103, 104, 105].map((num, i) => ({
+const POSTS = [1, 2, 3, 4, 5].map((num, i) => ({
   num,
   author: 'user' + i,
   title: '[閒聊] 手機第 ' + num + ' 篇',

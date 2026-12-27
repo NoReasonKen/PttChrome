@@ -222,7 +222,9 @@ export const App = function() {
     // MATTERS）⇒ 第一個 PageDown 一定被擋。少了這條線，每篇文章都停在第一頁。
     // 見 easy_reading.onWireIdle。
     onIdle: () => {
-      if (!this.listResize?.pump()) this.easyReading.onWireIdle();
+      if (this.listResize?.pump()) return;
+      this.listSession?.onWireIdle();
+      this.easyReading.onWireIdle();
     }
   });
   // The reader is told once when PTT is slow to answer what they wait for.
@@ -1052,9 +1054,16 @@ App.prototype.setMobileKeysPanelInset = function(px) {
   this._onVisualViewport();
 };
 
+// The reader acts while a list reads its first page (first_page.js): it shows
+// now with what is read of it, for the action to run on. Returns whether one did.
+App.prototype.startListNow = function() {
+  return !!(this.listSession?.startNow?.() || this.boardListSession?.startNow?.());
+};
+
 // 我們自己的手機 UI 剛被按（底部導覽、按鍵面板、選單大按鈕、列表卡片）。接著
 // BUSY_ACTION_WINDOW_MS 內真的送出 byte 才進入等待（mobile_busy.js）。
 App.prototype.noteUserAction = function() {
+  this.startListNow();
   if (this.mobile) this._busyEvent({ type: 'action' });
 };
 
@@ -2892,6 +2901,9 @@ App.prototype.mouse_click = function(e) {
           if (this.view.listCards) {
             if (isListCardBodyTarget(e.target)) {
               this._traceListTap('card', e);
+              // The cards on screen were of the page being left: what was
+              // tapped is not on the list that shows now, and the reader is told.
+              if (this.startListNow()) return this.view.flashListHint(i18n('stack_actionNotRun'));
               this.noteUserAction();
               clickOwner.onMouseClick(lpos.row, LIST_TITLE_COL_START);
             } else {

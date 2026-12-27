@@ -631,6 +631,15 @@ async function replayListCassette(page, cassette) {
       // 跳同一序號時，重喂已消耗的 jump 回應（不推進 step 指標）＝與真 server
       // 行為一致。只登記有 num 的絕對定位步（jump/jumpsame/jumpmax）。
       const servedJumps = new Map();
+      // PTT's number of the first row on its list screen, counted back from the
+      // first readable one: PTT's old cursor ● covers a digit of its own row.
+      const firstNumOnScreen = () => {
+        for (let row = 3; row < app.buf.rows - 1; row++) {
+          const m = /^[>\s]{0,7}(\d+)\s/.exec(app.buf.getRowText(row, 0, app.buf.cols));
+          if (m) return Number(m[1]) - (row - 3);
+        }
+        return NaN;
+      };
       window.__stubWSSent = (data) => {
         window.__replay.sent.push(data);
         // Older home cassettes record s, the exact board name, then Space for
@@ -676,17 +685,25 @@ async function replayListCassette(page, cassette) {
           // v5 的 jump recv 尾附 \f 全幅重繪＝clean-list 且游標未動，餵進去
           // 會被翻頁腿的 expect 誤讀成「游標未動＝到邊」（假邊界）。鏈上
           // server 游標本來就在該位置，略過它畫面語義不變；直接餵翻頁回應。
-          const after = steps[idx + 1];
-          if (
-            (next.on === 'jump' || next.on === 'jumpsame') &&
-            next.num != null &&
-            after &&
-            (after.on === 'pageup' || after.on === 'pagedown') &&
-            PATTERNS[after.on](data)
-          ) {
-            servedJumps.set(String(next.num) + '\r', next.recv);
-            idx++; // skip the jump step (not fed)
-            window.__replay.fed = idx;
+          //
+          // A list whose first page is short asks for the page before it at
+          // once (first_page.js), so more is skipped here than one anchor: the
+          // probe below that page, and a Ctrl-L alone (PTT draws the same page).
+          // Board list recordings made when board lists read a page up with a
+          // jump to the row above hold that page as the answer to that jump.
+          const pageKey = PATTERNS.pageup(data) ? 'pageup' : PATTERNS.pagedown(data) ? 'pagedown' : null;
+          const above = firstNumOnScreen() - 1;
+          const jumps = (step) => (step.on === 'jump' || step.on === 'jumpsame') && step.num != null;
+          let at = idx;
+          while (at < steps.length &&
+            (jumps(steps[at]) || (steps[at].on === 'raw' && atob(steps[at].send) === '\f')) &&
+            !(pageKey === 'pageup' && steps[at].num === above)) at++;
+          const page = steps[at];
+          if (pageKey && page && (page.on === pageKey || jumps(page))) {
+            for (const step of steps.slice(idx, at))
+              if (jumps(step)) servedJumps.set(String(step.num) + '\r', step.recv);
+            if (jumps(page)) servedJumps.set(String(page.num) + '\r', page.recv);
+            idx = at; // the skipped steps are not fed
             feed(); // the page-turn response
             return;
           }

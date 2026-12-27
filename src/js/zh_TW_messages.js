@@ -1457,6 +1457,9 @@
   "list_pageBeforeTimeout": {
     "message": "PTT 沒有回應，前面的文章還沒讀到，重新整理以重試"
   },
+  "boardList_pageBeforeTimeout": {
+    "message": "PTT 沒有回應，前面的看板還沒讀到，重新整理以重試"
+  },
   "list_unopenable": {
     "message": "這篇文章無法開啟（已刪除、已鎖定或在黑名單中）"
   },

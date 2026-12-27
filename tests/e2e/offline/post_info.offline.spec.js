@@ -71,7 +71,7 @@ test.describe('article information on the desktop', () => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(103);
+    await expect.poll(() => selectedNum(page)).toBe(3);
     await markSent(page);
     await page.keyboard.press('Shift+Q');
     await expect(dialog(page)).toBeVisible();
@@ -80,7 +80,7 @@ test.describe('article information on the desktop', () => {
       .toHaveText('https://www.ptt.cc/bbs/Test/M.1783270974.A.0CC.html');
     await expect(dialog(page).locator('[data-post-info-field="detail"]')).toHaveText(['這一篇文章值 30 Ptt幣']);
     await idle(page);
-    expect(await sentSinceMark(page)).toEqual(['103\r', 'Q', ' ']);
+    expect(await sentSinceMark(page)).toEqual(['3\r', 'Q', ' ']);
     // Opened by a key, focus is on the information, not a copy button (no
     // focus ring); Tab reaches the buttons.
     await expect(dialog(page).locator('[data-post-info]')).toBeFocused();
@@ -100,15 +100,15 @@ test.describe('article information on the desktop', () => {
     await expect(dialog(page)).toHaveCount(0);
     expect(await sentSinceMark(page)).toEqual([]);
     await listActive(page);
-    expect(await selectedNum(page)).toBe(103);
+    expect(await selectedNum(page)).toBe(3);
     // The next key goes to the list.
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(104);
+    await expect.poll(() => selectedNum(page)).toBe(4);
   });
 
   test('文章資訊 in a row\'s context menu shows that row\'s information', async ({ page }) => {
     await openList(page);
-    expect(await selectedNum(page)).toBe(101);
+    expect(await selectedNum(page)).toBe(1);
     await rightClickElement(page, 'span[type="bbsrow"][data-list-title*="Delta topic"]');
     const item = menuItem(page, await text(page, 'postInfo_title'));
     await expect(item).toBeVisible();
@@ -117,8 +117,8 @@ test.describe('article information on the desktop', () => {
     await expect(dialog(page)).toBeVisible();
     await expect(dialog(page).locator('[data-post-info]')).toHaveAttribute('data-post-info', '1gIeu-3D');
     await idle(page);
-    expect(await sentSinceMark(page)).toEqual(['104\r', 'Q', ' ']);
-    expect(await selectedNum(page)).toBe(104);
+    expect(await sentSinceMark(page)).toEqual(['4\r', 'Q', ' ']);
+    expect(await selectedNum(page)).toBe(4);
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toHaveCount(0);
     await listActive(page);

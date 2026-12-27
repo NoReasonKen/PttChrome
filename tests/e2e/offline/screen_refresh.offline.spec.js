@@ -35,7 +35,7 @@ async function drawArticleList(page) {
     d += '\x1b[2;1H' + u2b('[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄');
     d += '\x1b[3;1H' + REV + u2b('  編號    日 期 作  者       文  章  標  題'.padEnd(70)) + OFF;
     for (let i = 0; i < 3; i++)
-      d += '\x1b[' + (4 + i) + ';1H' + u2b(String(1233 + i).padStart(7) + '     9/01 testuser     □[閒聊] 測試' + i);
+      d += '\x1b[' + (4 + i) + ';1H' + u2b(String(1 + i).padStart(7) + '     9/01 testuser     □[閒聊] 測試' + i);
     d += '\x1b[24;1H' + u2b(' 文章選讀  (y)回應(X)推文(^X)轉錄 ');
     d += '\x1b[4;1H';
     window.__app.onData(d);

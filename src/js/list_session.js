@@ -12,7 +12,7 @@
 //      at a time (pttbbs typeahead skips repaints when keys race — protocol §2).
 // Misclassification always degrades toward NATIVE (functionMode mirrors the raw
 // screen), never toward a stale buffer.
-import { listRowSpan, listFillRows } from './mobile_layout';
+import { listRowSpan, listFillRows, listScreenRows } from './mobile_layout';
 import { i18n } from './i18n';
 import { reportBug } from './bug_event';
 import { isUnopenableListText } from './list_row_filter';
@@ -125,6 +125,7 @@ import { showWhereAmI } from './whereami';
 import { reachStep, stepStop } from './serialized_step';
 import { FROZEN_WATCHDOG_MS, answerWaitMs } from './frozen_wait';
 import { UnansweredRead } from './unanswered_read';
+import { FirstPage, FIRST_PAGE_KIND, isShortFirstPage } from './first_page';
 
 // A plain `←`, for a key that leaves as it does (article_gestures.handleBack).
 const PLAIN_BACK_EVENT = Object.freeze({
@@ -547,19 +548,41 @@ function landOnLayer(event, stay) {
     if (event.inFlightKind || event.layerSearch === 'running') return stay;
     return event.layerSearch === 'repeatable'
       ? { next: 'suspended', actions: ['repeat-layer-search'] }
-      : event.pinnedOnly
-        ? { next: 'functionMode', actions: ['drop-search-context', 'page-before'] }
-        : { next: 'active', actions: ['drop-search-context', 'resume-buffer', 'rebuild'] };
+      : { next: 'active', actions: ['drop-search-context', 'resume-buffer', 'rebuild'] };
   }
   return { next: 'active', actions: ['resume-layer'] };
 }
 
 // PTT's page of this board holds ★ rows only (pinnedRowsOnly, #481): it says
 // nothing of the rows held, which stay as the reader left them. With none
-// held, the list starts from the page before (_askPageBefore).
+// held, the list starts from the page before (first_page.js).
 function landOnPinnedRows(event, stay) {
   if (event.boardNameMatch && event.holdsRows) return { next: 'active', actions: ['resume-in-place'] };
-  return event.inFlightKind ? stay : { next: 'functionMode', actions: ['page-before'] };
+  return othersInFlight(event) ? stay : { next: 'functionMode', actions: ['first-page'] };
+}
+
+// Whether a command that is not on its way to this list is on PTT's line. The
+// one that opened the board from a board list still is when its list lands:
+// that session accounts for the same screen after this one.
+function othersInFlight(event) {
+  return !!event.inFlightKind && !isBoardListCommandKind(event.inFlightKind);
+}
+
+// A list starts from PTT's page only when that page fills the screen or is the
+// whole list; otherwise the page before is read first (first_page.js). Another
+// owner's command on the line may take PTT off this list, so no key goes
+// behind it: the list then starts from what PTT shows (`startedShort`), and
+// reads the page before when PTT is next on it with the line free.
+const FRESH_START = ['seed', 'rebuild'];
+const SAME_LIST = ['resume-in-place', 'resume-buffer', 'continue-fill'];
+function startOnFullScreen(event, landing) {
+  if (!event.shortPage || othersInFlight(event)) return landing;
+  const starts = event.startedShort ? [...FRESH_START, ...SAME_LIST] : FRESH_START;
+  if (!landing.actions.some(a => starts.includes(a))) return landing;
+  return {
+    next: 'functionMode',
+    actions: [...landing.actions.filter(a => a === 'drop-search-context'), 'first-page']
+  };
 }
 
 // States: idle → active ⇄ functionMode; active → opening → suspended → active.
@@ -589,13 +612,18 @@ function landOnPinnedRows(event, stay) {
 //   'failed'      a failed check holds the frozen page (#158): no list settle
 //                 or probe releases it, only pull-to-refresh (retry). A screen
 //                 that leaves the list (an article, a menu) still takes over.
-//   'page-before' the list asked PTT for the page before one of ★ rows only
-//                 (#481) and takes over from its answer (_askPageBefore).
+//   'first-page'  PTT's page is too short to start the list from (#481,
+//                 #569): it takes over once the page before is read
+//                 (first_page.js, _readFirstPage).
 //   null          沒有停泊（frozen 交易借用 functionMode 吸收 settle）。
 //
 // Returns { next, actions[] } — action names are interpreted by ListSession.
 // Misroutes always fall toward functionMode/native (principle: self-heal).
 export function transitionListSession(state, event) {
+  return startOnFullScreen(event, nextListSession(state, event));
+}
+
+function nextListSession(state, event) {
   const stay = { next: state, actions: [] };
 
   if (event.type === 'pref-off') {
@@ -1219,6 +1247,16 @@ export function ListSession(core, view, termBuf, queue) {
   this._stallUp = false;
   this._stallDown = false;
   this._unanswered = new UnansweredRead();
+  this._firstPage = new FirstPage(cmd => this._enqueue(cmd));
+  // The pages a rebuild starts from (_startFromFirstPage), only during it.
+  this._firstRows = null;
+  this._joinsBefore = false;
+  // The rows held are a short first page only, shown because another owner's
+  // command was on PTT's line: a link's route passed through the board.
+  this._startedShort = false;
+  // A list started while the command that opened its board was still on PTT's
+  // line reads on once the line is free (onWireIdle).
+  this._fillWaits = false;
   // The user list read again from a new snapshot: the user the selection
   // follows ({ id, num, at }), until a page lists them (noteUserListPage).
   this._userListResync = null;
@@ -1317,8 +1355,6 @@ export function ListSession(core, view, termBuf, queue) {
   this._scrollAnim = null;
   // 上一次導覽操作的時刻（連發判定，見 NAV_BURST_MS）。
   this._lastNavAt = 0;
-  // Backs made while the page before is asked for (takeBackWhileWaiting).
-  this._heldBacks = 0;
   // _sequence() 的記憶化（見該函式）：null＝還沒算過。
   this._seqCache = null;
 
@@ -1333,17 +1369,17 @@ export function ListSession(core, view, termBuf, queue) {
 ListSession.prototype = {
   // The first frame is already recognizable, but only screenSettled may seed
   // or send keys. Let the view keep the preceding page until that takeover.
-  // So does the page before one of ★ rows only, while it is asked for (#481),
-  // also when an article left lands there with no row held.
+  // So does the page before a short first one, while it is read (first_page.js),
+  // also when an article left lands there.
   awaitingPresentation: function() {
-    if (this._holdReason === 'page-before') return true;
+    if (this.waitsForFirstPage()) return true;
     if ((this.state !== 'idle' && this.state !== 'suspended') || !this._engageEligible()) return false;
     const facts = this._collectFacts(null);
     // The frame is still an answer on its way: the command it answers is off
     // the wire once it settles.
     const event = Object.assign(this._settleEvent(facts, null), { inFlightKind: null });
     const { next, actions } = transitionListSession(this.state, event);
-    return this.state === 'idle' ? next !== 'idle' : actions.includes('page-before');
+    return this.state === 'idle' ? next !== 'idle' : actions.includes('first-page');
   },
 
   // ---- settle pipeline -----------------------------------------------------
@@ -1534,6 +1570,8 @@ ListSession.prototype = {
       hasNumberedRow: hasNumberedEntryRow(facts),
       emptyList: !!facts.emptyList,
       pinnedOnly: pinnedRowsOnly(facts),
+      shortPage: this._isShortPage(facts),
+      startedShort: this._startedShort,
       // MODE_SELECT lists no ★ rows: a page of them is always the full list's.
       holdsRows: !this._selectMode && this._holdsList(),
       engageEligible: this._engageEligible(),
@@ -1821,8 +1859,8 @@ ListSession.prototype = {
         this._layerSearch = null;
         this._resumeFromLayer(facts, this._keptLayer(this._landingKey(facts)));
         return this._presented();
-      case 'page-before':
-        return this._askPageBefore(facts);
+      case 'first-page':
+        return this._readFirstPage(facts);
       // PTT left the layer's results for a list of no search the app knows.
       case 'drop-search-context':
         return clearSearchResultsContext(this._core);
@@ -2084,105 +2122,154 @@ ListSession.prototype = {
       (!!selectMode || listModeOf(facts) !== 'select');
   },
 
-  // PTT's page of the board `facts` shows holds ★ rows only and no row of the
-  // board is held (#481: entering it where PTT kept its cursor, a link): the
-  // list starts from the page before, asked for once (read.c: Page Up from
-  // there lists the last numbered articles). PTT's frames are held meanwhile
-  // (awaitingPresentation), so the page or the loading page shown stays. A
-  // page still without a numbered row is a board of ★ rows only: they are the
-  // whole list, as the empty user list is (invariant 17a).
-  _askPageBefore: function(facts) {
+  // Whether PTT's page is too short to start this list from (first_page.js).
+  // A user list that follows a user (#199) reads its rows its own way.
+  _isShortPage: function(facts) {
+    if (!facts || facts.kind !== 'clean-list' || facts.emptyList) return false;
+    if (this._userListResync || this._userListReturn) return false;
+    let firstNum = null;
+    let rowCount = 0;
+    for (let r = 3; r <= facts.rows - 2; ++r) {
+      if (firstNum == null) firstNum = facts.nums[r];
+      if (facts.nums[r] != null || (facts.rowTexts[r] || '').trim()) rowCount++;
+    }
+    const screenRows = listScreenRows({
+      rows: this._termBuf.rows, headerRows: this.headerRows(), cards: !!this._core?.mobile, view: this._view
+    });
+    return isShortFirstPage({ firstNum, rowCount, screenRows });
+  },
+
+  // PTT's page `facts` is too short to start the list from: the page before it
+  // is read first (first_page.js). The page the reader sees stays meanwhile:
+  //   - this list, when it is the one shown (a refresh, a number jump): it
+  //     stays in use, and any operation on it gives the wait up;
+  //   - otherwise the page or the loading page shown before, held
+  //     (awaitingPresentation).
+  _readFirstPage: function(facts) {
     const board = facts.boardName;
-    this._cancelResumeProbe();
-    this._breakChain();
-    this._queue.flushPendingKind('prefetch');
-    this._holdReason = 'page-before';
-    this._heldBacks = 0;
-    // Another board's list was shown: it stays until this one's rows are read.
-    if (this._renderMode === 'buffer') this._renderMode = 'frozen';
-    if (this._renderMode === 'frozen') this._armFrozenWatchdog();
+    const same = this._renderMode !== 'native' && this._holdsList() &&
+      sameBoard(board, this._boardName) && listModeOf(facts) === (this._selectMode ? 'select' : 'plain');
+    if (same) {
+      this.state = 'active';
+      this._resumeInPlace(facts, { preserveSelection: true });
+    } else {
+      this.state = 'functionMode';
+      this._cancelResumeProbe();
+      this._breakChain();
+      this._queue.flushPendingKind('prefetch');
+      this._holdReason = 'first-page';
+      if (this._renderMode === 'buffer') this._renderMode = 'frozen';
+      if (this._renderMode === 'frozen') this._armFrozenWatchdog();
+    }
     this._setLoading(true);
-    const self = this;
-    const asking = () => this.waitsForPageBefore();
-    this._enqueue({
-      keys: '\x1b[5~',
-      kind: 'page-before',
-      // At the list's top PTT answers Page Up with nothing.
-      fullRepaint: true,
-      expect: function(snap, landed) {
-        const list = landed.kind === 'clean-list' && sameBoard(landed.boardName, board);
-        return list && (hasNumberedEntryRow(landed) || pinnedRowsOnly(landed)) ? landed : false;
+    const first = facts.nums.find((n, r) => r >= 3 && n != null);
+    this._firstPage.read({
+      page: { facts: facts, screen: this._view.copyListScreen() },
+      answers: function(landed) {
+        if (landed.kind !== 'clean-list' || !sameBoard(landed.boardName, board)) return false;
+        const top = landed.nums.find((n, r) => r >= 3 && n != null);
+        // A page of ★ rows only that has nothing before it is the whole list.
+        return first == null ? top != null || pinnedRowsOnly(landed) : top < first;
       },
-      onDone: function(landed) {
-        if (asking()) self._startFromPageBefore(Object.assign({}, landed, { wholeList: !hasNumberedEntryRow(landed) }));
-      },
-      onFail: function() {
-        if (!asking()) return;
-        const now = self._collectFacts(null);
-        if (pinnedRowsOnly(now) && sameBoard(now.boardName, board)) {
-          // PTT did not answer: the rows it shows are what can be read.
-          // A board a Back left meanwhile (#450), or leaves now, says nothing
-          // over the page revealed.
-          const left = self._heldBacks || self._core?.articleGestures?.leavesOpen?.();
-          self._startFromPageBefore(now);
-          if (!left && self._view.flashListHint) self._view.flashListHint(i18n('list_pageBeforeTimeout'), 4000, HINT_ERROR);
-          return;
-        }
-        // PTT shows something else, which decides as any screen does.
-        self._holdReason = null;
-        self._setLoading(false);
-        self._dispatch(self._settleEvent(now, null), now);
-        if (self.state === 'functionMode' && self._holdReason == null) {
-          self._holdReason = 'passthrough';
-          self._scheduleResumeProbe();
-        }
-        self._dropHeldBacks();
-      },
-      onFlushed: function() {
-        if (!asking()) return;
-        self._holdReason = 'passthrough';
-        self._setLoading(false);
-        self._scheduleResumeProbe();
-        self._dropHeldBacks();
+      holds: () => same
+        ? this.state === 'active' && this._renderMode === 'buffer' && sameBoard(this._boardName, board)
+        : this.waitsForFirstPage(),
+      start: landing => this._startFromFirstPage(landing, same),
+      joinLate: landed => this._joinPageBefore(landed),
+      dropped: () => {
+        this._setLoading(false);
+        if (same) return;
+        this._holdReason = 'passthrough';
+        this._scheduleResumeProbe();
       }
     });
   },
 
-  // PTT has not answered the Page Up of _askPageBefore: no key of the
-  // reader's may go to PTT before it does (serialized_op_gate.js).
-  waitsForPageBefore: function() {
-    return this.state === 'functionMode' && this._holdReason === 'page-before';
+  // Whether the reader waits for this list to show, its first page being read.
+  // The wait gives way to what they do (startNow).
+  waitsForFirstPage: function() {
+    return this.state === 'functionMode' && this._holdReason === 'first-page';
   },
 
-  // A Back made meanwhile, with no page under the one shown to reveal: it
-  // leaves the list once the list shows. Returns whether it was kept.
-  takeBackWhileWaiting: function() {
-    if (!this.waitsForPageBefore()) return false;
-    this._heldBacks++;
-    return true;
+  // The reader acts while the list is not shown yet: it shows now, with the
+  // rows read, for the action to run on. Returns whether it did. On a loading
+  // page the actions are the page's own (open_owner.js, stack_handoff.js).
+  startNow: function() {
+    if (!this.waitsForFirstPage() || this._core.articleGestures?.entry?.waiting) return false;
+    return this._firstPage.startNow();
   },
 
-  // The wait ended on no list: what a Back would do on PTT's screen is not
-  // known, so it is not sent, and the reader is told.
-  _dropHeldBacks: function() {
-    if (this._heldBacks && this._view.flashListHint) this._view.flashListHint(i18n('stack_actionNotRun'), 4000, HINT_ERROR);
-    this._heldBacks = 0;
-  },
-
-  // The list starts where entering a board does: its newest article on the
-  // page read is selected and in view. PTT's own cursor is on the page's first
-  // row.
-  _startFromPageBefore: function(facts) {
-    const newest = lastPageNum(facts);
-    const landing = newest == null ? facts : Object.assign({}, facts, { cursorRowNum: newest });
+  // The list starts from its first page, `page`, and the page before it when
+  // PTT answered with one. PTT's cursor row on the first page is selected; a
+  // page of ★ rows only has none PTT kept, and the newest article is.
+  _startFromFirstPage: function(landing, same) {
+    const { page, before, silent } = landing;
+    const now = silent ? this._collectFacts(null) : null;
+    if (now && !(now.kind === 'clean-list' && sameBoard(now.boardName, page.facts.boardName))) {
+      // PTT shows something else, which decides as any screen does.
+      this._setLoading(false);
+      if (!same) this._holdReason = null;
+      this._dispatch(this._settleEvent(now, null), now);
+      if (this.state === 'functionMode' && this._holdReason == null) {
+        this._holdReason = 'passthrough';
+        this._scheduleResumeProbe();
+      }
+      return;
+    }
+    // A board a Back left meanwhile (#450) says nothing over the page revealed.
+    const left = !!this._core.articleGestures?.leavesOpen?.();
+    let facts = page.facts;
+    if (before && !hasNumberedEntryRow(facts))
+      facts = Object.assign({}, before, hasNumberedEntryRow(before)
+        ? { cursorRowNum: lastPageNum(before) } : { wholeList: true });
+    // A refresh keeps the place the reader is at now.
+    if (same && this._pendingViewport) {
+      const place = this.readingPosition();
+      if (place) this._setPendingViewport(Object.assign(place, { cursorNum: facts.cursorRowNum }));
+    }
     this.state = 'active';
     this._fillTarget = readValuesWithDefault().easyReadingListPrefetchCount || 0;
-    this._runAction('resume-buffer', landing);
-    this._runAction('rebuild', landing);
-    this._serverNum = facts.cursorRowNum;
-    const backs = this._heldBacks;
-    this._heldBacks = 0;
-    for (let i = 0; i < backs; i++) this._view.sendKeyAsUser('ArrowLeft');
+    this._layerSearch = null;
+    this._resumeBuffer(facts);
+    this._firstRows = landing;
+    this._runAction('rebuild', facts);
+    this._firstRows = null;
+    // Under a Back's handoff the reader sees the layer revealed, and the stack
+    // speaks for it.
+    if (silent && !left && !this._core.navigationStack?.handingOff && this._view.flashListHint)
+      this._view.flashListHint(i18n('list_pageBeforeTimeout'), 4000, HINT_ERROR);
+  },
+
+  // The rows of the first page and of the page before it join the list being
+  // rebuilt, and with them which ends of the list are known.
+  _joinFirstPage: function({ page, before, silent }) {
+    this._edgeDown = true; // a short page ends the list
+    this._view.accumulateListLines(page.screen);
+    if (silent) this._unanswered.stop(-1);
+    this._joinsBefore = !!before;
+    this._forceRedraw();
+    this._joinsBefore = false;
+    this._serverNum = null;
+    if (before) this._noteRowsAbove(before);
+  },
+
+  // PTT's page `landed`, above the rows held, is read in: reading further up
+  // goes on from it.
+  _noteRowsAbove: function(landed) {
+    this._fillPages++;
+    this._serverNum = landed.cursorRowNum;
+    if (landed.nums.indexOf(1) !== -1) this._edgeUp = true;
+    if (landed.cursorRowNum != null) this._chainState = { dir: -1, lastLanded: landed.cursorRowNum };
+  },
+
+  // The page before came for a list the reader started without it (startNow).
+  _joinPageBefore: function(landed) {
+    if (this.state !== 'active' || this._renderMode !== 'buffer') return;
+    this._setLoading(false);
+    if (landed) this._noteRowsAbove(landed);
+    else this._unanswered.stop(-1);
+    this._forceRedraw();
+    this._maybeFill();
   },
 
   // The help menu was left without running an item (help_menu.noteScreen): the
@@ -3172,7 +3259,7 @@ ListSession.prototype = {
   _resumeFromLanding: function(landed) {
     // 落地前已經被別人接走（step 的 onDone 自己降級、cleanup、pref-off）⇒ 不碰。
     if (this.state !== 'functionMode' || this._renderMode !== 'frozen') return;
-    if (pinnedRowsOnly(landed) && this._engageEligible()) return this._askPageBefore(landed);
+    if (this._isShortPage(landed) && this._engageEligible()) return this._readFirstPage(landed);
     if (landsOnList(landed) && this._engageEligible()) {
       this.state = 'active';
       this._resumeBuffer(landed);
@@ -3253,10 +3340,8 @@ ListSession.prototype = {
         // up: neither the selection nor the scroll follows it.
         this._dropPendingViewport('same-list');
         this._resumeInPlace(now, { preserveSelection: true });
-      } else if (pinnedOnly) {
-        this.state = 'functionMode';
-        this._askPageBefore(now);
-      } else {
+      } else if (this._isShortPage(now)) this._readFirstPage(now);
+      else {
         this._resumeBuffer(now);
         this._runAction('rebuild', now);
       }
@@ -3512,7 +3597,9 @@ ListSession.prototype = {
   // fill), 0 a jump away (End, Home, a number), or null: any other page adds
   // no row to the list shown (#359).
   readsListRows: function() {
+    if (this._joinsBefore) return -1;
     const kind = this._queue.inFlightKind;
+    if (kind === FIRST_PAGE_KIND) return this._firstPage.joinsLate ? -1 : null;
     if (kind === 'prefetch-up' || kind === 'prefetch-anchor-up') return -1;
     if (kind === 'prefetch-down' || kind === 'prefetch-anchor-down') return 1;
     if (kind === 'jump-end' || kind === 'jump-home' || kind === 'jump-number' || kind === 'prefetch-follow') return 0;
@@ -3522,7 +3609,7 @@ ListSession.prototype = {
   // The command whose answer PTT paints now, or null: the held list keeps
   // the rows one answer read in when the next answer starts.
   listAnswer: function() {
-    return this._queue.inFlight || null;
+    return this._joinsBefore ? FIRST_PAGE_KIND : this._queue.inFlight || null;
   },
 
   // A sync jump that continues with `next` however it lands.
@@ -3754,6 +3841,7 @@ ListSession.prototype = {
         else {
           // Landing beyond the rows loaded rebuilds the list from PTT.
           self._spendLayer('jumpBeyondRows');
+          if (self._isShortPage(landed)) return self._readFirstPage(landed);
           self._resumeBuffer(landed);
           self._rebuild(landed);
         }
@@ -4168,6 +4256,7 @@ ListSession.prototype = {
         // Adopt the landed page wholesale (it may be discontiguous with the
         // buffer): rebuild seeds anchors from the landed facts.
         self._prunePivotOverride = undefined;
+        if (self._isShortPage(landed)) return self._readFirstPage(landed);
         self.state = 'active';
         self._renderMode = 'buffer';
         self._setLoading(false);
@@ -4659,6 +4748,7 @@ ListSession.prototype = {
     this._view.hideCursor();
     this._seedAnchors(facts);
     this._markEmptyListEdges(facts);
+    this._startedShort = this._isShortPage(facts);
     this._forceRedraw(); // synchronous: accumulates this page into the buffer
     if (this._selectedNum == null && this._selectedPinnedKey == null)
       this._selectLastNumbered();
@@ -4670,6 +4760,7 @@ ListSession.prototype = {
     // gated out (問題2b). Fill the visible window downward first; start-fill's
     // upward _maybeFill runs right after (defers while this leg is in flight, then
     // the demand chain's onDone falls back to it).
+    this._fillWaits = isBoardListCommandKind(this._queue.inFlightKind);
     this._demandDownIfWindowShort();
   },
 
@@ -4733,7 +4824,9 @@ ListSession.prototype = {
     this._markEmptyListEdges(facts);
     if (edge === 'up') this._edgeUp = true;
     else if (edge === 'down') this._edgeDown = true;
-    this._forceRedraw();
+    this._startedShort = !this._firstRows && this._isShortPage(facts);
+    if (this._firstRows) this._joinFirstPage(this._firstRows);
+    else this._forceRedraw();
     if (this._selectedNum == null && this._selectedPinnedKey == null)
       this._selectLastNumbered();
     // The landing page may sit mid-board with NOTHING buffered below (e.g. a
@@ -4743,6 +4836,7 @@ ListSession.prototype = {
     // guard with _seed), then the upward background fill takes over (the demand
     // chain's onDone falls back to _maybeFill). A user list whose selection
     // reads its number with one jump does that first (_userListFollowJump).
+    this._fillWaits = isBoardListCommandKind(this._queue.inFlightKind);
     if (this._userListFollowJump() == null && this._userListSeekDir() === 0) this._demandDownIfWindowShort();
     this._maybeFill();
   },
@@ -4800,6 +4894,19 @@ ListSession.prototype = {
   _startFill: function() {
     this._fillTarget = readValuesWithDefault().easyReadingListPrefetchCount || 0;
     this._fillPages = 0;
+    this._maybeFill();
+  },
+
+  // PTT's line is free (App's queue). A list that started while the command
+  // that opened its board from a board list was still on it reads on now,
+  // without waiting for the reader to scroll (#569). A page with article 1 has
+  // nothing left to read: either no more articles, or the screen is full.
+  onWireIdle: function() {
+    if (!this._fillWaits) return;
+    this._fillWaits = false;
+    if (this.state !== 'active' || this._renderMode !== 'buffer') return;
+    if (this._termBuf.listLineNums.includes(1)) return;
+    this._demandDownIfWindowShort();
     this._maybeFill();
   },
 

@@ -6,7 +6,7 @@ const { touchDrag, nextFrames } = require('../helpers/real_input');
 const { beginArticleTouch } = require('../helpers/article_gestures');
 const { waitScrollStable, installPaintedFrameProbe } = require('../helpers/layout');
 const ptt = require('../helpers/ptt');
-const { loadCassette, waitFed, bootScenario } = require('../helpers/replay');
+const { loadCassette, waitFed } = require('../helpers/replay');
 const { installNativeGridGuard, flushNativeGridDiagnostics } = require('../helpers/native_grid_guard');
 const {
   fedBefore, openNextArticle, holdBackReply, heldBack, homeBoard, boardList, listActive, dashboardVisible, bootDashboard, boardOpened,
@@ -370,9 +370,8 @@ const MAYCLASS_UNREAD = { 0: [markUnread(21, 'MayClass')], 1: [markUnread(21, 'M
 const BACK = 5;
 
 async function bootBoardListOf(page, route) {
-  await bootScenario(page, ptt, route);
-  await ptt.applyPrefs(page, { enableEasyReading: true, refreshMinIntervalSec: 0 });
-  await boardListEngaged(page);
+  await bootBoardList(page, route);
+  await ptt.applyPrefs(page, { refreshMinIntervalSec: 0 });
 }
 
 // What each board card shows, which board is selected, and the reading

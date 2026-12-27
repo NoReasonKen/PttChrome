@@ -38,8 +38,8 @@ async function bootShortcutSearch(page, options = {}) {
           0: '【板主：test】看板《' + (options.wrongBoard && state.searched ? 'Other' : 'Test') + '》',
           1: '[←]離開 [→]閱讀 [^P]發表文章 [b]備忘錄',
           2: '  編號    日 期 作  者       文  章  標  題',
-          3: '    101       9/01 test         □ [Test] Source article',
-          4: '    102       9/01 test         □ ' + (state.kind === 'thread' ? 'Re: [Test] Source article' : '[Test] Result article'),
+          3: '      1       9/01 test         □ [Test] Source article',
+          4: '      2       9/01 test         □ ' + (state.kind === 'thread' ? 'Re: [Test] Source article' : '[Test] Result article'),
           23: state.filtered ? ' 系列文章  [←]離開 [→]閱讀' : ' 文章列表  [←]離開 [→]閱讀'
         };
         cursor = [state.selected === 'source' ? 4 : 5, 1];
@@ -99,9 +99,8 @@ async function bootShortcutSearch(page, options = {}) {
         state.searched = true;
       } else if (command === '\r') state.surface = state.selected;
       else if (/^\d+\r$/.test(command) && state.surface === 'list') {
-        // The easy-reading list's number jumps: 101 (1 in results) is the first row.
-        const index = Number(command.slice(0, -1)) - (state.filtered ? 1 : 101);
-        state.selected = index <= 0 ? 'source' : 'child';
+        // The easy-reading list's number jumps: 1 is the first row.
+        state.selected = Number(command.slice(0, -1)) <= 1 ? 'source' : 'child';
       } else if (['\x1b[1~', '\x1b[4~', '\x1b[5~', '\x1b[6~'].includes(command) && state.surface === 'list') {
         // Home, End and paging: the whole list fits on one page.
       } else if (command) return;
@@ -741,7 +740,7 @@ async function installNestedServer(page, session) {
         const start = Math.max(0, Math.min(state.cursor - Math.floor(bodyRows / 2), entries.length - bodyRows));
         entries.slice(start, start + bodyRows).forEach((article, offset) => {
           const index = start + offset;
-          const num = article.pinned ? '      ★' : String(state.filter ? index + 1 : 101 + index).padStart(7);
+          const num = article.pinned ? '      ★' : String(index + 1).padStart(7);
           // The current-generation cursor marker replaces the first column.
           const mark = index === state.cursor ? '>' : ' ';
           const unread = state.unread.has(article.aid) ? '+' : ' ';
@@ -1134,8 +1133,7 @@ async function installNestedServer(page, session) {
       const jump = /^(\d+)\r/.exec(rest);
       if (jump && state.surface === 'list') {
         const num = Number(jump[1]);
-        const index = state.filter ? num - 1 : num - 101;
-        state.cursor = Math.min(Math.max(0, index), listed().length - 1);
+        state.cursor = Math.min(Math.max(0, num - 1), listed().length - 1);
         return rest.slice(jump[0].length);
       }
       const nav = ['\x1b[1~', '\x1b[4~', '\x1b[5~', '\x1b[6~', '\x1b[A', '\x1b[B'].find(key => rest.startsWith(key));

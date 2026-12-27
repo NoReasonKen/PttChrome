@@ -69,7 +69,7 @@ test.describe('where the board is on the desktop', () => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(103);
+    await expect.poll(() => selectedNum(page)).toBe(3);
     await markSent(page);
     await page.keyboard.press('Control+w');
     await expect(dialog(page)).toBeVisible();
@@ -86,10 +86,10 @@ test.describe('where the board is on the desktop', () => {
     await expect(dialog(page)).toHaveCount(0);
     expect(await sentSinceMark(page)).toEqual([]);
     await listActive(page);
-    expect(await selectedNum(page)).toBe(103);
+    expect(await selectedNum(page)).toBe(3);
     // The next key goes to the list.
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(104);
+    await expect.poll(() => selectedNum(page)).toBe(4);
   });
 
   for (const [key, bytes] of [['Control+y', '\x19'], ['Alt+KeyW', '\x17'], ['Alt+KeyY', '\x19']]) {
@@ -103,7 +103,7 @@ test.describe('where the board is on the desktop', () => {
       expect(await sentSinceMark(page)).toEqual([bytes, ' ']);
       await page.keyboard.press('Escape');
       await listActive(page);
-      expect(await selectedNum(page)).toBe(101);
+      expect(await selectedNum(page)).toBe(1);
     });
   }
 
@@ -119,7 +119,7 @@ test.describe('where the board is on the desktop', () => {
     await idle(page);
     expect(await sentSinceMark(page)).toEqual(['\x17', ' ']);
     // The board's place, not the row's: the selection did not move.
-    expect(await selectedNum(page)).toBe(101);
+    expect(await selectedNum(page)).toBe(1);
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toHaveCount(0);
     await listActive(page);
@@ -135,9 +135,9 @@ test.describe('where the board is on the desktop', () => {
     expect(await sentSinceMark(page)).toEqual(['\x17']);
     await expect(dialog(page)).toHaveCount(0);
     await listActive(page);
-    expect(await selectedNum(page)).toBe(101);
+    expect(await selectedNum(page)).toBe(1);
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(102);
+    await expect.poll(() => selectedNum(page)).toBe(2);
   });
 
   test('a screen the app cannot read: the pause is answered, the hint, no dialog', async ({ page }) => {
@@ -151,6 +151,6 @@ test.describe('where the board is on the desktop', () => {
     expect(await serverSurface(page)).toBe('list');
     await expect(dialog(page)).toHaveCount(0);
     await listActive(page);
-    expect(await selectedNum(page)).toBe(101);
+    expect(await selectedNum(page)).toBe(1);
   });
 });

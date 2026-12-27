@@ -99,7 +99,7 @@ test.describe('the poll results on the desktop', () => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(103);
+    await expect.poll(() => selectedNum(page)).toBe(3);
     await markSent(page);
     await page.keyboard.press('R');
     await expect(pollPage(page)).toBeVisible();
@@ -125,7 +125,7 @@ test.describe('the poll results on the desktop', () => {
     await expect(pollPage(page)).toHaveCount(0);
     expect(await sentSinceMark(page)).toEqual([]);
     expect(await pttShown(page)).toBe(false);
-    await backOnList(page, 103);
+    await backOnList(page, 3);
   });
 
   test('a board without results: PTT\'s message is the hint, the banner is answered, no page shows', async ({ page }) => {
@@ -138,7 +138,7 @@ test.describe('the poll results on the desktop', () => {
     await expect(pollPage(page)).toHaveCount(0);
     expect(await sentSinceMark(page)).toEqual(['R', ' ']);
     expect(await pttShown(page)).toBe(false);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 
   for (const [what, count] of [['one short page', 5], ['exactly one full page', 23]]) {
@@ -171,7 +171,7 @@ test.describe('the poll results on the desktop', () => {
     // PTT leaves its pager by itself, once.
     expect((await sentSinceMark(page)).filter((key) => key === LEFT)).toHaveLength(1);
     expect(await pttShown(page)).toBe(false);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 
   test('PTT silent while it reads: the last line says so, and F5 reads on', async ({ page }) => {
@@ -207,7 +207,7 @@ test.describe('the poll results on the desktop', () => {
     await expect(pollPage(page)).toBeVisible();
     await readWhole(page);
     // The board's results, not the row's: the selection did not move.
-    expect(await selectedNum(page)).toBe(101);
+    expect(await selectedNum(page)).toBe(1);
     const seen = await pollPage(page).evaluate((el) => {
       const row = [...el.querySelectorAll('[type="bbsrow"][srow]')].find((r) => r.textContent.includes('Where the group eats'));
       return { size: parseFloat(getComputedStyle(row).fontSize), reflow: el.classList.contains('mobileReflow') };

@@ -127,7 +127,7 @@ test.describe('the digest in easy reading', () => {
   test('More\'s 文摘 shows the digest as cards under 文摘 and the board; Back returns to the list where it was', async ({ page }) => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
     await markSent(page);
     await openDigest(page);
     expect((await sentSinceMark(page)).filter((s) => !/^\d+\r$/.test(s))).toEqual(['\t']);
@@ -148,7 +148,7 @@ test.describe('the digest in easy reading', () => {
     await expect.poll(() => surface(page)).toBe('list');
     await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
     await listActive(page);
-    expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
     expect(await hinted(page, '操作逾時')).toBe(false);
   });
 
@@ -164,14 +164,14 @@ test.describe('the digest in easy reading', () => {
     await openList(page);
     await page.evaluate(() => { window.__shortcutServer.state.noDigest = true; });
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
     await more(page, '__digest');
     const noDigest = await text(page, 'searchModal_noDigest');
     await expect.poll(() => hinted(page, noDigest)).toBe(true);
     await listActive(page);
     expect(await surface(page)).toBe('list');
     await waitList(page, { has: ['Alpha topic', 'Beta topic', 'Delta topic'] });
-    expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    expect(await page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
     expect(await hinted(page, '本看板還沒有文摘')).toBe(false);
     expect(await hinted(page, '操作逾時')).toBe(false);
   });
@@ -475,7 +475,7 @@ test.describe('the digest in easy reading', () => {
   test('Back from a digest item shows the digest at once, and Back from the digest the list, before PTT answers', async ({ page }) => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(102);
+    await expect.poll(() => page.evaluate(() => window.__app.listSession._selectedNum)).toBe(2);
     const list = await cardsUnder(page, `${SCREEN} .listBodyView`);
     await openDigest(page);
     await expect.poll(() => pages(page)).toEqual(['articleList', 'articleList']);
