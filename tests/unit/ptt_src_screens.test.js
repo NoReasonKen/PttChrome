@@ -56,7 +56,7 @@ import mainMenuNewMailFx from "./fixtures/ptt_src_screens/main_menu_newmail.json
 import pushFx from "./fixtures/ptt_src_screens/push.json";
 import { classifyReplyScreen, nextReplyStep } from "../../src/js/waterball_reply";
 import { newMailOnScreen, MessageInbox } from "../../src/js/message_inbox";
-import { STEP_TIMEOUT_MS } from "../../src/js/waterball_reply";
+import { PttLine, SILENCE_MS } from "../../src/js/ptt_line";
 import waterballChatRepliesFx from "./fixtures/ptt_src_screens/waterball_chat_replies.json";
 import waterballChatFullFx from "./fixtures/ptt_src_screens/waterball_chat_full.json";
 import { hasNewMail } from "../../src/js/home_dashboard";
@@ -617,7 +617,7 @@ function tapReply(fx, from, target, { senders = SENDERS, refuse = false } = {}) 
     if (type === "screenSettled") watching--;
     remove(type, fn);
   };
-  const inbox = new MessageInbox({ buf: ptt.buf, view: ptt.view });
+  const inbox = new MessageInbox({ buf: ptt.buf, view: ptt.view, pttLine: new PttLine() });
   // The inbox's own new-mail watch stays; count only the reply's.
   const base = watching;
   senders.forEach((id, i) => inbox.noteData(inboxWire(id, `wb ${i}`)));
@@ -867,10 +867,10 @@ describe("replying from the inbox when PTT shows nothing the reply knows", () =>
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  test("^R refused (easy reading's article): no other key, the reply gives up after 3 s", () => {
+  test("^R refused (easy reading's article): no other key, the reply gives up once PTT is silent", () => {
     const { ptt, watching } = tapReply(waterballChatRepliesFx, "menu", "bob", { refuse: true });
     ptt.settle();
-    vi.advanceTimersByTime(STEP_TIMEOUT_MS - 1);
+    vi.advanceTimersByTime(SILENCE_MS - 1);
     expect(watching()).toBe(1);
     vi.advanceTimersByTime(1);
     expect(watching()).toBe(0);
@@ -878,21 +878,21 @@ describe("replying from the inbox when PTT shows nothing the reply knows", () =>
     expect(ptt.frame).toBe("menu");
   });
 
-  test("a key PTT draws nothing for: no further key, the reply gives up 3 s after it", () => {
+  test("a key PTT draws nothing for: no further key, the reply gives up 4.5 s after it", () => {
     // The window open on alice's tab, the scene's last frame: the Tab toward
     // someone else draws nothing here.
     const { ptt, watching } = tapReply(waterballChatRepliesFx, "r8-alice", "nobody", { senders: [...SENDERS, "nobody"] });
     ptt.settle();
     expect(ptt.sent).toEqual([TAB]);
-    vi.advanceTimersByTime(STEP_TIMEOUT_MS);
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(watching()).toBe(0);
     expect(ptt.sent).toEqual([TAB]);
   });
 
-  test("each key restarts the 3 s: a slow PTT that answers every key within it still gets the reply through", () => {
+  test("each key is waited for on its own: a slow PTT that answers every key within 4.5 s still gets the reply through", () => {
     const { ptt, watching } = tapReply(waterballChatRepliesFx, "r1-exit", "carol");
     for (let i = 0; i < 4; i++) {
-      vi.advanceTimersByTime(STEP_TIMEOUT_MS - 1);
+      vi.advanceTimersByTime(SILENCE_MS - 1);
       expect(ptt.step()).toBe(true);
     }
     expect([ptt.sent, ptt.frame, watching()]).toEqual([[R, TAB, TAB, TAB], "r2-carol", 0]);

@@ -887,6 +887,9 @@ export const en_US = {
   "helpMenu_close": {
     "message": "Close"
   },
+  "helpMenu_noAnswer": {
+    "message": "PTT did not answer, so its help did not open. Refresh to update the screen."
+  },
 
   // options nav
   "optionsDesc_general": {

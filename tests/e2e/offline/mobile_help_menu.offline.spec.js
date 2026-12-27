@@ -9,6 +9,10 @@ const { startCapture, peekCapture, takeCapture } = require('../helpers/capture')
 const { ITEMS, answerHelpKey, drawHelpPage } = require('../helpers/help_menu');
 const { installPaintedFrameProbe, scrollIntoViewStable, waitForSheetSettled, waitRectStable } = require('../helpers/layout');
 const { imeCommit } = require('../helpers/real_input');
+const {
+  bootPhonePtt, tapAt, setSerial, holdFrom, releasePtt, heldAnswers, pttWhere,
+  tapCard, androidBack,
+} = require('../helpers/phone_ptt');
 
 const nav = loadCassette('cchat-list-nav');
 
@@ -175,5 +179,110 @@ test.describe('說明選單從手機文章列表要求（#222）', () => {
     const heights = frames.filter((f) => f.sheetH).map((f) => f.sheetH);
     expect([...new Set(heights)]).toEqual([heights[0]]);
     expect(frames.filter((f) => !f.list || f.helpDrawn)).toEqual([]);
+  });
+});
+
+// #446: a slow PTT is not a failure, with the app's limits as they are. The
+// controlled PTT paginates its help over two pages at this project's size.
+test.describe('說明選單 on a slow PTT', () => {
+  const sheet = (page) => page.locator('[data-sheet="help"]');
+
+  // 更多 → 操作說明 over the article list, PTT taking `ms` for each answer. Every
+  // painted frame is watched for PTT's own help screen.
+  async function askOverList(page, ms, { beforeAsk, ...boot } = {}) {
+    await bootPhonePtt(page, { desktop: true, board: 'TestBoard', ...boot });
+    await installPaintedFrameProbe(page);
+    await page.evaluate(() => {
+      window.__nativeHelpFrames = 0;
+      window.__paintedFrame.add(() => {
+        if (document.getElementById('mainContainer').textContent.includes('操作說明 (Help)'))
+          window.__nativeHelpFrames++;
+      });
+    });
+    await setSerial(page, ms);
+    await beforeAsk?.();
+    await tapAt(page, page.locator('[data-key="__more"]'));
+    await waitForSheetSettled(page, 'more');
+    // This short viewport leaves the item below the sheet's fold.
+    await scrollIntoViewStable(page, '[data-sheet="more"] [data-key="__help"]');
+    await tapAt(page, page.locator('[data-sheet="more"] [data-key="__help"]'));
+    await expect(sheet(page)).toBeVisible();
+  }
+
+  const listIsBack = async (page) => {
+    await expect.poll(async () => (await pttWhere(page)).surface, { timeout: 30000 }).toBe('articleList');
+    await page.waitForFunction(() => window.__app.listSession.state === 'active' && !window.__app.helpMenu.holding,
+      null, { timeout: 20000 });
+  };
+
+  test('PTT taking 4 s for each answer: both pages are listed over the list', async ({ page }) => {
+    await askOverList(page, 4000);
+    await expect(items(page)).toHaveCount(ITEMS.length, { timeout: 20000 });
+    await listIsBack(page);
+    await expect(items(page)).toHaveCount(ITEMS.length);
+    expect(await page.evaluate(() => window.__nativeHelpFrames)).toBe(0);
+  });
+
+  test('closed while the second page is on its way: PTT is waited for over both answers', async ({ page }) => {
+    await askOverList(page, 4200);
+    await expect(items(page).first()).toBeVisible({ timeout: 20000 });
+    await waitForSheetSettled(page, 'help');
+    await tapAt(page, page.locator('[data-sheet="help"] [data-help-close]'));
+    await expect(sheet(page)).toHaveCount(0);
+    await listIsBack(page);
+    expect(await page.evaluate(() => window.__nativeHelpFrames)).toBe(0);
+  });
+
+  // Longer than the app's silence limit (ptt_line.js SILENCE_MS, 4.5 s).
+  const PAST_SILENCE_MS = 6000;
+
+  const nothingGivenUp = async (page) => {
+    expect(await page.evaluate(() => [window.__app.helpMenu.phase, window.__app.helpMenu.holding]))
+      .toEqual(['detaching', true]);
+    await expect(sheet(page)).toBeVisible();
+  };
+
+  test('PTT silent after the page key: page 1 is listed, and the list stays held until PTT answers', async ({ page }) => {
+    // From the page key on, PTT's answers are held.
+    await askOverList(page, 30, { beforeAsk: () => holdFrom(page, { sent: '\\x1b\\[6~' }) });
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await expect(items(page).first()).toBeVisible();
+    // 4.5 s of silence: the pages there are listed, and `q` goes out.
+    await expect(page.locator('[data-help-loading]')).toHaveCount(0, { timeout: 8000 });
+    expect(await items(page).count()).toBeLessThan(ITEMS.length);
+    await page.waitForTimeout(PAST_SILENCE_MS); // sleep-ok: PTT silence past the app limit is the case itself
+    await nothingGivenUp(page);
+    await releasePtt(page);
+    await listIsBack(page);
+    expect(await page.evaluate(() => window.__nativeHelpFrames)).toBe(0);
+  });
+
+  test('PTT silent after `q` over an article: the article stays, and works once PTT answers', async ({ page }) => {
+    await bootPhonePtt(page, { desktop: true, board: 'TestBoard' });
+    await installPaintedFrameProbe(page);
+    await page.evaluate(() => {
+      window.__nativeHelpFrames = 0;
+      window.__paintedFrame.add(() => {
+        if (document.getElementById('mainContainer').textContent.includes('操作說明 (Help)'))
+          window.__nativeHelpFrames++;
+      });
+    });
+    await tapCard(page, page.locator('#mainContainer .listCard').last());
+    await expect.poll(() => page.evaluate(() => window.__app.buf.startedEasyReading)).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.__app.commandQueue.inFlightKind)).toBeFalsy();
+    await holdFrom(page, { sent: '^q$' });
+    await page.keyboard.press('h');
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await page.waitForTimeout(PAST_SILENCE_MS); // sleep-ok: PTT silence past the app limit is the case itself
+    await nothingGivenUp(page);
+    await releasePtt(page);
+    await page.waitForFunction(() => window.__app.helpMenu.phase === 'detached' && !window.__app.helpMenu.holding);
+    expect((await pttWhere(page)).surface).toBe('article');
+    await waitForSheetSettled(page, 'help');
+    await tapAt(page, page.locator('[data-sheet="help"] [data-help-close]'));
+    await expect(sheet(page)).toHaveCount(0);
+    await androidBack(page);
+    await listIsBack(page);
+    expect(await page.evaluate(() => window.__nativeHelpFrames)).toBe(0);
   });
 });

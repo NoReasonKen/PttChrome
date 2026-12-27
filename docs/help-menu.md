@@ -29,7 +29,7 @@ bottom sheet（手機）一次列出**全部頁**的指令，點一下＝執行�
   （這一次交給原生，直到畫面離開說明選單）；否則 `open`。`native` 只由這些自動判定（與下面的頁數變了、離開逾時）進入；
   彈窗沒有改看原生畫面的按鈕——好讀開著時唯一回到原生的方法是好讀開關。
 - **補頁**：還缺頁就送一個 PgDn，等到下一頁的幀才送下一個（一次一個在途，pttbbs typeahead 會吞中間幀）。
-  佇列有命令在途（例：看板列表 session 送 `h\f` 的那筆）就延後重試。`FETCH_TIMEOUT_MS` 沒回應 ⇒ 只列已拿到的頁、不重送。
+  佇列有命令在途（例：看板列表 session 送 `h\f` 的那筆）就延後重試。下一頁等不到（下面「等 PTT 多久」）⇒ 只列已拿到的頁、不重送。
 - **執行第 t 項**：`Home → PgDn×⌊t/每頁⌋ → ↓×餘數 → Enter`，與當下游標在哪無關（補頁後游標在最後一頁）。
 - **離開**＝`q`、**小天使**＝`h`，兩者都等畫面離開說明選單才回 idle；
   送出之後 server 畫的說明幀（Home／PgDn 的回應）一律不理，不會再彈。
@@ -40,7 +40,7 @@ bottom sheet（手機）一次列出**全部頁**的指令，點一下＝執行�
 - **好讀頁留在彈窗底下（#160、#191）**：從好讀文章、好讀文章列表或首頁儀表板按 `h`（或說明按鈕）時，文章好讀／`ListSession._beginHelp`／`HomeDashboard.takeKey` 先呼叫
   `helpMenu.expect()` 再切原生鏡像。`holding` 為真期間 `term_view._navigationHeld()` 成立 ⇒ redraw 走 held 分支，PTT 的說明幀一張都不畫，
   好讀長頁與閱讀位置原封不動。結束條件：說明選單結束回 idle、這一次交給原生（`_toNative`：
-  認不出起點、頁數變了、離開逾時）、或 `HOLD_TIMEOUT_MS` 內沒等到說明選單；結束時 `view.navigationEnded()` 補畫被擋下的那一幀。
+  認不出起點、頁數變了、`q` 送出 30 秒後 PTT 仍畫著說明選單）、或 PTT 沉默 `HOLD_TIMEOUT_MS` 仍沒有說明選單；結束時 `view.navigationEnded()` 補畫被擋下的那一幀。
   首頁儀表板在 hold 期間不因說明畫面收起，hold 解除後照常判定（見 `docs/home-dashboard.md`）。
   A dashboard held after an open PTT lost brings PTT back to the main menu before `expect()`, so the sheet opens once PTT is there.
   看板列表平滑捲動按 `h` 也一樣（#192）：`BoardListSession._beginHelp` 呼叫 `helpMenu.expect(this)`，原生說明幀不畫、看板列表留在彈窗底下。
@@ -57,6 +57,21 @@ bottom sheet（手機）一次列出**全部頁**的指令，點一下＝執行�
   `reading_record_board_list.test.js`「說明選單（h）關掉彈窗」、`board_list_keys.test.js`、offline
   `easy-reading-list.offline.spec.js`「leaving the help menu keeps the list where the reader scrolled it, every frame」（逐幀量視口）。
 
+## 等 PTT 多久（#446）
+
+PTT 慢不算失敗。說明選單送出的鍵不走命令佇列，每個等待都經 `js/answer_wait.js#whenAnswerLost` 掛在 `ptt_line` 的時鐘上：
+PTT 完全沒有送東西達 `SILENCE_MS`（4.5 秒；任何收到的位元組重新起算）才放棄，另有命令佇列同一條保底——PTT 一直送別的東西、
+30 秒（`STEP_MAX_MS`）仍沒有答案也放棄。總共花了多久、分幾次回答都不算數。
+
+| 等什麼 | 放棄時 |
+|---|---|
+| 說明畫面第 1 頁（`expect()` 起算，`HOLD_TIMEOUT_MS`＝`SILENCE_MS`＋一個 tick，讓送說明鍵的命令先自己收尾） | 彈窗收起、hold 解除，提示「PTT 沒有回應，操作說明未開啟，重新整理以更新畫面」（`helpMenu_noAnswer`；讀者自己收起的載入中彈窗不提示） |
+| 下一頁（`PgDn` 之後） | 只列已拿到的頁 |
+| 離開說明選單，從 PTT 自己畫面要求的（`q`、執行某一項、小天使之後） | `_toNative` |
+| 離開說明選單，好讀頁 hold 住的（`q`） | 不放棄：只記一次 log（`helpMenu.leaveUnanswered`），好讀頁照舊留著、不提示，晚到的回答照常接回頁面。只有 PTT 送出並停下來的畫面在 30 秒後仍是說明選單才 `_toNative` |
+
+`q` 永遠沒有回答的 hold 頁面沒有任何提示，維持原樣；原生畫面不得蓋掉好讀頁。
+
 ## 從好讀頁要求的說明：彈窗與 PTT 分離（#222）
 
 從好讀頁（文章、文章列表、看板列表平滑捲動、首頁儀表板）要求、而且 hold 住的那一次（`expect()` 時 `holding` 為真 ⇒ `_detachable`）
@@ -69,7 +84,7 @@ bottom sheet（手機）一次列出**全部頁**的指令，點一下＝執行�
   ＝`.mobileSheet` 的 max-height、桌機 Modal 的 `--modal-content-height`＝內容上限），列到了也不長高；收起滑出時沿用開的那一次的 fill。
   第 1 頁到了在同一個彈窗裡原地補上列（`open` 一路為真，不重播滑入），焦點落在第一個可選的項目（讀者已經把焦點放在某一列就不動）。
   - 等 PTT 的期間不是說明選單的畫面（列表自己的幀、更早的回應）一律不理。
-  - `HOLD_TIMEOUT_MS` 內沒有說明畫面 ⇒ 彈窗收起、hold 解除，什麼都不送。
+  - PTT 沉默 `HOLD_TIMEOUT_MS` 仍沒有說明畫面 ⇒ 彈窗收起、hold 解除，什麼都不送。
   - 說明畫面不是從第 1 頁開始、頁數變了 ⇒ `_toNative`（彈窗收起、交給原生，同以前的退路）。
   - **等待中關掉**（關閉鈕、返回、Esc）：彈窗立刻收起、先不送任何鍵（PTT 可能還沒畫出說明畫面，這時送 `q` 會落到頁面上）；
     說明畫面一出現 ⇒ 不補頁、直接送一個 `q`（線上有命令在途就延後重試），之後同「分離之前關」：PTT 回到頁面、頁面接回、hold 解除。
@@ -87,7 +102,7 @@ bottom sheet（手機）一次列出**全部頁**的指令，點一下＝執行�
 - **分離**：全部頁讀到（或補頁逾時放棄）⇒ 在彈窗後面送一個 `q`（phase `detaching`；線上有命令在途就延後重試）。
   畫面離開說明選單 ⇒ phase `detached`：解除 hold（`navigationEnded` 補畫）、把同一幀交給要求者的 `resumeAfterHelp(true)`、閱讀紀錄書籤以「離開」交回。
   整段好讀頁都留在畫面上，原生的說明幀一張都不畫；hold 一路涵蓋 `q` 的來回與頁面接回。
-  `q` 之後還是說明畫面且超過 `LEAVE_TIMEOUT_MS` ⇒ `_toNative`（彈窗收起、交給原生）。
+  `q` 送出 30 秒後 PTT 仍畫著說明選單 ⇒ `_toNative`（彈窗收起、交給原生）；PTT 沒有回答則 hold 照舊（上面「等 PTT 多久」）。
 - **點一項**：彈窗收起，把該項**第一個這一頁不擋的鍵**（`helpItemKey(item, refuses)`：`^X`→Ctrl+X、`←`／`Enter`／`PgDn`…→ 同名鍵、單一字元→ 本身；
   有非數字鍵就先試非數字鍵，所以 `0/Home` 在兩種列表都送 Home，因為文章列表的 `0` 會開始數字跳號）
   經 `view.sendKeyAsUser` 交給這一頁自己的按鍵處理，與實體鍵盤同一條分派（搜尋鍵會開搜尋彈窗、列表鍵走列表…）。

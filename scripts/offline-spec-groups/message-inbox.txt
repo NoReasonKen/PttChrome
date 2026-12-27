@@ -1,3 +1,4 @@
+src/js/answer_wait.js
 src/js/message_inbox.js
 src/js/waterball_reply.js
 
