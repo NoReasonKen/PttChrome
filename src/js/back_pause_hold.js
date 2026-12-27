@@ -22,8 +22,8 @@
 //   landing     PTT left the pause for the article list; holds until list easy
 //               reading has taken it over.
 // The hold ends when list easy reading presents the list, on a screen that is
-// neither a pause nor the list (drawn as before), on a timeout, on a key of the
-// reader's own, or on disconnection.
+// neither a pause nor the list (drawn as before), once PTT is silent
+// (ptt_line.js), on a key of the reader's own, or on disconnection.
 //
 // PTT facts (docs/pttbbs-screen-protocol.md §6.1, src/js/screen_dismiss.js):
 // pressanykey and vmsg both wait in `do { i = vkey(); } while (i == 0);`, so
@@ -39,17 +39,12 @@ import { resolveDismiss, DISMISS_ANY_KEY, KEY_DISMISS } from './screen_dismiss';
 import { parseVmsgText } from './push_screen';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { OWNER_ARTICLE_LIST } from './list_render_owner';
+import { whenPttLost } from './ptt_line';
 import { HINT_ERROR } from './status_hint';
 
 // Back as the keyboard sends it (term_keyboard.js), in either cursor mode.
 const BACK_KEYS = ['\x1b[D', '\x1bOD'];
 
-// How long PTT's answer to Back is awaited: the stack handoff's bound
-// (page_stack.js#HANDOFF_TIMEOUT_MS).
-export const ANSWER_MS = 5000;
-// How long the list is awaited after the pause, for list easy reading to take
-// it over.
-export const LANDING_MS = 6000;
 // Pauses dismissed for one Back. PTT shows one; a second is dismissed too, a
 // third is drawn as before.
 export const MAX_DISMISSALS = 2;
@@ -129,7 +124,8 @@ export class BackPauseHold {
     this.phase = 'idle';
     this._dismissals = 0;
     this._writesAtSend = 0;
-    this._timer = null;
+    // Cancels the wait on PTT's silence.
+    this._cancelWait = null;
     // Set by the dismissal command's onSend, taken by noteSent: our own key.
     this._ownSend = false;
     if (termBuf && termBuf.addEventListener)
@@ -205,16 +201,18 @@ export class BackPauseHold {
     this.phase = 'armed';
     this._dismissals = 0;
     this._writesAtSend = this.buf.serverWrites || 0;
-    this._arm(ANSWER_MS, 'answer-timeout');
+    this._endWhenLost('answer-timeout');
     this._log('arm', {});
   }
 
-  _arm(ms, reason) {
-    clearTimeout(this._timer);
-    this._timer = setTimeout(() => {
-      this._timer = null;
-      this._end(reason);
-    }, ms);
+  _endWhenLost(reason) {
+    this._stopWaiting();
+    this._cancelWait = whenPttLost(this.core, () => this._end(reason), 'back-pause');
+  }
+
+  _stopWaiting() {
+    this._cancelWait?.();
+    this._cancelWait = null;
   }
 
   _facts(snap) {
@@ -254,8 +252,7 @@ export class BackPauseHold {
     if (this._dismissals >= MAX_DISMISSALS) return this._end('max-dismissals');
     this._dismissals += 1;
     this.phase = 'dismissing';
-    clearTimeout(this._timer);
-    this._timer = null;
+    this._stopWaiting();
     const message = pauseMessage(facts.rowTexts);
     this._log('dismiss', { round: this._dismissals, message: !!message });
     // PTT's own words, in place of a screen never painted: shown even with
@@ -282,7 +279,7 @@ export class BackPauseHold {
         if (result.other) return this._end(result.other);
         this.phase = 'landing';
         this._writesAtSend = this.buf.serverWrites || 0;
-        this._arm(LANDING_MS, 'landing-timeout');
+        this._endWhenLost('landing-timeout');
         // List easy reading takes the list over in this same settle.
         queueMicrotask(() => this._checkPresented());
       },
@@ -302,8 +299,7 @@ export class BackPauseHold {
 
   _end(reason) {
     if (this.phase === 'idle') return;
-    clearTimeout(this._timer);
-    this._timer = null;
+    this._stopWaiting();
     this.phase = 'idle';
     this._ownSend = false;
     this._log('end', { reason });
@@ -313,8 +309,7 @@ export class BackPauseHold {
 
   // Disconnection.
   reset() {
-    clearTimeout(this._timer);
-    this._timer = null;
+    this._stopWaiting();
     this.phase = 'idle';
     this._ownSend = false;
     this._dismissals = 0;

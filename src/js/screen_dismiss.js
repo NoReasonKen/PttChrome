@@ -45,6 +45,12 @@ import { parseVmsgText } from './push_screen';
 // vgetstring 的 Ctrl-C：清空 buf 並 abort（vtuikit.c:1345-1351）⇒ getdata 回 0
 // ⇒ 呼叫端當取消，不寫入任何東西。
 export const KEY_ABORT = '\x03';
+
+// PTT's 【 選擇看板 】 prompt, on row 1; facts: { rowTexts, curY }.
+export const BOARD_PROMPT = '請輸入看板名稱(按空白鍵自動搜尋)';
+export function isBoardPrompt(facts) {
+  return facts.curY === 1 && ((facts.rowTexts || [])[1] || '').indexOf(BOARD_PROMPT) === 0;
+}
 // vmsg 的 `do { i = vkey(); } while (i == 0);` 要一個真的按鍵才消得掉；
 // Ctrl-L 會被 io.c#system_key_hook 吃掉，所以用空白。
 export const KEY_DISMISS = ' ';

@@ -26,7 +26,8 @@ import {
   searchGateFacts,
   beginInFlight,
   endInFlight,
-  beginBoardSearchHold
+  beginBoardSearchHold,
+  boardLostNotice
 } from './article_search';
 import { i18n } from './i18n';
 import { recordFor } from './reading_record';
@@ -154,6 +155,8 @@ export function BoardSearchBridge(core, onUpdate, opts) {
   this._opened = false; // prompt 已開出來
   this._dead = false; // prompt 沒開出來／被 flush／已收尾
   this._busy = false; // 有一條自己的命令在飛
+  // PTT was silent on a command of this search: nobody knows what it shows.
+  this.unanswered = false;
   this._field = ''; // PTT 輸入欄目前的字（決定下一趟要退格幾次）
   this._desired = '';
   this._queried = ''; // 最近一趟送出去查的字（prompt 開出來時輸入欄是空的）
@@ -177,7 +180,8 @@ export function BoardSearchBridge(core, onUpdate, opts) {
   this._home = core?.homeDashboard?.state?.visible ? core.homeDashboard : null;
   // The page under the sheet stays on screen while this bridge owns PTT's
   // prompt (#190; docs/article-search.md).
-  this._hold = core ? beginBoardSearchHold(core, { onLost: () => this._homeLost() }) : null;
+  this._hold = core ? beginBoardSearchHold(core, { onLost: () => this._pageLost(), keepsList: !this._home }) : null;
+  this._under = this._hold;
   this._comeHome();
   if (this._dead) this._release();
 }
@@ -268,8 +272,8 @@ BoardSearchBridge.prototype = {
         self._emit();
         self._pump();
       },
-      onFail: function() {
-        self._lost();
+      onFail: function(reason) {
+        self._lost(reason);
       },
       onFlushed: function() {
         self._lost();
@@ -285,7 +289,7 @@ BoardSearchBridge.prototype = {
         this._dead = true;
         return;
       }
-      owner._beginPassthroughBytes([step], { kind: 'search-board', hint: null });
+      owner._beginPassthroughBytes([step], { kind: 'search-board', hint: null, anyRow: true, onSyncFail: reason => this._lost(reason) });
       return;
     }
     const queue = this._queue();
@@ -298,14 +302,15 @@ BoardSearchBridge.prototype = {
   },
 
   // prompt 沒開出來，或命令被別的擁有者 flush 掉（離板、開文…）：此後不再送任何鍵。
-  _lost: function() {
+  _lost: function(reason) {
     this._busy = false;
+    if (reason === 'timeout') this.unanswered = true;
     const wasOpened = this._opened;
     this._dead = true;
     const fin = this._final;
     this._final = null;
     if (fin) endInFlight(this._core);
-    const told = this._homeLost(fin);
+    const told = this._pageLost(fin);
     this._endRecord('fail');
     this._release();
     if (fin) {
@@ -362,7 +367,7 @@ BoardSearchBridge.prototype = {
         if (judged && acceptedPrefixLength(text, judged.field) === text.length) return cmd.onDone(judged);
         self._busy = false;
         const frame = parseBoardPromptFrame(now);
-        if (!frame) return self._lost();
+        if (!frame) return self._lost(reason);
         // prompt 還在，只是判不出結論（server 沒回、畫面被別的東西蓋掉）：記下輸入欄，
         // 結論標 unknown —— 彈窗不擋送出（Enter 交給 PTT 自己判），也不卡在「查詢中」。
         self._field = frame.field;
@@ -377,15 +382,18 @@ BoardSearchBridge.prototype = {
     queue.enqueue(cmd);
   },
 
-  // A search opened on the dashboard is lost: that dashboard is the reader's
-  // page again, held whatever PTT shows, and says which board did not open, or
-  // for a closed sheet that PTT did not follow. `fin`: the ending asked for, or
-  // null while the sheet is still up, which tells the reader itself. Returns
-  // whether the reader was told.
-  _homeLost: function(fin = this._sent) {
-    if (!this._home) return false;
+  // The search is lost: the dashboard or the list it was opened on is the
+  // reader's page again, held whatever PTT shows, and says which board did not
+  // open, or for a closed sheet that PTT did not follow. `fin`: the ending
+  // asked for, or null while the sheet is still up, which tells the reader
+  // itself. Returns whether the reader was told.
+  _pageLost: function(fin = this._sent) {
+    const board = fin?.type === 'submit' ? this._chosenBoard(fin.text) || fin.text : '';
+    if (!this._home) return !!this._under?.keepList(refreshes => !fin ? null
+      : board ? boardLostNotice(board, refreshes)
+      : i18n(refreshes ? 'stack_pttNotFollowing' : 'stack_pttNotFollowingNoRetry')) && !!fin;
     const notice = !fin ? null
-      : fin.type === 'submit' ? this._home.boardFailedNotice(this._chosenBoard(fin.text) || fin.text)
+      : board ? this._home.boardFailedNotice(board)
       : i18n('stack_pttNotFollowing');
     this._home.openFailed(this._leavable, notice);
     return !!fin;
@@ -455,9 +463,10 @@ BoardSearchBridge.prototype = {
         if (hold) hold.land({ keepList: true, before: back });
         else back();
       },
-      onFail: function() {
+      onFail: function(reason) {
+        if (reason === 'timeout') self.unanswered = true;
         self._finish();
-        const told = self._homeLost(fin);
+        const told = self._pageLost(fin);
         self._release();
         self._endRecord('fail');
         if (told || self._settleFailed(open)) return;
@@ -465,7 +474,7 @@ BoardSearchBridge.prototype = {
       },
       onFlushed: function() {
         self._finish();
-        const told = self._homeLost(fin);
+        const told = self._pageLost(fin);
         self._release();
         if (told || self._settleFailed(open)) return;
         if (fin.cb.onFail) fin.cb.onFail('lost');
@@ -521,7 +530,7 @@ BoardSearchBridge.prototype = {
     const core = this._core;
     const open = new OpenOwner(PAGE.ARTICLE_LIST, {
       onResumeLeft: () => core.homeDashboard && core.homeDashboard.resumeLeft && core.homeDashboard.resumeLeft(),
-      onLost: () => this._homeLost({ type: 'submit', text })
+      onLost: () => this._pageLost({ type: 'submit', text })
     });
     const entered = gestures.enterHomeLayer(held, board, open);
     // The copy is the board's lower page from here, whether or not its entry

@@ -24,6 +24,8 @@ import { ShownList } from "../../src/js/shown_list";
 import { fakeListSession } from "./helpers/shown_list_fake";
 import { RESTORE_TABLE } from "../../src/js/reading_record";
 import { HINT_ERROR } from "../../src/js/status_hint";
+import { PttLine } from "../../src/js/ptt_line";
+import { pttAnswers } from "./helpers/ptt_line";
 
 const ROWS = 24;
 
@@ -123,6 +125,7 @@ function makeCore({ side = 600, mobile = false } = {}) {
   const fake = fakeListSession();
   const core = {
     mobile,
+    pttLine: new PttLine(),
     buf: {
       rows: ROWS,
       cols: 80,
@@ -328,6 +331,21 @@ describe("SplitReader：點一篇換過去", () => {
     expect(split.state.pendingNum).toBeNull();
     expect(split.state.currentNum).toBe(103);
   });
+  test("PTT 每個答案要 4 秒、整段超過 45 秒 ⇒ 照樣換過去", () => {
+    vi.useFakeTimers();
+    try {
+      const { core, split, show, read, starts } = makeCore();
+      show(PAGE());
+      read("C_Chat", "carol", "[閒聊] 第三篇");
+      split.openNum(101);
+      pttAnswers(core.pttLine, 60000);
+      expect(split.state.pendingNum).toBe(101);
+      starts[0].onEnd({ ok: true });
+      expect(split.state).toMatchObject({ pendingNum: null, currentNum: 101 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   test("已刪除、目前這篇、換文途中 ⇒ 不送", () => {
     const { split, show, read, starts } = makeCore();
     show(PAGE());
@@ -357,19 +375,6 @@ describe("SplitReader：點一篇換過去", () => {
     t.read("C_Chat", "carol", "[閒聊] 第三篇");
     expect(t.split.openNum(101)).toBe(false);
     expect(t.split.state.pendingNum).toBeNull();
-  });
-  test("看門狗：結束回呼一直沒來 ⇒ 清掉開啟中", () => {
-    vi.useFakeTimers();
-    try {
-      const { split, show, read } = makeCore();
-      show(PAGE());
-      read("C_Chat", "carol", "[閒聊] 第三篇");
-      split.openNum(101);
-      vi.advanceTimersByTime(60000);
-      expect(split.state.pendingNum).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 

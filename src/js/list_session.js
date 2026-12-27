@@ -3048,16 +3048,17 @@ ListSession.prototype = {
     // native excursion flushes the queue, so the key is not stuck behind an
     // in-flight prefetch either.
     if (opts && opts.noSync) return finish();
-    // opts.onSyncFail: the caller is told when the sync fails (and nothing is
-    // sent), before the list holds with the failure.
+    // opts.onSyncFail(reason): the caller is told when the sync fails (and
+    // nothing is sent), before the list holds with the failure.
+    // opts.anyRow: the keys act on no row, so a row that moved does not stop them.
     const syncFail = opts && opts.onSyncFail;
     if (this._selectedNum != null && !this._cursorOnSelection()) {
       this._freezeForTransaction();
       // A sync that fails sends nothing: the key would act on another row (#158).
-      this._enqueueCursorSyncJump('native-sync-jump', finish, function() {
-        if (syncFail) syncFail();
+      this._enqueueCursorSyncJump('native-sync-jump', finish, function(reason) {
+        if (syncFail) syncFail(reason);
         self._fail('游標同步逾時');
-      }, syncFail ? function() {
+      }, opts && opts.anyRow ? finish : syncFail ? function() {
         syncFail();
         // A gem row's message names the gem area, as the sync's own (#325).
         self._fail('列表已變動，游標對不上選取的文章', self.isGemList() ? { message: GEM_ROW_MOVED_HINT + RETRY_HINT } : undefined);
@@ -3069,8 +3070,8 @@ ListSession.prototype = {
       // onFail **不送鍵**（與上面編號腿相反）：置底序列是多腿逐格走，失敗時真游標
       // 可能停在任一中間列 ⇒ Ctrl-D／Ctrl-X 這類破壞性鍵會落在錯列且無法收回。
       // 等同編號腿 checkCursorAnchor === 'moved' 的處理：明示失敗、不代送。
-      this._enqueuePinnedCursorSync('native-pinned', finish, function() {
-        if (syncFail) syncFail();
+      this._enqueuePinnedCursorSync('native-pinned', finish, function(reason) {
+        if (syncFail) syncFail(reason);
         self._fail('游標無法對到置底列');
       });
       return;
@@ -3117,8 +3118,9 @@ ListSession.prototype = {
     // 是對真游標所在那篇動作的，游標沒對上就送 v → w⏎ 等於拿錯的文章當界線。
     // 第一步的 onFail 一定要叫：它負責收閱讀紀錄書籤與在途旗標，漏叫就是永久卡住。
     // 它自己多半會標失敗（帶自己的措辭）；沒有的話這裡補標失敗，同步驟失敗的包裝。
-    const abort = function() {
-      if (steps[0].onFail) steps[0].onFail('sync');
+    // 'timeout' (PTT silent) is handed on as it is: nobody knows what PTT shows.
+    const abort = function(reason) {
+      if (steps[0].onFail) steps[0].onFail(reason === 'timeout' ? reason : 'sync');
       if (self.state === 'functionMode' && self._renderMode === 'frozen')
         self._fail('游標同步逾時');
     };

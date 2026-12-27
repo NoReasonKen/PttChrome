@@ -7,6 +7,7 @@ import { ScreenRefresh } from "../../src/js/screen_refresh";
 import { recordFor } from "../../src/js/reading_record";
 import { HelpMenuController, parseHelpMenuScreen } from "../../src/js/help_menu";
 import { HELP_FAV_PAGE1 } from "./fixtures/help_menu_rows";
+import { stillLine } from "./helpers/ptt_line";
 
 const pad7 = (n) => String(n).padStart(7, " ");
 const brdRow = (num, name) =>
@@ -113,6 +114,7 @@ function makeSession() {
     conn: { isConnected: true, send() {} },
     buf: termBuf,
     view: view,
+    pttLine: stillLine(),
     commandQueue: queue,
     activeListSession: () => s,
   };

@@ -8,6 +8,8 @@ import { keepShownList, heldPage } from "./helpers/shown_list_fake";
 import mainCss from "../../src/css/main.css?raw";
 import { ReadingRecord, trailingPx } from "../../src/js/reading_record";
 import { setupI18n, i18n } from "../../src/js/i18n";
+import { PttLine, SILENCE_MS } from "../../src/js/ptt_line";
+import { pttAnswers } from "./helpers/ptt_line";
 
 const ROWS = 24;
 function listRow(num, author, title) {
@@ -58,6 +60,7 @@ function setup(read = READ_ALICE) {
   let settled = null;
   const starts = [];
   const core = {
+    pttLine: new PttLine(),
     easyReading: { _enabled: true, _functionMode: false, _reverse: null, easyReadingReachedPageEnd: true },
     buf: {
       rows: ROWS,
@@ -232,6 +235,23 @@ test("換文成功 ⇒ 等好讀接手新文章才淡出（還在鏡像原生就
   expect(veil.hidden).toBe(true);
 });
 
+test("好讀還沒接手 ⇒ 遮罩蓋著，PTT 沒有回應才拿掉", () => {
+  vi.useFakeTimers();
+  try {
+    const { core, starts } = setup();
+    document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const veil = document.getElementById(NEXT_ARTICLE_VEIL_ID);
+    core.easyReading._functionMode = true;
+    starts[0].onEnd({ ok: true });
+    pttAnswers(core.pttLine, 12000);
+    expect(veil.hasAttribute("data-leaving")).toBe(false);
+    vi.advanceTimersByTime(SILENCE_MS);
+    expect(veil.hasAttribute("data-leaving")).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("遮罩上的滑鼠事件不外洩到 window、不搶焦點", () => {
   setup();
   document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -289,7 +309,7 @@ describe("開下一篇的途中 .main 不捲（停住慣性捲動）", () => {
     expect(main.scrollTop).toBe(0);
   });
 
-  test("失敗、取消、看門狗 ⇒ 馬上恢復，留在原來的位置", () => {
+  test("失敗、取消 ⇒ 馬上恢復，留在原來的位置", () => {
     for (const end of ["fail", "cancel"]) {
       const { core, main, starts } = setup();
       main.scrollTop = 500;
@@ -300,18 +320,6 @@ describe("開下一篇的途中 .main 不捲（停住慣性捲動）", () => {
       expect(main.scrollTop).toBe(500);
       host.remove();
       for (const el of document.querySelectorAll("#" + NEXT_ARTICLE_VEIL_ID)) el.remove();
-    }
-  });
-
-  test("看門狗 ⇒ 恢復", () => {
-    vi.useFakeTimers();
-    try {
-      const { main } = setup();
-      document.getElementById(NEXT_ARTICLE_ID).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      vi.advanceTimersByTime(45000);
-      expect(main.classList.contains("nextArticleStill")).toBe(false);
-    } finally {
-      vi.useRealTimers();
     }
   });
 });

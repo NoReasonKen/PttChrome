@@ -44,7 +44,7 @@ import { serializedOpHint } from './serialized_op_gate';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { recordFor } from './reading_record';
 import { HINT_ERROR } from './status_hint';
-import { SILENCE_MS, TICK_MS } from './ptt_line';
+import { whenPttLost } from './ptt_line';
 import { i18n } from './i18n';
 import { articleBottomEdge } from './comment_bar';
 import { CHUNK_CLASS } from '../render/screen_chunk';
@@ -57,22 +57,14 @@ export const NEXT_ARTICLE_ID = 'nextArticleCard';
 export const NEXT_ARTICLE_VEIL_ID = 'nextArticleVeil';
 // `.main` stops scrolling while the next article opens (main.css; see _still).
 export const NEXT_ARTICLE_STILL_CLASS = 'nextArticleStill';
-// The longest an open may take (as the split reader's).
-const NAV_WATCHDOG_MS = 45000;
-// After a successful open, how long the veil waits for easy reading to paint
-// the new article (ensureEnabledOnArticle may take over on a later settle);
-// past it the veil goes anyway: a flash of the native screen over a covered one.
-const VEIL_RELEASE_MAX_MS = 2500;
 // The veil's fade (the CSS transition's).
 const VEIL_FADE_MS = 180;
 // At most this many rows PTT no longer lists are skipped in one pull
 // (_afterGone): each costs a look through PTT's list.
 export const GONE_SKIP_MAX = 3;
 // A skip's open (_afterGone) that finds the wire taken (the run that found the
-// row gone still ending, another operation) waits for it this long, checking
-// every SKIP_WIRE_POLL_MS, under the veil: past the end of a command PTT does
-// not answer.
-export const SKIP_WIRE_WAIT_MS = SILENCE_MS + TICK_MS;
+// row gone still ending, another operation) looks for it again this often,
+// under the veil.
 const SKIP_WIRE_POLL_MS = 50;
 
 // ---------------------------------------------------------------------------
@@ -179,7 +171,7 @@ export function NextArticle(core) {
   // { page, num, article (the reading record's), board }, for a pull-to-refresh
   // over it held (_reopen).
   this._from = null;
-  // A skip's wait for the wire (_waitWire), or null.
+  // Cancels a skip's wait for the wire (_waitWire), or null.
   this._wireWait = null;
   // The skip's open of the row after a gone one, a task away (_afterGone), or null.
   this._skipTimer = null;
@@ -190,14 +182,14 @@ export function NextArticle(core) {
   this._abandoned = null;
   // The list below the article as the Back found it (abandon), until then.
   this._abandonBelow = null;
-  this._nav = null; // { entry, timer }
+  this._nav = null; // { entry }
   // The article hold's cover the card sits on after a gone row (_afterGone), or null.
   this._goneHold = null;
   this._el = null;
   this._lastPickRec = null; // _logPick 的去重：同一個錄製器、同一個結果只記一次
   this._lastPickKey = null;
   this._veil = null; // 遮罩 DOM（第一次換文時才建）
-  this._veilWait = null; // 換文成功、等新文章畫出來再拿掉遮罩：{ timer }
+  this._veilWait = null; // 換文成功、等新文章畫出來再拿掉遮罩：取消等待
   this._veilFrame = null; // the frame the veil waits for before it fades, once the article is drawn
   this._veilFade = null; // 淡出中：呼叫它＝不等淡完（afterTransition）
   this._layoutRaf = 0; // _scheduleLayout
@@ -399,7 +391,6 @@ NextArticle.prototype = {
     if (!skipped) this._from = { page, num: this._currentNum, article: bm.article, board };
     const done = function(result) {
       if (!self._nav || self._nav.entry !== entry) return;
-      clearTimeout(self._nav.timer);
       self._nav = null;
       // A Back during the open: the reader is on the list (_abandonEnded).
       if (self._abandoned) {
@@ -425,12 +416,7 @@ NextArticle.prototype = {
       if (skipped) self._hint(i18n('next_article_skipped_gone').replace('{0}', String(skipped)), 3000);
       self._awaitVeilRelease();
     };
-    this._nav = {
-      entry: entry,
-      timer: setTimeout(function() {
-        done({ ok: false });
-      }, NAV_WATCHDOG_MS)
-    };
+    this._nav = { entry: entry };
     this._set({ pending: true, pull: null, progress: null });
     this._still();
     // 遮罩一定要在 start 之前：start 同步就進 functionMode 鏡像原生畫面，先蓋上才不會閃。
@@ -441,7 +427,6 @@ NextArticle.prototype = {
     // lists ends the run quietly: _afterGone speaks.
     const started = nav.openRow(board, { ...rowToOpen(page, entry), quietGone: true }, done);
     if (!started) {
-      clearTimeout(this._nav.timer);
       this._nav = null;
       rr.end(bm, 'cancel');
       this._set({ pending: false });
@@ -508,30 +493,38 @@ NextArticle.prototype = {
 
   // A skip's open found the wire taken (the run that found the row gone
   // still ending, or another operation): it waits, the veil up and the
-  // article held, then opens the row. Past SKIP_WIRE_WAIT_MS, or when the
+  // article held, then opens the row. Once PTT is silent, or when the
   // card or the hold changed meanwhile (a Back left the article, a refresh
   // released it), it stops; still held, the reader stays with the notice.
   // Returns whether it waits.
   _waitWire: function(page, entry, skipped) {
     if (this._wireWait) return true;
     const self = this;
-    let left = Math.ceil(SKIP_WIRE_WAIT_MS / SKIP_WIRE_POLL_MS);
-    const tick = function() {
+    let silent = false;
+    let timer = null;
+    const cancelSilence = this._core.pttLine.whenSilent(() => void (silent = true), { step: 'next-article-skip' });
+    this._wireWait = function() {
+      clearTimeout(timer);
+      cancelSilence();
       self._wireWait = null;
-      if (self._nav) return;
-      const still = self._state.entry === entry && !!self._goneCover();
-      if (still && !self._wireBusy(true)) {
-        self._open(page, entry, skipped);
+    };
+    const tick = function() {
+      const still = !self._nav && self._state.entry === entry && !!self._goneCover();
+      const free = still && !self._wireBusy(true);
+      if (still && !free && !silent) {
+        timer = setTimeout(tick, SKIP_WIRE_POLL_MS);
         return;
       }
-      if (still && --left > 0) {
-        self._wireWait = setTimeout(tick, SKIP_WIRE_POLL_MS);
+      self._wireWait();
+      if (self._nav) return;
+      if (free) {
+        self._open(page, entry, skipped);
         return;
       }
       self._dropVeil(true);
       if (still) self._stayHeld(i18n('stack_articleGone'));
     };
-    this._wireWait = setTimeout(tick, SKIP_WIRE_POLL_MS);
+    timer = setTimeout(tick, SKIP_WIRE_POLL_MS);
     return true;
   },
 
@@ -629,8 +622,7 @@ NextArticle.prototype = {
     const landed = !!this._veilWait;
     const owner = this._abandoned = new OpenOwner(PAGE.ARTICLE);
     owner.abandon();
-    clearTimeout(this._wireWait);
-    this._wireWait = null;
+    this._wireWait?.();
     clearTimeout(this._skipTimer);
     this._skipTimer = null;
     this._clearVeilTimers();
@@ -933,14 +925,15 @@ NextArticle.prototype = {
   },
 
   _clearVeilTimers: function() {
-    if (this._veilWait) clearTimeout(this._veilWait.timer);
+    this._veilWait?.();
     this._veilWait = null;
     this._veilFrame = null;
     this._veilFade?.();
     this._veilFade = null;
   },
 
-  // 換文成功：等好讀把新文章畫出來（_maybeReleaseVeil，每次 settle 也會問），逾時照樣拿掉。
+  // 換文成功：等好讀把新文章畫出來（_maybeReleaseVeil，每次 settle 也會問）；PTT 沒有回應
+  // 才照樣拿掉。
   _awaitVeilRelease: function() {
     if (!this._veil || this._veil.hidden) {
       this._unstill(true);
@@ -948,11 +941,7 @@ NextArticle.prototype = {
     }
     const self = this;
     this._clearVeilTimers();
-    this._veilWait = {
-      timer: setTimeout(function() {
-        self._dropVeil(false);
-      }, VEIL_RELEASE_MAX_MS)
-    };
+    this._veilWait = whenPttLost(this._core, () => self._dropVeil(false), 'next-article');
     this._maybeReleaseVeil();
   },
 
@@ -962,7 +951,7 @@ NextArticle.prototype = {
     const er = core.easyReading;
     const buf = core.buf;
     if (!(buf && buf.pageState === 3 && er && er._enabled && !er._functionMode)) return;
-    clearTimeout(this._veilWait.timer);
+    this._veilWait();
     this._veilWait = null;
     // The article is drawn under the veil: from now on every touch is the
     // reader's on the article (#361). `.main` goes to its top and scrolls

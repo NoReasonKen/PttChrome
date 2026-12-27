@@ -1003,6 +1003,7 @@ TermView.prototype = {
           !(this.buf.settledPageState === 3 && this.buf.pageLines.length)) ||
         listPage ||
         (this.buf.pageState != 3 && ((this.bbscore.articleHold && this.bbscore.articleHold.running) ||
+          (this.bbscore.aidNavigation && this.bbscore.aidNavigation.keepsAskedPage && this.bbscore.aidNavigation.keepsAskedPage()) ||
           (this.bbscore.boardSearchHold && this.bbscore.boardSearchHold.holding && this.bbscore.boardSearchHold.overArticle))))) {
         // App-driven navigation (a jump by article code, a shortcut search)
         // drives PTT through screens between two pages. With easy reading on,
@@ -1011,7 +1012,8 @@ TermView.prototype = {
         // buffer and the article (which accumulates even before it has rows
         // to show) take their branches below; under an operation over an
         // article (#209), and on the way from an article to the mailbox (#325),
-        // the list's buffer is held too. A screen off the article still
+        // the list's buffer is held too, as on a jump from the dashboard or a
+        // list (keepsAskedPage). A screen off the article still
         // ends its accumulation, as the native branch does, so the next
         // article starts afresh.
         if (!this.buf.easyReadingFunctionMode) this._dropAccumulation();

@@ -6,6 +6,15 @@ import { PttLine } from "../../../src/js/ptt_line";
 // A line whose clock never runs, for a test about answers alone.
 export const stillLine = opts => new PttLine({ setTimeout: () => 0, clearTimeout: () => {}, ...opts });
 
+// PTT sends something every `every` ms for `ms` in all: slow, never silent.
+// Under fake timers.
+export function pttAnswers(line, ms, every = 4000) {
+  for (let left = ms; left > 0; left -= every) {
+    vi.advanceTimersByTime(Math.min(left, every));
+    line.noteReceived();
+  }
+}
+
 // `line`: PttLine options, `opts`: CommandQueue's. The queue gets
 // pttShows({ late, clears }): PTT's next screen has come; returns the settle
 // snapshot. It brings the clears of every \f sent so far; `late`: PTT drew it

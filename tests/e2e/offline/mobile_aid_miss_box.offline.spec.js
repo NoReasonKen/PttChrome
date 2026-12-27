@@ -314,22 +314,25 @@ test('a link to a missing article of the board whose list shows stays on that li
 });
 
 // PTT never answers the search: no box is on screen to close, so no key
-// follows the search and the failure is today's, which leaves PTT's screen as
-// it is (the guard is off for it: the issue keeps that failure unchanged).
-test('no answer to the search: nothing more is sent and the failure stays as it was', async ({ page }) => {
+// follows the search, and the list the code was typed on stays with a message
+// (#495; mobile_jump_waits.offline.spec.js covers what comes after).
+test('no answer to the search: nothing more is sent, and the list stays with a message', async ({ page }) => {
   await boot(page);
   await openFromHome(page, 'Plain');
   const aid = await missingOn(page, 'Other');
+  const left = (await readerSees(page)).rows;
   await recordSends(page);
   await holdFrom(page, { sent: '^#' });
   const from = await markStep(page);
-  await page.evaluate(() => { window.__nativeGridGuard.loggedIn = false; });
   await jumpByCode(page, `Other #${aid}`);
   await expect.poll(() => heldAnswers(page), { timeout: 15000 }).toBeGreaterThan(0);
-  await expect.poll(async () => (await hintLog(page)).some(h => h.t === 'AID 跳文失敗：AID 搜尋逾時（已停在原生畫面）'), { timeout: 15000 }).toBe(true);
+  const notice = await page.evaluate(aid => window.__i18n('aidJump_unanswered').replace('{0}', '#' + aid), aid);
+  await expect.poll(async () => (await hintLog(page)).some(h => h.t === notice), { timeout: 15000 }).toBe(true);
   await routeIdle(page);
   const sent = (await sendsSince(page, from)).map(k => k.replace(/\f/g, '')).filter(Boolean);
   const search = sent.findIndex(k => k.startsWith('#' + aid));
   expect(search, 'the search went out').toBeGreaterThanOrEqual(0);
   expect(sent.slice(search + 1), 'no key after the search').toEqual([]);
+  expect((await readerSees(page)).rows, 'the list left, as it was').toEqual(left);
+  expect(await guardHits(page), 'no native frame').toBe(0);
 });

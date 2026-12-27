@@ -7,6 +7,7 @@
 //   2. 搜尋鍵沒被 PTT 接受時，關鍵字的字母**絕不**可以落回列表按鍵（a/Z/s 全是指令）
 //      ⇒ 第二步只在 prompt 真的出現後才送。
 //   3. 沒開成彈窗就不准吞鍵。
+import { i18n, setupI18n } from "../../src/js/i18n";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import {
   availableSearchKinds,
@@ -15,7 +16,6 @@ import {
   normalizeSearchText,
   searchGateFacts,
   searchKindOfKey,
-  SEARCH_INFLIGHT_MAX_MS,
   shouldInterceptSearchKey,
   submitSearch,
   submitSerializedSteps,
@@ -23,7 +23,8 @@ import {
 } from "../../src/js/article_search";
 import { CommandQueue } from "../../src/js/command_queue";
 import { BoardListSession } from "../../src/js/board_list_session";
-import { countedQueue, stillLine } from "./helpers/ptt_line";
+import { countedQueue, pttAnswers, stillLine } from "./helpers/ptt_line";
+import { PttLine, SILENCE_MS } from "../../src/js/ptt_line";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { writeValues, readValuesWithDefault } from "../../src/js/pref_storage";
 import { recordSearchResults, readSearchResultsContext } from "../../src/js/search_results_context";
@@ -647,13 +648,18 @@ describe("searchInFlight（序列化操作閘門）", () => {
     expect(onFlushed).toHaveBeenCalledTimes(1);
   });
 
-  test("保底計時器：任何終局都沒來也會在 SEARCH_INFLIGHT_MAX_MS 後解除", () => {
+  test("PTT 一直有回就一直擋著鍵；沒有指令在途又安靜了才解除", () => {
     vi.useFakeTimers();
     try {
-      const core = { commandQueue: { enqueue: vi.fn() }, activeListSession: () => null };
+      const queue = { enqueue: vi.fn(), idle: false };
+      const core = { commandQueue: queue, pttLine: new PttLine(), activeListSession: () => null };
       submitSearch(core, "title", "abc");
+      pttAnswers(core.pttLine, 20000);
       expect(core.searchInFlight).toBe(true);
-      vi.advanceTimersByTime(SEARCH_INFLIGHT_MAX_MS + 1);
+      vi.advanceTimersByTime(SILENCE_MS);
+      expect(core.searchInFlight).toBe(true);
+      queue.idle = true;
+      vi.advanceTimersByTime(SILENCE_MS);
       expect(core.searchInFlight).toBe(false);
     } finally {
       vi.useRealTimers();
@@ -675,7 +681,7 @@ describe("submitSearch（列表 session 接管中）", () => {
     const session = { state: "active", _beginPassthroughBytes: vi.fn() };
     const queue = { enqueue: vi.fn() };
     const ok = submitSearch(
-      { commandQueue: queue, activeListSession: () => session },
+      { commandQueue: queue, pttLine: stillLine(), activeListSession: () => session },
       "title",
       "abc",
     );
@@ -693,6 +699,93 @@ describe("submitSearch（列表 session 接管中）", () => {
       submitSearch({ commandQueue: {}, activeListSession: () => session }, "title", "abc"),
     ).toBe(false);
     expect(session._beginPassthroughBytes).not.toHaveBeenCalled();
+  });
+});
+
+// PTT lost on a search made on a list (#446): the list it was made on stays the
+// reader's page (NavigationStack.keepLost) and says what did not finish.
+describe("a search PTT is lost on, made on an easy-reading list", () => {
+  beforeAll(() => setupI18n());
+
+  function listCore({ keeps = true, lost = false } = {}) {
+    const page = { layer: {} };
+    const session = { state: "active", _beginPassthroughBytes: vi.fn() };
+    const navigationStack = {
+      pending: page,
+      captureSearch: vi.fn(() => page), captureSearched: vi.fn(() => page), searchEnded: vi.fn(), dropPending: vi.fn(),
+      holdsShortcutResults: () => false, keepsLost: () => lost, remember: vi.fn(() => true)
+    };
+    const keepLost = vi.fn(() => keeps);
+    const core = {
+      mobile: true, conn: { isConnected: true }, commandQueue: { idle: true }, pttLine: stillLine(),
+      activeListSession: () => session, navigationStack, articleGestures: { keepLost }
+    };
+    return { core, page, keepLost, navigationStack, steps: () => session._beginPassthroughBytes.mock.calls[0][0] };
+  }
+
+  test("a title search: the list stays, with its message, and the caller says nothing", () => {
+    const { core, page, keepLost, steps } = listCore();
+    const onFail = vi.fn();
+    submitSearch(core, "title", "abc", { onFail });
+    steps()[0].onFail("timeout");
+    expect(keepLost).toHaveBeenCalledTimes(1);
+    const [left, notice] = keepLost.mock.calls[0];
+    expect(left).toBe(page);
+    expect(notice(true)).toBe(i18n("searchModal_unanswered"));
+    expect(notice(false)).toBe(i18n("searchModal_unfinished"));
+    expect(onFail).not.toHaveBeenCalled();
+    expect(core.searchInFlight).toBe(false);
+  });
+
+  test("a title search PTT answers with another screen is no lost PTT: the caller tells", () => {
+    const { core, page, keepLost, navigationStack, steps } = listCore();
+    const onFail = vi.fn();
+    submitSearch(core, "title", "abc", { onFail });
+    steps()[0].onFail("miss");
+    expect(keepLost).not.toHaveBeenCalled();
+    expect(navigationStack.searchEnded).toHaveBeenCalledWith(page, false);
+    expect(onFail).toHaveBeenCalledTimes(1);
+  });
+
+  test("a list that cannot stay: the caller tells", () => {
+    const { core, steps } = listCore({ keeps: false });
+    const onFail = vi.fn();
+    submitSearch(core, "title", "abc", { onFail });
+    steps()[0].onFail("timeout");
+    expect(onFail).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([true, false])("PTT silent once the words are sent: the list stays (%s), nothing says the words were not sent", keeps => {
+    const { core, page, keepLost, navigationStack, steps } = listCore({ keeps });
+    const onFail = vi.fn();
+    submitSearch(core, "title", "abc", { onFail });
+    steps()[1].onFail("timeout");
+    expect(keepLost.mock.calls[0][0]).toBe(page);
+    expect(navigationStack.searchEnded).toHaveBeenCalledWith(page, false);
+    expect(onFail).not.toHaveBeenCalled();
+  });
+
+  test("a board search: the list stays, naming the board, before PTT's screen is let go", () => {
+    const { core, page, keepLost, steps } = listCore();
+    core.view = { redraw: vi.fn(() => expect(keepLost).toHaveBeenCalled()) };
+    const onFail = vi.fn();
+    submitSearch(core, "board", "Other", { onFail });
+    steps()[0].onFail("timeout");
+    const [left, notice] = keepLost.mock.calls[0];
+    expect(left).toBe(page);
+    expect(notice(true)).toBe(i18n("searchModal_boardUnanswered").replace("{0}", "Other"));
+    expect(notice(false)).toBe(i18n("searchModal_boardFailed").replace("{0}", "Other"));
+    expect(onFail).not.toHaveBeenCalled();
+    expect(core.boardSearchHold).toBeFalsy();
+  });
+
+  test("a search on a kept list waits until PTT is back at it", () => {
+    const { core, navigationStack, steps } = listCore({ lost: true });
+    expect(submitSearch(core, "title", "abc")).toBe(true);
+    expect(core.searchInFlight).toBeFalsy();
+    navigationStack.keepsLost = () => false;
+    navigationStack.remember.mock.calls[0][0].run();
+    expect(steps().map(step => step.keys)).toEqual(["/", "abc\r"]);
   });
 });
 

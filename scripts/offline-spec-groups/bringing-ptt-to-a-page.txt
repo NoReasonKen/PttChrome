@@ -4,7 +4,9 @@ src/js/page_route.js
 
 tests/e2e/offline/mobile_aid_miss_box.offline.spec.js
 tests/e2e/offline/mobile_article_aid_jump.offline.spec.js
+tests/e2e/offline/mobile_article_jump_waits.offline.spec.js
 tests/e2e/offline/mobile_jump_list_unread.offline.spec.js
+tests/e2e/offline/mobile_jump_waits.offline.spec.js
 tests/e2e/offline/mobile_pinned_only_page.offline.spec.js
 tests/e2e/offline/mobile_poll_app_routed.offline.spec.js
 tests/e2e/offline/mobile_stack_not_followed.offline.spec.js

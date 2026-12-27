@@ -61,6 +61,7 @@
 import { noteBoardEntry } from './board_identity';
 import { pollQuestion, POLL_DECLINE } from './board_poll';
 import { parsePagerFooterContext, parseStatusRow } from './string_util';
+import { KEY_ABORT, isBoardPrompt } from './screen_dismiss';
 import {
   MAIN_MENU,
   boardNameFromKey,
@@ -426,7 +427,7 @@ PageRoute.prototype = {
       this._boardJump(run, false);
       return;
     }
-    this._escape(run, 0, screenSignature(rowTexts));
+    this._escape(run, 0, screen);
   },
 
   // One step on the wire. A step answered after its run was superseded only
@@ -467,12 +468,15 @@ PageRoute.prototype = {
     this._end(run, { arrived: false, reason: why, stoppedAt: run.step });
   },
 
-  _escape: function(run, count, prevSig) {
+  // From the screen `from`, one level up: PTT's board prompt takes ← as an
+  // edit of its text, and only its abort key leaves it.
+  _escape: function(run, count, from) {
+    const prevSig = screenSignature(from.rowTexts || []);
     this._send(
       run,
       'escape',
       {
-        keys: KEY_LEFT,
+        keys: isBoardPrompt(from) ? KEY_ABORT : KEY_LEFT,
         kind: 'aid-escape',
         expect: facts => {
           if (isMainMenuRow(facts.rowTexts[0] || '')) return { menu: true };
@@ -481,7 +485,7 @@ PageRoute.prototype = {
           if (facts.kind === 'article') return false;
           const sig = screenSignature(facts.rowTexts);
           // An unchanged screen means ← did nothing: not a level up.
-          return sig === prevSig ? false : { sig };
+          return sig === prevSig ? false : { facts };
         }
       },
       result => {
@@ -493,7 +497,7 @@ PageRoute.prototype = {
         // A cap is mandatory: an over-quota mailbox turns ← into re-reading
         // mail, so the screen keeps changing but never reaches the menu.
         if (count + 1 >= MAX_ESCAPE_STEPS) this._fail(run, 'miss');
-        else this._escape(run, count + 1, result.sig);
+        else this._escape(run, count + 1, result.facts);
       }
     );
   },
@@ -853,15 +857,15 @@ function gemDirectoryOpened(facts, title, picked) {
 // wrote a message on).
 // Every later step goes to the head of the queue (step.next), so no command
 // queued meanwhile comes between the confirmation and the caller's act.
-// No step starts once the run has taken 4 s; every failure stops on
-// the last verified screen and sends nothing more.
+// However long the steps take together, only PTT's silence ends the run
+// (ptt_line.js); every failure stops on the last verified screen and sends
+// nothing more.
 //
 // locate reads PTT's screen only: never the DOM, a held list or a layer (the
 // list the reader saw comes in as the target's `around`), and its command
 // kinds (locate-*) read no rows into a held list (ListSession.readsListRows).
 
 const LOCATE_LISTS = ['full', 'results'];
-export const LOCATE_RUN_MS = 4000;
 // Neighbouring pages looked at in each direction.
 const LOCATE_PAGES = 2;
 
@@ -966,7 +970,6 @@ function locateRun(target, onEnd) {
     place: placeOfRow(target.row, target.around),
     onEnd: onEnd || null,
     step: null,
-    deadline: 0,
     sent: 0,
     probes: null,
     pages: null,
@@ -991,7 +994,6 @@ Object.assign(PageRoute.prototype, {
   },
 
   _locateStart: function(run) {
-    run.deadline = Date.now() + LOCATE_RUN_MS;
     run.step = 'verify';
     if (!this._port.connected()) return this._locateEnd(run, NOT_ARRIVED.DISCONNECTED);
     if (this._port.idle && this._port.idle()) {
@@ -1026,10 +1028,6 @@ Object.assign(PageRoute.prototype, {
   // One step of the run; every step after the first goes to the head of the
   // queue.
   _locateSend: function(run, name, step, onDone, onFail) {
-    if (Date.now() >= run.deadline) {
-      run.step = name;
-      return this._locateEnd(run, NOT_ARRIVED.TIMEOUT);
-    }
     step.askRedrawSoon = true;
     step.next = run.sent++ > 0;
     this._send(run, name, step, onDone, onFail);

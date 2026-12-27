@@ -7,14 +7,14 @@
 //   - a timeout, a key of the reader's own and disconnection end it;
 //   - a paused movie is not a pause (any key plays on).
 import { CommandQueue } from "../../src/js/command_queue";
+import { PttLine, SILENCE_MS } from "../../src/js/ptt_line";
+import { pttAnswers } from "./helpers/ptt_line";
 import {
   BackPauseHold,
   isBackKey,
   isPauseRow,
   pauseMessage,
   backAnswerOf,
-  ANSWER_MS,
-  LANDING_MS,
 } from "../../src/js/back_pause_hold";
 import { classifyListScreen } from "../../src/js/list_session";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
@@ -88,13 +88,15 @@ function makeHarness({ stored = null, easyReading = true, pageState = 3 } = {}) 
   const view = { useEasyReadingMode: easyReading, flashListHint: vi.fn(), navigationEnded: vi.fn() };
   const sent = [];
   let hold = null;
+  const line = new PttLine();
   const queue = new CommandQueue({
+    line,
     send: (d) => {
       sent.push(d);
       hold.noteSent(d);
     },
   });
-  const core = { commandQueue: queue };
+  const core = { commandQueue: queue, pttLine: line };
   hold = new BackPauseHold(core, view, buf, queue);
   core.backPause = hold;
   const userSend = (bytes) => {
@@ -105,6 +107,7 @@ function makeHarness({ stored = null, easyReading = true, pageState = 3 } = {}) 
   // (the real listener order), then ours. `beforeOurs` runs between them (list
   // easy reading taking the list over in the same settle).
   const settle = (next, beforeOurs) => {
+    line.noteReceived();
     buf.serverWrites += 1;
     buf.cur = next;
     buf.cur_x = next.curX;
@@ -136,7 +139,7 @@ function makeHarness({ stored = null, easyReading = true, pageState = 3 } = {}) 
     buf.listRenderMode = "buffer";
     buf.listRenderOwner = "article-list";
   };
-  return { buf, view, queue, sent, hold, core, userSend, settle, present };
+  return { buf, view, queue, line, sent, hold, core, userSend, settle, present };
 }
 
 afterEach(() => {
@@ -274,13 +277,28 @@ describe("the hold", () => {
     expect(h.hold.phase).toBe("idle");
   });
 
-  test("the list never presented: the landing times out and the frame is drawn", async () => {
+  test("however long PTT takes to answer, the pause is still held and the list awaited", async () => {
+    const h = makeHarness();
+    h.userSend("\x1b[D");
+    pttAnswers(h.line, 12000);
+    h.settle(PAUSE);
+    expect(h.sent).toEqual(["\x1b[D", " \f"]);
+    expect(h.hold.holding).toBe(true);
+    pttAnswers(h.line, 12000);
+    h.settle(ARTICLE_LIST);
+    await flush();
+    pttAnswers(h.line, 12000);
+    expect(h.hold.phase).toBe("landing");
+    expect(h.view.navigationEnded).not.toHaveBeenCalled();
+  });
+
+  test("the list never presented: the landing ends once PTT is silent and the frame is drawn", async () => {
     const h = makeHarness();
     h.userSend("\x1b[D");
     h.settle(PAUSE);
     h.settle(ARTICLE_LIST);
     await flush();
-    vi.advanceTimersByTime(LANDING_MS + 1);
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(h.hold.phase).toBe("idle");
     expect(h.view.navigationEnded).toHaveBeenCalledTimes(1);
   });
@@ -326,10 +344,10 @@ describe("the hold", () => {
     expect(h.view.navigationEnded).toHaveBeenCalled();
   });
 
-  test("no answer: the hold ends after the timeout", () => {
+  test("no answer: the hold ends once PTT is silent", () => {
     const h = makeHarness();
     h.userSend("\x1b[D");
-    vi.advanceTimersByTime(ANSWER_MS + 1);
+    vi.advanceTimersByTime(SILENCE_MS);
     expect(h.hold.phase).toBe("idle");
   });
 

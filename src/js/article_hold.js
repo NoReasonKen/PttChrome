@@ -270,12 +270,14 @@ export class ArticleHold {
       }
       if (this._retry()) return true;
     }
+    // The article an operation PTT was lost on left, or a failed recovery of
+    // it (aid_navigation._recover), is opened again by its code from wherever
+    // PTT is: what PTT shows by then can be a late answer's page.
+    if (core.aidNavigation?.retryRecovery?.()) return true;
     // A gem item is never refreshed as its board's article: PTT showing it
     // still is presented as it is (articleShown).
     const gemShown = this.gemKey ? articleShown(core, this.gemKey) : null;
     const target = (gemShown?.gemKey && gemShown) || refreshTargetOf(core) || articleShown(core);
-    // A failed recovery (aid_navigation._recover) runs again from wherever PTT is.
-    if (!target && core.aidNavigation?.retryRecovery?.()) return true;
     if (!target) {
       reportBug(core, 'articleHold', 'unknownScreen', { pageState: core.buf?.pageState ?? null });
       core.view.flashListHint?.(i18n('articleHold_unknownScreen'), NOTICE_MS, HINT_ERROR);
@@ -429,6 +431,7 @@ export class ArticleHold {
     this.cover?.destroy();
     this.cover = null;
     this.appBar = null;
+    this.core.aidNavigation?.recoverBy?.(null);
     this.core._refreshScreenContext?.();
     this.core.view.navigationEnded?.();
   }

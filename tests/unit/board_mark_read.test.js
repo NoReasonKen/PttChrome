@@ -11,6 +11,7 @@ import {
 import { boardMarkReadTargetOfText } from "../../src/js/board_list_parse";
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { HINT_ERROR } from "../../src/js/status_hint";
+import { stillLine } from "./helpers/ptt_line";
 
 const pad7 = (n) => String(n).padStart(7, " ");
 const brdRow = (num, name) =>
@@ -51,6 +52,7 @@ function makeCore(frame = screen(boards(10))) {
       getRowText: (r) => frame.rowTexts[r],
     },
     view: { flashListHint: (m, ms, level) => hints.push({ m, level }) },
+    pttLine: stillLine(),
     commandQueue: { enqueue: (cmd) => enqueued.push(cmd) },
     activeListSession: () => null,
   };

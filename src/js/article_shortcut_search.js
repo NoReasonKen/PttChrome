@@ -21,10 +21,9 @@ import { PAGE } from './page_stack';
 import { coverWithArticle } from './hidden_article_route';
 import { EMPTY_TOOLBAR_CONTEXT } from './mobile_toolbar';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
+import { whenPttLost } from './ptt_line';
 
 const PRESS_ANY_KEY = /(?:請)?按任意鍵繼續|請按 空白鍵 繼續/;
-// Results the easy-reading list has not presented by then show as they are.
-const COVER_BOUND_MS = 5000;
 const KEY_LEFT = '\x1b[D';
 // A new author search, not a condition added to results (read.c#ask_filter_predicate).
 const FRESH_AUTHOR_PROMPT = /^搜尋作者: /;
@@ -61,7 +60,7 @@ export class ArticleShortcutSearch {
     // App Bar it had (#83).
     this.cover = null;
     this.coverAppBar = null;
-    this._uncoverTimer = null;
+    this._stopWaiting = null;
     this._explainLater = false;
     this._stored = takeStoredRecovery();
     this._settled = () => this.noteSettle();
@@ -119,11 +118,10 @@ export class ArticleShortcutSearch {
     this._cover();
     // A failed forward search adds no origin; its source stays where it was.
     this._begin({ missing: stoppedAtBoardList, emptied: trail => reopenedAfterEmptySearch(trail, origin) });
-    const fail = () => this._fail();
     core.aidNavigation.resolvePostAid({
       kind: 'shortcut-origin-info',
-      onFlushed: fail,
-      onFail: fail,
+      onFlushed: () => this._fail(),
+      onFail: reason => this._stepFailed(reason),
       onDone: (info, meta) => {
         if (!info?.aid || !sameBoard(info.board, origin.board)) {
           if (meta.boxOpen) this._dismissToList(origin, () => this._fail('articleShortcutSearch_missing'));
@@ -158,7 +156,7 @@ export class ArticleShortcutSearch {
         // Rebuilt author results do not need their source: the author is known.
         // Same-thread search reads the selected source header, so it stops.
         if (mode === 'rebuild' && origin.query.kind === 'author') return this._queryWithoutSource(origin, mode);
-        this._stopMissing(origin);
+        this._stopMissing(origin, result);
       })) this._fail();
     };
     if (dismissFirst) this._dismissToList(origin, select);
@@ -179,7 +177,7 @@ export class ArticleShortcutSearch {
     this.core.commandQueue.enqueue({
       fullRepaint: false,
       ...step,
-      onFail: step.onFail || (() => this._fail()),
+      onFail: step.onFail || (reason => this._stepFailed(reason)),
       onFlushed: () => this._fail()
     });
   }
@@ -351,7 +349,7 @@ export class ArticleShortcutSearch {
   _reopen(origin, notice, transition) {
     const bookmark = { ...origin.position, feature: 'article-shortcut-return' };
     const reopened = result => {
-      if (!result.ok) return this._stopMissing(origin);
+      if (!result.ok) return this._stopMissing(origin, result);
       this.trail = transition(this.trail);
       this.pending = null;
       this._finish();
@@ -374,7 +372,8 @@ export class ArticleShortcutSearch {
       sameBoard(parseBoardName(rows[0]), origin.board);
   }
 
-  _stopMissing(origin) {
+  _stopMissing(origin, result) {
+    if (this._holdLost(result?.lost && 'timeout')) return;
     const missing = this.op.missing;
     // A revealed source stays shown, deleted, over the list (#121).
     const stop = () => {
@@ -398,6 +397,31 @@ export class ArticleShortcutSearch {
     else query();
   }
 
+  _stepFailed(reason) {
+    if (!this._holdLost(reason)) this._fail();
+  }
+
+  // PTT went silent while the source article is shown: it stays, held, and a
+  // refresh opens it again by its code. Returns whether it is held.
+  _holdLost(reason) {
+    const core = this.core;
+    const origin = this.pending;
+    if (reason !== 'timeout' || !this.active || !this.cover || !core.articleHold || !easyReadingOn(readValuesWithDefault()))
+      return false;
+    core.articleGestures?.dropPendingLayer();
+    const { cover, coverAppBar: appBar } = this;
+    this.cover = null;
+    core.articleHold.hold({
+      source: 'articleShortcutSearch', reason, message: 'articleShortcutSearch_unanswered', cover, appBar, parked: true
+    });
+    if (origin) core.aidNavigation.recoverBy(origin.aid ? origin : core.aidNavigation.currentPostAid(), origin.position);
+    this.trail = null;
+    this.op = null;
+    this.pending = null;
+    this.active = false;
+    return true;
+  }
+
   _finish(release) {
     this.active = false;
     this.pending = null;
@@ -414,8 +438,8 @@ export class ArticleShortcutSearch {
   }
 
   _uncover() {
-    clearTimeout(this._uncoverTimer);
-    this._uncoverTimer = null;
+    this._stopWaiting?.();
+    this._stopWaiting = null;
     if (!this.cover) return;
     this.cover.destroy();
     this.cover = null;
@@ -423,11 +447,13 @@ export class ArticleShortcutSearch {
   }
 
   // The results have landed: the easy-reading list takes over once it
-  // presents them, PTT's own list at once.
+  // presents them, PTT's own list at once. A list not presented by the time PTT
+  // has gone silent shows as it is.
   _uncoverOnResults() {
     if (!this.cover) return;
     if (!easyReadingOn(readValuesWithDefault())) return this._uncover();
-    this._uncoverTimer = setTimeout(() => this._uncover(), COVER_BOUND_MS);
+    this._stopWaiting?.();
+    this._stopWaiting = whenPttLost(this.core, () => this._uncover(), 'shortcut-results');
   }
 
   // The easy-reading list presented a page: the results slide in from the
@@ -436,8 +462,8 @@ export class ArticleShortcutSearch {
     if (this.active) return;
     const gestures = this.core.articleGestures;
     if (!this.cover || !gestures) return this._uncover();
-    clearTimeout(this._uncoverTimer);
-    this._uncoverTimer = null;
+    this._stopWaiting?.();
+    this._stopWaiting = null;
     const cover = this.cover;
     this.cover = null;
     this.core._refreshScreenContext?.();

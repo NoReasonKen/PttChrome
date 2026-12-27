@@ -14,6 +14,7 @@ import { pageArticleNums, parseBlacklist, parseTitleBlacklist } from "../../src/
 import { serializedOpHint } from "../../src/js/serialized_op_gate";
 import { HINT_ERROR } from "../../src/js/status_hint";
 import { UNSUPPORTED_KEY_HINT } from "../../src/js/unsupported_hint";
+import { stillLine } from "./helpers/ptt_line";
 
 const ROWS = 24;
 const END = "\x1b[4~";
@@ -154,6 +155,7 @@ function makeCore(start = page(range(1, 20, () => " "))) {
       isCursorOnInputField: () => false,
     },
     view: { flashListHint: (m, ms, level) => hints.push({ m, level }) },
+    pttLine: stillLine(),
     commandQueue: { enqueue: (cmd) => enqueued.push(cmd) },
   };
   return { core, enqueued, hints };

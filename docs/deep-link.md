@@ -414,6 +414,15 @@ lastRow=""                                    ← # prompt 清掉 footer，故 t
 `src/js/ptt_line.js`）。步驟不自帶時限：換板要開 `.DIR`、可能還要畫整張進板畫面，慢也不算失敗。
 進度橫幅 `PROGRESS_HINT_MS = 8000`。
 
+PTT 丟失（沉默，或停在步驟認不得的畫面）時，讀者留在發起跳轉的那一頁（#495），PTT 之後送來的畫面都不露出來：
+
+- 首頁面板：留在原處，提示「跳至 #… 失敗」（`home_dashboard.openFailed`）；下一次點擊先把 PTT 帶回主功能表。
+- 文章列表、搜尋結果、看板列表：成為 PTT 沒跟上的活圖層（`NavigationStack.keepLost`），提示「跳至 #… 失敗，列表維持原位，重新整理以重試」。重新整理、點列、再跳一次，都先把 PTT 帶回這份列表（看板用位址，看板列表走 `list_route.js`，搜尋結果在它的看板列表上重跑搜尋）；沒有路可回的列表不提重新整理。
+- 文章：由 `article_hold.js` 留住，重新整理以它自己的 AID 重開（`aid_navigation.retryRecovery`），不看 PTT 停在哪裡。沒寫看板的代碼先問看板：在 PTT 的看板 prompt 上丟失時同樣留住文章（`losePicked`），提示「PTT 沒有回應，重新整理以回到原文」。
+
+途中經過的看板列表也不露出來：`keepsAskedPage()` 讓 `term_view` 在跳轉期間一直畫發起的那一頁。
+PTT 回答「沒有這篇」不是丟失，照舊停在該板列表並說明（#461）。
+
 ## 複製連結（分享端）
 
 - 熱鍵 pref `deepLinkCopyKey`，預設 **F2**。可用的 F 鍵只剩 F2/F4/F8：Chrome 佔用

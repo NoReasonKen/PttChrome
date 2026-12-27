@@ -1286,7 +1286,8 @@ BoardListSession.prototype = {
     if (this._selectedNum != null && !this._cursorOnSelection()) {
       this._freezeForTransaction();
       // A sync that fails sends nothing: the key would act on another row (#158).
-      this._enqueueCursorSyncJump('native-sync-jump', finish, function() {
+      this._enqueueCursorSyncJump('native-sync-jump', finish, function(reason) {
+        if (opts && opts.onSyncFail) opts.onSyncFail(reason);
         self._fail('游標同步逾時');
       });
       return;

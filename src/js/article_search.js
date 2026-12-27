@@ -13,6 +13,7 @@
 
 import { noteBoardEntry } from './board_identity';
 import { u2b, ansiHalfColorConv } from './string_util';
+import { BOARD_PROMPT, isBoardPrompt } from './screen_dismiss';
 import { boardListContextKind } from './board_list_parse';
 import { listRenderOwnerOf, OWNER_ARTICLE_LIST, OWNER_BOARD_LIST } from './list_render_owner';
 import {
@@ -45,6 +46,7 @@ import { footerCaption } from './screen_captions';
 import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
 import { reachStep, stepStop } from './serialized_step';
+import { whenPttLost } from './ptt_line';
 
 // 種類 → PTT 端的按鍵。`?` 與 `/` 是同一個指令（read.c:1430-1431），送出一律用 `/`。
 // `Z` 是推文數（大寫；小寫 z 是精華區，bbs.c:4406）。
@@ -125,7 +127,7 @@ const BOTTOM_PROMPTS = {
 FILTER_KINDS.forEach((k) => {
   if (FILTER_DEFS[k].prompts) BOTTOM_PROMPTS[k] = FILTER_DEFS[k].prompts;
 });
-export const BOARD_PROMPT = '請輸入看板名稱(按空白鍵自動搜尋)';
+export { BOARD_PROMPT };
 
 function startsWithAny(text, prefixes) {
   return prefixes.some((p) => text.indexOf(p) === 0);
@@ -137,7 +139,7 @@ export function isSearchPromptFrame(kind, facts) {
   const rowTexts = (facts && facts.rowTexts) || [];
   const rows = (facts && facts.rows) || rowTexts.length;
   if (kind === 'board') {
-    return facts.curY === 1 && (rowTexts[1] || '').indexOf(BOARD_PROMPT) === 0;
+    return isBoardPrompt(facts);
   }
   const prefixes = BOTTOM_PROMPTS[kind];
   if (!prefixes) return false;
@@ -388,25 +390,23 @@ function directFilterLanded(kind, facts) {
 // 吞掉＋提示。少了它，「搜尋鍵已上線、prompt 還沒畫出來」那一刻按的 Enter 會先到
 // server，把空 prompt 送出（＝取消），關鍵字接著落到列表上變成指令（live 錄製檔
 // live-2026-10-07T12-51-14：`/\f` → End → `\r` → 關鍵字永遠沒送）。
-// 解除點：第二步完成／任一步失敗／被 flush；保底計時器防任何一條漏掉造成永久吞鍵。
-export const SEARCH_INFLIGHT_MAX_MS = 15000;
+// 解除點：第二步完成／任一步失敗／被 flush；任何一條漏掉時，PTT 沒有回應、也沒有指令在途
+// 就解除（ptt_line.js），不會永久吞鍵。
 
 // flag：旗標欄位名，預設 'searchInFlight'。畫面重新整理（screen_refresh.js）走同一條
 // 送出路徑、但用自己的 'refreshInFlight'（serialized_op_gate 才給得出對的提示字）。
 export function beginInFlight(core, flag) {
   const f = flag || 'searchInFlight';
+  endInFlight(core, f);
   core[f] = true;
-  clearTimeout(core['_' + f + 'Timer']);
-  core['_' + f + 'Timer'] = setTimeout(function() {
-    endInFlight(core, f);
-  }, SEARCH_INFLIGHT_MAX_MS);
+  core['_' + f + 'Wait'] = whenPttLost(core, () => endInFlight(core, f), f);
 }
 
 export function endInFlight(core, flag) {
   const f = flag || 'searchInFlight';
   core[f] = false;
-  clearTimeout(core['_' + f + 'Timer']);
-  core['_' + f + 'Timer'] = null;
+  core['_' + f + 'Wait']?.();
+  core['_' + f + 'Wait'] = null;
 }
 
 // ---- The page under a board search (#190) ----
@@ -421,11 +421,13 @@ export function endInFlight(core, flag) {
 // Until the prompt is up, and once it is gone until easy reading presents where
 // it led (a board entry screen may come first), only a silent PTT ends the
 // hold (ptt_line.js). opts.onLost: run then, before PTT's frames are let go.
+// opts.keepsList: the easy-reading list under the search is captured, for
+// keepList when PTT is lost.
 export function beginBoardSearchHold(core, opts) {
   return new BoardSearchHold(core, opts);
 }
 
-function BoardSearchHold(core, { onLost = null } = {}) {
+function BoardSearchHold(core, { onLost = null, keepsList = false } = {}) {
   this._core = core;
   this._onLost = onLost;
   this._cancelSilence = null;
@@ -442,6 +444,7 @@ function BoardSearchHold(core, { onLost = null } = {}) {
   // (the mailbox jump, #325): the list PTT passes is held too, as under an
   // article operation (term_view's held branch), until the run clears it.
   this.overArticle = false;
+  this._left = keepsList ? core.navigationStack?.captureSearched?.() || null : null;
   const previous = core.boardSearchHold;
   core.boardSearchHold = this;
   if (previous && previous !== this) previous.release();
@@ -449,24 +452,27 @@ function BoardSearchHold(core, { onLost = null } = {}) {
 }
 
 BoardSearchHold.prototype = {
-  // `end` runs once PTT is silent with no command out: one still out ends on
-  // the same silence, and its owner releases the hold.
   _untilSilent: function(end) {
     this._stopWaiting();
-    this._cancelSilence = this._core.pttLine.whenSilent(() => {
-      this._cancelSilence = null;
-      if (this._core.commandQueue?.idle === false) {
-        this._untilSilent(end);
-        return false;
-      }
+    this._cancelSilence = whenPttLost(this._core, () => {
       this._onLost?.();
       end();
-    }, { step: 'board-search' });
+    }, 'board-search');
   },
 
   _stopWaiting: function() {
     this._cancelSilence?.();
     this._cancelSilence = null;
+  },
+
+  // PTT was lost on the search: the list it was made on stays shown, with the
+  // message of `notice` (NavigationStack.keepLost). Call before release, which
+  // draws PTT's screen. Returns whether it stays.
+  keepList: function(notice) {
+    const kept = !!this._left && !!this._core.conn?.isConnected &&
+      !!this._core.articleGestures?.keepLost?.(this._left, notice);
+    if (kept) this._left = null;
+    return kept;
   },
 
   // The prompt is up: the page stays for as long as the sheet is open.
@@ -547,6 +553,9 @@ BoardSearchHold.prototype = {
     if (this._onSettled && core.buf && core.buf.removeEventListener)
       core.buf.removeEventListener('screenSettled', this._onSettled);
     this._onSettled = null;
+    // The list is no lower page of the board the search led to.
+    if (this._left && this._core.navigationStack.pending === this._left) this._core.navigationStack.dropPending();
+    this._left = null;
     if (!this.holding) return;
     this.holding = false;
     this._landing = null;
@@ -557,6 +566,12 @@ BoardSearchHold.prototype = {
     if (core.view && core.view.navigationEnded) core.view.navigationEnded();
   }
 };
+
+// What the list a board search was made on says once PTT is lost on `board`;
+// `refreshes`: a refresh can bring PTT back to that list.
+export function boardLostNotice(board, refreshes) {
+  return i18n(refreshes ? 'searchModal_boardUnanswered' : 'searchModal_boardFailed').replace('{0}', board);
+}
 
 // 把旗標的解除接進每一步的終局 callback（保留呼叫端原本的 callback）。
 function trackInFlight(core, steps, flag) {
@@ -604,6 +619,9 @@ function searchConditionLimitNotice(facts, board) {
 // its prompt exit. Restoration follows the article-search and board-search policies.
 export function submitSearch(core, kind, text, cb) {
   const c = cb || {};
+  // On a page kept after PTT was lost, PTT is brought back to it first.
+  if (core?.navigationStack?.keepsLost?.())
+    return core.navigationStack.remember({ opens: 'result', run: () => submitSearch(core, kind, text, cb) });
   // A board open the reader can leave while its page loads (#452,
   // open_owner.js): the OpenOwner the caller gave the board's loading page.
   const open = kind === 'board' ? c.open || null : null;
@@ -674,6 +692,11 @@ export function submitSearch(core, kind, text, cb) {
     if (bm) recordFor(core).end(bm, outcome);
     bm = null;
   };
+  // PTT was lost on a condition (`reason`): the list it was made on stays shown
+  // with a message, whatever PTT shows later (NavigationStack.keepLost).
+  const keepsList = reason => reason === 'timeout' && adds && !!core.conn?.isConnected &&
+    !!core.articleGestures?.keepLost?.(searchPage, refreshes =>
+      i18n(refreshes ? 'searchModal_unanswered' : 'searchModal_unfinished'));
   const callbacks = {
     onDone: function(a, b) {
       if (a?.searchLimit) {
@@ -704,8 +727,10 @@ export function submitSearch(core, kind, text, cb) {
       if (c.onDone) c.onDone(a, b);
     },
     onFail: function(a, b) {
+      const kept = keepsList(a);
       core.navigationStack?.searchEnded(searchPage, false);
       end('fail');
+      if (kept) return;
       // Left meanwhile (#452): the revealed page says PTT did not follow;
       // the open's own notice would show over it.
       if (open?.abandoned) return void open.settle('failed');
@@ -740,11 +765,15 @@ export function submitSearch(core, kind, text, cb) {
   // A typed board (not the batched known-board entry) shows PTT's prompt and
   // then the board: the page under the sheet is held until easy reading
   // presents the board (#190).
-  const hold = kind === 'board' && !batch ? beginBoardSearchHold(core) : null;
+  const hold = kind === 'board' && !batch ? beginBoardSearchHold(core, {
+    keepsList: !open, onLost: () => hold.keepList(refreshes => boardLostNotice(text, refreshes))
+  }) : null;
   if (hold) {
     const releaseOn = (fn) => function(a, b) {
+      const kept = hold.keepList(refreshes => boardLostNotice(text, refreshes));
       hold.release();
-      if (fn) fn(a, b);
+      if (kept) end('fail');
+      else if (fn) fn(a, b);
     };
     built.forEach((step) => {
       step.onFail = releaseOn(step.onFail);
@@ -770,6 +799,13 @@ export function submitSearch(core, kind, text, cb) {
     const prompt = searchGateFacts(core);
     const append = /^增加條件 /.test(prompt?.rowTexts[prompt.rows - 1] || '');
     candidate = candidateSearchResults(core, board, { kind, value: normalizeSearchText(kind, text) }, append);
+  };
+  // The words were sent, and PTT does not answer them: the list session tells
+  // where the list cannot stay.
+  if (kind !== 'board' && !direct) built[1].onFail = reason => {
+    keepsList(reason);
+    core.navigationStack?.searchEnded(searchPage, false);
+    end('fail');
   };
   if (direct && board) {
     // The S step is last: a Q step may stand before it.

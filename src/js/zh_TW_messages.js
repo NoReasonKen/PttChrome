@@ -785,6 +785,18 @@
   "searchModal_failed": {
     "message": "PTT 沒有開出搜尋輸入列，關鍵字未送出"
   },
+  "searchModal_unfinished": {
+    "message": "PTT 沒有回應，搜尋沒有完成，列表維持原位"
+  },
+  "searchModal_unanswered": {
+    "message": "PTT 沒有回應，搜尋沒有完成，列表維持原位，重新整理以重試"
+  },
+  "searchModal_boardFailed": {
+    "message": "開不了看板 {0}，列表維持原位"
+  },
+  "searchModal_boardUnanswered": {
+    "message": "開不了看板 {0}，列表維持原位，重新整理以重試"
+  },
   "searchModal_conditionLimit": {
     "message": "已達搜尋條件上限。請先返回所有文章，再重新搜尋。"
   },
@@ -873,6 +885,9 @@
   },
   "aidBoardChoice_failed": {
     "message": "AID 跳文：無法切換到指定看板"
+  },
+  "aidBoardChoice_unanswered": {
+    "message": "PTT 沒有回應，重新整理以回到原文"
   },
   "aidBoardChoice_reopenFailed": {
     "message": "無法回到原文，已停在文章列表"
@@ -2043,6 +2058,7 @@
   "articleShortcutSearch_results": { "message": "同作者搜尋結果；返回可回到原文章。" },
   "articleShortcutSearch_empty": { "message": "找不到符合條件的文章，已返回原文。" },
   "articleShortcutSearch_failed": { "message": "無法確認目前畫面，已停止文章搜尋。" },
+  "articleShortcutSearch_unanswered": { "message": "PTT 沒有回應，搜尋沒有完成，重新整理以回到這篇文章" },
   "articleShortcutSearch_missing": { "message": "無法確認原文章或文章已刪除，已安全停止，不會開啟其他文章。" },
   "articleShortcutSearch_recovered": { "message": "已恢復搜尋路徑，返回會沿著搜尋路徑往回走。" },
   "articleShortcutSearch_recoveryInactive": { "message": "無法確認文章或搜尋，未恢復搜尋路徑；返回維持一般行為。" },
@@ -2152,6 +2168,9 @@
   },
   "aidJump_failedArticle": {
     "message": "跳至 {0} 失敗"
+  },
+  "aidJump_returnFailed": {
+    "message": "回不到原來的文章："
   },
   "mobileToolbar_markReadChoice": {
     "message": "已讀／未讀設定…"

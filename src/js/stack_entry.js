@@ -12,6 +12,7 @@
 // as its loading page (goOn); an open given up meanwhile slides it out again
 // (withdraw).
 import { i18n } from './i18n';
+import { whenPttLost } from './ptt_line';
 import { SlidingPage } from './sliding_page';
 import { HINT_ERROR } from './status_hint';
 import { createUnderlay, holdSurfaces, releaseSurfaces, paintSurfaces, freezeScroll } from './stack_motion';
@@ -108,13 +109,7 @@ export class StackEntry extends SlidingPage {
   restartBound() {
     this._endBound();
     if (!this.loading) return;
-    const { core } = this;
-    this.bound = core.pttLine.whenSilent(() => {
-      this.bound = null;
-      if (core.commandQueue?.idle && !core.aidNavigation?.active) return this.lose();
-      this.restartBound();
-      return false;
-    }, { step: 'open' });
+    this.bound = whenPttLost(this.core, () => this.lose(), 'open');
   }
 
   _endBound() {

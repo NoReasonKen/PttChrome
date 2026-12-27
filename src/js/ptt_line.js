@@ -267,3 +267,20 @@ PttLine.prototype = {
 function redrawsAskedBy(bytes) {
   return String(bytes).split('\f').length - 1;
 }
+
+// Calls fn once PTT is silent with nothing of the app's still out: a command
+// (command_queue.js) or a navigation ends on the same silence and tells its own
+// caller, so it is waited for. `step` and fn's result: whenSilent. Returns the
+// cancel function.
+export function whenPttLost(core, fn, step) {
+  let cancel = null;
+  const wait = () => {
+    cancel = core.pttLine.whenSilent(() => {
+      if (core.commandQueue?.idle !== false && !core.aidNavigation?.active) return fn();
+      wait();
+      return false;
+    }, { step });
+  };
+  wait();
+  return () => cancel();
+}

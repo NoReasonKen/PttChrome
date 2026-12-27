@@ -46,8 +46,6 @@ export const SPLIT_MAX_PANE_PX = 420;
 export const SPLIT_GAP_PX = 8;
 // 收起時左緣那條「展開」把手的寬度。
 export const SPLIT_HANDLE_PX = 28;
-// 換文整段的上限（openRow：板跳、locate 至多 4 秒、⏎）。
-const NAV_WATCHDOG_MS = 45000;
 
 // ---------------------------------------------------------------------------
 // 純判讀（tests/unit/split_reader.test.js）
@@ -137,7 +135,7 @@ export function SplitReader(core) {
   // rows of it read from the pane since: { page, nums, src, out } (_withRead).
   this._page = null;
   this._read = null;
-  this._nav = null; // { num, timer }：自己發起的換文
+  this._nav = null; // { num }：自己發起的換文
   this._shownCache = null; // _shown 的上一次結果
   this._state = {
     visible: false,
@@ -316,7 +314,6 @@ SplitReader.prototype = {
     const page = this._page;
     const done = function(result) {
       if (!self._nav || self._nav.num !== num) return;
-      clearTimeout(self._nav.timer);
       self._nav = null;
       const ok = !!(result && result.ok);
       rr.end(bm, ok ? 'done' : 'fail');
@@ -336,15 +333,9 @@ SplitReader.prototype = {
       }
       self._set(patch);
     };
-    this._nav = {
-      num: num,
-      timer: setTimeout(function() {
-        done({ ok: false });
-      }, NAV_WATCHDOG_MS)
-    };
+    this._nav = { num: num };
     this._set({ pendingNum: num });
     if (!nav.openRow(board, rowToOpen(page, entry), done)) {
-      clearTimeout(this._nav.timer);
       this._nav = null;
       rr.end(bm, 'cancel');
       this._set({ pendingNum: null });

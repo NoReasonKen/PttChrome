@@ -6,6 +6,7 @@ import { searchGateFacts } from '../../src/js/article_search';
 import { readSearchResultsContext } from '../../src/js/search_results_context';
 import { recordFor } from '../../src/js/reading_record';
 import { loadBig5Tables } from './helpers/load_big5_tables';
+import { stillLine } from './helpers/ptt_line';
 
 const search = filters => ({ board: 'Test', filters });
 const title = { kind: 'title', value: 'topic' };
@@ -52,6 +53,7 @@ function app(board = 'Test') {
     },
     conn: { isConnected: true },
     view: { flashListHint: vi.fn() },
+    pttLine: stillLine(),
     commandQueue: { enqueue: vi.fn(step => pending.push(step)) },
     aidNavigation: { selectArticle: vi.fn(() => true) },
     listSession: {

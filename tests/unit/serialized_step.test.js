@@ -5,6 +5,7 @@ import { reachStep, stepStop } from "../../src/js/serialized_step";
 import { submitSerializedSteps } from "../../src/js/article_search";
 import { ListSession } from "../../src/js/list_session";
 import { BoardListSession } from "../../src/js/board_list_session";
+import { stillLine } from "./helpers/ptt_line";
 
 describe("reachStep / stepStop", () => {
   test("keys, a keys function, a skip and a stop", () => {
@@ -30,7 +31,7 @@ function sequence(middle) {
 }
 
 describe("submitSerializedSteps on PTT's own screen", () => {
-  const coreWith = (enqueued) => ({ commandQueue: { enqueue: (c) => enqueued.push(c) } });
+  const coreWith = (enqueued) => ({ pttLine: stillLine(), commandQueue: { enqueue: (c) => enqueued.push(c) } });
 
   test("a skipped step sends nothing and the next one follows", () => {
     const enqueued = [];
