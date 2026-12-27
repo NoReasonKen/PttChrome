@@ -3059,7 +3059,7 @@ describe("連到的網頁的圖片（整輪）", () => {
     const at = [];
     const ptt = fakePtt(siteFor({ "002": ["https://s.example.net/1"], "006": ["https://site.example.com/2"] }), {
       web: (u) => {
-        if (u.includes("s.example.net")) return new Response("", { status: 302, headers: { location: "https://site.example.com/1" } });
+        if (new URL(u).hostname === "s.example.net") return new Response("", { status: 302, headers: { location: "https://site.example.com/1" } });
         at.push(cs.clock());
         return previewHtml(pic(1));
       },
