@@ -681,3 +681,151 @@ describe('the article list a jump by code left', () => {
     expect(layer.follow).not.toHaveBeenCalled();
   });
 });
+
+// A page the app holds itself (#546, 投票結果): PTT rests on the list it was asked
+// from, or shows its pager while the page is still being read.
+describe('a page the app holds itself in the stack', () => {
+  beforeEach(() => {
+    vi.stubGlobal('document', { querySelector: () => null, createTreeWalker: () => ({ nextNode: () => null }) });
+    vi.stubGlobal('NodeFilter', {});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const layerOf = () => ({ show: vi.fn(), hide: vi.fn(), destroy: vi.fn(), alignReal: vi.fn(), fitViewport: () => true, el: new EventTarget() });
+  const POLLS = { kind: PAGE.LOCAL, doc: 'polls', board: 'Test', rest: PAGE.ARTICLE_LIST };
+  const LIST_ADDRESS = { kind: 'articleList', board: 'Test', anchor: null, list: 'full' };
+  const TO_PAGE = { kind: 'board', board: 'Test', aid: null };
+
+  // `list` with the page's own controller, whose page shows and holds as told.
+  function pollStack({ results = false } = {}) {
+    const { core, ends } = fakeCore();
+    Object.assign(core.view, { flashListHint: () => {}, setListLoading: () => {} });
+    core.mobile = true;
+    core.listSession = { state: 'active', _boardName: 'Test', _renderMode: 'buffer' };
+    const page = { layer: layerOf(), shown: null, over: 'list', holding: false };
+    core.pollResults = {
+      get over() { return page.over; },
+      get holding() { return page.holding; },
+      localPage: () => page.shown,
+      captureLayer: () => page.layer
+    };
+    const stack = new NavigationStack(core);
+    stack._showsSearchResults = () => results;
+    const list = { kind: PAGE.ARTICLE_LIST, board: 'Test', ...(results && { results: true }) };
+    stack.stack = { pages: [withAddress(list)] };
+    const listLayer = layerOf();
+    const open = () => {
+      stack.pending = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: listLayer, title: 'Test' };
+      page.shown = POLLS;
+      stack.enterLocal(POLLS);
+    };
+    const kinds = () => stack.stack.pages.map(p => p.kind);
+    return { core, ends, stack, page, listLayer, open, kinds };
+  }
+
+  // The article `id` of `board`, opened by its code from the page.
+  function openArticle({ core, stack, page }, board, id, origin = TO_PAGE) {
+    const captured = stack.captureLocal();
+    captured.jump = true;
+    stack.jumpLanded(captured, origin, () => { page.shown = null; });
+    core.buf.pageState = 3;
+    core.view._articleBoard = board;
+    core.easyReading = { _articleKey: id };
+    stack.update();
+    return captured;
+  }
+
+  test.each([['the board\'s list', false], ['search results', true]])('it stacks over %s, whose address is its own', (_name, results) => {
+    const { stack, listLayer, open, kinds } = pollStack({ results });
+    open();
+    expect(kinds()).toEqual([PAGE.ARTICLE_LIST, PAGE.LOCAL]);
+    expect(!!stack.stack.pages[0].results).toBe(results);
+    expect(stack.stack.pages[1]).toMatchObject({ ...POLLS, address: LIST_ADDRESS });
+    expect(stack.currentAddress()).toEqual(LIST_ADDRESS);
+    expect(stack.revealable()).toBe(listLayer);
+  });
+
+  test('PTT\'s pager behind it is no article reached, and the page stays on top', () => {
+    const { core, stack, page, open, kinds } = pollStack();
+    open();
+    page.holding = true;
+    core.buf.pageState = 3;
+    core.view._articleBoard = 'Test';
+    core.easyReading = { _articleKey: 'the pager' };
+    stack.update();
+    expect(kinds()).toEqual([PAGE.ARTICLE_LIST, PAGE.LOCAL]);
+  });
+
+  test.each(['Test', 'Other'])('an article of %s opened by its code stacks over it, and Back reveals the page', board => {
+    const at = pollStack();
+    at.open();
+    openArticle(at, board, 'a1');
+    expect(at.kinds()).toEqual([PAGE.ARTICLE_LIST, PAGE.LOCAL, PAGE.ARTICLE]);
+    expect(at.stack.stack.pages[1]).toMatchObject({ ...POLLS, layer: true, jumpBack: TO_PAGE, address: LIST_ADDRESS });
+    expect(at.stack.revealable()).toBe(at.page.layer);
+  });
+
+  test('Back from that article ends once PTT shows the list the page rests on, with the page on top', () => {
+    const at = pollStack();
+    at.open();
+    openArticle(at, 'Test', 'a1');
+    at.page.layer.restPresented = vi.fn();
+    const send = vi.fn(() => true);
+    at.stack.begin({ level: PAGE.ARTICLE, send, finish: () => {}, cancel: () => {} });
+    expect(send).toHaveBeenCalledExactlyOnceWith(TO_PAGE, true);
+    at.core.buf.pageState = 2;
+    at.stack.pagePresented(PAGE.ARTICLE_LIST);
+    // The page holds that list from the turn it is presented.
+    expect(at.page.layer.restPresented).toHaveBeenCalledExactlyOnceWith(at.core);
+    vi.advanceTimersByTime(1000);
+    expect(at.ends).toEqual(['presented']);
+    expect(at.page.layer.alignReal).toHaveBeenCalledOnce();
+    expect(at.kinds()).toEqual([PAGE.ARTICLE_LIST, PAGE.LOCAL]);
+  });
+
+  test('two such pages in one stack are two pages', () => {
+    const at = pollStack();
+    at.open();
+    const first = at.page.layer;
+    openArticle(at, 'Other', 'a1', TO_PAGE);
+    // From that article to its board's list and its own results.
+    const { core, stack, page } = at;
+    stack.stack = { pages: [...stack.stack.pages, withAddress({ kind: PAGE.ARTICLE_LIST, board: 'Other' })] };
+    stack.captured[2] = { kind: PAGE.ARTICLE, board: 'Other', id: 'Other\na1', layer: layerOf() };
+    core.buf.pageState = 2;
+    stack.pending = { kind: PAGE.ARTICLE_LIST, board: 'Other', layer: layerOf(), title: 'Other' };
+    page.layer = layerOf();
+    page.shown = { ...POLLS, board: 'Other' };
+    stack.enterLocal(page.shown);
+    expect(at.kinds()).toEqual([PAGE.ARTICLE_LIST, PAGE.LOCAL, PAGE.ARTICLE, PAGE.ARTICLE_LIST, PAGE.LOCAL]);
+    expect(stack.captured[1].layer).toBe(first);
+    expect(first.destroy).not.toHaveBeenCalled();
+  });
+
+  test('a connection that closes on it keeps the page and the list below', () => {
+    const at = pollStack();
+    at.open();
+    const { stack, page, listLayer } = at;
+    stack._captureShownList = () => null;
+    const present = vi.fn();
+    const kept = stack.keepCurrent({ present, follow: vi.fn(), reveal: vi.fn(), finish: vi.fn() });
+    expect(kept).toBe(true);
+    expect(present).toHaveBeenCalledWith(page.layer, 'Test', undefined);
+    expect(stack.handoff).toMatchObject({ target: PAGE.LOCAL, expects: PAGE.ARTICLE_LIST, offline: true, address: LIST_ADDRESS });
+    expect(stack.nextReveal().layer).toBe(listLayer);
+    expect(listLayer.destroy).not.toHaveBeenCalled();
+  });
+
+  test('the mail list opened from it keeps it as the page below', () => {
+    const { stack, page, open } = pollStack();
+    open();
+    stack._stacksBoards = () => true;
+    const captured = stack.captureMailbox();
+    expect(captured).toMatchObject({ kind: PAGE.LOCAL, doc: 'polls', board: 'Test', layer: page.layer, jump: true, toMailbox: true });
+    expect(stack.pending).toBe(captured);
+  });
+});

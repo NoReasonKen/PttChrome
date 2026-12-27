@@ -23,6 +23,23 @@ import { keyEventPredatesModalClose } from './modal_key_gate';
 // tap on PTT's screen.
 const MOUSE_INPUT = ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'];
 
+// A keyboard key while a page over easy reading is open, for its `onKey`. The
+// keypad's sticky Ctrl comes first, as at the terminal's own entrances
+// (mobile_layout.takeStickyCtrl): the key goes on as the keypad's Ctrl+key
+// (term_view.sendKeyAsUser), which the page judges as a key that is no keydown
+// on window. Only while the page owns the keys: a sheet over it keeps its own,
+// and a key that closed one (Esc) is already answered.
+export function takePageKey(view, e, onKey) {
+  const core = view && view.bbscore;
+  const mine = inputPage(core) && view.sendKeyAsUser &&
+    !keyEventPredatesModalClose(e.timeStamp, core.anyModalClosedAt);
+  const mods = mine ? takeStickyCtrl(core, e) : null;
+  if (!mods) return void onKey(e);
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  view.sendKeyAsUser(mods.key, mods);
+}
+
 export class OverListPage {
   // view: the terminal view (its mainDisplay gives the list's or the
   //   article's area).
@@ -78,27 +95,9 @@ export class OverListPage {
       if (this._onPlaced) this._onPlaced();
     };
     window.addEventListener('resize', this._onResize);
-    this._onKey = (e) => this._key(e);
+    this._onKey = (e) => takePageKey(this.view, e, this._onKeyHandler);
     window.addEventListener('keydown', this._onKey, true);
     return true;
-  }
-
-  // A keyboard key while the page is open. The keypad's sticky Ctrl comes
-  // first, as at the terminal's own entrances (mobile_layout.takeStickyCtrl):
-  // the key goes on as the keypad's Ctrl+key (term_view.sendKeyAsUser), which
-  // the page judges as a key that is no keydown on window. Only while the page
-  // owns the keys: a sheet over it keeps its own, and a key that closed one
-  // (Esc) is already answered.
-  _key(e) {
-    const view = this.view;
-    const core = view && view.bbscore;
-    const mine = inputPage(core) && view.sendKeyAsUser &&
-      !keyEventPredatesModalClose(e.timeStamp, core.anyModalClosedAt);
-    const mods = mine ? takeStickyCtrl(core, e) : null;
-    if (!mods) return void this._onKeyHandler(e);
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    view.sendKeyAsUser(mods.key, mods);
   }
 
   // Over the list's own area (between the App Bar and the toolbar on mobile).

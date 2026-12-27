@@ -19,7 +19,7 @@ import { ArticleShortcutSearch } from './article_shortcut_search';
 import { ThreadJump } from './thread_jump';
 import { HeaderlessReopen } from './headerless_reopen';
 import { ArticleHold } from './article_hold';
-import { needsAidBoardChoice } from './aid_board_choice';
+import { needsAidBoardChoice, openAidLink } from './aid_board_choice';
 import { refuseAidLink } from './aid_jump';
 import { ScreenRefresh } from './screen_refresh';
 import { ReadingRecord } from './reading_record';
@@ -44,7 +44,7 @@ import { BoardNotes } from './board_notes';
 import { PollResults } from './poll_results';
 import { ArticleMovie } from './article_movie';
 import { MovieQuestion } from './movie_question';
-import { inputPage } from './input_page';
+import { inputPage, shownLocalPage } from './input_page';
 import { WhereAmI } from './whereami';
 import { installToolbarDiagnostics, logToolbarContext } from './toolbar_diag';
 import { DeepLinkController } from './deep_link_controller';
@@ -309,7 +309,7 @@ export const App = function() {
   this.boardInfo = new BoardInfo(this);
   // The board entry screen page over the article list (#292, board_notes.js).
   this.boardNotes = new BoardNotes(this);
-  // The poll results on the same page (#301, poll_results.js).
+  // The poll results, a page the app holds itself (#301, #546, poll_results.js).
   this.pollResults = new PollResults(this);
   // An article's animation on the same kind of page, over the article (#300,
   // article_movie.js).
@@ -1391,16 +1391,17 @@ App.prototype.openWhereAmI = noop;
 App.prototype.onAidClick = function(aid, board) {
   // Every link jump from an article passes here; the app's own jumps do not.
   if (refuseAidLink(this)) return;
-  const current = this.view._articleBoard;
+  const local = shownLocalPage(this);
+  const current = local ? local.localPage().board : this.view._articleBoard;
   if (
     needsAidBoardChoice({
       explicitBoard: board,
-      startedEasyReading: this.buf.startedEasyReading
+      startedEasyReading: this.buf.startedEasyReading || !!local
     }) &&
     this.openAidBoardChoice(aid, current)
   )
     return;
-  this.aidNavigation.start(aid, board || current);
+  openAidLink(this, aid, board || current);
 };
 
 App.prototype.switchToEasyReadingMode = function(doSwitch) {

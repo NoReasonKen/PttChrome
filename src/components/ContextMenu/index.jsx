@@ -36,8 +36,9 @@ const InputHelperModal = lazy(() => import("./InputHelperModal"));
 const LiveHelperModal = lazy(() => import("./LiveHelperModal"));
 const LongPushModal = lazy(() => import("./LongPushModal"));
 import { pixivLookupAvailable } from "../../js/pixiv_lookup";
-import { currentBoardOption } from "../../js/aid_board_choice";
+import { currentBoardOption, openAidLink } from "../../js/aid_board_choice";
 import { refuseAidLink, startAidJump } from "../../js/aid_jump";
+import { shownLocalPage } from "../../js/input_page";
 import AidJumpModal from "./AidJumpModal";
 import DebugRecordNotice from "../DebugRecordNotice";
 import MobileToolbar from "../MobileToolbar";
@@ -1398,7 +1399,7 @@ export const ContextMenu = ({ pttchrome }) => {
       // The app's own work can have started under the sheet (#533).
       if (refuseAidLink(pttchrome)) return;
       if (choice && choice.currentBoard)
-        pttchrome.aidNavigation.start(choice.aid, choice.currentBoard);
+        openAidLink(pttchrome, choice.aid, choice.currentBoard);
     },
     [pttchrome, update],
   );
@@ -1413,18 +1414,19 @@ export const ContextMenu = ({ pttchrome }) => {
         );
       update({ aidChoice: null });
       if (refuseAidLink(pttchrome)) return;
-      const started = pttchrome.aidNavigation.preparePicked(
-        choice.aid,
-        (token) => {
-          if (!token) return failed();
-          update({
-            showsSearch: true,
-            searchKind: "board",
-            searchKinds: ["board"],
-            searchAidTarget: { aid: choice.aid, token },
-          });
-        },
-      );
+      const pick = (token) => {
+        if (!token) return failed();
+        update({
+          showsSearch: true,
+          searchKind: "board",
+          searchKinds: ["board"],
+          searchAidTarget: { aid: choice.aid, token },
+        });
+      };
+      const local = shownLocalPage(pttchrome);
+      const started = local
+        ? local.pickBoard(choice.aid, pick)
+        : pttchrome.aidNavigation.preparePicked(choice.aid, pick);
       if (!started) failed();
     },
     [pttchrome, update],
@@ -1578,7 +1580,7 @@ export const ContextMenu = ({ pttchrome }) => {
         if (bridge && bridge.submit(value, cb)) return;
         // prompt 沒開出來 ⇒ 人還在文章裡：走一般的 AID 跳轉（s<板> 由它自己送）。
         nav.endPicked(aidTarget.token, true);
-        nav.start(aidTarget.aid, value);
+        openAidLink(pttchrome, aidTarget.aid, value);
         return;
       }
       const cb = {

@@ -65,6 +65,7 @@ import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { recordFor } from './reading_record';
 import { HINT_ERROR } from './status_hint';
 import { PAGE } from './page_stack';
+import { localPageHolding } from './input_page';
 import { OpenOwner, holdsLostOpen } from './open_owner';
 import { homeAddress } from './page_address';
 import { KEY_LEFT } from './page_route';
@@ -699,6 +700,9 @@ HomeDashboard.prototype = {
       this._unstrand();
     }
     if (this._state.boards && rowHasTitle(row0, BOARD_LIST)) this._noteFavPage();
+    // A page the app holds itself lies over PTT's screens (#546): PTT back at its main
+    // menu on its own is not the reader back home.
+    if (localPageHolding(this._core)) return;
     // A board search holds the page under its sheet (#190): the dashboard
     // keeps covering the main menu until the hold ends (recheck).
     if (this._core.boardSearchHold && this._core.boardSearchHold.holding) return;

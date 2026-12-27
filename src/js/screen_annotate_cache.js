@@ -115,6 +115,7 @@ export function annotationsKey(input) {
     stable(e.autoFixUrl),
     stable(e.bareDomainLink),
     stable(e.easyReading),
+    stable(e.aidLinks),
     stable(e.enableXMention),
     stable(e.enablePixivLookup),
     stable(e.mergeSameAuthorComments),

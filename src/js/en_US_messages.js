@@ -351,10 +351,16 @@ export const en_US = {
     "message": "Poll results are shown only from a board's article list"
   },
   "pollResults_failed": {
-    "message": "The poll results got no answer; try again"
+    "message": "The poll results got no answer. Refresh to go back to the list."
   },
-  "pollResults_wait": {
-    "message": "The poll results are still being drawn; leave them in a moment"
+  "localPage_reading": {
+    "message": "Loading…"
+  },
+  "localPage_changed": {
+    "message": "The poll results have changed. Refresh to read them again."
+  },
+  "localPage_unexpected": {
+    "message": "PTT shows another screen. Refresh to read on."
   },
   "postInfo_code": {
     "message": "Article code"

@@ -4,6 +4,8 @@
 // animation, #300). Each answers ownsInput(), takeKey(e, synthetic) and
 // refuseText(text, what). The terminal's input entrances (term_view) and the
 // soft keyboard button (App.toggleSoftKeyboard) ask here.
+import { PAGE } from './page_stack';
+
 export function inputPage(core) {
   if (!core) return null;
   for (const page of [core.userQuery, ...screenPages(core)]) {
@@ -34,4 +36,37 @@ export function screenPageHolding(core) {
 // reading's.
 export function listScreenPageHolding(core) {
   return screenPages(core).some((p) => p.holding && p.over !== 'article');
+}
+
+// The page the app holds itself (local_page.js, #546) that is the page shown
+// now, or null: its controller, whose localPage() describes it as a page of the
+// stack (page_stack.js).
+export function shownLocalPage(core) {
+  return screenPages(core).find((p) => p.localPage?.()) || null;
+}
+
+// The page the app holds itself that PTT is asked for from the list shown, while
+// the reader can still leave the open of it, or null.
+export function askedLocalPage(core) {
+  return screenPages(core).find((p) => p.asking && !p.asking.abandoned) || null;
+}
+
+// Whether such a page, or the live layer of one a Back shows, lies over the list PTT
+// presents: the reader sees nothing of that list yet.
+export function underLocalPage(core) {
+  return !!shownLocalPage(core) || core?.navigationStack?.handoff?.target === PAGE.LOCAL;
+}
+
+// Whether PTT's screens are such a page's: it is shown, or the list under it is still
+// held for it. Whatever PTT shows then, its main menu or a board list too, is no page
+// the reader is on.
+export function localPageHolding(core) {
+  return underLocalPage(core) || screenPages(core).some((p) => p.localPage && p.holding);
+}
+
+// The element of the page shown over easy reading: the terminal's, or that of
+// a page the app holds itself, over it. What slides, scrolls and takes the
+// reader's finger is this one.
+export function shownSurface(core) {
+  return shownLocalPage(core)?.element || core.view.mainDisplay;
 }

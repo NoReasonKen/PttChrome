@@ -9,6 +9,7 @@
 // 送出＝在背景 prompt 上進板，落地後 aid_navigation.continuePicked 接手 #AID。
 // 背景 prompt 一開就離開文章，返回錨要在開彈窗前記（aid_navigation.preparePicked）。
 import { BOARD_RE } from './aid_codec';
+import { shownLocalPage } from './input_page';
 
 // 點擊時要不要跳彈窗。explicitBoard＝連結自己帶的看板（後綴或轉錄標頭）。
 // 跳轉根本不會發生的情況（好讀沒開）不問：問完也是 noop。
@@ -16,6 +17,14 @@ export function needsAidBoardChoice(o) {
   const opts = o || {};
   if (opts.explicitBoard) return false;
   return !!opts.startedEasyReading;
+}
+
+// The article a code link of the page shown names, on `board`: from an article, or
+// from a page the app holds itself (local_page.js), which PTT leaves first.
+export function openAidLink(core, aid, board) {
+  const local = shownLocalPage(core);
+  if (local) local.openAid(aid, board);
+  else core.aidNavigation.start(aid, board);
 }
 
 // 「本版」能不能選：目前文章的看板要是合法板名。

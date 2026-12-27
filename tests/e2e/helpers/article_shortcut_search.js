@@ -5,6 +5,7 @@ const { bootGestureArticle, revealArticleDrawer, beginArticleTouch } = require('
 const { nextFrames } = require('./real_input');
 const { MAIN, recordHints, recordedHints } = require('./stack_routes');
 const { traceNote } = require('./ptt_trace');
+const { installPollPager, pollReport } = require('./poll_pager');
 
 // Controlled PTT boundary, derived from upstream read.c select_read,
 // read_cmd_quit, read_loader and bbs.c view_postinfo. The actual application,
@@ -239,7 +240,16 @@ async function nestedSessionAfterLogin(page, { deleted = [], legacyCaptions = fa
   await installNestedServer(page, { surface: 'main', deleted, legacyCaptions, extraArticles, homeMenu, ...other });
 }
 
+// The board's poll results (`R`), the newest poll first. Its comments name
+// articles by their codes, on this board and on another.
+const POLL_LINES = pollReport(Array.from({ length: 6 }, (_, i) => ({
+  title: `Lunch poll ${6 - i}`, closed: '12/01/2026 10:00:00', voters: 19, maxChoices: 1, body: ['Where the group eats.'],
+  options: [{ text: 'Bento', votes: 12 }, { text: 'Noodles', votes: 7 }],
+  comments: [{ id: 'dave', text: i === 0 ? 'see #1gIeu-3B (Test) and #1gIeu-44 (Other)' : 'fine' }]
+})));
+
 async function installNestedServer(page, session) {
+  await installPollPager(page);
   const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
   const extras = Array.from({ length: Math.min(60, Math.max(0, session.extraArticles || 0)) }, (_, index) => ({
     aid: '1gIeu-4' + alphabet[index], author: 'alice',
@@ -312,11 +322,10 @@ async function installNestedServer(page, session) {
       // nothing; `whereAmIGarbled`: a level's row reads as nothing PTT prints.
       whereAmIFails: false, whereAmIGarbled: false,
       // `R` on the list (bbs.c#bbs_cmd_poll_results → poll.c#poll_results,
-      // #301): more(results, YEA), a pmore page with its footer, `pollPages`
-      // pages (space / PgDn page on, ← or q leave, and PTT draws the list with
-      // no pressanykey); `poll: 'none'` has no results file, so more() draws
-      // nothing and vmsg's banner waits over the list.
-      poll: 'results', pollPage: 1, pollPages: 2,
+      // #301): `pollLines` in pmore's pager (helpers/poll_pager.js); null, no
+      // results file, is PTT's sentence in a banner over the list. `pollPager`
+      // is the pager last opened.
+      pollLines: session.pollLines, pollPager: null,
       // `session.mailbox` (#325): the account's mailbox, as helpers/mail_box.js
       // draws it. Ctrl+Z m on the list or the main menu opens the mail list
       // (menu.c ZA 'm' → mail.c#m_read; pmore does not answer it), or
@@ -483,19 +492,11 @@ async function installNestedServer(page, session) {
       else if (key === '\x1b[D' || key === 'q' || key === 'Q') state.surface = 'list';
       return rest.slice(key.length);
     };
-    // poll_results's page: pmore's footer prompt (a page at a time).
-    const pollRows = termRows => ({
-      1: `\x1b[1;33m  ◆ Lunch poll, page ${state.pollPage}\x1b[m`,
-      3: '\x1b[32m  (1) Bento  12 votes\x1b[m',
-      4: '\x1b[31m  (2) Noodles  7 votes\x1b[m',
-      [termRows - 1]: `\x1b[34;46m  瀏覽 第 ${state.pollPage}/${state.pollPages} 頁 (${String(Math.floor(100 * state.pollPage / state.pollPages)).padStart(3)}%)  \x1b[0;31;47m目前顯示: 第 01~23 行 \x1b[0;34;46m (h)說明 [←,q]結束 \x1b[m`
-    });
     // b_notes's screens: the entry screen's own rows over a cleared screen,
     // with pmore's movie footer or pressanykey's bar on the last row.
     const NOTES_BAR = '\x1b[1;34;44m' + '▄'.repeat(15) + ' \x1b[37m請按任意鍵繼續\x1b[34m ' + '▄'.repeat(15) + '\x1b[m';
     const notesRows = termRows => {
       if (state.surface === 'notesPager') return {
-        ...pollRows(termRows),
         1: `  Entry screen, page ${state.notesPage}`,
         [termRows - 1]: `\x1b[34;46m  瀏覽 第 ${state.notesPage}/6 頁 (${String(Math.floor(100 * state.notesPage / 6)).padStart(3)}%)  \x1b[0;31;47m目前顯示: 第 01~23 行 \x1b[0;34;46m (h)說明 [←,q]結束 \x1b[m`
       };
@@ -711,8 +712,10 @@ async function installNestedServer(page, session) {
         inverse = [0];
         cursor = [3 + state.boardInfoAt % (termRows - 3), 1];
       } else if (state.surface === 'pollResults') {
-        rows = pollRows(termRows);
-        cursor = [termRows, 80];
+        state.pollPager.resize(termRows);
+        const shown = state.pollPager.screen();
+        rows = Object.fromEntries(shown.texts.map((text, row) => [row, window.__pollColored(text)]));
+        cursor = [shown.cursor.y + 1, shown.cursor.x + 1];
       } else if (['notes', 'notesMovie', 'notesPause', 'notesPager'].includes(state.surface)) {
         rows = notesRows(termRows);
         cursor = [termRows, state.surface === 'notesPager' ? 80 : 1];
@@ -759,8 +762,10 @@ async function installNestedServer(page, session) {
           rows[termRows - 1] = state.prompt.label;
           cursor = [termRows, state.prompt.label.length + 1];
         } else if (state.surface === 'pollNone') {
-          rows[termRows - 1] = ' ◆ 目前沒有任何投票的結果。 [按任意鍵繼續]';
-          cursor = [termRows, 1];
+          state.pollPager.resize(termRows);
+          const { texts, cursor: at } = state.pollPager.screen();
+          rows[termRows - 1] = texts.at(-1);
+          cursor = [at.y + 1, at.x + 1];
         } else if (state.surface === 'readPrompt') {
           // b_mark_read_unread: move(b_lines-4) clrtobot, the note, then the
           // getdata on b_lines-1.
@@ -988,18 +993,11 @@ async function installNestedServer(page, session) {
         const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
         return rest.slice(sequence ? sequence[0].length : 1);
       }
-      // vmsg's banner: any one key draws the list.
-      if (state.surface === 'pollNone') {
-        state.surface = 'list';
-        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
-        return rest.slice(sequence ? sequence[0].length : 1);
-      }
-      // pmore's page: paging keys, ←/q leave; others do nothing.
-      if (state.surface === 'pollResults') {
-        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
-        const key = sequence ? sequence[0] : rest[0];
-        if (key === '\x1b[D' || key === 'q') state.surface = 'list';
-        else if (key === ' ' || key === '\x1b[6~') state.pollPage = Math.min(state.pollPages, state.pollPage + 1);
+      // vmsg's banner: any one key draws the list. The pager takes its own keys.
+      if (state.surface === 'pollNone' || state.surface === 'pollResults') {
+        const key = /^(?:\x1b\[[0-9;]*[~A-Za-z]|:\d+\r|[\s\S])/.exec(rest)[0];
+        state.pollPager.press(key);
+        if (state.pollPager.left) state.surface = 'list';
         return rest.slice(key.length);
       }
       // A long entry screen in pmore's pager (b_notes: more()).
@@ -1194,8 +1192,10 @@ async function installNestedServer(page, session) {
         }
       }
       else if (head === 'R' && state.surface === 'list') {
-        state.surface = state.poll === 'none' ? 'pollNone' : 'pollResults';
-        state.pollPage = 1;
+        const rows = session.dynamicRows ? state.applicationRows : 24;
+        state.pollPager = window.__createPollPager({ lines: state.pollLines || [], rows, empty: !state.pollLines });
+        state.pollPager.press('R');
+        state.surface = state.pollLines ? 'pollResults' : 'pollNone';
       }
       else if (head === 'b' && state.surface === 'list') {
         if (state.notes === 'movie' || state.notes === 'interactive') {
@@ -1372,7 +1372,7 @@ async function installNestedServer(page, session) {
     }] : []), ...(session.pinned ? [{
       aid: '1gIeu-3P', author: 'mod', title: '[Notice] Pinned rules', body: 'Rules', pinned: true
     }] : [])],
-    session
+    session: { pollLines: POLL_LINES, ...session }
   });
 }
 

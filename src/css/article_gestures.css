@@ -1,8 +1,9 @@
-.main.articleHorizontalGestures {
+.main.articleHorizontalGestures,
+.mobileReflow.localPage {
   touch-action: pan-y pinch-zoom;
 }
 
-.main.articleHorizontalGestures :is(video, audio, iframe, input, textarea, select, [contenteditable="true"]) {
+:is(.main.articleHorizontalGestures, .mobileReflow.localPage) :is(video, audio, iframe, input, textarea, select, [contenteditable="true"]) {
   touch-action: auto;
 }
 

@@ -120,7 +120,7 @@ import { selectedUserId } from './user_list';
 import { queryUser, promptUserQuery, queryAuthor } from './user_query';
 import { showListPostInfo } from './post_info';
 import { showBoardInfo } from './board_info';
-import { screenPageHolding } from './input_page';
+import { screenPageHolding, underLocalPage } from './input_page';
 import { showWhereAmI } from './whereami';
 import { reachStep, stepStop } from './serialized_step';
 import { FROZEN_WATCHDOG_MS, answerWaitMs } from './frozen_wait';
@@ -798,6 +798,9 @@ export function transitionListSession(state, event) {
             // sequence dies on its own first step. Same shape as the clean-list
             // guard above: wait for the transaction to conclude.
             if (event.inFlightKind) return stay;
+            // The page over this list, or the reader's refresh, brings PTT back to it
+            // (pageHold), whatever sent PTT here.
+            if (event.listHeld) return stay;
             // Left the board: clean up entirely, back to native life.
             return { next: 'idle', actions: ['cleanup'] };
           default:
@@ -1526,6 +1529,7 @@ ListSession.prototype = {
       // A page of PTT's own screen holds what is under it (screen_page.js):
       // its frames (a movie's draw anything, a list too) are not the reader's.
       pageHeld: screenPageHolding(this._core),
+      listHeld: this.pageHeld(this._heldPage),
       withinResumeGrace: performance.now() - this._resumedAt < RESUME_GRACE_MS,
       hasNumberedRow: hasNumberedEntryRow(facts),
       emptyList: !!facts.emptyList,
@@ -1738,7 +1742,8 @@ ListSession.prototype = {
     if (facts.kind !== 'clean-list') return landed ? this._scheduleResumeProbe() : undefined;
     const before = this.state;
     // Read before the dispatch: presenting the list can end a Back's handoff.
-    const underHandoff = !!this._core?.navigationStack?.handingOff;
+    // Nor under a page the app holds itself (#546), which covers the list.
+    const covered = !!this._core?.navigationStack?.handingOff || underLocalPage(this._core);
     this._dispatch(event, facts);
     if (landed) {
       if (this.state === 'active') this._externalResumeNotice = null;
@@ -1754,7 +1759,7 @@ ListSession.prototype = {
     if (before !== this.state && this.state === 'active' && this._view.flashListHint) {
       const notice = this._externalResumeNotice;
       this._externalResumeNotice = null;
-      if (notice || !underHandoff)
+      if (notice || !covered)
         this._view.flashListHint(notice?.message || '操作完成，已回到好讀列表', notice?.duration || 2000, notice?.level);
     }
   },
@@ -1885,6 +1890,7 @@ ListSession.prototype = {
   // lands there (listRecordMatches). The jump is the first command on the
   // queue after the flush, so it goes before the sequence's own keys.
   beginExternalNavigation: function(opts) {
+    this._heldPage = opts?.page || null;
     if (this.state === 'idle' && !(opts && opts.fromIdle && this._engageEligible())) return;
     const park = opts && opts.park ? this.parkPosition() : null;
     // 身後的列表（閱讀紀錄）：外部序列會清掉看板身分 ⇒ 之後回到列表一律 rebuild。
@@ -1953,6 +1959,7 @@ ListSession.prototype = {
   // found no article): the list the reader sees stays (_resumeHeldList).
   endExternalNavigation: function(notice, landed, unchanged) {
     if (this.state !== 'functionMode' || this._holdReason !== 'external') return;
+    this._heldPage = null;
     // A failed external transaction must remain explained after the native
     // mirror changes back to easy reading; the generic resume hint would hide it.
     this._externalResumeNotice = notice || null;
@@ -2030,20 +2037,40 @@ ListSession.prototype = {
     return true;
   },
 
+  // Where a page over the list is asked from: what standsOn asks for again.
+  pagePlace: function() {
+    return { board: this._boardName, selectMode: this._selectMode };
+  },
+
   // A page of its own lies over the list (#546) while PTT runs its keys: the
   // list paints, reads ahead and resumes nothing, also once PTT shows it
-  // again, until pageRelease. The page answers screenPageHolding meanwhile
-  // (input_page.js), or a pager it reads would count as an article opened. A
-  // hold begun again keeps the list first held.
-  pageHold: function() {
-    this.beginExternalNavigation();
+  // again, until pageRelease. `page` answers screenPageHolding with pageHeld
+  // meanwhile (input_page.js), or a pager it reads would count as an article
+  // opened; its goHome(done) brings PTT back to the list, done({ ok }). A hold
+  // begun again keeps the list first held.
+  pageHold: function(page) {
+    this.beginExternalNavigation({ page });
+  },
+
+  // Whether that hold lasts: any other sequence over the list ends it, and so
+  // does the list taking PTT's screens again. A list whose page failed
+  // (failExternalNavigation) is still held: PTT may show the page's screens.
+  pageHeld: function(page) {
+    return !!page && this._heldPage === page && this.state === 'functionMode';
   },
 
   // The page left, with PTT on the list (standsOn): the list goes on with the
   // rows, place and selection it was left with, or with those of the layer a
   // Back shows of it.
   pageRelease: function() {
+    // Quick Backs passed the page by: PTT presented the list for it already, and
+    // presents it again for the reader.
+    if (this.state === 'active') this.beginExternalNavigation();
+    // The list stayed on screen while PTT was asked: the reader may have scrolled it.
+    if (this._externalHeld?.pos) Object.assign(this._externalHeld.pos, this._anchorOnScreen());
+    this._leavingPage = true;
     recordFor(this._core).releaseExternal({ landed: true, unchanged: true });
+    this._leavingPage = false;
   },
 
   // Whether the settled screen (TermBuf.whenSettled) is PTT's list of `board`,
@@ -2395,6 +2422,20 @@ ListSession.prototype = {
     return true;
   },
 
+  // The row at the top of the list painted now and how far it is scrolled out, or
+  // null while no list is on screen.
+  _anchorOnScreen: function() {
+    const screen = this._screen();
+    if (!screen || !screen.getListScrollTop || (screen.hasListViewport && !screen.hasListViewport())) return null;
+    const rowH = this._rowHeight();
+    const seq = this._sequence();
+    if (!(rowH > 0) || !seq.length) return null;
+    const t = topPosFromScrollTop({ scrollTop: screen.getListScrollTop(), rowH: rowH });
+    const abs = seq[Math.max(0, Math.min(t.pos, seq.length - 1))];
+    const topNum = (this._termBuf.listLineNums || [])[abs];
+    return { topNum: topNum, topPinnedKey: topNum == null ? this._pinnedKeyAt(abs) : null, scrollFrac: Math.max(0, t.frac || 0) };
+  },
+
   // 閱讀紀錄（reading_record）的列表量測：使用者現在看到的視野。
   //   { kind:'list', board, mode, topNum, topPinnedKey, scrollFrac, cursorNum }
   // 視口在 DOM 上 ⇒ 從 scrollTop 現場換算（不改任何欄位；重繪前的錨可能落後於
@@ -2403,27 +2444,9 @@ ListSession.prototype = {
   readingPosition: function() {
     if (this.state === 'idle') return this._nativeListRecord();
     if (this._boardName == null) return null;
-    let topNum = this._topNum;
-    let topPinnedKey = this._topPinnedKey;
-    let frac = Math.max(0, this._scrollFrac || 0);
-    const screen = this._screen();
-    if (
-      this._renderMode === 'buffer' &&
-      screen &&
-      screen.getListScrollTop &&
-      (!screen.hasListViewport || screen.hasListViewport())
-    ) {
-      const rowH = this._rowHeight();
-      const seq = this._sequence();
-      if (rowH > 0 && seq.length) {
-        const t = topPosFromScrollTop({ scrollTop: screen.getListScrollTop(), rowH: rowH });
-        const abs = seq[Math.max(0, Math.min(t.pos, seq.length - 1))];
-        const nums = this._termBuf.listLineNums || [];
-        topNum = nums[abs];
-        topPinnedKey = topNum == null ? this._pinnedKeyAt(abs) : null;
-        frac = Math.max(0, t.frac || 0);
-      }
-    }
+    const { topNum, topPinnedKey, scrollFrac: frac } =
+      (this._renderMode === 'buffer' && this._anchorOnScreen()) ||
+      { topNum: this._topNum, topPinnedKey: this._topPinnedKey, scrollFrac: Math.max(0, this._scrollFrac || 0) };
     return {
       kind: 'list',
       board: this._boardName,
@@ -3873,7 +3896,9 @@ ListSession.prototype = {
       this._view.retakeListRow(key.num, key.pinnedKey);
     }
     this._forceRedraw();
-    this._alignServerCursor();
+    // A page over the list (pageHold) is left with no key: the next action on a row
+    // finds it in PTT as always.
+    if (!this._leavingPage) this._alignServerCursor();
   },
 
   // The list page as it is now: its rows and what the session knows of them
@@ -5198,6 +5223,8 @@ ListSession.prototype = {
   //   'fill' → _maybeFill (target / page-cap bounded)
   //   'key'  → _maybeDemand (stops once the headroom margin is buffered)
   _enqueuePrefetch: function(up, origin) {
+    // A page over this list holds it (pageHold): nothing is read ahead until it is left.
+    if (underLocalPage(this._core)) return;
     const dir = up ? -1 : 1;
     // One page past a confirmed bottom edge answers whether PTT still lists
     // articles there (_moreBelow).
@@ -6029,6 +6056,19 @@ ListSession.prototype = {
   retry: function() {
     if (!this.failed()) return false;
     const self = this;
+    // PTT may still show a page's own screen (pageHold), which Ctrl-L would
+    // open as an article: that page brings it back to the list first.
+    const page = this._heldPage;
+    if (page?.goHome && this.pageHeld(page)) {
+      this._setLoading(true);
+      page.goHome(function({ ok }) {
+        self._setLoading(false);
+        if (!ok) return void self._view.flashListHint?.(FAILED_KEY_HINT, 4000, HINT_ERROR);
+        self._heldPage = null;
+        self.retry();
+      });
+      return true;
+    }
     const box = resolveDismiss({
       lastRowText: this._termBuf.getRowText(this._termBuf.rows - 1, 0, this._termBuf.cols),
       cursorOnInputField: !!this._termBuf.isCursorOnInputField?.()

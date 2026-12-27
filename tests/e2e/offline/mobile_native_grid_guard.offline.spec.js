@@ -207,7 +207,6 @@ test.describe('native grid guard', () => {
   // its content an easy-reading presentation. Fixing one removes its ALLOWED
   // entry and its case here.
   const KNOWN_PAGES = [
-    { name: 'the poll results', key: '__pollResults', kind: 'pollResults', issue: '#546' },
     { name: 'the board entry screen', key: '__boardNotes', kind: 'boardNotes', issue: '#547' },
     { name: "an article's animation", key: '__articleMovie', kind: 'articleMovie', issue: '#547', article: true },
   ];

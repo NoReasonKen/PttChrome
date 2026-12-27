@@ -12,7 +12,7 @@ const { androidBack } = require('../helpers/phone_ptt');
 const Y = 420;
 const barText = page => page.locator('#mobileAppBar .mobileAppBarText').textContent();
 const surface = page => page.evaluate(() => window.__shortcutServer.state.surface);
-const gone = (page, over) => expect(page.locator('.screenPage, .userQueryPage'), `${over.shown} is gone`).toHaveCount(0);
+const gone = (page, over) => expect(page.locator('.screenPage, .userQueryPage, .localPage'), `${over.shown} is gone`).toHaveCount(0);
 
 // `name` open over its list or article, at rest.
 async function openPage(page, name) {
@@ -170,7 +170,7 @@ for (const [name, leaves] of [['投票結果', false], ['進板畫面', true]]) 
         await releaseSlides(page);
       }
       await O.quiet(page);
-      expect(await surface(page)).toBe(leaves ? 'list' : 'pollResults');
+      expect(await surface(page)).toBe('list');
       expect(await barText(page)).toContain(leaves ? bars.below : bars.title);
       expect(await page.evaluate(n => window.__gestureSent.slice(n).join(''), sent), 'no row under it opened').not.toContain('\r');
     });

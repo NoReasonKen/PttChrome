@@ -82,6 +82,7 @@ import { HINT_ERROR } from './status_hint';
 import { reportBug } from './bug_event';
 import { recordFor, boardListRecordMatches } from './reading_record';
 import { PAGE } from './page_stack';
+import { localPageHolding } from './input_page';
 import { OpenOwner } from './open_owner';
 import { reachStep, stepStop } from './serialized_step';
 import { FROZEN_WATCHDOG_MS, answerWaitMs } from './frozen_wait';
@@ -412,6 +413,8 @@ BoardListSession.prototype = {
     // The lists a board list route passes are not the reader's (#325): it
     // lands the list when it ends (landRoute).
     if (this._core.listRoute?.active) return;
+    // Nor is one PTT shows behind a page the app holds itself (#546).
+    if (localPageHolding(this._core)) return;
     // Nor is 原生我的最愛 while the home dashboard reads it or leaves it (#472).
     if (this.state === 'idle' && this._core.homeDashboard?.passesFavorites?.()) return;
     // The Back command may complete on a partial response. A later complete

@@ -1,0 +1,166 @@
+// The element of a page the app holds by itself (#546, local_page.js) and what it
+// draws in it: the rows of a text read through PTT's pager, as an article shows its
+// own (term_view.renderReadingPage), and under them the app's line that says what
+// becomes of the reading (render/stop_line.js).
+//
+// The element lies over the terminal's (`mainDisplay`), in its box, and scrolls by
+// itself. The terminal's keeps the list the text was asked from.
+import { rowToText } from './comment_parse';
+import { i18n } from './i18n';
+import { articleReadingKey, handleArticleFindKey } from './easy_reading';
+import { readValuesWithDefault } from './pref_storage';
+import { releaseScreenLater } from './stack_layer';
+import { scrollToRow, topRow } from './stack_reading_layer';
+
+const MOUSE_INPUT = ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'];
+
+// The last line of a page being read: why it stopped, that it goes on, or nothing
+// once it is whole. A silent PTT is told in an article's words.
+export function endLineText({ complete, stopped }) {
+  if (stopped === 'silent') return i18n('reading_stopped');
+  if (stopped) return i18n(`localPage_${stopped}`);
+  return complete ? '' : i18n('localPage_reading');
+}
+
+// The reading keys the page takes: how far each scrolls, and whether it leaves the
+// page at the edge, as in an article (easy_reading.js#articleReadingKey).
+const SCROLL_KEYS = Object.freeze({
+  pageBack: { pages: -1, leaves: true },
+  pageForward: { pages: 1, leaves: true },
+  pageUp: { pages: -1 },
+  pageDown: { pages: 1 },
+  scrollPageDown: { pages: 1 },
+  lineBack: { lines: -1, leaves: true },
+  lineForward: { lines: 1, leaves: true },
+  lineUp: { lines: -1 },
+  lineDown: { lines: 1 },
+  top: { to: 'top' },
+  bottom: { to: 'bottom' }
+});
+
+// What the key `e` does on such a page in `scroller`, the page itself or the live
+// layer of it a Back shows: 'browser' (its own), 'scrolled', 'leave', 'ignored', or
+// null when the page has no use for it.
+export function readingPageKey(core, scroller, e) {
+  const find = handleArticleFindKey(core.view, e, readValuesWithDefault());
+  if (find) return find === 'browser' ? 'browser' : 'ignored';
+  if (!e.ctrlKey && !e.altKey && (e.key === 'Escape' || e.key === 'q')) return 'leave';
+  const reading = articleReadingKey(e);
+  if (reading === 'leave') return 'leave';
+  if (reading === 'swallow') return 'ignored';
+  const scroll = SCROLL_KEYS[reading];
+  if (!scroll) return null;
+  const end = scroller.scrollHeight - scroller.clientHeight;
+  if (scroll.to) scroller.scrollTop = scroll.to === 'top' ? 0 : end;
+  else {
+    const by = scroll.pages || scroll.lines;
+    if (scroll.leaves && (by < 0 ? scroller.scrollTop <= 0 : scroller.scrollTop >= end - 1)) return 'leave';
+    const lines = scroll.pages ? core.easyReading?._turnPageLines || core.buf.rows - 2 : 1;
+    scroller.scrollTop += by * lines * core.view.chh;
+  }
+  return 'scrolled';
+}
+
+let instances = 0;
+
+export class LocalPageView {
+  // `doc`: what the page shows (page_stack.js).
+  constructor(core, doc) {
+    this.core = core;
+    this.id = `${doc}\n${++instances}`;
+    // The rows shown, and the text's rows they come from.
+    this.rows = [];
+    this._read = [];
+    // The renderer's controller of this element (render/screen.js).
+    this.screen = null;
+    // The app's line under the rows (endLineText), or ''.
+    this.endText = '';
+    // The live layers of this page in the stack: they share its rows.
+    this.layers = 0;
+    const el = this.el = document.createElement('div');
+    el.className = 'main localPage nomouse_command';
+    el.setAttribute('data-local-page', doc);
+    // Nothing done on the page reaches the terminal under it.
+    for (const type of MOUSE_INPUT) el.addEventListener(type, event => event.stopPropagation());
+    el.addEventListener('previewimage', event => {
+      if (core.modalShown) return;
+      core.imageViewer?.open(event.detail, {
+        root: () => el.querySelector('#mainContainer'),
+        shown: () => this.shown,
+        usable: () => core.connectState === undefined || core.connectState === 1
+      });
+    });
+  }
+
+  get shown() {
+    return this.el.isConnected;
+  }
+
+  show() {
+    const { view } = this.core;
+    view.syncLocalPageSurface();
+    view.mainDisplay.parentNode.appendChild(this.el);
+    this.place();
+    this._render();
+  }
+
+  hide() {
+    this.el.remove();
+  }
+
+  // Off the page for good, unless a live layer still shows its rows.
+  release() {
+    if (this.shown || this.layers) return;
+    releaseScreenLater(this.screen);
+    this.screen = null;
+  }
+
+  // Over the terminal's box, wherever its own page has scrolled or slid to.
+  place() {
+    const { view, mobile } = this.core;
+    const main = view.mainDisplay;
+    const { el } = this;
+    el.classList.toggle('mobileReflow', !!mobile);
+    const { translate, transition } = el.style;
+    const zIndex = el.classList.contains('stackMoving') ? el.style.zIndex : '3';
+    el.style.cssText = main.style.cssText;
+    Object.assign(el.style, {
+      position: 'absolute', margin: '0', zIndex, translate, transition,
+      left: main.offsetLeft + 'px', top: main.offsetTop + 'px'
+    });
+  }
+
+  // The terminal's geometry changed: the page takes it, its reading position kept.
+  fit() {
+    if (!this.shown) return;
+    const at = topRow(this.el);
+    this.place();
+    this._render();
+    scrollToRow(this.el, at);
+  }
+
+  // Whether the rows shown start as `rows` do.
+  starts(rows) {
+    return rows.every((row, i) => !this.rows[i] || rowToText(row) === rowToText(this.rows[i]));
+  }
+
+  // The rows read so far, without PTT's blank rows after the end, over the last
+  // line `state` ({ complete, stopped }, PageReading) calls for. Rows read on are
+  // added below, so the reader's place stays; another text starts at its top.
+  draw(rows, state) {
+    const endText = endLineText(state);
+    const { complete } = state;
+    if (rows === this._read && complete === this._complete && endText === this.endText) return;
+    const another = !this.starts(rows);
+    this._read = rows;
+    this._complete = complete;
+    this.rows = complete ? rows.slice(0, rows.findLastIndex(row => rowToText(row).trim()) + 1) : rows;
+    this.endText = endText;
+    if (this.shown) this._render();
+    if (another) this.el.scrollTop = 0;
+  }
+
+  _render() {
+    this.screen = this.core.view.renderReadingPage(this.el, this.rows, this.id, this.endText) || null;
+  }
+}
