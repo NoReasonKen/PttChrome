@@ -19,6 +19,7 @@
 //   3. 到期的文章（從沒抓過內文，或離上次抓已滿重抓間隔：發文 < 6 小時每輪、6–12 小時每 60 分鐘、
 //      12–18 小時每 90 分鐘、18–24 小時每 120 分鐘）全部抓內文頁數 推／噓／→（DETAIL_TOP 可設上限）。
 //      連續 OUTAGE_ARTICLES 篇重試後都失敗 ⇒ 本輪不再抓內文，用已有的計數排名，下一輪照常。
+//      同一頁順便找文章自己的圖片網址（findLinks），跟計數一起存，找到後不再換。
 //   4. 分子：抓過內文 ⇒ 最後一次的 推 + 0.5→ − 0.5噓 − 2；沒有 ⇒ 列表推文分數 − 2。
 //      分數 ＝ 分子 / (小時 + 1.5)^1.5。
 //   5. 上一輪頭條裡超過 24 小時的文章沿用快取的分子、用新的 now 重算；24 小時內的
@@ -38,9 +39,10 @@
 // 每分鐘的 cron 透過 self service binding 呼叫 tick（前半最多 14 次，後半由 relay 叫最多 15 次；cronMinute），
 // 每次是獨立的 invocation、各自算 CPU，tick 依估計的 CPU（CPU_COST）只做幾個 task 就停。
 //
-// 這個檔只用 Web 標準 API ＋ node:buffer（Worker 開 nodejs_compat），不 import 其他模組：
-// wrangler 會把它打包進 Worker，unit test 用 test/memory-store.js 代替 D1。
+// 這個檔只用 Web 標準 API ＋ node:buffer（Worker 開 nodejs_compat）＋ App 的圖片網址規則（image_url_detect.js，純模組）：
+// wrangler 會把它們打包進 Worker，unit test 用 test/memory-store.js 代替 D1。
 import { Buffer } from "node:buffer";
+import { RE_VIDEO_EXT, isImageLikeUrl } from "../../../src/js/image_url_detect.js";
 
 export const PTT = "https://www.ptt.cc";
 export const HOT_URL = `${PTT}/bbs/hotboards.html`;
@@ -291,6 +293,55 @@ export function countTags(bytes) {
   return counts;
 }
 
+// 文章自己的圖片（API 的 picture）：內文裡第一個「App 能預覽成圖片」的連結，或第一個 YouTube 連結的封面，看誰排前面。
+// 哪些網址算圖片跟 App 共用 image_url_detect.js；YouTube 和 flickr 的規則在 App 是 ImagePreviewer.jsx 的 resolver，
+// 這裡抄一份（網域限在開頭）。
+const RE_YOUTUBE =
+  /^https?:\/\/(?:[\w-]+\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{9,12})/i;
+const RE_FLICKR = /^https?:\/\/(?:www\.)?(?:flic\.kr\/p\/\w+|flickr\.com\/photos\/[\w@]+\/\d+)/i;
+// 存的圖片網址最長幾個字元：更長的當沒有（job、detail_board、頭條都帶著它）。
+export const MAX_PICTURE_URL = 300;
+// href 的原文（跳脫過）超過這麼多 bytes 就不解碼。
+const MAX_HREF_BYTES = 1000;
+
+// 這個網址要存的圖片網址：YouTube ⇒ 封面；其他 App 能預覽的圖片 ⇒ 原網址；不是圖片 ⇒ null。
+function pictureOf(url) {
+  const yt = RE_YOUTUBE.exec(url);
+  if (yt) return `https://i.ytimg.com/vi/${yt[1]}/hqdefault.jpg`;
+  if (RE_VIDEO_EXT.test(url)) return null;
+  return isImageLikeUrl(url) || RE_FLICKR.test(url) ? url : null;
+}
+
+// pttweb 把內文的網址畫成 <a href="…">（圖片預覽是另外的 <img>／<iframe>，不算）。
+const MAIN_CONTENT = Buffer.from('id="main-content"');
+const HREF = Buffer.from('<a href="');
+const LINK_KEY = Buffer.from('<a href="http');
+const PUSH_DIV = Buffer.from('<div class="push">');
+
+// 內文頁（UTF-8 bytes）→ { picture, link }：picture 是文章自己的圖片網址；link 是它前面第一個不是圖片的 http(s) 網址
+// （沒有圖片時就是內文第一個其他連結，之後讀連到的新聞頁用）。都沒有 ⇒ null。只看內文：到第一個簽名行（※ 發信站，
+// 同 countTags）為止，沒有簽名行就到第一則推文。跟 countTags 一樣在 bytes 上找，只解碼找到的網址。
+export function findLinks(bytes) {
+  const page = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const from = Math.max(0, page.indexOf(MAIN_CONTENT));
+  let end = page.indexOf(SIGNATURE, from);
+  if (end === -1) end = page.indexOf(PUSH_DIV, from);
+  const body = page.subarray(from, end === -1 ? page.length : end);
+  let link = null;
+  for (let i = body.indexOf(LINK_KEY); i !== -1; i = body.indexOf(LINK_KEY, i + LINK_KEY.length)) {
+    const start = i + HREF.length;
+    const stop = body.indexOf(34, start); // "
+    if (stop === -1) break;
+    if (stop - start > MAX_HREF_BYTES) continue;
+    const url = decodeEntities(body.toString("utf8", start, stop));
+    if (!/^https?:\/\//i.test(url)) continue;
+    const picture = pictureOf(url);
+    if (!picture) link ??= url;
+    else if (picture.length <= MAX_PICTURE_URL) return { picture, link };
+  }
+  return { picture: null, link };
+}
+
 // 內文的重抓間隔，依本輪的發文經過時間（秒）：< 6 小時每輪（30 分鐘）、6–12 小時 60 分鐘、
 // 12–18 小時 90 分鐘、18 小時以上 120 分鐘。推文增加得越來越慢，排名受影響越小。
 export function detailInterval(age) {
@@ -401,6 +452,8 @@ export function buildHeadline({ cands, prev = [], size, now }) {
           detailed,
           score: s,
           rank: n + 1,
+          // 沒有圖片就不帶這個欄位。超過 24 小時沿用快取的 item 照樣帶著（上面的 {...p}）。
+          ...(c.picture && { picture: c.picture }),
         },
   );
 }
@@ -562,6 +615,7 @@ const HANDLERS = {
     return { next: [...files.map((f) => ({ t: "detail", b, f, n: commentsOf(byFile.get(f)) })), { t: "finish", b, n: n + added }] };
   },
 
+  // 文章的圖片另外記在 job.pics[板][檔名]：counts 的格式不動，部署後又退回舊版時，舊版才不會把網址當成「哪一輪抓的」。
   // 抓到的計數先記在 job.counts[板][檔名]（[推, 噓, →]；被刪了 ⇒ 0），不寫 D1：這板 finish 時一次寫進
   // detail_board 的一列（一板一列，不是一篇一列）。job 照常每幾個 task 寫一次，child 被中止時重做的跟以前一樣。
   async detail({ b, f }, { get, job, read }) {
@@ -579,6 +633,8 @@ const HANDLERS = {
     delete job.detailFails;
     const { push, boo, arrow } = countTags(bytes);
     countsOf(job, b)[f] = [push, boo, arrow];
+    const { picture } = findLinks(bytes);
+    if (picture) ((job.pics ??= {})[b] ??= {})[f] = picture;
     return {};
   },
 
@@ -605,6 +661,7 @@ const HANDLERS = {
     cpu(RECORD_CAND_MS * cands.length);
     out.push({ type: "history", board: b, round: job.slot, v: historyOf({ cands, items, nuser, size, s, round: job.slot, now: job.now }) });
     if (job.counts) delete job.counts[b];
+    if (job.pics) delete job.pics[b];
     // 本輪做完的板：publish 只替它們抓 JPTT。
     job.boards[b].done = true;
     return { ops: out };
@@ -620,10 +677,11 @@ const HANDLERS = {
     const keepSec = recordKeepSec(dbSize);
     if (keepSec < RECORD_KEEP_SEC) log(`資料庫 ${Math.round(dbSize / 1e6)} MB，每輪紀錄只留 ${(keepSec / 86400).toFixed(1)} 天`);
     const left = Object.entries(job.counts ?? {}).flatMap(([b, counts]) => {
-      const entries = Object.fromEntries(Object.entries(counts).flatMap(([f, c]) => (Array.isArray(c) ? [[f, [...c, job.slot]]] : [])));
+      const entries = Object.fromEntries(Object.entries(counts).flatMap(([f, c]) => (Array.isArray(c) ? [[f, entryOf(c, job.slot, job.pics?.[b]?.[f])]] : [])));
       return Object.keys(entries).length ? [{ type: "detailPatch", board: b, round: job.slot, entries }] : [];
     });
     delete job.counts;
+    delete job.pics;
     return {
       ops: [
         ...left,
@@ -667,14 +725,14 @@ const countsOf = (job, b) => ((job.counts ??= {})[b] ??= {});
 // 搜尋頁＋內文計數合成 candidates。列表翻頁時有新文章擠進來，同一篇可能出現在
 // 相鄰兩頁，也可能兩段搜尋（searchPlan）都搜到 ⇒ 依 file 去重，留後面那頁（較晚抓的，nrec 較新；
 // 第二段的頁碼加 PASS2_PAGE，排在第一段之後）。gone（本輪內文頁 404）的不算。
-// entries：{ 檔名: [推, 噓, →, 哪一輪抓的] }。search 只存合格（qualifies）的列，這裡不再濾門檻。
+// entries：{ 檔名: [推, 噓, →, 哪一輪抓的, 圖片網址（有才有）] }。search 只存合格（qualifies）的列，這裡不再濾門檻。
 export function mergeCandidates(pages, entries, gone = new Set()) {
   const out = new Map();
   for (const rows of pages) {
     for (const r of rows) {
       if (gone.has(r.file)) continue;
       const d = entries[r.file];
-      out.set(r.file, {
+      const c = {
         file: r.file,
         title: r.title,
         author: r.author,
@@ -684,22 +742,28 @@ export function mergeCandidates(pages, entries, gone = new Set()) {
         boo: d?.[1] ?? null,
         arrow: d?.[2] ?? null,
         detailRound: d?.[3] ?? null,
-      });
+      };
+      if (d?.[4]) c.picture = d[4];
+      out.set(r.file, c);
     }
   }
   return [...out.values()];
 }
 
+// detail_board 裡一篇的值。沒有圖片就不留位置（改版前存的也是 4 個）。
+const entryOf = ([push, boo, arrow], round, picture) => (picture ? [push, boo, arrow, round, picture] : [push, boo, arrow, round]);
+
 // D1 讀到的這板（store.candidates／finishData：{ pages, entries }）疊上本輪還在 job.counts[b] 的計數（還沒 finish
 // 的；一般只有 finish 時有，pick 時只有 child 被中止、重做的時候才有），合成 candidates。
 // 回傳 { cands, entries（讀到幾篇的內文計數，CPU 估計用）, merged（疊好的，finish 寫回 D1）}。
+// 圖片找到過就不換：D1 裡有的優先於本輪讀到的。
 // 本輪 404 的不算進 candidates，D1 裡舊的計數照樣留著（以前一篇一列時，gone_round 也不清掉內文計數；
 // 被刪的文章也不會再出現在搜尋結果）。
 function candidatesOf({ pages, entries }, job, b) {
   const merged = { ...entries };
   const gone = new Set();
   for (const [f, c] of Object.entries(job.counts?.[b] ?? {})) {
-    if (Array.isArray(c)) merged[f] = [...c, job.slot];
+    if (Array.isArray(c)) merged[f] = entryOf(c, job.slot, entries[f]?.[4] ?? job.pics?.[b]?.[f]);
     else gone.add(f);
   }
   return { cands: mergeCandidates(pages, merged, gone), entries: Object.keys(entries).length, merged };

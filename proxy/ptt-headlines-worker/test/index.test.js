@@ -72,4 +72,18 @@ describe("Worker 殼", () => {
     expect((await get("/api/headlines"))[1]).toContain("頭條文章");
     for (const path of ["/api/history", "/api/history_jptt", "/history"]) expect((await get(path))[0]).toBe(404);
   }, 60_000);
+
+  test("/api/headlines 帶 PTT 的看板標題（照 PTT 的原樣）和每篇的圖片網址（沒有 ⇒ null）", async () => {
+    const { default: worker } = await import("../src/index.js");
+    const posted = 1_800_000_000;
+    const item = (rank, extra) => ({ file: file(posted, `00${rank}`), aid: "a", title: "t", author: "x", posted, nrec: 1, push: null, boo: null, arrow: null, num: 1, detailed: false, score: 1, rank, ...extra });
+    await new D1Store(db).commit([
+      { type: "headline", board: "Pic", nuser: 100, size: 2, cls: "綜合", title: "◎[股板] 範例", round: posted, updated: posted, items: [item(1, { picture: "https://i.imgur.com/a.jpg" }), item(2)] },
+      { type: "headline", board: "NoTitle", nuser: 90, size: 1, round: posted, updated: posted, items: [] },
+    ]);
+    const r = await worker.fetch(new Request("https://worker.example/api/headlines?boards=Pic,NoTitle"), { DB: db });
+    const { boards } = await r.json();
+    expect(boards.map((b) => [b.board, b.title])).toEqual([["Pic", "◎[股板] 範例"], ["NoTitle", null]]);
+    expect(boards[0].items.map((i) => i.picture)).toEqual(["https://i.imgur.com/a.jpg", null]);
+  });
 });

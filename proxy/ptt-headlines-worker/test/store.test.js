@@ -532,4 +532,49 @@ describe("D1Store（本機 D1）", () => {
     await store.release(T0 + 7000);
     expect(await store.acquire(T0 + 7500, T0 + 8000, slot)).toEqual({ status: "got", interrupted: false });
   });
+
+  test("文章的圖片：跟記憶體 store 一樣存進 detail_board 和頭條、下一輪讀得回來；寫入的列數跟沒有圖片時一樣", async () => {
+    const links = { "001": ["https://i.imgur.com/pic1.jpg?a=1&b=2"], "004": ["https://youtu.be/dQw4w9WgXcQ"] };
+    const plain = await meteredRound(clockSleep(T0));
+    await raw.batch([...TABLES.map((t) => raw.prepare(`DELETE FROM ${t}`)), raw.prepare("INSERT INTO lease (id, until) VALUES (1, 0)")]);
+
+    const memory = new MemoryStore();
+    const mcs = clockSleep(T0);
+    const dcs = clockSleep(T0);
+    const d1 = new D1Store(raw);
+    for (let i = 0; i < 2; i++) {
+      // 第二輪的內文沒有連結了：圖片是上一輪存的。
+      const site = siteFor(i ? {} : links);
+      await runRound(memory, fakePtt(site), mcs);
+      await runRound(d1, fakePtt(site), dcs);
+      mcs.advance(ROUND_SEC * 1000);
+      dcs.advance(ROUND_SEC * 1000);
+    }
+    const heads = json(await d1.headlines());
+    expect(heads).toEqual(json(await memory.headlines()));
+    expect(heads[0].items.map((i) => i.picture)).toEqual(["https://i.imgur.com/pic1.jpg?a=1&b=2", undefined, undefined, "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"]);
+
+    await raw.batch([...TABLES.map((t) => raw.prepare(`DELETE FROM ${t}`)), raw.prepare("INSERT INTO lease (id, until) VALUES (1, 0)")]);
+    const store = metered(raw);
+    const cs = clockSleep(T0);
+    const s = new D1Store(store);
+    const ptt = fakePtt(siteFor(links));
+    const run = (cpuBudgetMs, first, lease) =>
+      runTick({ fetch: ptt.fetch, store: s, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first, lease: lease.token, careful: lease.careful });
+    for (let m = 0; m < 50; m++) {
+      const r = await cronMinute({ store: s, run, clock: cs.clock, sleep: cs.sleep });
+      if (r.results.at(-1)?.finished) break;
+      cs.advance(60_000);
+    }
+    expect(store.written).toEqual(plain.written);
+  });
+
+  test("detailPatch 的圖片欄照樣寫進那一列", async () => {
+    const d1 = new D1Store(raw);
+    const round = 1_800_000_000;
+    const f = `M.${round - 100}.A.001`;
+    await d1.commit([{ type: "detailBoard", board: "Stock", round, entries: { [f]: [1, 0, 0, round] } }]);
+    await d1.commit([{ type: "detailPatch", board: "Stock", round, entries: { [f]: [2, 0, 0, round, "https://i.imgur.com/a.jpg"] } }]);
+    expect((await d1.candidates("Stock", round)).entries).toEqual({ [f]: [2, 0, 0, round, "https://i.imgur.com/a.jpg"] });
+  });
 });
