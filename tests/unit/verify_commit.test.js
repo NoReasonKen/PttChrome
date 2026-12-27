@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { assertChecks, failureLimitMinutes, fixtureOfflineSpecs, assertOfflineSpecs, loadOfflineSpecGroups, parseOptions,
   receiptPath, requiredOfflineSpecs, runOfflineSpec, selectOfflineSpecs, snapshot, specStress, StepFailed, stressedOfflineSpecs,
-  stressPlan, stressPlanMessage, stressKillGraceMs, uncoveredSources, uncoveredSourceWarning, usageTestWarning, validate, validateOnGithub, verifyReceipt } from "../../scripts/verify-commit.mjs";
+  stressPlan, stressPlanMessage, stressKillGraceMs, uncoveredSources, usageTestWarning, validate, validateOnGithub, verifyReceipt } from "../../scripts/verify-commit.mjs";
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 // Every test gets a copy of one repository, built once: the git processes that build it cost
@@ -20,7 +20,7 @@ beforeAll(() => {
   git(template, "config", "user.email", "validation@example.invalid");
   fs.mkdirSync(path.join(template, ".git", "empty-hooks"));
   git(template, "config", "core.hooksPath", ".git/empty-hooks"); // relative: each copy has its own
-  fs.writeFileSync(path.join(template, "package.json"), JSON.stringify({ scripts: { build: "example", "test:unit": "example", "test:e2e": "example", "test:e2e:offline": "example", "record:scenarios": "example" } }));
+  fs.writeFileSync(path.join(template, "package.json"), JSON.stringify({ scripts: { build: "example", "test:unit": "example", "test:e2e": "example", "test:e2e:offline": "example", "test:e2e:offline:firefox": "example", "test:e2e:usage": "example", "record:scenarios": "example" } }));
   fs.writeFileSync(path.join(template, "source.txt"), "initial\n");
   git(template, "add", ".");
   git(template, "commit", "-qm", "Initial fixture");
@@ -662,17 +662,127 @@ describe("offline spec groups", () => {
   });
 });
 
-describe("offline spec group coverage warning", () => {
-  it("lists staged src/js files that no group covers", () => {
-    expect(uncoveredSources(["src/js/page_route.js", "src/js/zz_unlisted_module.js", "README.md", "src/css/other.css"]))
-      .toEqual(["src/js/zz_unlisted_module.js"]);
-    expect(uncoveredSourceWarning(["src/js/zz_unlisted_module.js"]))
-      .toContain("No offline spec group covers: src/js/zz_unlisted_module.js");
+describe("staged sources that no offline spec group covers", () => {
+  const uncovered = "src/js/zz_unlisted_module.js";
+  const stops = `No offline spec group covers: ${uncovered}`;
+  let log;
+  beforeEach(() => { log = vi.spyOn(console, "log").mockImplementation(() => {}); vi.spyOn(console, "warn").mockImplementation(() => {}); });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("are the src/js scripts outside every group, message files aside", () => {
+    expect(uncoveredSources(["src/js/page_route.js", uncovered, "README.md", "src/css/other.css",
+      "src/js/en_US_messages.js", "src/js/zh_TW_messages.js", "src/js/zz_notes.txt", "src/js/zz/part.css"]))
+      .toEqual([uncovered]);
   });
 
-  it("stays quiet when every staged source is covered or none is staged", () => {
-    expect(uncoveredSourceWarning(["src/js/page_route.js", "docs/local-validation.md"])).toBe("");
-    expect(uncoveredSourceWarning([])).toBe("");
+  it("stop the validation before anything runs, naming the ways out, a group file first", () => {
+    addFixture(uncovered);
+    leaveReceipt();
+    const calls = [];
+    let message = "";
+    try { validate(root, ["build"], args => calls.push(args)); }
+    catch (error) { message = error.message; }
+    expect(message).toContain(stops);
+    const ways = ["scripts/offline-spec-groups/", "--offline-spec", "test:e2e:usage", "--no-offline-spec"].map(way => message.indexOf(way));
+    expect(ways.every((at, index) => at > (ways[index - 1] ?? 0))).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ["an offline spec", [], { offlineSpecs: [lights] }],
+    ["the usage suite", ["test:e2e:usage"], {}],
+    ["the offline suite", ["test:e2e:offline"], {}],
+    ["an offline suite variant", ["test:e2e:offline:firefox"], {}],
+  ])("run once the author chose %s", (_, checks, options) => {
+    addSpecs([lights]);
+    addFixture(uncovered);
+    expect(validate(root, checks, () => {}, options).noOfflineSpec).toBeUndefined();
+  });
+
+  it("run with --no-offline-spec, whose reason is printed and kept in the receipt", () => {
+    addFixture(uncovered);
+    const options = parseOptions(["--no-offline-spec", " nothing on screen changes "]);
+    expect(validate(root, [], () => {}, options).noOfflineSpec).toBe("nothing on screen changes");
+    expect(log.mock.calls.join("\n")).toContain("No offline spec chosen: nothing on screen changes");
+    expect(verifyReceipt(root).noOfflineSpec).toBe("nothing on screen changes");
+  });
+
+  it.each([[""], ["   "], ["--check"]])("--no-offline-spec refuses the reason %j", reason => {
+    expect(() => parseOptions(["--no-offline-spec", reason])).toThrow("non-empty reason");
+  });
+
+  it("stop a GitHub trial before the push, unless a reason is given", async () => {
+    addFixture(uncovered);
+    const guard = vi.fn();
+    const trial = vi.fn(async () => trialRun);
+    await expect(onGithub({}, { guard, trial })).rejects.toThrow(stops);
+    expect([guard.mock.calls, trial.mock.calls]).toEqual([[], []]);
+    expect((await onGithub({ noOfflineSpec: "no screen" }, { guard, trial })).noOfflineSpec).toBe("no screen");
+  });
+
+  it("do not include a deleted file", () => {
+    addFixture(uncovered);
+    git(root, "commit", "-qm", "Existing module");
+    git(root, "rm", "-q", uncovered);
+    expect(() => validate(root, [], () => {})).not.toThrow();
+  });
+
+  describe("while a merge is in progress", () => {
+    const shared = "src/js/zz_shared.js";
+    const write = (file, content) => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), content);
+      git(root, "add", file);
+    };
+    const commit = message => git(root, "commit", "-qm", message);
+    // The branch and the other side each commit on top of a shared start, then merge without committing.
+    function merge(theirs) {
+      write(shared, "start\n");
+      commit("Start");
+      git(root, "switch", "-qc", "other");
+      for (const [file, content] of Object.entries(theirs)) write(file, content);
+      commit("Their work");
+      git(root, "switch", "-q", "-");
+      write("src/js/zz_ours.js", "ours\n");
+      write(shared, "our line\n");
+      commit("Our work");
+      spawnSync("git", ["merge", "--no-commit", "--no-ff", "other"], { cwd: root });
+      expect(git(root, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
+    }
+
+    it("a file only the other side changed does not stop it", () => {
+      merge({ "src/js/zz_theirs.js": "theirs\n" });
+      expect(() => validate(root, [], () => {})).not.toThrow();
+    });
+
+    it("an uncovered file resolved by hand does, and it alone is named", () => {
+      merge({ "src/js/zz_theirs.js": "theirs\n", [shared]: "their line\n" });
+      write(shared, "both lines\n");
+      expect(() => validate(root, [], () => {})).toThrow(`No offline spec group covers: ${shared}\n`);
+    });
+  });
+
+  it("stop the command before it runs or queues anything; the reason survives the restart in the queue", () => {
+    addFixture(uncovered);
+    fs.mkdirSync(path.join(root, "scripts"));
+    fs.writeFileSync(path.join(root, "scripts", "when-idle.local.sh"), [
+      'if [ "$1" = --status ]; then echo \'{"version":1,"holder":null,"waiting":[],"busy":null}\'; exit 0; fi',
+      'shift 2; printf "[%s]" "$@"; exit 5'].join("\n"));
+    const entry = path.join(__dirname, "..", "..", "scripts", "verify-commit.mjs");
+    const env = { ...process.env };
+    delete env.WHEN_IDLE_HELD;
+    const run = (...args) => spawnSync(process.execPath, [entry, ...args], { cwd: root, env, encoding: "utf8" });
+    for (const where of ["local", "github", "auto"]) {
+      const stopped = run("--where", where, "--check", "build");
+      expect([stopped.status, stopped.stdout]).toEqual([1, ""]);
+      expect(stopped.stderr).toContain(stops);
+    }
+    const chosen = run("--no-offline-spec", "no screen changes", "--where", "local");
+    expect([chosen.status, chosen.stdout]).toEqual([5, "[--no-offline-spec][no screen changes][--where][local]"]);
+  });
+
+  it("are none when every staged source is covered", () => {
+    expect(uncoveredSources(["src/js/page_route.js", "docs/local-validation.md"])).toEqual([]);
   });
 
   it.each(["page_route.js", "twin_rows.js", "list_session.js", "board_list_session.js", "held_list.js", "aid_navigation.js",
@@ -1047,7 +1157,7 @@ describe("usage test warning", () => {
     addFixture("src/js/zz_new.js");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    validate(root, [], () => {});
+    validate(root, [], () => {}, { noOfflineSpec: "a new file nothing uses" });
     expect(warn.mock.calls.join("\n")).toContain("No usage test changed");
     expect(verifyReceipt(root).tree).toBeTruthy();
     warn.mockRestore();

@@ -5,7 +5,7 @@
 // hook。這裡鎖三件事：判斷邏輯（擋該擋的、不誤擋日常讀取／輸出到暫存）、內容檢查抓得到三種
 // 症狀、以及 hook／pre-commit 的接線沒被拆掉。
 
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -143,6 +143,62 @@ describe('hook CLI 協定（exit 2＋stderr 回饋給模型）', () => {
     } finally {
       fs.rmSync(snap, { force: true });
     }
+  });
+});
+
+// Saved hunks and merge leftovers are working notes, not part of the app.
+describe('--staged: new patch files', () => {
+  let repo;
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  const write = (file, text = 'x\n') => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), text);
+  };
+  const staged = () => spawnSync(process.execPath, [SCRIPT, '--staged'], { cwd: repo, encoding: 'utf8' });
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-guard-staged-'));
+    git('init', '-q');
+    git('config', 'user.name', 'Guard Test');
+    git('config', 'user.email', 'guard@example.invalid');
+    git('config', 'core.hooksPath', '.git/no-hooks');
+  });
+  afterEach(() => fs.rmSync(repo, { recursive: true, force: true }));
+
+  test.each(['src/js/wiring.diff', 'fix.PATCH', 'src/js/page_route.js.orig', 'docs/a.md.rej'])('refuses an added %s', (file) => {
+    write(file);
+    git('add', '-A');
+    const result = staged();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(file);
+    expect(result.stderr).toContain('git rev-parse --git-dir');
+  });
+
+  test('refuses a file renamed to such a name', () => {
+    write('notes.txt', 'one\ntwo\nthree\n');
+    git('add', '-A');
+    git('commit', '-qm', 'notes');
+    git('mv', 'notes.txt', 'notes.diff');
+    const result = staged();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('notes.diff');
+  });
+
+  test('allows Yarn patches and test fixtures', () => {
+    write('.yarn/patches/pkg-npm-1.0.0.patch');
+    write('tests/unit/fixtures/sample.diff');
+    git('add', '-A');
+    expect(staged().status).toBe(0);
+  });
+
+  test('allows removing or editing one that is already there', () => {
+    write('old.diff');
+    write('kept.patch');
+    git('add', '-A');
+    git('commit', '-qm', 'earlier');
+    git('rm', '-q', 'old.diff');
+    write('kept.patch', 'y\n');
+    git('add', '-A');
+    expect(staged().status).toBe(0);
   });
 });
 
