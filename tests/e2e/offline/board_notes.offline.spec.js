@@ -74,7 +74,7 @@ test.describe('the board entry screen on the desktop', () => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(103);
+    await expect.poll(() => selectedNum(page)).toBe(3);
     await markSent(page);
     await page.keyboard.press('b');
     await pageShown(page);
@@ -93,7 +93,7 @@ test.describe('the board entry screen on the desktop', () => {
     await expect(notesPage(page)).toHaveCount(0);
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual([' ']);
-    await backOnList(page, 103);
+    await backOnList(page, 3);
   });
 
   test('a board without an entry screen: PTT\'s line on the page; q leaves', async ({ page }) => {
@@ -106,7 +106,7 @@ test.describe('the board entry screen on the desktop', () => {
     await page.keyboard.press('q');
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['b', ' ']);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 
   test('a movie plays on the page frame by frame; ← stops it with q, then one key for pressanykey', async ({ page }) => {
@@ -122,7 +122,7 @@ test.describe('the board entry screen on the desktop', () => {
     await expect(notesPage(page)).toHaveCount(0);
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['b', 'q', ' ']);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 
   test('a movie that ends waits on its last frame until the reader leaves; any key then leaves', async ({ page }) => {
@@ -142,7 +142,7 @@ test.describe('the board entry screen on the desktop', () => {
     await page.keyboard.press('x');
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['b', ' ']);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 
   test('a key typed during a plain movie reaches PTT and stops it; the page follows to pressanykey', async ({ page }) => {
@@ -158,7 +158,7 @@ test.describe('the board entry screen on the desktop', () => {
     await page.keyboard.press('Escape');
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['b', 'x', ' ']);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 
   test('an interactive movie takes the reader\'s keys as typed; Esc leaves with q', async ({ page }) => {
@@ -176,13 +176,13 @@ test.describe('the board entry screen on the desktop', () => {
     await page.keyboard.press('Escape');
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['b', '1', '\x1b[B', 'q', ' ']);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 
   test('PTT draws the list when a key stops the movie: the page keeps the last frame, leaving sends nothing', async ({ page }) => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(102);
+    await expect.poll(() => selectedNum(page)).toBe(2);
     await setNotes(page, { notes: 'movie', notesFrames: 30, notesFrameMs: 250, notesStop: 'list' });
     await markSent(page);
     await page.keyboard.press('b');
@@ -196,7 +196,7 @@ test.describe('the board entry screen on the desktop', () => {
     await expect(notesPage(page)).toHaveCount(0);
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['b', 'x']);
-    await backOnList(page, 102);
+    await backOnList(page, 2);
   });
 
   test('a click leaves on pressanykey; during a movie it does nothing', async ({ page }) => {
@@ -215,7 +215,7 @@ test.describe('the board entry screen on the desktop', () => {
     await expect(notesPage(page)).toHaveCount(0);
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['b', ' ']);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 
   test('進板畫面 in the list\'s context menu shows it', async ({ page }) => {
@@ -229,10 +229,10 @@ test.describe('the board entry screen on the desktop', () => {
     await expect(notesPage(page)).toContainText('Welcome to the Test board');
     expect(await sentSinceMark(page)).toEqual(['b']);
     // The board's entry screen, not the row's: the selection did not move.
-    expect(await selectedNum(page)).toBe(101);
+    expect(await selectedNum(page)).toBe(1);
     await page.keyboard.press('Escape');
     await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['b', ' ']);
-    await backOnList(page, 101);
+    await backOnList(page, 1);
   });
 });

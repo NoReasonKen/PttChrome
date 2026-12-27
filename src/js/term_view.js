@@ -42,7 +42,7 @@ import { MOUSE_CURSOR_URLS } from './mouse_cursors';
 import { articleBottomEdge } from './comment_bar';
 import { isAndroidApp, androidNotify } from './android_bridge';
 import { toolbarDiag, handoffState } from './toolbar_diag';
-import { inputPage, listScreenPageHolding, screenPageHolding } from './input_page';
+import { inputPage, listScreenPageHolding, screenPageHolding, shownLocalPage } from './input_page';
 
 // Alt remap 送鍵之後，多久之內把組字事件當成 dead key 的副產物吞掉。
 // macOS 的 ⌥E/⌥I/⌥N/⌥U 是組合重音的 dead key：即使 keydown 被 preventDefault，
@@ -1422,25 +1422,12 @@ TermView.prototype = {
           // js/screen_annotate_cache.js）。這裡帶進去是給 ScreenController 當
           // 新建時的種子＋每幀對帳的來源；即時切換走 setSelectedPusher。
           selectedPusher: this._selectedPusher,
-          autoFixUrl: this.enableAutoFixUrl,
-          bareDomainLink: this.enableBareDomainLink,
-          urlAiEnabled:
-            this.enableAi && this.enableBareDomainLink && this.enableUrlAi,
-          // 同一個 enableUrlAi 子開關也管 URL 修復的 gray 候選複核（方向相反：
-          // 那邊是 AI 答 true 才放行，見 url_ai_logic.js）。
-          fixAiEnabled:
-            this.enableAi && this.enableAutoFixUrl && this.enableUrlAi,
-          enableXMention: this.enableXMention,
-          enablePixivLookup: this.enablePixivLookup && pixivLookupAvailable(),
-          onPixivClick: this.onPixivClick,
+          ...this._linkOptions(),
           pageState: this.buf.pageState,
           // Floor numbers only count correctly across page-downs in easy reading
           // (its FloorCounter persists). The native per-page counter resets every
           // page → inaccurate, so floors are hidden in native mode (see Screen.js).
           easyReading: this.useEasyReadingMode,
-          // AID auto-link click → in-app navigation (aid_navigation.js); the App
-          // assigns this.onAidClick at startup (view-optional callback pattern).
-          onAidClick: this.onAidClick,
           dropHidden: dropHidden,
           inListContext: this._inBoardListContext,
           // Stable per-article id; Screen resets the enlarge-images toggle when it
@@ -1492,6 +1479,47 @@ TermView.prototype = {
       ),
       document.getElementById('screenTools')
     );
+  },
+
+  // What makes text into links, on every page that shows PTT's text.
+  _linkOptions: function() {
+    return {
+      autoFixUrl: this.enableAutoFixUrl,
+      bareDomainLink: this.enableBareDomainLink,
+      urlAiEnabled:
+        this.enableAi && this.enableBareDomainLink && this.enableUrlAi,
+      // 同一個 enableUrlAi 子開關也管 URL 修復的 gray 候選複核（方向相反：
+      // 那邊是 AI 答 true 才放行，見 url_ai_logic.js）。
+      fixAiEnabled:
+        this.enableAi && this.enableAutoFixUrl && this.enableUrlAi,
+      enableXMention: this.enableXMention,
+      enablePixivLookup: this.enablePixivLookup && pixivLookupAvailable(),
+      onPixivClick: this.onPixivClick,
+      // AID auto-link click → in-app navigation (aid_navigation.js); the App
+      // assigns this.onAidClick at startup (view-optional callback pattern).
+      onAidClick: this.onAidClick
+    };
+  },
+
+  // The rows of a page the app holds by itself (#546, local_page.js) in the
+  // element `root`, as an article shows its own: at the reading size, wrapped on
+  // a phone, with colours, links, article codes and previews, and none of what
+  // is an article's own (comments, floors, blacklists, the floating tools). The
+  // article's own rows and what was read of it are left alone.
+  renderReadingPage: function(root, rows, id, endLine) {
+    const wraps = !!this.bbscore.mobile;
+    return renderScreen(rows, this.chh, /* inlinePreview */ true, /* hoverPreview */ false, root, {
+      ...this._linkOptions(),
+      aidLinks: true,
+      pageState: 3,
+      stableRows: true,
+      articleId: id,
+      stopLine: endLine ? { text: endLine, at: 'end' } : null,
+      drawingCols: this._setDrawingCell(root, wraps),
+      debugRecordButton: false,
+      lightsButton: false,
+      mergeCaptionButton: false
+    });
   },
 
   // 游標底色的**唯一**套用入口（滑鼠 hover 與鍵盤游標共用）。
@@ -1808,13 +1836,9 @@ TermView.prototype = {
       this._keyOutcome = 'leftHomeOpen';
       return;
     }
-    // A Back while the list asks PTT for its first page (#481) leaves that
-    // list once it shows; other keys are refused below.
-    if (isPlainBack(e) && this.bbscore.listSession?.takeBackWhileWaiting?.()) {
-      e.preventDefault();
-      this._keyOutcome = 'backHeldForList';
-      return;
-    }
+    // A key while the list reads its first page (first_page.js) is a key on
+    // that list: it shows now, with the rows read.
+    if (MODIFIER_KEY_NAMES.indexOf(e.key) < 0) this.bbscore.startListNow?.();
     // 序列化操作（AID 跳文／長推文）在途：程式化的鍵序列擁有這條線路，使用者的鍵
     // 會與它競態（typeahead，協定 §2）。吞掉並給提示——條件與提示文字四條入口共用，
     // 見 serialized_op_gate.js。
@@ -2181,16 +2205,19 @@ TermView.prototype = {
     this.updateCursorPos();
 
     if (widthChanged || previewHeightChanged) this.componentScreen.notifyLayoutChanged();
+    // The page over the terminal's (local_page.js) takes the geometry just set.
+    shownLocalPage(this.bbscore)?.fit?.();
   },
 
   // Drawing blocks (#295): on a reading page, `root` the element that holds its rows,
   // the cell a block is drawn at, PTT's 80 columns fitting the page width
   // (js/drawing_block.js#drawingGeometry). The cell is written as text undoing the
   // page's text scaling, as the reading size is. Returns the columns a row may have
-  // before it wraps at the reading size, null when the page does not wrap its rows.
-  _setDrawingCell: function(root) {
+  // before it wraps at the reading size, null when the page does not wrap its rows
+  // (`wraps`).
+  _setDrawingCell: function(root, wraps = this.reflow) {
     var style = root.style;
-    var g = this.reflow && this.reflowWidth > 0
+    var g = wraps && this.reflowWidth > 0
       ? drawingGeometry({ width: this.reflowWidth, readingPx: this.chh, dpr: window.devicePixelRatio || 1 })
       : null;
     if (!g || !(g.cellPx > 0)) {
@@ -2356,14 +2383,23 @@ TermView.prototype = {
   // 套幾何（article／list 正常字級＋視窗寬，grid 塞滿縮放）。rows 相同 ⇒ 只換字級與
   // 寬度，不重送 NAWS。必須在 render **之前**：forceWidth（全形字寬）與列表視口高度
   // 取的是這一刻的 chh，換字級後同一幀就畫對，不必再 redraw 一次。
+  //
+  // A page the app holds itself (local_page.js) lies over the terminal at its geometry:
+  // PTT's native screens behind the page then keep the reading one, unseen.
   _syncMobileSurface: function(surface) {
     var app = this.bbscore;
+    if (surface !== 'list' && shownLocalPage(app)) surface = 'article';
     this._wantSurface = surface;
     var mobile = !!(app && app.mobile);
     var want = mobile ? surface : 'grid';
     if (want === this.mobileSurface) return;
     if (mobile && app._applyMobileGeometry) app._applyMobileGeometry(want);
     else this.setMobileSurface('grid');
+  },
+
+  // Such a page is put on the terminal: a native screen there gives way to its geometry.
+  syncLocalPageSurface: function() {
+    this._syncMobileSurface(this.mobileSurface);
   },
 
   // 好讀長頁第 row 列（pageLines 索引＝srow）的頂端（.main 內容座標，px）。row 可帶
@@ -3900,6 +3936,16 @@ TermView.prototype = {
     this.componentScreen.setSelectedPusher(this._selectedPusher);
   },
 
+  // PTT's screen as it is now, for accumulateListLines or
+  // accumulateBoardListLines to read later.
+  copyListScreen: function() {
+    return Object.assign(Object.create(this.buf), {
+      lines: this.buf.lines.map(cloneRow),
+      cur_x: this.buf.cur_x,
+      cur_y: this.buf.cur_y
+    });
+  },
+
   // Accumulate the currently painted board page into buf.listLines for list easy
   // reading. ASCENDING (matches native top→bottom: oldest at top, newest at the bottom,
   // ★pinned rows last). Accumulation is keyed in two maps on the view (reset via
@@ -3914,8 +3960,10 @@ TermView.prototype = {
   // flattenListBuffer rebuilds buf.listLines/buf.listLineNums (ascending + pinned tail).
   // pageArticleNums recovers the digit an old ● cursor covered; cloneRow (not JSON) keeps
   // TermChar methods. The caller (redraw) handles scroll-anchoring when older rows prepend.
-  accumulateListLines: function() {
-    var buf = this.buf;
+  // `screen`: a screen PTT showed before (copyListScreen), in place of the one
+  // it shows now.
+  accumulateListLines: function(screen) {
+    var buf = screen || this.buf;
     if (!this._listNumMap) this._listNumMap = new Map();
     if (!this._listPinnedMap) this._listPinnedMap = new Map();
     var rowTexts = [];
@@ -4406,8 +4454,8 @@ TermView.prototype = {
   // 把當前畫面上的看板列表頁累積進 buf.brdListLines（升冪＝原生的上到下）。
   // 看板編號是 1-based 絕對位置且分頁對齊（board.c:1710-1716）⇒ 跨頁零重疊，
   // 不需要文章列表那套 findPageOverlap／置底 map／last-read 還原。
-  accumulateBoardListLines: function() {
-    var buf = this.buf;
+  accumulateBoardListLines: function(screen) {
+    var buf = screen || this.buf;
     if (!this._brdNumMap) this._brdNumMap = new Map();
     var rowTexts = [];
     for (var r = 0; r < buf.rows; ++r) rowTexts.push(buf.getRowText(r, 0, buf.cols));

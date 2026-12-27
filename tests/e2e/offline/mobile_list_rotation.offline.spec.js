@@ -99,10 +99,10 @@ test('both orientations preserve a long list viewport and local selection indepe
   await expect.poll(() => page.evaluate(() => window.__app.buf.listLines.length)).toBe(44);
   await page.locator(LIST).hover();
   await page.mouse.wheel(0, -3000);
-  await expect.poll(async () => (await position(page)).topNum).toBe(101);
+  await expect.poll(async () => (await position(page)).topNum).toBe(1);
   await page.mouse.wheel(0, 530);
-  await expect.poll(async () => (await position(page)).topNum).toBeGreaterThan(101);
-  await expect.poll(async () => (await position(page)).topNum).toBeLessThan(130);
+  await expect.poll(async () => (await position(page)).topNum).toBeGreaterThan(1);
+  await expect.poll(async () => (await position(page)).topNum).toBeLessThan(30);
   await waitRectStable(page, LIST);
   await stableList(page);
   const before = await position(page);

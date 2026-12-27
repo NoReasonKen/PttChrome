@@ -1,7 +1,8 @@
 // The pages that open over the easy-reading article list or an easy-reading
-// article while PTT shows a screen of its own: 進板畫面, 投票結果, 查詢作者 (over
-// the list) and 動畫 (over the article). Each is opened the way a phone reader
-// does.
+// article and are neither: 進板畫面, 投票結果, 查詢作者 (over the list) and 動畫
+// (over the article). PTT shows a screen of its own behind each while it opens, and
+// behind all but 投票結果 (#546) as long as it shows. Each is opened the way a phone
+// reader does.
 //
 // PTT is the controlled one of helpers/article_shortcut_search.js.
 const { expect } = require('@playwright/test');
@@ -43,8 +44,11 @@ const PAGES = {
     open: page => fromMore(page, '__boardNotes', 'boardNotes_title')
   },
   '投票結果': {
-    over: 'list', controller: 'pollResults', shown: '[data-board-notes-page]', title: 'pollResults_title',
-    open: page => fromMore(page, '__pollResults', 'pollResults_title')
+    over: 'list', controller: 'pollResults', shown: '[data-local-page="polls"]', title: 'pollResults_title',
+    open: page => fromMore(page, '__pollResults', 'pollResults_title'),
+    // A live layer of the page stack: Back shows it again under an article opened
+    // from it.
+    stacks: true
   },
   '查詢作者': {
     over: 'list', controller: 'userQuery', shown: '[data-user-query-page]', title: 'userQuery_title',
@@ -102,6 +106,14 @@ async function bootOver(page, over = 'list', options = {}) {
   await recordHints(page);
 }
 
+// 投票結果 with its first page shown and the rest still being read: PTT takes
+// `ms` for each answer from now on.
+async function openHalfRead(page, ms = 1500) {
+  await page.evaluate(ms => { window.__shortcutServer.state.replyDelayMs = ms; }, ms);
+  await PAGES['投票結果'].open(page);
+  await pageRests(page, PAGES['投票結果']);
+}
+
 // The page shows, in its place.
 const pageRests = (page, over) => page.waitForFunction(([controller, shown]) => {
   const el = document.querySelector(shown);
@@ -116,17 +128,19 @@ const pageRests = (page, over) => page.waitForFunction(([controller, shown]) => 
 // pages under it are; `blank`: whether the page shows nothing.
 function readBars() {
   const left = el => Math.round(el.getBoundingClientRect().left);
-  const page = document.querySelector('.screenPage, .userQueryPage');
+  const page = document.querySelector('.screenPage, .userQueryPage, .localPage');
   const real = document.querySelector('#mobileAppBar');
-  const bar = document.querySelector('.mobileAppBar.stackMoving');
-  const still = document.querySelector('.overListUnderlay .stackUnderlayTitle') || real;
+  const moving = document.querySelector('.mobileAppBar.stackMoving');
+  // Slid out of sight, it is no App Bar on its way.
+  const bar = moving && (page || left(moving) < innerWidth) ? moving : null;
+  const still = document.querySelector('.stackUnderlayTitle') || real;
   return {
     page: page && left(page),
     bar: bar && left(bar),
     title: bar && bar.querySelector('.mobileAppBarTitle').textContent,
     still: still.querySelector('.mobileAppBarText').textContent,
     blank: !!page && !page.textContent.trim(),
-    below: [...new Set([...document.querySelectorAll('.main:not(.screenPageScreen)')].map(left))]
+    below: [...new Set([...document.querySelectorAll('.main:not(.screenPageScreen):not(.localPage)')].map(left))]
   };
 }
 const barsNow = page => page.evaluate(readBars);
@@ -151,4 +165,4 @@ async function recordFrames(page) {
 }
 const recordedFrames = page => page.evaluate(() => window.__barFrames());
 
-module.exports = { PAGES, text, fromMore, bootOver, quiet, pageRests, barsNow, recordFrames, recordedFrames };
+module.exports = { PAGES, text, fromMore, bootOver, quiet, openHalfRead, pageRests, barsNow, recordFrames, recordedFrames };

@@ -37,7 +37,7 @@ async function onData(page, map, cursor, col) {
   );
 }
 
-const POSTS = [101, 102, 103, 104, 105].map((num, i) => ({
+const POSTS = [1, 2, 3, 4, 5].map((num, i) => ({
   num,
   author: 'user' + i,
   title: '[閒聊] 第 ' + num + ' 篇的標題',

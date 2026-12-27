@@ -9,7 +9,8 @@
 // search results has `results`: over the list it was searched from when a list
 // search pushed it (#303), or over the source article of a shortcut search; an
 // article has its `id` when known, and its article code `aid` when PTT proved
-// it.
+// it. A page the app holds by itself (#546, local_page.js) is LOCAL: `doc` says
+// what it shows, and PTT rests on another page meanwhile, of kind `rest`.
 //
 // Every stacked page records its page `address` (page_address.js, #353): the
 // facts that bring PTT back to it from anywhere, or null for a page this
@@ -21,7 +22,7 @@ import { pageAddress } from './page_address';
 // The kinds of stacked page. A layer's element carries its kind as
 // data-stack-layer.
 export const PAGE = Object.freeze({
-  ARTICLE: 'article', ARTICLE_LIST: 'articleList', BOARD_LIST: 'boardList', HOME: 'home'
+  ARTICLE: 'article', ARTICLE_LIST: 'articleList', BOARD_LIST: 'boardList', HOME: 'home', LOCAL: 'localPage'
 });
 
 // The way back of a page left for the mailbox with none of its own (#325):
@@ -68,7 +69,7 @@ export function withArticleCode(stack, aid) {
 }
 
 const samePage = (a, b) => a.kind === b.kind && sameBoard(a.board, b.board) &&
-  !!a.results === !!b.results && (a.kind !== PAGE.ARTICLE || a.id === b.id);
+  !!a.results === !!b.results && (a.kind !== PAGE.ARTICLE || a.id === b.id) && a.doc === b.doc;
 
 // A page shown outside a handoff and not opened from the current page (#35).
 // The stack keeps only what is still the way back from it; anything else

@@ -37,8 +37,8 @@ const TABLE_HEADING = "## Pages in the stack";
 // the issues that move their pages onto the navigation stack. Only remove
 // entries.
 const OVER_PAGE_SHELLS = {
-  // 投票結果 (#546), 進板畫面 and 動畫 (#547).
-  "src/js/screen_page.js": ["#546", "#547"],
+  // 進板畫面 and 動畫 (#547).
+  "src/js/screen_page.js": ["#547"],
   // 查詢作者 and 查詢網友.
   "src/js/user_query.js": ["#553"],
 };
@@ -140,19 +140,20 @@ function unheldKinds(sources, live = LIVE_UNDER) {
 }
 
 // Rule 4: every page the App Bar and the keys go to (input_page.js
-// screenPages) is a page of PTT's own screen. `names` are its App fields.
+// screenPages) is a page of PTT's own screen, or one the app holds itself, which is a
+// page of the stack (local_page.js). `names` are its App fields.
 function strayScreenPages(sources, names) {
   const app = code(sources[APP] || "");
   const subclasses = new Set();
   for (const text of Object.values(sources)) {
-    for (const m of code(text).matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+ScreenPage\b/g)) subclasses.add(m[1]);
+    for (const m of code(text).matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+(?:ScreenPage|LocalPage)\b/g)) subclasses.add(m[1]);
   }
   const out = [];
   for (const name of names) {
     const made = app.match(new RegExp(`\\bthis\\.${name}\\s*=\\s*new\\s+([A-Za-z_$][\\w$]*)\\s*\\(`));
     if (!made) out.push(`${APP} builds no page for screenPages' \`${name}\``);
     else if (!subclasses.has(made[1])) {
-      out.push(`screenPages' \`${name}\` (${made[1]}) takes the App Bar and the keys as a page over easy reading but is no ScreenPage holding a live page`);
+      out.push(`screenPages' \`${name}\` (${made[1]}) takes the App Bar and the keys as a page over easy reading but is no ScreenPage holding a live page and no LocalPage`);
     }
   }
   return out;
@@ -195,7 +196,7 @@ describe("every page change stacks: every page is a live layer", () => {
     expect(new Set(held)).toEqual(new Set(Object.keys(LIVE_UNDER)));
   });
 
-  test("every page the App Bar and the keys go to is a page of PTT's own screen", () => {
+  test("every page the App Bar and the keys go to is a page of PTT's own screen or one the app holds itself", () => {
     const names = screenPageNames();
     expect(names.length).toBeGreaterThan(0);
     expect(fail(strayScreenPages(sources, names))).toBe("");
@@ -232,7 +233,7 @@ describe("the guard on an invented page with nothing live under it", () => {
 
   test("rule 3 names the over page that is no ScreenPage", () => {
     expect(strayScreenPages(sources, ["boardNotes", "fakePrompt"])).toEqual([
-      "screenPages' `fakePrompt` (FakePrompt) takes the App Bar and the keys as a page over easy reading but is no ScreenPage holding a live page",
+      "screenPages' `fakePrompt` (FakePrompt) takes the App Bar and the keys as a page over easy reading but is no ScreenPage holding a live page and no LocalPage",
     ]);
   });
 });

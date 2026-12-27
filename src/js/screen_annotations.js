@@ -157,7 +157,7 @@ export function detectRowExtras(chars, text, ann, opts) {
     enablePixivLookup,
     onPixivClick,
     pixivBounds,
-    easyReading,
+    aidLinks,
     onAidClick,
     hasSteamgifts,
     bareDomainLink,
@@ -195,14 +195,14 @@ export function detectRowExtras(chars, text, ann, opts) {
       });
     }
   }
-  // PTT article-code (AID) links, easy reading only: clicking one drives a
+  // PTT article-code (AID) links, on easy reading's pages only: clicking one drives a
   // native key-sequence navigation (aid_navigation.js), which only makes
   // sense from within easy reading. A boardless #AID falls back to the
   // current article's board (tracked by term_view, like articleAuthor).
   // rowText lets aid_parse pick up the cross-post header board prefix
   // (※ [本文轉錄自 X 看板 #AID ]) that cells alone can't match.
   let aids;
-  if (easyReading && onAidClick && !(ann && ann.hidden)) {
+  if (aidLinks && onAidClick && !(ann && ann.hidden)) {
     const found = detectAids(chars, text);
     for (let k = 0; k < found.length; ++k) {
       const a = found[k];
@@ -397,6 +397,8 @@ export function computeAnnotations(
     userList,
     gemList,
     onAidClick,
+    // A page of reading that is no article (#546) links the codes in it too.
+    aidLinks = easyReading,
   } = enhance;
   const hasBlacklist = blacklist && blacklist.size > 0;
   const hasTitleBlacklist = titleBlacklist && titleBlacklist.length > 0;
@@ -554,7 +556,7 @@ export function computeAnnotations(
       autoFixUrl,
       bareDomainLink,
       enableXMention,
-      easyReading,
+      aidLinks,
       enablePixivLookup,
       onPixivClick,
       onAidClick,
@@ -871,7 +873,7 @@ export function computeAnnotations(
             // detectAids 相同 ⇒ 補上 onClick 後併進 aids，渲染／快取全部沿用。
             // 註：另一種切法（AID 完整、只有「(看板)」被切到下一則）在
             // aid_parse.parseBoardSuffix 處理，不經過這裡。
-            if (detectOpts.easyReading && detectOpts.onAidClick) {
+            if (detectOpts.aidLinks && detectOpts.onAidClick) {
               const wrappedAids = detectWrappedAids(merged.chars, merged.breaks);
               if (wrappedAids.length) {
                 const have = new Set(

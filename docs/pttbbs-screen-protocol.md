@@ -505,7 +505,7 @@ results, MODE_SELECT, use it too) and the digest one, and acts on no cursor row.
   footer a key resumes the movie); a key stops a plain movie; an interactive movie takes keys as
   its choices, but `q` and Ctrl-C always stop it; a movie that ends goes to pressanykey.
 
-The poll results asked for with `R` (#301, same module). `poll_results` runs
+The poll results asked for with `R` (#301, #546; `src/js/local_page.js`). `poll_results` runs
 `more(<board>/results, YEA)` (`poll.c`, `bbs.c#bbs_cmd_poll_results`): pmore with its footer prompt
 (`promptend` YEA, so no auto exit and no movie autoplay), a page at a time; ←/q leave and `poll_results`
 returns FULLUPDATE, so PTT draws the list with no pressanykey. When the file does not exist

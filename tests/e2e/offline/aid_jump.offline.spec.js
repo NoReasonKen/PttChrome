@@ -47,8 +47,8 @@ test.describe('jump to an article by its code from the easy-reading list (#253)'
     await expect(page.locator(DIALOG)).toHaveCount(0);
     await expect.poll(() => sent(page)).toContain('#1gIeu-3C\r');
     await waitIdle(page);
-    await expect.poll(() => selected(page)).toBe(103);
-    expect(from).not.toBe(103);
+    await expect.poll(() => selected(page)).toBe(3);
+    expect(from).not.toBe(3);
     // Selected, not opened.
     expect(await page.evaluate(() => window.__shortcutServer.state.surface)).toBe('list');
     expect(await page.evaluate(() => window.__app.listSession.state)).toBe('active');
@@ -111,7 +111,7 @@ test.describe('jump to an article by its code from the easy-reading list (#253)'
       await page.evaluate((text) => window.__app.onPasteDone(text), pasted);
       await expect.poll(() => sent(page)).toContain('#1gIeu-3D\r');
       await waitIdle(page);
-      await expect.poll(() => selected(page)).toBe(104);
+      await expect.poll(() => selected(page)).toBe(4);
       expect(await page.evaluate(() => window.__shortcutServer.state.surface)).toBe('list');
     });
   }
@@ -122,7 +122,7 @@ test.describe('jump to an article by its code from the easy-reading list (#253)'
     await page.evaluate(() => window.__app.onPasteDone('https://www.ptt.cc/bbs/Test/M.1783270974.A.0CD.html'));
     await expect.poll(() => sent(page)).toContain('#1gIeu-3D\r');
     await waitIdle(page);
-    await expect.poll(() => selected(page)).toBe(104);
+    await expect.poll(() => selected(page)).toBe(4);
     expect(await page.evaluate(() => window.__shortcutServer.state.surface)).toBe('list');
     expect(await hinted(page, '好讀模式目前不支援在列表貼上文字')).toBe(false);
   });

@@ -45,6 +45,7 @@ import { listRouter } from './list_route';
 import { serializedOpHint } from './serialized_op_gate';
 import { beginBoardSearchHold, searchGateFacts, submitSerializedSteps } from './article_search';
 import { articlePresented } from './article_hold';
+import { shownLocalPage } from './input_page';
 import { externalOriginAnchor } from './aid_navigation';
 import { ZA_MAIL, MAIL_LIST_PRESENT_MS, isHomeScreen, isMailListScreen, isNoMailNotice } from './home_dashboard';
 import { recordFor } from './reading_record';
@@ -169,6 +170,10 @@ export function openFromScreen(core) {
   // Already in the mailbox: the list is shown, or a mail read from it, whose
   // Back goes to the list.
   if (mailboxShown(core)) return true;
+  // From a page the app holds itself (#546), over whatever PTT shows.
+  const local = shownLocalPage(core);
+  if (local)
+    return local.leaveFor(page => jump(core, false, page), { capture: () => core.articleGestures?.captureMailboxLayer?.() });
   if (readingMail(core)) return core.sendNavKeyAsUser?.('ArrowLeft') !== false;
   const pageState = core.buf.pageState;
   const facts = searchGateFacts(core);
@@ -180,7 +185,8 @@ export function openFromScreen(core) {
   return jump(core, pageState === ARTICLE_PAGE);
 }
 
-function jump(core, fromArticle) {
+// `page`: the page left when the app holds it itself (LocalPage#leaveFor).
+function jump(core, fromArticle, page = null) {
   const record = recordFor(core);
   let bookmark = record.begin('mail-jump');
   const finish = (outcome) => {
@@ -196,7 +202,8 @@ function jump(core, fromArticle) {
   let origin = null;
   let search = null;
   let position = null;
-  if (fromArticle) {
+  if (page) ({ left, origin } = page.from);
+  else if (fromArticle) {
     // A gem item (#325) has no code of its own on its board: it is reached
     // again through its digest address (NavigationStack.gemOrigin).
     origin = articleOrigin(core, bookmark) ||
@@ -233,6 +240,7 @@ function jump(core, fromArticle) {
     hold.release();
     finish('fail');
     if (!holdArticle) hint(core, FAIL_HINT, HINT_ERROR);
+    page?.ended({ ok: false });
   };
   // PTT shows the mailbox list: easy reading presents it in the settle that
   // brought it, and it slides in over the page left (ArticleGestures
@@ -313,7 +321,7 @@ function jump(core, fromArticle) {
           return;
         }
         hold.land({});
-        if (origin) backThen(null);
+        if (origin) backThen(page && (() => page.ended({ ok: false })));
       },
       onFail: fail,
       onFlushed: fail
@@ -346,6 +354,9 @@ function jump(core, fromArticle) {
         if (result && result.empty) return empty();
         if (left) gestures.mailboxEnded(left, origin);
         hold.land({});
+        // The list under the page was held for this jump (LocalPage#giveWay): it takes
+        // over the mailbox as the list it is.
+        if (page) recordFor(core).releaseExternal({ landed: true });
         awaitList();
       },
       onFail: () => {

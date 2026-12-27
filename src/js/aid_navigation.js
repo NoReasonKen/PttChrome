@@ -82,6 +82,7 @@ import { rowIdentity } from './row_identity';
 import { reportBug } from './bug_event';
 import { i18n } from './i18n';
 import { pollHint } from './board_note_skip';
+import { shownLocalPage } from './input_page';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 // The landing judgements of the route's steps live in the route module
 // (page_route.js); the other routes here and their callers share them.
@@ -391,8 +392,9 @@ AidNavigation.prototype = {
 
   // extra: fields the run's end result carries besides { ok: false, error }
   // (`missed`: PTT answered that no such article is there). `stays`: the
-  // reader's page stays shown (a digest page, #325), so the message speaks of
-  // no native screen; it is not part of the result.
+  // reader's page stays shown (a digest page, #325; as does a page the app
+  // holds itself, #546), so the message speaks of no native screen; it is not
+  // part of the result.
   // `notice`: the message the reader sees in place of the failure's own
   // wording (openRow's row not found); `bug`: false when the caller reported
   // the event itself, or it is no bug; `quiet`: the notice is not shown, the
@@ -430,7 +432,7 @@ AidNavigation.prototype = {
         const text = notice || (switching ? i18n('openRow_failedHeld').replace('{0}', msg) : what + msg + '，重新整理以重試。');
         this._core.articleHold.hold({ source: 'aidNavigation', reason: msg, text, bug, quiet });
       } else if (!quiet) {
-        this._hint(notice || (switching ? i18n('openRow_failed').replace('{0}', msg) : what + msg + (stays ? '' : '（已停在原生畫面）')), 0, HINT_ERROR);
+        this._hint(notice || (switching ? i18n('openRow_failed').replace('{0}', msg) : what + msg + (stays || shownLocalPage(this._core) ? '' : '（已停在原生畫面）')), 0, HINT_ERROR);
       }
     };
     if (this._refreshing) {
@@ -737,8 +739,18 @@ AidNavigation.prototype = {
   // **之前**量（preparePicked）。橋接送出板名、落地目標板列表後，continuePicked 從那個
   // 列表接手 #AID ⏎ ⏎ —— 板跳那一步就是橋接送出的那個 Enter。
   // 回 null ＝ 現在不能跳（另一趟在跑／不在好讀文章裡）。
-  preparePicked: function(aid, onReady) {
-    if (this.active || !aid || !this._termBuf.startedEasyReading) return null;
+  // `page`: the page left when it is not PTT's article (#546): `from`, as
+  // startExternal's, and `ended`, told how the pick or its jump ends.
+  preparePicked: function(aid, onReady, page) {
+    if (this.active || !aid) return null;
+    if (page) {
+      if (page.from.left) page.from.left.jump = true;
+      const token = { aid: aid, page: page, presentation: { left: page.from.left } };
+      this._picking = token;
+      onReady(token);
+      return token;
+    }
+    if (!this._termBuf.startedEasyReading) return null;
     // 決策表 'aid-board-pick'：送出＝跳文（不還原）；取消＝重開原文回原列（reopenPicked）。
     const bm = recordFor(this._core).begin('aid-board-pick', this._ctx());
     const token = {
@@ -815,6 +827,7 @@ AidNavigation.prototype = {
     if (!token || this._picking !== token) return;
     this._picking = null;
     this._finishJumpPresentation(token.presentation, { ok: false });
+    if (token.page) return void token.page.ended({ ok: false });
     if (stillInArticle) return;
     this._history.invalidate();
     this._updateBackButton();
@@ -838,6 +851,11 @@ AidNavigation.prototype = {
   // 落地後閱讀紀錄還原原列（'aid-board-pick' cancel）。返回堆疊不動（挑板期間有保護）。
   reopenPicked: function(token) {
     if (!token || this._picking !== token) return false;
+    // PTT is on the list that page rests on.
+    if (token.page) {
+      this.endPicked(token, true);
+      return true;
+    }
     this._picking = null;
     if (this.active || !token.articleBoard) {
       this._finishJumpPresentation(token.presentation, { ok: false });
@@ -857,15 +875,16 @@ AidNavigation.prototype = {
     this._picking = null;
     if (this.active || !board) {
       this._finishJumpPresentation(token.presentation, { ok: false });
+      token.page?.ended({ ok: false });
       return false;
     }
-    const anchor = chooseAnchor({
+    const anchor = token.page ? token.page.from.origin : this._withList(chooseAnchor({
       landed: token.landed,
       articleBoard: token.articleBoard,
       targetBoard: board,
       lineIndex: token.lineIndex
-    });
-    this._history.beginJump(this._withList(anchor, token.bm), { board: board, aid: token.aid });
+    }), token.bm);
+    this._history.beginJump(anchor, { board: board, aid: token.aid });
     if (token.localAid)
       this._history.upgradePendingOriginAid(
         token.localAid.board,
@@ -876,7 +895,10 @@ AidNavigation.prototype = {
     this._hint('跳至 #' + token.aid + ' (' + board + ')…', PROGRESS_HINT_MS);
     const run = makeRun({ board: board, kind: 'aid', aid: token.aid }, 'forward');
     run.originLineIndex = token.lineIndex;
-    run.originList = token.bm.list;
+    run.originList = token.bm?.list;
+    // Its own board is a jump's origin already, as startExternal's.
+    run.external = !!token.page;
+    if (token.page) this._onRunEnd = token.page.ended;
     this._beginPicked(run, token);
     return true;
   },
@@ -927,10 +949,13 @@ AidNavigation.prototype = {
     if (this.active) return false;
     if (!aid || !board) return false;
     this._onRunEnd = onEnd || null;
-    const home = this._core.homeDashboard;
-    // The list says so itself where no layer keeps it (list_session.js#failExternalNavigation).
-    this._listFailure = () => i18n('aidJump_unanswered').replace('{0}', '#' + aid);
-    this._askedOn = { home: home?.state?.visible ? home : null, aid };
+    // A page the app holds itself keeps itself (local_page.js#_jumpEnded).
+    if (!opts?.from) {
+      const home = this._core.homeDashboard;
+      // The list says so itself where no layer keeps it (list_session.js#failExternalNavigation).
+      this._listFailure = () => i18n('aidJump_unanswered').replace('{0}', '#' + aid);
+      this._askedOn = { home: home?.state?.visible ? home : null, aid };
+    }
     const { left, origin } = opts?.from || this._leaveShownList(board);
     this._history.beginJump(origin, { board: board, aid: aid });
     if (left) {

@@ -19,7 +19,7 @@ import { ArticleShortcutSearch } from './article_shortcut_search';
 import { ThreadJump } from './thread_jump';
 import { HeaderlessReopen } from './headerless_reopen';
 import { ArticleHold } from './article_hold';
-import { needsAidBoardChoice } from './aid_board_choice';
+import { needsAidBoardChoice, openAidLink } from './aid_board_choice';
 import { refuseAidLink } from './aid_jump';
 import { ScreenRefresh } from './screen_refresh';
 import { ReadingRecord } from './reading_record';
@@ -44,7 +44,7 @@ import { BoardNotes } from './board_notes';
 import { PollResults } from './poll_results';
 import { ArticleMovie } from './article_movie';
 import { MovieQuestion } from './movie_question';
-import { inputPage } from './input_page';
+import { inputPage, shownLocalPage } from './input_page';
 import { WhereAmI } from './whereami';
 import { installToolbarDiagnostics, logToolbarContext } from './toolbar_diag';
 import { DeepLinkController } from './deep_link_controller';
@@ -222,7 +222,9 @@ export const App = function() {
     // MATTERS）⇒ 第一個 PageDown 一定被擋。少了這條線，每篇文章都停在第一頁。
     // 見 easy_reading.onWireIdle。
     onIdle: () => {
-      if (!this.listResize?.pump()) this.easyReading.onWireIdle();
+      if (this.listResize?.pump()) return;
+      this.listSession?.onWireIdle();
+      this.easyReading.onWireIdle();
     }
   });
   // The reader is told once when PTT is slow to answer what they wait for.
@@ -309,7 +311,7 @@ export const App = function() {
   this.boardInfo = new BoardInfo(this);
   // The board entry screen page over the article list (#292, board_notes.js).
   this.boardNotes = new BoardNotes(this);
-  // The poll results on the same page (#301, poll_results.js).
+  // The poll results, a page the app holds itself (#301, #546, poll_results.js).
   this.pollResults = new PollResults(this);
   // An article's animation on the same kind of page, over the article (#300,
   // article_movie.js).
@@ -1052,9 +1054,16 @@ App.prototype.setMobileKeysPanelInset = function(px) {
   this._onVisualViewport();
 };
 
+// The reader acts while a list reads its first page (first_page.js): it shows
+// now with what is read of it, for the action to run on. Returns whether one did.
+App.prototype.startListNow = function() {
+  return !!(this.listSession?.startNow?.() || this.boardListSession?.startNow?.());
+};
+
 // 我們自己的手機 UI 剛被按（底部導覽、按鍵面板、選單大按鈕、列表卡片）。接著
 // BUSY_ACTION_WINDOW_MS 內真的送出 byte 才進入等待（mobile_busy.js）。
 App.prototype.noteUserAction = function() {
+  this.startListNow();
   if (this.mobile) this._busyEvent({ type: 'action' });
 };
 
@@ -1391,16 +1400,17 @@ App.prototype.openWhereAmI = noop;
 App.prototype.onAidClick = function(aid, board) {
   // Every link jump from an article passes here; the app's own jumps do not.
   if (refuseAidLink(this)) return;
-  const current = this.view._articleBoard;
+  const local = shownLocalPage(this);
+  const current = local ? local.localPage().board : this.view._articleBoard;
   if (
     needsAidBoardChoice({
       explicitBoard: board,
-      startedEasyReading: this.buf.startedEasyReading
+      startedEasyReading: this.buf.startedEasyReading || !!local
     }) &&
     this.openAidBoardChoice(aid, current)
   )
     return;
-  this.aidNavigation.start(aid, board || current);
+  openAidLink(this, aid, board || current);
 };
 
 App.prototype.switchToEasyReadingMode = function(doSwitch) {
@@ -2891,6 +2901,9 @@ App.prototype.mouse_click = function(e) {
           if (this.view.listCards) {
             if (isListCardBodyTarget(e.target)) {
               this._traceListTap('card', e);
+              // The cards on screen were of the page being left: what was
+              // tapped is not on the list that shows now, and the reader is told.
+              if (this.startListNow()) return this.view.flashListHint(i18n('stack_actionNotRun'));
               this.noteUserAction();
               clickOwner.onMouseClick(lpos.row, LIST_TITLE_COL_START);
             } else {

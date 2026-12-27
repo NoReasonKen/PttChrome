@@ -4,6 +4,7 @@
 // listeners, the input bound on the revealed layer and the action remembered
 // there. The navigation stack starts it, asks it questions and ends it; what
 // the end does to the stack stays with the stack (navigation_stack.js).
+import { flushSync } from 'react-dom';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
 import { OWNER_ARTICLE_LIST, OWNER_BOARD_LIST } from './list_render_owner';
 import { MAIL_LIST_KEY, USER_LIST_KEY, isUserListKey, sameBoard } from './screen_titles';
@@ -177,11 +178,13 @@ export class Handoff {
     this.leavingBar = appBar || null;
   }
 
-  // The page left is off the screen: the App Bar is the revealed page's too.
+  // The page left is off the screen: the App Bar is the revealed page's too. PTT may
+  // stand there already, and the handoff end in this very task: React would render
+  // the App Bar in a later one, a frame too late.
   slidAway() {
     this.leavingBar = null;
     if (this.ended) return;
-    this.core._refreshScreenContext?.();
+    flushSync(() => this.core._refreshScreenContext?.());
     this.core.commentBar?.refresh();
   }
 
@@ -440,6 +443,13 @@ export class Handoff {
         accepted = articleLeftoverKey(event, { mail }) !== 'refuse';
         opens = 'result';
       }
+    } else if (kind === PAGE.LOCAL) {
+      // The page is the app's own: its layer scrolls at once, as the page would.
+      const does = this.layer.takeKey(event);
+      if (does === 'browser') return null;
+      if (does === 'leave') core.articleGestures?.backDuringHandoff();
+      if (does) return does === 'leave' ? 'leftLayer' : 'scrolledLayer';
+      if (keyEventToBytes(event) != null || altRemap) accepted = false;
     }
     if (accepted === false) {
       core.view.flashListHint?.(UNSUPPORTED_KEY_HINT, 4000, HINT_ERROR);
@@ -674,6 +684,16 @@ export class Handoff {
     this.stalled = true;
     this.bringShown();
     return true;
+  }
+
+  // PTT has no Back of its own from where it stands: it is brought to the last page
+  // revealed, straight past those of the Backs in between.
+  bringLast() {
+    const last = this.legs[this.legs.length - 1];
+    if (last) Object.assign(this, last);
+    this.legs = [];
+    this.mark('unrouted', { level: this.level, target: this.target });
+    return this.bringFirst();
   }
 
   // PTT draws its login screens after a reconnect: they may need the reader
@@ -1053,15 +1073,7 @@ export class Handoff {
     // Back: as on a first Back to it (NavigationStack.begin), PTT is brought
     // by address from here on. The page itself has none, so it stays as one
     // PTT did not follow, with no bug; each Back below it brings PTT there.
-    // Backs already made past it go straight to the last page revealed.
-    if (this.jumpBack?.kind === NO_ROUTE_BACK.kind) {
-      const last = this.legs[this.legs.length - 1];
-      if (last) Object.assign(this, last);
-      this.legs = [];
-      this.mark('unrouted', { level: this.level, target: this.target });
-      this.bringFirst();
-      return;
-    }
+    if (this.jumpBack?.kind === NO_ROUTE_BACK.kind) return void this.bringLast();
     if (this.follow?.(this.level, this.jumpBack, !!this.layer && !this.legs.length)) {
       return this.mark('sent', { level: this.level, target: this.target });
     }
@@ -1075,6 +1087,9 @@ export class Handoff {
   // or the real page takes over once the reader is idle.
   answered(info) {
     if (this.legs.length) return this.followNext();
+    // The page shown lies over the one PTT presented (`expects`): it holds that
+    // one from this turn, before its session reads ahead.
+    if (this.target !== this.expects) this.layer?.restPresented?.(this.core);
     this.presentedAt = performance.now();
     this.mark('presented', info);
     this.step();
@@ -1198,7 +1213,7 @@ export class Handoff {
     const core = this.core;
     this.mark('end', { how });
     if (this.action) this.diagAction(how === 'presented' ? 'run' : 'dropped', { reason: how, keys: this.action.sends?.length || 0 });
-    const listRefresh = this.action?.refresh && ![PAGE.ARTICLE, PAGE.HOME].includes(this.shownTarget());
+    const listRefresh = this.action?.refresh && ![PAGE.ARTICLE, PAGE.HOME, PAGE.LOCAL].includes(this.shownTarget());
     if (how === 'presented' && this.layer && !listRefresh) this.layer.alignReal(core);
     this.cleanup();
     core.view.setListLoading?.(false, PENDING_OWNER);

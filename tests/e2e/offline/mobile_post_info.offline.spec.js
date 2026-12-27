@@ -118,7 +118,7 @@ async function closeSheet(page) {
 test.describe('article information on the phone', () => {
   test('a card\'s long-press sheet shows its information; the code and the address copy; the list stays as it was', async ({ page }) => {
     await openList(page);
-    expect(await selectedNum(page)).toBe(101);
+    expect(await selectedNum(page)).toBe(1);
     await longPress(page, 'Delta topic');
     const item = sheetItem(page, 'postInfo');
     await expect(item).toHaveText(await text(page, 'postInfo_title'));
@@ -132,7 +132,7 @@ test.describe('article information on the phone', () => {
     await expect(sheet(page).locator('[data-post-info-field="detail"]')).toHaveText(['這一篇文章值 40 Ptt幣']);
     await idle(page);
     // Cursor to that row, Q with no repaint, one space for the pressanykey.
-    expect(await sentSinceMark(page)).toEqual(['104\r', 'Q', ' ']);
+    expect(await sentSinceMark(page)).toEqual(['4\r', 'Q', ' ']);
     expect(await rawSentSinceMark(page)).toContain('Q');
     expect(await page.evaluate(() => window.__shortcutServer.state.surface)).toBe('list');
     await waitForSheetSettled(page, 'postInfo');
@@ -147,7 +147,7 @@ test.describe('article information on the phone', () => {
     // Closing the sheet sends nothing; the list kept its selection.
     expect(await sentSinceMark(page)).toEqual([]);
     await listActive(page);
-    expect(await selectedNum(page)).toBe(104);
+    expect(await selectedNum(page)).toBe(4);
     expect(await guardHits(page)).toEqual([]);
     // The next tap goes to the list: it opens the card.
     await tapCard(page, 'Delta topic');

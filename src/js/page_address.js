@@ -103,6 +103,9 @@ export function pageAddress(page) {
       return page.results || page.digest ? null : articleListAddress(page.board, page.anchor || null);
     case ADDRESS.ARTICLE:
       return articleAddress(page.board, page.aid);
+    // A page the app holds by itself (#546): PTT rests on the board's list.
+    case 'localPage':
+      return articleListAddress(page.board);
     default:
       return null;
   }

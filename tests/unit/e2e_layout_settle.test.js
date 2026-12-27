@@ -84,6 +84,7 @@ const STACKING_ONLY = {
   "mobile_stack_back_slide_input.offline.spec.js": "names what a long press is on while a page slides; picks no click point",
   "mobile_stack_reconnect.offline.spec.js": "checks that PTT's login screen is the page on top over the kept page; picks no click point",
   "mobile_link_over_page.offline.spec.js": "records which page is on top after a link is handed in; picks no click point",
+  "poll_results.offline.spec.js": "samples whether the page, PTT's own screen or the list shows on top; picks no click point",
   "mobile_article_reads_on.offline.spec.js": "checks whether the line where the text stopped is covered; picks no click point",
 };
 

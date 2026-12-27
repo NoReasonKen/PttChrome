@@ -37,6 +37,7 @@ import { readValuesWithDefault } from './pref_storage';
 import { HINT_ERROR } from './status_hint';
 import { UNSUPPORTED_REFRESH_HINT } from './unsupported_hint';
 import { recordFor } from './reading_record';
+import { shownLocalPage } from './input_page';
 import { toolbarDiag } from './toolbar_diag';
 
 export const DEFAULT_REFRESH_MIN_INTERVAL_SEC = 5;
@@ -169,6 +170,8 @@ ScreenRefresh.prototype = {
     if (failedList(core)) return { kind: 'list-retry' };
     // So does an article held after a failed operation (#193).
     if (core.articleHold?.held) return { kind: 'article-retry' };
+    // A page the app holds itself, whatever PTT shows under it (#546).
+    if (shownLocalPage(core)) return { kind: 'local-page' };
     // An article PTT went silent on reads on from there (#446).
     if (core.easyReading?.readingStopped?.()) return { kind: 'article-read-on' };
     return refreshTargetOf(core);
@@ -293,6 +296,7 @@ ScreenRefresh.prototype = {
     const core = this._core;
     if (target.kind === 'list-retry') return failedList(core).retry();
     if (target.kind === 'article-retry') return core.articleHold.retry();
+    if (target.kind === 'local-page') return shownLocalPage(core).refresh();
     if (target.kind === 'article-read-on') return core.easyReading.readOn();
     if (target.kind === 'article') {
       core.articleComparison?.abandon();
