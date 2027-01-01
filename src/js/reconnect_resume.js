@@ -573,7 +573,7 @@ ReconnectResume.prototype = {
     };
     const any = () => this.cancel();
     const homeScroll = event => {
-      const home = this._core.homeDashboard?.rootElement?.();
+      const home = this._core.mainView?.rootElement();
       if (home && event.target instanceof Node && home.contains(event.target)) this.cancel();
     };
     const listeners = [

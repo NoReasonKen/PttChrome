@@ -43,7 +43,7 @@ import AidJumpModal from "./AidJumpModal";
 import DebugRecordNotice from "../DebugRecordNotice";
 import MobileToolbar from "../MobileToolbar";
 import MobileAppBar from "../MobileAppBar";
-import HomeDashboard from "../HomeDashboard";
+import MainView from "../MainView";
 import SplitReader from "../SplitReader";
 import ArticleTools from "../ArticleTools";
 import CommentBar from "../CommentBar";
@@ -89,10 +89,8 @@ import {
   replyTargetId,
 } from "../../js/context_menu_items";
 import { isNativeMenuTarget } from "../../js/preview_targets";
-import {
-  isHomeDashboardTarget,
-  isHomeNativeMenuTarget,
-} from "../../js/home_dashboard";
+import { isHomeNativeMenuTarget } from "../../js/home_dashboard";
+import { isMainViewTarget } from "../../js/main_view";
 import { pushMaxBytes } from "../../js/long_push";
 import { longPushAvailable } from "../../js/long_push_gate";
 import { holdsLostOpen } from "../../js/open_owner";
@@ -623,7 +621,7 @@ export const ContextMenu = ({ pttchrome }) => {
       const disposition = contextMenuDisposition({
         nativeTarget:
           isNativeMenuTarget(event.target) ||
-          (isHomeDashboardTarget(event.target) &&
+          (isMainViewTarget(event.target) &&
             isHomeNativeMenuTarget(event.target)),
         doDOMMouseScroll: CmdHandler.getAttribute("doDOMMouseScroll") === "1",
         // 不帶 touch：拖選取把手後補發的 contextmenu 沒有觸控標記（見該函式註解）。
@@ -829,7 +827,7 @@ export const ContextMenu = ({ pttchrome }) => {
         contextOnUrl,
         // 首頁上沒有可選的文字（面板 user-select:none），全選只會選到藏在後面的
         // 終端機格子 ⇒ 不給這一項。
-        onHomeDashboard: isHomeDashboardTarget(target),
+        onHomeDashboard: isMainViewTarget(target),
         aElement,
         contextArticle,
         currentArticle,
@@ -1911,14 +1909,14 @@ export const ContextMenu = ({ pttchrome }) => {
     // 一份，走同一條處理。只限桌機：手機的工具列已能進設定，長按另有專屬處理。
     const dashboardRoot = document.getElementById("cmenuReact");
     const dashboardHandler = (event) => {
-      if (pttchrome.mobile || !isHomeDashboardTarget(event.target)) return;
+      if (pttchrome.mobile || !isMainViewTarget(event.target)) return;
       onContextMenu(event);
     };
     dashboardRoot?.addEventListener("contextmenu", dashboardHandler, true);
     // 面板自己 stopPropagation（不讓點擊漏給終端機），window 的 click 收不到 ⇒
     // 在 capture 階段先關選單；面板的點擊照常處理，不放行給終端機。
     const dashboardClickHandler = (event) => {
-      if (isHomeDashboardTarget(event.target)) onHide();
+      if (isMainViewTarget(event.target)) onHide();
     };
     dashboardRoot?.addEventListener("click", dashboardClickHandler, true);
 
@@ -2228,7 +2226,7 @@ export const ContextMenu = ({ pttchrome }) => {
           mobile={mobile}
         />
       )}
-      <HomeDashboard pttchrome={pttchrome} />
+      <MainView pttchrome={pttchrome} />
       <SplitReader pttchrome={pttchrome} />
       <ArticleTools pttchrome={pttchrome} />
       <CommentBar pttchrome={pttchrome} />

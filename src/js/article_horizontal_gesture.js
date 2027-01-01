@@ -10,8 +10,9 @@ export const ARTICLE_SETTLE_MS = 180;
 
 export class ArticleHorizontalGesture {
   // `allowOpen` is false where there is no drawer: a left swipe then owns the
-  // contact without an operation.
-  constructor({ width, opened, x, y, t, allowExit = false, allowOpen = true }) {
+  // contact without an operation. `openWidth`: how far an open goes, the drawer's
+  // width or, where it brings a whole page, the screen's.
+  constructor({ width, opened, x, y, t, allowExit = false, allowOpen = true, openWidth = width * 0.75 }) {
     this.width = width;
     this.opened = opened;
     this.start = { x, y, t };
@@ -24,6 +25,7 @@ export class ArticleHorizontalGesture {
     this.from = 0;
     this.allowExit = allowExit;
     this.allowOpen = allowOpen;
+    this.openWidth = openWidth;
   }
 
   move(x, y, t) {
@@ -56,7 +58,7 @@ export class ArticleHorizontalGesture {
   }
 
   _measure(x) {
-    const limit = this.operation === 'exit' ? this.width : this.width * 0.75;
+    const limit = this.operation === 'exit' ? this.width : this.openWidth;
     const movement = this.motionStartX === null ? 0 : x - this.motionStartX;
     this.distance = this.operation ? Math.min(limit, Math.max(0, this.from + (this.operation === 'open' ? -movement : movement))) : 0;
   }
@@ -66,7 +68,7 @@ export class ArticleHorizontalGesture {
       axis: this.axis,
       operation: this.operation,
       distance: this.distance,
-      reveal: this.operation === 'open' ? this.distance : this.opened ? this.width * 0.75 - this.distance : 0
+      reveal: this.operation === 'open' ? this.distance : this.opened ? this.openWidth - this.distance : 0
     };
   }
 

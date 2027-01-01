@@ -15,7 +15,7 @@
 // 只在手機版面、畫面重整得了（screenRefresh.target()）、捲動視口已在頂端時才開始追蹤；
 // 被動監聽、從不 preventDefault ⇒ 捲動與點擊完全不受影響。
 
-import { HOME_DASHBOARD_ID } from './home_dashboard';
+import { isMainViewPage } from './main_view';
 
 // 拉動阻尼（指示器位移 = 手指位移 × RESISTANCE），門檻與上限都以指示器位移計。
 export const PULL_RESISTANCE = 0.5;
@@ -51,10 +51,10 @@ export function scrollParentOf(el, win) {
 }
 
 // 不該起手的觸控：工具列／App Bar／sheet／對話框裡的東西，以及多指。
-// 首頁儀表板整片都是卡片按鈕：在它上面拉照樣算（點一下不會走出 slop，不影響點擊）。
+// 主畫面（首頁儀表板）整片都是卡片按鈕：在它上面拉照樣算（點一下不會走出 slop，不影響點擊）。
 function ignoredTarget(t) {
   if (!t || !t.closest) return true;
-  if (t.closest('#' + HOME_DASHBOARD_ID)) return !!t.closest('input, textarea, select');
+  if (isMainViewPage(t)) return !!t.closest('input, textarea, select');
   return !!t.closest(
     '#mobileToolbar, #mobileAppBar, .mantine-Modal-root, .mantine-Drawer-root, ' +
       '.mobileSheet, input, textarea, select, button, [role="dialog"]'
@@ -110,8 +110,11 @@ export function installPullRefresh(core, doc) {
     if (!target) return;
     // A Back's handoff holds the modal gate; a list it revealed can still be
     // pulled to refresh (#124), and so can a page kept over a disconnect once
-    // the connection alert was closed, to reconnect (#469).
-    if (core.modalShown && target.kind !== 'revealed' && target.kind !== 'reconnect') return;
+    // the connection alert was closed, to reconnect (#469), and a tab of the main
+    // view it revealed (#596).
+    const revealed = target.kind === 'revealed' ||
+      (target.kind === 'main-view-tab' && core.navigationStack?.handingOff);
+    if (core.modalShown && !revealed && target.kind !== 'reconnect') return;
     // Not on the loading page of an open that waits for that Back (#540).
     if (core.articleGestures?.entry?.waiting) return;
     const sp = scrollParentOf(e.target);

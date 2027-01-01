@@ -1,10 +1,23 @@
-# 首頁儀表板（`home_dashboard.js`）
+# 首頁儀表板（`home_dashboard.js`）與主畫面（`main_view.js`）
 
-動 `home_dashboard.js`、`components/HomeDashboard` 前先讀。
+動 `home_dashboard.js`、`components/HomeDashboard`、`main_view.js`、`components/MainView` 前先讀。
 
 ## 是什麼
 
 主功能表（`【主功能表】`）上蓋一層面板：我的最愛的看板卡片（有新文章的標「有新文章」）、最近去過的看板、新信提示（`你有新信件`）、「瀏覽看板」區的分組討論區入口（#229）與線上使用者入口（#199）。點卡片進看板。沒有自己的開關：好讀開著就出現，關著一律原生主功能表；好讀開關是唯一回到原生主功能表的方法，在首頁切換時面板立刻跟著收起／出現（`evaluateNow`）。
+
+## Main view（主畫面，#596）
+
+The dashboard is the first tab of the main view: pages of the app side by side while PTT stays on its main menu.
+With the dashboard as the only tab, the main view is the dashboard: no strip, no swipe, the same elements on the page.
+
+- **What the reader does**: with more tabs, the strip takes the title 「首頁」's place in the App Bar (64 px): the shown tab with its icon, name and underline, the others their icon only. A tap on a tab shows it; a tap on the shown one scrolls it to its top (`titleTapped`, the App Bar's preference). A swipe left on a page shows the tab to its right, a swipe right the one to its left, both pages following the finger. Past the middle of the screen or with a fling it stays; a shorter drag settles back, and nothing moves past the first and last tab. On a desktop the strip is on top of the page, a tap on it switches at once, and there is no swipe.
+- **Back** on another tab shows the dashboard and sends PTT nothing (`history_back_guard.handleBack`, `term_view`'s plain ←, and `NavigationStack.backDuringHandoff` on a page a Back revealed), after sheets, dialogs and an open that waits for PTT. On the dashboard Back is what it was.
+- **One owner each**: `HomeDashboard` (`home_dashboard.js`) keeps PTT, the keys, the favorites and the new mail whichever tab is shown, and says when the main view shows (`state.visible`: easy reading on, PTT on its main menu). `MainView` (`main_view.js`) keeps the tabs, which one is shown and the motion between two pages (`tab_slide.js`). `ArticleGestures` keeps the finger (`_startOnTabs`), with the recognizer and the yielding rules of every page swipe; the swipe may begin on a card.
+- **The shown tab is one state** for the real page, the App Bar and the live copy (`stack_home_layer.js`), so the copy under a page opened from here shows the tab the reader left, and a switch made on the copy stands when the real page takes over. It outlasts easy reading turned off and on, and a reconnect.
+- **Each tab keeps its place**: a page not shown waits beside the screen, `inert` and hidden with its layout and scroll position, also while PTT is on another screen. The copy and the real page hand positions over by row, as the dashboard does by card (`homeAnchorOf`, `data-main-view-row`).
+- **Refresh**: a pull, the toolbar and F5 on another tab call that tab's `refresh` (`ScreenRefresh.shownTab`, target `main-view-tab`), at once: PTT's busy line and the cooldown do not hold it, it works on the live copy before PTT has followed a Back, and without a connection once the connection alert is closed (it does not reconnect; the dashboard's does, #469).
+- **Another tab is one registration**, `core.mainView.register({ id, title, icon, View, refresh, entered?, tapOf? })`; `main_view.js` describes each field at its top. The frame needs no change for it.
 
 ## 規則
 
@@ -51,11 +64,11 @@
   backtick; a list ignores it. Remaining notices use the existing skip owner.
   The queued search entry point and reading record stay shared; unsupported or
   busy contexts retain the prompt-verified route. See [board entry](board-note-skip.md).
-- **手機**：標題「首頁」放在 App Bar（`MobileAppBar` 訂 `homeDashboard.onChange`，面板開著就把標題換成「首頁」）；面板自己不再畫那一行大標題，只留一行放「開信箱」（永遠都在，#196）。理由：App Bar 寫「主功能表」、底下又一行「首頁」，兩行標題吃掉一排卡片。桌機照舊。
+- **手機**：標題「首頁」放在 App Bar（`MobileAppBar` 訂 `homeDashboard.onChange`，面板開著就把標題換成「首頁」；主畫面有第二個分頁時換成分頁列，見上面「Main view」）；面板自己不再畫那一行大標題，只留一行放「開信箱」（永遠都在，#196）。理由：App Bar 寫「主功能表」、底下又一行「首頁」，兩行標題吃掉一排卡片。桌機照舊。
 - 閱讀紀錄：面板的捲動位置是 `home` 紀錄（`readingPosition`：面板頂端那張卡片＋離上緣幾 px，只存身分不存像素）。從面板出發的交易——點看板／最近看板（`board-search`）、抓最愛（`home-favorites`）、開信箱（`home-mail`）、分組討論區（`home-board-groups`）、線上使用者（`home-users`）——不論結果都交回待還原錨，面板下一次畫出來（或更新完重畫）時由外殼的 `useLayoutEffect` 呼叫 `applyPendingViewport` 套用；那張卡片不在了就不動。debug 錄製檔 `homeDashboard.viewportRestore`（saved／applied／dropped）。
 - The dashboard is always found through its controller: the view registers its root with `attachRoot` after rendering, and `readingPosition` and the App Bar's scroll-to-top use `rootElement()` instead of looking up `#homeDashboard` in the document, because a stacked-page layer (#25) carries another dashboard with the same id. `#homeDashboard` is only used by `closest`-style checks that walk up from an event target.
 - 快取：`pttchrome.homeFavorites.v1`（清單＋時間，跨重整保留只為了先畫出來；已讀標記只對這次登入有意義，所以「新鮮」只算這一頁抓過的）。好讀看板列表重新排序我的最愛之後（#221，`docs/board-list-smooth-scroll.md` §4.7）呼叫 `favoritesChanged()` 把它標成不新鮮，面板下次出現時重抓、`pttchrome.homeRecentBoards.v2`（最近看板紀錄，實際進入看板時記）。
-- 滑鼠：面板在 `#BBSWindow` 外。App 的滑鼠入口在 window（滾輪是 capture），`_onUploadLayer` 認 `#homeDashboard` 放過；按鈕 mousedown `preventDefault`（不搶 `#t` 焦點）＋ stopPropagation。
+- 滑鼠：面板在 `#BBSWindow` 外。App 的滑鼠入口在 window（滾輪是 capture），`_onUploadLayer` 認主畫面（`main_view.js#isMainViewTarget`）放過；按鈕 mousedown `preventDefault`（不搶 `#t` 焦點）＋ stopPropagation。
 - 好讀行為：好讀開著就有面板，沒有自己的開關。e2e 畫主功能表又要量送出 byte 的 spec，在面板出現後把我的最愛標成剛抓過（`homeDashboard._state.fetchedAt = Date.now()`），面板就不會自己送 `^Z f`。
 
 Recent-board history is managed under Settings → Local → Manage recent boards.

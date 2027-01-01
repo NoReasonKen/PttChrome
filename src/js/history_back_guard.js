@@ -305,6 +305,11 @@ export function installHistoryBackGuard(app, win, opts) {
       lastBlockedAt = 0;
       return true;
     }
+    // On the main view a Back shows its first tab, and asks PTT nothing (#596).
+    if (!app.modalShown && app.mainView?.back?.()) {
+      lastBlockedAt = 0;
+      return true;
+    }
     const sent =!!(app.sendNavKeyAsUser && app.sendNavKeyAsUser('ArrowLeft'));
     logBack(sent);
     if (sent) {

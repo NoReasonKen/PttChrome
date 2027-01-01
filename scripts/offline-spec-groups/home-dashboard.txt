@@ -1,7 +1,10 @@
 # What the home dashboard shows, what a tap or a key on it does, and how it covers a reconnect.
 src/components/HomeDashboard/
+src/components/MainView/
 src/js/home_dashboard.js
+src/js/main_view.js
 src/js/recent_board_history.js
+src/js/tab_slide.js
 
 tests/e2e/offline/home_context_menu.offline.spec.js
 tests/e2e/offline/home_dashboard.offline.spec.js
