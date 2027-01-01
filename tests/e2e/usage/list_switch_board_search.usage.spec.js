@@ -13,7 +13,7 @@
 //   is typed, and 取消 leaves the list as it was (docs/article-search.md).
 // Back is not pressed past the switched board's list (#573).
 //
-// Known bug, no issue yet: a list left by a search shows its selected row as
+// Known bug #607: a list left by a search shows its selected row as
 // read once PTT answers the Back, though nothing was opened (stack_list_page.js
 // readRows). The journeys set that one mark aside and require it; the last test
 // isolates it.
@@ -110,7 +110,7 @@ for (const [speed, latency] of [['at its usual speed', LATENCY_MS], ['taking 1 s
   });
 }
 
-// Known bug, no issue yet (see the top): remove this test and `shownRead` above
+// Known bug #607 (see the top): remove this test and `shownRead` above
 // once it is fixed.
 test('Back from a search keeps the selected row unread', async ({ page }) => {
   test.fail();
