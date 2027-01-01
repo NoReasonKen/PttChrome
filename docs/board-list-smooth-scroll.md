@@ -57,7 +57,8 @@ The whole pipeline's geometry is already derived from `buf.rows` (`_bodyRows() =
 `p_lines`), with no real dependence on 24. See `docs/terminal-size.md`.
 
 ⚠ **guest has no favorites**: `choose_board` starts with `if (!cuser.userlevel) LIST_BRD();`
-(`board.c:1665`), so guest pressing `F` lands on all boards. Offline cassettes can only record a category subcategory.
+(`board.c:1665`), so guest pressing `F` lands on all boards. (PTT closed guest login in November 2026.) Offline
+cassettes record only a category subcategory because favorites are personal.
 
 ---
 
@@ -450,7 +451,7 @@ no number in the count view, so their mobile card carries no position.
 | Unit (accumulation) | `tests/unit/board_list_accumulate.test.js` | Number keys / whole-row overwrite / `>` overwritten back by `%7d` / zero overlap between pages / header and footer cache not polluted by prompts / window assembly and padding rows |
 | Unit (rendering) | `tests/unit/board_list_render.test.js` | `bodyStart:3`, header and footer outside the viewport, **pageState must be pinned to 1** (with a control case) |
 | Unit (ownership) | `tests/unit/list_render_owner.test.js`, `command_queue.test.js` | Same result whichever listener runs first; `flushKind` only clears its own |
-| Offline e2e | `tests/e2e/offline/board_list.offline.spec.js` (cassette `scn-boardlist-class`: a category board sub-list, recordable as guest, no personal favorites) | A round trip recorded from a real browser and real PTT: taking control, the viewport being built, scrolling moving only the body, End/Home really moving the selection, `/` refused with the error hint while the list stays drawn, `h` opening the help-menu sheet over the kept list and closing it with no scroll jump. Teardown on `←` is not replayed (the number of re-seeds during automatic resume varies with timing, so the bytes do not match); unit tests guard it |
+| Offline e2e | `tests/e2e/offline/board_list.offline.spec.js` (cassette `scn-boardlist-class`: a category board sub-list, public content, no personal favorites) | A round trip recorded from a real browser and real PTT: taking control, the viewport being built, scrolling moving only the body, End/Home really moving the selection, `/` refused with the error hint while the list stays drawn, `h` opening the help-menu sheet over the kept list and closing it with no scroll jump. Teardown on `←` is not replayed (the number of re-seeds during automatic resume varies with timing, so the bytes do not match); unit tests guard it |
 | Offline e2e (#221) | `tests/e2e/offline/mobile_board_list_toggles.offline.spec.js` (drawn screens, invented text) | Favorites: More → article counts and back; More → reorder (sheet, cancel sends nothing, by name) and the `S` key (sheet, by class), against a fake of PTT's prompt; a class's boards: More → sort, and count view → a group → Back staying in easy reading with the row kept. The cards stay while PTT answers, then the list is rebuilt from the new page; the native grid guard sees no native frame |
 
 Two hard rules when recording scenario cassettes (`record:scenarios`):
@@ -459,8 +460,8 @@ Two hard rules when recording scenario cassettes (`record:scenarios`):
    (dropping unsent prefetches and shortening the in-flight one with `expedite`, see easy-reading-list.md invariant 18); only
    `hasKind('brd-jump-')` (deduplicating repeated presses) really skips queueing, so the wait is for "the previous number jump to land"; without it a test may pass on "nothing happened".
 
-**Offline cassettes record only a category board subcategory**: guest has no favorites (§1), and favorites are a personal preference list that must not enter the repo.
-A category subcategory is public site content reachable as guest, and its footer variant differs from favorites only by one phrase, so coverage of the rendering and scrolling paths is equivalent.
+**Offline cassettes record only a category board subcategory**: favorites are a personal preference list that must not enter the repo.
+A category subcategory is public site content, and its footer variant differs from favorites only by one phrase, so coverage of the rendering and scrolling paths is equivalent.
 Details in `docs/offline-replay-testing.md`.
 
 ---

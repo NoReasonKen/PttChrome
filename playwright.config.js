@@ -126,7 +126,7 @@ module.exports = defineConfig({
   // - preflight：连线健检（tests/e2e/preflight.setup.js），只验「连得到 PTT」。
   // - live   ：连真实 PTT 的 e2e（现有 spec），排除 offline/ 与 tools/。
   // - offline：离线重放（tests/e2e/offline/**），用 stub WebSocket + cassette，零网络。
-  // - record ：一次性录制器（tools/record-cassette.spec.js），连真实 PTT(guest) 产出 cassette。
+  // - record ：一次性录制器（tools/record-cassette.spec.js），用自己的帐号连真实 PTT 产出 cassette。
   // 见 docs/offline-replay-testing.md。
   //
   // live／record 依赖 preflight：PTT 维护／不可达时，整包不跑，只留一则明确结论，

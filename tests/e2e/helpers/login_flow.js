@@ -13,7 +13,7 @@
 //   daemon/logind/logind.c  PASSWD_CHECK_MSG /AUTH_SUCCESS_MSG / FREEAUTH_SUCCESS_MSG /
 //                           AUTH_FAIL_MSG(ERR_PASSWD) / TFA_PROMPT_MSG / TFA_FAIL_MSG /
 //                           SERVICE_FAIL_MSG / OVERLOAD_CPU_MSG / OVERLOAD_USER_MSG /
-//                           TOO_MANY_GUEST_MSG / REJECT_FREE_UID_MSG
+//                           REDIRECT_GUEST_MSG / REJECT_FREE_UID_MSG
 //   mbbsd/talk.c            「登入太頻繁, 為避免系統負荷過重, 請稍後再試」
 //   mbbsd/mbbsd.c           「您想刪除其他重複登入的連線嗎？」
 //
@@ -85,7 +85,8 @@ function classifyLoginScreen(screen) {
     return 'any-key';
   if (s.includes('密碼不對') || s.includes('無法登入') || s.includes('密碼或代號錯誤'))
     return 'bad-credentials';
-  if (s.includes('太多 guest') || s.includes('guest 在站上')) return 'guest-full';
+  // PTT 2026 年 11 月關閉 guest 登入：logind 在第 24 行畫 REDIRECT_GUEST_MSG，約 15 秒後斷線。
+  if (s.includes('請改用網頁版')) return 'guest-closed';
   // 以下三個是 PTT 端的容量／維護狀態（logind 畫完就關連線），原本沒有分支 ⇒
   // 只會空轉到 40 秒逾時，然後吐一則看不出是誰的問題的泛用訊息。
   if (s.includes('部份系統正在維護中')) return 'maintenance';
@@ -102,7 +103,7 @@ function createLoginState(opts) {
   const now = o.now == null ? Date.now() : o.now;
   const idleBudgetMs = o.idleBudgetMs == null ? LOGIN_IDLE_BUDGET_MS : o.idleBudgetMs;
   return {
-    user: o.user || 'guest',
+    user: o.user || '',
     hasOtpSecret: !!o.hasOtpSecret,
     idleBudgetMs,
     serverProgressBudgetMs:
@@ -186,7 +187,7 @@ function decideLoginAction(input) {
   }
 
   // 連線在登入途中斷掉：畫面不會再更新了，等到預算用完只是浪費時間。
-  // 只對「server 還在跑／看不懂的畫面」這樣判：帳密錯誤、guest 名額滿、維護中這些**終局
+  // 只對「server 還在跑／看不懂的畫面」這樣判：帳密錯誤、guest 已關閉、維護中這些**終局
   // 畫面**，logind 本來就會畫完之後把連線關掉（AUTHFAIL_SLEEP_SEC），那要報畫面上寫的原因，
   // 不是報斷線。
   if (connected === false && (phase === 'unknown' || SERVER_PROGRESS_PHASES.indexOf(phase) >= 0)) {
@@ -306,11 +307,12 @@ function decideLoginAction(input) {
     case 'bad-credentials':
       return fail(state, withScreen('登入失敗（帳密錯誤）', screen));
 
-    case 'guest-full':
+    case 'guest-closed':
       return fail(
         state,
         withScreen(
-          'guest 名額已滿（PTT 端限制）。請設定環境變數 PTT_USER / PTT_PASS 用真實帳號登入：\n' +
+          '結論：**PTT 已關閉 guest 登入**，非本專案 code 問題。' +
+            '請設定環境變數 PTT_USER / PTT_PASS 用真實帳號登入：\n' +
             '  $env:PTT_USER="你的帳號"; $env:PTT_PASS="你的密碼"; yarn test:e2e',
           screen
         )

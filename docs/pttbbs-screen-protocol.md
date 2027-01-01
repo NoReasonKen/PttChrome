@@ -734,7 +734,7 @@ the client then holds the article with a message (`articleMovie_lost`) instead o
 | `comment_parse.COMMENT_RE` | `comments.c#FormatCommentString`＋`common/bbs/names.c#is_validuserid` | `<attr><推/噓/→><空格>ESC[33m<id>ESC[m:<msg 補到 maxlength>ESC[m<tail>`；id 長度 **2..IDLEN(12)**、首 isalpha 其餘 isalnum；`BRD_ALIGNEDCMT` 時 id 以 `%-*s` 補到 12 寬（故 `:` 前可有空格）；小天使匿名推文的 id 欄是 `<暱稱>小天使`（`angel.c`），全形字、不是合法 userid ⇒ 算樓層但標 `anonymous`，右鍵黑名單用 `isBlacklistableUserId` 擋掉；tail＝`[%15s ]MM/DD HH:MM`（`Cdate_mdHM`，IP 僅 `BRD_IPLOGRECMD`／guest）。`CONFIG_OLD_RECOMMEND`（舊式「→ id:msg推」）開源碼預設關，不收 |
 | `comment_parse.parseModernCommentHeader` | `service/post/storage/engine.go#RenderFullPostText`＋`pmore.c#mf_display_comment_header` | 新格式推文（post.svc），見 §11.11。與舊格式可同篇並存 |
 | `comment_parse` 列表欄位 | `bbs.c#readdoent` | 見 §3 欄位表 |
-| `auto_login` | **WS 實際走 `daemon/logind`**（`daemon/wsproxy/wsproxy.lua` 連 `bbs_logind_addr`）；`mbbsd.c` 登入迴圈是 telnet 舊路徑。字串在 `logind.c` 的 `*_MSG` 巨集與 `include/common.h` | prompt `請輸入代號，或以 guest 參觀，或以 new 註冊: `／`MSG_PASSWD "請輸入您的密碼: "`／`您想刪除其他重複登入的連線嗎？[Y/n] `／`您要刪除以上錯誤嘗試的記錄嗎? [Y/n] `（**都要 `\r`**）。失敗出口＝`ERR_PASSWD`（現行「密碼不對或無此帳號。…」，舊「密碼不對喔！…」，一律比前綴 `密碼不對`）、`ERR_UID "這裡沒有這個人啦！"`；舊的「只能使用安全連線」上游已移除（`b12c6bb4`），保留做相容。**2FA 兩套**：logind `請輸入兩階段(2FA)驗證碼(6位限時數字 或8位救援碼):`／錯誤 `驗證碼錯誤！請確認後重新輸入。`，**錯一次 `ctx.retry++`，達 `LOGINATTEMPTS`(3) 就 `draw_goodbye` 斷線**；mbbsd `…(6位限時數字 或 8位救援碼):`／`驗證碼錯誤。請確定在時限前輸入完畢。`（5 次後鎖）⇒ 自動 2FA 最多送 2 個碼 |
+| `auto_login` | **WS 實際走 `daemon/logind`**（`daemon/wsproxy/wsproxy.lua` 連 `bbs_logind_addr`）；`mbbsd.c` 登入迴圈是 telnet 舊路徑。字串在 `logind.c` 的 `*_MSG` 巨集與 `include/common.h` | prompt `請輸入代號，或以 guest 參觀，或以 new 註冊: `／`MSG_PASSWD "請輸入您的密碼: "`／`您想刪除其他重複登入的連線嗎？[Y/n] `／`您要刪除以上錯誤嘗試的記錄嗎? [Y/n] `（**都要 `\r`**）。失敗出口＝`ERR_PASSWD`（現行「密碼不對或無此帳號。…」，舊「密碼不對喔！…」，一律比前綴 `密碼不對`）、`ERR_UID "這裡沒有這個人啦！"`；舊的「只能使用安全連線」上游已移除（`b12c6bb4`），保留做相容。**guest 登入已於 2026 年 11 月關閉**（上游 `285fd63f`、`7f15edc1`）：prompt 文字仍提到 guest，但輸入 `guest` 後第 24 行畫 `REDIRECT_GUEST_MSG`（` 請改用網頁版 https://www.ptt.cc/bbs/index.html `），約 15 秒（`AUTHFAIL_SLEEP_SEC`）後斷線；`TOO_MANY_GUEST_MSG` 上游已無。**2FA 兩套**：logind `請輸入兩階段(2FA)驗證碼(6位限時數字 或8位救援碼):`／錯誤 `驗證碼錯誤！請確認後重新輸入。`，**錯一次 `ctx.retry++`，達 `LOGINATTEMPTS`(3) 就 `draw_goodbye` 斷線**；mbbsd `…(6位限時數字 或 8位救援碼):`／`驗證碼錯誤。請確定在時限前輸入完畢。`（5 次後鎖）⇒ 自動 2FA 最多送 2 個碼 |
 | `easy_reading.reachedPageEnd` | `pmore.c` FOOTER1 配色 | VIEWALL `ANSI_COLOR(37;44)`＝fg7/bg4（＝看完）；VIEWNONE `33;45`；一般 `34;46` |
 | `term_buf.isTextWrappedRow` | `pmore.c` `MFDISP_WRAP_INDICATOR ANSI_COLOR(0;1;37) "\\"` | 80 欄下 `maxcol = 77`（`dispw = DBCS_HEADERWIDTH(79) = 78`）⇒ indicator 落在 **col 78**（ASCII 斷行）或 **col 77**（DBCS 跨界被回退擦掉 lead byte）；顏色 fg7/bright/bg0。TRUNC 用 `>`、WNAV 用 `<`，不可混 |
 | `term_buf.setPageState` | `vtuikit.h`／`edit.c`／`angel.c` | `VMSG_PAUSE " 請按任意鍵繼續 "`；`請按 空白鍵 繼續`＝`angel.c` 的新手提示（中間夾 ANSI）；編輯器底列 caption ` 編輯文章 ` ＋ 右側狀態框，三代：`%s│%c%c%c%c%3d:%3d`（舊）→ 同（新版）→ `║%s│%c%c%c%c║%3d:%3d`。判定只認 caption ＋ `(插入\|取代).*\d+:\s*\d+$`（`term_buf.js#EDITOR_STATUS_BOX_RE`），中段提示不比對 |
@@ -829,7 +829,7 @@ commentd／官方 App／bot 不走 `vgetstring`，可填滿整欄）。
 **d. IP 黑名單** `~bbs/etc/banip.conf`（`common/bbs/banip.c`，支援單 IP／CIDR／range／萬用字元）
 與**全站封鎖檔** `FN_BAN`（`logind.c:1457`，存在即畫 ban 畫面）。
 
-**e. 容量閘門**（非濫用）：`regular_check()` 的 CPU 過載／人數過多／guest 名額，見 §11 的登入表。
+**e. 容量閘門**（非濫用）：`regular_check()` 的 CPU 過載／人數過多，見 §11 的登入表（`TOO_MANY_GUEST_MSG` 已自上游移除）。
 
 ### PTT 私有的（**不在**開源碼裡）
 
