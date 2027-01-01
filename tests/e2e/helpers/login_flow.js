@@ -12,7 +12,7 @@
 // 畫面字串的依據一律是 pttbbs 原始碼，不從錄到的畫面反推（docs/pttbbs-screen-protocol.md「研究方法規範」）：
 //   daemon/logind/logind.c  PASSWD_CHECK_MSG /AUTH_SUCCESS_MSG / FREEAUTH_SUCCESS_MSG /
 //                           AUTH_FAIL_MSG(ERR_PASSWD) / TFA_PROMPT_MSG / TFA_FAIL_MSG /
-//                           SERVICE_FAIL_MSG / OVERLOAD_CPU_MSG / OVERLOAD_USER_MSG /
+//                           SERVICE_FAIL_MSG / PERSON_FAIL_MSG / OVERLOAD_CPU_MSG / OVERLOAD_USER_MSG /
 //                           REDIRECT_GUEST_MSG / REJECT_FREE_UID_MSG
 //   mbbsd/talk.c            「登入太頻繁, 為避免系統負荷過重, 請稍後再試」
 //   mbbsd/mbbsd.c           「您想刪除其他重複登入的連線嗎？」
@@ -83,13 +83,14 @@ function classifyLoginScreen(screen) {
     s.includes('Press any key')
   )
     return 'any-key';
+  // PERSON_FAIL_MSG（帳號系統維護中）也含「無法登入」，必須排在 bad-credentials 之前。
+  if (s.includes('部份系統正在維護中') || s.includes('帳號系統維護中')) return 'maintenance';
   if (s.includes('密碼不對') || s.includes('無法登入') || s.includes('密碼或代號錯誤'))
     return 'bad-credentials';
   // PTT 2026 年 11 月關閉 guest 登入：logind 在第 24 行畫 REDIRECT_GUEST_MSG，約 15 秒後斷線。
   if (s.includes('請改用網頁版')) return 'guest-closed';
-  // 以下三個是 PTT 端的容量／維護狀態（logind 畫完就關連線），原本沒有分支 ⇒
+  // 以下兩個是 PTT 端的容量狀態（logind 畫完就關連線），原本沒有分支 ⇒
   // 只會空轉到 40 秒逾時，然後吐一則看不出是誰的問題的泛用訊息。
-  if (s.includes('部份系統正在維護中')) return 'maintenance';
   if (s.includes('系統過載') || s.includes('人數過多')) return 'overloaded';
   if (s.includes('此帳號或服務已達上限')) return 'quota-rejected';
   // server 正在跑的兩個階段。
@@ -322,7 +323,7 @@ function decideLoginAction(input) {
       return fail(
         state,
         withScreen(
-          '結論：**PTT 端維護中**（logind 的 SERVICE_FAIL_MSG），非本專案 code 問題。\n' +
+          '結論：**PTT 端維護中**（logind 的 SERVICE_FAIL_MSG／PERSON_FAIL_MSG），非本專案 code 問題。\n' +
             '先開 https://term.ptt.cc 確認站台，恢復後重跑即可。',
           screen
         )
