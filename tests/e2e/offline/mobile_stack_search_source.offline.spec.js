@@ -120,7 +120,7 @@ test('a nested search unwinds one level per Back, each revealing the page below'
     const send = window.__stubWSSent;
     window.__sends = [];
     window.__stubWSSent = data => {
-      window.__sends.push([...document.querySelectorAll('[data-stack-layer]:not([data-stack-parked])')].map(el => el.dataset.stackLayer).join());
+      window.__sends.push([...document.querySelectorAll('[data-stack-layer]:not([data-stack-parked]):not(.mainViewTabs, .mainViewPage[inert])')].map(el => el.dataset.stackLayer).join());
       return send(data);
     };
   });
@@ -1236,7 +1236,7 @@ for (const [how, again] of [
     expect(await page.evaluate(() => !!window.__app.articleGestures.layerExit), 'the swipe still settles').toBe(true);
     await again(page);
     await releaseSlides(page);
-    await expect(page.locator('[data-stack-layer="home"]')).toBeVisible();
+    await expect(page.locator('[data-stack-layer="home"][data-main-view-page="home"]')).toBeVisible();
     await expect(page.locator(LIST_LAYER)).toHaveCount(0);
     await release();
     await expect(page.locator('#homeDashboard')).toBeVisible({ timeout: 10000 });

@@ -9,7 +9,7 @@
 ## Main view（主畫面，#596）
 
 The dashboard is the first tab of the main view: pages of the app side by side while PTT stays on its main menu.
-With the dashboard as the only tab, the main view is the dashboard: no strip, no swipe, the same elements on the page.
+Beside it is the headline page (#597, below). With the dashboard as the only tab, the main view is the dashboard: no strip, no swipe, the same elements on the page.
 
 - **What the reader does**: with more tabs, the strip takes the title 「首頁」's place in the App Bar (64 px): the shown tab with its icon, name and underline, the others their icon only. A tap on a tab shows it; a tap on the shown one scrolls it to its top (`titleTapped`, the App Bar's preference). A swipe left on a page shows the tab to its right, a swipe right the one to its left, both pages following the finger. Past the middle of the screen or with a fling it stays; a shorter drag settles back, and nothing moves past the first and last tab. On a desktop the strip is on top of the page, a tap on it switches at once, and there is no swipe.
 - **Back** on another tab shows the dashboard and sends PTT nothing (`history_back_guard.handleBack`, `term_view`'s plain ←, and `NavigationStack.backDuringHandoff` on a page a Back revealed), after sheets, dialogs and an open that waits for PTT. On the dashboard Back is what it was.
@@ -18,6 +18,22 @@ With the dashboard as the only tab, the main view is the dashboard: no strip, no
 - **Each tab keeps its place**: a page not shown waits beside the screen, `inert` and hidden with its layout and scroll position, also while PTT is on another screen. The copy and the real page hand positions over by row, as the dashboard does by card (`homeAnchorOf`, `data-main-view-row`).
 - **Refresh**: a pull, the toolbar and F5 on another tab call that tab's `refresh` (`ScreenRefresh.shownTab`, target `main-view-tab`), at once: PTT's busy line and the cooldown do not hold it, it works on the live copy before PTT has followed a Back, and without a connection once the connection alert is closed (it does not reconnect; the dashboard's does, #469).
 - **Another tab is one registration**, `core.mainView.register({ id, title, icon, View, refresh, entered?, tapOf? })`; `main_view.js` describes each field at its top. The frame needs no change for it.
+
+## Headline page（頭條頁，#597）
+
+Each board's hottest recent articles, as cards by board. The list comes from the owner's headline service, not from PTT: the page sends PTT nothing, and works while the connection is down.
+The code: `headlines_tab.js` (registers the tab, says things over the page), `headlines.js` (the controller: list, expanded boards, the request), `headlines_data.js` (pure: reading the answer, rounds, scores, ages, sections), `headline_pictures.js` (which address of a picture to show), `components/HeadlinePage`.
+
+- **What the reader sees**: a line with the time of the list (「15:30 的頭條」, with the day when it is another one), then a section per board: its name, its title of today, five articles, and 「顯示全部 N 篇」, which shows the rest in place for the session. A board with none says 「目前沒有頭條」. The first three of a section are large when they have a picture, the others small; without a picture a card is text only.
+- **When it asks the service**: when the reader comes to the tab by a switch and a newer round has finished since the stored list was fetched (「讀取中」 meanwhile, so an old list is never read by mistake), and on a refresh. Never on a timer, nor when the main view comes back with this tab after an opened page (`entered('shown')`; `'switch'` is a change of tab): there the page is as it was left.
+- **A round**: the service starts one at :00 and :30 and finishes it within about 10 minutes, so `finishedRound` counts it as finished 12 minutes after its start and no status request is needed. Both times compared are the device's own; a clock set wrong moves the moment, and a clock set right again asks once.
+- **A refresh** keeps the list and says 「更新中」 in its line. The row at the top of the page stays there when the new list has it; at the top, or when that row is gone, the page shows the new list from its top.
+- **A slow or failing service**: said after 1.5 s, given up (aborted) after 4.5 s, one request at a time. With a list stored, the page shows it and says 「抓不到新的頭條」; without one it says how to try again. A failed request is not repeated on its own.
+- **The answer is not trusted**: board names, article codes and picture addresses are checked (`parseHeadlines`), an entry that is not right is left out, text is shown as text.
+- **Pictures** go through the rules of the article's image preview (`requestPreview`, the image proxy, the 圖片預覽 preference), in a smaller size where the host has one (an address those rules do not know, such as a news page's own picture, is loaded as it is), and are asked for only within a screen of what the reader sees, once for the page and its live copy. A card has its height before the picture is there and keeps it when the picture fails.
+- **Text size** follows the reader's font setting (`--reader-font`, `App.syncReaderFont`), not the terminal's cell; on a desktop that fits the terminal to the window it is 16 px.
+- **The score** has PTT's own words and colours (`bbs.c#readdoent`: 爆, yellow, green, X). The age counts from the time of the list and does not tick.
+- **Tests** never reach the service: an offline run refuses its address, and a spec that needs a list serves its own (`tests/e2e/helpers/headlines.js`).
 
 ## 規則
 

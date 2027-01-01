@@ -1,0 +1,179 @@
+/* The headline page (HeadlinePage/index.jsx, docs/home-dashboard.md "Headline page").
+   Sized in em from the reader's font setting (App.syncReaderFont), never from the
+   terminal's cells. */
+.headlines {
+  max-width: 45em;
+  margin: 0 auto;
+  font-size: var(--reader-font, 16px);
+  line-height: 1.4;
+  color: #fff;
+  /* The page holds the reader's row itself (useHeadlines.js). */
+  overflow-anchor: none;
+}
+
+.headlines :is(h2, p) {
+  margin: 0;
+}
+
+.headlinesTop {
+  padding: 0.6em 0.9em;
+  font-size: 0.8125em;
+  color: #8f8f96;
+}
+
+.headlinesNone {
+  padding: 1em;
+  color: #b0b0b6;
+}
+
+.headlineBoardHead {
+  padding: 1.375em 0.875em 0.875em;
+}
+
+.headlineBoardHead h2 {
+  font-size: 1.375em;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.headlineBoardTitle {
+  padding-top: 0.25em;
+  font-size: 0.875em;
+  color: #8f8f96;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.headlineCard {
+  position: relative;
+  display: flex;
+  gap: 0.625em;
+  box-sizing: border-box;
+  min-height: 44px;
+  margin-bottom: 0.375em;
+  padding: 0.625em;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #26262a;
+}
+
+/* Room for a title of two lines, so neither the title nor the picture's coming or
+   failing moves the cards below. */
+.headlineCard[data-size="small"] {
+  height: 7.6em;
+}
+
+.headlineCard[data-size="large"] {
+  height: 13.125em;
+  align-items: flex-end;
+}
+
+.headlineText {
+  flex: 1;
+  min-width: 0;
+}
+
+.headlineCard[data-size="small"] .headlinePicture {
+  flex: none;
+  width: 5em;
+  height: 5em;
+  align-self: center;
+}
+
+.headlinePicture img {
+  display: block;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  background: none;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.headlineCard[data-size="large"] .headlinePicture {
+  position: absolute;
+  inset: 0;
+}
+
+.headlineCard[data-size="large"] .headlinePicture img {
+  object-fit: cover;
+}
+
+/* The text of a large card lies over its picture. */
+.headlineCard[data-size="large"]:not([data-failed]) .headlineText {
+  position: relative;
+  margin: -0.625em;
+  padding: 2.75em 0.625em 0.625em;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.88) 55%);
+}
+
+.headlineMeta {
+  display: flex;
+  align-items: center;
+  gap: 0.85em;
+  font-size: 0.875em;
+}
+
+.headlineBoard {
+  display: inline-flex;
+  min-width: 0;
+  margin-right: auto;
+  background: #1b1b1e;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.headlineBoard > * {
+  padding: 0 0.43em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.headlineShortName {
+  flex: none;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-weight: 500;
+}
+
+.headlineAge {
+  flex: none;
+  color: #aaa;
+}
+
+.headlineTitle {
+  margin: 0.3em 0 0.1em;
+  font-size: 1.0625em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.headlineAuthor {
+  font-size: 0.875em;
+  color: #aaa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.headlineCard[data-size="large"] :is(.headlineAge, .headlineAuthor) {
+  color: rgba(255, 255, 255, 0.87);
+}
+
+.headlinesMore {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 1em;
+  border: 0;
+  border-radius: 3px;
+  background: #1c1c22;
+  color: #9ec1ff;
+  font: inherit;
+  cursor: pointer;
+}

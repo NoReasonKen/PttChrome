@@ -15,7 +15,7 @@ const {
 const MESSAGE = /PTT 沒有跟著回到這一頁|PTT did not follow/;
 const NOT_RUN = /PTT 尚未就緒|PTT was not ready/;
 const LIST_LAYER = '[data-stack-layer="articleList"]:not([data-stack-parked])';
-const HOME_LAYER = '[data-stack-layer="home"]:not([data-stack-parked])';
+const HOME_LAYER = '[data-stack-layer="home"][data-main-view-page="home"]:not([data-stack-parked])';
 const ANY_LAYER = '[data-stack-layer]:not([data-stack-parked])';
 
 const pressBack = page => ptt.sendKey(page, 'ArrowLeft');

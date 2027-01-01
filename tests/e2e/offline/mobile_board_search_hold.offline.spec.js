@@ -42,7 +42,7 @@ async function watchFrames(page) {
         shown,
         // The real dashboard, or its copy under a board sliding in (#224).
         dashboard: visible(document.getElementById('homeDashboard')) ||
-          visible(document.querySelector('[data-stack-layer="home"]')),
+          visible(document.querySelector('[data-stack-layer="home"][data-main-view-page="home"]')),
         entry: app.articleGestures.entry?.state || null,
         prompt: shown && (content.textContent || '').includes(PROMPT),
         cards: visible(listView),

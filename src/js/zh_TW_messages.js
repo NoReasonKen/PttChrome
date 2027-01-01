@@ -1754,6 +1754,54 @@
   "home_hint": {
     "message": "按 s 搜尋看板、按 h 看操作說明；其他按鍵在首頁不作用"
   },
+  "headlines_title": {
+    "message": "頭條"
+  },
+  "headlines_loading": {
+    "message": "讀取中"
+  },
+  "headlines_loadingSlow": {
+    "message": "讀取中，頭條服務回應較慢"
+  },
+  "headlines_slow": {
+    "message": "頭條服務回應較慢，仍在等待"
+  },
+  "headlines_failed": {
+    "message": "抓不到頭條，下拉再試"
+  },
+  "headlines_failedDesktop": {
+    "message": "抓不到頭條，按 F5 再試"
+  },
+  "headlines_updateFailed": {
+    "message": "抓不到新的頭條"
+  },
+  "headlines_ofRound": {
+    "message": "{time} 的頭條"
+  },
+  "headlines_updating": {
+    "message": "更新中"
+  },
+  "headlines_ofBoard": {
+    "message": "{board} 頭條"
+  },
+  "headlines_none": {
+    "message": "目前沒有頭條"
+  },
+  "headlines_showAll": {
+    "message": "顯示全部 {n} 篇"
+  },
+  "headlines_justNow": {
+    "message": "剛剛"
+  },
+  "headlines_minutesAgo": {
+    "message": "{n}分鐘前"
+  },
+  "headlines_hoursAgo": {
+    "message": "{n}小時前"
+  },
+  "headlines_daysAgo": {
+    "message": "{n}天前"
+  },
   "split_collapse": {
     "message": "收起"
   },
