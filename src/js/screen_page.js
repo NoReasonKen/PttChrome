@@ -1,5 +1,5 @@
-// A page of PTT's own screen over easy reading: the board entry screen (#292,
-// board_notes.js) over the article list, an article's ANSI animation (#300,
+// A page of PTT's own screen over easy reading: an animated board entry screen (#292,
+// board_movie.js) over the article list, an article's ANSI animation (#300,
 // article_movie.js) over the article. One controller, one page and one state
 // machine; what differs is the page's kind (a small table: the key that asks
 // PTT for the screen, its words, how its screens are judged) and what it holds
@@ -28,15 +28,16 @@
 // with a message (article_hold.js). The page asked for while another operation
 // runs is refused with a hint and sends nothing.
 //
-// A kind (board_notes.BOARD_NOTES, article_movie.ARTICLE_MOVIE):
+// A kind (board_movie.BOARD_MOVIE, article_movie.ARTICLE_MOVIE):
 //   source       the modal source and the screen copy's stack layer
 //   marker       the page carries data-<marker>-page (over_list_page.js)
-//   record       the reading record's feature (reading_record.RESTORE_TABLE)
+//   record       the reading record's feature (reading_record.RESTORE_TABLE), or null
 //   step         the command kind of the key asking PTT; leaving is step-leave
-//   keys         what asks PTT for the screen
+//   keys         what asks PTT for the screen; null when PTT shows it already
 //   words        i18n keys: title, unavailable, failed, busy, wait; screen:
 //                the screen's name in the refusal of typed text
-//   under        what the page holds underneath (LIST_UNDER, ARTICLE_UNDER)
+//   under        what the page holds underneath (board_movie.LIST_UNDER,
+//                article_movie.ARTICLE_UNDER)
 //   available(core)   whether the screen can be asked for now (besides the
 //                     controller being idle and nothing else on the wire)
 //   subtitle(core)    the App Bar's subtitle while the page shows, read as the
@@ -57,9 +58,9 @@
 //   send(core, step)       the key asking PTT; returns whether it went out
 //   continue(core, step)   one key of the way back; returns whether it went out
 //   back(core)             PTT shows what is held underneath again
-//   entryBack              whether that is PTT's answer to the asking key (the
-//                          list: a board without a screen); otherwise it is a
-//                          frame on the way (the article's own Home)
+//   entryBack              whether that is PTT's answer to the asking key;
+//                          otherwise it is a frame on the way (the article's
+//                          own Home)
 //   lost(core)             PTT shows neither the page's screen nor what it holds
 //   takeBack(core, end)    what is held takes PTT's frame back; end() ends the
 //                          reading record (its position restored), in the order
@@ -116,28 +117,13 @@ export function screenPageKeyBytes(e) {
   return keyEventToBytes(e);
 }
 
-// The article list held under the page (#292): the list's own held steps
-// (ListSession.beginScreenPage) let it go for the native excursion and keep
-// its rows and selection; resumeAfterHelp gives it the frame back.
-export const LIST_UNDER = Object.freeze({
-  begin: (core, kind) => recordFor(core).begin(kind.record),
-  send: (core, step) => {
-    core.listSession.beginScreenPage([step]);
-    return true;
-  },
-  continue: (core, step) => !!core.listSession?.continueUserQuery?.(step),
-  back: (core) => !!core.listSession?.showsHeldList?.(),
-  entryBack: true,
-  lost: () => false,
-  takeBack: (core, end) => {
-    core.listSession?.resumeAfterHelp?.(true);
-    end();
-  },
-  drop: (core, bm) => recordFor(core).end(bm, 'fail'),
-  hold: () => {},
-  pageClass: '',
-  over: 'list'
-});
+// A strategy's send and continue through the command queue.
+export function sendStep(core, step) {
+  if (!core.commandQueue) return false;
+  // A flushed key is as unanswered as a timed-out one.
+  core.commandQueue.enqueue({ ...step, onFlushed: () => step.onFail('flushed') });
+  return true;
+}
 
 export class ScreenPage {
   constructor(core, kind) {
@@ -243,16 +229,7 @@ export class ScreenPage {
       this._hint(i18n(kind.words.unavailable));
       return false;
     }
-    this._subtitle = kind.subtitle(core);
-    this._underAppBar = core._screenContext?.appBar || null;
-    this._bookmark = kind.under.begin(core, kind);
-    this.phase = 'asking';
-    // The system Back is the page's for the whole run (see _systemBack).
-    this._offBack = core.registerSheetDismiss ? core.registerSheetDismiss(() => this._systemBack()) : null;
-    // Terminal keys and taps stop until what is held is back: the screens
-    // under it are PTT's.
-    core.setModalOpen?.(kind.source, true);
-    core._refreshScreenContext?.();
+    this._begin();
     const sent = kind.under.send(core, {
       keys: kind.keys,
       kind: kind.step,
@@ -278,6 +255,22 @@ export class ScreenPage {
     });
     if (!sent) this._askFailed();
     return true;
+  }
+
+  // The run over what is on screen begins: that is held from here on.
+  _begin() {
+    const { core, kind } = this;
+    this._subtitle = kind.subtitle(core);
+    this._underAppBar = core._screenContext?.appBar || null;
+    // Before what is under it lets PTT's frames go: none of them is drawn there.
+    this.phase = 'asking';
+    this._bookmark = kind.under.begin(core, kind);
+    // The system Back is the page's for the whole run (see _systemBack).
+    this._offBack = core.registerSheetDismiss ? core.registerSheetDismiss(() => this._systemBack()) : null;
+    // Terminal keys and taps stop until what is held is back: the screens
+    // under it are PTT's.
+    core.setModalOpen?.(kind.source, true);
+    core._refreshScreenContext?.();
   }
 
   // PTT answered with a message that waits for a key (no page): the key goes

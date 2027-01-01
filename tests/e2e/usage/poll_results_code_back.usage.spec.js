@@ -1,5 +1,6 @@
 // Journey: read a board's poll results (投票結果) while PTT is slow, follow an article
-// code in them before they are read to their end, and go back out (#546).
+// code in them before they are read to their end, and go back out (#546); then the same
+// with the board's entry screen (進板畫面, #547), which is whole at once.
 //
 // What the reader must see:
 // - the results slide in as a page, its App Bar naming them and the board, and more of
@@ -9,11 +10,14 @@
 // - Back shows the page at once at the line it was left at, before PTT answers, and it
 //   goes on by itself;
 // - Back again shows the list at once, where it was, and a tap on a row there opens
-//   that article.
+//   that article;
+// - the entry screen does the same: its text as an article's, its code's article over
+//   it, Back to its line and Back to the list before PTT answers.
 const { test, expect } = require('./fixtures');
 const { androidBack, holdPtt, releasePtt, heldAnswers, quiet, setLatency, tapAt, watchFor, watched } = require('../helpers/phone_ptt');
+const notes = require('../helpers/notes_page');
 const {
-  PAGE, BOARD, bootAtList, listPlace, openFromMore, pageShown, pageRows, layout, place, readWhole, settled, swipePage, tapListCard
+  PAGE, BOARD, OTHER, bootAtList, listPlace, openFromMore, pageShown, pageRows, layout, place, readWhole, settled, swipePage, tapListCard
 } = require('../helpers/poll_page');
 const { expectBackShown } = require('./back_shown');
 const { articleBodyText } = require('./article_journeys');
@@ -24,8 +28,8 @@ const SLOW_MS = 700;
 // The article the first poll's comment names.
 const NAMED = 12;
 
-test('poll results on a slow line: a code opened while they come in, Back to them, Back to the list, a row opened', async ({ page }) => {
-  await bootAtList(page);
+test('poll results, then the entry screen, on a slow line: a code opened from each, Back to it, Back to the list, a row opened', async ({ page }) => {
+  await bootAtList(page, undefined, { topics: { entryScreen: notes.TEXT } });
   const list = await listPlace(page);
   const listTop = await page.evaluate(() => window.__readerSees().rows[0]);
   await setLatency(page, SLOW_MS);
@@ -81,4 +85,38 @@ test('poll results on a slow line: a code opened while they come in, Back to the
   await releasePtt(page);
   expect(await watched(page, 'row'), 'the row tapped opens').toBeLessThan(20000);
   await expect(page.locator('#mobileAppBar')).toContainText(`${BOARD} topic ${id}`);
+  await settled(page);
+  await quiet(page);
+  await androidBack(page);
+  await settled(page);
+  await quiet(page);
+
+  // The entry screen, and the article of the other board its second code names.
+  const left = await listPlace(page);
+  await notes.openFromMore(page);
+  await notes.pageShown(page);
+  const rule = (await notes.pageRows(page)).find(row => row.includes('The rules')).trim();
+  const line = await notes.place(page);
+  await watchFor(page, 'named', pageShows, { arg: articleBodyText(7), max: 20000 });
+  await notes.tapCode(page, 1);
+  expect(await watched(page, 'named'), `the article of ${OTHER} shows`).toBeLessThan(20000);
+  await settled(page);
+  await quiet(page);
+
+  await holdPtt(page);
+  await watchFor(page, 'notes', pageShows, { arg: rule, max: 10000 });
+  await androidBack(page);
+  expectBackShown(await watched(page, 'notes'), 'the entry screen shows at once');
+  expect(await notes.place(page)).toEqual(line);
+  await reviewShot(page, 'entry-screen-back-usage');
+  await watchFor(page, 'again', readerTopRowIs, { arg: listTop, max: 10000 });
+  await androidBack(page);
+  expectBackShown(await watched(page, 'again'), 'the list shows at once again');
+  await expect.poll(() => listPlace(page)).toEqual(left);
+  const next = id + 1;
+  await watchFor(page, 'next', pageShows, { arg: articleBodyText(next), max: 20000 });
+  await tapListCard(page, next);
+  await releasePtt(page);
+  expect(await watched(page, 'next'), 'the row tapped opens').toBeLessThan(20000);
+  await expect(page.locator('#mobileAppBar')).toContainText(`${BOARD} topic ${next}`);
 });

@@ -16,11 +16,13 @@ import { scrollToRow, topRow } from './stack_reading_layer';
 const MOUSE_INPUT = ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'];
 
 // The last line of a page being read: why it stopped, that it goes on, or nothing
-// once it is whole. A silent PTT is told in an article's words.
+// once it is whole, whatever PTT did after its last page. A silent PTT is told in an
+// article's words.
 export function endLineText({ complete, stopped }) {
+  if (complete && stopped !== 'changed') return '';
   if (stopped === 'silent') return i18n('reading_stopped');
   if (stopped) return i18n(`localPage_${stopped}`);
-  return complete ? '' : i18n('localPage_reading');
+  return i18n('localPage_reading');
 }
 
 // The reading keys the page takes: how far each scrolls, and whether it leaves the
@@ -166,17 +168,18 @@ export class LocalPageView {
     return rows.every((row, i) => !this.rows[i] || rowToText(row) === rowToText(this.rows[i]));
   }
 
-  // The rows read so far, without PTT's blank rows after the end, over the last
-  // line `state` ({ complete, stopped }, PageReading) calls for. Rows read on are
+  // The rows read so far, without PTT's blank rows after the end once they are the
+  // `whole` page, over the last line `state` ({ complete, stopped }, PageReading)
+  // calls for: a refresh of a whole page reads on under it. Rows read on are
   // added below, so the reader's place stays; another text starts at its top.
   draw(rows, state) {
     const endText = endLineText(state);
-    const { complete } = state;
-    if (rows === this._read && complete === this._complete && endText === this.endText) return;
+    const { whole } = state;
+    if (rows === this._read && whole === this._whole && endText === this.endText) return;
     const another = !this.starts(rows);
     this._read = rows;
-    this._complete = complete;
-    this.rows = complete ? rows.slice(0, rows.findLastIndex(row => rowToText(row).trim()) + 1) : rows;
+    this._whole = whole;
+    this.rows = whole ? rows.slice(0, rows.findLastIndex(row => rowToText(row).trim()) + 1) : rows;
     this.endText = endText;
     if (this.shown) this._render();
     if (!another) return;

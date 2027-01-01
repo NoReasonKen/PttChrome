@@ -317,6 +317,12 @@ export const en_US = {
   "boardNotes_wait": {
     "message": "The board entry screen is still being drawn; leave it in a moment"
   },
+  "boardNotes_none": {
+    "message": "This board has no entry screen"
+  },
+  "boardNotes_animated": {
+    "message": "The board entry screen is an animation now; go back to the list and open it again to play it"
+  },
   "articleMovie_title": {
     "message": "Play animation"
   },

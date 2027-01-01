@@ -14,6 +14,12 @@
 // The reading is what a page over a list answers input_page's screen pages with
 // (`over`, `holding`), so easy reading reads nothing of PTT's screens meanwhile.
 //
+// A text PTT shows on one screen of its own, without the pager (the board entry
+// screen, board_notes.js), is read by the same loop: the kind of page gives its own
+// readScreen as `reads`, which adds two kinds of screen:
+//   'whole'  all there is of the text: taken, and PTT gets the key it waits for at once
+//   'movie'  an animation in the text's place: only left, with the screens after it
+//
 // Only one key is ever in flight. There is no timer or time limit here: the port says
 // when PTT is silent (in the app, command_queue over ptt_line). Space and → are never
 // sent to the pager, and PageDown never at 100%: at the end PTT leaves on the first two
@@ -57,6 +63,9 @@ export function readScreen(facts) {
 const signatureOf = facts =>
   facts.status ? statusSignature(facts.status) : lastRowOf(facts);
 
+// What the key that leaves a screen shown in the pager is, and any other's own key.
+const leaveKey = ({ kind, key }) => (kind === 'page' || kind === 'end' ? KEY_LEFT : key);
+
 const sizeOf = facts => ({ rows: facts.rowTexts.length, cols: facts.rows[0].length });
 
 const textOf = row => (row ? rowToText(row).replace(/\s+$/, '') : '');
@@ -68,16 +77,19 @@ export class PageReading {
    * @param {{ rows, endLine, sig, size }} [options.held] what an earlier reading of
    *   the same text holds, to read on from
    * @param {string} [options.askKeys] the keys that ask PTT for the text
+   * @param {Function} [options.reads] what PTT's screens are to this text (readScreen)
    */
-  constructor(port, { held = null, askKeys = 'R' } = {}) {
+  constructor(port, { held = null, askKeys = 'R', reads = readScreen } = {}) {
     this._port = port;
     this._askKeys = askKeys;
+    this._reads = reads;
     const { rows, endLine, sig, size } = held || NOTHING;
     this._state = { rows, endLine, sig, size, phase: 'idle', stopped: null };
     this._complete = false;
     this._busy = false; // a key is in flight, or its answer is being handled
     this._away = false; // PTT was given the text to read and not seen home since
     this._yielded = false; // giveWay(): no further page until pull() or readOn()
+    this._passing = false; // an animation took the text's place: what follows is its own
     this._waiting = []; // giveWay() callbacks
     this._verifying = false; // asked again: the first page must match the rows held
     this._fresh = null; // a reading from the top that has not passed the rows held
@@ -95,7 +107,7 @@ export class PageReading {
 
   // PTT's answer to askKeys, sent by the caller.
   opened(facts) {
-    const { kind } = readScreen(facts);
+    const { kind } = this._reads(facts);
     if (!this._busy) {
       this._state.phase = 'reading';
       this._take(facts);
@@ -110,11 +122,11 @@ export class PageReading {
     if (this._busy) return;
     if (this._port.home()) return this._arrive();
     const facts = this._port.screen();
-    const { kind, key } = readScreen(facts);
-    if (kind === 'unknown') return this._stop('unexpected');
-    if (kind === 'question') return this._send(key, 'question', facts);
-    // The pager is left with ←, whatever it would be sent to read on.
-    this._leave(facts, kind === 'page' || kind === 'end' ? KEY_LEFT : key);
+    const read = this._reads(facts);
+    if (read.kind === 'unknown') return this._stop('unexpected');
+    if (read.kind === 'question') return this._send(read.key, 'question', facts);
+    if (read.kind === 'movie') this._passing = true;
+    this._leave(facts, leaveKey(read));
   }
 
   // Ask for the text again from the rest page and go on after the rows held.
@@ -141,7 +153,7 @@ export class PageReading {
     // may be on the way, and a second PageDown would go one page past it: ask for
     // the line where the rows held end, where that answer starts too.
     if (stopped === 'silent' && !this._complete && rows.length && endLine != null &&
-        readScreen(facts).kind === 'page' && signatureOf(facts) === sig) {
+        this._reads(facts).kind === 'page' && signatureOf(facts) === sig) {
       this._busy = true;
       this._away = true;
       this._port.changed(this);
@@ -152,6 +164,7 @@ export class PageReading {
 
   _resume() {
     this._yielded = false;
+    this._passing = false;
     this._healedAt = null;
     this._state.stopped = null;
   }
@@ -160,17 +173,28 @@ export class PageReading {
   _take(facts) {
     this._busy = true;
     this._away = true;
-    const { kind, key } = readScreen(facts);
+    const { kind, key } = this._reads(facts);
     if (kind === 'unknown') return this._stop('unexpected');
     if (kind === 'question') return this._send(key, 'question', facts);
-    if (kind === 'notice' || kind === 'pause') {
+    if (kind === 'movie') this._passing = true;
+    if (kind === 'whole' && !this._passing) return this._takeWhole(facts, key);
+    if (['notice', 'pause', 'movie', 'whole'].includes(kind)) {
       // Nothing to read where something was read before: the text is gone.
-      if (this._state.rows.length) this._state.stopped = 'changed';
+      if (this._state.rows.length && !this._complete) this._state.stopped = 'changed';
       return this._leave(facts, key);
     }
     if (this._verifying && !this._yielded) return this._verify(facts, kind);
     if (this._verifying) return this._leave(facts);
     this._join(facts, kind);
+  }
+
+  // All there is of the text, on PTT's one screen of it.
+  _takeWhole(facts, key) {
+    const { rows, endLine, sig } = joinPage(NOTHING, facts);
+    Object.assign(this._state, { rows, endLine, sig, size: sizeOf(facts) });
+    this._complete = true;
+    this._port.changed(this);
+    this._leave(facts, key);
   }
 
   // The first page of a text asked for again against the rows held. Rows shown are
@@ -251,10 +275,16 @@ export class PageReading {
     this._send(key, 'leave', facts);
   }
 
+  // What tells an answer from the screen a key was sent on. An animation draws frame
+  // after frame: none of them answers the key that stops it.
+  _mark(facts) {
+    return this._reads(facts).kind === 'movie' ? 'movie' : signatureOf(facts);
+  }
+
   _send(keys, name, on, resent = false) {
     this._busy = true;
     this._away = true;
-    const from = signatureOf(on);
+    const from = this._mark(on);
     const asking = name === 'ask';
     const seeking = name === 'seek';
     this._port.send(
@@ -263,7 +293,8 @@ export class PageReading {
         name: `page-reading-${name}`,
         expect: facts =>
           (!asking && this._port.home()) ||
-          (facts.complete && signatureOf(facts) !== from &&
+          // A question's cursor is in its field, not where a whole screen parks it.
+          ((facts.complete || this._reads(facts).kind !== 'unknown') && this._mark(facts) !== from &&
             // After `:N` a status row without line numbers cannot be checked: wait.
             !(seeking && facts.status && facts.status.rowsUnknown))
       },

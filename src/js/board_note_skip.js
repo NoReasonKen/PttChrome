@@ -27,8 +27,9 @@
 //    `q`／Ctrl-C 永遠不可遮罩（pmore.c:3871-3887）⇒ 動畫一律送 `q`。
 //    播完才按（自然結束 retval 0）就是 pressanykey，同樣吃掉一鍵 ⇒ 兩種競態都無害。
 // 4. 非動畫的公告：一頁以內 pmore 畫完就自動離開 → pressanykey（vtuikit.c:445，
-//    任何真按鍵；Ctrl-L 不算，所以用空白）。多頁的 PMORE_AUTO_EXIT 不畫 footer
-//    prompt（末列空白、游標停末列，classifyListScreen 判 'prompt'）；有 footer 的
+//    任何真按鍵；Ctrl-L 不算，所以用空白）。現行 pttbbs 的
+//    公告再長也只畫第一頁就離開（PMORE_AUTOEXIT_FIRSTPAGE）；舊版 server 的多頁公告
+//    停在 pmore，不畫 footer prompt（末列空白、游標停末列，classifyListScreen 判 'prompt'）；有 footer 的
 //    形狀判 'article'。兩者送 ←（離開 pmore，接著 pressanykey 再收一鍵）——
 //    與 aid_navigation._enqueueEnterBoardDismiss 同一組事實（live 驗過）。
 // 5. A board with a running poll asks its poll question in place of the
@@ -88,6 +89,10 @@ export const MAX_ROUNDS = 4;
 // pmore.c:163-169 的三種動畫 footer。「暫停播放動畫，請按任意鍵繼續或 q 中斷」也含
 // 「請按任意鍵繼續」——但那裡按任意鍵是**繼續播**，所以動畫判定必須排在 pressanykey 前。
 const MOVIE_FOOTER_RE = /動畫播放中|暫停播放動畫/;
+
+// Whether `row`, PTT's last, is pmore's footer of a movie.
+export const isMovieFooter = row => MOVIE_FOOTER_RE.test(row);
+
 // pressanykey（vtuikit.h:61 VMSG_PAUSE）。vmsg 帶訊息的「[按任意鍵繼續]」沒有「請」
 // ⇒ 不命中：進板失敗的 vmsg（「您沒有進入此看板的權限！」）要留給使用者看。
 const PRESS_ANY_KEY_RE = /請按任意鍵繼續|請按 空白鍵 繼續/;
@@ -174,7 +179,7 @@ export function boardNoteDecision(facts) {
     kind = cls.kind;
     boardName = cls.boardName;
   }
-  if (MOVIE_FOOTER_RE.test(last))
+  if (isMovieFooter(last))
     return { action: 'skip', key: KEY_MOVIE_BREAK, shape: 'movie' };
   // 落地只認 row 0 的標題，**不認 kind 'menu'**：那個分類也吃「底列是主選單 footer」
   // （parseListRow），而 do_select 只清 row 0/1 ⇒ 板名回顯那一幀（prompt 疊在主選單上）
@@ -193,7 +198,7 @@ export function boardNoteDecision(facts) {
   if (/\[按任意鍵繼續\]\s*$/.test(last) && parseVmsgText(last)) return { action: 'message' };
   if (kind === 'article')
     return { action: 'skip', key: KEY_LEFT, shape: 'pager' };
-  // PMORE_AUTO_EXIT 多頁公告：末列空白、游標停末列。row 0 有《板名》＝文章列表半繪，
+  // 舊版 server 的 PMORE_AUTO_EXIT 多頁公告：末列空白、游標停末列。row 0 有《板名》＝文章列表半繪，
   // 不是公告 —— 那裡送 ← 會離板。
   if (kind === 'prompt' && !last.trim() && boardName == null)
     return { action: 'skip', key: KEY_LEFT, shape: 'pager' };

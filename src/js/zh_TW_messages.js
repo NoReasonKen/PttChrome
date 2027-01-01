@@ -333,6 +333,12 @@
   "boardNotes_wait": {
     "message": "進板畫面還沒畫完，請稍候再離開"
   },
+  "boardNotes_none": {
+    "message": "本看板尚無進板畫面"
+  },
+  "boardNotes_animated": {
+    "message": "進板畫面換成動畫了，返回列表再開啟就會播放"
+  },
   "articleMovie_title": {
     "message": "播放動畫"
   },

@@ -1,4 +1,5 @@
 src/js/article_movie.js
+src/js/board_movie.js
 src/js/board_notes.js
 src/js/input_page.js
 src/js/local_page.js
@@ -13,7 +14,9 @@ src/js/user_query.js
 
 tests/e2e/offline/mobile_article_movie.offline.spec.js
 tests/e2e/offline/mobile_author_query.offline.spec.js
+tests/e2e/offline/mobile_board_movie.offline.spec.js
 tests/e2e/offline/mobile_board_notes.offline.spec.js
+tests/e2e/offline/mobile_board_notes_stack.offline.spec.js
 tests/e2e/offline/mobile_link_over_page.offline.spec.js
 tests/e2e/offline/mobile_over_list_app_bar.offline.spec.js
 tests/e2e/offline/mobile_poll_results.offline.spec.js

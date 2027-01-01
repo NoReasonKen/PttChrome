@@ -2,9 +2,9 @@
 // has let go (#560).
 //
 // Some pages over easy reading are drawn from a PTT screen that waits for a
-// key: 進板畫面, 投票結果, 動畫 (screen_page.js), 查詢使用者／查詢作者
-// (user_query.js), PTT's help (help_menu.js); 看板資訊, 文章資訊 and 我在哪 hold
-// it while PTT is asked, and a board's entry screens and poll question while
+// key: 動畫 and an animated 進板畫面 (screen_page.js), 查詢使用者／查詢作者
+// (user_query.js), PTT's help (help_menu.js); 進板畫面, 投票結果 (local_page.js),
+// 看板資訊, 文章資訊 and 我在哪 hold it while PTT is asked, and a board's entry screens and poll question while
 // the app answers them (board_note_skip.js). Whatever starts a run of keys
 // from outside such a page (a link handed to the app) asks here first: its
 // keys would land on the page's screen, and its flush of the command queue

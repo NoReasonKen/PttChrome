@@ -628,8 +628,8 @@ span.listCard[data-gem-dir] .listCardTitleText::before {
   color: #888888;
 }
 
-/* The page of PTT's own screen (js/screen_page.js: the board entry screen,
-   #292; an article's animation, #300): PTT's own 80-column screen, a copy
+/* The page of PTT's own screen (js/screen_page.js: an animated board entry
+   screen, #292; an article's animation, #300): PTT's own 80-column screen, a copy
    drawn by the shared renderer, stacked over the article list or the article
    as the user query page is. The copy (.screenPageScreen, a `.main` marked
    data-stack-layer) gets its cell size and width inline; it scrolls when the

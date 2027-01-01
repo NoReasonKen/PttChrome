@@ -11,8 +11,9 @@
 // (deep_link_entry.js#serveHandoff).
 //
 // Back from the linked article shows the list or the article the page was
-// opened over. 投票結果 is a layer of the page stack itself (#546), so Back shows it
-// first; until the others are (#547, #553), they are not shown again.
+// opened over. 投票結果 and a still 進板畫面 are layers of the page stack themselves
+// (#546, #547), so Back shows them first; until the others are (#547, #553), they are
+// not shown again.
 //
 // PTT is the controlled one of helpers/article_shortcut_search.js or
 // helpers/phone_ptt.js.

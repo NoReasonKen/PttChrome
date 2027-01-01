@@ -1,6 +1,6 @@
 // A page of its own over easy reading: the user query page (#199,
 // user_query.js) over the user list, and the page of PTT's own screen
-// (screen_page.js) over the article list (the board entry screen, #292) or
+// (screen_page.js) over the article list (an animated board entry screen, #292) or
 // the article (its animation, #300). What is under it stays on screen, held,
 // and shows at once when the page leaves.
 //

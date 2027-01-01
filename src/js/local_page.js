@@ -1,5 +1,5 @@
-// A page the app holds by itself (#546): a text PTT shows in its pager over an
-// article list, read page after page into one page of reading, while PTT itself goes
+// A page the app holds by itself (#546): a text PTT shows over an article list, in its
+// pager or on one screen (#547), read into one page of reading, while PTT itself goes
 // back to the list. It is a page of the stack like an article: it shows at once when
 // a Back reveals it, and nothing of it waits for PTT.
 //
@@ -27,6 +27,10 @@
 //   words       i18n keys: title, unavailable, failed, busy; screen: the page's name
 //               in the refusal of typed text
 //   available(core)   whether the text can be asked for from what is shown
+//   readScreen(facts, board)   optional: what PTT's screens are to this text and the key
+//               each waits for, where it is not its pager's (page_reading.js)
+//   play(core, { board, selectMode })   with a readScreen that knows a 'movie': the
+//               page of PTT's own screen that shows it instead, from its first frame
 import { flushSync } from 'react-dom';
 import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
@@ -181,7 +185,7 @@ export class LocalPage {
       probe: false,
       expect: () => {
         const facts = this._screen();
-        return readScreen(facts).kind !== 'unknown' && facts;
+        return this._reads(facts, opened).kind !== 'unknown' && facts;
       },
       onDone: facts => this._answered(asked, facts),
       onFail: () => this._askFailed(asked),
@@ -194,8 +198,13 @@ export class LocalPage {
   _answered(asked, facts) {
     if (this._asked !== asked) return;
     asked.answered = true;
-    if (asked.owner.abandoned) this._bringLeft(asked);
-    else asked.opened.reading.opened(facts);
+    const { opened } = asked;
+    if (asked.owner.abandoned) return this._bringLeft(asked);
+    if (this._reads(facts, opened).kind !== 'movie') return opened.reading.opened(facts);
+    // Known from its first frame: it never is a page of text that changes its nature.
+    this._askEnded(asked);
+    this.core.articleGestures?.dropPendingLayer?.();
+    this.doc.play(this.core, { board: opened.board, selectMode: opened.selectMode });
   }
 
   // The reader left before a page showed: none comes, and PTT gets no key but those
@@ -248,8 +257,12 @@ export class LocalPage {
 
   _screen() {
     const { buf } = this.core;
-    const { rowTexts } = screenFacts(buf);
-    return { ...pagerScreen(buf), rowTexts };
+    const { rowTexts, curY } = screenFacts(buf);
+    return { ...pagerScreen(buf), rowTexts, curY };
+  }
+
+  _reads(facts, { board }) {
+    return this.doc.readScreen ? this.doc.readScreen(facts, board) : readScreen(facts);
   }
 
   // A reading of `opened`'s text. Its keys go through the command queue, whose line
@@ -268,15 +281,16 @@ export class LocalPage {
         onDone: done, onFail: fail, onFlushed: () => fail('flushed')
       }),
       changed: () => this._readingChanged(opened, reading)
-    }, { askKeys: this.doc.keys });
+    }, { askKeys: this.doc.keys, reads: facts => this._reads(facts, opened) });
     return reading;
   }
 
   _readingChanged(opened, reading) {
     const { rows, phase, stopped } = reading.state;
     if (stopped === 'unexpected') this._reportScreen();
-    // PTT's sentence instead of the text, before the key it waits for goes out.
-    if (!rows.length && phase === 'leaving') opened.sentence = readScreen(this._screen()).text || null;
+    // The sentence instead of the text, before the key PTT waits for goes out. The
+    // first one says what came in its place; screens after it are on the way back.
+    if (!rows.length && phase === 'leaving') opened.sentence ||= this._reads(this._screen(), opened).text || null;
     const asked = this._asked?.opened === opened ? this._asked : null;
     if (asked) {
       if (asked.owner.abandoned) return;
@@ -294,8 +308,9 @@ export class LocalPage {
   }
 
   _draw(opened) {
-    const now = opened.next || opened.reading;
-    opened.page.draw(opened.reading.state.rows, { complete: now.complete, stopped: now.state.stopped });
+    const { reading } = opened;
+    const now = opened.next || reading;
+    opened.page.draw(reading.state.rows, { whole: reading.complete, complete: now.complete, stopped: now.state.stopped });
   }
 
   // What a refresh asked for again has come this far. The page shows it once it holds
@@ -358,7 +373,7 @@ export class LocalPage {
       const now = opened.next || opened.reading;
       const again = now.complete || now.state.stopped === 'changed';
       const go = again ? () => this._askAgain(opened) : () => now.pull();
-      if (now.atHome || (!again && this._showsOwnScreen())) return go();
+      if (now.atHome || (!again && this._showsOwnScreen(opened))) return go();
       if (!again && !now.state.stopped) return; // being read
       this.goHome(({ ok }) => {
         if (this._shown !== opened) return;
@@ -382,8 +397,8 @@ export class LocalPage {
     });
   }
 
-  _showsOwnScreen() {
-    return readScreen(this._screen()).kind !== 'unknown';
+  _showsOwnScreen(opened) {
+    return this._reads(this._screen(), opened).kind !== 'unknown';
   }
 
   // Bring PTT to the list the page was asked from: done({ ok }). On it already, no
@@ -403,7 +418,7 @@ export class LocalPage {
         if (!core.aidNavigation?.startBring(articleListAddress(opened.board), end)) done({ ok: false });
       };
       if (core.listSession.standsOn(opened)) return done({ ok: true });
-      if (!this._showsOwnScreen()) return route();
+      if (!this._showsOwnScreen(opened)) return route();
       now.giveWay(({ on }) => {
         if (on === 'left') return done({ ok: true });
         // An open the reader waits for ends with the silence, no second wait after it.

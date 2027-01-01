@@ -258,7 +258,7 @@ export function mobileTermGeometry({ width, height, dpr, surface, fontPx }) {
 // The cell height (chh) that fits PTT's 80 columns and `rows` rows in a box of
 // width × height px, floored to whole device pixels: the grid's scaled-to-fit
 // size. A null width leaves the columns out; `maxPx` caps the cell.
-// Also sizes the board entry screen page's copy of PTT's screen (#292).
+// Also sizes an animated board entry screen page's copy of PTT's screen (#292).
 export function gridCellPx({ width, height, rows, dpr, maxPx = Infinity }) {
   const byWidth = width == null ? Infinity : (2 * (width - 10)) / TERM_COLS;
   const byHeight = (height - 10) / rows;

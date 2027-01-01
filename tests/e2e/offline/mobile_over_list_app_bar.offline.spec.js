@@ -153,11 +153,16 @@ test('the same, begun on the strip the page has yet to cover', async ({ page }) 
   expect(await surface(page)).toBe('list');
 });
 
-// 投票結果 takes no tap; 進板畫面 waits for any key, and a tap on it is one.
-for (const [name, leaves] of [['投票結果', false], ['進板畫面', true]]) {
+// 投票結果 takes no tap; an animated 進板畫面 that has ended waits for any key, and a
+// tap on it is one.
+for (const [name, leaves] of [['投票結果', false], ['動畫進板畫面', true]]) {
   for (const where of ['on the page', 'on the strip it has yet to cover']) {
     test(`${name}: a tap ${where}, still sliding back, is on that page`, async ({ page }) => {
       const bars = await openPage(page, name);
+      if (leaves) {
+        await page.evaluate(() => { window.__shortcutServer.state.notesFrames = 0; });
+        await expect(page.locator(bars.over.shown)).toContainText('請按任意鍵繼續');
+      }
       const at = await returning(page, bars);
       const sent = await page.evaluate(() => window.__gestureSent.length);
       await page.touchscreen.tap(where === 'on the page' ? 300 : Math.round(at / 2), Y);

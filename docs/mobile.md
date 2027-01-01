@@ -67,7 +67,7 @@ Horizontal article gestures are an easy-reading behaviour and apply only to mobi
     | 信件 pager | （空） | 回信 y | 同上 |
     | 文章列表（非輸入欄） | 搜尋 | 發文 Ctrl+P（`{key:'p',altKey}` Alt remap，避開瀏覽器列印；列表好讀開著時 Alt+字母＝Ctrl+字母會被拒絕並提示，等發文有好讀入口前要先關好讀） | 同上 |
     | 看板列表／主功能表 | 搜尋 | （空） | 同上 |
-    | App 自己拿著的頁面（投票結果，`local_page.js`） | （空） | （空） | 同上（「到底」照頁面自己收不收 End：`scrollsBy`） |
+    | App 自己拿著的頁面（投票結果、進板畫面，`local_page.js`） | （空） | （空） | 同上（「到底」照頁面自己收不收 End：`scrollsBy`） |
     | 其他 | 搜尋（`availableSearchKinds` 非空）或空 | （空） | 同上（重整／到底反灰） |
 
     重整＝`screenRefresh.refresh('toolbar')`，顯示與否和桌機 F5 同一個判準（`screen_refresh.refreshTargetFromFacts`）；
@@ -122,7 +122,7 @@ Horizontal article gestures are an easy-reading behaviour and apply only to mobi
   - **黏滯 Ctrl**：`App.mobileCtrlArmed`（唯一寫入點 `setMobileCtrlArmed`，經 `onMobileChange` 第 4 參數亮燈）。
     下一個鍵一律經 `mobile_layout.takeStickyCtrl`（單按修飾鍵、已帶修飾鍵的鍵、輸入法的 keydown 不算），在每個入口的分派之前：
     term_view `onKeyDown`、`onTextInput`（軟鍵盤字走 input 事件）、`sendKeyAsUser`（列表上方的頁面之前），
-    以及列表上方頁面的 window keydown（`over_list_page.js`，實體鍵盤／送真 keydown 的軟鍵盤；查詢頁與進板畫面共用）→
+    以及列表上方頁面的 window keydown（`over_list_page.js`，實體鍵盤／送真 keydown 的軟鍵盤；查詢頁與動畫共用）→
     `mobile_layout.mobileCtrlKey`：字母走 **Alt remap**（`altKey`；byte 同 Ctrl，但繞過 Ctrl+A/C/V 的全選／複製／貼上），
     `@[\]^_?` 走 `ctrlKey`，其他字元解除不轉。用一次就解除。守護 `mobile_ctrl.test.js`。
 - `index.html` viewport **不鎖** `user-scalable`（原生雙指縮放是後援）。
@@ -280,7 +280,7 @@ Horizontal article gestures are an easy-reading behaviour and apply only to mobi
 ### Drawing blocks (`js/drawing_block.js`, #295)
 
 Owner decision: a drawing in the phone's article is shrunk to the screen width, not wrapped. Its rows are drawn on PTT's
-80-column grid with the terminal's font face, at a cell that fits 80 columns in the page width (as the board entry screen,
+80-column grid with the terminal's font face, at a cell that fits 80 columns in the page width (as an animated board entry screen,
 `mobile_layout.gridCellPx`, #292). Prose, long URLs and comments keep wrapping at the reading size.
 
 - The rule, `drawingBlocks(lines, fitCols, { from, to, skip })` (pure, unit `drawing_block.test.js`), errs towards leaving

@@ -46,8 +46,9 @@ export function serializedOpHint(core) {
   if (core.postInfo?.busy) return i18n('postInfo_busy');
   // Board information (board_info.js, #288): PTT's pages and the way back.
   if (core.boardInfo?.busy) return i18n('boardInfo_busy');
-  // The board entry screen (board_notes.js, #292): `b`, its page, the way back.
-  if (core.boardNotes?.busy) return i18n('boardNotes_busy');
+  // The board entry screen (board_notes.js, #292): `b`, and the page an animated one
+  // plays on (board_movie.js) with its way back.
+  if (core.boardNotes?.busy || core.boardMovie?.busy) return i18n('boardNotes_busy');
   // The poll results (poll_results.js, #301): `R`, its page, the way back.
   if (core.pollResults?.busy) return i18n('pollResults_busy');
   // An article's animation (article_movie.js, #300): `p`, its page, the way back.
