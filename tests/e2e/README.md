@@ -102,6 +102,7 @@ preflight 只管「連得到 PTT」；**帳密送出之後**卡住是另一回�
 | `正在檢查帳號與密碼...`（`server-verifying`） | **PTT 端驗證慢，非本專案 code 問題**。logind `auth_start()` 畫完這行就**同步**跑 `auth_user_challenge()`，期間不吐畫面也不吃鍵盤 ⇒ client 只能等 |
 | `密碼正確！ 開始登入系統...`（`server-starting`） | **PTT 端交接／配位慢**。logind 已 `start_service()` 交給 mbbsd 等 ack（server 端 `ACK_TIMEOUT_SEC` = 5 分）；mbbsd `multi_user_check()` 另有數秒隨機 sleep |
 | `請改用網頁版`（`guest-closed`） | **PTT 已關閉 guest 登入**（2026 年 11 月），非本專案 code 問題 ⇒ 設 `PTT_USER`/`PTT_PASS` |
+| `密碼錯誤次數過多，帳號暫時鎖定`（`account-locked`） | **PTT 把帳號暫時鎖住了**，非本專案 code 問題 ⇒ 確認 `PTT_PASS` 正確，過一段時間再重跑；馬上重跑沒有用 |
 | `部份系統正在維護中` / `帳號系統維護中` / `系統過載` / `人數過多` / `已達上限` | PTT 端容量或維護狀態，非本專案 code 問題 |
 | `connected=false` | 連線在登入途中被關掉 |
 | `phase=unknown` | PTT 出現沒見過的提示頁 ⇒ **這才是要動 code 的情況**：把它加進 `classifyLoginScreen` 並補 unit 測試 |

@@ -24,6 +24,8 @@ const STARTING = `${PROMPT}\n密碼正確！ 開始登入系統...`;
 const MAIN_MENU = '【主功能表】 (C)類別 (F)分類 ...';
 // logind.c#draw_reject_free_userid：打 guest 之後畫在第 24 行，prompt 還留在上面，約 15 秒後斷線。
 const GUEST_CLOSED = `${PROMPT}\n 請改用網頁版 https://www.ptt.cc/bbs/index.html `;
+// logind.c#ACCOUNT_LOCKED_MSG：連續密碼錯誤過多，畫完之後又回到登入 prompt。
+const ACCOUNT_LOCKED = `${PROMPT}\n密碼錯誤次數過多，帳號暫時鎖定，請稍後再試。`;
 
 // 把「一連串畫面」餵進 reducer，回傳每一輪的決策，模擬 login() 的輪詢迴圈。
 function drive(steps, opts = {}) {
@@ -54,6 +56,7 @@ describe('classifyLoginScreen', () => {
     ['您想刪除其他重複登入的連線嗎？[Y/n]', 'confirm-no'],
     ['請按任意鍵繼續', 'any-key'],
     [GUEST_CLOSED, 'guest-closed'],
+    [ACCOUNT_LOCKED, 'account-locked'],
     ['抱歉，部份系統正在維護中，請稍候再試。', 'maintenance'],
     ['帳號系統維護中，暫時無法登入，請稍後再試。', 'maintenance'],
     [' 系統過載, 請稍後再來... ', 'overloaded'],
@@ -264,6 +267,17 @@ describe('既有分支的行為不變', () => {
       expect(last.message).toContain('非本專案 code 問題');
       expect(last.message).toContain('PTT_USER');
       expect(last.message).toContain('PTT_PASS');
+      expect(last.message).not.toContain('WebSocket');
+    }
+  );
+
+  test.each([true, false])(
+    'PTT 密碼錯誤次數過多（帳號被鎖）→ 明講帳號被 PTT 暫時鎖定、非本專案 code（connected=%s 也不可誤報成斷線）',
+    (connected) => {
+      const { last } = drive([{ screen: ACCOUNT_LOCKED, at: 1000, connected }]);
+      expect(last.action).toBe('fail');
+      expect(last.message).toContain('帳號被 PTT 暫時鎖定');
+      expect(last.message).toContain('非本專案 code 問題');
       expect(last.message).not.toContain('WebSocket');
     }
   );

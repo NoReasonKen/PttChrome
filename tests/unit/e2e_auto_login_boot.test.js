@@ -30,6 +30,7 @@ const THROTTLED = "登入太頻繁, 為避免系統負荷過重, 請稍後再試
 const VERIFYING = "正在檢查帳號與密碼...";
 const BAD_PASSWORD = "密碼不對喔！請重新輸入。";
 const OVERLOADED = " 系統過載, 請稍後再來... ";
+const ACCOUNT_LOCKED = "密碼錯誤次數過多，帳號暫時鎖定，請稍後再試。";
 
 // 假 page：evaluate 直接呼叫傳進來的閉包，window/document 由這裡供應。
 // screens 是「每次 readScreen 依序吐什麼」，用完停在最後一格。
@@ -149,6 +150,12 @@ describe("autoLoginBoot：一輪一次登入的開機", () => {
   test("帳密錯：終局，立刻丟結論而不是空等到逾時", async () => {
     const page = makePage([BAD_PASSWORD]);
     await expect(autoLoginBoot(page)).rejects.toThrow(/帳密錯誤/);
+    expect(page.calls.goto).toBe(1);
+  });
+
+  test("帳號被鎖（密碼錯誤次數過多）：終局，立刻丟結論而不是空等到逾時", async () => {
+    const page = makePage([ACCOUNT_LOCKED]);
+    await expect(autoLoginBoot(page)).rejects.toThrow(/帳號被 PTT 暫時鎖定/);
     expect(page.calls.goto).toBe(1);
   });
 
