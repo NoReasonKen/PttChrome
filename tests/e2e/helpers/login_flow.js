@@ -13,7 +13,7 @@
 //   daemon/logind/logind.c  PASSWD_CHECK_MSG /AUTH_SUCCESS_MSG / FREEAUTH_SUCCESS_MSG /
 //                           AUTH_FAIL_MSG(ERR_PASSWD) / TFA_PROMPT_MSG / TFA_FAIL_MSG /
 //                           SERVICE_FAIL_MSG / PERSON_FAIL_MSG / OVERLOAD_CPU_MSG / OVERLOAD_USER_MSG /
-//                           REDIRECT_GUEST_MSG / REJECT_FREE_UID_MSG
+//                           REDIRECT_GUEST_MSG / REJECT_FREE_UID_MSG / ACCOUNT_LOCKED_MSG
 //   mbbsd/talk.c            「登入太頻繁, 為避免系統負荷過重, 請稍後再試」
 //   mbbsd/mbbsd.c           「您想刪除其他重複登入的連線嗎？」
 //
@@ -87,6 +87,8 @@ function classifyLoginScreen(screen) {
   if (s.includes('部份系統正在維護中') || s.includes('帳號系統維護中')) return 'maintenance';
   if (s.includes('密碼不對') || s.includes('無法登入') || s.includes('密碼或代號錯誤'))
     return 'bad-credentials';
+  // 連續密碼錯誤過多，logind 畫完後又回到 prompt（ACCOUNT_LOCKED_MSG）。
+  if (s.includes('密碼錯誤次數過多')) return 'account-locked';
   // PTT 2026 年 11 月關閉 guest 登入：logind 在第 24 行畫 REDIRECT_GUEST_MSG，約 15 秒後斷線。
   if (s.includes('請改用網頁版')) return 'guest-closed';
   // 以下兩個是 PTT 端的容量狀態（logind 畫完就關連線），原本沒有分支 ⇒
@@ -307,6 +309,16 @@ function decideLoginAction(input) {
 
     case 'bad-credentials':
       return fail(state, withScreen('登入失敗（帳密錯誤）', screen));
+
+    case 'account-locked':
+      return fail(
+        state,
+        withScreen(
+          '結論：**帳號被 PTT 暫時鎖定**（密碼錯誤次數過多，logind 的 ACCOUNT_LOCKED_MSG），非本專案 code 問題。\n' +
+            '先確認 PTT_PASS 是否正確，過一段時間再重跑；馬上重跑沒有用。',
+          screen
+        )
+      );
 
     case 'guest-closed':
       return fail(
