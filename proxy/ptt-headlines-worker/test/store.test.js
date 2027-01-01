@@ -4,10 +4,10 @@
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { tick, runTick, cronMinute, headlineSize, ROUND_SEC, DETAIL_KEEP_SEC, WINDOW_SEC, RELEASED_AFTER_KILL, RECORD_KEEP_SEC } from "../src/core.js";
+import { tick, runTick, cronMinute, headlineSize, ROUND_SEC, DETAIL_KEEP_SEC, WINDOW_SEC, RELEASED_AFTER_KILL, RECORD_KEEP_SEC, urlId } from "../src/core.js";
 import { D1Store } from "../src/store.js";
 import { MemoryStore } from "./memory-store.js";
-import { T0, siteFor, fakePtt, clockSleep, runRound, coverStory } from "./fixtures.js";
+import { T0, siteFor, fakePtt, previewHtml, clockSleep, runRound, coverStory } from "./fixtures.js";
 
 const TABLES = ["lease", "job", "seen", "detail_board", "headline", "popularity", "history", "history_jptt"];
 
@@ -66,13 +66,12 @@ function metered(db) {
 }
 
 // 照正式環境跑一輪（每分鐘一個 cronMinute，child 是 runTick）並數寫入：回傳 { written, minutes, commits }。
-async function meteredRound(cs) {
+async function meteredRound(cs, ptt = fakePtt(siteFor())) {
   const db = metered(raw);
   const store = new D1Store(db);
   let commits = 0;
   const commit = store.commit.bind(store);
   store.commit = (ops, token) => (commits++, commit(ops, token));
-  const ptt = fakePtt(siteFor());
   const run = (cpuBudgetMs, first, lease) =>
     runTick({ fetch: ptt.fetch, store, clock: cs.clock, sleep: cs.sleep, cpuBudgetMs, first, lease: lease.token, careful: lease.careful });
   for (let minutes = 1; minutes <= 50; minutes++) {
@@ -569,6 +568,43 @@ describe("D1Store（本機 D1）", () => {
     expect(store.written).toEqual(plain.written);
   });
 
+  test("連到的網頁的圖片：跟記憶體 store 一樣；只有 job 多寫（多的 child），內文計數和頭條的列數不變；都不用讀的一輪沒有多寫", async () => {
+    const links = { "002": ["https://news.example.com/a"], "003": ["https://down.example.org/b"], "006": ["https://none.example.net/c"] };
+    const web = (u) => (u.includes("news.") ? previewHtml("https://cdn.example.com/a.jpg") : u.includes("none.") ? "<html></html>" : undefined);
+    const plain = [clockSleep(T0)];
+    for (let i = 0; i < 2; i++) {
+      plain.push((await meteredRound(plain[0])).written);
+      plain[0].advance(ROUND_SEC * 1000);
+    }
+    await raw.batch([...TABLES.map((t) => raw.prepare(`DELETE FROM ${t}`)), raw.prepare("INSERT INTO lease (id, until) VALUES (1, 0)")]);
+
+    const memory = new MemoryStore();
+    const mcs = clockSleep(T0);
+    const cs = clockSleep(T0);
+    const without = ({ "INSERT INTO job": _j, "UPDATE lease": _l, ...rest }) => rest;
+    const d1 = new D1Store(raw);
+    // 第三輪起 down 試滿 3 次，不再讀。
+    for (let i = 0; i < 4; i++) {
+      await runRound(memory, fakePtt(siteFor(links), { web }), mcs);
+      const ptt = fakePtt(siteFor(links), { web });
+      const r = await meteredRound(cs, ptt);
+      expect(ptt.webCalls.length, `第 ${i + 1} 輪`).toBe([3, 1, 1, 0][i]);
+      if (i < 2) expect(without(r.written)).toEqual(without(plain[i + 1]));
+      expect(r.written["INSERT INTO job"]).toBe(r.commits);
+      if (i === 1) expect(r.written["INSERT INTO job"] - plain[2]["INSERT INTO job"]).toBeLessThanOrEqual(2);
+      const pictures = (hs) => hs.map((h) => h.items.map((i) => [i.file, i.picture]));
+      expect(pictures(await d1.headlines())).toEqual(pictures(await memory.headlines()));
+      const { entries } = await d1.candidates("Stock", Math.floor(T0 / 1000));
+      expect(entries).toEqual(json(memory.boards.get("Stock").v));
+      expect(Object.entries(entries).find(([f]) => f.endsWith("003"))[1].slice(4)).toEqual(i < 2 ? [null, 0, [["https://down.example.org/b", 1, i + 1]]] : [null, 0, [], [urlId("https://down.example.org/b")]]);
+      const { results } = await raw.prepare("SELECT board, json_extract(v, '$.p') AS p FROM history WHERE round = ?1 ORDER BY board").bind(Math.floor(T0 / 1000 / ROUND_SEC) * ROUND_SEC + i * ROUND_SEC).all();
+      expect(results.map((x) => JSON.parse(x.p)?.l.length ?? 0)).toEqual([[1, 2], [0, 1], [0, 1], [0, 0]][i]);
+      mcs.advance(ROUND_SEC * 1000);
+      cs.advance(ROUND_SEC * 1000);
+    }
+    expect((await d1.headlines())[0].items.map((i) => i.picture)).toEqual([undefined, "https://cdn.example.com/a.jpg", undefined, undefined]);
+  }, 60_000);
+
   test("detailPatch 的圖片欄照樣寫進那一列", async () => {
     const d1 = new D1Store(raw);
     const round = 1_800_000_000;
@@ -576,5 +612,8 @@ describe("D1Store（本機 D1）", () => {
     await d1.commit([{ type: "detailBoard", board: "Stock", round, entries: { [f]: [1, 0, 0, round] } }]);
     await d1.commit([{ type: "detailPatch", board: "Stock", round, entries: { [f]: [2, 0, 0, round, "https://i.imgur.com/a.jpg"] } }]);
     expect((await d1.candidates("Stock", round)).entries).toEqual({ [f]: [2, 0, 0, round, "https://i.imgur.com/a.jpg"] });
+    // 沒有圖片、有連結：圖片的位置是 null，json_patch 不會把它拿掉。
+    await d1.commit([{ type: "detailPatch", board: "Stock", round, entries: { [f]: [3, 0, 0, round, null, 0, [["https://news.example.com/a", 1, 2]]] } }]);
+    expect((await d1.candidates("Stock", round)).entries).toEqual({ [f]: [3, 0, 0, round, null, 0, [["https://news.example.com/a", 1, 2]]] });
   });
 });
