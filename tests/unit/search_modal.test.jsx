@@ -472,3 +472,44 @@ test("price is a history kind: recorded, recalled with the arrow keys, and re-ru
   fireEvent.click(document.querySelector('[data-search-history-item="100"]'));
   expect(onConfirm).toHaveBeenCalledWith({ kind: "price", text: "100" });
 });
+
+// The sheet stays mounted between openings (#592). The kind of an earlier one
+// must not reach the first render of the next: a board kind there starts PTT's
+// `s` prompt and cancels it again.
+function reopenable(createBoardSearch) {
+  const sheet = (show, kind) => (
+    <MantineProvider>
+      <SearchModal
+        show={show}
+        kind={kind}
+        kinds={[kind]}
+        onHide={vi.fn()}
+        onConfirm={vi.fn()}
+        createBoardSearch={createBoardSearch}
+      />
+    </MantineProvider>
+  );
+  const { rerender } = render(sheet(false, "title"));
+  return (show, kind) => rerender(sheet(show, kind));
+}
+
+test("a sheet opened for a title after a board starts no board completion", () => {
+  const createBoardSearch = fakeBoardSearch();
+  const open = reopenable(createBoardSearch);
+  open(true, "board");
+  open(false, "board");
+  createBoardSearch.made.length = 0;
+  open(true, "title");
+  expect(createBoardSearch.made).toHaveLength(0);
+});
+
+test("a sheet opened for a board again starts one board completion", () => {
+  const createBoardSearch = fakeBoardSearch();
+  const open = reopenable(createBoardSearch);
+  open(true, "board");
+  open(false, "board");
+  createBoardSearch.made.length = 0;
+  open(true, "board");
+  expect(createBoardSearch.made).toHaveLength(1);
+  expect(createBoardSearch.made[0].cancel).not.toHaveBeenCalled();
+});

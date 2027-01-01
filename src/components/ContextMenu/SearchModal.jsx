@@ -98,13 +98,25 @@ export const SearchModal = ({
   const [excludeChecked, setExcludeChecked] = useState(false);
   const [markChoice, setMarkChoice] = useState("mark");
 
-  // 每次打開都重新讀（元件常駐，初值會過期），種類跟著觸發的按鍵。
+  // The component stays mounted between openings, so the kind of an opening is
+  // set during render, not in an effect: an effect would leave the first render
+  // of the sheet with the previous kind, and a board kind there starts PTT's `s`
+  // prompt and cancels it again, which loses a search submitted at once (#592).
+  const openingKind = show ? kind || "title" : null;
+  const [openedKind, setOpenedKind] = useState(null);
+  if (openedKind !== openingKind) {
+    setOpenedKind(openingKind);
+    if (openingKind) {
+      setCurrentKind(openingKind);
+      setValue("");
+    }
+  }
+
+  // 每次打開都重新讀（元件常駐，初值會過期）。
   useEffect(() => {
     if (!show) return;
-    setCurrentKind(kind || "title");
     setExcludeChecked(!!exclude && !!excludeAllowed);
     setMarkChoice("mark");
-    setValue("");
     setHistory(readSearchHistory());
     indexRef.current = -1;
     draftRef.current = "";
