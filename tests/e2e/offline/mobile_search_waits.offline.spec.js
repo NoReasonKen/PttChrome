@@ -8,7 +8,7 @@
 const { test, expect } = require('@playwright/test');
 const {
   bootPhonePtt, quiet, homeQuiet, articleListQuiet, tapAt, androidBack,
-  setSerial, holdPtt, holdFrom, releasePtt, readerSees, pttWhere
+  setSerial, setLatency, holdPtt, holdFrom, releasePtt, readerSees, pttWhere, sentCount, sentSince
 } = require('../helpers/phone_ptt');
 const { openSearchField } = require('../helpers/search_sheet');
 const { recordPages, pagesSeen, told, toldOnce, pullPage } = require('../helpers/page_journey');
@@ -110,5 +110,34 @@ for (const [name, { ask, ends, sent }] of Object.entries(SEARCHES)) {
       await homeQuiet(page, BOARDS.length);
       expect((await pttWhere(page)).surface).toBe('menu');
     });
+  });
+}
+
+// The board's sheet and the title's are one component: opened for a title after
+// a board switch, it asks PTT nothing until the search is submitted (#592).
+for (const [speed, ms] of [['at its usual speed', null], ['taking 1 s for each answer', 1000]]) {
+  test(`a title search submitted at once after a board switch shows its results, PTT ${speed}`, async ({ page }) => {
+    test.setTimeout(120000);
+    await bootPhonePtt(page, WORLD);
+    await quiet(page);
+    await tapAt(page, page.locator('#homeDashboard [data-home-board="Plain"]'));
+    await articleListQuiet(page);
+    await quiet(page);
+    await recordPages(page, { boards: BOARDS });
+    if (ms) await setLatency(page, ms);
+    await toBoard(page, 'Other');
+    await shows(page, 'list Other');
+    await articleListQuiet(page);
+    await quiet(page);
+
+    const from = await sentCount(page);
+    await byTitle(page, 'topic 8');
+    await shows(page, 'results Other');
+    await quiet(page);
+    const keys = await sentSince(page, from);
+    const search = keys.findIndex(key => key.startsWith('/'));
+    expect(search, `the search goes out: ${JSON.stringify(keys)}`).toBeGreaterThanOrEqual(0);
+    expect(keys.slice(0, search).filter(key => key === 's' || key === '\x03'),
+      `no board prompt before it: ${JSON.stringify(keys)}`).toEqual([]);
   });
 }
