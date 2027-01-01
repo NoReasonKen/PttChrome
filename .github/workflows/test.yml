@@ -10,7 +10,7 @@ on:
   workflow_call:
 
 jobs:
-  # 不含 live e2e：連真實 PTT、guest 名額常滿會 fast-fail，不適合當 gate。
+  # 不含 live e2e：連真實 PTT、需要 PTT 帳號（guest 登入已關閉），不適合當 gate。
   # 跑在 Playwright image 裡：unit-browser project（Vitest Browser Mode）要真 Chromium，
   # 理由同下方 e2e job（不跑 playwright install）。
   test-unit:

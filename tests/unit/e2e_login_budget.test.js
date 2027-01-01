@@ -80,9 +80,31 @@ describe("live e2e 登入預算", () => {
       path.join(E2E_DIR, "helpers", "fixtures.js"),
       "utf8"
     );
-    // 有帳密 → 產品自己的自動登入；沒有 → guest 手動登入。就這兩條路。
+    // 只有一條路：產品自己的自動登入（PTT 已關閉 guest 登入，沒有手動退路）。
     expect(fixtures).toContain("await autoLoginBoot(page)");
-    expect(fixtures).toContain("await login(page)");
+    expect(stripComments(fixtures)).not.toMatch(/\blogin\(/);
+  });
+
+  // 沒帳密的 live／record 跑法要在送出任何連線之前就停下（helpers/live_account.js）。
+  test("preflight 在開站與 E2E_SKIP_PREFLIGHT 之前先檢查帳號", () => {
+    const src = read("preflight.setup.js");
+    const goto = src.indexOf("page.goto(");
+    const skip = src.indexOf("E2E_SKIP_PREFLIGHT");
+    expect(goto).toBeGreaterThan(-1);
+    expect(skip).toBeGreaterThan(-1);
+    for (const check of ["liveAccount(process.env)", "recorderAccount(process.env)"]) {
+      const at = src.indexOf(check);
+      expect(at).toBeGreaterThan(-1);
+      expect(at).toBeLessThan(goto);
+      expect(at).toBeLessThan(skip);
+    }
+  });
+
+  test("共用 session 在開 browser context 之前先檢查帳號", () => {
+    const src = read("helpers/fixtures.js");
+    const check = src.indexOf("liveAccount(process.env)");
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(src.indexOf("browser.newContext"));
   });
 
   // 核心 spec 的登入測項斷言的是共用 session 開機留下的證據（shared.boot），而那份證據

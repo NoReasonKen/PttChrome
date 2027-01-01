@@ -12,6 +12,7 @@ const {
   classifyLoginScreen,
   describeLoginTimeout,
 } = require('./login_flow');
+const { liveAccount } = require('./live_account');
 
 // DDoS/BOT 封鎖的偵測與跨 worker 閂鎖（見該檔開頭）。
 const {
@@ -158,7 +159,7 @@ async function isBbsConnected(page) {
 // 登入迴圈的輪詢間隔。
 const LOGIN_POLL_INTERVAL_MS = 700;
 
-// 核心登入流程。env PTT_USER/PTT_PASS 有值用真實帳號，否則 guest。
+// 核心登入流程。帳號一律來自 env PTT_USER/PTT_PASS（helpers/live_account.js；PTT 已關閉 guest 登入）。
 // 帳號有 2FA 時另需 PTT_OTP_SECRET。回傳登入結果摘要字串，供測試印出。
 //
 // 「看到這個畫面該做什麼、逾時該吐什麼訊息」全部在 helpers/login_flow.js 的純函式裡
@@ -168,8 +169,7 @@ const LOGIN_POLL_INTERVAL_MS = 700;
 async function login(page) {
   // 這一輪稍早已經判定被 PTT 封鎖 ⇒ 一個 byte 都不要再送（每次重試都在延長封鎖）。
   assertNotBotBlocked();
-  const user = process.env.PTT_USER || 'guest';
-  const pass = process.env.PTT_PASS || '';
+  const { user, pass } = liveAccount(process.env);
   const otpSecret = process.env.PTT_OTP_SECRET || '';
 
   // 0. 先確認 WebSocket 連得上：PTT 掛掉時直接給明確結論，而不是讓下面的
@@ -185,11 +185,9 @@ async function login(page) {
     // 2. 送帳號
     await typeLine(page, user);
 
-    // 3. 真實帳號才需要密碼
-    if (user !== 'guest' && pass) {
-      await waitForScreen(page, ['請輸入您的密碼', '密碼', 'Password'], { timeout: 20000 });
-      await typeLine(page, pass);
-    }
+    // 3. 送密碼
+    await waitForScreen(page, ['請輸入您的密碼', '密碼', 'Password'], { timeout: 20000 });
+    await typeLine(page, pass);
   };
   await sendCredentials();
 
@@ -279,11 +277,11 @@ const AUTO_LOGIN_POLL_MS = 1000;
 const AUTO_LOGIN_BUDGET_MS = 90000;
 const AUTO_LOGIN_THROTTLE_BACKOFF_MS = 30000;
 const AUTO_LOGIN_MAX_THROTTLE_RETRIES = 2;
-// 這幾種畫面是**終局**（帳密錯、guest 滿、站台維護／過載／拒絕、2FA 鎖死）：
+// 這幾種畫面是**終局**（帳密錯、guest 已關閉、站台維護／過載／拒絕、2FA 鎖死）：
 // 等下去不會變好，直接借 decideLoginAction 的同名分支把結論吐出來。
 const AUTO_LOGIN_TERMINAL_PHASES = [
   'bad-credentials',
-  'guest-full',
+  'guest-closed',
   'maintenance',
   'overloaded',
   'quota-rejected',

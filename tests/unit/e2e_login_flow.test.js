@@ -22,6 +22,8 @@ const PROMPT = '請輸入代號，或以 guest 參觀，或以 new 註冊: ***';
 const VERIFYING = `${PROMPT}\n正在檢查帳號與密碼...`;
 const STARTING = `${PROMPT}\n密碼正確！ 開始登入系統...`;
 const MAIN_MENU = '【主功能表】 (C)類別 (F)分類 ...';
+// logind.c#draw_reject_free_userid：打 guest 之後畫在第 24 行，prompt 還留在上面，約 15 秒後斷線。
+const GUEST_CLOSED = `${PROMPT}\n 請改用網頁版 https://www.ptt.cc/bbs/index.html `;
 
 // 把「一連串畫面」餵進 reducer，回傳每一輪的決策，模擬 login() 的輪詢迴圈。
 function drive(steps, opts = {}) {
@@ -46,13 +48,14 @@ describe('classifyLoginScreen', () => {
     [MAIN_MENU, 'main-menu'],
     [VERIFYING, 'server-verifying'],
     [STARTING, 'server-starting'],
-    ['開始登入系統...', 'server-starting'], // FREEAUTH_SUCCESS_MSG（guest）
+    ['開始登入系統...', 'server-starting'], // FREEAUTH_SUCCESS_MSG
     ['密碼不對喔！請檢查帳號及密碼大小寫有無輸入錯誤。', 'bad-credentials'],
     ['登入太頻繁, 為避免系統負荷過重, 請稍後再試', 'throttled'],
     ['您想刪除其他重複登入的連線嗎？[Y/n]', 'confirm-no'],
     ['請按任意鍵繼續', 'any-key'],
-    ['抱歉，目前已有太多 guest 在站上。', 'guest-full'],
+    [GUEST_CLOSED, 'guest-closed'],
     ['抱歉，部份系統正在維護中，請稍候再試。', 'maintenance'],
+    ['帳號系統維護中，暫時無法登入，請稍後再試。', 'maintenance'],
     [' 系統過載, 請稍後再來... ', 'overloaded'],
     [' 由於人數過多，請您稍後再來... ', 'overloaded'],
     [' 抱歉，此帳號或服務已達上限。 ', 'quota-rejected'],
@@ -252,10 +255,21 @@ describe('既有分支的行為不變', () => {
     expect(last.message).not.toContain('斷線');
   });
 
-  test('guest 名額已滿 → 提示改用真實帳號', () => {
-    const { last } = drive([{ screen: '抱歉，目前已有太多 guest 在站上。', at: 1000 }]);
-    expect(last.action).toBe('fail');
-    expect(last.message).toContain('PTT_USER');
+  test.each([true, false])(
+    'PTT 已關閉 guest 登入 → 明講非本專案 code、改用帳號（connected=%s 也不可誤報成斷線）',
+    (connected) => {
+      const { last } = drive([{ screen: GUEST_CLOSED, at: 1000, connected }]);
+      expect(last.action).toBe('fail');
+      expect(last.message).toContain('PTT 已關閉 guest 登入');
+      expect(last.message).toContain('非本專案 code 問題');
+      expect(last.message).toContain('PTT_USER');
+      expect(last.message).toContain('PTT_PASS');
+      expect(last.message).not.toContain('WebSocket');
+    }
+  );
+
+  test('沒給帳號時不再預設成 guest', () => {
+    expect(createLoginState({ now: 0 }).user).toBe('');
   });
 
   test('PTT 維護／過載 → 明講非本專案 code（原本只會空轉到泛用逾時）', () => {
@@ -267,6 +281,15 @@ describe('既有分支的行為不變', () => {
       expect(last.action).toBe('fail');
       expect(last.message).toContain('非本專案 code 問題');
     }
+  });
+
+  test('帳號系統維護中（PERSON_FAIL_MSG）→ 判定為 PTT 端維護，不可誤報成帳密錯誤', () => {
+    const { last } = drive([
+      { screen: '帳號系統維護中，暫時無法登入，請稍後再試。', at: 1000 },
+    ]);
+    expect(last.action).toBe('fail');
+    expect(last.message).toContain('PTT 端維護中');
+    expect(last.message).not.toContain('帳密錯誤');
   });
 
   test('登入節流 → 退避重連，超過次數才放棄', () => {
