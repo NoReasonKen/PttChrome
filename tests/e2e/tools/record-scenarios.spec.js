@@ -19,14 +19,13 @@
 //      spec 在首幀之前就套上，首幀一到列表就接手，送出的 bytes 與錄製時相同。
 //
 // 用法：`yarn record:scenarios`（全部）或 `RECORD_SCENARIOS_ONLY=er-help,list-bracket yarn record:scenarios`。
-// 帳密：env PTT_USER/PTT_PASS（走產品自動登入）；沒有就 guest（需要帳號的 scenario 自動略過）。
+// 帳密：一定要 env PTT_USER/PTT_PASS（走產品自動登入；PTT 已關閉 guest 登入）。
 // 隱私：stop 時 redact（帳號等長遮蔽／IPv4／密碼／2FA 密鑰）＋ assertNoLeak，見 helpers/recording.js。
 // commit 前仍要 git diff 複查。
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
 const {
-  login,
   autoLoginBoot,
   gotoBoard,
   sendKey,
@@ -46,9 +45,9 @@ const {
   toScenarioCassette,
   waitWireQuiet,
 } = require('../helpers/recording');
+const { liveAccount } = require('../helpers/live_account');
 
 const CASSETTE_DIR = path.join(__dirname, '..', 'cassettes');
-const HAS_ACCOUNT = !!(process.env.PTT_USER && process.env.PTT_PASS);
 const AID_RE = /文章代碼\(AID\):\s*#([0-9A-Za-z_-]{8})/;
 const ONLY = (process.env.RECORD_SCENARIOS_ONLY || '')
   .split(',')
@@ -120,7 +119,7 @@ async function pickLongArticle(page, { min, max, minPages }) {
   throw new Error('找不到適合的文章');
 }
 
-// 進到一份「看板列表平滑捲動會接管、而且超過兩個視口」的分類子清單（guest 也有，
+// 進到一份「看板列表平滑捲動會接管、而且超過兩個視口」的分類子清單（公開內容，
 // 不含個人最愛）。離開時**停在清單裡、好讀關著**（原生畫面）：scenario 開錄後才把
 // 好讀打開，engage 與補頁的往返才會在素材裡。
 // 判準全部問產品（buf.listRenderOwner）或與自己比對（起點畫面的 row 0），不認畫面文字。
@@ -440,9 +439,8 @@ const SCENARIOS = {
     });
   },
 
-  // 好讀按 r → 「回應至」（functionMode）→ q＋Enter 取消（不發文）。guest 不能回文。
+  // 好讀按 r → 「回應至」（functionMode）→ q＋Enter 取消（不發文）。
   'er-reply': async (page) => {
-    if (!HAS_ACCOUNT) return console.log('[record] er-reply 需要帳號，略過');
     await resetSession(page);
     await applyPrefs(page, PREP_PREFS);
     await gotoBoard(page, 'C_Chat');
@@ -569,7 +567,6 @@ const SCENARIOS = {
 
   // deep link（hashchange）：主功能表 → s<board> → 進板畫面 → #AID → 落地好讀；再 F2 複製連結。
   'deep-link': async (page) => {
-    if (!HAS_ACCOUNT) return console.log('[record] deep-link 需要帳號（等登入完成才跳），略過');
     await resetSession(page);
     await gotoBoard(page, 'Steam');
     const aid = await cursorAid(page);
@@ -597,7 +594,7 @@ const SCENARIOS = {
     await page.evaluate(() => (window.location.hash = ''));
   },
 
-  // 看板列表平滑捲動（分類看板子分類＝guest 也錄得到，不含個人最愛）：
+  // 看板列表平滑捲動（分類看板子分類＝公開內容，不含個人最愛）：
   // 進板列表 engage → 補頁 → End → Home → `/`（B 類鍵：原生鏡像）取消 → ← 離開。
   // 好讀在開錄之後才打開（evaluateNow 把當下畫面當成剛 settle）⇒ engage＋補頁在素材裡。
   'boardlist-class': async (page) => {
@@ -724,7 +721,7 @@ const SCENARIOS = {
     });
   },
 
-  // Board-list smooth scrolling (a class sublist, available to guests too) → Enter an
+  // Board-list smooth scrolling (a class sublist, public content) → Enter an
   // ordinary board → list easy reading → ← back to the board list, where smooth
   // scrolling engages again. Prep finds the board and parks the native cursor on it
   // (not recorded); the engage adopts that position as the selection, so the cassette
@@ -835,11 +832,8 @@ test.describe('scenario 錄製器', () => {
   test('record scenarios', async ({ page }) => {
     test.setTimeout(30 * 60 * 1000);
     const logs = attachConsole(page);
-    if (HAS_ACCOUNT) await autoLoginBoot(page);
-    else {
-      await page.goto('/');
-      console.log(await login(page));
-    }
+    liveAccount(process.env); // before autoLoginBoot opens the site
+    await autoLoginBoot(page);
     await installRecvCounter(page);
     const names = ONLY.length ? ONLY : Object.keys(SCENARIOS);
     const failed = [];

@@ -39,16 +39,14 @@ PTT 有登入額度（見「登入預算」）⇒ live 不能像 offline 一樣�
 | `easy-reading-list.spec` `]`、游標捲出視野 ↓ | `scenario_navigation.offline` |
 | `aid-navigation.spec` ×3 | `scenario_navigation.offline`（`aid-back` 卷、`aid-back-search` 卷） |
 | `deep-link.spec`（落地＋F2） | `deep_link_landing.offline` |
-| `board_list_scroll.spec` ×5、`search_prompt.spec` | `board_list.offline`（分類看板子清單，guest 可錄，不含個人最愛） |
+| `board_list_scroll.spec` ×5、`search_prompt.spec` | `board_list.offline`（分類看板子清單，公開內容，不含個人最愛） |
 | 其餘（樓層、黑名單、pusher、列表好讀各站、第一則推文、End 切原生、行內開圖） | 早已有同名 offline 版（`enhance`／`easy-reading`／`easy-reading-list`／`pusher_highlight`…） |
 
 ## 跑
 
 ```powershell
-# guest（PTT guest 名額常滿，滿時會 fast-fail 並提示改用帳號）
-yarn test:e2e
-
-# 真實帳號（帳密只讀環境變數，不進 git）
+# 一定要用帳號（PTT 2026 年 11 月關閉 guest 登入；帳密只讀環境變數，不進 git）。
+# 沒設 PTT_USER / PTT_PASS（或帳號是 guest）會在任何連線之前停下。
 $env:PTT_USER="你的帳號"; $env:PTT_PASS="你的密碼"; yarn test:e2e
 
 # 帳號有開兩階段驗證（2FA）時**必須**再給密鑰，否則整包 live 會卡在驗證碼畫面
@@ -61,7 +59,7 @@ yarn test:e2e:ui       # Playwright UI 模式
 **2FA 帳號**：有帳密時整輪唯一那次登入走 `helpers/ptt.js#autoLoginBoot`，密鑰
 （`PTT_OTP_SECRET`）注入 prefs 交給產品的 `src/js/auto_login.js` 自己算；**沒給密鑰時
 app 端會刻意停在驗證碼畫面把鍵盤交還使用者**（該降級路徑守在
-`tests/unit/auto_login_2fa.test.js`）。沒有帳密時退回 guest，走 `helpers/ptt.js#login`
+`tests/unit/auto_login_2fa.test.js`）。錄製器 `record:cassette` 走 `helpers/ptt.js#login`
 手動打字（它用 `src/js/totp.js` 即時算碼，最多送 2 次，重試前先等過 30 秒窗——同一窗
 重算是同一組碼）。
 
@@ -73,7 +71,7 @@ dev server 由 `playwright.config.js` 的 `webServer` 自動啟動（已手動 `
 ## PTT 連不上時（preflight 連線健檢）
 
 `live` 與 `record` project 都 `dependencies: ['preflight']`（`preflight.setup.js`）。
-preflight 只驗一件事：**連得到 PTT 嗎**（app 有 boot → WebSocket 連上 → server 有吐畫面），
+preflight 先驗有沒有可用的帳號（沒有就在任何連線之前停下），再驗一件事：**連得到 PTT 嗎**（app 有 boot → WebSocket 連上 → server 有吐畫面），
 紅了就整包 live 不跑，只留一則明確結論。
 
 判準（訊息會直接寫在錯誤裡）：
@@ -103,11 +101,12 @@ preflight 只管「連得到 PTT」；**帳密送出之後**卡住是另一回�
 | --- | --- |
 | `正在檢查帳號與密碼...`（`server-verifying`） | **PTT 端驗證慢，非本專案 code 問題**。logind `auth_start()` 畫完這行就**同步**跑 `auth_user_challenge()`，期間不吐畫面也不吃鍵盤 ⇒ client 只能等 |
 | `密碼正確！ 開始登入系統...`（`server-starting`） | **PTT 端交接／配位慢**。logind 已 `start_service()` 交給 mbbsd 等 ack（server 端 `ACK_TIMEOUT_SEC` = 5 分）；mbbsd `multi_user_check()` 另有數秒隨機 sleep |
+| `請改用網頁版`（`guest-closed`） | **PTT 已關閉 guest 登入**（2026 年 11 月），非本專案 code 問題 ⇒ 設 `PTT_USER`/`PTT_PASS` |
 | `部份系統正在維護中` / `系統過載` / `人數過多` / `已達上限` | PTT 端容量或維護狀態，非本專案 code 問題 |
 | `connected=false` | 連線在登入途中被關掉 |
 | `phase=unknown` | PTT 出現沒見過的提示頁 ⇒ **這才是要動 code 的情況**：把它加進 `classifyLoginScreen` 並補 unit 測試 |
 
-前四種**直接重跑即可**，不要往被測 code 追。
+`server-verifying`、`server-starting`、容量／維護與斷線這幾種**直接重跑即可**，不要往被測 code 追。
 
 ## 登入預算：整輪 live e2e 只登入一次（**強制規範**）
 
@@ -129,8 +128,8 @@ preflight 只管「連得到 PTT」；**帳密送出之後**卡住是另一回�
 
 一輪 live 只有 `helpers/fixtures.js` 的 `shared` 這 **1 次**登入，而且那一次開機**就是產品
 自己的自動登入**（`helpers/ptt.js#autoLoginBoot`：注入 autoLogin prefs → 開站 → 完全不按鍵
-等主功能表）⇒ `core.spec.js` 的登入測項斷言的就是它（`shared.boot`）。沒有 `PTT_USER`/`PTT_PASS`
-時退回 guest + 手動 `login()`。
+等主功能表）⇒ `core.spec.js` 的登入測項斷言的就是它（`shared.boot`）。沒有可用帳號時整輪
+在任何連線之前停下（`helpers/live_account.js`；PTT 2026 年 11 月關閉 guest 登入）。
 
 **錄製素材也吃同一份額度**：`record:cassette`／`record:scenarios` 每跑一次＝一次登入；
 `record:scenarios` 一次登入錄完全部 scenario，失敗的那段記下來繼續錄下一段（不重登）。
@@ -268,13 +267,15 @@ debug 時想即時看到 page console / pageerror：設環境變數 `$env:E2E_EC
 - `helpers/ptt.js`：可重用工具
   - `readScreen` / `waitForScreen`：讀 `#mainContainer` 文字、輪詢等字串（容錯，timeout 帶當前畫面）
   - `typeLine` / `sendKey`：對隱藏 input `#t` 打字
-  - `login`：env 有帳密用真實帳號否則 guest；容錯迴圈只負責副作用，「看到這個畫面該做什麼」
+  - `login`：用 env `PTT_USER`/`PTT_PASS` 登入；容錯迴圈只負責副作用，「看到這個畫面該做什麼」
     全在 `helpers/login_flow.js` 的純函式（見「連得上但登入卡住時」節）
   - `waitBbsConnected` / `describeConnectFailure`：連線健檢與其錯誤訊息（見上節；`login` 開頭也會呼叫，
     單跑一支 spec 時同樣拿得到明確結論）
   - `attachConsole`：收集 console / pageerror
   - `applyPrefs` / `resetSession` / `gotoBoard`：共用 session 專用（runtime prefs、回主選單復位、進看板）
   - `getPref(page, key)`：runtime 讀「有效 pref 值」（`DEFAULT_PREFS` 疊 localStorage），見下方規範
+- `helpers/live_account.js`：連真 PTT 的跑法用哪個帳號（preflight、fixture、兩支錄製器共用；
+  unit 守護 `tests/unit/e2e_live_account.test.js`）
 - `helpers/screen_sanity.js`：不跑版／不亂碼的結構檢查（live 核心與 offline 共用）
 - `helpers/recording.js`：DebugRecorder 開／停／redact 把關、live 錄製檔存檔、錄製檔 → scenario cassette、
   `waitWireQuiet`（往返靜止＋背景佇列 idle）

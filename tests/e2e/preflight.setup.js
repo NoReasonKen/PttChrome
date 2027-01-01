@@ -6,6 +6,8 @@
 // playwright.config.js 讓 live／record 依賴本 project：這裡紅掉，它們整個不跑，
 // 只留下一則明確結論。
 //
+// 帳號也在這裡先驗（helpers/live_account.js）：沒帳號就在任何連線之前停下。
+//
 // 逃生門：E2E_SKIP_PREFLIGHT=1（例如刻意要看某條 case 在斷線狀態下的行為）。
 const { test } = require('@playwright/test');
 const {
@@ -15,8 +17,12 @@ const {
   describeConnectFailure,
   readScreen,
 } = require('./helpers/ptt');
+const { liveAccount, recorderAccount } = require('./helpers/live_account');
 
 test('preflight：PTT 連線可用', async ({ page }) => {
+  // record:cassette 另有「同意用帳號」規則。兩者都必須在下面的 skip 之前。
+  if (process.env.RECORD_CASSETTE) recorderAccount(process.env);
+  else liveAccount(process.env);
   test.skip(!!process.env.E2E_SKIP_PREFLIGHT, 'E2E_SKIP_PREFLIGHT=1，跳過連線健檢');
 
   const logs = attachConsole(page);
