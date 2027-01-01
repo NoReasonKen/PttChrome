@@ -136,10 +136,19 @@ export function parseSearchUrl(u) {
 
 // ---- tick：用假 ptt.cc 跑完整一輪 ----
 
-export function fakePtt(site, { failOnce = new Set() } = {}) {
+// web：其他網站（內文連到的頁）的假回應 (網址, init) => HTML 字串｜Response；沒有回傳 ⇒ 404，可以丟錯。
+// calls 只記 ptt.cc 的請求，其他網站的記在 webCalls。
+export function fakePtt(site, { failOnce = new Set(), web = () => undefined } = {}) {
   const calls = [];
+  const webCalls = [];
   const fetch = async (url, init) => {
     const u = String(url);
+    if (!u.startsWith("https://www.ptt.cc/")) {
+      webCalls.push(u);
+      expect(init.headers).not.toHaveProperty("cookie");
+      const r = await web(u, init);
+      return typeof r === "string" ? new Response(r, { headers: { "content-type": "text/html" } }) : (r ?? new Response("Not Found", { status: 404 }));
+    }
     calls.push(u);
     expect(init.headers.cookie).toBe("over18=1");
     if (failOnce.has(u)) {
@@ -149,8 +158,11 @@ export function fakePtt(site, { failOnce = new Set() } = {}) {
     const body = site(u);
     return body === undefined ? new Response("Not Found", { status: 404 }) : new Response(body);
   };
-  return { fetch, calls };
+  return { fetch, calls, webCalls };
 }
+
+// 一個有預覽圖的網頁。
+export const previewHtml = (img) => `<!DOCTYPE html><html><head><meta property="og:image" content="${img}"></head><body></body></html>`;
 
 export function clockSleep(start) {
   let t = start;
