@@ -277,10 +277,11 @@ const AUTO_LOGIN_POLL_MS = 1000;
 const AUTO_LOGIN_BUDGET_MS = 90000;
 const AUTO_LOGIN_THROTTLE_BACKOFF_MS = 30000;
 const AUTO_LOGIN_MAX_THROTTLE_RETRIES = 2;
-// 這幾種畫面是**終局**（帳密錯、guest 已關閉、站台維護／過載／拒絕、2FA 鎖死）：
+// 這幾種畫面是**終局**（帳密錯、帳號被鎖、guest 已關閉、站台維護／過載／拒絕、2FA 鎖死）：
 // 等下去不會變好，直接借 decideLoginAction 的同名分支把結論吐出來。
 const AUTO_LOGIN_TERMINAL_PHASES = [
   'bad-credentials',
+  'account-locked',
   'guest-closed',
   'maintenance',
   'overloaded',
