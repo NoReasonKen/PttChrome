@@ -163,30 +163,74 @@ test('an answer whose body arrives after the limit changes nothing', async () =>
   expect(shownAid(page)).toBe('BBBBBBBB');
 });
 
-test('a refresh over a list also says slow and failed apart from the page', async () => {
+test('a refresh over a list says apart from the page that it runs, is slow and failed', async () => {
   const { page, notices } = await loaded();
   page.refresh('toolbar');
+  expect(notices).toEqual(['updating']);
   await vi.advanceTimersByTimeAsync(1500);
-  expect(notices).toEqual(['slow']);
+  expect(notices).toEqual(['updating', 'slow']);
   await vi.advanceTimersByTimeAsync(3000);
-  expect(notices).toEqual(['slow', 'failed']);
+  expect(notices).toEqual(['updating', 'slow', 'failed']);
   expect(page.state).toMatchObject({ failed: true, loading: false });
   expect(shownAid(page), 'the list stays').toBe('AAAAAAAA');
 });
 
-test('a slow answer that arrives ends the slow notice', async () => {
+test('an answer that arrives ends the notice, slow or not', async () => {
   const { page, service, notices } = await loaded();
   page.refresh('toolbar');
-  await vi.advanceTimersByTimeAsync(2000);
   await service.answer(answer('BBBBBBBB'));
-  expect(notices).toEqual(['slow', 'done']);
+  expect(notices).toEqual(['updating', 'done']);
+  page.refresh('toolbar');
+  await vi.advanceTimersByTimeAsync(2000);
+  await service.answer(answer('CCCCCCCC'));
+  expect(notices.slice(2)).toEqual(['updating', 'slow', 'done']);
+});
+
+test('a switch whose request fails brings the older list back and says so', async () => {
+  const { page, service, notices } = await loaded();
+  vi.setSystemTime(T0 + 60 * MINUTE);
+  page.entered('switch');
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(notices, 'the page itself says that it waits').toEqual([]);
+  await service.fail();
+  expect(shownAid(page)).toBe('AAAAAAAA');
+  expect(notices).toEqual(['failed']);
+});
+
+test('the page knows since when its list is up, by the device: again after each request, never in between', async () => {
+  const { page, service } = await loaded();
+  expect(page.state.shownAt).toBe(T0);
+  vi.setSystemTime(T0 + 10 * MINUTE);
+  page.entered('switch');
+  page.entered('shown');
+  page.expand('Gossiping');
+  expect(page.state.shownAt).toBe(T0);
+  vi.setSystemTime(T0 + 60 * MINUTE);
+  page.entered('switch');
+  vi.setSystemTime(T0 + 61 * MINUTE);
+  await service.fail();
+  expect(page.state.shownAt, 'the older list is back').toBe(T0 + 61 * MINUTE);
+  vi.setSystemTime(T0 + 90 * MINUTE);
+  page.refresh('pull');
+  expect(page.state.shownAt, 'the list is still up').toBe(T0 + 61 * MINUTE);
+  await service.answer(answer('BBBBBBBB'));
+  expect(page.state.shownAt).toBe(T0 + 90 * MINUTE);
+});
+
+test('a stored list is up since the page shows it, not since it was fetched', async () => {
+  const { storage } = await loaded();
+  vi.setSystemTime(T0 + 15 * MINUTE);
+  const { page } = setup({ storage });
+  page.entered('switch');
+  expect(shownAid(page)).toBe('AAAAAAAA');
+  expect(page.state.shownAt).toBe(T0 + 15 * MINUTE);
 });
 
 test.each([
   ['an error status', { ok: false, status: 500, json: async () => answer('BBBBBBBB') }],
   ['no JSON', { ok: true, json: async () => { throw new SyntaxError('<html>'); } }],
   ['no list', { ok: true, json: async () => ({ error: 'busy' }) }]
-])('%s is a failure: the stored list with its time, then a new try', async (_, response) => {
+])('%s is a failure: the stored list, then a new try', async (_, response) => {
   const { page, service, storage } = await loaded();
   const stored = storage.map.get(HEADLINES_KEY);
   vi.setSystemTime(T0 + 60 * MINUTE);
@@ -239,6 +283,10 @@ test('expanded sections stay through a refresh, and listeners hear of every chan
   page.refresh('pull');
   await service.answer(answer('BBBBBBBB'));
   expect(page.state.expanded.has('gossiping')).toBe(true);
+  const before = page.state.expanded;
+  page.collapse('Gossiping');
+  expect(page.state.expanded.size).toBe(0);
+  expect(before.size, 'the state before is left as it was').toBe(1);
   stop();
   heard.mockClear();
   page.expand('NBA');

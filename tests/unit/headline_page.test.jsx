@@ -10,6 +10,7 @@ import { installHeadlines } from '../../src/js/headlines_tab';
 import { MainView as MainViewController } from '../../src/js/main_view';
 import { setupI18n } from '../../src/js/i18n';
 import '../../src/css/color.css';
+import '../../src/css/mobile_chrome_palette.css';
 
 const NOW = Date.UTC(2026, 11, 27, 8, 20);
 const PIXEL = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="teal"/></svg>');
@@ -40,7 +41,13 @@ afterEach(() => {
 
 async function open({ json = answer(), stored, addressesOf, pictures = true, mobile = true, layer = false } = {}) {
   vi.spyOn(Date, 'now').mockReturnValue(NOW);
-  const home = { state: { visible: true, recents: [] }, onChange(fn) { fn(home.state); return () => {}; }, attachRoot() {}, detachRoot() {}, rootElement: () => null };
+  const heard = [];
+  const home = {
+    state: { visible: true, recents: [] },
+    onChange(fn) { heard.push(fn); fn(home.state); return () => {}; },
+    show(visible) { home.state = { ...home.state, visible }; heard.forEach(fn => fn(home.state)); },
+    attachRoot() {}, detachRoot() {}, rootElement: () => null
+  };
   const core = {
     mobile, homeDashboard: home, onMobileChange: () => () => {},
     view: { holdListHint: vi.fn(() => core.hintEnded), flashListHint: vi.fn() }, hintEnded: vi.fn()
@@ -77,7 +84,7 @@ async function open({ json = answer(), stored, addressesOf, pictures = true, mob
     render(<MainView pttchrome={core} layer />);
     return [...document.querySelectorAll('[data-main-view-page="headlines"]')].at(-1);
   };
-  return { core, page, asked, waiting, settle, respond, fail, enter, copy };
+  return { core, home, page, asked, waiting, settle, respond, fail, enter, copy };
 }
 
 const section = (page, name) => page.querySelector(`[data-headline-section="${name}"]`);
@@ -91,7 +98,7 @@ test('a section per board, five articles of each, with the board\'s title of tod
   expect(cards(section(page, 'Gossiping'))).toHaveLength(5);
   expect(cards(section(page, 'C_Chat'))).toHaveLength(4);
   expect(text(section(page, 'Baseball'))).toContain('目前沒有頭條');
-  expect(text(page)).toContain('的頭條');
+  expect(text(page.querySelector('.headlines'))).toMatch(/^Gossiping 頭條/);
 });
 
 test('a card says the board, the score in PTT\'s colour, the age, the title and the author', async () => {
@@ -119,7 +126,7 @@ test('the first three are large, the rest small, and one without a picture is te
   expect(small.height).toBeGreaterThan(plain.height);
 });
 
-test('the button shows the rest in place, and goes', async () => {
+test('the button shows the rest in place, then hides it again', async () => {
   const { page } = await open();
   const more = section(page, 'Gossiping').querySelector('button');
   expect(text(more)).toBe('顯示全部 8 篇');
@@ -127,8 +134,36 @@ test('the button shows the rest in place, and goes', async () => {
   const top = more.getBoundingClientRect().top;
   fireEvent.click(more);
   expect(cards(section(page, 'Gossiping'))).toHaveLength(8);
-  expect(section(page, 'Gossiping').querySelector('button')).toBeNull();
   expect(cards(section(page, 'Gossiping'))[5].getBoundingClientRect().top).toBeCloseTo(top, 0);
+  expect(text(section(page, 'Gossiping').querySelector('button'))).toBe('隱藏至 5 篇');
+  fireEvent.click(more);
+  expect(cards(section(page, 'Gossiping'))).toHaveLength(5);
+  expect(text(more)).toBe('顯示全部 8 篇');
+});
+
+test('hiding the rest leaves the button where the reader tapped it, on the page and its live copy', async () => {
+  const s = await open();
+  const copy = s.copy();
+  const pages = [s.page, copy];
+  const button = page => section(page, 'Gossiping').querySelector('button');
+  const placeOf = page => button(page).getBoundingClientRect().top - page.getBoundingClientRect().top;
+  fireEvent.click(button(s.page));
+  // Each page at a place of its own.
+  pages.forEach((page, i) => (page.scrollTop += placeOf(page) - 300 - 40 * i));
+  const before = pages.map(placeOf);
+  expect(before[0]).toBeCloseTo(300, 0);
+  fireEvent.click(button(s.page));
+  expect(pages.map(page => cards(section(page, 'Gossiping')).length)).toEqual([5, 5]);
+  pages.forEach((page, i) => expect(placeOf(page)).toBeCloseTo(before[i], 0));
+});
+
+test('a section that fits above the button is shown from the top of the page', async () => {
+  const { page } = await open({ pictures: false });
+  const more = section(page, 'Gossiping').querySelector('button');
+  fireEvent.click(more);
+  page.scrollTop = 1;
+  fireEvent.click(more);
+  expect(page.scrollTop).toBe(0);
 });
 
 test('while nothing is there the page says it loads, that it is slow, and that it failed', async () => {
@@ -145,24 +180,91 @@ test('while nothing is there the page says it loads, that it is slow, and that i
   expect(cards(page).length).toBeGreaterThan(5);
 });
 
-test('a refresh keeps the list; its top line says how it goes and what the list is of', async () => {
-  const { page, core, fail } = await open();
-  const line = () => text(page.querySelector('.headlinesTop'));
-  const round = line();
-  expect(round).toMatch(/^\d\d:\d\d 的頭條$/);
-  act(() => void core.mainView.refreshTarget().refresh('pull'));
-  expect(line()).toBe(round + '・更新中');
+test('a refresh keeps the list; how it goes is said over the page and moves nothing', async () => {
+  const { page, core, fail, respond } = await open();
+  const { holdListHint, flashListHint } = core.view;
+  const shown = text(page);
+  const top = () => cards(page)[0].getBoundingClientRect().top;
+  const before = top();
+  const refresh = () => act(() => void core.mainView.refreshTarget().refresh('pull'));
+  refresh();
+  expect(holdListHint.mock.calls.map(c => c[0])).toEqual(['更新中']);
+  expect([text(page), top()]).toEqual([shown, before]);
   await fail();
-  expect(line()).toBe(round + '・抓不到新的頭條');
-  expect(cards(page).length).toBeGreaterThan(5);
-  expect(core.view.flashListHint).toHaveBeenCalledWith('抓不到新的頭條', 3000, 'error');
+  expect(core.hintEnded).toHaveBeenCalledTimes(1);
+  expect(flashListHint.mock.calls).toEqual([['抓不到新的頭條', 3000, 'error']]);
+  expect([text(page), top()]).toEqual([shown, before]);
+  refresh();
+  await respond(answer());
+  expect(core.hintEnded).toHaveBeenCalledTimes(2);
+  expect(flashListHint).toHaveBeenCalledTimes(1);
 });
 
-test('a list of another day says its day', async () => {
-  const json = answer();
-  json.boards.forEach(b => (b.updated = '2026-12-25T08:00:41.000Z'));
-  const { page } = await open({ json });
-  expect(text(page.querySelector('.headlinesTop'))).toMatch(/^12\/25 \d\d:\d\d 的頭條$/);
+test('coming to the page, a request that fails shows the older list and says so', async () => {
+  const { page, core, enter, fail } = await open({ json: null, stored: { at: NOW - 24 * 3600e3, ...answer() } });
+  enter();
+  expect(text(page)).toBe('讀取中');
+  expect(core.view.holdListHint).not.toHaveBeenCalled();
+  await fail();
+  expect(cards(page).length).toBeGreaterThan(5);
+  expect(core.view.flashListHint.mock.calls).toEqual([['抓不到新的頭條', 3000, 'error']]);
+});
+
+test('an age counts from when the page put the list up, however old the list is', async () => {
+  const { page, core, enter, fail, respond } = await open({ json: null, stored: { at: NOW - 24 * 3600e3, ...answer() } });
+  const age = () => cards(page)[0].querySelector('.headlineAge').textContent;
+  const at = ms => Date.now.mockReturnValue(NOW + ms);
+  enter();
+  at(5 * 3600e3);
+  await fail();
+  expect(age()).toBe('6小時前');
+  at(9 * 3600e3);
+  act(() => core.headlines.expand('Gossiping'));
+  act(() => core.headlines.entered('shown'));
+  expect(age(), 'it does not tick').toBe('6小時前');
+  act(() => void core.headlines.refresh());
+  expect(age()).toBe('6小時前');
+  // A clock behind the articles'.
+  at(-3 * 3600e3);
+  await respond(answer());
+  expect(age()).toBe('剛剛');
+});
+
+describe('colours', () => {
+  // [red, green, blue], a translucent one over `under`.
+  const rgb = (css, under = [0, 0, 0]) => {
+    const [r, g, b, a = 1] = css.match(/[\d.]+/g).map(Number);
+    return [r, g, b].map((c, i) => c * a + under[i] * (1 - a));
+  };
+  const light = css => rgb(css).map(c => c / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+  // CIE lightness, 0 to 100: one is the least an eye tells apart side by side.
+  const lightness = css => 116 * Math.cbrt(light(css)) - 16;
+
+  test('from dark to light: the bars, the page, its button, a small card, each step to be seen', async () => {
+    const { page } = await open();
+    const bar = document.createElement('i');
+    bar.style.background = 'var(--mobile-chrome-bar-background)';
+    page.append(bar);
+    const of = el => getComputedStyle(el).backgroundColor;
+    const steps = [bar, page, page.querySelector('.headlinesMore'), page.querySelector('[data-size="small"]')].map(of).map(lightness);
+    bar.remove();
+    steps.slice(1).forEach((step, i) => expect(step - steps[i]).toBeGreaterThan(4));
+    expect(of(page.querySelector('[data-size="text"]'))).toBe(of(page.querySelector('[data-size="small"]')));
+  });
+
+  test('its texts stand out from what they are on', async () => {
+    const { page } = await open();
+    const color = el => getComputedStyle(el).color;
+    const on = (selector, under) => contrast(color(page.querySelector(selector)), getComputedStyle(under).backgroundColor);
+    const small = page.querySelector('[data-size="small"]');
+    for (const text of ['.headlineTitle', '.headlineAge', '.headlineAuthor']) {
+      expect(on(`[data-size="small"] ${text}`, small), text).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const text of ['h2', '.headlineBoardTitle', '.headlinesNone']) expect(on(text, page), text).toBeGreaterThanOrEqual(4.5);
+    expect(on('.headlinesMore', page.querySelector('.headlinesMore'))).toBeGreaterThanOrEqual(4.5);
+  });
 });
 
 describe('pictures', () => {
@@ -197,7 +299,7 @@ describe('pictures', () => {
     expect(asked).toEqual([]);
   });
 
-  test('a card keeps its height when its picture arrives, and when it fails', async () => {
+  test('a card keeps its height and its text\'s place when its picture arrives, and when it fails', async () => {
     let let_go;
     const gate = new Promise(resolve => (let_go = resolve));
     const { page, settle } = await open({
@@ -206,8 +308,10 @@ describe('pictures', () => {
         yield /\/[14]\.jpg/.test(href) ? 'data:image/png;base64,broken' : PIXEL;
       }
     });
-    const heights = () => cards(section(page, 'Gossiping')).map(c => c.getBoundingClientRect().height);
-    const before = heights();
+    const places = () => cards(section(page, 'Gossiping')).flatMap(c => [c.getBoundingClientRect().height, c.querySelector('.headlineTitle').getBoundingClientRect().top]);
+    const dark = card => getComputedStyle(card.querySelector('.headlineText')).backgroundImage !== 'none';
+    const before = places();
+    expect(dark(cards(page)[1]), 'nothing to darken yet').toBe(false);
     let_go();
     await settle();
     const [failed, ok, , failedSmall] = cards(section(page, 'Gossiping'));
@@ -215,7 +319,8 @@ describe('pictures', () => {
     await vi.waitFor(() => expect(failedSmall.querySelector('[data-headline-picture]')).toBeNull());
     expect(ok.querySelector('img').src).toBe(PIXEL);
     expect(text(failed)).toContain('Gossiping 1');
-    expect(heights()).toEqual(before);
+    expect(places()).toEqual(before);
+    expect([dark(ok), dark(failed)]).toEqual([true, false]);
   });
 
   test('one that failed is tried again with a new list', async () => {
@@ -224,12 +329,11 @@ describe('pictures', () => {
       async *addressesOf() { if (!broken) yield PIXEL; }
     });
     expect(page.querySelectorAll('img')).toHaveLength(0);
-    expect(cards(page)[0].dataset.failed).toBe('');
+    expect(cards(page)[0].querySelector('[data-headline-picture]')).toBeNull();
     broken = false;
     act(() => void core.headlines.refresh());
     await respond(answer());
     expect(cards(page)[0].querySelector('img')).not.toBeNull();
-    expect(cards(page)[0].dataset.failed).toBeUndefined();
   });
 
   test('no picture tells its source where it is shown, except the one source that asks', async () => {
@@ -340,15 +444,31 @@ test('how a refresh goes is said over the page only while the reader is on it', 
   } finally {
     vi.useRealTimers();
   }
-  expect(holdListHint.mock.calls.map(c => c[0])).toEqual(['頭條服務回應較慢，仍在等待']);
+  expect(holdListHint.mock.calls.map(c => c[0])).toEqual(['更新中', '頭條服務回應較慢，仍在等待']);
   await fail();
-  expect(core.hintEnded).toHaveBeenCalledTimes(1);
+  expect(core.hintEnded).toHaveBeenCalledTimes(2);
   expect(flashListHint.mock.calls.map(c => c[0])).toEqual(['抓不到新的頭條']);
   act(() => void core.headlines.refresh());
   act(() => void core.mainView.switchTo('home'));
+  expect(core.hintEnded, 'no longer on the page').toHaveBeenCalledTimes(3);
   await settle();
   await fail();
   expect(flashListHint).toHaveBeenCalledTimes(1);
+});
+
+test('a refresh that failed while another page was open is said when the reader is back', async () => {
+  const { page, core, home, fail, settle } = await open();
+  act(() => void core.headlines.refresh());
+  act(() => home.show(false));
+  await settle();
+  await fail();
+  expect(core.view.flashListHint).not.toHaveBeenCalled();
+  act(() => home.show(true));
+  expect(core.view.flashListHint.mock.calls.map(c => c[0])).toEqual(['抓不到新的頭條']);
+  act(() => home.show(false));
+  act(() => home.show(true));
+  expect(core.view.flashListHint, 'once').toHaveBeenCalledTimes(1);
+  expect(cards(page).length).toBeGreaterThan(5);
 });
 
 test('on a desktop the page asks for F5, not for a pull', async () => {

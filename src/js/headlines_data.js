@@ -52,32 +52,17 @@ function itemsOf(items) {
   }));
 }
 
-// The round most boards carry, the older one of two equals: while a round runs its boards
-// are published one by one.
-function roundOf(boards) {
-  const count = new Map();
-  for (const { updated } of boards) {
-    if (updated === null) continue;
-    const round = Math.floor(updated / ROUND_MS) * ROUND_MS;
-    count.set(round, (count.get(round) || 0) + 1);
-  }
-  return [...count].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? null;
-}
-
 // The list in an answer of the service, or in one stored on the device; null when it
-// holds no board. Boards come most popular first. `round` is the half hour the list is of,
-// `at` the time of its newest board, both by the service's clock.
+// holds no board. Boards come most popular first.
 export function parseHeadlines(answer) {
   if (!Array.isArray(answer?.boards)) return null;
   const valid = answer.boards.filter(b => typeof b?.board === 'string' && BOARD_RE.test(b.board));
   const boards = distinct(valid, b => b.board.toLowerCase()).map(b => ({
     board: b.board,
     title: text(text(b.title).replace(/^◎/, '')),
-    updated: timeOf(b.updated),
     items: itemsOf(b.items)
   }));
-  if (!boards.length) return null;
-  return { boards, round: roundOf(boards), at: Math.max(...boards.map(b => b.updated ?? -Infinity)) };
+  return boards.length ? { boards } : null;
 }
 
 // The newest round finished at `time`, as a number that grows by one per round.
@@ -116,9 +101,8 @@ export function scoreOf(nrec) {
   return { text: '', color: '' };
 }
 
-// How long before `at` an article was posted, as an i18n key and its number, or null.
-// Against the list's own time, so it stays as it is while the page does, and a device
-// clock that is wrong does not show in it.
+// How long before `at`, by the device's clock, an article was posted, as an i18n key and
+// its number, or null. A clock behind the service's makes it "just now".
 export function ageOf(createdAt, at) {
   if (createdAt === null || !Number.isFinite(at)) return null;
   const minutes = Math.floor((at - createdAt) / MINUTE);
@@ -129,14 +113,20 @@ export function ageOf(createdAt, at) {
   return { key: 'headlines_daysAgo', n: Math.floor(hours / 24) };
 }
 
-// The page's sections: the boards `names` in their order, each with the articles shown and,
-// in `more`, how many there are in all when some are hidden. `expanded` holds board names
-// in lower case.
+// The page's sections: the boards `names` in their order, each with the articles shown and
+// what its button does: `more`, how many there are in all when some are hidden, or
+// `fewer`, how many stay when an expanded one is closed, else 0. `expanded` holds board
+// names in lower case.
 export function sectionsOf(list, names, expanded) {
   const byName = new Map(list.boards.map(b => [b.board.toLowerCase(), b]));
   return names.map((name, at) => {
     const { board, title, items } = byName.get(name.toLowerCase()) || { board: name, title: '', items: [] };
-    const shown = expanded.has(name.toLowerCase()) ? items.length : at < LONG_SECTIONS ? LONG : SHORT;
-    return { board, title, items: items.slice(0, shown), more: items.length > shown ? items.length : 0 };
+    const few = at < LONG_SECTIONS ? LONG : SHORT;
+    const hides = items.length > few;
+    const open = expanded.has(name.toLowerCase());
+    return {
+      board, title, items: open ? items : items.slice(0, few),
+      more: hides && !open ? items.length : 0, fewer: hides && open ? few : 0
+    };
   });
 }

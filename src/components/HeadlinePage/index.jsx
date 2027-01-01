@@ -20,26 +20,6 @@ import "./HeadlinePage.css";
 const fmt = (key, vars) =>
   i18n(key).replace(/\{(\w+)\}/g, (match, name) => vars[name] ?? match);
 
-// The time of a round on the device's clock, with the day when it is another one.
-function roundTime(round) {
-  const time = new Date(round);
-  const two = (n) => String(n).padStart(2, "0");
-  const clock = `${two(time.getHours())}:${two(time.getMinutes())}`;
-  const today = time.toDateString() === new Date(Date.now()).toDateString();
-  return today ? clock : `${time.getMonth() + 1}/${time.getDate()} ${clock}`;
-}
-
-function TopLine({ list, loading, failed }) {
-  const parts = [
-    list.round === null
-      ? i18n("headlines_title")
-      : fmt("headlines_ofRound", { time: roundTime(list.round) }),
-  ];
-  if (loading) parts.push(i18n("headlines_updating"));
-  if (failed) parts.push(i18n("headlines_updateFailed"));
-  return <p className="headlinesTop">{parts.join("・")}</p>;
-}
-
 // Its room is kept while the picture loads.
 function Picture({ pictures, picture, href, large }) {
   const src = picture?.src;
@@ -82,7 +62,7 @@ function Card({ section, item, large, at, pictures }) {
       data-headline-board={section.board}
       data-headline-aid={item.aid}
       data-size={href ? (large ? "large" : "small") : "text"}
-      data-failed={picture?.failed ? "" : undefined}
+      data-pictured={picture?.loaded ? "" : undefined}
     >
       {href && !picture?.failed && (
         <Picture {...{ pictures, picture, href, large }} />
@@ -98,7 +78,9 @@ function Card({ section, item, large, at, pictures }) {
             </b>
             {shortName && <span>{section.board}</span>}
           </span>
-          {score.text && <span className={score.color}>{score.text}</span>}
+          {score.text && (
+            <span className={`headlineScore ${score.color}`}>{score.text}</span>
+          )}
           {age && <span className="headlineAge">{fmt(age.key, age)}</span>}
         </div>
         <div className="headlineTitle">{item.title}</div>
@@ -108,8 +90,8 @@ function Card({ section, item, large, at, pictures }) {
   );
 }
 
-function Section({ section, at, pictures, expand }) {
-  const { board, title, items, more } = section;
+function Section({ section, at, pictures, expand, collapse }) {
+  const { board, title, items, more, fewer } = section;
   return (
     <section data-headline-section={board}>
       <header className="headlineBoardHead">
@@ -126,13 +108,15 @@ function Section({ section, at, pictures, expand }) {
       {!items.length && (
         <p className="headlinesNone">{i18n("headlines_none")}</p>
       )}
-      {more > 0 && (
+      {more + fewer > 0 && (
         <button
           type="button"
           className="headlinesMore"
-          onClick={() => expand(board)}
+          onClick={() => (more ? expand : collapse)(board)}
         >
-          {fmt("headlines_showAll", { n: more })}
+          {more
+            ? fmt("headlines_showAll", { n: more })
+            : fmt("headlines_showFewer", { n: fewer })}
         </button>
       )}
     </section>
@@ -156,18 +140,16 @@ export function HeadlinePage({ pttchrome, mobile }) {
   return (
     <div className="headlines" ref={ref}>
       {list ? (
-        <>
-          <TopLine {...state} />
-          {sectionsOf(list, boards, expanded).map((section) => (
-            <Section
-              key={section.board}
-              section={section}
-              at={list.at}
-              pictures={state.showPictures ? headlines.pictures : null}
-              expand={(board) => headlines.expand(board)}
-            />
-          ))}
-        </>
+        sectionsOf(list, boards, expanded).map((section) => (
+          <Section
+            key={section.board}
+            section={section}
+            at={state.shownAt}
+            pictures={state.showPictures ? headlines.pictures : null}
+            expand={(board) => headlines.expand(board)}
+            collapse={(board) => headlines.collapse(board)}
+          />
+        ))
       ) : (
         <p className="headlinesNone" role="status">
           {nothingYet(state, mobile)}

@@ -1,6 +1,12 @@
 /* The headline page (HeadlinePage/index.jsx, docs/home-dashboard.md "Headline page").
    Sized in em from the reader's font setting (App.syncReaderFont), never from the
-   terminal's cells. */
+   terminal's cells.
+   Its greys, all lighter than the bars above and below it (--mobile-chrome-bar-background),
+   from dark to light: the page, the button of a section, the cards. */
+.mainViewPage[data-main-view-page="headlines"] {
+  background: #1e1e23;
+}
+
 .headlines {
   max-width: 45em;
   margin: 0 auto;
@@ -15,19 +21,17 @@
   margin: 0;
 }
 
-.headlinesTop {
-  padding: 0.6em 0.9em;
-  font-size: 0.8125em;
-  color: #8f8f96;
-}
-
 .headlinesNone {
   padding: 1em;
   color: #b0b0b6;
 }
 
+[data-headline-section] + [data-headline-section] {
+  margin-top: 0.75em;
+}
+
 .headlineBoardHead {
-  padding: 1.375em 0.875em 0.875em;
+  padding: 0.5em 0.875em 0.625em;
 }
 
 .headlineBoardHead h2 {
@@ -55,7 +59,7 @@
   padding: 0.625em;
   border-radius: 3px;
   overflow: hidden;
-  background: #26262a;
+  background: #37373e;
 }
 
 /* Room for a title of two lines, so neither the title nor the picture's coming or
@@ -102,11 +106,19 @@
 }
 
 /* The text of a large card lies over its picture. */
-.headlineCard[data-size="large"]:not([data-failed]) .headlineText {
+.headlineCard[data-size="large"] .headlineText {
   position: relative;
   margin: -0.625em;
-  padding: 2.75em 0.625em 0.625em;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.88) 55%);
+  padding: 1.75em 0.625em 0.625em;
+}
+
+/* Once the picture is there: a short gradient leaves it to be seen, and on a bright one
+   the shadow of the text does the rest. */
+.headlineCard[data-size="large"][data-pictured] .headlineText {
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.5) 1.75em);
+  text-shadow:
+    0 0 0.25em rgba(0, 0, 0, 0.8),
+    0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
 .headlineMeta {
@@ -136,6 +148,21 @@
   max-width: 100%;
   box-sizing: border-box;
   font-weight: 500;
+}
+
+.headlineScore {
+  flex: none;
+}
+
+/* PTT's colours on any picture, and its red and grey on a card, would be lost. */
+.headlineCard[data-pictured][data-size="large"] .headlineScore,
+.headlineScore:is(.q8, .q9) {
+  text-shadow:
+    0 0 1px #000,
+    0 0 2px #000,
+    0 0 3px #000,
+    0 0 4px #000,
+    0 0 5px #000;
 }
 
 .headlineAge {
@@ -169,10 +196,10 @@
   display: block;
   width: 100%;
   min-height: 44px;
-  margin: 0 0 1em;
+  margin: 0;
   border: 0;
   border-radius: 3px;
-  background: #1c1c22;
+  background: #2a2a30;
   color: #9ec1ff;
   font: inherit;
   cursor: pointer;

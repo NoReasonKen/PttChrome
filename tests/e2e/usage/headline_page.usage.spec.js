@@ -1,12 +1,15 @@
 // The headline page (頭條頁, #597): the main view's tab beside the home dashboard.
 //
-// The reader swipes to it, reads down, expands a board, refreshes, meets a slow and a
-// failing service, goes to the dashboard and comes back, and opens a board and comes back.
+// The reader swipes to it, reads down, expands a board and closes it, refreshes, meets a
+// slow and a failing service, goes to the dashboard and comes back, and opens a board and
+// comes back.
 //
 // What the reader must see (docs/home-dashboard.md "Headline page"):
 // - the list is there at once when no newer round has finished, else 「讀取中」 and a new one;
 // - after that only a refresh changes the page, and the row being read stays put;
-// - a service that is slow is said after 1.5 s and given up after 4.5 s, the list kept;
+// - closing a board leaves its button under the finger;
+// - a refresh is said over the page, as slow after 1.5 s and given up after 4.5 s, the list
+//   kept; so is a request on coming to the page that brought nothing newer;
 // - PTT is sent nothing, and the page works without a connection.
 // The service is the test's own (helpers/headlines.js).
 const { test, expect } = require('./fixtures');
@@ -37,7 +40,7 @@ const expectPage = (page, more = {}) => expect.poll(() => mainViewSees(page), 't
   .toMatchObject({ tab: 'headlines', current: 'headlines', left: 0, resting: true, ...more });
 const expectHome = page => expect.poll(() => mainViewSees(page)).toMatchObject({ tab: 'home', left: 0, resting: true });
 const says = (page, text) => expect(page.locator(REAL)).toContainText(text);
-const top = page => page.locator(`${REAL} .headlinesTop`);
+const hint = page => page.locator('.ListHint');
 const pull = page => touchDrag(page, { x: 200, y: 200 }, { x: 200, y: 480 }, 10);
 const toolbarRefresh = page => tapAt(page, page.locator('#mobileToolbar [data-key="__refresh"]'));
 
@@ -52,7 +55,6 @@ test('swipe to the page, read down, expand a board, and go away and back', async
   const sent = await sentCount(page);
   await swipeAcross(page, -280);
   await expectPage(page, { first: row('Gossiping', 1), names: ['', '頭條'] });
-  await expect(top(page)).toHaveText(/^\d\d:\d\d 的頭條$/);
   await expect.poll(() => page.locator(`${REAL} [data-size="large"] img`).first().evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
   // The picture fills the card: no frame of the app's other images around it.
   expect(await page.locator(`${REAL} [data-size="large"] img`).first().evaluate(img => {
@@ -71,8 +73,19 @@ test('swipe to the page, read down, expand a board, and go away and back', async
   expect((await more.boundingBox()).height).toBeGreaterThanOrEqual(44);
   await tapAt(page, more);
   await expect(gossiping.locator('[data-main-view-row]')).toHaveCount(8);
-  await expect(more).toHaveCount(0);
   await reviewShot(page, 'headlines-expanded');
+
+  // Down to the section's end, close it, and open it again.
+  const fewer = gossiping.getByRole('button', { name: '隱藏至 5 篇' });
+  for (let i = 0; i < 6 && (await fewer.boundingBox()).y > 560; i++) await scrollDown(page, 260);
+  await reviewShot(page, 'headlines-expanded-end');
+  const at = (await fewer.boundingBox()).y;
+  await tapAt(page, fewer);
+  await expect(gossiping.locator('[data-main-view-row]')).toHaveCount(5);
+  expect(Math.abs((await more.boundingBox()).y - at), 'the button stays under the finger').toBeLessThanOrEqual(1);
+  await reviewShot(page, 'headlines-closed-again');
+  await tapAt(page, more);
+  await expect(gossiping.locator('[data-main-view-row]')).toHaveCount(8);
   const read = await mainViewSees(page);
   expect(read.first).not.toBe(row('Gossiping', 1));
 
@@ -149,8 +162,10 @@ test('a slow service is said, then given up; the list stays, and the next refres
   service.hold();
   await toolbarRefresh(page);
   await toolbarRefresh(page);
-  await expect(page.locator('.ListHint')).toHaveText('頭條服務回應較慢，仍在等待');
-  await expect(page.locator('.ListHint')).toHaveText('抓不到新的頭條', { timeout: 8000 });
+  await expect(hint(page)).toHaveText('更新中');
+  await expect(hint(page)).toHaveText('頭條服務回應較慢，仍在等待');
+  await expect(hint(page)).toHaveText('抓不到新的頭條', { timeout: 8000 });
+  await reviewShot(page, 'headlines-failed-with-a-list');
   expect(service.calls, 'one request').toBe(2);
   service.answer = headlines({ from: 4 });
   service.release();
@@ -158,11 +173,23 @@ test('a slow service is said, then given up; the list stays, and the next refres
   await tapAt(page, stripTab(page, 'headlines'));
   await expectPage(page, { first: row('Gossiping', 1) });
   await waitScrollStable(page, REAL);
-  await expect(top(page)).toHaveText(/的頭條・抓不到新的頭條$/);
-  await reviewShot(page, 'headlines-failed-with-a-list');
   await pull(page);
   await expectPage(page, { first: row('Gossiping', 4) });
-  await expect(top(page)).toHaveText(/的頭條$/);
+});
+
+test('coming to the page when the service fails shows the older list and says so', async ({ page }) => {
+  const service = await boot(page);
+  await swipeAcross(page, -280);
+  await expectPage(page, { first: row('Gossiping', 1) });
+  await swipeAcross(page, 280);
+  await expectHome(page);
+  await laterBy(page, HOUR);
+  service.answer = 'fail';
+  await swipeAcross(page, -280);
+  await expect(hint(page)).toHaveText('抓不到新的頭條');
+  await expect(hint(page)).toHaveAttribute('data-level', 'error');
+  await expectPage(page, { first: row('Gossiping', 1) });
+  expect(service.calls).toBe(2);
 });
 
 test('no list at all: the page says so, and a pull tries again, also without a connection', async ({ page }) => {

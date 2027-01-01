@@ -1775,9 +1775,6 @@
   "headlines_updateFailed": {
     "message": "抓不到新的頭條"
   },
-  "headlines_ofRound": {
-    "message": "{time} 的頭條"
-  },
   "headlines_updating": {
     "message": "更新中"
   },
@@ -1789,6 +1786,9 @@
   },
   "headlines_showAll": {
     "message": "顯示全部 {n} 篇"
+  },
+  "headlines_showFewer": {
+    "message": "隱藏至 {n} 篇"
   },
   "headlines_justNow": {
     "message": "剛剛"

@@ -18,8 +18,9 @@ export const DEFAULT_BOARDS = ['Gossiping', 'C_Chat', 'Stock', 'NBA', 'Baseball'
 
 export class Headlines {
   // boards()      the names of the boards shown, in the reader's order
-  // notify(kind)  what to tell the reader outside the page, whose top line may be scrolled
-  //               away while a refresh runs: 'slow', then 'done' or 'failed'; 'failed' alone
+  // notify(kind)  what to tell the reader beside a list, where the page itself does not:
+  //               'updating' and 'slow' while a refresh runs, then 'done', or 'failed',
+  //               which also follows a switch whose request brought nothing newer
   // pictures      the cards' pictures (headline_pictures.js)
   constructor({
     fetch = (...args) => window.fetch(...args), storage = window.localStorage,
@@ -38,6 +39,9 @@ export class Headlines {
     this._state = {
       // What the page shows, or null.
       list: null,
+      // When the page put it up, by the device's clock: the ages of its articles count
+      // from here, and stay as they are while it is up.
+      shownAt: null,
       boards: boards(),
       // Board names in lower case. Kept for the session, whatever lists come.
       expanded: new Set(),
@@ -74,7 +78,7 @@ export class Headlines {
     if (how !== 'switch' && (list || failed)) return;
     const kept = this._load();
     if (kept && this._isNewest(kept)) {
-      if (list !== kept.list || failed) this._set({ list: kept.list, failed: false });
+      if (list !== kept.list || failed) this._set({ list: kept.list, shownAt: Date.now(), failed: false });
     } else {
       this._ask({ list: null });
     }
@@ -90,6 +94,12 @@ export class Headlines {
 
   expand(board) {
     this._set({ expanded: new Set(this._state.expanded).add(board.toLowerCase()) });
+  }
+
+  collapse(board) {
+    const expanded = new Set(this._state.expanded);
+    expanded.delete(board.toLowerCase());
+    this._set({ expanded });
   }
 
   // The reader changed which boards show.
@@ -138,9 +148,11 @@ export class Headlines {
     this._request = request;
     this._load();
     this._set({ ...patch, loading: true, slow: false, failed: false });
+    const refreshes = !!this._state.list;
+    if (refreshes) this._notify('updating');
     const slow = setTimeout(() => {
       this._set({ slow: true });
-      if (this._state.list) this._notify('slow');
+      if (refreshes) this._notify('slow');
     }, SLOW_MS);
     // Also ends the wait for a body that never comes.
     let giveUp;
@@ -150,15 +162,14 @@ export class Headlines {
     clearTimeout(giveUp);
     request.abort();
     this._request = null;
-    const { slow: wasSlow, list: shown } = this._state;
     if (list) {
       this._keep(at, list);
       this.pictures?.retry();
     }
-    this._set({ loading: false, slow: false, failed: !list, list: this._kept?.list || null });
-    if (!shown) return;
-    if (!list) this._notify('failed');
-    else if (wasSlow) this._notify('done');
+    const shown = this._kept?.list || null;
+    this._set({ loading: false, slow: false, failed: !list, list: shown, shownAt: Date.now() });
+    if (!list && shown) this._notify('failed');
+    else if (refreshes) this._notify('done');
   }
 
   // The list the service answers with, or null.

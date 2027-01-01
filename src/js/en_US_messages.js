@@ -1760,9 +1760,6 @@ export const en_US = {
   "headlines_updateFailed": {
     "message": "Could not get newer headlines"
   },
-  "headlines_ofRound": {
-    "message": "Headlines of {time}"
-  },
   "headlines_updating": {
     "message": "Updating"
   },
@@ -1774,6 +1771,9 @@ export const en_US = {
   },
   "headlines_showAll": {
     "message": "Show all {n} articles"
+  },
+  "headlines_showFewer": {
+    "message": "Show only {n} articles"
   },
   "headlines_justNow": {
     "message": "Just now"

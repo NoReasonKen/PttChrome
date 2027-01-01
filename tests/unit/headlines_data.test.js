@@ -15,7 +15,7 @@ describe('parseHeadlines', () => {
   test('keeps what the page shows, times as numbers', () => {
     const list = parseHeadlines({ boards: [board('Gossiping')] });
     expect(list.boards).toEqual([{
-      board: 'Gossiping', title: '[八翻] 測試', updated: Date.UTC(2026, 11, 27, 7, 30, 42),
+      board: 'Gossiping', title: '[八翻] 測試',
       items: [{ aid: '1fKpT0sH', title: '[問卦] 測試', author: 'someone', createdAt: minute(7, 0), nrec: 100, picture: 'https://i.example.com/a.jpg' }]
     }]);
     expect(parseHeadlines(JSON.parse(JSON.stringify(list))), 'a stored list reads the same').toEqual(list);
@@ -44,19 +44,6 @@ describe('parseHeadlines', () => {
 
   test.each([[null], ['<html>'], [{}], [{ boards: 'x' }], [{ boards: [] }], [{ boards: [board('!!')] }]])(
     'an answer without a board is none: %j', answer => expect(parseHeadlines(answer)).toBeNull());
-
-  test('the list is of the round most of its boards carry', () => {
-    const at = iso => ({ updated: iso });
-    const list = parseHeadlines({
-      boards: [board('A1', at('2026-12-27T07:30:42Z')), board('B1', at('2026-12-27T08:00:41Z')),
-        board('C1', at('2026-12-27T07:30:42Z')), board('D1', at('2026-12-27T01:30:00Z'))]
-    });
-    expect(list.round).toBe(minute(7, 30));
-    expect(list.at, 'the newest board').toBe(Date.UTC(2026, 11, 27, 8, 0, 41));
-    expect(parseHeadlines({ boards: [board('A1', at('2026-12-27T08:00:41Z')), board('B1', at('2026-12-27T07:30:42Z'))] }).round,
-      'half published').toBe(minute(7, 30));
-    expect(parseHeadlines({ boards: [board('A1', at(undefined))] }).round).toBeNull();
-  });
 });
 
 test('a round counts as finished 12 minutes after it began', () => {
@@ -88,7 +75,7 @@ test.each([
 test.each([
   [30e3, 'headlines_justNow', 0], [59 * 60e3, 'headlines_minutesAgo', 59], [60 * 60e3, 'headlines_hoursAgo', 1],
   [(23 * 60 + 59) * 60e3, 'headlines_hoursAgo', 23], [49 * 3600e3, 'headlines_daysAgo', 2], [-5e3, 'headlines_justNow', 0]
-])('%i ms before the list reads %s %i', (ms, key, n) => {
+])('%i ms before reads %s %i', (ms, key, n) => {
   expect(ageOf(minute(8, 0) - ms, minute(8, 0))).toEqual({ key, n });
 });
 test('an article without a time has no age', () => {
@@ -102,14 +89,16 @@ describe('sectionsOf', () => {
   const list = parseHeadlines({ boards: names.map(name => board(name, { items: items(8) })).concat(board('Short', { items: items(3) })) });
 
   test('the first five show 5 articles, the others 3, and expanding shows all', () => {
-    const sections = sectionsOf(list, names, new Set(['b2']));
-    expect(sections.map(s => s.items.length)).toEqual([5, 8, 5, 5, 5, 3]);
-    expect(sections.map(s => s.more)).toEqual([8, 0, 8, 8, 8, 8]);
+    const sections = sectionsOf(list, names, new Set(['b2', 'b6']));
+    expect(sections.map(s => s.items.length)).toEqual([5, 8, 5, 5, 5, 8]);
+    expect(sections.map(s => s.more)).toEqual([8, 0, 8, 8, 8, 0]);
+    expect(sections.map(s => s.fewer), 'what each shows again when closed').toEqual([0, 5, 0, 0, 0, 3]);
   });
 
   test('no button when nothing is hidden, and a board without headlines keeps its place', () => {
-    const sections = sectionsOf(list, ['short', 'Nowhere'], new Set());
-    expect(sections[0]).toMatchObject({ board: 'Short', more: 0 });
-    expect(sections[1]).toEqual({ board: 'Nowhere', title: '', items: [], more: 0 });
+    const sections = sectionsOf(list, ['short', 'Nowhere'], new Set(['short', 'nowhere']));
+    expect(sections[0]).toMatchObject({ board: 'Short', more: 0, fewer: 0 });
+    expect(sections[1]).toEqual({ board: 'Nowhere', title: '', items: [], more: 0, fewer: 0 });
+    expect(sectionsOf(list, ['short'], new Set())[0]).toMatchObject({ more: 0, fewer: 0 });
   });
 });
