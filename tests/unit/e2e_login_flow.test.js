@@ -55,6 +55,7 @@ describe('classifyLoginScreen', () => {
     ['請按任意鍵繼續', 'any-key'],
     [GUEST_CLOSED, 'guest-closed'],
     ['抱歉，部份系統正在維護中，請稍候再試。', 'maintenance'],
+    ['帳號系統維護中，暫時無法登入，請稍後再試。', 'maintenance'],
     [' 系統過載, 請稍後再來... ', 'overloaded'],
     [' 由於人數過多，請您稍後再來... ', 'overloaded'],
     [' 抱歉，此帳號或服務已達上限。 ', 'quota-rejected'],
@@ -280,6 +281,15 @@ describe('既有分支的行為不變', () => {
       expect(last.action).toBe('fail');
       expect(last.message).toContain('非本專案 code 問題');
     }
+  });
+
+  test('帳號系統維護中（PERSON_FAIL_MSG）→ 判定為 PTT 端維護，不可誤報成帳密錯誤', () => {
+    const { last } = drive([
+      { screen: '帳號系統維護中，暫時無法登入，請稍後再試。', at: 1000 },
+    ]);
+    expect(last.action).toBe('fail');
+    expect(last.message).toContain('PTT 端維護中');
+    expect(last.message).not.toContain('帳密錯誤');
   });
 
   test('登入節流 → 退避重連，超過次數才放棄', () => {
