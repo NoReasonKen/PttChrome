@@ -12,17 +12,18 @@ upstream 改畫面讓本專案判錯時，要在使用者回報前就知道。�
 ## 架構（CONFIRMED）
 
 ```
-generate.sh ── make upstream common/＋mbbsd/（clang、Big5）
-   │           objcopy 把 mbbsd.o 的 main 改名 → 連 driver.c
+generate.sh ── make upstream common/＋bof/（只有 C 函式庫）＋mbbsd/（clang、Big5）
+   │           driver.mk 用 mbbsd 自己的 Makefile：mbbsd.o 的 main 改名 → 連 driver.c、services.c
    ├─ driver.c   假 SHM（calloc）、假使用者、暫存 BBSHOME 裡依 seed.tsv 建看板／.DIR／notes／我的最愛，
    │             依「入口」直接呼叫 upstream 的畫面函式，pfterm 吐的位元組寫到 stdout，按鍵讀 stdin
+   ├─ services.c 替 PTT 的服務（readmark／person／bof／mailbox.svc）回答 mbbsd 的連線
    ├─ capture.mjs 依 scenes.mjs 逐場景 spawn driver：送鍵 → 收到 driver 回到等鍵的標記 → 切一幀
    └─ 產出 tests/unit/fixtures/ptt_src_screens/<場景>.json  { cols, rows, entry, frames:[{name,keys,bytes}] }
 tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的 AnsiParser → TermBuf，跑本專案的判定／解析器
 ```
 
 - 不架站、不登入、不需要 logind／Go 服務。`generate.sh` exit 2＝build／driver／場景問題（不是解析器壞）。
-- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs df1825bf；與 362735ed 逐位元組相同。之前的場景自 babcbce9 起，除了 661b8651 在每個場景第 0 幀加的 OSC 8 探針外逐位元組未變）；nightly 換成 upstream HEAD 產的。
+- 平常 `yarn test:unit` 跑 repo 裡那份 fixture（產自 pttbbs f02578a6。與前一份 df1825bf 只差：文章列表 row 1 與說明的 Tab 由「文摘」改「已封存」，row 1 因此放不下「[/]搜尋」，`ae8df03f`；編輯器狀態列的旗標第四格由 `r` 改 `m`，`803c4c33`）；nightly 換成 upstream HEAD 產的。
 - **Screens upstream no longer draws** stay covered from `tests/unit/fixtures/ptt_src_screens_legacy/`: frozen
   snapshots that `generate.sh` and the nightly never rewrite, read by the same `ptt_src_screens.test.js`. They hold
   the waterball reply prompt, 訊息回顧 panel and one-to-one list from before d5d1a743, and the chat window captioned
@@ -115,13 +116,28 @@ tests/unit/ptt_src_screens.test.js  依幀名把第 0..i 幀疊進 app 自己的
 
 pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間幀；用「多久沒有新位元組」猜幀尾，
 機器忙時 driver 被排程延後就切出半幀，或在 `die()` 吐完 initscr 位元組、還沒真的結束前就當成功。
-所以由 driver 自己說：`generate.sh` 以 `-Wl,--wrap=read,--wrap=select,--wrap=poll` 連結，`driver.c`
+所以由 driver 自己說：`driver.mk` 以 `--wrap=read`、`select`、`poll` 連結，`driver.c`
 在 upstream 要**阻塞**等 stdin 時（stdin 沒資料、且不是有逾時的等待）往 stdout 寫 `WAIT_MARK`（APC 字串）。
 同一條 stdout 保證它排在這一幀所有位元組之後。`capture.mjs`：送鍵 → 收到 `WAIT_MARK` 為止＝一幀
 （空幀＝這一步失敗）；沒等到 `WAIT_MARK` driver 就結束＝失敗；`FRAME_MAX_MS` 只是卡死保險。
 兩邊的 `WAIT_MARK` 必須同一串。守護 `tests/unit/ptt_src_screens_capture.test.js`（假 driver，含機器忙的兩種情境）。
 
-## build 踩坑（都已寫進 generate.sh／driver.c）
+## Services (`services.c`)
+
+mbbsd asks daemons over UNIX sockets, and their answers decide what a screen shows. `driver.mk` links with
+`--wrap=toconnect3`, the one function upstream connects with; `services.c` answers there over the real wire
+(`bof/include/svcmsg.h`) as PTT's service does for tester. When upstream changes a service, check the answer against
+the source in the table. A command or rule `services.c` does not have ends the driver (exit 2) and names it, so the
+nightly tells what to add. Services not listed are not there, as without the daemon.
+
+| Service | Since | Answer | Upstream source |
+|---|---|---|---|
+| readmark.svc | `e0f8b7c8` | No marks kept: posts show `+` until opened. Unreachable, a pause comes first and every post counts as read | `bof/readmarks.c` |
+| person.svc | `a99d0180`, blocks `58307d92` | Accounts from the driver's person SHM; nobody blocked | `bof/service/person/` |
+| bof.svc | `c26e5c70` | The rules for a verified user without staff rights who moderates nothing, on boards without limits. Unreachable, everything is denied | `site/policy/policy.go` |
+| mailbox.svc | `bfc56ef2` | Lists, creates and marks mails in the `.DIR` and `M.*` of the home, which is PTT's cache of the mailbox | `bof/service/mailbox/` |
+
+## build 踩坑（都已寫進 generate.sh／driver.mk／driver.c）
 
 - OSC 8 probe (upstream `661b8651`): `term_init` ends frame 0 of every scene with `ESC[H ESC]8;;ESC\ ESC[6n \r ESC[K`.
   mbbsd draws OSC 8 hyperlinks only once the client answers `ESC[1;1R`; the driver runs upstream's own `vkey_decode`,
@@ -131,11 +147,14 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
   文章場景會測錯東西）。
 - 必須 clang＋`-finput-charset=big5`（gcc 把 Big5 尾碼 0x5C 當跳脫字元，字串壞掉）；upstream HEAD 在
   `-Werror` 下常編不過 ⇒ `-Wno-error`。
-- The generator supplies `sys/time.h` with `-include` because upstream `common/bbs/content.c` calls
-  `gettimeofday()` without declaring it. It loads upstream's `osdep.h` first so feature macros such
-  as `_GNU_SOURCE` take effect before system headers. Declaration diagnostics remain enabled.
-- 物件檔：upstream 8c8157f1 起放在各目錄的 `.obj/`（舊 checkout 在原始碼旁），generate.sh 兩種都找。連結時排除 `mbbsd.o`（用改名過的那份）、`vers.o`（重編）、`screen.o`（非 pfterm 畫面層），
-  以及**任何自帶 `main` 的物件**（`nm` 偵測；upstream 的 `test_*.o`／`testsz.o` 這類小程式，新增的也自動排除）。
+- Include paths, libraries, objects and flags are upstream's own: `driver.mk` includes mbbsd's Makefile and links what
+  it links, so a library or header directory that upstream adds (`site/include`, `libbof_files.a`, `5c2eacfc`) needs no
+  change here. Our flags go in the environment (`EXT_CFLAGS`, `BBSHOME`); as arguments of `make` they would replace
+  upstream's `EXT_CFLAGS +=`. Only `make -C bof lib` is built: the default target also builds the services, in Go.
+- Checkouts before `aba147c5` (2026-12-30) do not build with this driver (`services.c` names its abilities); use the
+  generator of the repository's history for them.
+- A SIGSEGV of the driver can be upstream's own: `512b80bc` (2026-12-23) crashed mbbsd for everyone with a person ID as
+  an article list was drawn (`bof_person_blocks` wrote through NULL); upstream replaced the commit within hours.
 - 發文先寫進 `tmp/post.<pid>.<n>`（`post.c#post_draft_path`）再交給 bof 命名 ⇒ driver 要先建 BBSHOME 的 `tmp/`，否則「系統錯誤: 無法寫入檔案。」。
 - driver 要先 `init_io()`（否則 pfterm 沒輸出緩衝）、`currboard` 先清空再 `enter_board`（`brc_initial_board`
   同名會走捷徑不設 `currbid`）。
@@ -149,17 +168,13 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
   driver hands each one to `chat_on_write_deliver` as an `ipc_wmsg_t`; `d5d1a743` replaced the reply prompt and
   the one-to-one list with one full-screen chat window and dropped `UF_WMSG_OFO`. The `^R` hook of that window
   needs `is_login_ready`, which the waterball entries set. A line written in the window goes to ipc.svc
-  (`message.c#write_message_full` → `ipc_wmsg_send`): generate.sh links with `--wrap=ipc_wmsg_send` and driver.c
+  (`message.c#write_message_full` → `ipc_wmsg_send`): driver.mk links with `--wrap=ipc_wmsg_send` and driver.c
   answers as a service that delivered it, so the window records the line and moves that sender's tab first. The
   driver takes up to 24 `W` rows (more than the window's 16 senders).
 - Per-board runtime values moved out of `boardheader_t` into `SHM->brt` (`boardrt_t`, `getbrt(bid)`, `bid` from 1;
   `0805e2e7`): the driver writes the board's user count (`人氣:42`) to `getbrt(bid)->nuser`. The notes switch is
   `boardheader_t.bnote` (`daaa9285`), not the old `bupdate` time. The driver's SHM is calloc'd, so `brt` starts
   cleared without `board_rt_init`.
-- The mail entry reads account records through `passwd_query`, which asks person.svc (before `a99d0180` it opened the
-  absolute `BBSHOME/.PASSWDS` and exited when it was missing). generate.sh links with
-  `--wrap=passwd_query,--wrap=passwd_load_user` and driver.c answers from its own record table, indexed by person ID
-  (`passwd_load_user` calls `passwd_query` inside `passwd.o`, which a wrap cannot reach, so it is wrapped too).
 - Accounts and online sessions left `SHM_t` (2026-12-19/20, `a99d0180` "Keep accounts in person.svc", `78c16c9b` "Keep
   the utmp SHM in utmp.svc"); `e3463855` renamed `PERM_LOGINOK` to `PERM_ACCEPTED`. Accounts are now named by a
   person ID, found by userid or ID in a read-only person SHM (`person_shm.h`; `searchuser`, `getuserid` and
@@ -170,13 +185,7 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
   `person_shm_set_ready`), maps it as a reader and unlinks the name at once, so a driver that capture.mjs kills
   leaves nothing in `/dev/shm`; moderators are set with `user_set_person`. `UTMP` is a calloc'd `utmp_shm_t`, like
   `SHM`. Moderators, tester and the `U` rows share one person-ID sequence (moderators first, as the old slots were).
-  driver.c falls back to `PERM_LOGINOK` when `PERM_ACCEPTED` is missing; the person and utmp SHMs have no fallback
-  to the older layout. Fixtures regenerated from `0dbedfef` stayed byte-identical.
-- mbbsd keeps read marks only in readmark.svc since `e0f8b7c8` (the `.brc3` files in home are gone). Unreachable,
-  the article list first shows the pause `文章已讀資料服務無法連線，本次登入期間將暫時視同全部文章已讀` and then
-  counts every post as read. generate.sh links with `--wrap=svc_connect`; driver.c answers a readmark.svc
-  connection with `OK 0` (a service that keeps no marks for tester), so posts show `+` until opened, as before.
-  Other service sockets connect as before.
+  Fixtures regenerated from `0dbedfef` stayed byte-identical.
 - generate.sh pins `TZ=UTC`: the status-bar clock renders in local time, so a local run in another timezone
   would rewrite every fixture with a shifted clock.
 - Upstream generates `common/sys/big5.c` with `python`; where only `python3` exists, generate.sh supplies
@@ -184,7 +193,7 @@ pfterm 只在阻塞讀鍵前 flush。鍵送早了會被 typeahead 吃掉中間�
   `git clean -fdx` in the pttbbs checkout before retrying, otherwise linking fails with an undefined `b2u_table`.
 
 upstream 再弄壞 build（新的必要 conf、新的需要排除的物件）時 generate 會紅（exit 2）：修法補進
-generate.sh 並記在這節。
+`tools/ptt-src-screens/` 並記在這節。
 
 ## 寬終端
 

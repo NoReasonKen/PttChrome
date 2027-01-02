@@ -29,7 +29,6 @@
 #include "bbs.h"
 #include <poll.h>
 #include <sys/select.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
 int ptt_main(int argc, char *argv[], char *envp[]);
@@ -39,7 +38,7 @@ static void die(const char *m) { fprintf(stderr, "driver: %s\n", m); exit(2); }
 // 幀尾：upstream 要阻塞等 stdin（＝這一幀畫完、pfterm 已 flush）時，在 stdout 寫 WAIT_MARK，
 // capture.mjs 收到它才切幀、送下一個鍵；沒等到它就結束＝失敗。以前靠「多久沒輸出」猜，機器忙時
 // 會切出半幀、或把還沒死透的 die() 當成功。APC 字串 pfterm 不會吐；capture.mjs 的 WAIT_MARK 要同一串。
-// generate.sh 以 -Wl,--wrap=read,--wrap=select,--wrap=poll 連結：igetch.c 直接 read(0)，
+// driver.mk 以 --wrap=read,select,poll 連結：igetch.c 直接 read(0)，
 // 有 attached_fd 時先 select(NULL)，nios.c 則 poll(INFTIM)；三條都經過這裡。
 // 只在「真的會阻塞」時寫：stdin 已有資料（typeahead／prefetch）或有逾時的等待都不是幀尾。
 #define WAIT_MARK "\x1b_ptt-src-screens:wait\x1b\\"
@@ -84,7 +83,7 @@ int __wrap_poll(struct pollfd *fds, nfds_t n, int timeout)
 // PTT runs the ipc.svc daemon, so its waterball reply opens the reply panel.
 // The driver has no daemon, and upstream no longer falls back to local signals
 // when it is missing (ptt/pttbbs 9df8fe74): ^R would show the IPC error instead.
-// generate.sh links with --wrap=ipc_check_reconnect, so the reply's connection
+// driver.mk links with --wrap=ipc_check_reconnect, so the reply's connection
 // check sees a live service. Callers inside ipc.o are not wrapped; the screens
 // never send, so no packet needs a real socket.
 int __wrap_ipc_check_reconnect(void)
@@ -93,7 +92,7 @@ int __wrap_ipc_check_reconnect(void)
 }
 
 // A waterball written in the chat window goes to ipc.svc
-// (common/bbs/message.c#write_message_full → ipc_chatmsg_send). generate.sh links
+// (common/bbs/message.c#write_message_full → ipc_chatmsg_send). driver.mk links
 // with --wrap=ipc_chatmsg_send and the driver answers as a service that delivered
 // it, so the window records the line and moves its sender's tab first, as on PTT.
 int __wrap_ipc_chatmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
@@ -105,65 +104,9 @@ int __wrap_ipc_chatmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_per
     return 0;
 }
 
-// PTT keeps read marks in readmark.svc, which mbbsd requires since ptt/pttbbs
-// e0f8b7c8 (no more .brc3 files in home). Unreachable, the list shows a pause
-// ("文章已讀資料服務無法連線…") and then counts every post as read. generate.sh links
-// with --wrap=svc_connect: a connection to readmark.svc gets the answer of a
-// service that keeps no marks for tester ("OK 0", nothing read), so every post
-// shows unread until opened, as with an empty .brc3 before. Other services
-// connect as before (and fail: there are none).
-int __real_svc_connect(const char *sock_path);
-
-int __wrap_svc_connect(const char *sock_path)
-{
-    static int peer = -1;
-    static const char ok[] = "OK 0\n";
-    int sv[2];
-
-    if (!sock_path || !strstr(sock_path, "/readmark.svc.sock"))
-        return __real_svc_connect(sock_path);
-    // The previous request's other end: its caller has read the answer and closed.
-    if (peer >= 0)
-        close(peer);
-    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
-        die("socketpair");
-    // The request stays unread in the socket buffer; the answer ends at EOF.
-    if (write(sv[1], ok, sizeof(ok) - 1) < 0 || shutdown(sv[1], SHUT_WR) < 0)
-        die("readmark answer");
-    peer = sv[1];
-    return sv[0];
-}
-
-// The account records live in person.svc (ptt/pttbbs a99d0180; before it, the
-// .PASSWDS file at an absolute BBSHOME path the driver cannot write). The mail
-// entry keeps the few records it needs in a table by person ID and answers
-// passwd_query/passwd_load_user as person.svc would (generate.sh wraps both;
-// passwd_load_user calls passwd_query inside passwd.o, which a wrap cannot reach,
-// so it is wrapped too).
-#ifndef PERM_ACCEPTED
-#define PERM_ACCEPTED PERM_LOGINOK // renamed in ptt/pttbbs e3463855
-#endif
+// Accounts (moderators, tester and the U rows): tester's has what a scene gives pwcuser.
 #define OTHER_LEVEL (PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | PERM_ACCEPTED | PERM_READMAIL)
-#define MAX_PW 32 // accounts: moderators, tester and the U rows
-static userec_t pw_table[MAX_PW]; // indexed by person ID - 1
-static int pw_count = 0;      // highest person ID with a record
-
-int __wrap_passwd_query(int num, userec_t *buf)
-{
-    if (num < 1 || num > pw_count)
-        return -1;
-    *buf = pw_table[num - 1];
-    return 0;
-}
-
-int __wrap_passwd_load_user(const char *userid, userec_t *buf)
-{
-    int unum = searchuser(userid, NULL);
-    if (unum < 1 || unum > pw_count)
-        return -1;
-    *buf = pw_table[unum - 1];
-    return unum;
-}
+#define MAX_PERSONS 32
 
 // 輸出要可重現（fixture 進 repo，有 diff＝upstream 改了畫面）：時間釘死。
 // 執行檔自己定義的 time() 會蓋過 libc 的（動態連結的符號解析先找執行檔）。
@@ -235,7 +178,7 @@ static void make_person_shm(void)
     char name[64];
     snprintf(name, sizeof(name), "/ptt-src-screens.%d", (int)getpid());
     person_shm_set_name(name);
-    if (person_shm_make(MAX_PW) < 0)
+    if (person_shm_make(MAX_PERSONS) < 0)
         die("person_shm_make");
     person_shm_set_ready(1);
     if (!person_shm_ready())
@@ -249,7 +192,7 @@ static uint32_t person_of(const char *userid, unsigned int level)
     uint32_t id = person_find(userid, NULL);
     if (id)
         return id;
-    if (persons >= MAX_PW)
+    if (persons >= MAX_PERSONS)
         die("too many accounts");
     person_shm_entry_t e;
     memset(&e, 0, sizeof(e));
@@ -456,7 +399,8 @@ static void seed(const char *path)
 }
 
 // Registers the accounts of the mail entry (tester first, then the U rows) the way
-// upstream finds them: an entry in the person SHM, and a record each.
+// upstream finds them: an entry in the person SHM (services.c answers for the rest of an
+// account as person.svc does).
 static void register_mail_users(void)
 {
     for (int i = -1; i < mail_user_count; i++) {
@@ -467,16 +411,6 @@ static void register_mail_users(void)
             usernum = person;
             pwcuser.person_id = person;
         }
-        userec_t *u = &pw_table[person - 1];
-        if ((int)person > pw_count)
-            pw_count = person;
-        memset(u, 0, sizeof(*u));
-        u->person_id = person;
-        STRLCPY(u->userid, id);
-        u->userlevel = level;
-        u->firstlogin = 1000000;
-        u->numlogindays = 1000;
-        u->lastlogin = FIXED_NOW;
         char home[PATHLEN], cmd[PATHLEN * 2];
         sethomepath(home, id);
         snprintf(cmd, sizeof(cmd), "mkdir -p %s", home);
