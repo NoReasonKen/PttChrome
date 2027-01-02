@@ -249,6 +249,7 @@ describe("isProjectRun / projectRuns", () => {
     expect(isSideRun(hunt)).toBe(true);
     expect(isSideRun(screens)).toBe(true);
     expect(isSideRun({ ...screens, event: "pull_request" })).toBe(false);
+    expect(isSideRun({ ...hunt, path: ".github/workflows/headline-review.yml" })).toBe(true);
     expect(isSideRun(deploy)).toBe(false);
     // CodeQL 不是 side run：它的紅仍要算進結論。
     expect(isSideRun(codeql)).toBe(false);
