@@ -52,6 +52,15 @@ The sheets 文章資訊, 看板資訊 and 我在哪 open over the page shown, as
 With nothing alive below, Back and the right swipe show the dark fallback until PTT shows its next page.
 Natively shown board lists and article lists with easy reading off are not stacked pages.
 
+<a id="another-article-in-place"></a>
+### Another article in place
+
+A same-thread move, PTT's keys for the article above or below (`b`, `f`) and reading on past an article's end or top put another article in the place of the one shown ([#587](https://github.com/NoReasonKen/PttChrome/issues/587)).
+Every page below stays, whatever its kind and board: Back shows at once the page the first article was opened from, an article whose code was tapped, the poll results or a list, and the next Back the page below that one.
+The article moved from is no page of its own.
+The reader's key marks the move as it goes out (`NavigationStack.leavingInPlace`), for the next article PTT shows only; an article PTT reached any other way starts a new stack.
+With nothing later in the thread, an article opened from a list goes back to that list, as PTT does, and one opened by its code stays ([thread-jump.md](thread-jump.md)).
+
 ### Article-code jumps
 
 Opening an article by its code from an easy-reading article keeps the source article alive at its current position, including when the jump crosses boards.
@@ -136,7 +145,7 @@ During article exit, move the article title and content together.
 The app-owned bottom toolbar stays fixed.
 Under them, the revealed page shows its whole App Bar (an article's board, time and author included) and keeps its own layout until it takes over, however long the route behind it takes and whatever PTT shows meanwhile.
 The revealed underlay is the article list the article was opened from, kept alive as a live layer ([#28](https://github.com/NoReasonKen/PttChrome/issues/28)), with a dark fallback when no matching list exists.
-Another article that replaces the current one in place (a same-thread jump, the next-article card, another article key) keeps that layer as the reader left it, its selection and scroll position still on the article opened from it, with every article read along the way shown as read ([#123](https://github.com/NoReasonKen/PttChrome/issues/123), replacing [#74](https://github.com/NoReasonKen/PttChrome/issues/74)).
+Another article that replaces the current one in place (a same-thread move, the next-article card, another article key) keeps that layer as the reader left it, its selection and scroll position still on the article opened from it, with every article read along the way shown as read ([#123](https://github.com/NoReasonKen/PttChrome/issues/123), replacing [#74](https://github.com/NoReasonKen/PttChrome/issues/74)).
 Where PTT's selection is does not matter: after a far thread jump, or a jump or next-article pull to an article the layer does not list, Back still reveals the layer as it was left ([#127](https://github.com/NoReasonKen/PttChrome/issues/127)).
 The same holds after the article read was refreshed, and after a search from it, whose results reuse the list's session: the real list takes back the page kept with the layer (its rows, board, fill state and reading position).
 When the layer shows search results and PTT answers Back with the board's full list instead, as after a board jump made from an article opened from them (a shortcut search sends one), the results' numbers name other articles there: the search that found the results runs again in PTT while the layer stays shown, and the real list takes over once PTT shows the results.
@@ -186,7 +195,7 @@ PTT is not on the page shown, so nothing guessed is sent for it: a tap, a key or
 A Back still reveals the next layer below at once, and sends nothing either, since PTT's own Back from a screen it was not verified on may not lead to that layer; that layer is in the same state, with the same message.
 A Back from the last layer, with none below it, lets PTT's own page take over.
 The message points to pull-to-refresh as the retry ([#347](https://github.com/NoReasonKen/PttChrome/issues/347)): a pull (or the toolbar's refresh or F5) on the stalled layer brings PTT to the layer's page address through the page route (`NavigationStack.retryStalled`, `Handoff.retry`, with the progress bar showing), then refreshes the page with PTT's current data; the layer then leaves the stalled state, taps work again, and the real page takes over as after a normal Back.
-A layer with no page address yet (a board list, search results, a digest item read by f/b, an article without a proved code), or a route that does not arrive (the article is gone, PTT refuses a step, no answer), keeps the layer, the message and every layer below it.
+A layer with no page address yet (a board list, search results, a digest item read by f/b, an article without a proved code, whose message says to open it again), or a route that does not arrive (the article is gone, PTT refuses a step, no answer), keeps the layer, the message and every layer below it.
 A Back made while the route runs shows the next layer below and ignores the route's result.
 
 Back is made the moment a swipe is released past the threshold, or a Back key is pressed, and the revealed page takes input from then on, while the page left is still sliding away ([#459](https://github.com/NoReasonKen/PttChrome/issues/459)).
@@ -223,7 +232,10 @@ The list that then takes over is its layer as shown, as after a normal Back: its
 A tap or other action on a page being routed waits for the route, as for any Back.
 A page whose address is unknown, or whose route does not arrive (the article was deleted, the board no longer opens, no answer), behaves like a layer PTT did not follow (above).
 A second disconnect while PTT is being brought keeps everything for the next reconnect.
-Logout, a page with no address (search results, a digest item read by f/b, an article without a proved code), an active search trail (its recovery rebuilds the searches), a page with no live layer below it (a single page, a board list, the dashboard), and reload or app reopen keep the reconnect resume of [reading-record.md](reading-record.md).
+An article whose code is not known yet has no address, and stays all the same ([#587](https://github.com/NoReasonKen/PttChrome/issues/587)), opened from a list or by its code: the reader goes on reading it, a Back shows the pages below, each brought by its own address, and a refresh of it, a comment or any action that needs PTT says that it has to be opened again.
+PTT can rest on its main menu under such a page, and the home dashboard stays away until the reader leaves it (`NavigationStack.keepsPageOverMain`, asked by `HomeDashboard._judge`): a page kept while PTT is not on it, the main view aside.
+What the dashboard does as it shows (the favorites read, the new-mail mark) runs then.
+Logout, any other page with no address (search results, a digest item read by f/b), a mail, an active search trail (its recovery rebuilds the searches), a page with no live layer below it (a single page, a board list, the dashboard), and reload or app reopen keep the reconnect resume of [reading-record.md](reading-record.md).
 
 The same stack continues one level up ([#31](https://github.com/NoReasonKen/PttChrome/issues/31)): a board opened from the home dashboard or from a board list (board-list smooth scrolling) keeps that page alive under its article list.
 The dashboard's layer is a second render of the dashboard view over the same controller state, and the real dashboard stays hidden until the swap; a board list's layer re-renders its last frame like an article list's.

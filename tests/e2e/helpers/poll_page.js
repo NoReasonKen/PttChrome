@@ -28,7 +28,7 @@ const LONG = results(9);
 
 const world = (pollResults = LONG, more = {}) => ({
   ...(more.world?.home ? {} : { board: BOARD, rows: [BOARD, OTHER] }), latency: 60,
-  boards: { [BOARD]: { size: 120, pollResults, ...more.topics }, [OTHER]: { size: 30 } }, ...more.world
+  boards: { [BOARD]: { size: 120, pollResults, ...more.topics }, [OTHER]: { size: 30, ...more.other } }, ...more.world
 });
 
 // On the board's list, scrolled off its end, with a row selected there.

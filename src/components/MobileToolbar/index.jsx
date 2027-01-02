@@ -40,9 +40,7 @@ import {
   EMPTY_TOOLBAR_CONTEXT,
   TOOLBAR_KEYS,
   openToolbarCompose,
-  THREAD_NAV_KEYS,
   toolbarSlots,
-  GEM_NAV_KEYS,
 } from "../../js/mobile_toolbar";
 import { toolbarDiag, toolbarContextId } from "../../js/toolbar_diag";
 import { userListToggleLabel } from "../../js/user_list";
@@ -1199,25 +1197,6 @@ export const MobileToolbar = ({
           >
             {i18n("mobileToolbar_switchBoard")}
           </button>
-        ) : null}
-        {context.threadNav ? (
-          <div className="mobileToolbarNavGrid" data-key="__threadNav">
-            {THREAD_NAV_KEYS.map((k) => (
-              <button
-                key={k.key}
-                type="button"
-                className="nomouse_command mobileSheetItem pttRipple"
-                data-key={k.key}
-                disabled={!!context.gemArticle && !GEM_NAV_KEYS.includes(k.key)}
-                onClick={() => {
-                  setPanel(null);
-                  sendKey(k.key);
-                }}
-              >
-                {i18n(k.label)}
-              </button>
-            ))}
-          </div>
         ) : null}
         <button
           type="button"

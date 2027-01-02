@@ -11,8 +11,8 @@
 //            放在「更多」裡（工具列本身留給高頻動作）。
 //   refresh：這一幀重整得了（screen_refresh.refreshTargetFromFacts，與 F5 攔截同一個判準）。
 //   end    ：pager／文章列表／看板列表，送 End（文末／最後一筆；pmore 與列表的 KEY_END）。
-//   threadNav：pager && !mail，「更多」裡的同主題前／下／首篇（[ ] =）與列表前／下篇（b f），
-//            同表 'pager_common_cmds'。
+//   threadNav：pager && !mail，右側抽屜的同主題前／下／首篇（[ ] =，同表 pager_common_cmds；
+//            article_gestures.js）。
 //   post   ：文章列表（列表好讀 session 持有，或 《看板》＋文章列表 footer），送 Ctrl+P
 //            （mbbsd/bbs.c 的 bbs_cmd_new_post）。游標在輸入欄（prompt 開著）時不給。
 //            Also on the mailbox list (postMail: labelled 寫信; Ctrl+P is mail.c#m_send, #230).
@@ -136,19 +136,6 @@ export function toolbarSlots(c) {
   const second = ctx.reply || ctx.gemArticle ? 'reply' : ctx.post || ctx.gemList ? 'post' : null;
   return [first, second, 'refresh', 'end', 'keys', 'more'];
 }
-
-// 「更多」裡的文章導覽（label 是 i18n key）。
-export const THREAD_NAV_KEYS = Object.freeze([
-  { key: '[', label: 'mobileToolbar_threadPrev' },
-  { key: ']', label: 'mobileToolbar_threadNext' },
-  { key: '=', label: 'mobileToolbar_threadFirst' },
-  { key: 'b', label: 'mobileToolbar_articlePrev' },
-  { key: 'f', label: 'mobileToolbar_articleNext' }
-]);
-
-// The article keys a gem item (#325) takes in gem.c's pager
-// (more_list_nav_cmds): the previous and next item. The thread keys are greyed.
-export const GEM_NAV_KEYS = Object.freeze(['b', 'f']);
 
 // The mailbox is a list (End, help work) but no article list: its title row
 // names the board last visited, and the article list's entrances (post, jump

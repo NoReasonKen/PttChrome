@@ -1,6 +1,7 @@
 const { expect } = require('@playwright/test');
 const ptt = require('./ptt');
 const { bootOffline, waitScreenSettled } = require('./replay');
+const { installArticleMoves } = require('./article_moves');
 const { recordSends } = require('./step_sends');
 
 // Controlled PTT boundary for same-thread jumps (#65), derived from upstream
@@ -54,6 +55,7 @@ const NEAR_REPLY_BOARD = [...FAR_BOARD, { num: 1120, author: 'erin', title: 'Re:
 async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, fromList = false, stayOnList = false, nextArticle = false, legacy = false, thread = FAR_BOARD, beforeOpen = null, fillerTitle = '[Talk] Filler {num}', longTitle = false } = {}) {
   await bootOffline(page, ptt, { nextArticle });
   await ptt.applyPrefs(page, { enableEasyReading: true });
+  await installArticleMoves(page);
   await page.evaluate(({ thread, size, open, delay, fromList, legacy, fillerTitle, longTitle }) => {
     const app = window.__app;
     const encode = text => [...text].map(ch => {
@@ -105,22 +107,7 @@ async function bootThreadBoard(page, { open = 600, delay = 80, size = 1200, from
       for (let i = 0; i < 8; i++, aidu = Math.floor(aidu / 64)) out = AIDC[aidu % 64] + out;
       return out;
     };
-    const threadMove = (key) => {
-      const list = view();
-      const pos = state.cursor;
-      const step = key === ']' ? 1 : -1;
-      const want = subject(state.currtitle);
-      let jump = 500, amatch = -1, ln;
-      for (ln = pos + step; ln > 0 && ln <= list.length && --jump > 0; ln += step) {
-        const title = list[ln - 1].title;
-        if (key === '=') {
-          if (title === want) break;
-          if (title.slice(4) === want) { amatch = ln; jump = 500; }
-        } else if (subject(title) === want) break;
-      }
-      if (jump <= 0 || ln <= 0 || ln > list.length) ln = amatch === -1 ? pos : amatch;
-      return ln;
-    };
+    const threadMove = key => window.__articleMove(view().map(a => a.title), state.cursor, state.currtitle, key);
     // Reading an article marks it read (bbs.c readdoent's type character).
     const READ_MARK = { '+': ' ', '~': ' ', M: 'm' };
     const openCursor = () => {

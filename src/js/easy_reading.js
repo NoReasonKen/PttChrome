@@ -1882,6 +1882,23 @@ EasyReading.prototype._onViewUpdated = function(e) {
   this._advanceScrollRestore();
 };
 
+// A key whose answer is another article in place of this one (a same-thread
+// key, the previous or next article, reading on past the end or the top): the
+// pages below stay under it (NavigationStack.leavingInPlace, #587). `send`, if
+// any, sends it, and reads the article as it is now.
+EasyReading.prototype.leaveInPlace = function(send) {
+  this._core?.navigationStack?.leavingInPlace?.();
+  send?.();
+  this.leaveCurrentPost();
+};
+
+// The article above or below on PTT's list (`arrow`), opened in place of this
+// one by way of the list, in one send.
+EasyReading.prototype._sendNeighbour = function(arrow) {
+  this._core?.navigationStack?.leavingInPlace?.();
+  this._sendReaderKey('\x1b[D' + arrow + '\x1b[C');
+};
+
 // "Leaving this post" hook: stays in easy reading (does NOT touch _enabled) but
 // resets the per-post render state. Called directly by the in-post key/mouse
 // handlers, and transitively by switchToEasyReadingMode (pttchrome.js:344) on every
@@ -2295,18 +2312,18 @@ EasyReading.prototype._onKeyDown = function(e) {
     switch (e.key) {
       case 'Backspace':
       case 'ArrowUp':
-        this._sendReaderKey('\x1b[D\x1b[A\x1b[C');
+        this._sendNeighbour('\x1b[A');
         stop = true;
         break;
       case 'ArrowDown':
-        this._sendReaderKey('\x1b[D\x1b[B\x1b[C');
+        this._sendNeighbour('\x1b[B');
         stop = true;
         break;
     }
   } else if (ctrlLetterOf(e) === 'h') {
     // ^H ＝ 上一篇（pmore.c:2678 的 mf_viewedNone → READ_PREV）。Ctrl 版與 Alt 版
     // 同路，理由見 ctrlLetterOf 上方。
-    this._sendReaderKey('\x1b[D\x1b[A\x1b[C');
+    this._sendNeighbour('\x1b[A');
     stop = true;
   }
   if (stop)
@@ -2639,12 +2656,12 @@ EasyReading.prototype._onKeyDownProcessUI = function(e) {
     case 'pageBack':
       stop = this._scrollBy(-this._turnPageLines);
       if (!stop)
-        this.leaveCurrentPost();
+        this.leaveInPlace();
       break;
     case 'pageForward':
       stop = this._scrollBy(this._turnPageLines);
       if (!stop)
-        this.leaveCurrentPost();
+        this.leaveInPlace();
       break;
     case 'pageUp':
       this._scrollBy(-this._turnPageLines);
@@ -2667,12 +2684,12 @@ EasyReading.prototype._onKeyDownProcessUI = function(e) {
     case 'lineBack':
       stop = this._scrollBy(-1);
       if (!stop)
-        this.leaveCurrentPost();
+        this.leaveInPlace();
       break;
     case 'lineForward':
       stop = this._scrollBy(1);
       if (!stop)
-        this.leaveCurrentPost();
+        this.leaveInPlace();
       break;
     case 'lineUp':
       this._scrollBy(-1);
@@ -2709,9 +2726,8 @@ EasyReading.prototype._onKeyDownProcessUI = function(e) {
         stop = true;
         break;
       }
-      this.leaveCurrentPost();
       // Same-thread keys land however far their target is (#65).
-      stop = !!this._core.threadJump?.start(e.key);
+      this.leaveInPlace(() => { stop = !!this._core.threadJump?.start(e.key); });
       break;
     default:
       // Every other key is a PTT command easy reading does not present

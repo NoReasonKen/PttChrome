@@ -25,4 +25,5 @@ tests/e2e/offline/mobile_stack_reconnect.offline.spec.js
 tests/e2e/offline/mobile_stack_search_results.offline.spec.js
 tests/e2e/offline/mobile_stack_search_source.offline.spec.js
 tests/e2e/offline/mobile_stack_tap.offline.spec.js
+tests/e2e/offline/mobile_thread_move_back.offline.spec.js
 tests/e2e/offline/mobile_twin_articles.offline.spec.js

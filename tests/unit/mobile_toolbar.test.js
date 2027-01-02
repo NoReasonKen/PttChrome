@@ -5,7 +5,6 @@ import {
   sameToolbarContext,
   EMPTY_TOOLBAR_CONTEXT,
   TOOLBAR_KEYS,
-  THREAD_NAV_KEYS,
   toolbarSlots,
   TOOLBAR_SLOT_COUNT,
   hasHelpHint,
@@ -231,7 +230,7 @@ describe("toolbarContextFromFacts", () => {
     expect(EMPTY_TOOLBAR_CONTEXT.contentTools).toBe(false);
   });
   test("送鍵表：具名鍵都在 term_keyboard.KeyMap；其餘是單字元", () => {
-    const all = [...Object.values(TOOLBAR_KEYS).map((k) => k.key), ...THREAD_NAV_KEYS.map((k) => k.key)];
+    const all = Object.values(TOOLBAR_KEYS).map((k) => k.key);
     for (const k of all) expect(k.length === 1 || k in KeyMap).toBe(true);
     expect(TOOLBAR_KEYS.post).toEqual({ key: "p", mods: { altKey: true } });
   });

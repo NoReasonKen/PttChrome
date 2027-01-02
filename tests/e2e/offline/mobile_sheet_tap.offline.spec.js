@@ -282,9 +282,9 @@ test('a touch on a greyed entry does not run the entry the slide moves under the
   await waitArticle(page, 'Delta');
   await holdSheetEntrance(page, 'more');
   await page.locator('[data-key="__more"]').tap();
-  // In a digest item 「同主題下篇」 is greyed; 「前一篇」 below it is not.
-  const greyed = '[data-sheet="more"] [data-key="]"]';
-  const below = '[data-sheet="more"] [data-key="b"]';
+  // In a digest item 「文章資訊」 is greyed; 「選取」 below it is not.
+  const greyed = '[data-sheet="more"] [data-key="__postInfo"]';
+  const below = '[data-sheet="more"] [data-key="__select"]';
   await expect(page.locator(greyed)).toBeDisabled();
   const finger = await pressDuringEntrance(page, { control: greyed, lands: below });
   await page.evaluate(below => {

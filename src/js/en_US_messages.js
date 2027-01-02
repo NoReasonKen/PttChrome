@@ -2020,14 +2020,17 @@ export const en_US = {
   "stack_actionNotRun": { "message": "PTT was not ready; the action was not run" },
   "stack_pttNotFollowing": { "message": "PTT did not follow to this page. Refresh to retry" },
   "stack_pttNotFollowingNoRetry": { "message": "PTT did not follow to this page; you can keep going back" },
+  "stack_pttNotFollowingReopen": { "message": "PTT is no longer on this article; go back and open it again" },
   "stack_markReadNotRun": { "message": "PTT was not ready; nothing was marked read" },
   "stack_lostAction": { "message": "your last action was not run" },
   "stack_lostComment": { "message": "the comment was not sent" },
   "stack_lostMarkRead": { "message": "nothing was marked read" },
   "stack_pttSilentLost": { "message": "PTT did not answer; {0}. Refresh to retry" },
   "stack_pttSilentLostNoRetry": { "message": "PTT did not answer; {0}, and you can keep going back" },
+  "stack_pttSilentLostReopen": { "message": "PTT did not answer; {0}. Go back and open this article again" },
   "stack_pttNotFollowingLost": { "message": "PTT did not follow to this page; {0}. Refresh to retry" },
   "stack_pttNotFollowingLostNoRetry": { "message": "PTT did not follow to this page; {0}, and you can keep going back" },
+  "stack_pttNotFollowingLostReopen": { "message": "PTT is no longer on this article; {0}. Go back and open it again" },
   "mailJump_emptyNoRoute": { "message": "The mailbox is empty; PTT did not follow to this page, you can keep going back" },
   "mailJump_emptyNotReturned": { "message": "The mailbox is empty, and PTT did not return to this page. Refresh to show PTT's current page" },
   "articleShortcutDrawer_title": {
@@ -2040,6 +2043,7 @@ export const en_US = {
   "threadJump_busy": { "message": "Going to the same-thread article…" },
   "backPause_busy": { "message": "Returning to the list…" },
   "threadJump_failed": { "message": "Could not go to the same-thread article. Refresh to retry." },
+  "threadJump_noLater": { "message": "No later article in this thread" },
   "headerlessReopen_busy": { "message": "Reading the article's details…" },
   "headerlessReopen_failed": { "message": "Could not read the article's details. Refresh to retry." },
   "articleResize_busy": { "message": "Adjusting the reading layout…" },
@@ -2213,12 +2217,6 @@ export const en_US = {
   },
   "mobileToolbar_threadFirst": {
     "message": "First in thread"
-  },
-  "mobileToolbar_articlePrev": {
-    "message": "Previous post"
-  },
-  "mobileToolbar_articleNext": {
-    "message": "Next post"
   },
   "mobileToolbar_keys": {
     "message": "Keys"
