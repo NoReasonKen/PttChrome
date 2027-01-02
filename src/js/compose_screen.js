@@ -71,8 +71,9 @@ const MAIL_SENT = '信件已寄出';
 const QUOTE = '請問要引用原文嗎(Y/N/All/Repost)';
 
 // edit.c status line on b_lines: ` 編輯文章 … ║插入│aipr║  1:  1`. Flags are
-// upper case when on: A ANSI display, I auto-indent, P phone mode, R raw mode.
-const EDITOR_STATUS = /║(插入|取代)│([AaIiPpRr]{4})║\s*(\d+):\s*(\d+)\s*$/;
+// upper case when on: A ANSI display, I auto-indent, P phone mode, and a fourth
+// that was R raw mode until pttbbs 803c4c33 dropped it for M, a Markdown article.
+const EDITOR_STATUS = /║(插入|取代)│([AaIiPpRrMm]{4})║\s*(\d+):\s*(\d+)\s*$/;
 // edit.c#edit_cmd_abort vmsg.
 const ABORT_CONFIRM = '結束但不儲存';
 
