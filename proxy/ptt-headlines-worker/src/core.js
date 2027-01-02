@@ -3,10 +3,10 @@
 // 設計、限制與部署見 docs/ptt-headlines.md。
 //
 // 一輪（round）的流程，全部分數用同一個「本輪時間」now：
-//   1. 抓 hotboards.html 記下各板人氣（popularity 表，留 24 小時）。頭條大小（N）看 24 小時內的最高人氣：
-//      ≥ 1000（PTT 顯示「爆!」）→ 25 篇，否則 人氣/100 四捨五入（< 50 ⇒ 0 篇，不處理）。
-//      24 小時內最高人氣夠的板都處理，本輪不在列表上、或人氣已掉到 50 以下也一樣；最高人氣高的板先處理。
-//      hotboards.html 失敗（例如 PTT 每週維護）⇒ 只用 24 小時的紀錄照樣做這一輪；連紀錄都沒有 ⇒ 本輪結束。
+//   1. 處理固定名單（board_set 表）上的每一板，跟本輪人氣無關。抓 hotboards.html 記下人氣：名單上的板記進 popularity
+//      表（留 24 小時），列表上每一板當天的最高人氣記進 popularity_day（每月檢討名單用，見 review）。
+//      頭條大小（N）看 24 小時內的最高人氣：≥ 1000（PTT 顯示「爆!」）→ 25 篇，否則 人氣/100 四捨五入，至少 1 篇；
+//      24 小時內沒有紀錄 ⇒ 沿用上一輪的大小。最高人氣高的板先處理。hotboards.html 失敗（例如 PTT 每週維護）⇒ 照樣做這一輪。
 //      同一個 task 用一次 D1 讀紀錄和各板上一輪頭條的第 N 篇（分子和發文時間），用本輪的 now 重算它的分數 S，
 //      記在 job.boards[板].s。上一輪沒有頭條或不到 N 篇 ⇒ S ＝ 0。
 //   2. 候選門檻依板、依文章年齡：thr(年齡) ＝ ceil(0.4 ×（S × (小時 + 1.5)^1.5 ＋ 2）)，夾在 2–11（threshold）。
@@ -27,8 +27,8 @@
 //      頭條裡還有連結排在圖片前面的文章：先讀連到的網頁的預覽圖（news task，自己一個 child），再排一次、寫頭條。
 //   6. 搜尋整個失敗（一頁都沒搜到，例如 ptt.cc 掛了；回 200 但不是列表的維護頁也算失敗）的板保留上一輪頭條，
 //      下一輪再試。連續 OUTAGE_BOARDS 板這樣 ⇒ 本輪其餘的板也不搜、保留頭條，這一輪直接做完。
-//      24 小時內最高人氣都不到 50 的板（本輪沒處理）移除頭條。
-//   7. publish：清掉不用的資料。整點開始的一輪最後抓 JPTT 的頭條存起來比對（有金鑰時；history_jptt 表）。
+//   7. publish：清掉不用的資料，和不在名單上的板的頭條。整點開始的一輪最後抓 JPTT 的頭條存起來比對（有金鑰時；history_jptt 表）。
+//   每個月的第一輪先檢討名單（review task）：看上個月每天的最高人氣，規則見 reviewBoards。
 //
 // Workers 免費方案限制：一次執行最多 50 個 subrequest（ptt.cc 的 fetch 和 D1 呼叫都算，
 // 一個 db.batch 算 1 個）、CPU 10ms。所以一輪拆成一串 task 存在 job 裡，每次 tick 只做
@@ -197,8 +197,8 @@ export const CPU_COST = { fixed: 0.75, fetch: 0.5, perMB: 4, store: 0.35, row: 0
 // tick 從 Ticker.run 拿到呼叫次數，≤ YOUNG_INVOCATIONS 時估計多算 YOUNG_CPU_MS。
 export const YOUNG_INVOCATIONS = 5;
 export const YOUNG_CPU_MS = 1.2;
-// hot 開始前不知道有幾板：predictCost 用這個數估它讀到的列數（hotBoards 每板一列）。同一時間人氣 ≥ 50 的板
-// 約 40–50 個（2026-12），24 小時內最高人氣 ≥ 50 的板多一些（深夜掉到 50 以下的也算）⇒ 估 60。
+// hot 開始前不知道有幾板：predictCost 用這個數估它讀到的列數（hotBoards 每板一列）。名單一開始 40 板，
+// 每月檢討會增減 ⇒ 估 60。
 export const HOT_BOARDS = 60;
 // hot 的 child 實際比估計多的 CPU（ms）：2026-12-12 09:00–21:50 UTC 的 Workers Logs，hot 的 child（每輪開頭自己一個）
 // 實際平均 7.0ms、估計 3.69ms（其他 task 的估計平均等於實際）。多在哪裡沒找到便宜的解釋（hotboards.html 的解析、
@@ -209,6 +209,21 @@ export const HOT_CPU_MS = 3.3;
 export const HOT_PAGE_BYTES = 100_000;
 // 人氣紀錄留多久：頭條大小看這段時間內的最高人氣（popularity 表；publish 時刪掉更舊的）。
 export const HISTORY_SEC = 24 * 3600;
+// 名單的檢討（reviewBoards）。一天的最高人氣 ≥ ENTER_PEAK 的天數占 ENTER_SHARE 以上 ⇒ 加入；名單上的板最高人氣 ≥ STAY_PEAK
+// 的天數不到 STAY_SHARE ⇒ 移除。沒有列出來的板當作不到 50（列表總是列到 50 以下）。
+export const ENTER_PEAK = 60;
+export const ENTER_SHARE = 0.75;
+export const STAY_PEAK = 50;
+export const STAY_SHARE = 0.5;
+// 一天的 48 輪有 DAY_ROUNDS 輪讀到列表才算；算的天數不到 REVIEW_DAYS ⇒ 不檢討。加入＋移除超過 REVIEW_LIMIT 個 ⇒ 不套用。
+export const DAY_ROUNDS = 40;
+export const REVIEW_DAYS = 21;
+export const REVIEW_LIMIT = 10;
+// 第一個檢討的月份：之前的月份沒有整個月的紀錄。scripts/headline-review-report.mjs 也有一份（unit test 檢查一樣）。
+export const FIRST_REVIEW = "2027-01";
+// predictCost 估 review 讀到的列數：名單上的，加上有一天到 ENTER_PEAK 的。
+const REVIEW_ROWS = 80;
+const TAIWAN_SEC = 8 * 3600;
 // 一頁搜尋結果最多幾列：舊版 job 的 pick 只帶頁數（沒有 rows），用它估 candidates 的列數。
 const ROWS_PER_PAGE = 20;
 // 每輪的前 WARMUP_TASKS 個 task 各自一個 child（做完就停）：一輪做完後閒置 20 多分鐘，新一輪的前三個 child
@@ -219,8 +234,40 @@ export const WARMUP_TASKS = 6;
 // ---- 純函式 ----
 
 // 改這條規則要同時改 store.js hotBoards 的 SQL（在 SQLite 裡算第 N 篇用）；store.test.js 檢查兩邊一樣。
+// 處理的都是名單上的板 ⇒ 至少 1 篇。
 export function headlineSize(nuser) {
-  return nuser >= 1000 ? 25 : Math.floor(nuser / 100 + 0.5);
+  return nuser >= 1000 ? 25 : Math.max(1, Math.floor(nuser / 100 + 0.5));
+}
+
+// 秒數 → 台灣的日期 YYYY-MM-DD（popularity_day 的主鍵）。
+export const taiwanDay = (sec) => new Date((sec + TAIWAN_SEC) * 1000).toISOString().slice(0, 10);
+
+// 這一輪（slot）該檢討的月份 YYYY-MM：台灣時間的上個月；還沒到 FIRST_REVIEW ⇒ null。
+export function reviewMonth(slot) {
+  const [y, m] = taiwanDay(slot).split("-").map(Number);
+  const month = new Date(Date.UTC(y, m - 2)).toISOString().slice(0, 7);
+  return month >= FIRST_REVIEW ? month : null;
+}
+
+// 一個月的檢討結果（review 表的 v，也是 /api/review）。days：算得上的天數；rows：名單上的每一板，和有一天最高人氣
+// ≥ ENTER_PEAK 的板 [{ board, member, enter（≥ ENTER_PEAK 的天數）, stay（≥ STAY_PEAK 的天數）, top（當月最高）}]。
+// state：applied（套用了）、unchanged（沒有變動）、held（變動太多，沒有套用；in／out 是本來會變的）、short（天數不夠）。
+// size：檢討之後名單有幾板。
+export function reviewBoards({ month, days, rows, at }) {
+  const [y, m] = month.split("-").map(Number);
+  const members = rows.filter((r) => r.member).length;
+  const base = { month, at, days, daysInMonth: new Date(Date.UTC(y, m, 0)).getUTCDate() };
+  if (days < REVIEW_DAYS) return { ...base, state: "short", size: members, in: [], out: [] };
+  const list = (keep, n) =>
+    rows
+      .filter(keep)
+      .map((r) => ({ board: r.board, days: r[n], top: r.top }))
+      .sort((a, b) => b.top - a.top || (a.board < b.board ? -1 : 1));
+  const into = list((r) => !r.member && r.enter >= ENTER_SHARE * days, "enter");
+  const out = list((r) => r.member && r.stay < STAY_SHARE * days, "stay");
+  const changes = into.length + out.length;
+  const state = !changes ? "unchanged" : changes > REVIEW_LIMIT ? "held" : "applied";
+  return { ...base, state, size: state === "applied" ? members + into.length - out.length : members, in: into, out };
 }
 
 const B64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
@@ -669,7 +716,22 @@ class JpttError extends Error {
 }
 
 const HANDLERS = {
-  // history：hotboards.html 重試 MAX_TRIES 次都失敗之後（giveUp）的 hot，不抓列表、只用 24 小時的人氣紀錄。
+  // 檢討上個月的名單（reviewBoards），排在新一輪的 hot 前面，所以這一輪就用新的名單。store 一次寫好結果和名單的變動；
+  // 已經有這個月的結果（上一個 child 寫完就被中止，或退回舊版又重新部署）⇒ 不重做。
+  // 失敗不重試、不擋頭條：這一輪用原本的名單，下一輪再檢討（job.reviewed 沒有記下）。
+  async review({ month }, { store, job, rowsRead, log }) {
+    const { done, days, rows } = await store.reviewData(month);
+    rowsRead(rows.length);
+    if (!done) {
+      const v = reviewBoards({ month, days, rows, at: job.now });
+      await store.saveReview(v);
+      log(`檢討 ${month} 的名單：${v.state}，${days} 天，加入 ${v.in.length}、移除 ${v.out.length}`);
+    }
+    job.reviewed = month;
+    return {};
+  },
+
+  // history：hotboards.html 重試 MAX_TRIES 次都失敗之後（giveUp）的 hot，不抓列表、人氣只用紀錄裡的。
   async hot({ history }, { get, store, job, read, rowsRead }) {
     let all = [];
     if (!history) {
@@ -678,14 +740,12 @@ const HANDLERS = {
       const html = await res.text();
       read(html.length * 2);
       all = parseHotboards(html);
+      if (!all.length) throw new Error("hotboards.html 解析不到看板");
     }
-    // 只記、只拿去算最高人氣的是人氣 ≥ 50 的板：更低的人氣不會讓頭條大小 > 0。
-    const listed = all.filter((b) => headlineSize(b.nuser) > 0);
-    if (!history && !listed.length) throw new Error("hotboards.html 解析不到看板");
     const current = new Map(all.map((b) => [b.board, b]));
-    const nuser = Object.fromEntries(listed.map((b) => [b.board, b.nuser]));
-    // 一次 D1：24 小時內（含本輪列表）各板的最高人氣和最後一次的人氣，以及上一輪頭條的第 N 篇（N ＝最高人氣的頭條大小）。
-    // 只回傳最高人氣夠大（頭條大小 > 0）的板。本輪的人氣在這次 flush 才寫進 popularity（ops）。
+    const nuser = Object.fromEntries(all.map((b) => [b.board, b.nuser]));
+    // 一次 D1：名單上每一板 24 小時內（含本輪列表）的最高人氣、最後一次的人氣、上一輪頭條的大小和人氣，以及上一輪頭條的
+    // 第 N 篇（N ＝本輪的頭條大小）。本輪的人氣在這次 flush 才寫進 D1（ops）。
     const rows = await store.hotBoards(nuser, job.slot - HISTORY_SEC);
     rowsRead(rows.length);
     // s：第 N 篇用本輪 now 重算的分數（searchPlan／threshold 用）。沒有第 N 篇 ⇒ 0（門檻都是 2）。
@@ -693,19 +753,27 @@ const HANDLERS = {
     const boards = rows
       .map((r) => {
         const b = current.get(r.board);
-        // 人氣：本輪列表上的；不在列表上 ⇒ 紀錄裡最後一次的。cls／title 只有列表上的板有（headline 沿用舊的）。
-        return { board: r.board, peak: r.peak, size: headlineSize(r.peak), nuser: b?.nuser ?? r.last, cls: b?.cls, title: b?.title, s: sOf(r) };
+        // 人氣：本輪列表上的；不在列表上 ⇒ 紀錄裡最後一次的，再沒有 ⇒ 上一輪頭條的。cls／title 只有列表上的板有（headline 沿用舊的）。
+        // 24 小時內沒有紀錄（peak 是 null）⇒ 頭條大小沿用上一輪的。
+        const size = r.peak == null ? Math.max(1, r.size ?? 1) : headlineSize(r.peak);
+        return { board: r.board, peak: r.peak ?? -1, size, nuser: b?.nuser ?? r.last ?? r.nuser ?? 0, cls: b?.cls, title: b?.title, s: sOf(r) };
       })
-      .filter((b) => b.size > 0)
       .sort((a, b) => b.peak - a.peak || b.nuser - a.nuser || (a.board < b.board ? -1 : 1));
     job.boards = Object.fromEntries(boards.map(({ board, peak: _p, ...b }) => [board, b]));
     if (!boards.length) {
-      // 只會在 history（hotboards.html 失敗）時發生：沒有紀錄（例如第一次部署）⇒ 本輪結束，頭條停在上一輪的。
-      job.errors.push({ task: { t: "hot", history: true }, error: "hotboards.html 失敗，也沒有 24 小時內的人氣紀錄", at: job.now * 1000 });
+      // 名單是空的（board_set 沒有資料）⇒ 本輪結束，頭條不動。
+      job.errors.push({ task: { t: "hot" }, error: "名單（board_set）是空的", at: job.now * 1000 });
       return {};
     }
+    const listed = boards.filter((b) => current.has(b.board));
     return {
-      ops: listed.length ? [{ type: "popularity", slot: job.slot, nuser }] : [],
+      // 兩個 op 在同一個 batch 寫：被中止、重做的 hot 不會把一輪算成兩輪。
+      ops: history
+        ? []
+        : [
+            { type: "popularity", slot: job.slot, nuser: Object.fromEntries(listed.map((b) => [b.board, b.nuser])) },
+            { type: "popularityDay", day: taiwanDay(job.slot), slot: job.slot, peaks: nuser },
+          ],
       append: [...boards.map((b) => ({ t: "search", b: b.board, p: 1 })), { t: "publish" }],
     };
   },
@@ -789,6 +857,7 @@ const HANDLERS = {
   // 同一次 flush 也寫這板本輪的紀錄（history）。搜尋整個失敗的板沒有 finish ⇒ 本輪沒有紀錄。
   // 頭條裡有文章要讀連到的網頁 ⇒ 先不寫任何東西，排 news 和第二次 finish（looked）：同樣的資料和 now，排出來一樣，
   // 圖片跟頭條一起寫。
+  // 一篇都沒有 ⇒ 照樣寫一份空的頭條：名單上的板 API 都要列出來（看板標題留著）。
   async finish({ b, n, looked }, { store, job, rowsRead, cpu, ops, clock }) {
     const { nuser, size, cls, title, s } = job.boards[b];
     // 還沒寫進 D1 的寫入、candidates 和上一輪頭條一次（一個 D1 呼叫）。
@@ -801,11 +870,7 @@ const HANDLERS = {
       (job.news ??= {})[b] = { at: clock(), ms: 0, runs: 0, log: [] };
       return { next: [{ t: "news", b, links }, { t: "finish", b, n, looked: true }] };
     }
-    const out = [
-      items.length
-        ? { type: "headline", board: b, nuser, size, cls, title, round: job.slot, updated: job.now, items }
-        : { type: "dropHeadline", board: b },
-    ];
+    const out = [{ type: "headline", board: b, nuser, size, cls, title, round: job.slot, updated: job.now, items }];
     if (job.news?.[b] || Object.values(job.counts?.[b] ?? {}).some(Array.isArray)) {
       const floor = detailFloor(job.slot);
       const keep = Object.fromEntries(Object.entries(merged).filter(([f]) => f >= floor));
@@ -857,7 +922,7 @@ const HANDLERS = {
     return rest.length ? { next: [{ t: "news", b, links: rest }] } : {};
   },
 
-  // 收掉本輪沒處理的板（24 小時內最高人氣不到 50）的頭條、別輪的搜尋頁、24 小時沒再寫的板的內文計數
+  // 收掉本輪沒處理的板（不在名單上）的頭條、別輪的搜尋頁、24 小時沒再寫的板的內文計數
   // （那板的文章都已超過 24 小時，不會再用）、超過 HISTORY_SEC 的人氣紀錄，和太舊的每輪紀錄（recordKeepSec）。
   // keep：本輪處理的板。搜尋整個失敗的板沒有 finish，頭條還是上一輪的（round 不是本輪），靠 keep 留下來。
   // job.counts 裡還有的（finish 放棄了的板）照樣寫進那板的列（detailPatch：只加不刪），下一輪不重抓，
@@ -1029,7 +1094,8 @@ const searchTask = (b, p, pass, rows) => (pass === 2 ? { t: "search", b, p, pass
 const afterSearch = (b, pass, rows, plan) => (pass === 1 && plan.age2 > 0 ? searchTask(b, 1, 2, rows) : { t: "pick", b, rows });
 
 // 某個 task 重試 MAX_TRIES 次仍失敗時：
-// - hot：改用只看人氣紀錄的 hot（{ t: "hot", history: true }），它再失敗 ⇒ 本輪結束，保留上一輪頭條。
+// - hot：改用只看人氣紀錄的 hot（{ t: "hot", history: true }），它再失敗（D1）⇒ 本輪結束，保留上一輪頭條。
+// - review：下一輪再檢討。
 // - search：用已搜到的部分繼續（第一段失敗照樣做第二段）。但這板一頁都沒搜到（第一段的第 1 頁失敗，
 //   而且沒有第二段、或第二段的第 1 頁也失敗：failed）⇒ 不 pick／finish，頭條留著上一輪的（publish 的 keep），下一輪再試。
 //   搜到了但沒有合格的文章不算失敗，照常 finish。連續 OUTAGE_BOARDS 板這樣失敗 ⇒ 拿掉本輪其餘的搜尋（那些板
@@ -1123,6 +1189,7 @@ export function commentsOf(c) {
 // - hot：fetch ＋ 讀 hotboards.html（HOT_PAGE_BYTES；history 的 hot 不抓）＋ 讀人氣紀錄和上一輪頭條第 N 篇的
 //   1 次 D1（hotBoards）＋ HOT_BOARDS 列（還不知道有幾板）＋ HOT_CPU_MS（實際比單位成本多的）。一輪只有 1 個 hot，
 //   而且是每輪開頭自己一個 child（WARMUP_TASKS）。本輪人氣的寫入是收尾 flush 的 batch 裡多一個語句，不多一次 D1。
+// - review：讀、寫各 1 次 D1 ＋ 讀到的列數。
 // - news：每篇一頁、一個請求 ＋ 讀 NEWS_PAGE_BYTES。
 // - search：0，照舊做完再看 cpuEst（搜尋頁大小差不多，約 30–100 KB）。
 export function predictCost(task, needFlush) {
@@ -1132,6 +1199,7 @@ export function predictCost(task, needFlush) {
     const page = task.history ? 0 : CPU_COST.fetch + (CPU_COST.perMB * HOT_PAGE_BYTES) / 1e6;
     return flush + page + CPU_COST.store + CPU_COST.row * HOT_BOARDS + HOT_CPU_MS;
   }
+  if (task.t === "review") return flush + 2 * CPU_COST.store + CPU_COST.row * REVIEW_ROWS;
   if (task.t === "news") return flush + (CPU_COST.fetch + (CPU_COST.perMB * NEWS_PAGE_BYTES) / 1e6) * Math.min(NEWS_PER_CHILD, task.links.length);
   if (task.t === "jptt") return flush + CPU_COST.fetch + JPTT_BOARD_MS * (task.boards.length + 2);
   if (FETCHING.has(task.t)) return flush;
@@ -1211,6 +1279,10 @@ export async function tick({
   // job 不是本輪已做完的：沒有 job 或上一輪做完了就開新一輪。
   if (!job || job.finishedAt) {
     job = { slot, now: Math.floor(t0 / 1000), startedAt: t0, queue: [{ t: "hot" }], boards: {}, fetches: 0, done: 0, errors: [] };
+    // 上個月的名單還沒檢討 ⇒ 先檢討。檢討過的月份跨輪留著。
+    const month = reviewMonth(slot);
+    if (got.job?.reviewed) job.reviewed = got.job.reviewed;
+    if (month && job.reviewed !== month) job.queue.unshift({ t: "review", month });
     // JPTT 的暫停跨輪留著。
     if (got.job?.jpttPausedUntil > t0) job.jpttPausedUntil = got.job.jpttPausedUntil;
     dirty = true;
@@ -1363,7 +1435,7 @@ export async function tick({
         }
         const tries = (task.tries ?? 0) + 1;
         log(`${task.t} ${task.b ?? ""} ${task.p ?? task.f ?? ""} 失敗（第 ${tries} 次）：${e.message}`);
-        if (tries < MAX_TRIES && task.t !== "news") {
+        if (tries < MAX_TRIES && task.t !== "news" && task.t !== "review") {
           job.queue.unshift({ ...task, tries });
           retry = true;
           break; // ptt.cc 不穩時不要連打，下一分鐘的 cron 再試

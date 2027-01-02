@@ -8,6 +8,8 @@
 // - fetch（唯讀、公開）：
 //     GET /                      網頁版頭條
 //     GET /api/headlines?boards=Stock,C_Chat   JSON（boards 不分大小寫，省略＝全部）
+//                                boards ＝名單上的每一板（人氣高的在前；目前沒有頭條的板 items 是空的），retired ＝移除的板 [{ board, title }]（不受 boards 參數影響）
+//     GET /api/review            最近一次每月檢討的結果（core.js reviewBoards），還沒有 ⇒ null
 //     GET /api/status            本輪進度
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { runTick, childLog, cronMinute, relayHalf, articleUrl, ROUND_SEC } from "./core.js";
@@ -70,16 +72,18 @@ export default {
     if (url.pathname === "/api/headlines") {
       const want = url.searchParams.get("boards");
       const set = want ? new Set(want.split(",").map((b) => b.trim().toLowerCase())) : null;
-      const boards = (await store.headlines()).filter((h) => !set || set.has(h.board.toLowerCase()));
-      return json({ boards: boards.map(publicBoard) });
+      const [all, retired] = await Promise.all([store.headlines(), store.retired()]);
+      return json({ boards: all.filter((h) => !set || set.has(h.board.toLowerCase())).map(publicBoard), retired });
     }
+    if (url.pathname === "/api/review") return json(await store.latestReview());
     if (url.pathname === "/api/status") {
       const job = await store.loadJob();
       return json(job && statusOf(job), 200, "no-store");
     }
     if (url.pathname === "/") {
       const [boards, job] = await Promise.all([store.headlines(), store.loadJob()]);
-      return new Response(renderPage(boards, job), {
+      // 沒有頭條的板不顯示。
+      return new Response(renderPage(boards.filter((h) => h.items.length), job), {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" },
       });
     }
@@ -147,7 +151,8 @@ function publicBoard(h) {
     title: h.title ?? null,
     nuser: h.nuser,
     size: h.size,
-    updated: new Date(h.updated * 1000).toISOString(),
+    // 剛加入名單、還沒處理過的板 ⇒ null。
+    updated: h.updated == null ? null : new Date(h.updated * 1000).toISOString(),
     items: h.items.map((i) => ({
       rank: i.rank,
       aid: i.aid,

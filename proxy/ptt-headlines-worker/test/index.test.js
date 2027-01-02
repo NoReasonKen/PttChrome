@@ -26,6 +26,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => mf?.dispose());
 afterEach(() => vi.restoreAllMocks());
+const join = (...boards) => db.batch(boards.map((b) => db.prepare("INSERT OR REPLACE INTO board_set (board, since) VALUES (?1, 0)").bind(b)));
+const SECRET_FREE = ["job", "headline", "history", "history_jptt", "seen", "detail_board", "lease", "popularity", "popularity_day", "board_set", "review"];
 
 describe("Worker 殼", () => {
   test("Ticker.run 把 env.JPTT_KEY 交給 JPTT 的請求；金鑰不在 log、D1、API；API 讀不到每輪紀錄", async () => {
@@ -54,7 +56,7 @@ describe("Worker 殼", () => {
     const all = async (t) => JSON.stringify((await db.prepare(`SELECT * FROM ${t}`).all()).results);
     expect(await all("history")).toContain("只在紀錄裡的候選");
     expect(await all("history_jptt")).toContain("Stock 的第 2 篇");
-    for (const t of ["job", "headline", "history", "history_jptt", "seen", "detail_board", "lease", "popularity"]) expect(await all(t)).not.toContain(KEY);
+    for (const t of SECRET_FREE) expect(await all(t)).not.toContain(KEY);
     expect(logs.length).toBeGreaterThan(0);
     expect(logs.join("\n")).not.toContain(KEY);
 
@@ -62,7 +64,7 @@ describe("Worker 殼", () => {
       const r = await worker.fetch(new Request(`https://worker.example${path}`), env);
       return [r.status, await r.text()];
     };
-    for (const path of ["/", "/api/headlines", "/api/status"]) {
+    for (const path of ["/", "/api/headlines", "/api/review", "/api/status"]) {
       const [status, body] = await get(path);
       expect(status).toBe(200);
       expect(body).not.toContain(KEY);
@@ -76,6 +78,7 @@ describe("Worker 殼", () => {
   test("/api/headlines 帶 PTT 的看板標題（照 PTT 的原樣）和每篇的圖片網址（沒有 ⇒ null）", async () => {
     const { default: worker } = await import("../src/index.js");
     const posted = 1_800_000_000;
+    await join("Pic", "NoTitle");
     const item = (rank, extra) => ({ file: file(posted, `00${rank}`), aid: "a", title: "t", author: "x", posted, nrec: 1, push: null, boo: null, arrow: null, num: 1, detailed: false, score: 1, rank, ...extra });
     await new D1Store(db).commit([
       { type: "headline", board: "Pic", nuser: 100, size: 2, cls: "綜合", title: "◎[股板] 範例", round: posted, updated: posted, items: [item(1, { picture: "https://i.imgur.com/a.jpg" }), item(2)] },
@@ -93,6 +96,7 @@ describe("Worker 殼", () => {
     const now = Math.floor(Date.now() / 1000);
     const slot = Math.floor(now / 1800) * 1800;
     const lease = Date.now() + 90_000;
+    await join("News");
     const [a, b] = [file(now - 3600), file(now - 3700, "DEF")];
     const row = (f, title) => ({ file: f, title, author: "someone", posted: Number(f.slice(2, 12)), nrec: 30 });
     await db.prepare("UPDATE lease SET until = ?1 WHERE id = 1").bind(lease).run();
@@ -118,4 +122,37 @@ describe("Worker 殼", () => {
     expect(JSON.parse(text).boards[0].items.map((i) => [i.title, i.picture])).toEqual([["有圖", "https://news.example.com/a.jpg"], ["失敗", null]]);
     expect(text).not.toContain("example.org");
   }, 60_000);
+
+  test("/api/headlines 列出名單上的每一板，人氣高的在前；沒有頭條的 items 是空的；移除的板在 retired；?boards= 只篩 boards；網頁不顯示沒有頭條的板", async () => {
+    const { default: worker } = await import("../src/index.js");
+    const env = { DB: db };
+    await db.batch([
+      db.prepare("DELETE FROM board_set"),
+      db.prepare("DELETE FROM headline"),
+      db.prepare("INSERT INTO board_set VALUES ('Alpha', NULL, 0, NULL), ('Beta', NULL, 0, NULL), ('Newcomer', NULL, 0, NULL), ('Left', '◎離開的', 0, 5), ('Later', NULL, 0, 9)"),
+    ]);
+    const head = (board, nuser, items) => ({ type: "headline", board, nuser, size: 1, title: `◎${board}`, round: 1, updated: 1_800_000_000, items });
+    const item = { file: file(1_800_000_000), aid: "a", title: "有頭條", author: "x", posted: 1_800_000_000, nrec: 1, push: null, boo: null, arrow: null, num: 1, detailed: false, score: 1, rank: 1 };
+    await new D1Store(db).commit([head("Alpha", 60, []), head("Beta", 900, [item]), head("Outside", 9000, [item])]);
+    const get = async (path) => (await worker.fetch(new Request(`https://worker.example${path}`), env)).text();
+    const all = JSON.parse(await get("/api/headlines"));
+    const at = new Date(1_800_000_000_000).toISOString();
+    expect(all.boards.map((b) => [b.board, b.title, b.items.length, b.updated])).toEqual([["Beta", "◎Beta", 1, at], ["Alpha", "◎Alpha", 0, at], ["Newcomer", null, 0, null]]);
+    expect(all.retired).toEqual([{ board: "Later", title: null }, { board: "Left", title: "◎離開的" }]);
+    const some = JSON.parse(await get("/api/headlines?boards=alpha,outside,left"));
+    expect([some.boards.map((b) => b.board), some.retired]).toEqual([["Alpha"], all.retired]);
+    const page = await get("/");
+    expect(page).toContain("Beta");
+    for (const b of ["Alpha", "Newcomer", "Outside"]) expect(page).not.toContain(b);
+  });
+
+  test("/api/review：還沒檢討 ⇒ null；之後是最近一個月的結果", async () => {
+    const { default: worker } = await import("../src/index.js");
+    const get = async () => (await worker.fetch(new Request("https://worker.example/api/review"), { DB: db })).json();
+    expect(await get()).toBeNull();
+    const v = { month: "2027-01", at: 1, days: 31, daysInMonth: 31, state: "unchanged", size: 3, in: [], out: [] };
+    await new D1Store(db).saveReview(v);
+    await new D1Store(db).saveReview({ ...v, month: "2027-02", days: 28 });
+    expect(await get()).toEqual({ ...v, month: "2027-02", days: 28 });
+  });
 });
