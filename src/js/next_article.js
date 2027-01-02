@@ -303,10 +303,11 @@ NextArticle.prototype = {
       return;
     }
     // An article reached by its code (an article code or link in another
-    // article, the jump sheet) was opened from no list: nothing follows it,
-    // even when a list of its board was seen and lists it. Back to the
-    // article it was jumped from, the card shows there again.
-    if (core.aidNavigation?.shownByJump?.()) {
+    // article, the jump sheet), and each one a same-thread move then put in its
+    // place, was opened from no list: nothing follows it, even when a list of
+    // its board was seen and lists it. Back to the article it was jumped
+    // from, the card shows there again.
+    if (core.navigationStack?.openedByCode?.()) {
       this._hide();
       return;
     }

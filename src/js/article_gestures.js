@@ -1682,18 +1682,22 @@ export class ArticleGestures {
     // The page underneath goes with the connection.
     this._endPages();
     const core = this.core;
+    // A same-thread move under way shows the article it started from.
+    const moving = core.threadJump?.pageShown() || null;
     // The live layers stay over the disconnect (#348), except at logout and
     // while a search trail is active: its recovery rebuilds the searches.
     const keeps = !core.logout?.active && easyReadingOn(readValuesWithDefault()) &&
-      !core.articleShortcutSearch?.trail && (this.stack.awaitConnection() || this._keepCurrent());
+      !core.articleShortcutSearch?.trail && (this.stack.awaitConnection() || this._keepCurrent(moving));
+    if (keeps && moving) core.threadJump.yieldCover();
     if (!keeps) this.stack.disconnected();
   }
 
   // The page shown is kept as a live layer in its own place, as if Back had
-  // revealed it: the real page has slid away under it, at once.
-  _keepCurrent() {
+  // revealed it: the real page has slid away under it, at once. `left`: the
+  // page shown where PTT has gone on from it.
+  _keepCurrent(left) {
     if (this.exitUnderlay || this.track || this.sendingBack) return false;
-    return this.stack.keepCurrent({ present: this._presentKept(this.stack.currentKind()), ...this._handoffParts() });
+    return this.stack.keepCurrent({ left, present: this._presentKept(this.stack.currentKind()), ...this._handoffParts() });
   }
 
   // An empty mailbox answered the jump from `left`, a page with no route
@@ -1724,6 +1728,14 @@ export class ArticleGestures {
   keepLost(left, notice) {
     if (!left || this.exitUnderlay || this.track || this.sendingBack) return false;
     return this.stack.keepLost(left, { present: this._presentKept(PAGE.ARTICLE_LIST), notice, ...this._handoffParts() });
+  }
+
+  // PTT went on from `left`, the article shown, and the reader did not (#587):
+  // it stays shown in its own place, kept apart from PTT, with the message of
+  // `notice` (NavigationStack.keepApart). Returns whether it stays.
+  keepApart(left, notice, options) {
+    if (!left || this.exitUnderlay || this.track || this.sendingBack) return false;
+    return this.stack.keepApart(left, { ...options, present: this._presentKept(PAGE.ARTICLE_LIST), notice, ...this._handoffParts() });
   }
 
   // Shows a kept page of kind `level` in place of the page shown, which has

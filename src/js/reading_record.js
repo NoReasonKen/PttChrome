@@ -100,6 +100,9 @@ export const RESTORE_TABLE = {
     cancel: cell('origin'),
     fail: cell('origin')
   },
+  // A next-in-thread move with nothing later, from an article opened by its code
+  // where the article is no layer (desktop, #587): opened again at its line.
+  'thread-none': { done: cell('origin'), cancel: NONE, fail: NONE },
   // 外部帶進來的連結：目的地就是結果；出發點進返回堆疊，返回時走 'aid-back'。
   'deep-link-jump': { done: NONE, cancel: NONE, fail: NONE },
   // 列表重新整理（F5／工具列／下拉）：游標原地（getkeep），視野也回原處。

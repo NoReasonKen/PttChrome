@@ -176,7 +176,7 @@ test.describe('the digest in easy reading', () => {
     expect(await hinted(page, '操作逾時')).toBe(false);
   });
 
-  test('a digest item opens read-only: push, reply and thread jumps are greyed, f/b and copy work; Back returns to the digest, then the list', async ({ page }) => {
+  test('a digest item opens read-only: push and reply are greyed, More has no article moves, f/b and copy work; Back returns to the digest, then the list', async ({ page }) => {
     await openList(page, { urls: true });
     await openDigest(page);
     await tapCard(page, 'Delta topic');
@@ -186,8 +186,7 @@ test.describe('the digest in easy reading', () => {
     await expect(page.locator('[data-key="X"]')).toBeDisabled();
     await expect(page.locator('[data-key="__reply"]')).toBeDisabled();
     await page.locator('[data-key="__more"]').tap();
-    for (const key of ['[', ']', '=']) await expect(page.locator(`[data-key="__threadNav"] [data-key="${key}"]`)).toBeDisabled();
-    for (const key of ['b', 'f']) await expect(page.locator(`[data-key="__threadNav"] [data-key="${key}"]`)).toBeEnabled();
+    for (const key of ['[', ']', '=', 'b', 'f']) await expect(page.locator(`[data-sheet="more"] [data-key="${key}"]`)).toHaveCount(0);
     await expect(page.locator('[data-key="__share"]')).toBeEnabled();
     await expect(page.locator('[data-key="__gemOrigin"]')).toBeEnabled();
     // 文章資訊 needs the board's article list: greyed over a digest item.
@@ -196,7 +195,9 @@ test.describe('the digest in easy reading', () => {
     await expect.poll(() => page.evaluate(() => document.getAnimations()
       .every((a) => a.playState !== 'running' && a.playState !== 'pending')), { intervals: [50] }).toBe(true);
     await reviewShot(page, 'digest-article-more');
-    await page.locator('[data-key="__threadNav"] [data-key="b"]').tap();
+    await page.goBack();
+    await expect(page.locator('[data-sheet="more"]')).toHaveCount(0);
+    await ptt.sendKey(page, 'b');
     await waitArticle(page, 'Beta');
     await nativeBack(page);
     await expect.poll(() => surface(page)).toBe('gem');
@@ -273,14 +274,11 @@ test.describe('the digest in easy reading', () => {
     const digest = await openHeaderlessDigest(page);
     await tapCard(page, 'Delta topic');
     await waitArticle(page, 'Delta');
-    await page.locator('[data-key="__more"]').tap();
-    await page.locator('[data-key="__threadNav"] [data-key="f"]').tap();
+    await ptt.sendKey(page, 'f');
     await expectEcho(page);
-    await page.locator('[data-key="__more"]').tap();
-    await page.locator('[data-key="__threadNav"] [data-key="b"]').tap();
+    await ptt.sendKey(page, 'b');
     await waitArticle(page, 'Delta');
-    await page.locator('[data-key="__more"]').tap();
-    await page.locator('[data-key="__threadNav"] [data-key="f"]').tap();
+    await ptt.sendKey(page, 'f');
     await expectEcho(page);
     await backToDigest(page, digest);
     await expectNothingRead(page);
@@ -485,8 +483,7 @@ test.describe('the digest in easy reading', () => {
     await waitArticle(page, 'Delta');
     await expect.poll(() => pages(page)).toEqual(['articleList', 'articleList', 'article']);
     // The previous item replaces the one read, over the same digest.
-    await page.locator('[data-key="__more"]').tap();
-    await page.locator('[data-key="__threadNav"] [data-key="b"]').tap();
+    await ptt.sendKey(page, 'b');
     await waitArticle(page, 'Beta');
     await expect.poll(() => pages(page)).toEqual(['articleList', 'articleList', 'article']);
 
@@ -717,8 +714,7 @@ test.describe('the digest in easy reading', () => {
     await openDigest(page);
     await tapCard(page, 'Delta topic');
     await waitArticle(page, 'Delta');
-    await page.locator('[data-key="__more"]').tap();
-    await page.locator('[data-key="__threadNav"] [data-key="b"]').tap();
+    await ptt.sendKey(page, 'b');
     await waitArticle(page, 'Beta');
     await settled(page);
     await clearSent(page);
@@ -785,8 +781,7 @@ test.describe('the digest in easy reading', () => {
     await openDigest(page);
     await tapCard(page, 'Delta topic');
     await waitArticle(page, 'Delta');
-    await page.locator('[data-key="__more"]').tap();
-    await page.locator('[data-key="__threadNav"] [data-key="b"]').tap();
+    await ptt.sendKey(page, 'b');
     await waitArticle(page, 'Beta');
     await settled(page);
   }

@@ -74,11 +74,22 @@ const samePage = (a, b) => a.kind === b.kind && sameBoard(a.board, b.board) &&
 // A page shown outside a handoff and not opened from the current page (#35).
 // The stack keeps only what is still the way back from it; anything else
 // starts a new base. Returns the stack and how many lower pages keep their
-// live layers (`kept`).
-export function pageShown(stack, shown) {
+// live layers (`kept`). `inPlace`: the reader's own key put this article in the
+// place of the one shown (a same-thread move, the previous or next article,
+// reading on past its end, #587): every page below stays the way back,
+// whatever its kind, the page right below also when it is that very article.
+export function pageShown(stack, shown, { inPlace = false } = {}) {
   const n = stack.pages.length;
   const top = stack.pages[n - 1];
   if (top && samePage(top, shown)) return { stack, kept: n };
+  const replaces = top?.kind === PAGE.ARTICLE && shown.kind === PAGE.ARTICLE;
+  // It was opened as the article it replaces was (`byCode`,
+  // NavigationStack.articleOpened).
+  const replaced = () => {
+    const page = top.byCode === undefined ? shown : { ...shown, byCode: top.byCode };
+    return { stack: { ...stack, pages: anchoredBelow([...stack.pages.slice(0, n - 1), withAddress(page)]) }, kept: n - 1 };
+  };
+  if (replaces && inPlace) return replaced();
   const below = stack.pages[n - 2];
   // The lower page, reached without a handoff (its layer was released, or the
   // reader went back some other way): it is the real page again.
@@ -87,17 +98,14 @@ export function pageShown(stack, shown) {
     return { stack: { ...stack, pages }, kept: n - 2 };
   }
   // A gem item (#325) names its post's board under a directory of its own.
-  const fromList = top?.kind === PAGE.ARTICLE && below?.kind === PAGE.ARTICLE_LIST &&
+  const fromList = replaces && below?.kind === PAGE.ARTICLE_LIST &&
     sameBoard(top.board, shown.board) && (sameBoard(below.board, shown.board) || isGemListKey(below.board));
   // Another article in place of the current one (the next one, a thread
   // move): PTT's selection in the list moved to it. The list keeps its layer
   // as the reader left it, its selection still on the article opened from it
   // (#123), as a tab the reader returns to; PTT's selection is moved back on
   // Back.
-  if (fromList && shown.kind === PAGE.ARTICLE) {
-    const pages = anchoredBelow([...stack.pages.slice(0, n - 1), withAddress(shown)]);
-    return { stack: { ...stack, pages }, kept: n - 1 };
-  }
+  if (fromList) return replaced();
   return { stack: pushPage(createPageStack(), shown), kept: 0 };
 }
 

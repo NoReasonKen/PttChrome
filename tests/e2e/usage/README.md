@@ -77,7 +77,9 @@ PTT in one world:
   article list answers a title search (`/`, its results numbered on their
   own) and an article-code jump (`#<AID>` on the full list), and
   `boards[name].comments` gives articles comment rows, `{aid:N}` standing
-  for article N's code (a link the reader can tap).
+  for article N's code and `{aid:N@Other}` for one of the board Other (links the
+  reader can tap). `boards[name].titles` titles articles, so that some share a
+  thread: `[`, `]`, `=`, `b` and `f` then go where pttbbs goes.
 - What the reader sees: `readerSees(page)` (the page on top, whether it is
   still blank, the rows wholly on screen without the cursor mark, the App
   Bar's title), `shownRows`, `topRow`, `visibleRows`, `appBar`; `pageSees`

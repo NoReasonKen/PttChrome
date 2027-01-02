@@ -82,6 +82,8 @@ function makeEasyReading({ scrollTop = 500 } = {}) {
     leaveCurrentPost: () => {
       calls.left += 1;
     },
+    leaveInPlace: EasyReading.prototype.leaveInPlace,
+    _sendNeighbour: EasyReading.prototype._sendNeighbour,
     _leftoverKey: EasyReading.prototype._leftoverKey,
     _readingMail: EasyReading.prototype._readingMail,
     enterNativeRoute: EasyReading.prototype.enterNativeRoute,
@@ -94,6 +96,16 @@ const onKeyDown = (ctx, e) => EasyReading.prototype._onKeyDown.call(ctx, e);
 const onKeyDownUI = (ctx, e) => EasyReading.prototype._onKeyDownProcessUI.call(ctx, e);
 
 describe("_onKeyDown：Alt+H ≡ Ctrl+H（上一篇）", () => {
+  // The pages below it stay (#587): told before the key goes out.
+  test.each([["h", { ctrlKey: true }], ["ArrowUp", {}], ["Backspace", {}], ["ArrowDown", {}]])("%s opens the article next to it in place of this one", (key, mods) => {
+    const { ctx, sent } = makeEasyReading();
+    const before = [];
+    ctx._core = { navigationStack: { leavingInPlace: () => before.push(sent.length) } };
+    onKeyDown(ctx, keyEvent(key, mods));
+    expect(before).toEqual([0]);
+    expect(sent).toHaveLength(1);
+  });
+
   test("兩者都送 left+up+right 並 preventDefault", () => {
     for (const mods of [
       { ctrlKey: true },

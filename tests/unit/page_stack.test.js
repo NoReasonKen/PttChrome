@@ -308,6 +308,69 @@ describe('a page shown without an open', () => {
   });
 });
 
+// PTT's own key (a same-thread move, the previous or next article, reading on)
+// puts another article in place of the one shown (#587).
+describe('an article shown in place of the top one', () => {
+  const opened = (board, id, extra) => ({ kind: 'article', board, id, ...extra });
+  const jumpBack = { kind: 'aid', board: 'C_Chat', aid: '1gIeu-3A' };
+  const below = {
+    'its list': { kind: 'articleList', board: 'C_Chat' },
+    'a list of another board': { kind: 'articleList', board: 'Gossiping', jumpBack },
+    'search results': { kind: 'articleList', board: 'C_Chat', results: true },
+    'an article': opened('C_Chat', 'A', { jumpBack }),
+    'an article of another board': opened('Gossiping', 'A', { jumpBack }),
+    'a page the app holds': { kind: 'localPage', doc: 'polls', board: 'C_Chat', rest: 'articleList', jumpBack },
+    'a digest item': opened('C_Chat', 'B', { jumpBack: { kind: 'gem', board: 'C_Chat' } }),
+    'the main view': { kind: 'home', board: 'C_Chat' }
+  };
+  const over = (page, top = opened('C_Chat', 'B')) =>
+    pushPage(withLayer(pushPage(createPageStack(), page)), top, { fromBelow: true });
+
+  test.each(Object.entries(below))('keeps %s right below', (_name, page) => {
+    const stack = over(page);
+    const { stack: after, kept } = pageShown(stack, opened('C_Chat', 'C'), { inPlace: true });
+    expect(kept).toBe(1);
+    expect(after.pages).toEqual([stack.pages[0], withAddress(opened('C_Chat', 'C'))]);
+    expect(revealTarget(after)).toBe(stack.pages[0]);
+  });
+
+  test('keeps every page below, and the next move too', () => {
+    let stack = withLayer(pushPage(createPageStack(), { kind: 'articleList', board: 'C_Chat' }));
+    stack = withLayer(pushPage(stack, opened('C_Chat', 'A'), { fromBelow: true }));
+    stack = pushPage(stack, opened('C_Chat', 'B'), { fromBelow: true });
+    for (const id of ['C', 'D']) {
+      const shown = pageShown(stack, opened('C_Chat', id), { inPlace: true });
+      expect(shown.kept).toBe(2);
+      stack = shown.stack;
+      expect(stack.pages.map(page => page.id)).toEqual([undefined, 'A', id]);
+    }
+  });
+
+  test('the page right below, landed on, is stacked again over itself', () => {
+    const stack = over(below['an article']);
+    const { stack: after, kept } = pageShown(stack, opened('C_Chat', 'A'), { inPlace: true });
+    expect(kept).toBe(1);
+    expect(after.pages.map(page => page.id)).toEqual(['A', 'A']);
+    expect(revealTarget(after)).toBe(stack.pages[0]);
+  });
+
+  test('without it, an article over an article still starts a new base', () => {
+    const { stack, kept } = pageShown(over(below['an article']), opened('C_Chat', 'C'));
+    expect(kept).toBe(0);
+    expect(stack.pages).toEqual([withAddress(opened('C_Chat', 'C'))]);
+  });
+
+  test('a list shown is not in place of an article', () => {
+    expect(pageShown(over(below['an article']), { kind: 'articleList', board: 'C_Chat' }, { inPlace: true }).kept).toBe(0);
+  });
+
+  test('it was opened as the article it replaces was', () => {
+    const shown = top => pageShown(over(below['an article'], top), opened('C_Chat', 'C'), { inPlace: true }).stack.pages[1].byCode;
+    expect(shown(opened('C_Chat', 'B', { byCode: true }))).toBe(true);
+    expect(shown(opened('C_Chat', 'B', { byCode: false }))).toBe(false);
+  });
+});
+
 describe('handoff readiness', () => {
   const at = (facts) => handoffStep({ sentAt: 0, presentedAt: null, touches: 0, lastScrollAt: -Infinity, ...facts });
 

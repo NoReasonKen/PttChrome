@@ -513,7 +513,10 @@ export class Handoff {
   // PTT gave no answer at all.
   notFollowed(what, { lost = null, silent = false } = {}) {
     if (what) this.diagAction('notFollowed', { what });
-    const retry = this._way() ? '' : 'NoRetry';
+    // PTT cannot be brought to an article whose code is unknown: the reader
+    // opens it again (#587). A digest item has no code.
+    const reopens = this.target === PAGE.ARTICLE && !this.toolbar?.gemArticle;
+    const retry = this._way() ? '' : reopens ? 'Reopen' : 'NoRetry';
     const text = lost
       ? i18n((silent ? 'stack_pttSilentLost' : 'stack_pttNotFollowingLost') + retry)
         .replace('{0}', i18n(LOST[lost.lost] || 'stack_lostAction'))
@@ -557,15 +560,20 @@ export class Handoff {
   // a screen its steps do not know (#495): the page is kept (NavigationStack.
   // keepLost), and no screen of PTT's changes it. `notice(refreshes)` gives its
   // message (`refreshes`: a refresh can bring PTT back to it), or null where
-  // the caller speaks. Returns true, as bringFirst.
-  lost(notice) {
+  // the caller speaks. `failed` false: nothing went wrong, PTT only answered
+  // from another page (#587), and the message is no error; else `reason`, if
+  // any, says what did in the bug. Returns true, as bringFirst.
+  lost(notice, { failed = true, reason } = {}) {
     this.routed = true;
     this.stalled = true;
     this.finds = true;
     this.mark('lost', { target: this.target });
-    reportBug(this.core, 'stackHandoff', 'lost', { target: this.target, pageState: this.core.buf.pageState });
-    this.notice = notice(!!this._way());
-    if (this.notice) this.notFollowed('lost');
+    const text = notice(!!this._way());
+    if (failed) {
+      reportBug(this.core, 'stackHandoff', 'lost', { target: this.target, pageState: this.core.buf.pageState, ...(reason && { cause: reason }) });
+      this.notice = text;
+      if (text) this.notFollowed('lost');
+    } else if (text) this.core.view.flashListHint?.(text, STACK_NOTICE_MS);
     return true;
   }
 

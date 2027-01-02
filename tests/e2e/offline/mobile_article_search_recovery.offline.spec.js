@@ -2,11 +2,11 @@ const { test, expect } = require('@playwright/test');
 const { gestureSent } = require('../helpers/article_gestures');
 const {
   bootNestedShortcutSearch, nestedSessionAfterLogin, nativeBack, visibleText, waitArticle, waitList, readToMiddle, topLine, tapShortcut,
-  tapCard, disconnectAndReconnect
+  tapCard, disconnectAndReconnect, hinted
 } = require('../helpers/article_shortcut_search');
 const { waitConnected } = require('../helpers/replay');
 const { pauseClockNow } = require('../helpers/clock');
-const { MAIN, watchReveals, revealedSinceWatch } = require('../helpers/stack_routes');
+const { MAIN, watchReveals, revealedSinceWatch, recordHints } = require('../helpers/stack_routes');
 const ptt = require('../helpers/ptt');
 
 // Search trail through interruption (docs/article-swipe-drawer-spec.md): the
@@ -21,6 +21,8 @@ const bodyText = page => page.locator('body').innerText();
 // Use one advancing clock across documents: expiry and idle budgets both depend
 // on Date.now(), so freezing Date while timers run would invalidate the fixture.
 test.beforeEach(async ({ page }) => {
+  // Each test logs in once more, several search again: near a minute on a loaded machine.
+  test.setTimeout(120000);
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
 });
 
@@ -72,15 +74,28 @@ test('ordinary list recovery without searches restores its board and selection',
   await expect.poll(() => page.evaluate(() => window.__app.listSession.readingPosition()?.cursorNum)).toBe(1);
 });
 
-test('ordinary article recovery without a known identity falls back to its board without searches', async ({ page }) => {
+// PTT cannot be brought back to an article whose code it never showed (#587): the
+// article stays with its list below it, and only the Back sends PTT to the board.
+test('an article without a known identity stays over the reconnect, and Back shows its list without searches', async ({ page }) => {
   await bootNestedShortcutSearch(page, { loggedIn: true });
   await keyboardBack(page);
   await waitList(page, { has: ['Alpha topic', 'Delta topic'] });
   await tapCard(page, '[Talk] Alpha topic');
   await waitArticle(page, 'Alpha');
+  await recordHints(page);
   await disconnectAndReconnect(page);
+  const kept = page.locator('[data-stack-layer]:not([data-stack-parked])');
+  await expect(kept).toContainText('Alpha line 04:');
+  await expect.poll(() => hinted(page, 'PTT is no longer on this article; go back and open it again')).toBe(true);
+  // What the new login sent: the record of keys starts again with it.
+  expect(await gestureSent(page)).not.toContain('sTest\r');
+  await nativeBack(page);
   await waitList(page, { has: ['Alpha topic', 'Delta topic'] });
-  expect(await gestureSent(page)).toContain('sTest\r');
+  await expect(kept).toHaveCount(0);
+  const sent = await gestureSent(page);
+  expect(sent).toContain('sTest\r');
+  // No search was made for it: neither by author nor by title.
+  expect(sent).not.toMatch(/sTest\r[^]*[aZ?\/]/);
 });
 
 test('ordinary article recovery on reopening shows the countdown and restores the known article', async ({ page }) => {
