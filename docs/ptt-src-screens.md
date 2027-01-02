@@ -1,6 +1,7 @@
 # upstream pttbbs 原始碼畫面檢查（PTT Source Screens）
 
-動 `tools/ptt-src-screens/**`、`scripts/ptt-src-screens-report.mjs`、`.github/workflows/ptt-src-screens.yml`
+動 `tools/ptt-src-screens/**`、`scripts/ptt-src-screens-report.mjs`、`.github/workflows/ptt-src-screens.yml`、
+`scripts/ptt-login-messages.mjs`、`scripts/ptt-source-check-status.mjs`
 或 `tests/unit/ptt_src_screens*.test.js` 前先讀。
 
 ## 為什麼
@@ -196,6 +197,7 @@ generate.sh 並記在這節。
 
 每天台灣 06:43。job：`generate`（runner 上 build＋產生；印 fixture diff，輸出變動場景與畫面雜湊）→
 `check`（Playwright image 跑 `ptt_src_screens.test.js`）→ `report`（紅）／`changed`（綠但有變動）。
+Beside them, `login-messages` → `login-report` compare the login messages (below).
 issue 只在 dev 上的 run 寫；PR／工作分支上的驗證看 run 本身。`yarn ci:status` 不算 schedule／dispatch 的 run；
 有 paths 過濾 ⇒ 不可加進 required checks。
 
@@ -203,14 +205,36 @@ issue 只在 dev 上的 run 寫；PR／工作分支上的驗證看 run 本身。
 |---|---|---|
 | 「PTT 原始碼畫面檢查失敗」（label `ptt-src-screens`） | generate 或 check 紅 | open 的只留言；**新開只在 schedule＋沒有 open＋跑的 commit 仍是 dev HEAD**；否則留言在最近關掉的（不 reopen） |
 | 「PTT 原始碼畫面有變動」（label `ptt-src-screens-changed`） | 全綠但 fixture 有 diff | body 的畫面雜湊 marker：open 的或最近關掉的已講過同一份畫面就不寫 |
+| 「PTT 登入訊息有變動」（label `ptt-src-login`） | upstream login messages differ from the copy (the run stays green) | same hash marker, of the upstream messages |
 
 去重是為了同一件事只有一個追蹤 issue：`workflow_dispatch` 是驗證修正用的，不新開；nightly 跑的期間修正已
 merge（過時紅）也不新開。
 
+## Login messages
+
+`scripts/ptt-login-messages.mjs` reads every `#define *_MSG` of upstream `daemon/logind/logind.c` (with the texts
+they refer to in it and in `include/common.h`) and compares them with `tests/unit/fixtures/ptt_login_messages.json`.
+It needs no build of PTT: the `login-messages` job has no `needs` and clones upstream itself, so it still runs when
+`generate` is broken. Both files are decoded from Big5 before parsing; conditional definitions show every branch
+(`{a|b}`) and site configuration stays as `{GUEST_URL}` (rules in the script's header).
+
+A new, changed or removed message opens or comments on 「PTT 登入訊息有變動」 with the old and new text; the run
+stays green. Missing files or no message at all is an error and makes the run red, without the screen-check issue.
+`tests/unit/ptt_login_messages.test.js` gives every message in the copy its expected
+`tests/e2e/helpers/login_flow.js` phase, so a refreshed copy fails until the new message has one. Also check what
+the app's `src/js/auto_login.js` must do with it. Refresh the copy (from a checkout with `3rd_script/pttbbs` at the
+commit the issue names):
+
+```sh
+node scripts/ptt-login-messages.mjs --write 3rd_script/pttbbs
+```
+
 ## 誰來修
 
-**沒有人會自動啟動**：帳號沒有雲端排程任務，開 issue 或留言都不會起 session。session 從 open 的
-「PTT 原始碼畫面檢查失敗」issue 找工作（body 有 run 連結、upstream commit、紅在 generate 還是 check）：
+**沒有 session 會自動啟動**：上面三種 issue 都要由 owner 指派 session，開 issue 或留言都不會起 session。
+leftovers 報表（`scripts/cleanup-status.mjs`，資訊段落）與 `node scripts/ptt-source-check-status.mjs` 顯示檢查
+連紅幾次、從哪天起、open 的 issue 與指派人。被指派處理「PTT 原始碼畫面檢查失敗」時
+（body 有 run 連結、upstream commit、紅在 generate 還是 check）：
 
 1. 把 `3rd_script/pttbbs` 的副本拉到 issue 寫的 upstream commit（`git clone` 到 scratch，再 fetch／checkout）。
 2. 紅在 generate：upstream 的 build／driver 壞了。用 `sh tools/ptt-src-screens/generate.sh` 重現，修

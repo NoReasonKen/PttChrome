@@ -8,23 +8,26 @@ import {
   failedStage,
   renderBody,
   renderChangedBody,
+  renderLoginBody,
   renderLogBlock,
   ISSUE_TITLE,
   ISSUE_LABEL,
   CHANGED_TITLE,
   CHANGED_LABEL,
+  LOGIN_TITLE,
+  LOGIN_LABEL,
 } from "../../scripts/ptt-src-screens-report.mjs";
 import { ISSUE_TITLE as FLAKY_TITLE, ISSUE_LABEL as FLAKY_LABEL } from "../../scripts/flaky-hunt-report.mjs";
 
 const open = (number, title = ISSUE_TITLE) => ({ number, title, state: "OPEN" });
 const closed = (number, closedAt, title = ISSUE_TITLE) => ({ number, title, state: "CLOSED", closedAt });
 
-describe("decideReport（失敗 issue：新開會觸發 routine）", () => {
+describe("decideReport（失敗 issue：一個問題只有一個追蹤 issue）", () => {
   test("schedule、沒有 open issue、跑的是 dev HEAD ⇒ 新開", () => {
     expect(decideReport({ event: "schedule", issues: [], sha: "a", headSha: "a" })).toEqual({ kind: "create" });
   });
 
-  test("已有 open issue ⇒ 只留言（upstream 沒修好前每天紅，不洗出一排 issue／session）", () => {
+  test("已有 open issue ⇒ 只留言（upstream 沒修好前每天紅，不洗出一排 issue）", () => {
     for (const event of ["schedule", "workflow_dispatch"]) {
       expect(decideReport({ event, issues: [open(12), open(9)] })).toEqual({ kind: "comment", number: 9 });
     }
@@ -34,7 +37,7 @@ describe("decideReport（失敗 issue：新開會觸發 routine）", () => {
     expect(decideReport({ event: "schedule", issues: [open(3, FLAKY_TITLE)] })).toEqual({ kind: "create" });
   });
 
-  test("dispatch 不新開：修復 PR 的 Fixes #N 已關 issue、驗證又紅 ⇒ 留言在最近關掉的，不連鎖再起 session", () => {
+  test("dispatch 不新開：修復 PR 的 Fixes #N 已關 issue、驗證又紅 ⇒ 留言在最近關掉的，不另開追蹤同一件事的 issue", () => {
     const issues = [closed(5, "2026-10-01T00:00:00Z"), closed(8, "2026-10-10T00:00:00Z")];
     expect(decideReport({ event: "workflow_dispatch", issues })).toEqual({ kind: "comment", number: 8 });
     expect(decideReport({ event: "workflow_dispatch", issues: [] })).toEqual({ kind: "none" });
@@ -85,10 +88,49 @@ describe("decideChanged（畫面有變動：同一份畫面只講一次）", () 
   });
 });
 
-test("兩種 issue 的標題互不包含、label 不同，也和 flaky hunt 不同（routine 用標題篩，不能誤觸）", () => {
-  expect(ISSUE_TITLE.includes(CHANGED_TITLE) || CHANGED_TITLE.includes(ISSUE_TITLE)).toBe(false);
-  expect(new Set([ISSUE_LABEL, CHANGED_LABEL, FLAKY_LABEL]).size).toBe(3);
-  expect(new Set([ISSUE_TITLE, CHANGED_TITLE, FLAKY_TITLE]).size).toBe(3);
+test("三種 issue 的標題互不包含、label 不同，也和 flaky hunt 不同（搜尋標題時不能混在一起）", () => {
+  const titles = [ISSUE_TITLE, CHANGED_TITLE, LOGIN_TITLE];
+  for (const a of titles) for (const b of titles) if (a !== b) expect(a.includes(b)).toBe(false);
+  expect(new Set([ISSUE_LABEL, CHANGED_LABEL, LOGIN_LABEL, FLAKY_LABEL]).size).toBe(4);
+  expect(new Set([...titles, FLAKY_TITLE]).size).toBe(4);
+});
+
+describe("登入訊息有變動的 issue", () => {
+  const mark = "<!-- ptt-src-screens-hash: h1 -->";
+  const issue = (title) => ({ ...open(7, title), texts: [mark] });
+
+  test("同一份差異只講一次；別種 issue 的 marker 不算", () => {
+    expect(decideChanged({ issues: [issue(LOGIN_TITLE)], hash: "h1", title: LOGIN_TITLE })).toEqual({ kind: "none" });
+    expect(decideChanged({ issues: [issue(LOGIN_TITLE)], hash: "h2", title: LOGIN_TITLE })).toEqual({
+      kind: "comment",
+      number: 7,
+    });
+    expect(decideChanged({ issues: [issue(CHANGED_TITLE)], hash: "h1", title: LOGIN_TITLE })).toEqual({
+      kind: "create",
+    });
+  });
+
+  test("body 帶差異、marker、要做什麼與要由 owner 指派", () => {
+    const body = renderLoginBody({
+      event: "schedule",
+      date: "2027-01-02",
+      runUrl: "https://example.test/run/1",
+      pttbbsSha: "abc",
+      report: "### 修改 `A_MSG`",
+      hash: "h1",
+    });
+    for (const part of [
+      "### 修改 `A_MSG`",
+      mark,
+      "https://github.com/ptt/pttbbs/commit/abc",
+      "tests/e2e/helpers/login_flow.js",
+      "src/js/auto_login.js",
+      "node scripts/ptt-login-messages.mjs --write 3rd_script/pttbbs",
+      "tests/unit/ptt_login_messages.test.js",
+      "要由 owner 指派",
+    ])
+      expect(body).toContain(part);
+  });
 });
 
 describe("failedStage／renderBody：分清楚是環境紅還是解析器紅", () => {
@@ -116,6 +158,8 @@ describe("failedStage／renderBody：分清楚是環境紅還是解析器紅", (
     expect(body).toContain("article help_menu");
     expect(body).not.toContain("已非 dev HEAD");
     expect(renderBody({ event: "schedule", generate: "failure", check: "skipped" })).toContain("紅在 generate");
+    expect(body).toContain("沒有 session 會自動處理");
+    expect(body).toContain("要由 owner 指派");
   });
 
   test("過時紅／手動觸發在 body 寫明為什麼沒開新 issue", () => {
@@ -136,10 +180,10 @@ describe("ptt-src-screens.yml", () => {
     expect(yml).toMatch(/^\s+workflow_dispatch:/m);
   });
 
-  test("report／changed job 只 sparse-checkout 自己那支，所以它不准 import 任何本地檔案（否則只在真的觸發時才炸）", () => {
+  test("report／changed／login-report job 只 sparse-checkout 自己那支，所以它不准 import 任何本地檔案（否則只在真的觸發時才炸）", () => {
     const src = fs.readFileSync(path.join(__dirname, "../../scripts/ptt-src-screens-report.mjs"), "utf8");
     expect(src).not.toMatch(/^\s*import\b[^;]*from\s+["']\.{1,2}\//m);
-    expect(yml.match(/sparse-checkout: scripts\/ptt-src-screens-report\.mjs\s*$/gm)).toHaveLength(2);
+    expect(yml.match(/sparse-checkout: scripts\/ptt-src-screens-report\.mjs\s*$/gm)).toHaveLength(3);
   });
 
   test("report 只在 dev 上的紅執行（PR 驗證紅不開 issue），changed 只在 dev 上全綠且有變動時執行", () => {
@@ -147,6 +191,28 @@ describe("ptt-src-screens.yml", () => {
     expect(yml).toContain("node scripts/ptt-src-screens-report.mjs failure");
     expect(yml).toMatch(/if: success\(\) && needs\.generate\.outputs\.changed != '' && github\.ref == 'refs\/heads\/dev'/);
     expect(yml).toContain("node scripts/ptt-src-screens-report.mjs changed");
+  });
+
+  const job = (name) => yml.match(new RegExp(`^  ${name}:\\n((?:    .*\\n|\\s*\\n)*)`, "m"))[1];
+
+  test("login-messages 自己 clone、不靠 generate，畫面產生壞掉時照樣比對", () => {
+    expect(job("login-messages")).not.toMatch(/^\s+needs:/m);
+    expect(job("login-messages")).toContain("git clone --depth 1 https://github.com/ptt/pttbbs.git");
+    expect(job("login-messages")).toContain("node scripts/ptt-login-messages.mjs 3rd_script/pttbbs");
+    expect(job("login-messages")).not.toContain("issues: write");
+  });
+
+  test("只有 dev 上有差異時 login-report 寫 issue，上游文字走 env", () => {
+    const report = job("login-report");
+    expect(report).toContain("needs: [login-messages]");
+    expect(report).toContain("if: needs.login-messages.outputs.changed == 'true' && github.ref == 'refs/heads/dev'");
+    expect(report).toContain("issues: write");
+    expect(report).toContain("REPORT: ${{ needs.login-messages.outputs.report }}");
+    expect(report).toContain("run: node scripts/ptt-src-screens-report.mjs login");
+  });
+
+  test("畫面失敗的 report 不管 login-messages（否則會誤報 generate／check 紅）", () => {
+    expect(job("report")).toContain("needs: [generate, check]\n");
   });
 
   test("變動偵測把新產生（未追蹤）的 fixture 也算進去", () => {
@@ -159,6 +225,9 @@ describe("ptt-src-screens.yml", () => {
       "tools/ptt-src-screens/**",
       "scripts/ptt-src-screens-report.mjs",
       "tests/unit/ptt_src_screens.test.js",
+      "scripts/ptt-login-messages.mjs",
+      "tests/unit/ptt_login_messages.test.js",
+      "tests/unit/fixtures/ptt_login_messages.json",
     ]) {
       expect(yml).toContain(`"${p}"`);
     }

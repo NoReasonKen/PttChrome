@@ -1,0 +1,18 @@
+{
+  "ACCOUNT_LOCKED_MSG": "密碼錯誤次數過多，帳號暫時鎖定，請稍後再試。",
+  "AUTH_FAIL_MSG": "密碼不對或無此帳號。請檢查大小寫及有無輸入錯誤。",
+  "AUTH_SUCCESS_MSG": "密碼正確！ 開始登入系統...\r\n",
+  "FREEAUTH_SUCCESS_MSG": "開始登入系統...\r\n",
+  "LOGIN_PROMPT_MSG": "請輸入代號{，或以 guest 參觀|}{，或以 new 註冊|}: ",
+  "OVERLOAD_CPU_MSG": " 系統過載, 請稍後再來... \r\n",
+  "OVERLOAD_USER_MSG": " 由於人數過多，請您稍後再來... ",
+  "PASSWD_CHECK_MSG": "正在檢查帳號與密碼...",
+  "PASSWD_PROMPT_MSG": "請輸入您的密碼: ",
+  "PERSON_FAIL_MSG": "帳號系統維護中，暫時無法登入，請稍後再試。",
+  "REDIRECT_GUEST_MSG": " 請改用網頁版 {GUEST_URL} ",
+  "REJECT_FREE_UID_MSG": " 抱歉，此帳號或服務已達上限。 ",
+  "SERVICE_FAIL_MSG": "抱歉，部份系統正在維護中，請稍候再試。 ",
+  "TFA_FAIL_MSG": "驗證碼錯誤！請確認後重新輸入。",
+  "TFA_PROMPT_MSG": "請輸入兩步驟驗證碼(6位限時數字 或8位救援碼):",
+  "USERID_EMPTY_MSG": "請重新輸入。"
+}

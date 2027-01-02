@@ -1,15 +1,16 @@
 // PTT Source Screens（.github/workflows/ptt-src-screens.yml）之後要在 issue 上做什麼。
-// 由 workflow 執行：`node scripts/ptt-src-screens-report.mjs [failure|changed]`（env 見 main）。
-// report job 只 sparse-checkout 這一支 ⇒ **不准 import 任何本地檔案**。
+// 由 workflow 執行：`node scripts/ptt-src-screens-report.mjs [failure|changed|login]`（env 見 main）。
+// 寫 issue 的 job 只 sparse-checkout 這一支 ⇒ **不准 import 任何本地檔案**。
 //
-// 兩種 issue，標題／label 刻意互不包含（routine 的 trigger 用標題篩）：
+// **沒有 session 會因為這些 issue 自動啟動**：要由 owner 指派（docs/ptt-src-screens.md「誰來修」）。
+// 三種 issue，標題刻意互不包含（listIssues 用標題搜尋）：
 //
 // 1. failure ─「PTT 原始碼畫面檢查失敗」（label ptt-src-screens）：generate 或 check 紅。
-//    **新開會觸發 Claude routine** 起 session 修（docs/ptt-src-screens.md「routine」）。去重照 flaky hunt：
-//      - 已有 open 的 ⇒ 只留言（修復期間每天再紅不重開 session；留言不觸發 routine）；
+//    一個問題只留一個追蹤 issue，去重照 flaky hunt：
+//      - 已有 open 的 ⇒ 只留言（修復期間每天再紅不另開一個）；
 //      - 新開只在「schedule＋沒有 open＋這輪跑的 commit 仍是 dev HEAD」：
-//        · workflow_dispatch 不新開：session 修完會 dispatch 驗證，它的 PR 帶 `Fixes #N` 時 merge 就
-//          已把 issue 關了，驗證若還紅又新開 ⇒ 再 fire 一個 session ⇒ 連鎖；
+//        · workflow_dispatch 不新開：它是修正後的驗證；PR 帶 `Fixes #N` 時 merge 就已把 issue 關了，
+//          驗證若還紅，回到原 issue 留言，不另開追蹤同一件事的 issue；
 //        · 過時紅不新開：nightly 晚開跑、跑的期間修正已 merge 並關掉 issue，新開只會重修已修好的東西；
 //      - 不新開時留言在最近一個 closed 的（**不 reopen**），一個都沒有就不寫，看 run 本身。
 //    紅分兩種（body 寫清楚）：generate 紅＝build／driver 沒過（可能是 upstream 改了原始碼結構，例如
@@ -17,9 +18,12 @@
 //    check 紅＝upstream 的畫面讓本專案的解析器判錯（真的不相容）。
 //
 // 2. changed ─「PTT 原始碼畫面有變動」（label ptt-src-screens-changed）：全綠，但 upstream 產的畫面
-//    跟 repo 裡的 fixture 不同＝upstream 改了畫面、解析器仍認得。低優先、**不接 routine**，只讓人知道
+//    跟 repo 裡的 fixture 不同＝upstream 改了畫面、解析器仍認得。低優先，只讓人知道
 //    要更新 fixture。以畫面雜湊（body 裡的 marker）去重：同一份畫面只講一次（open 的或最近關掉的
 //    已經講過就不寫），畫面又變了才在 open 的上留言／沒有 open 就新開。
+//
+// 3. login ─「PTT 登入訊息有變動」（label ptt-src-login）：upstream logind 的訊息跟 repo 裡的副本
+//    不同（scripts/ptt-login-messages.mjs）。去重同 changed，雜湊是 upstream 訊息的雜湊。
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +32,8 @@ export const ISSUE_TITLE = "PTT 原始碼畫面檢查失敗";
 export const ISSUE_LABEL = "ptt-src-screens";
 export const CHANGED_TITLE = "PTT 原始碼畫面有變動";
 export const CHANGED_LABEL = "ptt-src-screens-changed";
+export const LOGIN_TITLE = "PTT 登入訊息有變動";
+export const LOGIN_LABEL = "ptt-src-login";
 
 const isOpen = (i) => String(i.state).toLowerCase() === "open";
 const isClosed = (i) => String(i.state).toLowerCase() === "closed";
@@ -78,6 +84,8 @@ export function renderLogBlock(log, n = LOG_TAIL_LINES) {
   return ["", `generate 輸出的最後 ${tail.length} 行：`, fence, ...tail, fence];
 }
 
+const NOT_AUTOMATIC = "沒有 session 會自動處理這個 issue：要由 owner 指派。";
+
 // changed：有變動的 fixture 名稱（空白分隔，generate job 的輸出）。generateLog：generate 步驟輸出的尾段。
 export function renderBody({ event, date, runUrl, sha, headSha, pttbbsSha, generate, check, changed, generateLog }) {
   const stage = failedStage({ generate, check });
@@ -105,9 +113,11 @@ export function renderBody({ event, date, runUrl, sha, headSha, pttbbsSha, gener
       `**此 run 的 commit 已非 dev HEAD**（HEAD 現為 ${headSha}）：可能是修正 merge 前的過時紅，依規則不開新 issue；之後若再紅，回頭參考這則。`,
     );
   } else if (event !== "schedule") {
-    lines.push("", "手動觸發的 run（多半是修正後的驗證）：依規則不開新 issue，以免再觸發一個 routine session。");
+    lines.push("", "手動觸發的 run（多半是修正後的驗證）：依規則不開新 issue，以免同一件事有兩個追蹤 issue。");
   }
   lines.push(
+    "",
+    NOT_AUTOMATIC,
     "",
     `- run: ${runUrl}`,
     `- 本專案 commit: ${sha}`,
@@ -119,9 +129,9 @@ export function renderBody({ event, date, runUrl, sha, headSha, pttbbsSha, gener
 
 const HASH_MARK = (hash) => `<!-- ptt-src-screens-hash: ${hash} -->`;
 
-// issues：changed 標題的 issue，各帶 texts（body＋所有留言）。hash：這輪產出的畫面雜湊。
-export function decideChanged({ issues, hash }) {
-  const same = (issues || []).filter((i) => i.title === CHANGED_TITLE);
+// issues：各帶 texts（body＋所有留言）；只看標題是 title 的。hash：這輪結果的雜湊。
+export function decideChanged({ issues, hash, title = CHANGED_TITLE }) {
+  const same = (issues || []).filter((i) => i.title === title);
   const seen = (i) => !!i && (i.texts || []).some((t) => String(t).includes(HASH_MARK(hash)));
   const open = same.filter(isOpen).sort((a, b) => a.number - b.number);
   if (open.length) return seen(open[0]) ? { kind: "none" } : { kind: "comment", number: open[0].number };
@@ -138,6 +148,28 @@ export function renderChangedBody({ event, date, runUrl, pttbbsSha, changed, has
     "- 處置：`sh tools/ptt-src-screens/generate.sh`（或下載 run 的 artifact `ptt-src-screens-fixtures`）→ 看 `git diff` 確認",
     "  upstream 改了什麼（讀 upstream 對應的 commit）→ 開 PR 更新 `tests/unit/fixtures/ptt_src_screens/`；",
     "  變動若是本專案還沒用到的新元素，順手在 `tests/unit/ptt_src_screens.test.js` 補斷言。",
+    `- run: ${runUrl}`,
+    `- upstream pttbbs: ${pttbbsSha ? `https://github.com/ptt/pttbbs/commit/${pttbbsSha}` : "（未取得）"}`,
+    "",
+    HASH_MARK(hash),
+  ].join("\n");
+}
+
+// report：scripts/ptt-login-messages.mjs 產的 Markdown 差異（上游文字都在 fenced block 裡）。
+export function renderLoginBody({ event, date, runUrl, pttbbsSha, report, hash }) {
+  return [
+    `${date}（${event}）upstream pttbbs ${pttbbsSha || "（未取得）"} 的登入訊息（\`daemon/logind/logind.c\` 的 \`*_MSG\`）跟 repo 裡的副本不同。`,
+    "",
+    report,
+    "",
+    "要做的事：",
+    "1. 讀 upstream 的 commit，確認這個訊息何時出現、之後連線會怎樣。",
+    "2. 決定 `tests/e2e/helpers/login_flow.js` 與 app 的 `src/js/auto_login.js` 該怎麼處理它。",
+    "3. 更新副本：`node scripts/ptt-login-messages.mjs --write 3rd_script/pttbbs`，",
+    "   並在 `tests/unit/ptt_login_messages.test.js` 補上預期結果。",
+    "",
+    NOT_AUTOMATIC,
+    "",
     `- run: ${runUrl}`,
     `- upstream pttbbs: ${pttbbsSha ? `https://github.com/ptt/pttbbs/commit/${pttbbsSha}` : "（未取得）"}`,
     "",
@@ -184,15 +216,14 @@ function mainFailure(env, common) {
     check: env.CHECK_RESULT,
     generateLog: env.GENERATE_LOG,
   });
-  post({ action, title: ISSUE_TITLE, label: ISSUE_LABEL, color: "5319e7", description: "PTT Source Screens 自動開的 issue（觸發 routine）", body });
+  post({ action, title: ISSUE_TITLE, label: ISSUE_LABEL, color: "5319e7", description: "PTT Source Screens 自動開的 issue（要由 owner 指派）", body });
   if (action.kind === "none")
-    console.log(`${common.event} 觸發（或過時紅）且沒有既有 issue：不開新的（避免觸發 routine），結果看 run 本身。`);
+    console.log(`${common.event} 觸發（或過時紅）且沒有既有 issue：不開新的，結果看 run 本身。`);
 }
 
-function mainChanged(env, common) {
-  const hash = env.SCREENS_HASH;
-  if (!hash || !common.changed) throw new Error("changed 模式需要 SCREENS_HASH 與 CHANGED");
-  const issues = listIssues({ title: CHANGED_TITLE, label: CHANGED_LABEL, fields: "number,title,state,closedAt" });
+// 以 body 裡的雜湊 marker 去重後寫 issue（changed／login 共用）。
+function postOnce({ hash, title, label, color, description, body }) {
+  const issues = listIssues({ title, label, fields: "number,title,state,closedAt" });
   // 只有 open 的與最近關掉的需要比對 marker（decideChanged 只看這兩個）。
   const wanted = new Set([
     ...issues.filter(isOpen).map((i) => i.number),
@@ -203,10 +234,35 @@ function mainChanged(env, common) {
     const v = JSON.parse(gh(["issue", "view", String(i.number), "--json", "body,comments"]));
     i.texts = [v.body, ...(v.comments || []).map((c) => c.body)];
   }
-  const action = decideChanged({ issues, hash });
-  const body = renderChangedBody({ ...common, hash });
-  post({ action, title: CHANGED_TITLE, label: CHANGED_LABEL, color: "c5def5", description: "upstream 改了畫面、解析器仍認得（低優先，更新 fixture）", body });
-  if (action.kind === "none") console.log("這份畫面已經通知過：不寫。");
+  const action = decideChanged({ issues, hash, title });
+  post({ action, title, label, color, description, body });
+  if (action.kind === "none") console.log(`「${title}」這份內容已經通知過：不寫。`);
+}
+
+function mainChanged(env, common) {
+  const hash = env.SCREENS_HASH;
+  if (!hash || !common.changed) throw new Error("changed 模式需要 SCREENS_HASH 與 CHANGED");
+  postOnce({
+    hash,
+    title: CHANGED_TITLE,
+    label: CHANGED_LABEL,
+    color: "c5def5",
+    description: "upstream 改了畫面、解析器仍認得（低優先，更新 fixture）",
+    body: renderChangedBody({ ...common, hash }),
+  });
+}
+
+function mainLogin(env, common) {
+  const hash = env.MESSAGES_HASH;
+  if (!hash || !env.REPORT) throw new Error("login 模式需要 MESSAGES_HASH 與 REPORT");
+  postOnce({
+    hash,
+    title: LOGIN_TITLE,
+    label: LOGIN_LABEL,
+    color: "fbca04",
+    description: "upstream 的登入訊息跟 repo 的副本不同（要由 owner 指派）",
+    body: renderLoginBody({ ...common, report: env.REPORT, hash }),
+  });
 }
 
 function main(argv, env) {
@@ -220,6 +276,7 @@ function main(argv, env) {
   };
   if (mode === "failure") mainFailure(env, common);
   else if (mode === "changed") mainChanged(env, common);
+  else if (mode === "login") mainLogin(env, common);
   else throw new Error(`未知模式 ${mode}`);
 }
 

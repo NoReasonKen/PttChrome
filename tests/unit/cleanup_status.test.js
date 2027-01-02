@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyWorktree, closingIssueNumbers, collectStatus, parseWorktrees } from '../../scripts/cleanup-status.mjs';
+import { classifyWorktree, closingIssueNumbers, collectStatus, parseWorktrees, runCli } from '../../scripts/cleanup-status.mjs';
 
 const porcelain = 'worktree /repo\0HEAD a\0branch refs/heads/dev\0\0worktree /repo space/task\0HEAD b\0detached\0\0';
 
@@ -79,5 +79,34 @@ describe('cleanup status', () => {
     }), args: [] });
     expect(collectStatus(make('old'))).toEqual([]);
     expect(collectStatus(make('current'))[0]).toContain('clean and merged');
+  });
+  const failing = JSON.stringify([{ conclusion: 'failure', createdAt: '2027-01-01T01:00:00Z', url: 'u' }]);
+  const checkCommand = 'gh run list --repo NoReasonKen/PttChrome --workflow ptt-src-screens.yml --branch dev --event schedule --limit 30 --json conclusion,createdAt,url';
+  const clean = { 'git cherry origin/dev b': '+ b' };
+  const cli = (overrides, args = []) => runCli({ ...fixture({ ...clean, ...overrides }), args });
+
+  it('prints the failing daily PTT check as information, without changing the exit status', () => {
+    const { output, exitCode } = cli({ [checkCommand]: failing });
+    expect(exitCode).toBe(0);
+    expect(output).toMatch(/^OK: nothing left over\n\nInformation \(not leftovers\):\nDaily PTT source check is failing/);
+  });
+  it('keeps the first unfinished line and keeps the check out of the JSON items', () => {
+    const leftovers = { 'git cherry origin/dev b': '', [checkCommand]: failing };
+    const text = cli(leftovers);
+    expect(text.exitCode).toBe(1);
+    expect(text.output.indexOf('First unfinished: worktree')).toBeLessThan(text.output.indexOf('Information'));
+    const json = JSON.parse(cli(leftovers, ['--json']).output);
+    expect(json.items).toHaveLength(1);
+    expect(json.first).toContain('worktree');
+    expect(json.info[0]).toContain('Daily PTT source check is failing');
+  });
+  it('prints only a note when the daily check cannot be read', () => {
+    const { output, exitCode } = cli({ [checkCommand]: new Error('GitHub unavailable\nmore') });
+    expect(exitCode).toBe(0);
+    expect(output).toContain('Daily PTT source check not read: GitHub unavailable');
+    expect(output).not.toContain('more');
+  });
+  it('skips the daily check with --no-issues', () => {
+    expect(cli({ [checkCommand]: new Error('must not run') }, ['--no-issues'])).toEqual({ output: 'OK: nothing left over', exitCode: 0 });
   });
 });

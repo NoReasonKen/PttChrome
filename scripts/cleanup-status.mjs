@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { dirname, basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readSourceCheckStatus } from './ptt-source-check-status.mjs';
 
 export function parseWorktrees(text) {
   return text.split('\0\0').filter(Boolean).map((record) => {
@@ -86,12 +87,27 @@ function listDirectories(primary) {
   return [...dirs(dirname(primary)).filter((path) => basename(path).startsWith(`${basename(primary)}-`)), ...dirs(join(primary, '.claude', 'worktrees'))];
 }
 
+// The daily PTT source check is information only: never a leftover, never the exit status.
+function sourceCheck({ run, args }) {
+  if (args.includes('--no-issues')) return [];
+  try { return readSourceCheckStatus({ run }); }
+  catch (error) { return [`Daily PTT source check not read: ${error.message.split('\n')[0]}`]; }
+}
+
+export function runCli({ run, listDirectories, args = [] }) {
+  const lines = collectStatus({ run, listDirectories, args });
+  const info = sourceCheck({ run, args });
+  const exitCode = lines.length ? 1 : 0;
+  if (args.includes('--json')) return { exitCode, output: JSON.stringify({ ok: !lines.length, first: lines[0] || null, items: lines, info }) };
+  const report = lines.length ? `${lines.join('\n')}\nFirst unfinished: ${lines[0]}` : 'OK: nothing left over';
+  return { exitCode, output: info.length ? `${report}\n\nInformation (not leftovers):\n${info.join('\n')}` : report };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const root = dirname(dirname(fileURLToPath(import.meta.url)));
-    const lines = collectStatus({ args: process.argv.slice(2), listDirectories, run: (command, args) => execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) });
-    if (process.argv.includes('--json')) console.log(JSON.stringify({ ok: !lines.length, first: lines[0] || null, items: lines }));
-    else console.log(lines.length ? `${lines.join('\n')}\nFirst unfinished: ${lines[0]}` : 'OK: nothing left over');
-    process.exitCode = lines.length ? 1 : 0;
+    const { output, exitCode } = runCli({ args: process.argv.slice(2), listDirectories, run: (command, args) => execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) });
+    console.log(output);
+    process.exitCode = exitCode;
   } catch (error) { console.error(`ERROR: ${error.message}`); process.exitCode = 2; }
 }

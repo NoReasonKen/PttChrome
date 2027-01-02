@@ -13,6 +13,11 @@ query failures exit 2. Remote status uses existing refs; fetch separately when
 current remote information is needed. Issue completion uses GitHub's closing
 references, not ordinary references. Queries have bounded result limits.
 
+After the report, an "Information (not leftovers)" section shows whether the daily
+PTT source check is failing and its open issues with their assignees
+(`scripts/ptt-source-check-status.mjs`). It changes neither the exit status nor the
+first unfinished line, is the `info` field of `--json`, and `--no-issues` skips it.
+
 After this change is merged and synchronized to the primary checkout, the local
 wrapper automatically uses the tracked runner. Until then, invoke it from the
 task checkout with `node scripts/cleanup-status.mjs`, or set `CLEANUP_RUNNER_ROOT`
