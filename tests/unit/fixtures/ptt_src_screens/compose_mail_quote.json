@@ -26,7 +26,7 @@
   {
    "name": "editor",
    "keys": "y\r",
-   "bytes": "\u001b[?2026h\u001b[H¡° ¤Þ­z¡malice (alice)¡n¤§»Ê¨¥¡G\r\n: «¢Åo¡A\r\n: ·Q½Ð±Ð¤@¥ó¨Æ¡AÁÂÁÂ¡C\r\n\u001b[K\n~\u001b[K\r\n~\r\n~\u001b[K\r\n~\u001b[K\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\u001b[K\r\n\u001b[34;46m ½s¿è¤å³¹ \u001b[30;47m \u001b[31m(^X)\u001b[30m¦sÀÉ \u001b[31m(^C)\u001b[30m¦â½X         \u001b[31m(Esc-h)\u001b[30m«öÁä \u001b[31m(^Z)\u001b[30m»¡©úùø´¡¤J¢xaiprùø  1:  1 \u001b[m\u001b[H\u001b[?2026l"
+   "bytes": "\u001b[?2026h\u001b[H¡° ¤Þ­z¡malice (alice)¡n¤§»Ê¨¥¡G\r\n: «¢Åo¡A\r\n: ·Q½Ð±Ð¤@¥ó¨Æ¡AÁÂÁÂ¡C\r\n\u001b[K\n~\u001b[K\r\n~\r\n~\u001b[K\r\n~\u001b[K\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\r\n~\u001b[K\r\n\u001b[34;46m ½s¿è¤å³¹ \u001b[30;47m \u001b[31m(^X)\u001b[30m¦sÀÉ \u001b[31m(^C)\u001b[30m¦â½X         \u001b[31m(Esc-h)\u001b[30m«öÁä \u001b[31m(^Z)\u001b[30m»¡©úùø´¡¤J¢xaipmùø  1:  1 \u001b[m\u001b[H\u001b[?2026l"
   },
   {
    "name": "abort-confirm",

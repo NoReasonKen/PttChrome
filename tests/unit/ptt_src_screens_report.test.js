@@ -173,9 +173,16 @@ describe("tools/ptt-src-screens", () => {
     expect(gen).toMatch(/#define USE_PFTERM\\n#define USE_PMORE/);
   });
 
-  test("自帶 main 的物件檔自動排除（upstream 新增小程式時 generate 不會紅在重複的 main）", () => {
-    expect(gen).toContain("nm \"$o\"");
-    expect(gen).toContain("' T main$'");
+  // Upstream builds small programs (test_*.o, testsz.o) beside mbbsd, each with a main of its own.
+  // Linking mbbsd's own list leaves them out; collecting .obj/*.o would not.
+  test("the driver links the objects mbbsd's Makefile lists, with mbbsd's main renamed, never a whole folder", () => {
+    const mk = fs.readFileSync(path.join(dir, "driver.mk"), "utf8").replace(/^#.*$/gm, "");
+    expect(mk).toMatch(/^include Makefile$/m);
+    expect(mk).toContain("$(filter-out $(OBJDIR)/mbbsd.o,$(OBJS))");
+    expect(mk).toContain("--redefine-sym main=ptt_main $(OBJDIR)/mbbsd.o");
+    expect(mk).not.toMatch(/wildcard|\*\.o/);
+    expect(gen).toContain('-f "$HERE/driver.mk"');
+    expect(gen).not.toMatch(/\*\.o/);
   });
 
   test("按鍵等 driver 回到等鍵才送（不准固定睡）", () => {

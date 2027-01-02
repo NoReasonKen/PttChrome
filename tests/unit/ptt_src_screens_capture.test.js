@@ -39,15 +39,22 @@ test("driver 一直沒回到等鍵 ⇒ CaptureError（不把半幀存成 fixture
   await expect(runScene(FAKE, "seed", scene("hang", [{ name: "a" }]), { frameMaxMs: 300 })).rejects.toThrow(/沒等到/);
 });
 
-test("driver.c 的 WAIT_MARK 跟 capture.mjs 同一串，且 generate.sh 用 --wrap 接住 read／select／poll", () => {
-  const dir = path.join(__dirname, "../../tools/ptt-src-screens");
-  const c = fs.readFileSync(path.join(dir, "driver.c"), "utf8");
-  const lit = c.match(/#define WAIT_MARK "((?:[^"\\]|\\.)*)"/);
+const TOOLS = path.join(__dirname, "../../tools/ptt-src-screens");
+const tool = (name) => fs.readFileSync(path.join(TOOLS, name), "utf8");
+
+test("driver.c 的 WAIT_MARK 跟 capture.mjs 同一串", () => {
+  const lit = tool("driver.c").match(/#define WAIT_MARK "((?:[^"\\]|\\.)*)"/);
   expect(lit).not.toBeNull();
   const unescaped = lit[1].replace(/\\x([0-9a-fA-F]{2})|\\(.)/g, (_, hex, ch) => (hex ? String.fromCharCode(parseInt(hex, 16)) : ch));
   expect(unescaped).toBe(WAIT_MARK);
-  const gen = fs.readFileSync(path.join(dir, "generate.sh"), "utf8");
-  expect(gen).toContain("--wrap=read,--wrap=select,--wrap=poll");
+});
+
+// One without the other builds too: the screen then waits for a real service or key, unmarked.
+test("driver.mk links with --wrap for each function driver.c and services.c stand in for, and no other", () => {
+  const wraps = tool("driver.mk").match(/^DRIVER_WRAPS :=((?:[^\\\n]|\\\n)*)/m)[1].split(/[\s\\]+/).filter(Boolean);
+  const standIns = [...(tool("driver.c") + tool("services.c")).matchAll(/^[\w ]+\*?__wrap_(\w+)\(/gm)].map((m) => m[1]);
+  expect(wraps).toEqual(expect.arrayContaining(["read", "select", "poll"]));
+  expect([...standIns].sort()).toEqual([...wraps].sort());
 });
 
 test("送鍵之後沒有任何輸出 ⇒ CaptureError（鍵在 upstream 失效，不存空幀）", async () => {
