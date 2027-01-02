@@ -8,7 +8,7 @@ import { BoardMovie } from '../../src/js/board_movie';
 import { screenPageHolding, shownLocalPage } from '../../src/js/input_page';
 import { pollHintText } from '../../src/js/board_note_skip';
 import { i18n, setupI18n } from '../../src/js/i18n';
-import { unsupportedPasteHint } from '../../src/js/unsupported_hint';
+import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint } from '../../src/js/unsupported_hint';
 import { loadBig5Tables } from './helpers/load_big5_tables';
 import { listScreen, pagerScreen } from './helpers/list_reader';
 import { connectLocalPage } from './helpers/local_page_ptt';
@@ -310,8 +310,7 @@ describe('The board entry screen', () => {
 
     for (const [what, change, keys, hint] of [
       ['none any more', { lines: null }, ['b', ' '], () => NONE],
-      ['a poll in its place', { poll: true }, ['b', DECLINE], () => pollHintText('Test')],
-      ['an animation in its place', { movie: true }, ['b', 'q', ' '], () => i18n('boardNotes_animated')]
+      ['a poll in its place', { poll: true }, ['b', DECLINE], () => pollHintText('Test')]
     ]) {
       test(`finds ${what}: what was read stays, and a hint says so`, () => {
         const ptt = shown();
@@ -327,6 +326,138 @@ describe('The board entry screen', () => {
         ptt.given();
       });
     }
+
+    describe('finds an animation in its place', () => {
+      const frames = [['frame 2'], ['frame 3']];
+      const plays = (file = {}) => {
+        const ptt = shown();
+        ptt.app.sendMachineBytes = vi.fn(() => true);
+        ptt.screens.set({ lines: ['frame 1'], movie: true, frames, ...file });
+        ptt.notes.refresh();
+        ptt.answer();
+        return ptt;
+      };
+      const next = ptt => {
+        ptt.screens.tick();
+        ptt.show();
+      };
+      const screen = ptt => ptt.notes.element.querySelector('.screenPageScreen')?.textContent || '';
+
+      test('it plays on the page from PTT\'s first frame, without a second `b`; left as it plays, the list is as it was', () => {
+        const ptt = plays();
+        expect(ptt.notes.playing).toBe(true);
+        expect(ptt.movie.phase).toBe('idle');
+        expect(shownLocalPage(ptt.app)).toBe(ptt.notes);
+        expect(screen(ptt)).toContain('frame 1');
+        next(ptt);
+        expect(screen(ptt)).toContain('frame 2');
+        expect(ptt.sent).toEqual(['b']);
+        ptt.notes.dismiss();
+        ptt.run();
+        expect(ptt.sent).toEqual(['b', 'q', ' ']);
+        expect(ptt.notes.playing).toBe(false);
+        expect(ptt.hints()).toEqual([]);
+        ptt.given();
+      });
+
+      test('played to its end, it stays; any key leaves, and PTT gets the one it waits for', () => {
+        const ptt = plays();
+        for (const _ of [...frames, 'end']) next(ptt);
+        expect(screen(ptt)).toContain('frame 3');
+        expect(ptt.notes.playing).toBe(true);
+        expect(ptt.notes.takeKey(new KeyboardEvent('keydown', { key: 'x' }))).toBe(true);
+        expect(ptt.notes.pageShown).toBe(false);
+        ptt.run();
+        expect(ptt.sent).toEqual(['b', ' ']);
+        expect(ptt.app.sendMachineBytes).not.toHaveBeenCalled();
+        ptt.given();
+      });
+
+      test('a key typed as it plays goes to PTT; ←, Esc and q leave the page', () => {
+        for (const key of ['ArrowLeft', 'Escape', 'q']) {
+          const ptt = plays();
+          expect(ptt.notes.takeKey(new KeyboardEvent('keydown', { key: '2' }))).toBe(true);
+          expect(ptt.app.sendMachineBytes.mock.calls).toEqual([['2']]);
+          expect(ptt.notes.pageShown).toBe(true);
+          expect(ptt.notes.takeKey(new KeyboardEvent('keydown', { key }))).toBe(true);
+          expect(ptt.app.sendMachineBytes).toHaveBeenCalledTimes(1);
+          expect(ptt.notes.pageShown).toBe(false);
+          ptt.run();
+          ptt.given();
+        }
+      });
+
+      test('PTT back on the list by itself: the last frame stays, and it is left with no key', () => {
+        const ptt = plays();
+        ptt.shows(listScreen());
+        expect(screen(ptt)).toContain('frame 1');
+        expect(ptt.notes.takeKey(new KeyboardEvent('keydown', { key: '2' }))).toBe(true);
+        expect(ptt.app.sendMachineBytes).not.toHaveBeenCalled();
+        expect(ptt.hints()).toEqual([UNSUPPORTED_KEY_HINT]);
+        ptt.notes.dismiss();
+        expect(ptt.sent).toEqual(['b']);
+        ptt.given();
+      });
+
+      test('the question of a poll after it is declined, with the hint', () => {
+        const ptt = plays({ poll: true });
+        ptt.notes.dismiss();
+        ptt.run();
+        expect(ptt.sent).toEqual(['b', 'q', DECLINE]);
+        expect(ptt.hints()).toEqual([pollHintText('Test')]);
+        ptt.given();
+      });
+
+      test('a refresh as it plays asks again: a still one is the page\'s text', () => {
+        const ptt = plays();
+        ptt.screens.set({ movie: false, lines: ['still'] });
+        ptt.notes.refresh();
+        ptt.run();
+        expect(ptt.sent).toEqual(['b', 'q', ' ', 'b', ' ']);
+        expect(ptt.notes.playing).toBe(false);
+        expect(screen(ptt)).toBe('');
+        expect(ptt.rows()).toEqual(['still']);
+        ptt.notes.dismiss();
+        ptt.given();
+      });
+
+      test('the page left before PTT answers: the movie is only stopped', () => {
+        const ptt = shown();
+        ptt.screens.set({ movie: true });
+        ptt.notes.refresh();
+        ptt.notes.dismiss();
+        expect(ptt.notes.pageShown).toBe(false);
+        ptt.run();
+        expect(ptt.sent).toEqual(['b', 'q', ' ']);
+        expect(ptt.notes.playing).toBe(false);
+        expect(ptt.hints()).toEqual([]);
+        ptt.given();
+      });
+
+      for (const [when, start, keys] of [
+        ['before PTT answers', () => {
+          const ptt = shown();
+          ptt.screens.set({ movie: true });
+          ptt.notes.refresh();
+          return ptt;
+        }, ['b', 'q', ' ']],
+        ['as it plays', plays, ['b', 'q', ' ']]
+      ]) {
+        test(`another page opened from the page ${when}: the movie is stopped first, and the page has its text again`, () => {
+          const ptt = start();
+          const done = vi.fn();
+          ptt.app.listSession.beginExternalNavigation = vi.fn();
+          expect(ptt.notes.giveWay(done)).toBe(true);
+          expect(ptt.notes.playing).toBe(false);
+          expect(ptt.rows()).toEqual(rules(5));
+          ptt.run();
+          expect(done).toHaveBeenCalledWith(true);
+          expect(ptt.sent).toEqual(keys);
+          expect(ptt.notes.playing).toBe(false);
+          expect(ptt.hints()).toEqual([]);
+        });
+      }
+    });
   });
 
   test('PTT brought back to the list from an article over the page: by the list\'s address, no key of the entry screen\'s', () => {

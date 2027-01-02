@@ -1,6 +1,7 @@
 // The page of a board's still entry screen (進板畫面, #547) on the controlled phone
 // (helpers/phone_ptt.js). PTT sends its first screen alone (helpers/entry_screen.js),
 // so the page is whole at once (helpers/local_page.js).
+const { expect } = require('@playwright/test');
 const local = require('./local_page');
 
 const { BOARD, OTHER } = local;
@@ -33,7 +34,26 @@ const world = (entryScreen = TEXT, more = {}) => ({
   boards: { [BOARD]: { size: 120, entryScreen }, [OTHER]: { size: 30 } }, ...more.world
 });
 const bootAtList = (page, entryScreen, more) => local.bootAtList(page, world(entryScreen, more));
-const setEntryScreen = (page, lines) => page.evaluate(([board, lines]) => window.__phonePtt.setEntryScreen(board, lines), [BOARD, lines]);
+// `file`: the lines of a still one, null for none, or { lines, … } (helpers/entry_screen.js).
+const setEntryScreen = (page, file) => page.evaluate(([board, file]) => window.__phonePtt.setEntryScreen(board, file), [BOARD, file]);
+
+// An animated one, each frame by its first line.
+const movieFrame = n => ['', '', `\x1b[1;36m        Frame ${n} of the animation\x1b[m`, '', `${' '.repeat(70)}the end`];
+const MOVIE = { lines: movieFrame(1), movie: true, frames: [movieFrame(2), movieFrame(3)] };
+const nextFrame = page => page.evaluate(() => window.__phonePtt.entryScreenGoesOn());
+// It plays on the page, PTT's whole screen in sight.
+async function moviePlays(page, n) {
+  const screen = page.locator(`${own.PAGE} .screenPageScreen`);
+  await expect(screen).toContainText(`Frame ${n} of the animation`);
+  await expect(screen).toContainText('動畫播放中');
+  expect(await screen.evaluate(el => {
+    const page = el.parentElement;
+    const last = [...el.querySelectorAll('[type="bbsrow"]')].at(-1).getBoundingClientRect();
+    return { wide: page.scrollWidth <= page.clientWidth + 1, high: last.bottom <= page.getBoundingClientRect().bottom + 1, text: page.innerText.includes('Be kind') };
+  })).toEqual({ wide: true, high: true, text: false });
+}
+// PTT's grid anywhere but on a page that plays its movie.
+const gridHits = async page => (await local.guardHits(page)).filter(hit => hit.surface !== 'page');
 
 // The lines PTT shows of the file, as text.
 const sentRows = page => page.evaluate(() => {
@@ -41,4 +61,4 @@ const sentRows = page => page.evaluate(() => {
   return rows.slice(0, rows.findLastIndex(row => row) + 1);
 });
 
-module.exports = { ...local, ...own, TEXT, LONG, DRAWING, bootAtList, setEntryScreen, sentRows };
+module.exports = { ...local, ...own, TEXT, LONG, DRAWING, MOVIE, bootAtList, setEntryScreen, sentRows, nextFrame, moviePlays, gridHits };

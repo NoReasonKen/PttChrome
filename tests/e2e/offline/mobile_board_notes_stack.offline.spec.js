@@ -4,13 +4,14 @@
 // screen again. The page itself: mobile_board_notes.offline.spec.js.
 const { test, expect } = require('@playwright/test');
 const {
-  androidBack, quiet, articleListQuiet, holdPtt, releasePtt, pttWhere, reconnectPhonePtt, keysOnMenu, sentCount
+  androidBack, quiet, articleListQuiet, holdPtt, releasePtt, heldAnswers, pttWhere, reconnectPhonePtt, keysOnMenu, sentCount
 } = require('../helpers/phone_ptt');
 const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
-const { recordHints } = require('../helpers/stack_routes');
+const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const {
   PAGE, LAYER, BOARD, OTHER, LONG, TEXT, bootAtList, listPlace, openFromMore, pageShown, pageRows, readWhole, place, atEnd, settled,
-  watchFrames, framesSeen, swipePage, tapListCard, guardHits, tapCode, articleShown, backShowsPage
+  watchFrames, framesSeen, swipePage, tapListCard, guardHits, tapCode, articleShown, backShowsPage,
+  MOVIE, setEntryScreen, nextFrame, moviePlays, gridHits
 } = require('../helpers/notes_page');
 const { openSearchField } = require('../helpers/search_sheet');
 
@@ -24,6 +25,7 @@ async function start(page, entryScreen = TEXT, more) {
   await recordHints(page);
   await watchFrames(page);
 }
+const tapRefresh = page => page.locator('[data-key="__refresh"]').tap();
 async function openWhole(page) {
   await openFromMore(page);
   await pageShown(page);
@@ -171,6 +173,89 @@ test.describe('the board entry screen under other pages', () => {
     expect(await words()).toEqual(['topic']);
     expect(await framesSeen(page)).not.toContain('ptt');
     expect(await guardHits(page)).toEqual([]);
+  });
+
+  test('an article opened from the page while a refresh is under way that finds an animation: the movie is only stopped, and Back shows the text', async ({ page }) => {
+    await start(page);
+    await openWhole(page);
+    const rows = await pageRows(page);
+    await setEntryScreen(page, MOVIE);
+    const mark = await markStep(page);
+    await watchFrames(page);
+    await holdPtt(page);
+    await tapRefresh(page);
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await tapCode(page, 1);
+    await releasePtt(page);
+    await articleShown(page, `${OTHER} 7`);
+    expect((await keysSince(page, mark)).slice(0, 3)).toEqual(['b', 'q', ' ']);
+    await androidBack(page);
+    await settled(page);
+    await quiet(page);
+    await pageShown(page);
+    expect(await pageRows(page)).toEqual(rows);
+    expect(await recordedHints(page)).toEqual([]);
+    const frames = await framesSeen(page);
+    for (const kind of ['movie', 'ptt']) expect(frames).not.toContain(kind);
+    expect(await guardHits(page)).toEqual([]);
+  });
+
+  test('over search results, after an article: an animation a refresh finds plays there, and Back shows the results', async ({ page }) => {
+    await start(page);
+    const input = await openSearchField(page);
+    await input.fill('topic');
+    await input.press('Enter');
+    const words = () => page.evaluate(() => window.__phonePtt.state.board?.words || []);
+    await expect.poll(words).toEqual(['topic']);
+    await articleListQuiet(page);
+    await quiet(page);
+    const list = await listPlace(page);
+    await openWhole(page);
+    await tapCode(page, 1);
+    await articleShown(page, `${OTHER} 7`);
+    await androidBack(page);
+    await settled(page);
+    await quiet(page);
+    await pageShown(page);
+    await setEntryScreen(page, MOVIE);
+    await watchFrames(page);
+    await tapRefresh(page);
+    await moviePlays(page, 1);
+    await androidBack(page);
+    await expect.poll(() => listPlace(page)).toEqual(list);
+    await settled(page);
+    await articleListQuiet(page);
+    await quiet(page);
+    expect(await words()).toEqual(['topic']);
+    expect(await framesSeen(page)).not.toContain('ptt');
+    expect(await gridHits(page)).toEqual([]);
+  });
+
+  test('a line lost while an animation plays on the page: the text it came for shows again, and Back goes on as before', async ({ page }) => {
+    await start(page, LINES, { world: { home: { favorites: [BOARD, OTHER] } } });
+    const list = await listPlace(page);
+    await openWhole(page);
+    await swipePage(page, -250, async () => (await place(page)).srow > 5);
+    const at = await place(page);
+    const rows = await pageRows(page);
+    await setEntryScreen(page, MOVIE);
+    await tapRefresh(page);
+    await moviePlays(page, 1);
+    await nextFrame(page);
+    await reconnectPhonePtt(page, async () => {
+      expect(await pageRows(page)).toEqual(rows);
+      expect(await place(page)).toEqual(at);
+    });
+    const mark = await markStep(page);
+    await quiet(page);
+    await pageShown(page);
+    expect(await pageRows(page)).toEqual(rows);
+    expect(await place(page)).toEqual(at);
+    expect(await keysSince(page, mark)).not.toContain('b');
+    await androidBack(page);
+    await articleListQuiet(page);
+    expect(await listPlace(page)).toMatchObject({ top: list.top, offset: list.offset });
+    expect(await gridHits(page)).toEqual([]);
   });
 
   test('not offered over an article', async ({ page }) => {

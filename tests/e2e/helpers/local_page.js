@@ -146,7 +146,8 @@ function localPage({ doc, more, title, controller, kind }) {
 
   // What each painted frame shows in the middle of the reading area, repeated frames
   // once: the page's `kind` ('poll'), 'pollLayer', 'list', 'listLayer', 'article', 'articleLayer', 'loading'
-  // (a page coming in still blank), or 'ptt' for anything else on the terminal.
+  // (a page coming in still blank), 'movie' (PTT's screen on a page of the app's), or
+  // 'ptt' for anything else on the terminal.
   async function watchFrames(page) {
     await installPaintedFrameProbe(page);
     await page.evaluate(name => {
@@ -162,7 +163,7 @@ function localPage({ doc, more, title, controller, kind }) {
           : main.matches('.localPage') || layer === 'localPage' ? name
             : main.querySelector('.listBodyView') ? 'list'
               : /作者|Body of article/.test(main.textContent) ? 'article' : 'ptt';
-        const shown = kind + (layer ? 'Layer' : '');
+        const shown = main.matches('.screenPageScreen') ? 'movie' : kind + (layer ? 'Layer' : '');
         if (window.__frames.at(-1) !== shown) window.__frames.push(shown);
       });
     }, kind);

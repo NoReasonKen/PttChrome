@@ -61,8 +61,9 @@
 //   has no results. `state.pollPager` is the pager open.
 // - A board's entry screen asked for with `b` (bbs.c#b_notes):
 //   `boards[name].entryScreen`, the lines of a still one, null for a board without
-//   (helpers/entry_screen.js), codes written as in `pollResults`. `setEntryScreen`
-//   changes it. A board that sets none does not answer `b`.
+//   (helpers/entry_screen.js), codes written as in `pollResults`, or { lines, … } with
+//   the fields of that file. `setEntryScreen` changes it; `entryScreenGoesOn` draws the
+//   next frame of a movie. A board that sets none does not answer `b`.
 // - Ctrl-Z m on an article list opens the mail list too (menu.c#ZA_Select).
 // - The main menu (menu.c#domenu, `home`): what the home dashboard sits on.
 //   Ctrl-Z f opens 原生我的最愛 (menu.c#ZA_Select), q or ← there goes back to
@@ -144,6 +145,8 @@ function pttModel(opts) {
   const app = window.__app;
   const encode = text => [...text].map(ch => {
     const c = ch.charCodeAt(0);
+    // A byte by itself: half of a character of two colours (helpers/recorded_drawings.js).
+    if (c >= 0xf700 && c <= 0xf7ff) return String.fromCharCode(c - 0xf700);
     return c < 128 ? ch : String.fromCharCode(window.lib.u2bArray[2 * c], window.lib.u2bArray[2 * c + 1]);
   }).join('');
   const width = s => [...s].reduce((w, ch) => w + (ch.charCodeAt(0) < 0x80 ? 1 : 2), 0);
@@ -990,7 +993,8 @@ function pttModel(opts) {
     }
     if (token === 'b' && opts.boards?.[board.name]?.entryScreen !== undefined) {
       const { entryScreen } = opts.boards[board.name];
-      state.entryScreen = window.__createEntryScreen({ lines: entryScreen && withCodes(board, entryScreen), rows: rowsNow() });
+      const file = !entryScreen || Array.isArray(entryScreen) ? { lines: entryScreen } : entryScreen;
+      state.entryScreen = window.__createEntryScreen({ ...file, lines: file.lines && withCodes(board, file.lines), rows: rowsNow() });
       state.entryScreen.press('b');
       return void (state.surface = 'entryScreen');
     }
@@ -1176,7 +1180,11 @@ function pttModel(opts) {
     setSerial: ms => { state.serial = ms; },
     setDelivery: periods => { state.delivery = { periods, moments: [performance.now()] }; },
     setPollLines: (name, lines) => { opts.boards[name].pollResults = lines; boardOf(name).pollPager = null; },
-    setEntryScreen: (name, lines) => { opts.boards[name].entryScreen = lines; },
+    setEntryScreen: (name, file) => { opts.boards[name].entryScreen = file; },
+    entryScreenGoesOn: () => {
+      state.entryScreen.tick();
+      app.onData(answer(frame(), ''));
+    },
     setFavorites: rows => { opts.home.favorites = rows; },
     // A new connection after a login: PTT is on the main menu, nothing opened,
     // and it asks each poll question again (bnote_lastbid is per connection).

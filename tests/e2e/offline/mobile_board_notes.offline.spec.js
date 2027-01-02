@@ -16,9 +16,10 @@ const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { hinted } = require('../helpers/article_shortcut_search');
 const { reviewShot } = require('../helpers/shots');
+const { beginArticleTouch } = require('../helpers/article_gestures');
 const {
   PAGE, BOARD, OTHER, TEXT, LONG, DRAWING, bootAtList, listPlace, openFromMore, pageShown, pageRows, endLine, readWhole, place, atEnd, settled, sentRows,
-  setEntryScreen, watchFrames, framesSeen, swipePage, pullPage, dragList, tapListCard, guardHits
+  setEntryScreen, watchFrames, framesSeen, swipePage, pullPage, dragList, tapListCard, guardHits, MOVIE, nextFrame, moviePlays, gridHits
 } = require('../helpers/notes_page');
 
 const tapRefresh = page => page.locator('[data-key="__refresh"]').tap();
@@ -301,6 +302,104 @@ test.describe('the board entry screen on the phone', () => {
       expect(await guardHits(page)).toEqual([]);
     });
   }
+
+  for (const [how, refresh, way, leave] of [
+    ['the toolbar\'s 重整', tapRefresh, 'Back', androidBack], ['a pull at the top', pullPage, 'a swipe right', swipeBack]
+  ]) {
+    test(`${how} that finds an animation plays it in the page's place at once; ${way} shows the list where it was, and a tap opens a row`, async ({ page }) => {
+      await start(page);
+      const before = await listPlace(page);
+      await openWhole(page);
+      await setEntryScreen(page, MOVIE);
+      const mark = await markStep(page);
+      await watchFrames(page);
+      await refresh(page);
+      await moviePlays(page, 1);
+      await pageShown(page);
+      await nextFrame(page);
+      await moviePlays(page, 2);
+      await quiet(page);
+      // PTT was asked once and plays on; nothing was shown between the two.
+      expect(await keysSince(page, mark)).toEqual(['b']);
+      expect(await framesSeen(page)).toEqual(['notes', 'movie']);
+      await reviewShot(page, 'entry-screen-refresh-movie');
+
+      await watchFrames(page);
+      await holdPtt(page);
+      await leave(page);
+      await expect.poll(() => framesSeen(page)).toContain('listLayer');
+      expect(await listPlace(page)).toEqual(before);
+      const id = Number(before.top) + 2;
+      await tapListCard(page, id);
+      await releasePtt(page);
+      await expect.poll(() => page.evaluate(() => window.__phonePtt.state.open?.id)).toBe(id);
+      await quiet(page);
+      expect(await keysSince(page, mark)).toEqual(['b', 'q', ' ', `${id}\r`, '\r']);
+      const frames = await framesSeen(page);
+      expect(frames).not.toContain('ptt');
+      // The text it took the place of does not come back.
+      expect(frames).not.toContain('notes');
+      expect(await recordedHints(page)).toEqual([]);
+      expect(await gridHits(page)).toEqual([]);
+    });
+  }
+
+  test('Back while a refresh is under way that finds an animation: the list at once, the movie only stopped', async ({ page }) => {
+    await start(page);
+    const before = await listPlace(page);
+    await openWhole(page);
+    await setEntryScreen(page, MOVIE);
+    const mark = await markStep(page);
+    await watchFrames(page);
+    await holdPtt(page);
+    await tapRefresh(page);
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await androidBack(page);
+    await expect.poll(() => framesSeen(page)).toContain('listLayer');
+    await releasePtt(page);
+    await settled(page);
+    await articleListQuiet(page);
+    expect(await listPlace(page)).toEqual(before);
+    expect(await keysSince(page, mark)).toEqual(['b', 'q', ' ']);
+    const frames = await framesSeen(page);
+    for (const kind of ['movie', 'ptt']) expect(frames).not.toContain(kind);
+    expect(await recordedHints(page)).toEqual([]);
+    expect(await guardHits(page)).toEqual([]);
+  });
+
+  test('an animation that comes while a finger drags the page plays on it; let go short, the page stays, and its end is left by a tap', async ({ page }) => {
+    await start(page);
+    const before = await listPlace(page);
+    await openWhole(page);
+    await setEntryScreen(page, MOVIE);
+    await holdPtt(page);
+    await tapRefresh(page);
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    const box = await page.locator(PAGE).boundingBox();
+    const y = box.y + box.height / 2;
+    const finger = await beginArticleTouch(page, { x: box.x + 30, y });
+    await finger.move({ x: box.x + 60, y });
+    await finger.move({ x: box.x + 130, y });
+    await releasePtt(page);
+    await expect(page.locator(`${PAGE} .screenPageScreen`)).toContainText('Frame 1');
+    await finger.move({ x: box.x + 60, y });
+    await finger.release();
+    await pageShown(page);
+    await moviePlays(page, 1);
+    for (const n of [2, 3]) {
+      await nextFrame(page);
+      await moviePlays(page, n);
+    }
+    await nextFrame(page);
+    await expect(page.locator(PAGE)).toContainText('請按任意鍵繼續');
+    const mark = await markStep(page);
+    await page.locator(PAGE).tap();
+    await settled(page);
+    await articleListQuiet(page);
+    expect(await listPlace(page)).toEqual(before);
+    expect(await keysSince(page, mark)).toEqual([' ']);
+    expect(await gridHits(page)).toEqual([]);
+  });
 
   test('PTT silent to a refresh: the page stays with a message, and the next refresh shows what the board has', async ({ page }) => {
     await start(page);

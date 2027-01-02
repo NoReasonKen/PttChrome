@@ -119,6 +119,25 @@ test.describe('the board entry screen on the desktop', () => {
     await backOnList(page, 1);
   });
 
+  test('F5 that finds an animation plays it on the page; a typed key goes to PTT, Esc leaves with q', async ({ page }) => {
+    await openList(page);
+    await page.keyboard.press('b');
+    await expect(notesPage(page)).toBeVisible();
+    await expect.poll(() => serverSurface(page)).toBe('list');
+    await setPtt(page, { notes: 'interactive', notesFrames: 80, notesFrameMs: 200 });
+    await markSent(page);
+    await page.keyboard.press('F5');
+    const screen = notesPage(page).locator('.screenPageScreen');
+    await expect(screen).toContainText('Movie frame 2');
+    await expect(notesPage(page).getByText('Welcome to the Test board')).toBeHidden();
+    await page.keyboard.press('1');
+    await expect(screen).toContainText('Choices made: 1');
+    await page.keyboard.press('Escape');
+    await expect(notesPage(page)).toHaveCount(0);
+    await backOnList(page, 1);
+    expect((await sentSinceMark(page)).slice(0, 4)).toEqual(['b', '1', 'q', ' ']);
+  });
+
   test('a board without one: the hint, and no page', async ({ page }) => {
     await openList(page);
     await setPtt(page, { notes: 'none' });
