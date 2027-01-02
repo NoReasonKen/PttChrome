@@ -13,7 +13,7 @@ const {
   MAIN, boardListEngaged, bootBoardList, recordHints, recordedHints
 } = require('../helpers/stack_routes');
 
-const HOME_LAYER = '[data-stack-layer="home"]';
+const HOME_LAYER = '[data-stack-layer="home"][data-main-view-page="home"]';
 const UNDERLAY = '[data-article-exit-underlay]';
 
 // Open C_Chat by tapping its favorite card, as the recording did.
@@ -255,7 +255,7 @@ test('the real dashboard never covers the revealed one before the swap', async (
     window.__covered = 0;
     window.__realFrames = 0;
     const sample = () => {
-      if (!document.querySelector('[data-stack-layer="home"]')) return window.__paintedFrame.remove(sample);
+      if (!document.querySelector('[data-stack-layer="home"][data-main-view-page="home"]')) return window.__paintedFrame.remove(sample);
       if (!window.__app.homeDashboard.state.visible) return;
       window.__realFrames += 1;
       if (!document.elementFromPoint(x, y)?.closest('[data-stack-layer="home"]')) window.__covered += 1;

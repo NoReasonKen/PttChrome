@@ -2108,6 +2108,7 @@ TermView.prototype = {
     }
     this.textScale = scale;
     this.setTermFontSize(this.chw, this.chh);
+    this.bbscore?.syncReaderFont?.();
   },
 
   setTermFontSize: function(cw, ch) {

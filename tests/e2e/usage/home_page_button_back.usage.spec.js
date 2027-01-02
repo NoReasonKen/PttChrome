@@ -68,7 +68,7 @@ for (const [i, name] of NAMES.entries())
         const { handoff } = window.__app.navigationStack;
         return !!handoff && !handoff.leavingBar;
       })).toBe(true);
-      await tapAt(page, button(page, next, PAGES[name].loads ? '[data-stack-layer="home"]' : '#homeDashboard'));
+      await tapAt(page, button(page, next, PAGES[name].loads ? '[data-stack-layer="home"][data-main-view-page="home"]' : '#homeDashboard'));
       await releasePtt(page);
       await expect.poll(() => pttWhere(page), { message: `${next} opens`, timeout: 15000 }).toMatchObject({ surface: PAGES[next].surface });
       await expect.poll(async () => (await readerSees(page)).rows.length, `${next} shows its rows`).toBeGreaterThan(0);

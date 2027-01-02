@@ -268,7 +268,7 @@ test.describe('easy-reading mail', () => {
 // over the dashboard and keeps it alive below, and a mail does the same over
 // the mail list. Back and the edge swipe reveal the page below at once, never
 // the dark fallback, while PTT's answer to the leave is held.
-const HOME_LAYER = '[data-stack-layer="home"]';
+const HOME_LAYER = '[data-stack-layer="home"][data-main-view-page="home"]';
 const LIST_LAYER = '[data-stack-layer="articleList"]:not([data-stack-parked])';
 const UNDERLAY = '[data-article-exit-underlay]';
 const newestCard = (root) => root.locator('.listCard').filter({ has: root.page().locator('.listCardAuthor', { hasText: 'erin' }) });

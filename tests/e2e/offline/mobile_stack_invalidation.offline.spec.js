@@ -91,13 +91,13 @@ test('a Back answered with another page than the revealed one keeps the revealed
   await holdBackReply(page);
   await pressBack(page);
   await heldBack(page);
-  await expect(page.locator('[data-stack-layer="home"]')).toBeVisible();
+  await expect(page.locator('[data-stack-layer="home"][data-main-view-page="home"]')).toBeVisible();
   // PTT answers with a board list instead of the main menu.
   await feedRaw(page, Buffer.from(boardList.steps[0].recv, 'base64').toString('latin1'));
   await boardListEngaged(page);
   // PTT did not follow (#346): the dashboard stays shown with a message.
   await expect(page.locator('.ListHint')).toContainText(/PTT 沒有跟著回到這一頁|PTT did not follow/);
-  await expect(page.locator('[data-stack-layer="home"]')).toBeVisible();
+  await expect(page.locator('[data-stack-layer="home"][data-main-view-page="home"]')).toBeVisible();
   // Nothing below it: Back lets PTT's own page take over. Well inside the
   // handoff's 5 s bound (page_stack.js#HANDOFF_TIMEOUT_MS).
   await pressBack(page);
@@ -141,7 +141,7 @@ test('after a width change, the revealed list fits the new width at the same ent
   await holdLeaves(page);
   await pressBack(page);
   await expect.poll(() => heldLeaves(page)).toBe(1);
-  const home = page.locator('[data-stack-layer="home"]');
+  const home = page.locator('[data-stack-layer="home"][data-main-view-page="home"]');
   await expect(home).toBeVisible();
   expect((await home.boundingBox()).width).toBeCloseTo(width - 60, 0);
 });

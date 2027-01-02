@@ -1739,6 +1739,54 @@ export const en_US = {
   "home_hint": {
     "message": "Press s to search boards or h for help; other keys do nothing at home."
   },
+  "headlines_title": {
+    "message": "Headlines"
+  },
+  "headlines_loading": {
+    "message": "Loading"
+  },
+  "headlines_loadingSlow": {
+    "message": "Loading; the headline service is slow to answer"
+  },
+  "headlines_slow": {
+    "message": "The headline service is slow to answer; still waiting"
+  },
+  "headlines_failed": {
+    "message": "Could not get the headlines. Refresh to try again."
+  },
+  "headlines_failedDesktop": {
+    "message": "Could not get the headlines. Press F5 to try again."
+  },
+  "headlines_updateFailed": {
+    "message": "Could not get newer headlines"
+  },
+  "headlines_updating": {
+    "message": "Updating"
+  },
+  "headlines_ofBoard": {
+    "message": "{board} headlines"
+  },
+  "headlines_none": {
+    "message": "No headlines now"
+  },
+  "headlines_showAll": {
+    "message": "Show all {n} articles"
+  },
+  "headlines_showFewer": {
+    "message": "Show only {n} articles"
+  },
+  "headlines_justNow": {
+    "message": "Just now"
+  },
+  "headlines_minutesAgo": {
+    "message": "{n} min ago"
+  },
+  "headlines_hoursAgo": {
+    "message": "{n} h ago"
+  },
+  "headlines_daysAgo": {
+    "message": "{n} d ago"
+  },
   "split_collapse": {
     "message": "Hide"
   },

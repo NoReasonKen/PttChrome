@@ -18,7 +18,7 @@ const { bootUserList, userListActive, userListSurface } = require('../helpers/us
 
 const UNSUPPORTED_KEY = '好讀模式目前不支援這個按鍵（關閉好讀模式可使用 PTT 原生操作）';
 const MAIN = '.main:not([data-stack-layer])';
-const HOME_LAYER = '[data-stack-layer="home"]';
+const HOME_LAYER = '[data-stack-layer="home"][data-main-view-page="home"]';
 const UNDERLAY = '[data-article-exit-underlay]';
 const ENTRY_UNDERLAY = '[data-stack-entry-underlay]';
 const guardHits = (page) => page.evaluate(() => window.__nativeGridGuard.hits);

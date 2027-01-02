@@ -48,7 +48,7 @@ const body = id => `Body of article ${id} by`;
 // as a layer of its own.
 const ARTICLE = '[data-stack-layer="article"]:not([data-stack-parked]):not(.stackMoving)';
 const LIST = '[data-stack-layer="articleList"]:not([data-stack-parked]):not(.stackMoving)';
-const HOME_LAYER = '[data-stack-layer="home"]:not([data-stack-parked]):not(.stackMoving)';
+const HOME_LAYER = '[data-stack-layer="home"][data-main-view-page="home"]:not([data-stack-parked]):not(.stackMoving)';
 const PLAYER = 'iframe[src*="youtube.com/embed/dQw4w9WgXcQ"]';
 const handingOff = page => page.evaluate(() => window.__app.articleGestures.stack.handingOff);
 
