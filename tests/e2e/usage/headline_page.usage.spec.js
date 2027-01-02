@@ -123,7 +123,10 @@ test('small cards are as high as their titles, whether their picture comes or fa
   await swipeAcross(page, -280);
   await expectPage(page, { first: row('Gossiping', 1) });
   const gossiping = page.locator(`${REAL} [data-headline-section="Gossiping"]`);
-  await gossiping.getByRole('button', { name: '顯示全部 8 篇' }).evaluate(button => button.click());
+  const more = gossiping.getByRole('button', { name: '顯示全部 8 篇' });
+  for (let i = 0; i < 4 && (await more.boundingBox()).y > 620; i++) await scrollDown(page, 260);
+  await tapAt(page, more);
+  await expect(gossiping.locator('[data-main-view-row]')).toHaveCount(8);
   const card = n => gossiping.locator(`[data-main-view-row="${row('Gossiping', n)}"]`);
   const seen = n => card(n).evaluate(el => {
     const title = el.querySelector('.headlineTitle');
