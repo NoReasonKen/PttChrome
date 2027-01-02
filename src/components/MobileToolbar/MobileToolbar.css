@@ -97,15 +97,6 @@
   box-shadow: 0 0 0 4px var(--mobile-chrome-accent-selected);
 }
 
-/* 「更多」裡的文章導覽（同主題前／下／首篇、列表前／下篇）。 */
-.mobileToolbarNavGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--mobile-chrome-border);
-}
-
 /* 按鍵面板貼在工具列正上方，與工具列同一個 fixed 容器（常駐開著也能看終端機，所以不做成
    sheet）。 */
 .mobileKeypadGrid {

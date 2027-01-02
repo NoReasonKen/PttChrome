@@ -6,6 +6,9 @@
 // always in range.
 import { articleContextFromListRow, articleContextFromScreen, pageArticleNums } from './comment_parse';
 import { rowIdentity, sameRow } from './row_identity';
+import { checkCursorAnchor, subjectKey } from './long_push_anchor';
+import { postInfoQueryStep } from './aid_navigation';
+import { KEY_DISMISS } from './screen_dismiss';
 import { findOnPttPage, placeOfRow } from './article_position';
 import { parseStatusRow } from './string_util';
 import { HiddenArticleRoute } from './hidden_article_route';
@@ -16,6 +19,7 @@ import { STACK_NOTICE_MS } from './stack_layer';
 import { PAGE } from './page_stack';
 import { recordFor } from './reading_record';
 import { easyReadingOn, readValuesWithDefault } from './pref_storage';
+import { sameBoard } from './screen_titles';
 import { i18n } from './i18n';
 
 const KEYS = { '[': '[', '-': '[', ']': ']', '+': ']', '=': '=' };
@@ -79,6 +83,14 @@ export class ThreadJump extends HiddenArticleRoute {
   constructor(core) {
     super(core, { name: 'threadJump', kind: 'thread-jump', failed: 'threadJump_failed' });
     this.slide = null;
+    // The article the jump started from, as a page of the stack that its cover
+    // is the layer of (NavigationStack.articleShown), or null.
+    this.left = null;
+    // Whether that article was opened by its code: it has no list to go back to.
+    this.byCode = false;
+    // The reader's place in it, where it is no layer and may be opened again.
+    this.bookmark = null;
+    this.reopens = false;
   }
 
   // Takes `key` when it is a same-thread key and the article on screen can be
@@ -98,6 +110,10 @@ export class ThreadJump extends HiddenArticleRoute {
     // The list below follows the landing to the thread's first article.
     const stack = core.navigationStack;
     if (stack) stack.firstInThread = k === '=';
+    this.left = stack?.articleShown?.() || null;
+    this.byCode = !!stack?.openedByCode?.();
+    // Before the hold: easy reading's function mode freezes the reader's row.
+    if (k === ']' && this.byCode && !this.left) this.bookmark = recordFor(core).begin('thread-none', { view, buf: core.buf });
     this._begin(core._screenContext?.appBar || null);
     this._enqueue({
       keys: k,
@@ -130,7 +146,7 @@ export class ThreadJump extends HiddenArticleRoute {
     const key = rowIdentity(cursorText(facts));
     // Opened from search results, the jump already searched the thread.
     if (this.inResults || isSearchResultsFrame(facts, board, false) || !key)
-      return this._native(false);
+      return this._native(false, facts);
     this.sourceNum = facts.cursorRowNum ?? pageArticleNums(facts.rowTexts, facts.curY)[facts.curY];
     this.sourceKey = key;
     this._enqueue({
@@ -164,26 +180,112 @@ export class ThreadJump extends HiddenArticleRoute {
       expect: (snapshot, facts) => this._fullList(facts),
       onDone: facts => {
         const same = sameRow(this.sourceKey, cursorText(facts)) === 'same';
-        if (same && this.key === ']') return this._finishAtList();
+        if (same && this.key === ']') return this._finishAtList(facts);
         this._open('\r', articleContextFromListRow(cursorText(facts), this.source.board));
       }
     });
   }
 
   // Nothing to land on: PTT's own answer, the same article again for `[` and
-  // `=`, the list for `]`. `inResults`: the source is selected again first.
-  _native(inResults) {
+  // `=`, the list for `]`. `inResults`: the source is selected again first;
+  // otherwise `facts` is that list.
+  _native(inResults, facts = null) {
     if (inResults && this.sourceNum == null) return this._fail('source row number unknown');
     const select = inResults ? LIST_BACK + this.sourceNum + '\r' : '';
     if (this.key !== ']') return this._open(select + '\r');
-    if (!select) return this._finishAtList();
-    this._enqueue({ keys: select, kind: 'thread-jump-select', expect: (snapshot, facts) => this._fullList(facts), onDone: () => this._finishAtList() });
+    if (!select) return this._finishAtList(facts);
+    this._enqueue({ keys: select, kind: 'thread-jump-select', expect: (snapshot, facts) => this._fullList(facts), onDone: facts => this._finishAtList(facts) });
   }
 
-  // The list is on screen; when PTT answered with it, no settle follows the
-  // hold to take the article's easy reading off it.
-  _finishAtList() {
+  // The list is on screen (`facts`), PTT's cursor on the article left; when PTT
+  // answered with it, no settle follows the hold to take the article's easy
+  // reading off it. An article opened by its code was opened from no list: the
+  // reader stays on it (#587).
+  _finishAtList(facts) {
+    if (this.byCode && this.left) return this._withCode(facts, () => this._stay(() => i18n('threadJump_noLater'), { failed: false }) || this._toList());
+    // With no layers (desktop) it is opened again behind its cover.
+    if (this.bookmark && this._onSource(facts)) {
+      this.reopens = true;
+      return this._open('\r', articleContextFromListRow(cursorText(facts), this.source.board));
+    }
+    this._toList();
+  }
+
+  // The article the jump started from is open again, at the reader's line.
+  _landed() {
+    if (!this.reopens) return;
+    recordFor(this.core).end(this.bookmark, 'done', { only: 'article' });
+    this.core.view.flashListHint?.(i18n('threadJump_noLater'), STACK_NOTICE_MS);
+  }
+
+  // PTT's cursor is on the row of the article the jump started from.
+  _onSource(facts) {
+    const { author, title } = this.source;
+    return checkCursorAnchor(facts, { author: author.toLowerCase(), subject: subjectKey(title) }) === 'ok';
+  }
+
+  // Nothing later for an article opened by its code: PTT is brought back to it
+  // by that code, which PTT's info box (`Q`) on its row gives when the article
+  // has not shown it. The row is checked to be the article's own first; without
+  // a code the article is kept all the same.
+  _withCode(facts, then) {
+    const { board } = this.source;
+    if (this.left.post || !this._onSource(facts)) return then();
+    this._enqueue({
+      ...postInfoQueryStep(),
+      kind: 'thread-jump-code',
+      onDone: ({ info }) => {
+        if (info?.board && sameBoard(info.board, board)) this.core.navigationStack.notePost(this.left, info);
+        // The box closes with any key; the list is behind it.
+        this._enqueue({ keys: KEY_DISMISS, kind: 'thread-jump-code-close', expect: (snapshot, facts) => this._fullList(facts), onDone: then, onFail: then });
+      },
+      onFail: then
+    });
+  }
+
+  // The article the jump started from stays on screen, kept apart from PTT
+  // (NavigationStack.keepApart): its cover is its layer now. Returns whether it
+  // does.
+  _stay(notice, options) {
+    const page = this.pageShown();
+    if (!page) return false;
+    this.active = false;
+    this.core.holdBusy?.(false);
+    if (!this.core.articleGestures?.keepApart?.(page, notice, options)) {
+      this.active = true;
+      return false;
+    }
+    this.yieldCover();
+    // PTT's own screen, under the article now.
     this.core.easyReading?.settleFunctionMode();
+    recordFor(this.core).releaseExternal();
+    return true;
+  }
+
+  // The page the reader sees while the jump runs, with its layer, or null.
+  pageShown() {
+    return this.active && !this.slide && this.left && this.cover ? { ...this.left, layer: this.cover } : null;
+  }
+
+  // The cover is a layer of the page stack now: the jump is over.
+  yieldCover() {
+    this.cover?.uncover();
+    this.cover = null;
+    this._end();
+  }
+
+  // The far move's check failed (#193). An article opened by its code stays as
+  // one PTT is brought back to, with the pages below it.
+  _fail(reason = 'failed') {
+    if (!this.active) return;
+    const notice = refreshes => i18n(refreshes ? 'threadJump_failed' : 'stack_pttNotFollowingReopen');
+    if (this.byCode && this.core.conn?.isConnected && this._stay(notice, { reason })) return;
+    super._fail(reason);
+  }
+
+  _toList() {
+    this.core.easyReading?.settleFunctionMode();
+    this.core.aidNavigation?.leftForList?.();
     if (this._slideToList()) return;
     this.active = false;
     recordFor(this.core).releaseExternal();
@@ -234,6 +336,9 @@ export class ThreadJump extends HiddenArticleRoute {
 
   _end() {
     this._removeSlide();
+    this.left = null;
+    this.bookmark = null;
+    this.reopens = false;
     super._end();
   }
 }

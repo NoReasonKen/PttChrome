@@ -710,6 +710,38 @@ describe("HomeDashboard：何時出現", () => {
     expect(home.state.visible).toBe(false);
   });
 
+  // A page of the stack kept while PTT is not on it, as after a reconnect (#587):
+  // the dashboard would cover it. Nothing it does on the main menu is lost.
+  test("a kept page lies over the main menu: the dashboard waits, then shows and does all it does on arrival", () => {
+    const { core, home, show, enqueued } = makeCore();
+    show(mainMenu());
+    core.navigationStack = { keepsPageOverMain: true };
+    show(mainMenu({ mail: true }));
+    vi.advanceTimersByTime(AUTO_FETCH_DELAY_MS);
+    expect(home.state.visible).toBe(false);
+    expect(enqueued).toEqual([]);
+    core.navigationStack.keepsPageOverMain = false;
+    home.recheck();
+    expect(home.state).toMatchObject({ visible: true, newMail: true });
+    vi.advanceTimersByTime(AUTO_FETCH_DELAY_MS);
+    expect(enqueued.map((c) => c.keys)).toEqual([ZA_FAV]);
+  });
+
+  test("a board visited before the kept page counts as visited again once the dashboard has shown", () => {
+    const { core, home, show } = makeCore();
+    show(ARTICLE_LIST());
+    core.navigationStack = { keepsPageOverMain: true };
+    show(mainMenu());
+    core.navigationStack.keepsPageOverMain = false;
+    home.recheck();
+    const visited = home.state.recents.slice();
+    expect(visited).toHaveLength(1);
+    home.removeRecentBoards(visited);
+    expect(home.state.recents).toEqual([]);
+    show(ARTICLE_LIST());
+    expect(home.state.recents).toEqual(visited);
+  });
+
   // At home easy reading presents what the dashboard and its sheets offer; it
   // never lets the reader drive PTT's hidden main menu blind (#191).
   test("首頁打不支援的鍵／字／貼上 ⇒ 擋下、錯誤提示，一個 byte 都不送；面板留著", () => {

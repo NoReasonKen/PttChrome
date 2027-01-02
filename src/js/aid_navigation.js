@@ -523,6 +523,13 @@ AidNavigation.prototype = {
   noteSettle: function(facts) {
     if (this.active || this._picking || !facts) return;
     if (facts.kind !== 'clean-list' && facts.kind !== 'menu') return;
+    // A same-thread move passes lists; one that ends on its list says so.
+    if (this._core.threadJump?.active) return;
+    this.leftForList();
+  },
+
+  // The article was left for a list or a menu.
+  leftForList: function() {
     this._history.invalidate();
     this._updateBackButton();
   },
@@ -542,6 +549,14 @@ AidNavigation.prototype = {
     // Either way the post on screen is no longer the one the list session
     // opened, so its coordinate must not seed the NEXT anchor.
     if (list && list.noteLeftPost) list.noteLeftPost();
+    // Another article in place of this one (#587), by the reader's key: what the
+    // jumps started from is still the way back, and the article shown is no
+    // longer the one a jump opened, even where its landing left no article.
+    if (this._core.navigationStack?.inPlace) {
+      this._ownedLeave = false;
+      this._history.leftInPlace();
+      return this._updateBackButton();
+    }
     if (this._ownedLeave) {
       this._ownedLeave = false;
       return;
@@ -1197,16 +1212,6 @@ AidNavigation.prototype = {
     return boardListOnScreen(buf, board) || null;
   },
 
-  // Whether the article shown was reached by a jump by its code from another
-  // page (an article code in a comment or a link, the jump sheet), not opened
-  // from a list row: the page stack keeps the page it was jumped from right
-  // below it (jumpOriginBelow), or, without a stack, the back history holds
-  // the way back to that page. The next-article card shows on no such
-  // article (docs/next-article.md).
-  shownByJump: function() {
-    return !!this._core.navigationStack?.jumpOriginBelow?.() || this._history.canGoBack();
-  },
-
   // 斷線重連後回到原處（reconnect_resume.js；docs/reading-record.md「斷線重連」）。
   // plan：reconnect_resume.resumePlanFrom 的輸出，bookmark 是斷線那一刻的閱讀紀錄。
   // PTT is brought to the plan's page address by the page route (page_route.js):
@@ -1746,9 +1751,11 @@ AidNavigation.prototype = {
     rr.releaseExternal(revealed ? { landed: true } : undefined);
   },
 
-  // Is a back run available right now (drives the button / the shortcut)?
+  // Is a back run available right now (drives the button / the shortcut)? The
+  // page stack keeps the page the article was jumped from right below it, or,
+  // without a stack, the back history holds the way back to that page.
   canGoBack: function() {
-    return !this.active && this.shownByJump();
+    return !this.active && (!!this._core.navigationStack?.jumpOriginBelow?.() || this._history.canGoBack());
   },
 
   // The anchor for the article we are leaving, by priority (nav_history
@@ -2812,6 +2819,16 @@ AidNavigation.prototype = {
     }
     recordFor(this._core).releaseExternal();
     this._endRun({ ok: true }, origin);
+    this._recordOpened(run, origin);
+  },
+
+  // How the article was opened (NavigationStack.articleOpened): by its code, or
+  // from its row. One that a code in itself opened again is the same page. A
+  // gem item's 到原文 opens the post it copies, another page (#325).
+  _recordOpened: function(run, origin) {
+    const same = origin?.kind === 'aid' && origin.aid === run.target.aid && sameBoard(origin.board, run.target.board);
+    if (same || (run.dir !== 'forward' && run.dir !== 'goto')) return;
+    this._core.navigationStack?.articleOpened?.({ byCode: run.dir === 'forward' });
   },
 
   // openRow's row where PTT lists it now: PageRoute.locate finds it by its

@@ -387,7 +387,7 @@ describe("NextArticle：何時出現", () => {
   test("用文章代碼跳到的文章（不是從列表開的）⇒ 不出現；回到從列表開的那篇 ⇒ 再出現", () => {
     const t = makeCore();
     let jumped = true;
-    t.core.aidNavigation.shownByJump = () => jumped;
+    t.core.navigationStack = { openedByCode: () => jumped };
     t.show(PAGE());
     t.read("C_Chat", "alice", "[閒聊] 第一篇");
     expect(t.next.state.visible).toBe(false);

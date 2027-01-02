@@ -704,6 +704,14 @@ HomeDashboard.prototype = {
     // A page the app holds itself lies over PTT's screens (#546): PTT back at its main
     // menu on its own is not the reader back home.
     if (localPageHolding(this._core)) return;
+    // So does a page the page stack keeps while PTT is not on it (#587). The stack asks
+    // again (recheck) once the reader has left it: what the dashboard does as it shows,
+    // its favorites read included, waits until then.
+    if (this._core.navigationStack?.keepsPageOverMain) {
+      this._clearAutoTimer();
+      this._hide();
+      return;
+    }
     // A board search holds the page under its sheet (#190): the dashboard
     // keeps covering the main menu until the hold ends (recheck).
     if (this._core.boardSearchHold && this._core.boardSearchHold.holding) return;

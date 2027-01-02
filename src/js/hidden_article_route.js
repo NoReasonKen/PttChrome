@@ -14,13 +14,20 @@ const articleShown = facts => facts.kind === 'article' || !!parseStatusRow(facts
 const COVER_INPUT = ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'contextmenu', 'dblclick'];
 
 // A copy of the easy-reading article on screen over the reading area, or null
-// when none shows.
+// when none shows. `uncover()` makes it the live layer it is a copy as: it takes
+// its own input and lies where a layer does.
 export function coverWithArticle(view, options) {
   const layer = StackArticleLayer.capture(view, options);
   if (!layer) return null;
   layer.show(true);
+  const { zIndex } = layer.el.style;
+  const covering = new AbortController();
   layer.el.style.zIndex = '150';
-  for (const type of COVER_INPUT) layer.el.addEventListener(type, event => event.stopPropagation());
+  for (const type of COVER_INPUT) layer.el.addEventListener(type, event => event.stopPropagation(), { signal: covering.signal });
+  layer.uncover = () => {
+    covering.abort();
+    layer.el.style.zIndex = zIndex;
+  };
   return layer;
 }
 
@@ -58,11 +65,12 @@ export class HiddenArticleRoute {
     this._cover();
   }
 
+  // `step.onFail`: what a step the route can do without does instead.
   _enqueue(step) {
     this.core.commandQueue.enqueue({
       fullRepaint: true,
       ...step,
-      onFail: reason => this._fail(`${step.kind}: ${reason || 'timeout'}`),
+      onFail: reason => step.onFail ? step.onFail(reason) : this._fail(`${step.kind}: ${reason || 'timeout'}`),
       onFlushed: () => this._fail(`${step.kind}: flushed`)
     });
   }
