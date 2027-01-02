@@ -17,7 +17,8 @@
 //                            MODE_SELECT→" 系列文章 "、其餘→" 文章列表 "
 //   board.c#brdlist_caption  IN_CLASSROOT→" 分類看板 "、IN_FAVORITE→" 我的最愛 "、
 //                            其餘→" 看板列表 "
-//   edit.c#edit_msg          " 編輯文章 "（不變）
+//   edit.c#edit_msg          " 編輯文章 "（不變）；Markdown 格式的文章是
+//                            " 編輯 Markdown "（pttbbs 06bf083f）
 // 舊版「文章選讀」涵蓋的正好就是新版那三種 ⇒ 集合一對一，信箱照舊排除。
 //
 // ⚠️ 看板列表的 caption **不等於**變體：IN_FAVORITE 是 `class_bid == 0`，不看
@@ -52,9 +53,14 @@ const KNOWN_CAPTIONS = new Set(
   [].concat(ARTICLE_LIST_CAPTIONS, MAIL_LIST_CAPTIONS, BOARD_LIST_CAPTIONS, GEM_LIST_CAPTIONS, [EDITOR_CAPTION, USER_LIST_CAPTION])
 );
 
+// The Markdown editor's caption is two words (edit.c#edit_msg, pttbbs 06bf083f),
+// so the first token alone would not name it. Both formats are the one editor.
+const MARKDOWN_EDITOR_CAPTION_RE = /^\s*編輯 Markdown(?!\S)/;
+
 // 最後一列的 caption；不是已知 caption 回 null。
 export function footerCaption(lastRowText) {
   if (!lastRowText) return null;
+  if (MARKDOWN_EDITOR_CAPTION_RE.test(lastRowText)) return EDITOR_CAPTION;
   const m = /^\s*(\S+)/.exec(lastRowText);
   if (!m) return null;
   return KNOWN_CAPTIONS.has(m[1]) ? m[1] : null;
