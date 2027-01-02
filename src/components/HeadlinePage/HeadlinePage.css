@@ -168,10 +168,10 @@
   overflow-wrap: anywhere;
 }
 
-/* To the title as an article's author in the easy-reading list (main.css, .listCardMeta):
-   0.8. */
+/* Smaller to the title than the easy-reading list's 0.8 (main.css, .listCardMeta): this
+   font's letters are wider than the terminal's. */
 .headlineAuthor {
-  font-size: 0.85em;
+  font-size: 0.75em;
   color: #aaa;
   white-space: nowrap;
   overflow: hidden;
