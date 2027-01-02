@@ -27,6 +27,7 @@ import mailQuoteFx from "./fixtures/ptt_src_screens/compose_mail_quote.json";
 import replyAuthorFx from "./fixtures/ptt_src_screens/compose_reply_author.json";
 import noReplyFx from "./fixtures/ptt_src_screens/compose_noreply.json";
 import { u2b } from "../../src/js/string_util";
+import { marksToEsc, toEditorKeys } from "../../src/js/compose_text";
 
 beforeAll(() => loadBig5Tables());
 
@@ -650,4 +651,35 @@ describe("the list a post or a new mail returns to", () => {
     expect(ls.parkPosition).not.toHaveBeenCalled();
     expect(ls.beginExternalNavigation.mock.calls[0][0]).toBeUndefined();
   });
+});
+
+// What is typed into PTT's editor for a post with this text: the scene stops
+// answering there, as the keys are not the ones it recorded.
+function typedBody(text) {
+  const ptt = replay(postFx, "list");
+  const labels = classifyComposeScreen(screenAt(postFx, "category").rowTexts).labels;
+  sessionOn(ptt).start(
+    { kind: "post", title: "Hello", text, category: "1" },
+    { categories: labels },
+    () => {},
+  );
+  expect(ptt.frame()).toBe("editor");
+  return ptt.sent.at(-1);
+}
+
+// Two-colour characters pasted into the writing page (#628), held there with
+// ESC marks. × is wide on PTT but below 0x100 in Unicode.
+test("a two-colour character is typed as SGR 66 before the whole character", () => {
+  const page = "␛[31m␛[32;50m中␛[;1;44;50m×␛[m\nplain";
+  const sent = typedBody(marksToEsc(page));
+  expect(sent).toBe(
+    "\x15[31m\x15[66;32m" + u2b("中") + "\x15[66;;1;44m" + u2b("×") + "\x15[m\rplain",
+  );
+  // As long as the clipboard form: PTT's wrap and the line count still hold.
+  expect(sent.length).toBe(u2b(toEditorKeys(marksToEsc(page)).keys).length);
+});
+
+test("text without a two-colour character is typed unchanged", () => {
+  const text = marksToEsc("␛[1;31m紅×␛[m 50m;50m\nplain");
+  expect(typedBody(text)).toBe(u2b(toEditorKeys(text).keys));
 });

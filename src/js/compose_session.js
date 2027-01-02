@@ -45,7 +45,7 @@
 // The session reports reasons, not sentences (compose_flow.FLOW_FAIL and
 // COMPOSE_FAIL below); PTT's own words are passed through as they are.
 
-import { u2b } from './string_util';
+import { u2b, ansiHalfColorConv } from './string_util';
 import { classifyComposeScreen } from './compose_screen';
 import { composePlan, initialProgress, nextComposeKeys, abortKeys, FLOW_FAIL } from './compose_flow';
 import { isReplyKind } from './compose_kind';
@@ -429,7 +429,9 @@ export class ComposeSession {
   }
 
   _step(keys, onFrame) {
-    this._enqueue('compose', u2b(keys), onFrame, (why) => this._stepFailed(why));
+    // The text the reader wrote goes through here: two-colour characters are
+    // converted as on every other way to PTT (keys without one are untouched).
+    this._enqueue('compose', ansiHalfColorConv(u2b(keys)), onFrame, (why) => this._stepFailed(why));
   }
 
   _stepFailed(why) {
