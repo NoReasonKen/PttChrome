@@ -2204,6 +2204,8 @@ export const ContextMenu = ({ pttchrome }) => {
           jumpTarget={showsSettings ? prefJump : null}
           registerBack={registerSettingsBack}
           homeDashboard={pttchrome.homeDashboard}
+          headlines={pttchrome.headlines}
+          headlineBoards={pttchrome.headlineBoards}
         />
       </Suspense>
       <Suspense fallback={null}>

@@ -304,3 +304,169 @@ test('the boards shown come from one place and change without a request', async 
   expect(page.state.boards).toEqual(['NBA', 'Gossiping']);
   expect(service.calls).toHaveLength(1);
 });
+
+describe('the boards to choose from (管理頭條看板)', () => {
+  const both = (aid, updated = '2026-12-27T08:00:41Z') => ({
+    boards: [...answer(aid, updated).boards, { board: 'LoL', title: '◎[LoL] y', updated, items: [{ aid: 'LLLLLLLL', title: 't', author: 'a', createdAt: updated, nrec: 5 }] }]
+  });
+  const choice = page => page.state.newest?.boards.map(b => b.board);
+
+  test('of the newest round they are there without a request, also before the page was opened', async () => {
+    const { storage } = await loaded();
+    const { page, service } = setup({ storage });
+    page.wantsBoards();
+    expect(choice(page)).toEqual(['Gossiping']);
+    expect(page.state.asking).toBeNull();
+    expect(service.calls).toHaveLength(0);
+  });
+
+  test('the boards no longer fetched are kept with the list, and known while a newer one is asked for', async () => {
+    const { storage, service: first, page: before } = setup();
+    before.wantsBoards();
+    await first.answer({ ...both('AAAAAAAA'), retired: [{ board: 'Movie', title: '◎[電影] z' }] });
+    vi.setSystemTime(T0 + 60 * MINUTE);
+    const { page, service } = setup({ storage });
+    page.wantsBoards();
+    expect(page.state).toMatchObject({ asking: 'waiting', newest: { retired: [{ board: 'Movie', title: '[電影] z' }] } });
+    await service.answer(both('BBBBBBBB', '2026-12-27T09:00:41Z'));
+    expect(page.state.newest.retired).toEqual([]);
+  });
+
+  test('otherwise the setting asks, and the page shows that list when the reader comes', async () => {
+    const { page, service } = setup();
+    page.wantsBoards();
+    page.wantsBoards();
+    expect(page.state).toMatchObject({ asking: 'waiting', loading: false });
+    await service.answer(both('AAAAAAAA'));
+    expect(page.state.asking).toBeNull();
+    expect(choice(page)).toEqual(['Gossiping', 'LoL']);
+    page.entered('switch');
+    expect(shownAid(page)).toBe('AAAAAAAA');
+    expect(service.calls).toHaveLength(1);
+  });
+
+  test('slow after 1.5 s and given up after 4.5 s, with the old list kept; opened again it asks again', async () => {
+    const { page, service, notices } = await loaded();
+    vi.setSystemTime(T0 + 60 * MINUTE);
+    page.wantsBoards();
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(page.state.asking).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(page.state.asking).toBe('slow');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(page.state.asking).toBe('failed');
+    expect(choice(page)).toEqual(['Gossiping']);
+    expect(page.state, 'the page says nothing of it').toMatchObject({ loading: false, slow: false, failed: false });
+    expect(notices).toEqual([]);
+    page.wantsBoards();
+    expect(page.state.asking).toBe('waiting');
+    expect(service.calls).toHaveLength(3);
+  });
+
+  test('a newer list for the setting leaves the page as it is, until the reader switches to it', async () => {
+    const { page, service } = await loaded();
+    vi.setSystemTime(T0 + 60 * MINUTE);
+    page.expand('Gossiping');
+    const { list, expanded } = page.state;
+    page.wantsBoards();
+    await service.answer(both('BBBBBBBB', '2026-12-27T09:00:41Z'));
+    expect(page.state.list).toBe(list);
+    expect(page.state.expanded).toBe(expanded);
+    expect(choice(page)).toEqual(['Gossiping', 'LoL']);
+    page.entered('shown');
+    expect(page.state.list).toBe(list);
+    page.entered('switch');
+    expect(shownAid(page)).toBe('BBBBBBBB');
+    expect(service.calls).toHaveLength(2);
+  });
+
+  test('a page that could show nothing takes the setting\'s list', async () => {
+    const { page, service } = setup();
+    page.entered('switch');
+    await service.fail();
+    vi.setSystemTime(T0 + MINUTE);
+    page.wantsBoards();
+    expect(page.state.failed, 'nothing yet').toBe(true);
+    await service.answer(answer('AAAAAAAA'));
+    expect(shownAid(page)).toBe('AAAAAAAA');
+    expect(page.state).toMatchObject({ failed: false, shownAt: Date.now() });
+  });
+
+  test('a board shown that the page\'s list lacks comes from the newest list; the others stay', async () => {
+    let mine = ['Gossiping'];
+    const { page, service } = await loaded('AAAAAAAA', { boards: () => mine });
+    vi.setSystemTime(T0 + 60 * MINUTE);
+    page.wantsBoards();
+    await service.answer(both('BBBBBBBB', '2026-12-27T09:00:41Z'));
+    mine = ['lol', 'Gossiping'];
+    page.boardsChanged();
+    expect(page.state.list.boards.map(b => [b.board, b.items[0].aid])).toEqual([['Gossiping', 'AAAAAAAA'], ['LoL', 'LLLLLLLL']]);
+    expect(page.state.shownAt, 'the ages of the page stay').toBe(T0);
+    expect(service.calls).toHaveLength(2);
+  });
+
+  test('so does a board shown that the page\'s list has without articles', async () => {
+    let mine = ['Gossiping'];
+    const { page, service } = await loaded('AAAAAAAA', { boards: () => mine });
+    page.refresh();
+    const empty = both('AAAAAAAA');
+    empty.boards[1].items = [];
+    await service.answer(empty);
+    vi.setSystemTime(T0 + 60 * MINUTE);
+    page.wantsBoards();
+    await service.answer(both('BBBBBBBB', '2026-12-27T09:00:41Z'));
+    mine = ['Gossiping', 'LoL'];
+    page.boardsChanged();
+    expect(page.state.list.boards.map(b => [b.board, b.items[0].aid])).toEqual([['Gossiping', 'AAAAAAAA'], ['LoL', 'LLLLLLLL']]);
+  });
+
+  test('a board shown before that had no headlines gets none until the reader refreshes', async () => {
+    let mine = ['LoL', 'Gossiping'];
+    const { page, service } = await loaded('AAAAAAAA', { boards: () => mine });
+    vi.setSystemTime(T0 + 60 * MINUTE);
+    page.wantsBoards();
+    await service.answer(both('BBBBBBBB', '2026-12-27T09:00:41Z'));
+    const { list } = page.state;
+    mine = ['Gossiping', 'LoL'];
+    page.boardsChanged();
+    expect(page.state.list).toBe(list);
+  });
+
+  test('a refresh of the page while the setting\'s request runs is the same request, and the page takes its list', async () => {
+    const { page, service, notices } = await loaded();
+    vi.setSystemTime(T0 + 60 * MINUTE);
+    page.wantsBoards();
+    await vi.advanceTimersByTimeAsync(2000);
+    page.refresh();
+    expect(page.state).toMatchObject({ loading: true, slow: true });
+    expect(notices).toEqual(['slow']);
+    await service.answer(answer('BBBBBBBB'));
+    expect(shownAid(page)).toBe('BBBBBBBB');
+    expect(page.state.loading).toBe(false);
+    expect(notices).toEqual(['slow', 'done']);
+    expect(service.calls).toHaveLength(2);
+  });
+
+  test('a refresh that joins the setting\'s request early says that it updates', async () => {
+    const { page, service, notices } = await loaded();
+    vi.setSystemTime(T0 + 60 * MINUTE);
+    page.wantsBoards();
+    expect(notices, 'the setting says it itself').toEqual([]);
+    page.refresh();
+    expect(notices).toEqual(['updating']);
+    await service.fail();
+    expect(notices).toEqual(['updating', 'failed']);
+    expect(service.calls).toHaveLength(2);
+  });
+
+  test('a switch to the page while the setting\'s request runs waits for it, without the old list', async () => {
+    const { page, service } = await loaded();
+    vi.setSystemTime(T0 + 60 * MINUTE);
+    page.wantsBoards();
+    page.entered('switch');
+    expect(page.state).toMatchObject({ list: null, loading: true });
+    await service.answer(answer('BBBBBBBB'));
+    expect(shownAid(page)).toBe('BBBBBBBB');
+    expect(service.calls).toHaveLength(2);
+  });
+});

@@ -445,6 +445,12 @@ export const PREF_SEARCH_ITEMS = [
       titleKey: "recentBoardsManager_title",
       tooltipKey: "tooltip_recentBoardsManager",
     },
+    {
+      kind: "ui",
+      key: "ui:headlineBoardsManager",
+      titleKey: "headlineBoardsManager_title",
+      tooltipKey: "tooltip_headlineBoardsManager",
+    },
   ]),
 
   // ── 備份／同步 ──────────────────────────────────────────────────

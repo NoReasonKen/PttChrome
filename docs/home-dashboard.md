@@ -36,6 +36,17 @@ The code: `headlines_tab.js` (registers the tab, says things over the page), `he
 - **The score** has PTT's own words and colours (`bbs.c#readdoent`: 爆, yellow, green, X). The age counts from the moment the page put the list up, by the device's clock (`shownAt`): when the request ends, or when a stored list is shown. It does not tick while the list is up, and a clock that is behind says 「剛剛」.
 - **Tests** never reach the service: an offline run refuses its address, and a spec that needs a list serves its own (`tests/e2e/helpers/headlines.js`).
 
+### Which boards the page shows（管理頭條看板，#600）
+
+The reader's own list, in `headline_boards.js` (`pttchrome.headlineBoards.v1`; this device only, not synced, not exported). Until the first edit it is `DEFAULT_BOARDS` and nothing is stored; after it the stored list is used as it is, also when it is empty. The page is `HeadlineBoardsManager.jsx`, the `HistoryManager` of 管理最近看板 with 顯示 and 隱藏 for its sections, no delete and no limits.
+
+- **The way in** is the row in 本機設定, also found by the settings search; Back is as for 管理最近看板. The headline page has no shortcut to it. With every board hidden the page says so, and where to choose some, in the app's own labels (`NoBoards.jsx`).
+- **隱藏** is every other board of the newest list, in the service's order, most popular first: the service fetches a fixed set of boards, and every answer holds them all, also one without an article now. While the list is not there, the section says it is loading, that the service is slow, or that it could not be fetched; 顯示 can be edited all the same.
+- **不再提供頭條** lists, to read only, the boards the service fetched once and does not now: `retired: [{ board, title }]` in its answer, kept with the stored list. Without any the section is not there. Such a board that the reader chose is there instead of in 顯示, and keeps its place in the stored list: boards that move change places around it, one that is hidden leaves it where it is, and a board newly shown comes after it (`arranged`). Fetched again, it is in 顯示 at that place. A chosen board the service says nothing of stays in 顯示.
+- **The page has a section only for the chosen boards its list has articles of**. With none it says 「目前沒有頭條」; that none is shown it says only when the reader hid them all.
+- **The setting asks the service itself** (`wantsBoards`) when the newest list stored is of an older round, one request shared with the page. A page with a list keeps it: its rows and expanded sections stay. Only a board newly shown that the page's list lacks, or has without articles, takes its articles from the newer list (`withBoards`).
+- **A change shows at once** under the settings, without a request. The row at the top of the page stays where it is; when its board was hidden, the nearest row that is left does.
+
 ## 規則
 
 - **不讓使用者盲操作背後的原生主功能表（#191）**：焦點留在 `#t`，但好讀開著、面板畫在主功能表上時，鍵與字只放行好讀有呈現的入口：

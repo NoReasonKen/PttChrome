@@ -1,5 +1,6 @@
 // Shared immutable rules for a local history's pinned and recent entries.
 // Storage and the event that counts as a use belong to each feature's adapter.
+// `options`: caseInsensitive, and `limit`, which replaces the limit of both sections.
 export const HISTORY_RECENT_LIMIT = 10;
 export const HISTORY_PINNED_LIMIT = 10;
 export const HISTORY_AUTO_PIN_USES = 10;
@@ -29,11 +30,11 @@ export function normalizeHistory(history, options = {}) {
   };
   return {
     pinned: entries(source.pinned, entry => ({ text: entry.text, auto: entry.auto === true }))
-      .slice(0, HISTORY_PINNED_LIMIT),
+      .slice(0, options.limit ?? HISTORY_PINNED_LIMIT),
     recent: entries(source.recent, entry => ({
       text: entry.text,
       uses: Number.isInteger(entry.uses) && entry.uses > 0 ? entry.uses : 0,
-    })).slice(0, HISTORY_RECENT_LIMIT),
+    })).slice(0, options.limit ?? HISTORY_RECENT_LIMIT),
   };
 }
 
@@ -43,7 +44,7 @@ export function historyOrder(history, options = {}) {
 }
 
 export function pinRoom(history, options = {}) {
-  return HISTORY_PINNED_LIMIT - normalizeHistory(history, options).pinned.length;
+  return (options.limit ?? HISTORY_PINNED_LIMIT) - normalizeHistory(history, options).pinned.length;
 }
 
 export function rememberHistoryEntry(history, text, options = {}) {
@@ -63,7 +64,7 @@ function pinEntries(history, texts, auto, options) {
   const next = normalizeHistory(history, options);
   const selected = selectedKeys(texts, options);
   const picked = next.recent.filter(entry => selected.has(identity(entry.text, options)));
-  if (!picked.length || next.pinned.length + picked.length > HISTORY_PINNED_LIMIT) return next;
+  if (!picked.length || next.pinned.length + picked.length > (options.limit ?? HISTORY_PINNED_LIMIT)) return next;
   next.recent = next.recent.filter(entry => !selected.has(identity(entry.text, options)));
   next.pinned.push(...picked.map(entry => ({ text: entry.text, auto })));
   return next;
@@ -81,7 +82,7 @@ export function unpinHistoryEntries(history, texts, options = {}) {
     .map(entry => ({ text: entry.text, uses: 0 }));
   if (!back.length) return next;
   next.pinned = next.pinned.filter(entry => !selected.has(identity(entry.text, options)));
-  next.recent = [...back, ...next.recent].slice(0, HISTORY_RECENT_LIMIT);
+  next.recent = [...back, ...next.recent].slice(0, options.limit ?? HISTORY_RECENT_LIMIT);
   return next;
 }
 
