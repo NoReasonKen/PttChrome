@@ -1,5 +1,5 @@
 // core.js 的 store 介面在 D1 上的實作。schema 在 ../schema.sql。
-// 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire 都用一個 db.batch；hotBoards、readJob 是一個查詢），
+// 每個方法都是一次 D1 呼叫（commit、candidates、finishData、acquire、reviewData、saveReview 都用一個 db.batch；hotBoards、readJob 是一個查詢），
 // core.tick 依此計 subrequest 預算（例外：帶著每輪紀錄的 batch 失敗時多一次，見 #batch）。
 // lease 一分鐘一個：cron 的 parent 用 acquire 拿、release 放（core.cronMinute）；child 只用它的 until 當 token，
 // readJob 時確認、commit 寫 job 時當條件（寫不到 ⇒ lost）。
@@ -13,7 +13,7 @@
 //   主鍵索引，REPLACE 和插新列都算 2 列，原地更新只算 1 列（本機 miniflare 實測）。
 //   detail_board 用 WITHOUT ROWID（沒有另外的主鍵索引），插新列也只算 1 列。
 //   job 的主鍵是 INTEGER（就是 rowid），REPLACE 只算 1 列，不用改。
-import { detailFloor } from "./core.js";
+import { detailFloor, DAY_ROUNDS, ENTER_PEAK, STAY_PEAK } from "./core.js";
 
 // 測試的記憶體 store 用。
 export { jobIdle } from "./core.js";
@@ -122,40 +122,109 @@ export class D1Store {
     };
   }
 
-  // hot 用，一次 D1 呼叫：24 小時內各板的最高人氣（popularity 表 slot > since 的紀錄，加上本輪列表 current：
-  // { 板: 人氣 }，還沒寫進表）、紀錄裡最後一次的人氣，和上一輪頭條的第 N 篇（N ＝ headlineSize(最高人氣)）的分子和發文時間。
-  // 頭條大小在 SQLite 裡算（跟 core.js headlineSize 同一條規則；人氣是整數，(人氣 + 50) / 100 是整數除法 ＝ 四捨五入），
-  // 才能用 json_extract 只取那一篇，不把整個 items 傳回 Worker 解析（約 50 板 × 25 篇）。
-  // 只回傳頭條大小 > 0 的板。回傳 [{ board, peak, last, num, posted }]：
+  // hot 用，一次 D1 呼叫：名單（board_set）上的每一板，24 小時內的最高人氣（popularity 表 slot > since 的紀錄，加上本輪列表
+  // current：{ 板: 人氣 }，還沒寫進表）、紀錄裡最後一次的人氣、上一輪頭條的大小和人氣，和它的第 N 篇的分子和發文時間。
+  // N ＝本輪的頭條大小，在 SQLite 裡算（跟 core.js hot 和 headlineSize 同一條規則；人氣是整數，(人氣 + 50) / 100 是整數除法
+  // ＝ 四捨五入），才能用 json_extract 只取那一篇，不把整個 items 傳回 Worker 解析（約 40 板 × 25 篇）。
+  // 回傳 [{ board, peak, last, size, nuser, num, posted }]：peak ＝ 24 小時內沒有紀錄也不在列表上 ⇒ null；
   // last ＝紀錄裡最後一次的人氣（只有本輪列表上的板 ⇒ null）；上一輪頭條不到 N 篇或沒有頭條 ⇒ num、posted 是 null。
   async hotBoards(current, since) {
     const { results } = await this.db
       .prepare(
-        `WITH cur AS (SELECT key AS board, value AS nuser FROM json_each(?1)),
-              peak AS (
+        `WITH peak AS (
                 SELECT board, max(nuser) AS peak FROM (
-                  SELECT board, nuser FROM popularity WHERE slot > ?2 UNION ALL SELECT board, nuser FROM cur)
+                  SELECT board, nuser FROM popularity WHERE slot > ?2 UNION ALL SELECT key, value FROM json_each(?1))
                 GROUP BY board),
               -- SQLite：只有一個 max() 時，其他欄位取自 max 那一列 ⇒ 最後一次的人氣。
               last AS (SELECT board, nuser AS last, max(slot) FROM popularity WHERE slot > ?2 GROUP BY board),
               sized AS (
-                SELECT board, peak, CASE WHEN peak >= 1000 THEN 25 ELSE (peak + 50) / 100 END AS size FROM peak)
-         SELECT s.board AS board, s.peak AS peak, l.last AS last,
-                json_extract(h.items, '$[' || (s.size - 1) || '].num') AS num,
-                json_extract(h.items, '$[' || (s.size - 1) || '].posted') AS posted
-           FROM sized AS s
-           LEFT JOIN last AS l ON l.board = s.board
-           LEFT JOIN headline AS h ON h.board = s.board AND json_array_length(h.items) >= s.size
-          WHERE s.size > 0`,
+                SELECT s.board, p.peak, h.size, h.nuser, h.items,
+                       CASE WHEN p.peak IS NULL THEN max(1, coalesce(h.size, 1))
+                            WHEN p.peak >= 1000 THEN 25 ELSE max(1, (p.peak + 50) / 100) END AS n
+                  FROM board_set AS s LEFT JOIN peak AS p ON p.board = s.board LEFT JOIN headline AS h ON h.board = s.board
+                 WHERE s.until IS NULL)
+         SELECT z.board, z.peak, l.last, z.size, z.nuser,
+                json_extract(z.items, '$[' || (z.n - 1) || '].num') AS num,
+                json_extract(z.items, '$[' || (z.n - 1) || '].posted') AS posted
+           FROM sized AS z LEFT JOIN last AS l ON l.board = z.board`,
       )
       .bind(JSON.stringify(current), since)
       .all();
     return results;
   }
 
+  // 名單上的每一板，人氣高的在前。目前沒有頭條的板 items 是空的；剛加入、還沒處理過的板 updated 也是 null。
   async headlines() {
-    const { results } = await this.db.prepare("SELECT * FROM headline ORDER BY nuser DESC").all();
-    return results.map((r) => ({ ...r, items: JSON.parse(r.items) }));
+    const { results } = await this.db
+      .prepare(
+        `SELECT s.board, coalesce(h.nuser, 0) AS nuser, coalesce(h.size, 0) AS size, h.cls, h.title, h.round, h.updated, h.items
+           FROM board_set AS s LEFT JOIN headline AS h ON h.board = s.board
+          WHERE s.until IS NULL ORDER BY 2 DESC, s.board`,
+      )
+      .all();
+    return results.map((r) => ({ ...r, items: r.items ? JSON.parse(r.items) : [] }));
+  }
+
+  // 從名單移除的板，最近移除的在前：[{ board, title }]。
+  async retired() {
+    const { results } = await this.db.prepare("SELECT board, title FROM board_set WHERE until IS NOT NULL ORDER BY until DESC, board").all();
+    return results;
+  }
+
+  // review 用，一次 D1 呼叫：這個月（YYYY-MM）檢討過了沒、有幾天算得上，和 core.js reviewBoards 的 rows。
+  async reviewData(month) {
+    const range = [`${month}-01`, `${month}-31`];
+    const [done, days, rows] = await this.db.batch([
+      this.db.prepare("SELECT 1 FROM review WHERE month = ?1").bind(month),
+      this.db.prepare("SELECT count(*) AS n FROM popularity_day WHERE day BETWEEN ?1 AND ?2 AND rounds >= ?3").bind(...range, DAY_ROUNDS),
+      this.db
+        .prepare(
+          `WITH b AS (
+             SELECT p.key AS board, sum(p.value >= ?4) AS enter, sum(p.value >= ?5) AS stay, max(p.value) AS top
+               FROM popularity_day AS d, json_each(d.peaks) AS p
+              WHERE d.day BETWEEN ?1 AND ?2 AND d.rounds >= ?3 GROUP BY p.key)
+           SELECT s.board, 1 AS member, coalesce(b.enter, 0) AS enter, coalesce(b.stay, 0) AS stay, coalesce(b.top, 0) AS top
+             FROM board_set AS s LEFT JOIN b ON b.board = s.board WHERE s.until IS NULL
+           UNION ALL
+           SELECT board, 0, enter, stay, top FROM b
+            WHERE enter > 0 AND board NOT IN (SELECT board FROM board_set WHERE until IS NULL)`,
+        )
+        .bind(...range, DAY_ROUNDS, ENTER_PEAK, STAY_PEAK),
+    ]);
+    return { done: done.results.length > 0, days: days.results[0].n, rows: rows.results };
+  }
+
+  // 一個 batch（transaction）寫檢討結果和名單的變動。這個月已經有結果 ⇒ 什麼都不改（名單的變動以「表裡的就是這一份」為條件）。
+  // 移除的板留下目前的標題（App 顯示用）；回來的板 until 變回 null。
+  async saveReview(v) {
+    const json = JSON.stringify(v);
+    const mine = "(SELECT v FROM review WHERE month = ?1) = ?2";
+    const names = (list) => JSON.stringify(list.map((x) => x.board));
+    await this.db.batch([
+      this.db.prepare("INSERT INTO review (month, v) VALUES (?1, ?2) ON CONFLICT (month) DO NOTHING").bind(v.month, json),
+      ...(v.state === "applied"
+        ? [
+            this.db
+              .prepare(
+                `UPDATE board_set SET until = ?3, title = coalesce((SELECT h.title FROM headline AS h WHERE h.board = board_set.board), title)
+                  WHERE until IS NULL AND board IN (SELECT value FROM json_each(?4)) AND ${mine}`,
+              )
+              .bind(v.month, json, v.at, names(v.out)),
+            this.db
+              .prepare(
+                `INSERT INTO board_set (board, since) SELECT value, ?3 FROM json_each(?4) WHERE ${mine}
+                 ON CONFLICT (board) DO UPDATE SET since = excluded.since, until = NULL`,
+              )
+              .bind(v.month, json, v.at, names(v.in)),
+          ]
+        : []),
+    ]);
+  }
+
+  // 最近一次的檢討結果；還沒有 ⇒ null。
+  async latestReview() {
+    const r = await this.db.prepare("SELECT v FROM review ORDER BY month DESC LIMIT 1").first();
+    return r && JSON.parse(r.v);
   }
 
   // 一個 batch 寫 ops（D1 的 batch 是一個 transaction）。token：寫 job 的條件是 lease 還是它（core.tick 的 lease）；
@@ -224,8 +293,22 @@ export class D1Store {
             )
             .bind(op.slot, JSON.stringify(op.nuser)),
         ];
-      case "dropHeadline":
-        return [db.prepare("DELETE FROM headline WHERE board = ?1").bind(op.board)];
+      case "popularityDay":
+        // 當天各板的最高人氣（跟表裡的取大的），和讀到列表的輪數。同一輪重寫：最高人氣一樣，輪數不再加（last 是最後算進去的那輪）。
+        return [
+          db
+            .prepare(
+              `INSERT INTO popularity_day (day, rounds, last, peaks) VALUES (?1, 1, ?2, ?3)
+               ON CONFLICT (day) DO UPDATE SET
+                 rounds = rounds + (excluded.last > last),
+                 last = max(last, excluded.last),
+                 peaks = (SELECT json_group_object(key, top) FROM (
+                   SELECT key, max(value) AS top FROM (
+                     SELECT key, value FROM json_each(popularity_day.peaks) UNION ALL SELECT key, value FROM json_each(excluded.peaks))
+                   GROUP BY key))`,
+            )
+            .bind(op.day, op.slot, JSON.stringify(op.peaks)),
+        ];
       case "prune":
         return [
           // 本輪處理的板（keep）不刪：搜尋整個失敗的板頭條還是上一輪的（round 不是本輪）。

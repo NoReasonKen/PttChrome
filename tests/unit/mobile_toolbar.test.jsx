@@ -441,18 +441,15 @@ describe("依畫面的動作（文章／信件／文章列表）", () => {
     expect(core.view.sendKeyAsUser).toHaveBeenLastCalledWith("p", { altKey: true });
   });
 
-  test("更多：文章導覽只在文章出現，送 [ ] = b f 並收起 sheet", async () => {
-    const core = makeCore({ context: ARTICLE });
-    renderBar(core);
-    for (const k of ["[", "]", "=", "b", "f"]) {
+  // The drawer has the thread's moves, the next-article card the list's (#587).
+  test("more: none of the five article moves, on an article and on a digest item", async () => {
+    for (const gemArticle of [false, true]) {
+      const { unmount } = renderBar(makeCore({ context: { ...ARTICLE, gemArticle } }));
       await openMore();
-      fireEvent.click(byKey(k));
-      await sheetClosed();
+      expect(byKey("__share")).not.toBeNull();
+      for (const k of ["[", "]", "=", "b", "f"]) expect(byKey(k)).toBeNull();
+      unmount();
     }
-    expect(core.view.sendKeyAsUser.mock.calls.map((c) => c[0])).toEqual(["[", "]", "=", "b", "f"]);
-    act(() => core.setContext({ push: false, search: [] }));
-    await openMore();
-    expect(byKey("__threadNav")).toBeNull();
   });
 
   test("按下有觸覺回饋（navigator.vibrate 短震）", () => {

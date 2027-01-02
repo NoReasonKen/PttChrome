@@ -5,6 +5,9 @@ import { NavigationStack, postedBefore } from '../../src/js/navigation_stack';
 import { PAGE, NO_ROUTE_BACK, withAddress } from '../../src/js/page_stack';
 import { listOrigin } from '../../src/js/mail_jump';
 import { openArticleKey, Handoff } from '../../src/js/stack_handoff';
+import { STACK_NOTICE_MS } from '../../src/js/stack_layer';
+import { HINT_ERROR } from '../../src/js/status_hint';
+import { MAIL_LIST_KEY, gemListKeyOfRow } from '../../src/js/screen_titles';
 import { setupI18n, i18n } from '../../src/js/i18n';
 
 beforeAll(() => setupI18n());
@@ -401,7 +404,7 @@ test('a later Back to a page with no route back brings PTT by address from there
   expect(h.routed).toBe(true);
   expect(stack.handoff).toBe(h);
   expect(bugs).toEqual([]);
-  expect(hints).toEqual([i18n('stack_pttNotFollowingNoRetry')]);
+  expect(hints).toEqual([i18n('stack_pttNotFollowingReopen')]);
 });
 
 // An empty mailbox over a page with no route back (#325): PTT is on its
@@ -827,5 +830,426 @@ describe('a page the app holds itself in the stack', () => {
     const captured = stack.captureMailbox();
     expect(captured).toMatchObject({ kind: PAGE.LOCAL, doc: 'polls', board: 'Test', layer: page.layer, jump: true, toMailbox: true });
     expect(stack.pending).toBe(captured);
+  });
+});
+
+// How an article was opened, and the pages kept below it when PTT's own key
+// shows another in its place (#587).
+describe('an article replaced in place, and how it was opened', () => {
+  beforeEach(() => {
+    vi.stubGlobal('document', { querySelector: () => null, createTreeWalker: () => ({ nextNode: () => null }) });
+    vi.stubGlobal('NodeFilter', {});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const layerOf = () => ({ show: vi.fn(), hide: vi.fn(), destroy: vi.fn(), alignReal: vi.fn(), fitViewport: () => true, el: new EventTarget() });
+  const TO_A = { kind: 'aid', board: 'Test', aid: '1gIeu-3A' };
+
+  // Article A open over its board's list, both on the stack.
+  function reading() {
+    const { core, ends } = fakeCore();
+    Object.assign(core.view, { flashListHint: vi.fn(), setListLoading: () => {} });
+    core.mobile = true;
+    core.threadJump = { active: false };
+    core.nextArticle = { presentArticle: vi.fn() };
+    core.aidNavigation = { active: false, startBring: vi.fn(() => true), findLocalPostAid: () => null };
+    const codes = {};
+    core.pageRoute = { addressOf: () => (codes[core.easyReading?._articleKey] ? { kind: 'article', board: core.view._articleBoard, aid: codes[core.easyReading._articleKey] } : null) };
+    const stack = new NavigationStack(core);
+    core.navigationStack = stack;
+    stack.stack = { pages: [withAddress({ kind: PAGE.ARTICLE_LIST, board: 'Test' })] };
+    const list = layerOf();
+    stack.pending = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: list, title: 'Test' };
+    const show = (id, board = 'Test') => {
+      core.buf.pageState = 3;
+      core.view._articleBoard = board;
+      core.easyReading = { _articleKey: id };
+    };
+    show('A');
+    stack.enterArticle();
+    const layers = { list };
+    // The code of `id` tapped in the article shown.
+    const openCode = (id, board = 'Test') => {
+      const layer = layerOf();
+      layers[core.easyReading._articleKey] = layer;
+      stack.pending = { kind: PAGE.ARTICLE, board: core.view._articleBoard, id: openArticleKey(core), layer, jump: true, title: 'A', post: TO_A };
+      const captured = stack.pending;
+      show(id, board);
+      stack.jumpLanded(captured, TO_A);
+      stack.articleOpened({ byCode: true });
+    };
+    // PTT's own key, answered with article `id`.
+    const move = id => {
+      stack.leavingInPlace();
+      stack.update();
+      show(id);
+      stack.update();
+    };
+    const ids = () => stack.stack.pages.map(page => page.id?.split('\n')[1] || page.kind);
+    return { core, ends, stack, layers, codes, show, openCode, move, ids };
+  }
+
+  test.each(['Test', 'Other'])('a move from an article of %s opened by its code keeps the article it was tapped in, and the list', board => {
+    const t = reading();
+    t.openCode('B', board);
+    t.move('C');
+    expect(t.ids()).toEqual([PAGE.ARTICLE_LIST, 'A', 'C']);
+    expect(t.stack.revealable()).toBe(t.layers.A);
+    expect(t.layers.list.destroy).not.toHaveBeenCalled();
+  });
+
+  test('a code in the article moved to stacks that article too, and a move goes on from there', () => {
+    const t = reading();
+    t.openCode('B');
+    t.move('C');
+    t.openCode('D');
+    t.move('E');
+    expect(t.ids()).toEqual([PAGE.ARTICLE_LIST, 'A', 'C', 'E']);
+  });
+
+  test('only the next article shown is in place: one PTT shows by itself later starts a new stack', () => {
+    const t = reading();
+    t.openCode('B');
+    t.move('C');
+    t.show('X');
+    t.stack.update();
+    expect(t.ids()).toEqual(['X']);
+  });
+
+  test.each([[1, 'menu'], [2, 'list']])('a key PTT answered with page state %i (a %s) leaves nothing for a later article', pageState => {
+    const t = reading();
+    t.openCode('B');
+    t.stack.leavingInPlace();
+    t.core.buf.pageState = pageState;
+    t.stack.update();
+    t.show('X');
+    t.stack.update();
+    expect(t.ids()).toEqual(['X']);
+  });
+
+  test('a run of the app drops the key as well', () => {
+    const t = reading();
+    t.openCode('B');
+    t.stack.leavingInPlace();
+    t.core.aidNavigation.active = true;
+    t.stack.update();
+    t.core.aidNavigation.active = false;
+    t.show('X');
+    t.stack.update();
+    expect(t.ids()).toEqual(['X']);
+  });
+
+  test('the articles and lists a same-thread move passes are no pages, and the key still holds at its end', () => {
+    const t = reading();
+    t.openCode('B');
+    t.stack.leavingInPlace();
+    t.core.threadJump.active = true;
+    t.show('reply');
+    t.stack.update();
+    t.core.buf.pageState = 2;
+    t.stack.update();
+    expect(t.ids()).toEqual([PAGE.ARTICLE_LIST, 'A', 'B']);
+    t.show('C');
+    t.core.threadJump.active = false;
+    t.stack.update();
+    expect(t.ids()).toEqual([PAGE.ARTICLE_LIST, 'A', 'C']);
+  });
+
+  test('the code of the article left is kept until the key goes out', () => {
+    const t = reading();
+    t.openCode('B');
+    t.codes.B = '1gIeu-3B';
+    t.stack.leavingInPlace();
+    expect(t.stack.stack.pages[2].aid).toBe('1gIeu-3B');
+  });
+
+  test('an article opened from a list was not opened by its code; one from a code was, and each it moves to', () => {
+    const t = reading();
+    expect(t.stack.openedByCode()).toBe(false);
+    t.openCode('B');
+    expect(t.stack.openedByCode()).toBe(true);
+    t.move('C');
+    expect(t.stack.openedByCode()).toBe(true);
+    expect(t.core.nextArticle.presentArticle).toHaveBeenCalled();
+  });
+
+  test('a move from an article opened from a list keeps that', () => {
+    const t = reading();
+    t.move('C');
+    expect(t.ids()).toEqual([PAGE.ARTICLE_LIST, 'C']);
+    expect(t.stack.openedByCode()).toBe(false);
+  });
+
+  test('another article PTT shows is asked about only once the stack is on it', () => {
+    const t = reading();
+    t.openCode('B');
+    t.show('C');
+    expect(t.stack.openedByCode()).toBe(false);
+  });
+
+  test('an article opened from a row in place of it was not', () => {
+    const t = reading();
+    t.move('C');
+    t.stack.articleOpened({ byCode: true });
+    t.show('D');
+    t.stack.articleOpened({ byCode: false });
+    expect(t.ids()).toEqual([PAGE.ARTICLE_LIST, 'D']);
+    expect(t.stack.openedByCode()).toBe(false);
+  });
+
+  test('a stack lost and begun again on the same article still knows; opening it from its row ends that', () => {
+    const t = reading();
+    t.openCode('B');
+    t.stack.clear();
+    t.stack.update();
+    expect(t.ids()).toEqual(['B']);
+    expect(t.stack.openedByCode()).toBe(true);
+    t.stack.pending = { kind: PAGE.ARTICLE_LIST, board: 'Test', layer: layerOf(), title: 'Test' };
+    t.stack.enterArticle();
+    expect(t.stack.openedByCode()).toBe(false);
+    t.stack.clear();
+    t.stack.update();
+    expect(t.stack.openedByCode()).toBe(false);
+  });
+
+  test('the article below keeps its own, also when the one over it is the same article', () => {
+    const t = reading();
+    t.openCode('B');
+    t.move('A');
+    expect(t.ids()).toEqual([PAGE.ARTICLE_LIST, 'A', 'A']);
+    expect(t.stack.openedByCode()).toBe(true);
+    t.stack.begin({ level: PAGE.ARTICLE, send: () => true, finish: () => {}, cancel: () => {} });
+    t.stack.pagePresented(PAGE.ARTICLE);
+    t.layers.A.reaches = () => true;
+    vi.advanceTimersByTime(1000);
+    expect(t.ends).toEqual(['presented']);
+    expect(t.stack.openedByCode()).toBe(false);
+    t.stack.clear();
+    t.stack.update();
+    expect(t.stack.openedByCode()).toBe(false);
+  });
+
+  // PTT went on from the article shown, and the reader stayed on it.
+  const keepsApart = (t, { post = null, ...options } = {}) => {
+    const layer = layerOf();
+    const left = t.stack.articleShown();
+    if (post) t.stack.notePost(left, post);
+    const present = vi.fn();
+    const kept = t.stack.keepApart({ ...left, layer }, {
+      present, notice: refreshes => 'nothing later ' + refreshes, failed: false, follow: vi.fn(), reveal: vi.fn(), finish: vi.fn(), ...options
+    });
+    return { kept, layer, left, present };
+  };
+  const hints = t => t.core.view.flashListHint.mock.calls;
+  const TO_B = { board: 'Test', aid: '1gIeu-3B' };
+
+  test('the article shown is described with what its reveal needs, and its code once known', () => {
+    const t = reading();
+    t.openCode('B');
+    expect(t.stack.articleShown()).toMatchObject({ kind: PAGE.ARTICLE, board: 'Test', id: 'Test\nB', layer: null, title: 'Test' });
+    expect(t.stack.articleShown().post).toBeUndefined();
+    t.codes.B = TO_B.aid;
+    expect(t.stack.articleShown().post).toEqual(TO_B);
+    t.core.mobile = false;
+    expect(t.stack.articleShown()).toBe(null);
+  });
+
+  test('an article kept apart from PTT stays shown over the pages below, with a message that is no error', () => {
+    const t = reading();
+    t.core.debugRecorder = { log: vi.fn() };
+    t.openCode('B');
+    const { kept, layer, present } = keepsApart(t, { post: TO_B });
+    expect(kept).toBe(true);
+    expect(present).toHaveBeenCalledWith(layer, 'Test', undefined);
+    expect(t.stack.shownLayer()).toBe(layer);
+    expect(t.ids()).toEqual([PAGE.ARTICLE_LIST, 'A', 'B', PAGE.ARTICLE_LIST]);
+    expect(hints(t)).toEqual([['nothing later true', STACK_NOTICE_MS]]);
+    expect(t.core.debugRecorder.log.mock.calls.filter(([tag]) => tag === 'bug')).toEqual([]);
+    // Nothing is sent until the reader asks for something.
+    expect(t.core.aidNavigation.startBring).not.toHaveBeenCalled();
+    expect(t.stack.retryStalled()).toBe(true);
+    expect(t.core.aidNavigation.startBring.mock.calls[0][0]).toMatchObject({ kind: 'article', ...TO_B });
+  });
+
+  test('Back from an article kept apart shows the article its code was tapped in, and PTT is brought there', () => {
+    const t = reading();
+    t.openCode('B');
+    keepsApart(t, { post: TO_B });
+    t.stack.backDuringHandoff();
+    expect(t.stack.shownLayer()).toBe(t.layers.A);
+    expect(t.core.aidNavigation.startBring.mock.calls.map(([address]) => address.aid)).toEqual([TO_A.aid]);
+    t.stack.backDuringHandoff();
+    expect(t.stack.shownLayer()).toBe(t.layers.list);
+  });
+
+  test('an article kept apart whose code is not known says it has to be opened again', () => {
+    const t = reading();
+    t.openCode('B');
+    keepsApart(t);
+    expect(hints(t)).toEqual([['nothing later false', STACK_NOTICE_MS]]);
+    expect(t.stack.retryStalled()).toBe(false);
+    expect(hints(t)[1]).toEqual([i18n('stack_pttNotFollowingReopen'), STACK_NOTICE_MS, HINT_ERROR]);
+    expect(t.stack.shownLayer()).toBeTruthy();
+    t.stack.backDuringHandoff();
+    expect(t.stack.shownLayer()).toBe(t.layers.A);
+  });
+
+  test('an article kept apart because a step failed logs the reason as a bug', () => {
+    const t = reading();
+    t.core.debugRecorder = { log: vi.fn() };
+    t.openCode('B');
+    keepsApart(t, { post: TO_B, failed: undefined, reason: 'thread-jump: timeout' });
+    expect(t.core.debugRecorder.log).toHaveBeenCalledWith('bug', expect.objectContaining({ source: 'stackHandoff', reason: 'lost' }));
+    expect(t.core.debugRecorder.log.mock.calls.find(([tag]) => tag === 'bug')[1]).toMatchObject({ cause: 'thread-jump: timeout' });
+    expect(hints(t)[0][2]).toBe(HINT_ERROR);
+  });
+
+  // The connection closes while the reader is on an article whose code is not
+  // known yet, whichever way it was opened.
+  const ways = { 'from its list': () => {}, 'by its code': t => t.openCode('B') };
+  test.each(Object.entries(ways))('a connection that closes on an article opened %s, its code not known, keeps it and the pages below', (name, open) => {
+    const t = reading();
+    open(t);
+    const below = t.ids().slice(0, -1);
+    const layer = layerOf();
+    t.stack.captureArticle = () => ({ ...t.stack.articleShown(), layer });
+    const present = vi.fn();
+    expect(t.stack.keepCurrent({ present, follow: vi.fn(), reveal: vi.fn(), finish: vi.fn() })).toBe(true);
+    expect(t.stack.keptOffline()).toBe(true);
+    expect(t.stack.shownLayer()).toBe(layer);
+    expect(hints(t)).toEqual([]);
+    t.stack.reconnected();
+    const reopen = [i18n('stack_pttNotFollowingReopen'), STACK_NOTICE_MS, HINT_ERROR];
+    expect(hints(t)).toEqual([reopen]);
+    // A refresh says so again, and sends nothing.
+    expect(t.stack.retryStalled()).toBe(false);
+    expect(hints(t)).toEqual([reopen, reopen]);
+    expect(t.core.aidNavigation.startBring).not.toHaveBeenCalled();
+    for (const id of below.reverse()) {
+      t.stack.backDuringHandoff();
+      expect(t.stack.shownLayer()).toBe(t.layers[id === PAGE.ARTICLE_LIST ? 'list' : id]);
+    }
+  });
+
+  test.each([['a mail', MAIL_LIST_KEY], ['a digest item', gemListKeyOfRow('【精華文章】  ◆ [文摘]            看板《Test》')]])('a connection that closes on %s, which has no code to come, is left to reconnect resume', (name, board) => {
+    const t = reading();
+    t.stack.stack.pages[0] = { ...t.stack.stack.pages[0], board };
+    const layer = layerOf();
+    t.stack.captureArticle = () => ({ ...t.stack.articleShown(), layer });
+    expect(t.stack.keepCurrent({ present: vi.fn(), follow: vi.fn(), reveal: vi.fn(), finish: vi.fn() })).toBe(false);
+    expect(layer.destroy).toHaveBeenCalled();
+    expect(t.ids()).toEqual([PAGE.ARTICLE_LIST, 'A']);
+  });
+
+  test('a connection that closes during a move keeps the article it started from, whatever PTT shows', () => {
+    const t = reading();
+    t.openCode('B');
+    const layer = layerOf();
+    const left = { ...t.stack.articleShown(), layer };
+    t.stack.leavingInPlace();
+    t.core.threadJump.active = true;
+    t.core.buf.pageState = 2;
+    expect(t.stack.keepCurrent({ left, present: vi.fn(), follow: vi.fn(), reveal: vi.fn(), finish: vi.fn() })).toBe(true);
+    expect(t.stack.shownLayer()).toBe(layer);
+    expect(t.ids()).toEqual([PAGE.ARTICLE_LIST, 'A', 'B', 'B']);
+  });
+
+  test('a connection that closes during a Back to an article whose code is not known keeps that article', () => {
+    const t = reading();
+    t.openCode('B');
+    t.stack.stack.pages[1] = { ...t.stack.stack.pages[1], address: null };
+    t.stack.begin({ level: PAGE.ARTICLE, send: () => true, follow: vi.fn(), reveal: vi.fn(), finish: vi.fn(), cancel: vi.fn() });
+    expect(t.stack.awaitConnection()).toBe(true);
+    expect(t.stack.shownLayer()).toBe(t.layers.A);
+  });
+
+  // The home dashboard asks whether a page of the stack, other than the main
+  // view, is shown while PTT is not on it, and is told to look again when that
+  // ends (HomeDashboard._judge).
+  describe('a kept page over PTT\'s main menu', () => {
+    // An article opened over the dashboard, its code unknown, kept over a
+    // reconnect; PTT rests on its main menu.
+    const keptOverHome = () => {
+      const t = reading();
+      const recheck = vi.fn(() => asked.push(t.stack.keepsPageOverMain));
+      const asked = [];
+      const home = layerOf();
+      t.core.homeDashboard = { recheck };
+      t.stack.stack = { pages: [{ kind: PAGE.HOME, board: 'Test', layer: true, address: { kind: 'home' } }, t.stack.stack.pages[1]] };
+      t.stack.captured = [{ kind: PAGE.HOME, layer: home, title: 'home' }];
+      const layer = layerOf();
+      t.stack.captureArticle = () => ({ ...t.stack.articleShown(), layer });
+      t.stack.keepCurrent({ present: vi.fn(), follow: vi.fn(), reveal: vi.fn(), finish: vi.fn() });
+      t.stack.reconnected();
+      t.core.buf.pageState = 1;
+      return { ...t, home, layer, recheck, asked };
+    };
+
+    test('no page is kept while PTT is on the page shown', () => {
+      const t = reading();
+      expect(t.stack.keepsPageOverMain).toBe(false);
+      t.openCode('B');
+      expect(t.stack.keepsPageOverMain).toBe(false);
+    });
+
+    test('a Back to a page below that PTT is brought to', () => {
+      const t = reading();
+      t.core.homeDashboard = { recheck: vi.fn() };
+      t.openCode('B');
+      keepsApart(t);
+      expect(t.stack.keepsPageOverMain).toBe(true);
+      t.stack.backDuringHandoff();
+      // On its way, and there.
+      t.show('A');
+      t.stack.handoff.resume();
+      expect(t.stack.keepsPageOverMain).toBe(false);
+    });
+
+    test('a Back with the dashboard right below', () => {
+      const t = keptOverHome();
+      expect(t.stack.keepsPageOverMain).toBe(true);
+      expect(t.recheck).not.toHaveBeenCalled();
+      t.stack.backDuringHandoff();
+      expect(t.stack.shownLayer()).toBe(t.home);
+      expect(t.asked).toEqual([false]);
+    });
+
+    test('a Back with nothing below', () => {
+      const t = keptOverHome();
+      t.stack.stack.pages.shift();
+      t.stack.captured.shift();
+      t.stack.backDuringHandoff();
+      expect(t.stack.shownLayer()).toBe(null);
+      expect(t.asked).toEqual([false]);
+    });
+
+    test('something else opened from the page', () => {
+      const t = keptOverHome();
+      t.stack.handoff.final = true;
+      t.stack.handoff.end('unexpected');
+      expect(t.asked).toEqual([false]);
+    });
+
+    test('a second disconnect keeps the page, and the dashboard away after the next login too', () => {
+      const t = keptOverHome();
+      expect(t.stack.awaitConnection()).toBe(true);
+      expect(t.stack.keepsPageOverMain).toBe(true);
+      t.stack.reconnected();
+      expect(t.stack.keepsPageOverMain).toBe(true);
+      expect(t.recheck).not.toHaveBeenCalled();
+    });
+
+    test('a logout', () => {
+      const t = keptOverHome();
+      t.core.conn.isConnected = false;
+      t.stack.disconnected();
+      expect(t.stack.keepsPageOverMain).toBe(false);
+      // Nothing to look at until the next login settles.
+      expect(t.recheck).not.toHaveBeenCalled();
+    });
   });
 });

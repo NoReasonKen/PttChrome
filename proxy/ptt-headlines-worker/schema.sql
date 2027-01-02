@@ -42,8 +42,7 @@ CREATE TABLE IF NOT EXISTS headline (
   items TEXT NOT NULL
 );
 
--- 各板每輪在 hotboards.html 的人氣（core.js hot；只記人氣 ≥ 50 的板），留 24 小時（publish 時刪更舊的）。
--- 頭條大小看 24 小時內的最高人氣，hotboards.html 失敗時也靠它決定這一輪處理哪些板。
+-- 名單上各板每輪在 hotboards.html 的人氣（core.js hot），留 24 小時（publish 時刪更舊的）。頭條大小看 24 小時內的最高人氣。
 -- WITHOUT ROWID：列很小，插入一列只算 1 列寫入。
 CREATE TABLE IF NOT EXISTS popularity (
   board TEXT NOT NULL,
@@ -74,3 +73,38 @@ CREATE TABLE IF NOT EXISTS history_jptt (
   v TEXT NOT NULL,
   PRIMARY KEY (round, part)
 ) WITHOUT ROWID;
+
+-- 處理哪些板：固定名單。until 是 null ⇒ 在名單上；有值 ⇒ 什麼時候移除的（API 的 retired）。回來的板 until 變回 null。
+-- title：移除時的看板標題（名單上的板看 headline 的）。每月第一輪自動檢討（core.js review），結果寫在 review 表。
+CREATE TABLE IF NOT EXISTS board_set (
+  board TEXT PRIMARY KEY,
+  title TEXT,
+  since INTEGER NOT NULL,
+  until INTEGER
+) WITHOUT ROWID;
+
+-- 第一次建表時放進去的名單（#613）。表裡已經有板就不做，重跑不會蓋掉檢討的結果。
+INSERT INTO board_set (board, since) SELECT value, unixepoch() FROM json_each('["Gossiping", "C_Chat", "Stock", "NBA", "Baseball", "HatePolitics", "Lifeismoney", "BaseballXXXX", "LoL", "movie",
+  "car", "japanavgirls", "PC_Shopping", "Beauty", "home-sale", "Steam", "MobileComm", "basketballTW", "creditcard", "Marginalman",
+  "HardwareSale", "KoreaStar", "SportLottery", "sex", "KoreaDrama", "Military", "Japan_Travel", "Tech_Job", "AC_In", "PlayStation",
+  "MacShop", "Gamesale", "Bank_Service", "Japandrama", "iOS", "mobilesales", "Tainan", "CFantasy", "NSwitch", "AI"]')
+ WHERE NOT EXISTS (SELECT 1 FROM board_set);
+
+-- 每天（台灣時間）一列：hotboards.html 上每一板當天的最高人氣（peaks：{ 板: 人氣 }，不在名單上的也記），
+-- 和那天有幾輪讀到列表（rounds；last ＝最後算進去的那輪）。每月檢討用，不刪（一年約 1 MB）。
+CREATE TABLE IF NOT EXISTS popularity_day (
+  day TEXT PRIMARY KEY,
+  rounds INTEGER NOT NULL,
+  last INTEGER NOT NULL,
+  peaks TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- 第一次建表時用每輪紀錄補前面的日子。每輪紀錄只有那輪處理的板，人氣 ≥ 50 的一定在裡面；不在列表上的板記的是最後一次的人氣。
+INSERT INTO popularity_day (day, rounds, last, peaks)
+WITH r AS (SELECT date(round + 28800, 'unixepoch') AS day, count(*) AS rounds, max(round) AS last FROM (SELECT DISTINCT round FROM history) GROUP BY 1),
+     p AS (SELECT date(round + 28800, 'unixepoch') AS day, board, max(json_extract(v, '$.n')) AS top FROM history GROUP BY 1, 2)
+SELECT r.day, r.rounds, r.last, json_group_object(p.board, p.top) FROM r JOIN p ON p.day = r.day
+ WHERE NOT EXISTS (SELECT 1 FROM popularity_day) GROUP BY r.day;
+
+-- 每月檢討的結果，一個月一列（core.js reviewBoards；/api/review 給最近的一列）。有那個月的列 ⇒ 那個月不再檢討。
+CREATE TABLE IF NOT EXISTS review (month TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;

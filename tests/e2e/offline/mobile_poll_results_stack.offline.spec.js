@@ -13,6 +13,7 @@ const {
   watchFrames, framesSeen, swipePage, tapListCard, guardHits, tapCode, articleShown, backShowsPage
 } = require('../helpers/poll_page');
 const { openSearchField } = require('../helpers/search_sheet');
+const { revealArticleDrawer } = require('../helpers/article_gestures');
 
 const keysSince = async (page, mark) => (await sendsSince(page, mark)).map(bytes => bytes.replace(/\f/g, '')).filter(Boolean);
 async function start(page, more) {
@@ -30,6 +31,44 @@ async function readToEnd(page) {
 }
 
 test.describe('the poll results under other pages', () => {
+  test('a code, then the next article of its thread, then nothing later: Back shows the page, then the list; no next-article card on the way', async ({ page }) => {
+    await start(page, { other: { titles: { 7: '[問題] Trip', 9: 'Re: [問題] Trip' } } });
+    const list = await listPlace(page);
+    await openFromMore(page);
+    await pageShown(page);
+    await readWhole(page);
+    const nextInThread = async () => {
+      await revealArticleDrawer(page);
+      await page.locator('[data-article-shortcut="]"]').tap();
+    };
+    for (const last of [false, true]) {
+      await tapCode(page, 1);
+      await articleShown(page, `${OTHER} 7`);
+      await expect(page.locator('#nextArticleCard')).toBeHidden();
+      await nextInThread();
+      await articleShown(page, `${OTHER} 9`);
+      await expect(page.locator('#nextArticleCard')).toBeHidden();
+      if (last) {
+        await nextInThread();
+        await expect.poll(async () => (await recordedHints(page)).at(-1)).toBe(await page.evaluate(() => window.__i18n('threadJump_noLater')));
+        await quiet(page);
+      }
+      await watchFrames(page);
+      await holdPtt(page);
+      await androidBack(page);
+      await expect.poll(async () => (await framesSeen(page)).at(-1)).toBe('pollLayer');
+      expect((await framesSeen(page)).filter(kind => !/^(article|pollLayer)/.test(kind))).toEqual([]);
+      await releasePtt(page);
+      await settled(page);
+      await quiet(page);
+      await pageShown(page);
+    }
+    await androidBack(page);
+    await settled(page);
+    await articleListQuiet(page);
+    expect(await listPlace(page)).toEqual(list);
+  });
+
   test('a code opens its article over the page; Back shows the page, then the list with no key; a row opens from there', async ({ page }) => {
     await start(page);
     const list = await listPlace(page);

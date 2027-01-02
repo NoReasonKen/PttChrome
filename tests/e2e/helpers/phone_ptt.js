@@ -45,12 +45,19 @@
 // - Articles: one page each; ← goes back to the list they were opened from
 //   (the results stay), Q shows the article's info box. `boards[name]
 //   .comments` gives an article comment rows: { [id]: [text] }, where
-//   {aid:N} stands for `#<AID of article N> (<board>)`.
+//   {aid:N} stands for `#<AID of article N> (<board>)`, {aid:N@Other} for one of the
+//   board Other.
 //   `.long` makes an article of several pages, { [id]: lines }: PgDn and PgUp
 //   overlap by a line, End, Home and `:N` Enter go to a line, and a key that
 //   moves nothing gets no answer (pmore.c; helpers/pmore_sim.js holds the rules,
 //   here without wrapped lines and with a goto drawn once). Its
 //   line n says `Line n of article <id>`.
+//   `[`, `]` and `=` in an article, or on the list, go to the article of its
+//   thread (titles that differ by 「Re: 」 alone; `boards[name].titles`, { [id]:
+//   title }), `b` and `f` in an article to the row above or below
+//   (helpers/article_moves.js): `]` and `f` with none go back to the list, the
+//   others read the same article again. `S` on the list narrows it to the
+//   thread, as a title search.
 //   `.headerTitles` gives an article a header title that differs from its
 //   list title, { [id]: title } (bbs.c#edit_title, `T`, changes only the
 //   list's).
@@ -116,6 +123,7 @@ const { installPttAnswer } = require('./ptt_answer');
 const { MAIN_MENU, ART, FIRST_ITEM_ROW } = require('./main_menu');
 const { installPollPager } = require('./poll_pager');
 const { installEntryScreen } = require('./entry_screen');
+const { installArticleMoves } = require('./article_moves');
 const { ITEMS: HELP_ITEMS } = require('./help_menu');
 
 // The owner's phone: CSS viewport 411×840 at device pixel ratio 2.625 (the
@@ -236,7 +244,7 @@ function pttModel(opts) {
       headerTitles: opts.boards?.[name]?.headerTitles || {}, long: opts.boards?.[name]?.long || {}, movies: opts.boards?.[name]?.movies || [] };
     board.make = () => {
       const n = board.nextId++;
-      return { id: n, author: AUTHORS[n % AUTHORS.length], title: `[閒聊] ${name} topic ${n}`, date: `${1 + (n % 12)}/${String(1 + (n % 28)).padStart(2, '0')}`, mark: '+' };
+      return { id: n, author: AUTHORS[n % AUTHORS.length], title: opts.boards?.[name]?.titles?.[n] ?? `[閒聊] ${name} topic ${n}`, date: `${1 + (n % 12)}/${String(1 + (n % 28)).padStart(2, '0')}`, mark: '+' };
     };
     for (let i = 0; i < size; i++) board.articles.push(board.make());
     // ★ rows (置底文, bbs.c#readdoent): listed after the newest article, with
@@ -268,11 +276,14 @@ function pttModel(opts) {
     board.words = [];
     if (article) board.cursor = board.articles.indexOf(article) + 1;
   };
-  const commentRow = (board, text) => text.replace(/\{aid:(\d+)\}/g, (m, n) => `#${aidOf(board, board.articles[n - 1])} (${board.name})`)
+  const commentRow = (board, text) => text.replace(/\{aid:(\d+)(?:@(\w+))?\}/g, (m, n, other) => {
+    const of = other ? boardOf(other) : board;
+    return `#${aidOf(of, of.articles[n - 1])} (${of.name})`;
+  })
     .padEnd(60) + ' 01/05 10:30';
   const READ = { '+': ' ', '~': ' ', M: 'm' };
   const listRow = (a, num, selected) => {
-    const text = `${a.pinned ? '    ★ ' : String(num).padStart(7)} ${a.tagged ? 'D' : a.mark}${'  '}${a.date.padStart(5)} ${a.author.padEnd(13)}□ ${a.title}`;
+    const text = `${a.pinned ? '    ★ ' : String(num).padStart(7)} ${a.tagged ? 'D' : a.mark}${'  '}${a.date.padStart(5)} ${a.author.padEnd(13)}${a.title.startsWith('Re: ') ? 'R: ' + a.title.slice(4) : '□ ' + a.title}`;
     return selected ? '>' + text.slice(1) : text;
   };
   const screen = (rows, cursorAt, inverse) => {
@@ -320,7 +331,7 @@ function pttModel(opts) {
     const rows = {};
     for (let n = articleTop; n <= last; n++) rows[n - articleTop] = head[n] ?? (n > 5 ? `Line ${n} of article ${a.id}` : '');
     const pages = Math.ceil(total / (BODY - 1));
-    rows[BODY] = `  瀏覽 第 ${Math.min(pages, Math.ceil(last / (BODY - 1)))}/${pages} 頁 (${String(Math.floor(last * 100 / total)).padStart(3)}%)  目前顯示: 第 ${String(articleTop).padStart(2, '0')}~${last} 行  (h)說明(←)離開 `;
+    rows[BODY] = `  瀏覽 第 ${Math.min(pages, Math.ceil(last / (BODY - 1)))}/${pages} 頁 (${String(Math.floor(last * 100 / total)).padStart(3)}%)  目前顯示: 第 ${String(articleTop).padStart(2, '0')}~${last} 行  (y)回應(h)說明(←)離開 `;
     if (state.info) infoBox(rows);
     return screen(rows, [rowsNow(), state.info ? 1 : 80], []);
   };
@@ -977,6 +988,15 @@ function pttModel(opts) {
     const aid = '#' + aidOf(of, of.articles[n - 1]);
     return other ? `${aid} (${other})` : aid;
   }));
+  // Enter on the list's article at the cursor.
+  const openAtCursor = board => {
+    state.open = listOf(board)[board.cursor - 1];
+    state.open.mark = READ[state.open.mark] ?? state.open.mark;
+    state.surface = 'article';
+    state.articleTop = 1;
+    state.movie = board.movies.includes(state.open.id) ? 'asking' : null;
+  };
+  const moveFrom = (board, title, key) => window.__articleMove(listOf(board).map(a => a.title), board.cursor, title, key);
   const onArticleList = token => {
     const board = state.board;
     const articles = listOf(board);
@@ -1039,13 +1059,12 @@ function pttModel(opts) {
       const a = articles[board.cursor - 1];
       a.tagged = !a.tagged;
       board.cursor = Math.min(last, board.cursor + 1);
-    } else if (token === '\r' || token === RIGHT || token === 'r') {
-      state.open = articles[board.cursor - 1];
-      state.open.mark = READ[state.open.mark] ?? state.open.mark;
-      state.surface = 'article';
-      state.articleTop = 1;
-      state.movie = board.movies.includes(state.open.id) ? 'asking' : null;
-    } else if (token === LEFT || token === 'q') {
+    } else if (token === 'S') {
+      board.words = [...board.words, window.__threadSubject(articles[board.cursor - 1].title).toLowerCase()];
+      board.cursor = listOf(board).length;
+    } else if (['[', ']', '='].includes(token)) board.cursor = moveFrom(board, articles[board.cursor - 1].title, token);
+    else if (token === '\r' || token === RIGHT || token === 'r') openAtCursor(board);
+    else if (token === LEFT || token === 'q') {
       state.surface = state.boardFrom;
       if (state.surface === 'boardList') reorder(top());
     } else if (token === '\x1b[5~') board.cursor = Math.max(1, board.cursor - articlePage());
@@ -1096,7 +1115,14 @@ function pttModel(opts) {
         else if (/^s\w+\r$/.test(token)) reselect(token, state.open);
         // more.c: the pager ends first, so a cancel lands on the list.
         else if (token === 's') askBoard('articleList');
-        else if (longLines()) pageLong(token);
+        else if (['[', ']', '=', 'b', 'f'].includes(token)) {
+          const to = moveFrom(state.board, state.open.title, token);
+          if (to === state.board.cursor && (token === ']' || token === 'f')) state.surface = 'articleList';
+          else {
+            state.board.cursor = to;
+            openAtCursor(state.board);
+          }
+        } else if (longLines()) pageLong(token);
         return;
       case 'markReadPrompt': {
         if (token !== '\r') return void (state.typed += token);
@@ -1345,6 +1371,7 @@ async function bootPhonePtt(page, {
   await installPttAnswer(page);
   await installPollPager(page);
   await installEntryScreen(page);
+  await installArticleMoves(page);
   const menu = home && {
     title: MAIN_MENU.title, art: ART, items: MAIN_MENU.items, cursor: MAIN_MENU.cursor,
     status: MAIN_MENU.status, right: MAIN_MENU.right, firstRow: FIRST_ITEM_ROW
@@ -1399,7 +1426,7 @@ const pttWhere = page => page.evaluate(() => {
 async function reconnectPhonePtt(page, whileDown = null) {
   await page.evaluate(() => window.__stubWS.close());
   await whileDown?.();
-  await page.locator('#reactAlert button', { hasText: 'Reconnect' }).tap();
+  await page.locator('#reactAlert button', { hasText: /Reconnect|重新連線/ }).tap();
   await waitConnected(page);
   await page.evaluate(() => window.__phonePtt.newSession());
 }
@@ -2024,7 +2051,7 @@ module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, ON_TOP, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
   setLatency, setSerial, setDelivery, firstArrival, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
-  readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
+  readerSees, leftPageGone, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, swipeUntil, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,
   homeQuiet, pageSees, homeSees, tapCardPart, tapAt, flingFast, androidScrollWrites, droppedScrollWrites, swipeBack

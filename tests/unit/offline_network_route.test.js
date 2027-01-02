@@ -5,6 +5,7 @@
 // flake：整檔跑時同一圖床被打好幾輪 → 變慢/限流 → `waitForSelector`（預設
 // state:'visible'，而 FallbackImage 在 onLoad 前是 display:none）等不到 → 紅。
 // 修法是把外部請求全部改由本地 fixture 回應；這裡鎖分類規則不被改歪。
+import { HEADLINES_URL } from "../../src/js/headlines";
 import { classifyOfflineRequest } from "../../tests/e2e/helpers/replay.js";
 
 describe("離線重放：外部請求分類", () => {
@@ -88,6 +89,8 @@ describe("離線重放：外部請求分類", () => {
       "https://www.youtube.com/embed/1m2KVNX4DhI",
       "https://clips.twitch.tv/embed?clip=x&parent=localhost",
       "https://reurl.cc/539ZDv",
+      // The headline service (#597): a spec that needs a list routes its own answer.
+      HEADLINES_URL,
     ]) {
       expect(classifyOfflineRequest(u)).toBe("blocked");
     }

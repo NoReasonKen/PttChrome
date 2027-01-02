@@ -117,10 +117,11 @@ export function isProjectRun(run) {
 // **不進結論**（只從 isProjectRun 排除不夠：結論看的是全部 run，CodeQL 的紅仍要算）。
 //   - nightly 壓力測試（flaky-hunt.yml）跑在 dev 當下的 head sha 上，答「有沒有 flaky」；
 //   - upstream pttbbs 畫面檢查（ptt-src-screens.yml）的 schedule／dispatch 答「upstream 有沒有
-//     改到讓我們判錯」；只有 PR 觸發的那次（改了這套東西本身）算這次的 CI。
+//     改到讓我們判錯」；只有 PR 觸發的那次（改了這套東西本身）算這次的 CI；
+//   - 頭條看板的每月檢討通知（headline-review.yml）只把服務的結果寫成 issue，不驗 code。
 export function isSideRun(run) {
   const p = String((run && run.path) || "");
-  if (/(^|\/)flaky-hunt\.yml$/.test(p)) return true;
+  if (/(^|\/)(flaky-hunt|headline-review)\.yml$/.test(p)) return true;
   if (/(^|\/)ptt-src-screens\.yml$/.test(p) && run.event !== "pull_request") return true;
   return false;
 }

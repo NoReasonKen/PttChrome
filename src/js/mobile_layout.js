@@ -223,6 +223,15 @@ export function normalizeMobileFontPx(v) {
   return Math.min(MOBILE_FONT_PX_MAX, Math.max(MOBILE_FONT_PX_MIN, even));
 }
 
+// The size of plain text on a page that is laid out by it rather than by PTT's grid (the
+// headline page), from the reader's settings alone: the phone's font size, the desktop's
+// when it is a fixed one. A desktop that fits the grid to the window has no font size of
+// the reader's choice.
+export function readerFontPx({ mobile, mobileFontPx, termSizeMode, fontSize }) {
+  if (mobile) return normalizeMobileFontPx(mobileFontPx);
+  return termSizeMode === 'fixed-font-size' && fontSize > 0 ? fontSize : MOBILE_ROW_FONT_PX;
+}
+
 // 手機模式的終端機幾何。**無視 termSizeMode**（那組 pref 會跨裝置同步，桌機的
 // fixed-font-size 20px ＝ 800px 寬，手機必定被切）。
 //   rows：calcTermSize（欄數恆 80、列數夾在 24..100，見 term_size.js 的 LOCKED）

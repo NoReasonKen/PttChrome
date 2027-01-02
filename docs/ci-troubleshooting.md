@@ -26,6 +26,10 @@ possible secret representation.
   全綠但畫面與 repo 的 fixture 不同 ⇒ 低優先 issue「PTT 原始碼畫面有變動」（更新 fixture 即可）。
   只有 PR 觸發的 run 算進 `yarn ci:status`（schedule／dispatch 的 run 與 flaky hunt 同為 `isSideRun`，連結論都不進）；
   有 paths 過濾 ⇒ 不可加進 required checks。完整說明見 `docs/ptt-src-screens.md`。
+- **`Headline Board Review`（`.github/workflows/headline-review.yml`）**：每月 1–7 日每天兩次（UTC 01:23、05:47；排程會延遲也可能被丟），讀頭條服務
+  上個月的檢討結果、開一個通知 issue（label `headline-boards`，一個月一個，body 的 marker 去重）。檢討和改名單都是服務自己做的，run 紅了
+  只代表 issue 沒開成（`gh` 或腳本壞了），下一次排程會再試；服務沒有回應不會紅，3 日起開「還沒有結果」的 issue。手動在 dev 上 dispatch 也可以，
+  寫過的月份不會重複寫。`isSideRun`，不算進 `yarn ci:status`。規則見 `docs/ptt-headlines.md`「看板名單」。
 - **deploy job 偶發 `actions/deploy-pages@v5` timeout**：Pages 服務端卡在 `deployment_in_progress`，輪詢約 76s 後 `##[error]Timeout reached, aborting!` 並取消部署 → **測試/build 全綠但 run 紅、站台停在舊 commit**。屬 Pages 基礎設施問題，非本專案 code。判準：該 run 只有 `deploy` 一個 job 紅、`test-*`／`build` 全綠。處置：重跑失敗 job（`POST /repos/{o}/{r}/actions/runs/{id}/rerun-failed-jobs`；`ci:status --rerun-failed` 目前只認 integration flaky，不會自動重跑它）。**事後必須確認 `github-pages` 環境最新一筆 deployment 的 sha 是本次 commit 且 state=success**，否則站台仍是舊版。
 - **Android e2e 分組 job 卡在模擬器關閉、撐到 job 時限被取消**（`test-e2e-android-group`，30 分鐘）：log 最後是 `Terminate Emulator` 的 `OK: killing emulator, bye bye`，之前測試全過（`8 passed`），之後沒有任何輸出直到 `The job has exceeded the maximum execution time`；`test-e2e-android` 因此紅、**Pages deploy 被跳過**（站台停在舊 commit）。屬 runner／模擬器基礎設施問題，非被測 code：`ReactiveCircus/android-emulator-runner` 在 script 結束後才下 `adb emu kill`，模擬器沒退出時 step 會一直等。現在 script 最後自己呼叫 `scripts/stop-android-emulator.sh`（`emu kill` 限時 20 秒、30 秒內沒退出就 SIGKILL，並保留測試的 exit code），所以測試失敗仍然紅、只有關閉有時限，action 的 teardown 不再有東西可等（`test.yml` 與 `flaky-hunt.yml` 同步）。處置：若仍出現，重跑失敗 job（同上方 deploy 條目的 `rerun-failed-jobs`），**事後確認 `github-pages` 環境最新一筆 deployment 的 sha 是本次 commit 且 state=success**。
 - **e2e job 紅在「裝瀏覽器」而不是測試**：`npx playwright install --with-deps` 會先跑 `apt-get update`，

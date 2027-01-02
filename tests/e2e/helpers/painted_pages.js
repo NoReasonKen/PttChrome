@@ -19,7 +19,7 @@ async function watchPages(page) {
     // The lower page while the page over it slides: inert, so a hit test
     // passes it by, though the reader sees it.
     const lower = () => {
-      const layer = document.querySelector('[data-stack-layer]:not([data-stack-parked])');
+      const layer = document.querySelector('[data-stack-layer]:not([data-stack-parked]):not(.mainViewTabs)');
       const kind = layer?.getAttribute('data-stack-layer');
       if (!kind) return 'blank';
       if (kind === 'home') return homeIn(layer);
@@ -27,7 +27,7 @@ async function watchPages(page) {
     };
     const shown = () => {
       const home = window.__homeSees();
-      if (home) return homeIn(document.querySelector(home.layer === 'live' ? '#homeDashboard' : '[data-stack-layer="home"]'));
+      if (home) return homeIn(document.querySelector(home.layer === 'live' ? '#homeDashboard' : '[data-stack-layer="home"][data-main-view-page="home"]'));
       const sees = window.__readerSees();
       if (!sees.page) return document.querySelector('[data-command-palette], [data-sheet]') ? 'sheet' : lower();
       if (sees.blank) return 'loading';

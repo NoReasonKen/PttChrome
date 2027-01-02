@@ -87,6 +87,15 @@ export class NavigationStack {
     this.firstInThread = false;
     // The current page's address when the connection closed (currentAddress).
     this.closedAddress = null;
+    // The reader's key for another article in place of the one shown went out
+    // (leavingInPlace), and PTT has not shown it yet.
+    this.inPlace = false;
+    // How the article being opened is opened (articleOpened), until PTT shows
+    // it, or null.
+    this.opensByCode = null;
+    // The identities of the articles opened by their code, for when the stack
+    // that records it on their page is gone (`byCode`).
+    this.codeOpened = new Set();
   }
 
   _top() {
@@ -103,10 +112,26 @@ export class NavigationStack {
     const layer = render();
     const ms = performance.now() - t;
     if (!layer) return;
+    this.pending = this._pageLeft(kind, board, layer, id);
+    this._diagCost(kind, layer.el, ms, this.pending);
+  }
+
+  // A page shown now, with what its reveal shows of it.
+  _pageLeft(kind, board, layer, id) {
     const title = document.querySelector('#mobileAppBar .mobileAppBarTitle')?.textContent || board;
     const toolbar = this.core._screenContext;
-    this.pending = { kind, board, id, layer, appBar: toolbar?.appBar, toolbar, title };
-    this._diagCost(kind, layer.el, ms, this.pending);
+    return { kind, board, id, layer, appBar: toolbar?.appBar, toolbar, title };
+  }
+
+  // The article shown, for a route of its own that covers it and may leave it
+  // on screen (keepApart, keepCurrent): the cover becomes its `layer` then.
+  // Null where no live layer is kept.
+  articleShown() {
+    const page = this._articlePage();
+    if (!this.core.mobile || !page.id || !easyReadingOn(readValuesWithDefault())) return null;
+    const left = this._pageLeft(PAGE.ARTICLE, page.board, null, page.id);
+    if (page.aid) this.notePost(left, { board: page.board, aid: page.aid });
+    return left;
   }
 
   // A debug recording keeps what each live layer costs on the device (#48):
@@ -602,16 +627,28 @@ export class NavigationStack {
   // a page PTT did not follow. What the reader does next brings PTT back to it
   // by its address or its route (Handoff.lost), and so does a Back to each page
   // below. The other options are begin's. Returns whether it stays.
-  keepLost(captured, { present, notice, follow, reveal, finish, hint, cover }) {
-    const core = this.core;
+  keepLost(captured, options) {
     if (!captured?.layer || this.pending !== captured || this.handoff) return false;
     // None of its rows was read.
     captured.layer.notOpened?.();
-    // The page the open was going to: a stand-in that goes when the handoff ends.
-    const left = { kind: PAGE.ARTICLE_LIST, board: captured.board, jumped: true, kept: true };
     // A board list's route lands on it as on a page a jump left (landRoute).
     if (captured.listRoute) captured.jumpBack = captured.listRoute;
     else if (captured.noRoute || captured.kind === PAGE.BOARD_LIST) captured.jumpBack = NO_ROUTE_BACK;
+    return this.keepApart(captured, options);
+  }
+
+  // PTT went on from `captured`, the page shown, and the reader did not
+  // (#495, #587): the page stays in its own place, kept apart from PTT, with
+  // the message of `notice`. What the reader does next brings PTT back to it
+  // first. `failed`, `reason`: Handoff.lost. The other options are begin's.
+  // Returns whether it stays.
+  keepApart(captured, { present, notice, failed, reason, follow, reveal, finish, hint, cover }) {
+    const core = this.core;
+    if (!captured?.layer || this.handoff) return false;
+    if (this.pending !== captured) this.dropPending();
+    this.pending = captured;
+    // The page PTT went on to: a stand-in that goes when the handoff ends.
+    const left = { kind: PAGE.ARTICLE_LIST, board: captured.board, jumped: true, kept: true };
     this._enter(left, pending => pending === captured);
     this._markRouted();
     const revealed = this._revealIn(this.stack);
@@ -624,7 +661,7 @@ export class NavigationStack {
       level: left.kind, board: revealedListBoard(revealed) || captured.board, left: left.board,
       end: how => this.handoff === h && this._end(how), follow, reveal, finish, hint, cover
     });
-    h.start(() => h.lost(notice));
+    h.start(() => h.lost(notice, { failed, reason }));
     core.commentBar?.refresh();
     return true;
   }
@@ -730,6 +767,8 @@ export class NavigationStack {
   _enter(page, opensFrom, { abandoned = false } = {}) {
     const pending = this.pending;
     this.pending = null;
+    this.inPlace = false;
+    this._keepRecord();
     if (!pending || !opensFrom(pending)) {
       pending?.layer?.destroy();
       this._discard();
@@ -879,10 +918,56 @@ export class NavigationStack {
   // A page reached some other way than from the current page: the stack keeps
   // only what is still the way back from it (#35).
   _shown(page) {
-    const { stack, kept } = pageShown(this.stack, page);
+    const { stack, kept } = pageShown(this.stack, page, { inPlace: this.inPlace });
     if (stack === this.stack) return;
+    this.inPlace = false;
+    this._keepRecord();
     this._releaseFrom(kept);
     this.stack = stack;
+    // A new stack begins on an article whose own is gone (easy reading turned
+    // off and on, a reconnect).
+    if (!kept && page.kind === PAGE.ARTICLE && this.codeOpened.has(page.id)) this._recordTop(true);
+  }
+
+  // The reader's key for another article in place of the one shown is about to
+  // go out (#587): the pages below it stay under whatever article PTT answers
+  // with. Any other answer, and any run of the app's, ends that (update).
+  leavingInPlace() {
+    this._noteCurrentCode();
+    this.inPlace = true;
+  }
+
+  // ---- How an article was opened (#587) ----
+  // The app opened the article PTT shows: by its code (a code or link in
+  // another page, the jump sheet), or from a row (the next-article card). An
+  // article that takes its place keeps the record (pageShown), and so does the
+  // article itself when its stack is gone (codeOpened).
+  articleOpened({ byCode }) {
+    this.opensByCode = byCode;
+    this.update();
+    this.core.nextArticle?.presentArticle?.();
+  }
+
+  // Whether the article PTT shows was opened by its code. No next-article card
+  // shows on it, and a same-thread move with nothing later stays on it.
+  openedByCode() {
+    if (this.opensByCode) return true;
+    const top = this._top();
+    return top?.kind === PAGE.ARTICLE && !!top.byCode && top.id === this._articlePage().id;
+  }
+
+  _recordTop(byCode) {
+    const pages = this.stack.pages;
+    this.stack = { ...this.stack, pages: [...pages.slice(0, -1), { ...pages[pages.length - 1], byCode }] };
+  }
+
+  // The record of every article stacked, kept before the stack changes.
+  _keepRecord() {
+    for (const page of this.stack.pages) {
+      if (page.kind !== PAGE.ARTICLE || !page.id || page.kept) continue;
+      if (page.byCode) this.codeOpened.add(page.id);
+      else this.codeOpened.delete(page.id);
+    }
   }
 
   // The screen changed: an article reached without being opened from the
@@ -890,6 +975,14 @@ export class NavigationStack {
   update() {
     if (this.handoff) return;
     if (!this.core.conn?.isConnected) return this._discard();
+    // The articles and lists a same-thread move passes are no pages: the one
+    // it lands on is.
+    if (this.core.threadJump?.active) return;
+    const { pageState } = this.core.buf;
+    if (pageState === 1 || pageState === 2) this.opensByCode = null;
+    if (pageState === 1 || pageState === 2 || this.core.aidNavigation?.active) this.inPlace = false;
+    // Opened from a list PTT's own way, an article is told from no other.
+    if (pageState === 2 && !easyReadingOn(readValuesWithDefault())) this.codeOpened.clear();
     // The screens of an open a Back left (#453, OpenOwner) are the open's, an
     // article PTT opens all the same included: no page reached, and nothing
     // read in the list revealed.
@@ -912,6 +1005,10 @@ export class NavigationStack {
       this._enter(page, pending => pending === jumped);
     }
     this._shown(page);
+    if (this.opensByCode !== null) {
+      this._recordTop(this.opensByCode);
+      this.opensByCode = null;
+    }
     const view = this.core.view;
     if (view._articleAuthor) {
       this.article = { id: page.id, author: view._articleAuthor, title: view._articleTitle, time: view._articleTime };
@@ -982,15 +1079,27 @@ export class NavigationStack {
   }
 
   // ---- Kept across a reconnect (#348) ----
+  // Whether the page right below the top, of `address`, is kept over a closed
+  // connection. PTT can be brought back to a page with an address; one without
+  // would stay stalled from the start, where reconnect resume returns to it
+  // (search results are rebuilt). An article whose code is not known yet stays
+  // all the same (#587): the reader goes on reading it, Back shows the pages
+  // below, and what needs PTT says it has to be opened again. A mail and a
+  // digest item have no code to come.
+  _staysOffline(address) {
+    if (address) return true;
+    const [page, below] = this.stack.pages.slice(0, -1).reverse();
+    if (page?.kind !== PAGE.ARTICLE) return false;
+    const list = below?.kind === PAGE.ARTICLE_LIST ? below.board : null;
+    return !isGemListKey(list) && !sameBoard(list, MAIL_LIST_KEY) && !sameBoard(page.board, MAIL_LIST_KEY);
+  }
+
   // The connection closed while a Back shows a live layer: the layer and
   // every one below stay, and once PTT is logged in again it is brought to
   // the page shown (Handoff.awaitConnection). Returns whether they stay.
-  // Only a page PTT can be brought back to is kept: one with no address
-  // would stay stalled from the start, where reconnect resume returns to it
-  // (search results are rebuilt, an article without a code reaches its list).
   awaitConnection() {
     const h = this.handoff;
-    if (!h?.layer || !h.address || h.final) return false;
+    if (!h?.layer || h.final || !this._staysOffline(h.address)) return false;
     this.dropPending();
     h.awaitConnection();
     this._markRouted();
@@ -1002,15 +1111,17 @@ export class NavigationStack {
   // `present(layer, title, appBar)`, with the stack under it, as if Back had
   // revealed it and PTT had not followed yet. The other options are begin's.
   // Covered pages: an article, an article list and a page the app holds
-  // itself, each with its address (see awaitConnection). Returns whether the page is kept.
-  keepCurrent({ present, follow, reveal, finish, hint, cover }) {
+  // itself (_staysOffline). `left`: the page shown where PTT has gone on from
+  // it (articleShown, with its layer). Returns whether the page is kept.
+  keepCurrent({ left = null, present, follow, reveal, finish, hint, cover }) {
     const core = this.core;
     const n = this.stack.pages.length;
     const top = this._top();
     if (this.handoff || !core.mobile || n < 2 || !this.captured.slice(0, n - 1).some(lower => lower?.layer)) return false;
-    const pending = this._captureCurrent(top);
-    if (!pending) return false;
+    const pending = left || this._captureCurrent(top);
+    if (!pending || (left && left.id !== top.id)) return false;
     this.pending = null;
+    this.inPlace = false;
     this.stack = withLayer(this.stack);
     this.captured[n - 1]?.layer?.destroy();
     this.captured[n - 1] = pending;
@@ -1018,7 +1129,7 @@ export class NavigationStack {
     // goes when the handoff ends.
     this.stack = { ...this.stack, pages: [...this.stack.pages, { ...pageOf(top), kept: true }] };
     const revealed = this._revealIn(this.stack);
-    if (!revealed?.page.address) {
+    if (!revealed || !this._staysOffline(revealed.page.address)) {
       this.captured.length = n - 1;
       pending.layer.destroy();
       this.stack = popPage(this.stack).stack;
@@ -1109,6 +1220,8 @@ export class NavigationStack {
   }
 
   _discard() {
+    this.inPlace = false;
+    this._keepRecord();
     this._releaseFrom(0);
     this.stack = createPageStack();
   }
@@ -1296,6 +1409,22 @@ export class NavigationStack {
   // The layer shown is one PTT did not follow (#346).
   get stalledLayer() {
     return !!this.handoff?.stalled && !!this.handoff.layer;
+  }
+
+  // Whether the page shown is one kept while PTT is not on it, other than the main
+  // view: PTT's main menu is not the reader back there then, and the dashboard stays
+  // away (HomeDashboard._judge).
+  get keepsPageOverMain() {
+    return this.stalledLayer && this.handoff.target !== PAGE.HOME;
+  }
+
+  // Runs `change`, which may begin or end that, and has the dashboard look again at
+  // what PTT shows when it did. Returns what `change` returns.
+  _askingMain(change) {
+    const before = this.keepsPageOverMain;
+    const result = change();
+    if (before !== this.keepsPageOverMain && this.core.conn?.isConnected) this.core.homeDashboard?.recheck?.();
+    return result;
   }
 
   // Retries the stalled layer (#347): see Handoff.retry. `run` runs on the
@@ -1488,7 +1617,7 @@ export class NavigationStack {
     h.leaveLayer();
     this.stack = next.stack;
     this.captured.length = Math.min(this.captured.length, this.stack.pages.length - 1);
-    h.backTo(left, next.revealed && this._revealIn(this.stack));
+    this._askingMain(() => h.backTo(left, next.revealed && this._revealIn(this.stack)));
     this.core.commentBar?.refresh();
     return true;
   }
@@ -1560,6 +1689,10 @@ export class NavigationStack {
   // layer PTT did not follow, with every layer below it, until a Back leaves
   // the last of them.
   _end(how) {
+    return this._askingMain(() => this._endHandoff(how));
+  }
+
+  _endHandoff(how) {
     const h = this.handoff;
     if (!h) return;
     if ((how === 'unexpected' || how === 'timeout') && h.canStall()) return h.stall(how);

@@ -26,7 +26,7 @@ const LONG = results(9);
 
 const world = (pollResults = LONG, more = {}) => ({
   ...(more.world?.home ? {} : { board: BOARD, rows: [BOARD, OTHER] }), latency: 60,
-  boards: { [BOARD]: { size: 120, pollResults, ...more.topics }, [OTHER]: { size: 30 } }, ...more.world
+  boards: { [BOARD]: { size: 120, pollResults, ...more.topics }, [OTHER]: { size: 30, ...more.other } }, ...more.world
 });
 
 const bootAtList = (page, pollResults, more) => local.bootAtList(page, world(pollResults, more));

@@ -1760,6 +1760,54 @@
   "home_hint": {
     "message": "按 s 搜尋看板、按 h 看操作說明；其他按鍵在首頁不作用"
   },
+  "headlines_title": {
+    "message": "頭條"
+  },
+  "headlines_loading": {
+    "message": "讀取中"
+  },
+  "headlines_loadingSlow": {
+    "message": "讀取中，頭條服務回應較慢"
+  },
+  "headlines_slow": {
+    "message": "頭條服務回應較慢，仍在等待"
+  },
+  "headlines_failed": {
+    "message": "抓不到頭條，下拉再試"
+  },
+  "headlines_failedDesktop": {
+    "message": "抓不到頭條，按 F5 再試"
+  },
+  "headlines_updateFailed": {
+    "message": "抓不到新的頭條"
+  },
+  "headlines_updating": {
+    "message": "更新中"
+  },
+  "headlines_ofBoard": {
+    "message": "{board} 頭條"
+  },
+  "headlines_none": {
+    "message": "目前沒有頭條"
+  },
+  "headlines_showAll": {
+    "message": "顯示全部 {n} 篇"
+  },
+  "headlines_showFewer": {
+    "message": "隱藏至 {n} 篇"
+  },
+  "headlines_justNow": {
+    "message": "剛剛"
+  },
+  "headlines_minutesAgo": {
+    "message": "{n}分鐘前"
+  },
+  "headlines_hoursAgo": {
+    "message": "{n}小時前"
+  },
+  "headlines_daysAgo": {
+    "message": "{n}天前"
+  },
   "split_collapse": {
     "message": "收起"
   },
@@ -2041,14 +2089,17 @@
   "stack_actionNotRun": { "message": "PTT 尚未就緒，操作未執行" },
   "stack_pttNotFollowing": { "message": "PTT 沒有跟著回到這一頁，重新整理以重試" },
   "stack_pttNotFollowingNoRetry": { "message": "PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
+  "stack_pttNotFollowingReopen": { "message": "PTT 已經不在這篇文章，請返回後重新開啟" },
   "stack_markReadNotRun": { "message": "PTT 尚未就緒，標記已讀未執行" },
   "stack_lostAction": { "message": "剛才的操作未執行" },
   "stack_lostComment": { "message": "推文未送出" },
   "stack_lostMarkRead": { "message": "標記已讀未執行" },
   "stack_pttSilentLost": { "message": "PTT 沒有回應，{0}，重新整理以重試" },
   "stack_pttSilentLostNoRetry": { "message": "PTT 沒有回應，{0}，可繼續返回上一頁" },
+  "stack_pttSilentLostReopen": { "message": "PTT 沒有回應，{0}，請返回後重新開啟這篇文章" },
   "stack_pttNotFollowingLost": { "message": "PTT 沒有跟著回到這一頁，{0}，重新整理以重試" },
   "stack_pttNotFollowingLostNoRetry": { "message": "PTT 沒有跟著回到這一頁，{0}，可繼續返回上一頁" },
+  "stack_pttNotFollowingLostReopen": { "message": "PTT 已經不在這篇文章，{0}，請返回後重新開啟" },
   "mailJump_emptyNoRoute": { "message": "信箱裡沒有信；PTT 沒有跟著回到這一頁，可繼續返回上一頁" },
   "mailJump_emptyNotReturned": { "message": "信箱裡沒有信，PTT 沒有回到這一頁；重新整理會顯示 PTT 目前的頁面" },
   "articleShortcutDrawer_title": {
@@ -2061,6 +2112,7 @@
   "threadJump_busy": { "message": "正在前往同主題文章，請稍候…" },
   "backPause_busy": { "message": "正在返回列表，請稍候…" },
   "threadJump_failed": { "message": "無法前往同主題文章，重新整理以重試。" },
+  "threadJump_noLater": { "message": "這個主題後面沒有文章了" },
   "headerlessReopen_busy": { "message": "正在讀取文章資訊，請稍候…" },
   "headerlessReopen_failed": { "message": "無法讀取文章資訊，重新整理以重試。" },
   "articleResize_busy": { "message": "正在調整閱讀版面，請稍候…" },
@@ -2234,12 +2286,6 @@
   },
   "mobileToolbar_threadFirst": {
     "message": "同主題首篇"
-  },
-  "mobileToolbar_articlePrev": {
-    "message": "前一篇"
-  },
-  "mobileToolbar_articleNext": {
-    "message": "下一篇"
   },
   "mobileToolbar_keys": {
     "message": "按鍵"

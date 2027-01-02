@@ -35,7 +35,8 @@
 // pushes and NEVER pops. Any failure, or any navigation we did not drive
 // (the user pressing ← back to the list, a board switch, a disconnect), clears
 // the WHOLE stack — a stale anchor would send the user somewhere wrong, which
-// is far worse than losing the ability to go back.
+// is far worse than losing the ability to go back. Another article PTT's own
+// key puts in place of the one open keeps it (leftInPlace).
 
 // Anchor for "the article we are leaving right now", picked by priority.
 // Pure function: everything it needs is passed in, so it is unit-testable
@@ -212,6 +213,13 @@ NavHistory.prototype = {
   abort: function() {
     this._pending = null;
     this._stack.length = 0;
+    this._landed = null;
+  },
+
+  // PTT's own key put another article in place of the one open (#587): that
+  // article is not the one a jump landed on, and every anchor still leads to
+  // the page its jump left.
+  leftInPlace: function() {
     this._landed = null;
   },
 

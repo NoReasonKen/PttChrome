@@ -95,6 +95,7 @@ import { ArticleGestures } from './article_gestures';
 import { NavigationStack } from './navigation_stack';
 import { HomeDashboard } from './home_dashboard';
 import { MainView, isMainViewTarget } from './main_view';
+import { installHeadlines } from './headlines_tab';
 import { MessageInbox, isMessageInboxTarget } from './message_inbox';
 import { NewComments } from './new_comments';
 import { SplitReader, isSplitReaderTarget } from './split_reader';
@@ -103,7 +104,7 @@ import { ArticleTools, isArticleToolsTarget } from './article_tools';
 import { NextArticle, isNextArticleTarget } from './next_article';
 import { ShownList } from './shown_list';
 import { CommentBar, isCommentBarTarget } from './comment_bar';
-import { inputModeFor, isListCardBodyTarget, menuCardTargetRow, isMobileEnv, keyboardInset, overlayKeyboardInset, listRowSpan, listViewportGeometry, mobileTermGeometry, mobileRowsHeight, mobileChromeInsets, normalizeMobileFontPx, MOBILE_ROW_FONT_PX } from './mobile_layout';
+import { inputModeFor, isListCardBodyTarget, menuCardTargetRow, isMobileEnv, keyboardInset, overlayKeyboardInset, listRowSpan, listViewportGeometry, mobileTermGeometry, mobileRowsHeight, mobileChromeInsets, normalizeMobileFontPx, readerFontPx, MOBILE_ROW_FONT_PX } from './mobile_layout';
 import { EMPTY_TOOLBAR_CONTEXT, mobileToolbarContext, sameToolbarContext } from './mobile_toolbar';
 import { sameAppBar } from './mobile_app_bar';
 import { BUSY_IDLE, BUSY_SHOW_DELAY_MS, BUSY_TIMEOUT_MS, busyNext, isBusyShown } from './mobile_busy';
@@ -380,6 +381,7 @@ export const App = function() {
   this.homeDashboard = new HomeDashboard(this);
   // The main view's tabs (主畫面, main_view.js), the dashboard first.
   this.mainView = new MainView(this);
+  installHeadlines(this);
   // The list the reader saw, which the split reader and the next article follow (#361).
   this.shownList = new ShownList(this);
   // 寬螢幕雙欄閱讀（讀文章時左邊空白列出剛才的文章列表，split_reader.js）。
@@ -2375,10 +2377,18 @@ App.prototype._applyMobileGeometry = function(surface) {
   return true;
 };
 
+// --reader-font, for pages sized by the reader's font setting (mobile_layout.js,
+// readerFontPx). Written so that it renders at that size (term_view.textScale).
+App.prototype.syncReaderFont = function() {
+  var px = readerFontPx({ mobile: this.mobile, mobileFontPx: this.mobileFontPx, ...this._termSizeValues });
+  document.documentElement.style.setProperty('--reader-font', this.view.textFontPx(px) + 'px');
+};
+
 // 終端機尺寸的唯一套用點。手機模式**無視 termSizeMode**（runtime 覆寫，pref 原封
 // 不動 —— 它會同步回桌機），改用 mobile_layout.mobileTermGeometry；見 docs/mobile.md。
 App.prototype.applyTermSize = function() {
   var values = this._termSizeValues || {};
+  this.syncReaderFont();
   try {
     this.resizer = null;
 
@@ -2573,6 +2583,7 @@ App.prototype.onPrefChange = function(name, value) {
       // 刻意存成 view 欄位：它在 redraw 時才被讀（term_view 傳成 hoverPreview 給
       // src/render/），所以真相源必須活在渲染鏈能同步讀到的地方，不是預覽元件裡。
       this.view.enablePicPreview = value;
+      this.headlines.showPictures(!!value);
       break;
     // 圖片快取代理（useImgurProxy＝總開關）：只更新 image_proxy.js 的模組 config，**不 redraw**。已解析過的
     // 預覽有 module cache（requestPreview 以 href 為鍵、probeCache 以 id 為鍵），切換

@@ -1000,6 +1000,34 @@ describe("AidNavigation 返回", () => {
     expect(h.nav.canGoBack()).toBe(false);
   });
 
+  test("another article in place of the one a jump opened keeps the way back; the lists the move passes do too, until it ends on one (#587)", () => {
+    const h = makeHarness({ listAnchor: LIST_ANCHOR });
+    jumpForward(h);
+    h.nav.noteLeftPost();
+    h.core.navigationStack = { inPlace: true };
+    h.nav.noteLeftPost();
+    expect(h.nav.canGoBack()).toBe(true);
+    h.core.threadJump = { active: true };
+    h.nav.noteSettle(facts("clean-list", { boardName: "Android" }));
+    expect(h.nav.canGoBack()).toBe(true);
+    h.nav.leftForList();
+    expect(h.nav.canGoBack()).toBe(false);
+  });
+
+  // A landing does not always leave an article's easy reading, so what it armed
+  // for that is still there when the reader moves on.
+  test("another article in place right after a landing is not taken for the one the jump opened: it has no code yet (#587)", () => {
+    const h = makeHarness({ listAnchor: LIST_ANCHOR });
+    jumpForward(h);
+    h.termBuf.pageState = 3;
+    h.view._articleBoard = h.nav._history.landed().board;
+    expect(h.nav.currentPostAid()).not.toBe(null);
+    h.core.navigationStack = { inPlace: true };
+    h.nav.noteLeftPost();
+    expect(h.nav.currentPostAid()).toBe(null);
+    expect(h.nav.canGoBack()).toBe(true);
+  });
+
   test("斷線 reset() 清空", () => {
     const h = makeHarness({ listAnchor: LIST_ANCHOR });
     jumpForward(h);

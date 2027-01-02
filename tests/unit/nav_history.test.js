@@ -191,6 +191,16 @@ describe("NavHistory 兩段式 commit", () => {
     expect(h.landed()).toBe(null);
   });
 
+  test("another article in place of the one a jump landed on: every way back stays, and that article is no longer the landed one (#587)", () => {
+    const h = new NavHistory();
+    h.beginJump(origin, target);
+    h.commitJump();
+    h.leftInPlace();
+    expect(h.landed()).toBe(null);
+    expect(h.canGoBack()).toBe(true);
+    expect(h.beginBack()).toEqual(origin);
+  });
+
   test("超過 max 時丟掉最舊的一層", () => {
     const h = new NavHistory({ max: 2 });
     for (let i = 1; i <= 3; ++i) {

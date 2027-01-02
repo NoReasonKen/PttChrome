@@ -1,6 +1,7 @@
 // The main view with a tab beside the home dashboard (src/js/main_view.js). The tab is
 // registered from the page as a feature's own would be: 60 rows, each opening nothing,
-// and a count of the refreshes and entries it was given, in `window.__secondTab`.
+// and a count of the refreshes and entries it was given, in `window.__secondTab`. It takes the
+// place of the app's own tabs, which have journeys of their own.
 const { touchDrag } = require('./real_input');
 
 const TAB = 'second';
@@ -13,7 +14,9 @@ async function addTab(page, id = TAB) {
     const element = (type, props) => ({ $$typeof: Symbol.for('react.transitional.element'), type, key: null, ref: null, props, _owner: null, _store: {} });
     const rows = Array.from({ length: 60 }, (_, i) =>
       `<p data-main-view-row="${i + 1}" style="margin:0;padding:14px 16px;border-bottom:1px solid #26262c">Headline ${i + 1}</p>`).join('');
-    window.__app.mainView.register({
+    const { mainView } = window.__app;
+    mainView._set({ tabs: mainView.state.tabs.slice(0, 1) });
+    mainView.register({
       id,
       title: 'home_recents',
       icon,
