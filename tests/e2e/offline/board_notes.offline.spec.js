@@ -124,11 +124,13 @@ test.describe('the board entry screen on the desktop', () => {
     await page.keyboard.press('b');
     await expect(notesPage(page)).toBeVisible();
     await expect.poll(() => serverSurface(page)).toBe('list');
-    await setPtt(page, { notes: 'interactive', notesFrames: 80, notesFrameMs: 200 });
+    await setPtt(page, { notes: 'interactive', notesFrames: 80, notesManual: true });
     await markSent(page);
     await page.keyboard.press('F5');
     const screen = notesPage(page).locator('.screenPageScreen');
-    await expect(screen).toContainText('Movie frame 2');
+    await expect(screen).toContainText(/Movie frame 1(?!\d)/);
+    await page.evaluate(() => window.__shortcutServer.tickNotes());
+    await expect(screen).toContainText(/Movie frame 2(?!\d)/);
     await expect(notesPage(page).getByText('Welcome to the Test board')).toBeHidden();
     await page.keyboard.press('1');
     await expect(screen).toContainText('Choices made: 1');

@@ -25,6 +25,9 @@ const markSent = (page) => page.evaluate(() => { window.__sentMark = window.__ge
 const sentSinceMark = (page) => page.evaluate(() =>
   window.__gestureSent.slice(window.__sentMark).map((s) => s.replace(/\f/g, '')).filter(Boolean));
 const setNotes = (page, fields) => page.evaluate((f) => Object.assign(window.__shortcutServer.state, f), fields);
+const tickNotes = (page) => page.evaluate(() => window.__shortcutServer.tickNotes());
+// This frame alone: "Movie frame 3" is also the start of "Movie frame 30".
+const movieFrame = (n) => new RegExp(`Movie frame ${n}(?!\\d)`);
 const listActive = (page) => expect.poll(() => page.evaluate(() =>
   window.__app.listSession.state === 'active' && !window.__app.boardMovie.busy)).toBe(true);
 const VIEW = '.main:not([data-stack-layer]) .listBodyView';
@@ -126,13 +129,14 @@ test.describe('an animated board entry screen on the phone', () => {
 
   test('a movie plays on the page; a swipe right stops it with q, then one key for pressanykey', async ({ page }) => {
     await openList(page);
-    await setNotes(page, { notes: 'movie', notesFrames: 40, notesFrameMs: 250 });
+    await setNotes(page, { notes: 'movie', notesFrames: 40, notesManual: true });
     const before = await listView(page);
     await markSent(page);
     await openFromMore(page);
     await pageShown(page);
-    await expect(notesPage(page)).toContainText('Movie frame 2');
-    await expect(notesPage(page)).toContainText('Movie frame 3');
+    await expect(notesPage(page)).toContainText(movieFrame(1));
+    await tickNotes(page);
+    await expect(notesPage(page)).toContainText(movieFrame(2));
     await swipeRight(page);
     await expect(notesPage(page)).toHaveCount(0);
     await listActive(page);
@@ -143,7 +147,7 @@ test.describe('an animated board entry screen on the phone', () => {
 
   test('the keypad\'s keys reach an interactive movie; its Esc leaves with q', async ({ page }) => {
     await openList(page);
-    await setNotes(page, { notes: 'interactive', notesFrames: 80, notesFrameMs: 400 });
+    await setNotes(page, { notes: 'interactive', notesFrames: 80, notesManual: true });
     await markSent(page);
     await openFromMore(page);
     await pageShown(page);
@@ -164,7 +168,7 @@ test.describe('an animated board entry screen on the phone', () => {
 
   test('a tap on the page leaves at pressanykey; while a movie plays it does nothing', async ({ page }) => {
     await openList(page);
-    await setNotes(page, { notes: 'movie', notesFrames: 8, notesFrameMs: 300 });
+    await setNotes(page, { notes: 'movie', notesFrames: 8, notesManual: true });
     const before = await listView(page);
     await markSent(page);
     await openFromMore(page);
@@ -172,6 +176,7 @@ test.describe('an animated board entry screen on the phone', () => {
     await expect(notesPage(page)).toContainText('動畫播放中');
     await notesPage(page).tap();
     expect(await page.evaluate(() => window.__app.boardMovie.phase)).toBe('shown');
+    for (let i = 0; i < 8; i++) await tickNotes(page);
     await expect(notesPage(page)).toContainText('請按任意鍵繼續');
     expect(await sentSinceMark(page)).toEqual(['b']);
     await notesPage(page).tap();

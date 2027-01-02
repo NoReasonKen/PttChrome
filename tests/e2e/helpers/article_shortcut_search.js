@@ -300,7 +300,7 @@ async function installNestedServer(page, session) {
       // Ctrl-C are its choices, kept in `notesChoices`). A movie that ends or
       // is stopped waits in pressanykey over its last frame; `notesStop:
       // 'list'` draws the list at once instead, as pmore's READ_NEXT would.
-      notes: 'plain', notesLines: null, notesStop: 'pause', notesFrame: 0, notesFrames: 4, notesFrameMs: 300, notesChoices: [],
+      notes: 'plain', notesLines: null, notesStop: 'pause', notesFrame: 0, notesFrames: 4, notesFrameMs: 300, notesManual: false, notesChoices: [],
       unread: new Set(session.readMarks ? articles.filter(article => !article.pinned).map(article => article.aid) : []),
       readAnswers: [],
       // `p`/`P` in an article (pmore.c#pmore_cmd_movie, #300). `articleMovie`:
@@ -515,15 +515,20 @@ async function installNestedServer(page, session) {
     };
     // A playing movie draws its next frame by itself; after the last one PTT
     // waits in pressanykey.
+    // `notesManual`: no timer; the test draws each next frame with tickNotes().
     let notesTimer = null;
+    const tickNotes = () => {
+      if (state.surface !== 'notesMovie') return;
+      if (state.notesFrame >= state.notesFrames) state.surface = 'notesPause';
+      else state.notesFrame++;
+      app.onData(frame());
+    };
     const playNotes = () => {
       clearTimeout(notesTimer);
+      if (state.notesManual) return;
       notesTimer = setTimeout(() => {
         notesTimer = null;
-        if (state.surface !== 'notesMovie') return;
-        if (state.notesFrame >= state.notesFrames) state.surface = 'notesPause';
-        else state.notesFrame++;
-        app.onData(frame());
+        tickNotes();
         if (state.surface === 'notesMovie') playNotes();
       }, state.notesFrameMs);
     };
@@ -1338,6 +1343,7 @@ async function installNestedServer(page, session) {
     window.__shortcutServer = {
       state, frame, articles,
       releaseResponses() { state.holdResponses = false; drain(); },
+      tickNotes,
       // An article posted on PTT now: the newest, above the pinned ones.
       post(article) {
         const pinned = articles.findIndex(item => item.pinned);

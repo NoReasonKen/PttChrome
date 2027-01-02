@@ -22,6 +22,9 @@ const sentSinceMark = (page) => page.evaluate(() =>
 const selectedNum = (page) => page.evaluate(() => window.__app.listSession._selectedNum);
 const serverSurface = (page) => page.evaluate(() => window.__shortcutServer.state.surface);
 const setNotes = (page, fields) => page.evaluate((f) => Object.assign(window.__shortcutServer.state, f), fields);
+const tickNotes = (page) => page.evaluate(() => window.__shortcutServer.tickNotes());
+// This frame alone: "Movie frame 3" is also the start of "Movie frame 30".
+const movieFrame = (n) => new RegExp(`Movie frame ${n}(?!\\d)`);
 const listActive = (page) => expect.poll(() => page.evaluate(() =>
   window.__app.listSession.state === 'active' && !window.__app.boardMovie.busy)).toBe(true);
 
@@ -67,13 +70,16 @@ async function backOnList(page, num) {
 test.describe('an animated board entry screen on the desktop', () => {
   test('a movie plays on the page frame by frame; ← stops it with q, then one key for pressanykey', async ({ page }) => {
     await openList(page);
-    await setNotes(page, { notes: 'movie', notesFrames: 30, notesFrameMs: 250 });
+    await setNotes(page, { notes: 'movie', notesFrames: 30, notesManual: true });
     await markSent(page);
     await page.keyboard.press('b');
     await pageShown(page);
     await expect(notesPage(page)).toContainText('動畫播放中');
-    await expect(notesPage(page)).toContainText('Movie frame 3');
-    await expect(notesPage(page)).toContainText('Movie frame 4');
+    await expect(notesPage(page)).toContainText(movieFrame(1));
+    await tickNotes(page);
+    await expect(notesPage(page)).toContainText(movieFrame(2));
+    await tickNotes(page);
+    await expect(notesPage(page)).toContainText(movieFrame(3));
     await page.keyboard.press('ArrowLeft');
     await expect(notesPage(page)).toHaveCount(0);
     await listActive(page);
@@ -88,7 +94,7 @@ test.describe('an animated board entry screen on the desktop', () => {
     await page.keyboard.press('b');
     await pageShown(page);
     await expect(notesPage(page)).toContainText('請按任意鍵繼續');
-    await expect(notesPage(page)).toContainText('Movie frame 3');
+    await expect(notesPage(page)).toContainText(movieFrame(3));
     expect(await serverSurface(page)).toBe('notesPause');
     // It stays: nothing more is sent until the reader leaves.
     await page.waitForFunction(() => window.__app.commandQueue.idle && !window.__app.buf._settleTimer);
@@ -103,11 +109,12 @@ test.describe('an animated board entry screen on the desktop', () => {
 
   test('a key typed during a plain movie reaches PTT and stops it; the page follows to pressanykey', async ({ page }) => {
     await openList(page);
-    await setNotes(page, { notes: 'movie', notesFrames: 30, notesFrameMs: 250 });
+    await setNotes(page, { notes: 'movie', notesFrames: 30, notesManual: true });
     await markSent(page);
     await page.keyboard.press('b');
     await pageShown(page);
-    await expect(notesPage(page)).toContainText('Movie frame 2');
+    await tickNotes(page);
+    await expect(notesPage(page)).toContainText(movieFrame(2));
     await page.keyboard.press('x');
     await expect(notesPage(page)).toContainText('請按任意鍵繼續');
     expect(await sentSinceMark(page)).toEqual(['b', 'x']);
@@ -119,7 +126,7 @@ test.describe('an animated board entry screen on the desktop', () => {
 
   test('an interactive movie takes the reader\'s keys as typed; Esc leaves with q', async ({ page }) => {
     await openList(page);
-    await setNotes(page, { notes: 'interactive', notesFrames: 60, notesFrameMs: 400 });
+    await setNotes(page, { notes: 'interactive', notesFrames: 60, notesManual: true });
     await markSent(page);
     await page.keyboard.press('b');
     await pageShown(page);
@@ -139,11 +146,12 @@ test.describe('an animated board entry screen on the desktop', () => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
     await expect.poll(() => selectedNum(page)).toBe(2);
-    await setNotes(page, { notes: 'movie', notesFrames: 30, notesFrameMs: 250, notesStop: 'list' });
+    await setNotes(page, { notes: 'movie', notesFrames: 30, notesManual: true, notesStop: 'list' });
     await markSent(page);
     await page.keyboard.press('b');
     await pageShown(page);
-    await expect(notesPage(page)).toContainText('Movie frame 2');
+    await tickNotes(page);
+    await expect(notesPage(page)).toContainText(movieFrame(2));
     await page.keyboard.press('x');
     await expect.poll(() => page.evaluate(() => window.__app.boardMovie.phase)).toBe('ended');
     await expect(notesPage(page)).toContainText('動畫播放中');
@@ -157,7 +165,7 @@ test.describe('an animated board entry screen on the desktop', () => {
 
   test('a click leaves on pressanykey; during a movie it does nothing', async ({ page }) => {
     await openList(page);
-    await setNotes(page, { notes: 'movie', notesFrames: 8, notesFrameMs: 300 });
+    await setNotes(page, { notes: 'movie', notesFrames: 8, notesManual: true });
     await markSent(page);
     await page.keyboard.press('b');
     await pageShown(page);
@@ -165,6 +173,7 @@ test.describe('an animated board entry screen on the desktop', () => {
     await notesPage(page).click();
     expect(await page.evaluate(() => window.__app.boardMovie.phase)).toBe('shown');
     // The movie ends in pressanykey; nothing was sent for the click.
+    for (let i = 0; i < 8; i++) await tickNotes(page);
     await expect(notesPage(page)).toContainText('請按任意鍵繼續');
     expect(await sentSinceMark(page)).toEqual(['b']);
     await notesPage(page).click();
