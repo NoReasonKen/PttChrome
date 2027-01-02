@@ -1,0 +1,14 @@
+# The writing page and the screens PTT asks it through: a post, a reply, a mail.
+src/js/compose_controller.js
+src/js/compose_draft.js
+src/js/compose_flow.js
+src/js/compose_kind.js
+src/js/compose_quote.js
+src/js/compose_screen.js
+src/js/compose_session.js
+src/js/compose_text.js
+
+tests/e2e/offline/mobile_compose.offline.spec.js
+tests/e2e/offline/mobile_compose_author.offline.spec.js
+tests/e2e/offline/mobile_compose_post_return.offline.spec.js
+tests/e2e/offline/mobile_mail_compose.offline.spec.js

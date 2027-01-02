@@ -70,6 +70,18 @@ describe("post (Ctrl-P), as recorded", () => {
     expect(r).toMatchObject({ insert: false, ansi: true, autoIndent: true });
   });
 
+  // The fourth flag was raw mode (r/R) until pttbbs 803c4c33 and is Markdown
+  // (m/M) since.
+  test.each([
+    ["aipr", false],
+    ["aipR", true],
+    ["aipm", false],
+    ["aipM", false],
+  ])("editor with flags %s: raw is %s", (flags, raw) => {
+    const r = classifyComposeScreen(screen(45, { [-1]: EDITOR_STATUS.replace("aipr", flags) }));
+    expect(r).toMatchObject({ kind: "editor", ansi: false, autoIndent: false, phone: false, raw });
+  });
+
   test("text typed in the editor never reads as a prompt", () => {
     expect(
       kindOf(45, {
