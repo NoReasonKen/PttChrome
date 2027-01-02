@@ -15,6 +15,7 @@
 
 import {
   wrapText,
+  ansiHalfColorConv,
   normalizeCopyText,
   parseStatusRow,
   statusSignature,
@@ -30,6 +31,11 @@ import {
   normalizePasteText
 } from "../../src/js/string_util";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
+import { TermBuf } from "../../src/js/term_buf";
+import { AnsiParser } from "../../src/js/ansi_parser";
+import { TelnetConnection } from "../../src/js/telnet";
+import { Event } from "../../src/js/event";
+import { WIDE_TRAIL, setUnicodeCells } from "../../src/js/unicode_cells";
 
 describe("wrapText group-width measurement", () => {
   // Regression guard for the CodeQL "incomplete string escaping" fix: the group
@@ -808,5 +814,176 @@ describe("unescapeStr（caret notation）", () => {
 
   test("一般文字原樣通過", () => {
     expect(unescapeStr("abc")).toBe("abc");
+  });
+});
+
+// 官方出處（pttbbs）：803c4c33 移除編輯器的 raw mode（mbbsd/io.c#vkey_read 遇到
+// lead byte 後面不是合法 trail 就丟掉半個字）；mbbsd/pfterm.c#fterm_param 的
+// `case 66` 把當下累積到的屬性給下一個字的前半格，其餘參數成為後半格。
+describe("ansiHalfColorConv（一字雙色改送 SGR 66）", () => {
+  beforeAll(() => loadBig5Tables());
+
+  const halves = (changes, ch) => "\x15[" + changes + ";50m" + ch;
+
+  it("66 排在整個字前面，字的兩個 byte 不拆開", () => {
+    const ch = u2b("中");
+    const out = ansiHalfColorConv("\x15[31m" + halves("32", ch) + "\x15[m");
+    expect(out).toBe("\x15[31m\x15[66;32m" + ch + "\x15[m");
+    expect(out).not.toContain("\x00");
+  });
+
+  it("以 reset 開頭（空參數）的差異：66 仍在 reset 之前", () => {
+    const ch = u2b("中");
+    expect(ansiHalfColorConv(halves(";33", ch))).toBe("\x15[66;;33m" + ch);
+    expect(ansiHalfColorConv(halves("0;33", ch))).toBe("\x15[66;0;33m" + ch);
+    // 後半是預設色：差異只有 reset
+    expect(ansiHalfColorConv(halves("", ch))).toBe("\x15[66;m" + ch);
+  });
+
+  it("連續多個雙色字各自帶 66", () => {
+    const a = u2b("中");
+    const b = u2b("文");
+    expect(ansiHalfColorConv(halves("32", a) + halves(";1;44", b))).toBe(
+      "\x15[66;32m" + a + "\x15[66;;1;44m" + b
+    );
+  });
+
+  // 後面沒有全形字：66 會懸著套到別的字上，維持原樣（PTT 忽略 SGR 50）。
+  it(";50m 後面沒有全形字時不動", () => {
+    for (const tail of ["", "a", "\r", "\x15[m", "\xff\xfd"]) {
+      const s = "x\x15[33;50m" + tail;
+      expect(ansiHalfColorConv(s)).toBe(s);
+    }
+  });
+
+  it("沒有雙色字的文字逐位元組不變", () => {
+    const s = u2b("測試 abc\r\x15[1;31m紅\x15[;44m底\x15[m 50m;50m");
+    expect(ansiHalfColorConv(s)).toBe(s);
+  });
+});
+
+// 往返：畫面上的雙色列 → 「複製為 ANSI」→ 貼上 → 線路位元組 → 用 PTT 的規則讀回。
+describe("一字雙色複製再貼上：兩半顏色不變", () => {
+  beforeAll(() => loadBig5Tables());
+  afterEach(() => setUnicodeCells(false));
+
+  const ATTRS = ["fg", "bg", "bright", "blink", "invert", "underLine"];
+  const pick = (c) => Object.fromEntries(ATTRS.map((k) => [k, c[k]]));
+  const DEFAULT = {
+    fg: 7,
+    bg: 0,
+    bright: false,
+    blink: false,
+    invert: false,
+    underLine: false,
+  };
+
+  function applySgr(attr, params) {
+    let half = null;
+    const next = { ...attr };
+    for (const p of params.split(";")) {
+      const n = Number(p); // 空參數 = 0
+      if (n === 66) half = { ...next };
+      else if (n === 0) Object.assign(next, DEFAULT);
+      else if (n === 1) next.bright = true;
+      else if (n === 4) next.underLine = true;
+      else if (n === 5) next.blink = true;
+      else if (n === 7) next.invert = true;
+      else if (n >= 30 && n <= 37) next.fg = n - 30;
+      else if (n >= 40 && n <= 47) next.bg = n - 40;
+    }
+    return { next, half };
+  }
+
+  // PTT 端：Ctrl-U 在編輯器插入 ESC；一個字的 byte 必須相鄰。回傳每一格的屬性。
+  function readAsPtt(text) {
+    let attr = { ...DEFAULT };
+    let half = null;
+    const cells = [];
+    const put = () => {
+      cells.push(half || attr);
+      half = null;
+    };
+    const re = /[\x15\x1b]\[([0-9;]*)m|([^\x00-\x7f])|([\x20-\x7e])|([\s\S])/gu;
+    let m;
+    while ((m = re.exec(text))) {
+      if (m[1] !== undefined) {
+        const r = applySgr(attr, m[1]);
+        attr = r.next;
+        half = r.half || half;
+      } else if (m[2] !== undefined) {
+        put();
+        put();
+      } else if (m[3] !== undefined) {
+        put();
+      } else {
+        throw new Error("unexpected byte " + m[4].charCodeAt(0));
+      }
+    }
+    return cells;
+  }
+
+  // Big5 線路：兩個 byte 併成一個字，lead 後面不是合法 trail 就是被拆開了。
+  const decodeBig5 = (bytes) =>
+    bytes.replace(/[\x80-\xff]([\s\S]?)/g, (pair, trail) => {
+      if (!/[\x40-\x7e\xa1-\xfe]/.test(trail)) throw new Error("character split");
+      return b2u(pair);
+    });
+  const decodeUtf8 = (bytes) =>
+    new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(bytes, (c) => c.charCodeAt(0))
+    );
+
+  function colouredRow(wide) {
+    const buf = new TermBuf(80, 24);
+    buf.setView({
+      charset: "big5",
+      update() {},
+      updateCursorPos() {},
+      refreshCursorVisibility() {},
+      blinkOn: false,
+    });
+    buf.useMouseBrowsing = false;
+    const two = (left, [lead, trail], right) =>
+      "\x1b[" + left + "m" + lead + "\x1b[" + right + "m" + trail;
+    const [a, b, c] = wide;
+    new AnsiParser(buf).feed(
+      "x" +
+        two("31", a, "32") + // 換前景
+        two("1;33", b, "0;36") + // 後半要 reset，且緊接上一個雙色字
+        two("1;37;44", c, "0") + // 後半是預設色
+        "y"
+    );
+    buf.updateCharAttr();
+    return buf;
+  }
+
+  function send(text, charset) {
+    const socket = { sent: "" };
+    Event.mixin(socket);
+    socket.send = (s) => (socket.sent += s);
+    const conn = new TelnetConnection(socket);
+    conn.setWireCharset(charset);
+    conn.convSend(normalizePasteText(text, 78));
+    return socket.sent;
+  }
+
+  const big5Cells = (ch) => u2b(ch).split("");
+
+  it.each([
+    ["big5", decodeBig5, () => ["中", "文", "字"].map(big5Cells)],
+    ["utf8", decodeUtf8, () => ["中", "文", "字"].map(big5Cells)],
+    // Big5 收不下的字（Unicode 格）
+    ["utf8", decodeUtf8, () => ["한", "글", "中"].map((ch, i) =>
+      i < 2 ? [ch, WIDE_TRAIL] : big5Cells(ch))],
+  ])("%s 線路", (charset, decode, wide) => {
+    setUnicodeCells(charset === "utf8");
+    const buf = colouredRow(wide());
+    const copied = buf.getText(0, 0, 8, true, true, false, null);
+    expect(copied).toContain(";50m");
+
+    const cells = readAsPtt(decode(send(copied, charset)));
+
+    expect(cells.map(pick)).toEqual(buf.lines[0].slice(0, 8).map(pick));
   });
 });
