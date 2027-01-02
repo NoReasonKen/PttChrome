@@ -36,7 +36,8 @@ import { i18n } from '../i18n';
 import { HINT_ERROR } from '../status_hint';
 import { reportBug } from '../bug_event';
 import { OverListPage } from '../over_list_page';
-import { ScreenPage, screenFacts, screenPageKeyBytes } from '../screen_page';
+import { screenPageKeyBytes } from '../screen_copy';
+import { ScreenPage, screenFacts } from '../screen_page';
 import { boardNoteDecision } from '../board_note_skip';
 import { pollQuestion } from '../board_poll';
 import {

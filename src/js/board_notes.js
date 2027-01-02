@@ -14,7 +14,8 @@
 // A still one shows on a page of the app's own (local_page.js), complete from PTT's
 // first screen: PTT gets its key at once and is back on the list while the reader reads.
 // PTT knows it by the board alone. An animated one is PTT's own screen, played on a page
-// over the list (board_movie.js).
+// over the list (board_movie.js), or, where a refresh of a still one finds it, on that
+// one's page.
 import { LocalPage } from './local_page';
 import { KEY_ANY, KEY_MOVIE_BREAK, isMovieFooter, pollHintText } from './board_note_skip';
 import { pollQuestion, POLL_DECLINE } from './board_poll';
@@ -24,13 +25,13 @@ import { i18n } from './i18n';
 const NONE = '本看板尚無進板畫面。';
 
 // What PTT's settled screen is to the entry screen of `board` (page_reading.readScreen).
-// Every sentence is the hint the reader gets over the list, or over the page a refresh
+// Every sentence (`text`) is the hint the reader gets over the list, or over the page a refresh
 // found it for. pmore's pages are none of these: `b` never shows one.
 function readEntryScreen(facts, board) {
   const { rowTexts } = facts;
   // Between two frames the cursor is not where a whole screen parks it.
   if (isMovieFooter(rowTexts[rowTexts.length - 1])) {
-    return { kind: 'movie', key: KEY_MOVIE_BREAK, text: i18n('boardNotes_animated') };
+    return { kind: 'movie', key: KEY_MOVIE_BREAK };
   }
   if (pollQuestion(facts)) return { kind: 'notice', key: POLL_DECLINE, text: pollHintText(board) };
   const read = readScreen(facts);

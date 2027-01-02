@@ -11,7 +11,7 @@ import { u2b } from "../../src/js/string_util";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
 import { BoardMovie } from "../../src/js/board_movie";
 import { pollHintText } from "../../src/js/board_note_skip";
-import { screenPageKeyBytes } from "../../src/js/screen_page";
+import { screenPageKeyBytes } from "../../src/js/screen_copy";
 import { ListSession } from "../../src/js/list_session";
 import { inputPage } from "../../src/js/input_page";
 import { renderScreen } from "../../src/js/term_ui";

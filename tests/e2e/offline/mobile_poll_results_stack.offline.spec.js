@@ -4,7 +4,7 @@
 // in mobile_poll_results.offline.spec.js.
 const { test, expect } = require('@playwright/test');
 const {
-  androidBack, quiet, articleListQuiet, holdPtt, releasePtt, pttWhere, setLatency, reconnectPhonePtt, keysOnMenu, sentCount
+  androidBack, quiet, articleListQuiet, holdPtt, releasePtt, heldAnswers, pttWhere, setLatency, reconnectPhonePtt, keysOnMenu, sentCount
 } = require('../helpers/phone_ptt');
 const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
@@ -136,6 +136,35 @@ test.describe('the poll results under other pages', () => {
     expect(await place(page)).toEqual(at);
     expect(await pageRows(page)).toEqual(await allRows(page));
     expect(await endLine(page)).toBe('');
+    expect(await guardHits(page)).toEqual([]);
+  });
+
+  test('a code tapped while a refresh waits for PTT: its article opens once PTT has left the results, and Back shows the page, then the list', async ({ page }) => {
+    await start(page);
+    const list = await listPlace(page);
+    await openFromMore(page);
+    await pageShown(page);
+    await readWhole(page);
+    const rows = await pageRows(page);
+    const mark = await markStep(page);
+    await watchFrames(page);
+    await holdPtt(page);
+    await page.locator('[data-key="__refresh"]').tap();
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await tapCode(page, 1);
+    await releasePtt(page);
+    await articleShown(page, `${OTHER} 7`);
+    // The results PTT was sending are left before anything else is asked.
+    expect((await keysSince(page, mark)).slice(0, 2)).toEqual(['R', '\x1b[D']);
+    await androidBack(page);
+    await settled(page);
+    await quiet(page);
+    await pageShown(page);
+    expect(await pageRows(page)).toEqual(rows);
+    await androidBack(page);
+    await articleListQuiet(page);
+    expect(await listPlace(page)).toEqual(list);
+    expect(await framesSeen(page)).not.toContain('ptt');
     expect(await guardHits(page)).toEqual([]);
   });
 

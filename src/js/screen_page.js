@@ -73,27 +73,16 @@
 //                          (input_page.listScreenPageHolding)
 import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
-import { keyEventPredatesModalClose } from './modal_key_gate';
 import { recordFor } from './reading_record';
 import { serializedOpHint } from './serialized_op_gate';
-import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
+import { unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
 import { OverListPage } from './over_list_page';
 import { MAX_ROUNDS } from './board_note_skip';
 import { listHeaderReversed, titleRowReversed } from './screen_titles';
-import { renderScreen } from './term_ui';
 import { releaseScreenLater } from './stack_layer';
-import { cloneRow } from './comment_parse';
-import { gridCellPx } from './mobile_layout';
-import { altRemapCharCode, isAltRemapEvent, isBrowserClipboardEvent, keyEventToBytes } from './term_keyboard';
+import { createScreenCopy, drawScreenCopy, endsSelection, takeScreenKey } from './screen_copy';
 
 const HINT_MS = 3000;
-// The keys that leave the page and never reach PTT as typed.
-const LEAVE_KEYS = ['ArrowLeft', 'Escape', 'q'];
-// The screen copy's renderer options: PTT's screen as it is, without the
-// article page's floating tools.
-const SCREEN_ENHANCE = {
-  pageState: 0, debugRecordButton: false, lightsButton: false, mergeCaptionButton: false
-};
 
 // What PTT's screen is now, for a kind's decide().
 export function screenFacts(buf) {
@@ -108,13 +97,6 @@ export function screenFacts(buf) {
     row0Reversed: titleRowReversed(buf),
     row2Reversed: buf.isUnicolor ? listHeaderReversed(buf) : false
   };
-}
-
-// The bytes a key on the page means to PTT, or null when it means none (a
-// modifier alone, an F-key). Alt+letter is the app's Ctrl+letter.
-export function screenPageKeyBytes(e) {
-  if (isAltRemapEvent(e)) return String.fromCharCode(altRemapCharCode(e));
-  return keyEventToBytes(e);
 }
 
 // A strategy's send and continue through the command queue.
@@ -364,9 +346,7 @@ export class ScreenPage {
       canSwipe: () => this.pageShown,
       onSwipeLeave: () => this.dismiss()
     });
-    const root = document.createElement('div');
-    root.className = 'main screenPageScreen';
-    root.setAttribute('data-stack-layer', kind.source);
+    const root = createScreenCopy(kind.source);
     shell.el.appendChild(root);
     // A tap or a click on the page is a key when any key will do (_tap).
     shell.el.addEventListener('click', () => this._tap());
@@ -378,37 +358,9 @@ export class ScreenPage {
     }
   }
 
-  // The cell the copy is drawn at: the terminal's own on a desktop; on a
-  // phone the cell that fits PTT's 80 columns and rows in the page.
-  _cellPx() {
-    const view = this.core.view;
-    const page = this._shell && this._shell.el;
-    if (!this.core.mobile || !page) return view.chh;
-    const rect = page.getBoundingClientRect();
-    return gridCellPx({
-      width: rect.width, height: rect.height, rows: this.core.buf.rows, dpr: window.devicePixelRatio || 1
-    }) || view.chh;
-  }
-
-  // PTT's screen as it is now, on the page. The rows are copied: PTT's buffer
-  // is written in place as the next frame comes.
+  // PTT's screen as it is now, on the page.
   _draw() {
-    const root = this._screenRoot;
-    const buf = this.core.buf;
-    if (!root || !buf || !buf.lines) return;
-    if (buf.changed && typeof buf.updateCharAttr === 'function') buf.updateCharAttr();
-    const view = this.core.view;
-    const chh = this._cellPx();
-    const text = (view.textFontPx ? view.textFontPx(chh) : chh) + 'px';
-    root.style.fontSize = text;
-    root.style.lineHeight = text;
-    root.style.setProperty('--cell-h', chh + 'px');
-    root.style.width = (chh / 2) * buf.cols + 'px';
-    // The terminal's font (the fontFace pref, set inline on the real screen):
-    // its ASCII advance is the half cell the copy's columns are laid out on.
-    const face = view.mainDisplay && view.mainDisplay.style.getPropertyValue('font-family');
-    if (face) root.style.setProperty('font-family', face, 'important');
-    this._screen = renderScreen(buf.lines.map(cloneRow), chh, false, false, root, SCREEN_ENHANCE);
+    if (this._screenRoot) this._screen = drawScreenCopy(this.core, this._screenRoot, this._shell.el) || this._screen;
   }
 
   _stopFollowing() {
@@ -437,11 +389,14 @@ export class ScreenPage {
   // selection only selected.
   _tap() {
     if (!this.ownsInput()) return;
-    const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
-    if (sel && !sel.isCollapsed && String(sel).length) return;
-    if (this.phase === 'ended') return void this.dismiss();
+    if (endsSelection()) return;
+    if (this.phase === 'ended' || this._anyKey()) this.dismiss();
+  }
+
+  // Whether PTT waits for any key.
+  _anyKey() {
     const d = this._decision();
-    if (d.action === 'skip' && d.shape === 'pause') this.dismiss();
+    return d.action === 'skip' && d.shape === 'pause';
   }
 
   // ---- Leaving ----
@@ -604,41 +559,14 @@ export class ScreenPage {
     return true;
   }
 
-  // A key for the page: the keyboard's (the page's window listener), and the
-  // keys that are no keydown on window (term_view.sendKeyAsUser: the toolbar
-  // keypad's keys and a character the soft keyboard typed: `synthetic`). `e`
-  // needs key and the modifier flags. Returns whether the page took it.
+  // A key for the page (screen_copy.js#takeScreenKey). Returns whether the page took it.
   takeKey(e, synthetic) {
-    if (!this.ownsInput()) return false;
-    // A key that closed a sheet over the page (Esc on the More sheet) is
-    // already answered.
-    if (!synthetic && keyEventPredatesModalClose(e.timeStamp, this.core.anyModalClosedAt)) return false;
-    // The browser's: its clipboard keys, Meta combos.
-    if (e.metaKey || (!synthetic && isBrowserClipboardEvent(e))) return false;
-    const plain = !e.ctrlKey && !e.altKey;
-    if (plain && LEAVE_KEYS.includes(e.key)) {
-      this.dismiss();
-      return true;
-    }
-    const bytes = screenPageKeyBytes(e);
-    if (bytes == null) {
-      // A modifier alone, an F-key, Alt+← (the browser's Back): the browser's.
-      if (!synthetic) return false;
-      this._refuse(UNSUPPORTED_KEY_HINT);
-      return true;
-    }
-    // PTT shows what is held: the page only leaves.
-    if (this.phase === 'ended') {
-      this._refuse(UNSUPPORTED_KEY_HINT);
-      return true;
-    }
-    const d = this._decision();
-    // Pressanykey: any key ends the screen, so it leaves the page.
-    if (d.action === 'skip' && d.shape === 'pause') {
-      this.dismiss();
-      return true;
-    }
-    if (!this.core.sendMachineBytes || !this.core.sendMachineBytes(bytes)) this._refuse(this._failed());
-    return true;
+    return this.ownsInput() && takeScreenKey(this.core, e, synthetic, {
+      ended: () => this.phase === 'ended',
+      anyKey: () => this._anyKey(),
+      leave: () => this.dismiss(),
+      refuse: text => this._refuse(text),
+      failed: this._failed()
+    });
   }
 }

@@ -10,6 +10,9 @@
 //                fail('miss') when PTT answered something else, fail('timeout'), or
 //                fail('flushed') when the step was dropped unanswered
 //   changed(reading)   after every change of what the page shows
+//   play()       optional: an animation came in the text's place, and no one has left
+//                the page; whether the page plays it from here on. This reading is over
+//                then, and gives PTT no key
 //
 // The reading is what a page over a list answers input_page's screen pages with
 // (`over`, `holding`), so easy reading reads nothing of PTT's screens meanwhile.
@@ -18,7 +21,8 @@
 // screen, board_notes.js), is read by the same loop: the kind of page gives its own
 // readScreen as `reads`, which adds two kinds of screen:
 //   'whole'  all there is of the text: taken, and PTT gets the key it waits for at once
-//   'movie'  an animation in the text's place: only left, with the screens after it
+//   'movie'  an animation in the text's place: the page plays it (`play`), or it is only
+//            left, with the screens after it
 //
 // Only one key is ever in flight. There is no timer or time limit here: the port says
 // when PTT is silent (in the app, command_queue over ptt_line). Space and → are never
@@ -98,6 +102,8 @@ export class PageReading {
 
   get state() { return { ...this._state }; }
   get complete() { return this._complete; }
+  // A key of its own waits for PTT's answer.
+  get busy() { return this._busy; }
   get atHome() { return !this._busy && this._port.home(); }
   // The text is read over a list (input_page.listScreenPageHolding).
   get over() { return 'list'; }
@@ -176,7 +182,14 @@ export class PageReading {
     const { kind, key } = this._reads(facts);
     if (kind === 'unknown') return this._stop('unexpected');
     if (kind === 'question') return this._send(key, 'question', facts);
-    if (kind === 'movie') this._passing = true;
+    if (kind === 'movie') {
+      if (!this._yielded && !this._passing && this._port.play?.()) {
+        this._busy = false;
+        this._state.phase = 'idle';
+        return;
+      }
+      this._passing = true;
+    }
     if (kind === 'whole' && !this._passing) return this._takeWhole(facts, key);
     if (['notice', 'pause', 'movie', 'whole'].includes(kind)) {
       // Nothing to read where something was read before: the text is gone.

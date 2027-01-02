@@ -8,6 +8,7 @@ src/js/over_list_motion.js
 src/js/over_list_page.js
 src/js/page_reading.js
 src/js/poll_results.js
+src/js/screen_copy.js
 src/js/screen_page.js
 src/js/stack_local_layer.js
 src/js/user_query.js

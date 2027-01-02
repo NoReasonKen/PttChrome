@@ -16,6 +16,7 @@ const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const { hinted } = require('../helpers/article_shortcut_search');
 const { reviewShot } = require('../helpers/shots');
+const { recordedScreen, cellDifferences } = require('../helpers/recorded_drawings');
 const { beginArticleTouch } = require('../helpers/article_gestures');
 const {
   PAGE, BOARD, OTHER, TEXT, LONG, DRAWING, bootAtList, listPlace, openFromMore, pageShown, pageRows, endLine, readWhole, place, atEnd, settled, sentRows,
@@ -230,6 +231,21 @@ test.describe('the board entry screen on the phone', () => {
     });
   }
 
+  test('a drawing is PTT\'s own screen, cell by cell: the entry screens of four real boards', async ({ page }) => {
+    await start(page);
+    for (const cassette of ['scn-stack-home-article-back', 'scn-stack-home-board', 'scn-stack-home-next', 'scn-stack-home-search']) {
+      const drawing = await recordedScreen(page, { cassette, upto: 3 });
+      await setEntryScreen(page, drawing.lines);
+      await openWhole(page);
+      // All of it one block, without PTT's last row.
+      await expect(page.locator(`${PAGE} .drawingRow`)).toHaveCount(drawing.cells.length);
+      expect(await cellDifferences(page, PAGE, drawing.cells), cassette).toEqual([]);
+      await androidBack(page);
+      await settled(page);
+      await articleListQuiet(page);
+    }
+  });
+
   test('Back twice while PTT is asked: the home dashboard at once, and PTT comes to it', async ({ page }) => {
     await start(page, TEXT, { world: { home: { favorites: [BOARD, OTHER] } } });
     await holdPtt(page);
@@ -343,6 +359,33 @@ test.describe('the board entry screen on the phone', () => {
       expect(await gridHits(page)).toEqual([]);
     });
   }
+
+  test('a refresh while the animation plays: asked for again, it plays from the start, and nothing else shows between', async ({ page }) => {
+    await start(page);
+    const before = await listPlace(page);
+    await openWhole(page);
+    await setEntryScreen(page, MOVIE);
+    await tapRefresh(page);
+    await moviePlays(page, 1);
+    await nextFrame(page);
+    await moviePlays(page, 2);
+    await quiet(page);
+    const mark = await markStep(page);
+    await watchFrames(page);
+    await tapRefresh(page);
+    await moviePlays(page, 1);
+    await nextFrame(page);
+    await moviePlays(page, 2);
+    await quiet(page);
+    expect(await keysSince(page, mark)).toEqual(['q', ' ', 'b']);
+    expect(await framesSeen(page)).toEqual(['movie']);
+    await androidBack(page);
+    await settled(page);
+    await articleListQuiet(page);
+    expect(await listPlace(page)).toEqual(before);
+    expect(await recordedHints(page)).toEqual([]);
+    expect(await gridHits(page)).toEqual([]);
+  });
 
   test('Back while a refresh is under way that finds an animation: the list at once, the movie only stopped', async ({ page }) => {
     await start(page);

@@ -651,7 +651,7 @@ span.listCard[data-gem-dir] .listCardTitleText::before {
 .screenPage.overArticleCover {
   z-index: 151;
 }
-.screenPage .screenPageScreen {
+:is(.screenPage, .localPage) > .screenPageScreen {
   margin: 0 auto;
   padding: 0 5px;
 }
@@ -660,6 +660,10 @@ span.listCard[data-gem-dir] .listCardTitleText::before {
    terminal's box with an article's geometry: opaque, as the list behind it stays. */
 .main.localPage {
   background-color: black;
+}
+/* While an animation plays in the text's place (LocalPageView.play). */
+.localPage[data-playing] > :not(.screenPageScreen) {
+  display: none;
 }
 
 /* 手機 Phase 5：主功能表大按鈕（render/menu_card.js，docs/mobile.md「Phase 5」）。

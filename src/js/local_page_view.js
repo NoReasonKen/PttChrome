@@ -5,12 +5,16 @@
 //
 // The element lies over the terminal's (`mainDisplay`), in its box, and scrolls by
 // itself. The terminal's keeps the list the text was asked from.
+//
+// An animation that came in the text's place plays on the same element, as PTT's own
+// screen, with the text hidden under it until it ends (`play`, `stopPlay`).
 import { createBottomStick } from './bottom_stick';
 import { rowToText } from './comment_parse';
 import { i18n } from './i18n';
 import { articleReadingKey, handleArticleFindKey } from './easy_reading';
 import { readValuesWithDefault } from './pref_storage';
 import { releaseScreenLater } from './stack_layer';
+import { createScreenCopy, drawScreenCopy } from './screen_copy';
 import { scrollToRow, topRow } from './stack_reading_layer';
 
 const MOUSE_INPUT = ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'];
@@ -91,6 +95,8 @@ export class LocalPageView {
     this.screen = null;
     // The app's line under the rows (endLineText), or ''.
     this.endText = '';
+    // PTT's screen while it plays here: { root, screen, at, live, onTap, onFrame }.
+    this._play = null;
     // The live layers of this page in the stack: they share its rows.
     this.layers = 0;
     const el = this.el = document.createElement('div');
@@ -98,6 +104,7 @@ export class LocalPageView {
     el.setAttribute('data-local-page', doc);
     // Nothing done on the page reaches the terminal under it.
     for (const type of MOUSE_INPUT) el.addEventListener(type, event => event.stopPropagation());
+    el.addEventListener('click', () => this._play?.onTap());
     el.addEventListener('previewimage', event => {
       if (core.modalShown) return;
       core.imageViewer?.open(event.detail, {
@@ -110,6 +117,10 @@ export class LocalPageView {
 
   get shown() {
     return this.el.isConnected;
+  }
+
+  get playing() {
+    return !!this._play;
   }
 
   // Keeps the end in sight once the reader asked for it. The renderer keeps its
@@ -129,6 +140,43 @@ export class LocalPageView {
   hide() {
     this._stick?.release();
     this.el.remove();
+    this.stopPlay();
+  }
+
+  // PTT's screen takes the text's place, every settled frame of it while `live()`.
+  play({ source, live, onTap }) {
+    if (!this._play) {
+      const root = createScreenCopy(source);
+      const onFrame = () => this._play?.live() && this._drawScreen();
+      const at = topRow(this.el);
+      this._stick?.release();
+      this._play = { root, screen: null, at, onFrame };
+      this.el.appendChild(root);
+      this.el.setAttribute('data-playing', '');
+      this.place();
+      this.core.buf.addEventListener('screenSettled', onFrame);
+    }
+    Object.assign(this._play, { live, onTap });
+    this._drawScreen();
+  }
+
+  _drawScreen() {
+    this._play.screen = drawScreenCopy(this.core, this._play.root, this.el) || this._play.screen;
+  }
+
+  // The text shows again, where the reader left it.
+  stopPlay() {
+    if (!this._play) return;
+    const { root, screen, at, onFrame } = this._play;
+    this._play = null;
+    this.core.buf.removeEventListener('screenSettled', onFrame);
+    root.remove();
+    releaseScreenLater(screen);
+    this.el.removeAttribute('data-playing');
+    if (!this.shown) return;
+    this.place();
+    this._render();
+    scrollToRow(this.el, at);
   }
 
   // Off the page for good, unless a live layer still shows its rows.
@@ -144,7 +192,7 @@ export class LocalPageView {
     const { view, mobile } = this.core;
     const main = view.mainDisplay;
     const { el } = this;
-    el.classList.toggle('mobileReflow', !!mobile);
+    el.classList.toggle('mobileReflow', !!mobile && !this.playing);
     const { translate, transition } = el.style;
     const zIndex = el.classList.contains('stackMoving') ? el.style.zIndex : '3';
     el.style.cssText = main.style.cssText;
@@ -157,6 +205,10 @@ export class LocalPageView {
   // The terminal's geometry changed: the page takes it, its reading position kept.
   fit() {
     if (!this.shown) return;
+    if (this.playing) {
+      this.place();
+      return this._drawScreen();
+    }
     const at = topRow(this.el);
     this.place();
     this._render();
@@ -181,7 +233,8 @@ export class LocalPageView {
     this._whole = whole;
     this.rows = whole ? rows.slice(0, rows.findLastIndex(row => rowToText(row).trim()) + 1) : rows;
     this.endText = endText;
-    if (this.shown) this._render();
+    if (this._play && another) this._play.at = null;
+    if (this.shown && !this.playing) this._render();
     if (!another) return;
     this._stick?.release();
     this.el.scrollTop = 0;

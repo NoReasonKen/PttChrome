@@ -327,6 +327,18 @@ describe('The board entry screen', () => {
       });
     }
 
+    test('another page opened from the page before PTT answers: that one waits until PTT has left the new text', () => {
+      const ptt = shown();
+      const done = vi.fn();
+      ptt.app.listSession.beginExternalNavigation = vi.fn();
+      ptt.notes.refresh();
+      ptt.notes.giveWay(done);
+      expect(done).not.toHaveBeenCalled();
+      ptt.run();
+      expect(done).toHaveBeenCalledWith(true);
+      expect(ptt.sent).toEqual(['b', ' ']);
+    });
+
     describe('finds an animation in its place', () => {
       const frames = [['frame 2'], ['frame 3']];
       const plays = (file = {}) => {

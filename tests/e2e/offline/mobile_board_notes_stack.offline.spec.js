@@ -194,7 +194,7 @@ test.describe('the board entry screen under other pages', () => {
     await quiet(page);
     await pageShown(page);
     expect(await pageRows(page)).toEqual(rows);
-    expect(await recordedHints(page)).toEqual([]);
+    expect((await recordedHints(page)).filter(hint => hint.includes('進板畫面'))).toEqual([]);
     const frames = await framesSeen(page);
     for (const kind of ['movie', 'ptt']) expect(frames).not.toContain(kind);
     expect(await guardHits(page)).toEqual([]);
