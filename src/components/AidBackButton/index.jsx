@@ -31,6 +31,16 @@ export const AidBackButton = ({ pttchrome }) => {
     return view.onAidBackChange((b) => setBack(b || null));
   }, [view]);
 
+  // A control of the page shown, as the App Bar and the toolbar are: it is asked
+  // for again whenever theirs change (#587).
+  useEffect(
+    () =>
+      pttchrome?.onScreenContextChange?.(() =>
+        pttchrome.aidNavigation?.notePageShown?.(),
+      ),
+    [pttchrome],
+  );
+
   if (!back) return null;
   const text = back.label
     ? i18n("aidBack_to") + " " + back.label

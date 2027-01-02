@@ -25,6 +25,7 @@ import { i18n, setupI18n } from "../../src/js/i18n";
 import { pollHintText } from "../../src/js/board_note_skip";
 import { BUG_TAG } from "../../src/js/bug_event";
 import { placeOf } from "../../src/js/article_position";
+import { PAGE } from "../../src/js/page_stack";
 
 vi.useFakeTimers();
 
@@ -1220,6 +1221,90 @@ describe("AidNavigation 返回", () => {
     h.backButton.cb();
     expect(keys).toEqual(["ArrowLeft"]);
     expect(h.sent).toEqual([]);
+  });
+
+  // #587: an article shown while PTT is not on it, whose Back leads to the one
+  // the code was tapped in: `below`, the page under it, and the page that Back
+  // leaves on top.
+  function shownWithoutPtt(below, { article = true } = {}) {
+    const h = makeHarness({ listAnchor: LIST_ANCHOR });
+    h.nav.reset();
+    h.core.navigationStack = {
+      answeringBack: () => true, showsArticleLayer: () => article, jumpOriginBelow: () => null,
+      stack: { pages: [
+        { kind: PAGE.HOME, layer: true }, ...below,
+        { kind: PAGE.ARTICLE, board: "Other", id: "Other\nb", layer: true }, { kind: PAGE.ARTICLE_LIST, board: "Other", kept: true }
+      ] }
+    };
+    h.core.sendNavKeyAsUser = vi.fn();
+    h.core.articleGestures = { ...h.core.articleGestures, backDuringHandoff: vi.fn() };
+    return h;
+  }
+  const JUMPED_FROM = { kind: PAGE.ARTICLE, board: "Test", id: "Test\na", layer: true, jumpBack: { kind: "aid", board: "Test", label: "Test" } };
+
+  test("on an article shown from its layer the pill is that Back, also while PTT is brought there", () => {
+    const h = shownWithoutPtt([JUMPED_FROM]);
+    h.nav.notePageShown();
+    expect(h.backButton).toMatchObject({ shown: true, label: "Test" });
+    h.nav.active = true;
+    h.nav.notePageShown();
+    expect(h.backButton.shown).toBe(true);
+    h.backButton.cb();
+    expect(h.core.articleGestures.backDuringHandoff).toHaveBeenCalledOnce();
+    expect(h.core.sendNavKeyAsUser).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["an article opened from its list", [{ kind: PAGE.ARTICLE_LIST, board: "Other", layer: true }], {}],
+    ["a page that is no article, or PTT's login screens", [JUMPED_FROM], { article: false }]
+  ])("%s has no pill while PTT is not on it, whatever the saved way back says", (name, below, options) => {
+    const h = shownWithoutPtt(below, options);
+    const { navigationStack } = h.core;
+    h.core.navigationStack = null;
+    jumpForward(h);
+    expect(h.backButton.shown).toBe(true);
+    h.core.navigationStack = navigationStack;
+    h.nav.notePageShown();
+    expect(h.backButton.shown).toBe(false);
+  });
+
+  test("an operation over the article leaves the pill as it is until the page changes", () => {
+    const h = makeHarness({ listAnchor: LIST_ANCHOR });
+    h.core.navigationStack = { answeringBack: () => false, jumpOriginBelow: () => null };
+    h.view.showBackButton("Test", () => {});
+    const idle = { pageState: 3, threadJump: null, articleHold: null };
+    for (const busy of [{ threadJump: { active: true } }, { articleHold: { holding: true } }, { pageState: 2 }]) {
+      const { pageState, ...core } = { ...idle, ...busy };
+      h.termBuf.pageState = pageState;
+      Object.assign(h.core, core);
+      h.nav.notePageShown();
+      expect(h.backButton.shown).toBe(true);
+    }
+    h.termBuf.pageState = 3;
+    h.nav.notePageShown();
+    expect(h.backButton.shown).toBe(false);
+  });
+
+  // Desktop: the article is held over the list PTT stopped on.
+  test("a list PTT shows under a held article does not end the way back", () => {
+    const h = makeHarness({ listAnchor: LIST_ANCHOR });
+    jumpForward(h);
+    h.core.articleHold = { held: true };
+    h.nav.noteSettle(facts("clean-list"));
+    // Easy reading leaves the post: the landing's own leave, then the move's.
+    h.nav.noteLeftPost();
+    h.nav.noteLeftPost();
+    expect(h.nav.canGoBack()).toBe(true);
+    // The hold ends with PTT on the article again, then on its list
+    // (article_hold._release).
+    h.core.articleHold = { held: false };
+    h.termBuf.pageState = 3;
+    h.nav.recoverBy(null);
+    expect(h.nav.canGoBack()).toBe(true);
+    h.termBuf.pageState = 2;
+    h.nav.recoverBy(null);
+    expect(h.nav.canGoBack()).toBe(false);
+    expect(h.backButton.shown).toBe(false);
   });
 
   test("a guarded system Back does not bypass the guard by replaying the code", () => {

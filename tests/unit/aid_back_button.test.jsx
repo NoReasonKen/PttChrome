@@ -58,6 +58,22 @@ test("訂閱前就已經在顯示（元件晚掛上）也畫得出來", () => {
   expect(btn()).not.toBeNull();
 });
 
+// The button is a control of the page shown, as the App Bar and the toolbar are
+// (#587): it is asked for again when theirs change.
+test("the button is asked for again with each page's bars, until it is gone", () => {
+  const view = makeView();
+  const listeners = new Set();
+  const pttchrome = {
+    view, aidNavigation: { notePageShown: vi.fn() },
+    onScreenContextChange: fn => { listeners.add(fn); return () => listeners.delete(fn); }
+  };
+  const { unmount } = render(<AidBackButton pttchrome={pttchrome} />);
+  listeners.forEach(fn => fn({}));
+  expect(pttchrome.aidNavigation.notePageShown).toHaveBeenCalledOnce();
+  unmount();
+  expect(listeners.size).toBe(0);
+});
+
 test("點擊呼叫 onClick；mousedown preventDefault；滑鼠事件不外洩到 window", () => {
   const view = makeView();
   const onClick = vi.fn();
