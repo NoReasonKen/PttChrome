@@ -1,7 +1,7 @@
 import { listScreenPageHolding } from "../../src/js/input_page";
 import { EasyReading } from "../../src/js/easy_reading";
 import { ARTICLE_MOVIE, ArticleMovie } from "../../src/js/article_movie";
-import { BoardNotes } from "../../src/js/board_notes";
+import { BoardMovie } from "../../src/js/board_movie";
 
 // listScreenPageHolding: whether PTT's screen is a page's that lies over a
 // list, so that article easy reading must not read it.
@@ -13,12 +13,12 @@ const coreWith = (name, Page, phase) => {
 };
 
 describe("listScreenPageHolding", () => {
-  // The poll results' page: local_page.test.js.
-  it("the board notes hold from the asking key until the list is back", () => {
-    for (const phase of ["asking", "shown", "leaving"])
-      expect(listScreenPageHolding(coreWith("boardNotes", BoardNotes, phase))).toBe(true);
+  // The pages the app holds itself: local_page.test.js, board_notes.test.js.
+  it("an animated entry screen holds from its first frame until the list is back", () => {
+    for (const phase of ["shown", "leaving"])
+      expect(listScreenPageHolding(coreWith("boardMovie", BoardMovie, phase))).toBe(true);
     for (const phase of ["idle", "ended"])
-      expect(listScreenPageHolding(coreWith("boardNotes", BoardNotes, phase))).toBe(false);
+      expect(listScreenPageHolding(coreWith("boardMovie", BoardMovie, phase))).toBe(false);
   });
 
   it("an animation is over an article, which stays easy reading's", () => {

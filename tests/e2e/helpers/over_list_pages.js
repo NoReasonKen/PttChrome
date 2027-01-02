@@ -1,7 +1,7 @@
 // The pages that open over the easy-reading article list or an easy-reading
-// article and are neither: 進板畫面, 投票結果, 查詢作者 (over the list) and 動畫
-// (over the article). PTT shows a screen of its own behind each while it opens, and
-// behind all but 投票結果 (#546) as long as it shows. Each is opened the way a phone
+// article and are neither: 進板畫面, still or animated, 投票結果, 查詢作者 (over the
+// list) and 動畫 (over the article). PTT shows a screen of its own behind each while it opens, and
+// behind an animated entry screen, 查詢作者 and 動畫 as long as they show. Each is opened the way a phone
 // reader does.
 //
 // PTT is the controlled one of helpers/article_shortcut_search.js.
@@ -40,14 +40,23 @@ async function fromCard(page, title, key) {
 // the app's module, for its phase; `title`: its App Bar's title.
 const PAGES = {
   '進板畫面': {
-    over: 'list', controller: 'boardNotes', shown: '[data-board-notes-page]', title: 'boardNotes_title',
-    open: page => fromMore(page, '__boardNotes', 'boardNotes_title')
+    over: 'list', controller: 'boardNotes', shown: '[data-local-page="notes"]', title: 'boardNotes_title',
+    open: page => fromMore(page, '__boardNotes', 'boardNotes_title'),
+    // A live layer of the page stack: Back shows it again under an article opened
+    // from it.
+    stacks: true
+  },
+  // An animated one still plays on PTT's own screen; it does not end by itself here.
+  '動畫進板畫面': {
+    over: 'list', controller: 'boardMovie', shown: '[data-board-notes-page]', title: 'boardNotes_title',
+    open: async page => {
+      await page.evaluate(() => { Object.assign(window.__shortcutServer.state, { notes: 'movie', notesFrames: 1000 }); });
+      await fromMore(page, '__boardNotes', 'boardNotes_title');
+    }
   },
   '投票結果': {
     over: 'list', controller: 'pollResults', shown: '[data-local-page="polls"]', title: 'pollResults_title',
     open: page => fromMore(page, '__pollResults', 'pollResults_title'),
-    // A live layer of the page stack: Back shows it again under an article opened
-    // from it.
     stacks: true
   },
   '查詢作者': {

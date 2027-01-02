@@ -493,15 +493,17 @@ client 端自動收掉見 `docs/board-note-skip.md`。
 `(b)進板畫面` 走 `read_comms[]` 的 `{ 0, b_notes }`（`bbs.c:4601`），`b_notes` 是同一段
 （`bbs.c:4061-4081`，`mr==-1` 時另印「本看板尚無進板畫面。」）。
 
-The board entry screen asked for with `b` (#292, `src/js/board_notes.js`). `b_notes` runs
+The board entry screen asked for with `b` (#292, #547, `src/js/board_notes.js`). `b_notes` runs
 `mr = more(notes, NA)`. With `mr == -1` (no entry screen) it clears the screen, moves to (4,20)
 and prints 「本看板尚無進板畫面。」. When `mr != READ_NEXT` it calls `pressanykey()`; then the
 list is drawn again (FULLUPDATE). `b` is bound in both of read.c's tables, the normal one (search
 results, MODE_SELECT, use it too) and the digest one, and acts on no cursor row. Under
 `PMORE_AUTO_EXIT` (NA):
-- a plain screen draws its first page and leaves: pressanykey 「請按任意鍵繼續」;
-- a longer one waits in pmore with no footer prompt (the last row blank, the cursor on it),
-  leaves at its end or on ←, then pressanykey;
+- a still one draws its first page and leaves, however long the file is (`pmore.c`,
+  `PMORE_AUTOEXIT_FIRSTPAGE` is 1): pressanykey 「請按任意鍵繼續」. Rows past the terminal's
+  height less one are never sent, and a line is cut at 80 columns, not wrapped. With an open poll
+  the reader has not answered, `poll_list` clears that page before anything of it is sent: the
+  terminal gets the poll question only (`poll.c#b_notes_poll`);
 - a movie plays at once, its footer 「動畫播放中… 可按 q, Ctrl-C 或其它任意鍵停止」,
   「互動式動畫播放中…」, or, paused, 「暫停播放動畫，請按任意鍵繼續或 q 中斷」 (in the paused
   footer a key resumes the movie); a key stops a plain movie; an interactive movie takes keys as

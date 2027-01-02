@@ -44,7 +44,7 @@ export const TABLE_MIN_ROWS = 3;
 // cell being `readingPx` (term_view.chh in the article). `fitCols`: the
 // half-width columns a row may have before it wraps at the reading size.
 // `cellPx`: the cell 80 columns fit the page at (never above the reading cell,
-// whole device pixels; mobile_layout.gridCellPx), as the board entry screen
+// whole device pixels; mobile_layout.gridCellPx), as an animated board entry screen
 // page draws PTT's screen (#292).
 export function drawingGeometry({ width, readingPx, dpr }) {
   const w = Math.max(0, Number(width) || 0);

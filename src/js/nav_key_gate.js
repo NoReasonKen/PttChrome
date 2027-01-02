@@ -1,3 +1,5 @@
+import { shownLocalPage } from './input_page';
+
 // 「現在可以替使用者送一個方向鍵嗎？」——觸控板水平手勢（swipe_gesture.js）與
 // 瀏覽器「上一頁」攔截（history_back_guard.js）共用的守門。
 //
@@ -32,6 +34,9 @@ export function navKeyBlockReason(core, { overModal = false } = {}) {
   const home = core.homeDashboard;
   if (home && typeof home.ownsInput === 'function' && home.ownsInput()) return 'home';
   if (!core.conn || !core.conn.isConnected) return 'disconnected';
+  // A page the app holds itself takes the key (local_page.js), whatever PTT shows
+  // behind it: its entry screen waits for a key under a page already read.
+  if (shownLocalPage(core)) return null;
   const buf = core.buf;
   if (!buf) return 'noBuf';
   const st = buf.pageState;

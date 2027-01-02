@@ -1,5 +1,5 @@
-// A page of PTT's own screen over easy reading: the board entry screen (#292,
-// board_notes.js) over the article list, an article's ANSI animation (#300,
+// A page of PTT's own screen over easy reading: an animated board entry screen (#292,
+// board_movie.js) over the article list, an article's ANSI animation (#300,
 // article_movie.js) over the article. One controller, one page and one state
 // machine; what differs is the page's kind (a small table: the key that asks
 // PTT for the screen, its words, how its screens are judged) and what it holds
@@ -28,15 +28,16 @@
 // with a message (article_hold.js). The page asked for while another operation
 // runs is refused with a hint and sends nothing.
 //
-// A kind (board_notes.BOARD_NOTES, article_movie.ARTICLE_MOVIE):
+// A kind (board_movie.BOARD_MOVIE, article_movie.ARTICLE_MOVIE):
 //   source       the modal source and the screen copy's stack layer
 //   marker       the page carries data-<marker>-page (over_list_page.js)
-//   record       the reading record's feature (reading_record.RESTORE_TABLE)
+//   record       the reading record's feature (reading_record.RESTORE_TABLE), or null
 //   step         the command kind of the key asking PTT; leaving is step-leave
-//   keys         what asks PTT for the screen
+//   keys         what asks PTT for the screen; null when PTT shows it already
 //   words        i18n keys: title, unavailable, failed, busy, wait; screen:
 //                the screen's name in the refusal of typed text
-//   under        what the page holds underneath (LIST_UNDER, ARTICLE_UNDER)
+//   under        what the page holds underneath (board_movie.LIST_UNDER,
+//                article_movie.ARTICLE_UNDER)
 //   available(core)   whether the screen can be asked for now (besides the
 //                     controller being idle and nothing else on the wire)
 //   subtitle(core)    the App Bar's subtitle while the page shows, read as the
@@ -57,9 +58,9 @@
 //   send(core, step)       the key asking PTT; returns whether it went out
 //   continue(core, step)   one key of the way back; returns whether it went out
 //   back(core)             PTT shows what is held underneath again
-//   entryBack              whether that is PTT's answer to the asking key (the
-//                          list: a board without a screen); otherwise it is a
-//                          frame on the way (the article's own Home)
+//   entryBack              whether that is PTT's answer to the asking key;
+//                          otherwise it is a frame on the way (the article's
+//                          own Home)
 //   lost(core)             PTT shows neither the page's screen nor what it holds
 //   takeBack(core, end)    what is held takes PTT's frame back; end() ends the
 //                          reading record (its position restored), in the order
@@ -72,27 +73,16 @@
 //                          (input_page.listScreenPageHolding)
 import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
-import { keyEventPredatesModalClose } from './modal_key_gate';
 import { recordFor } from './reading_record';
 import { serializedOpHint } from './serialized_op_gate';
-import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
+import { unsupportedPasteHint, unsupportedTextHint } from './unsupported_hint';
 import { OverListPage } from './over_list_page';
 import { MAX_ROUNDS } from './board_note_skip';
 import { listHeaderReversed, titleRowReversed } from './screen_titles';
-import { renderScreen } from './term_ui';
 import { releaseScreenLater } from './stack_layer';
-import { cloneRow } from './comment_parse';
-import { gridCellPx } from './mobile_layout';
-import { altRemapCharCode, isAltRemapEvent, isBrowserClipboardEvent, keyEventToBytes } from './term_keyboard';
+import { createScreenCopy, drawScreenCopy, endsSelection, takeScreenKey } from './screen_copy';
 
 const HINT_MS = 3000;
-// The keys that leave the page and never reach PTT as typed.
-const LEAVE_KEYS = ['ArrowLeft', 'Escape', 'q'];
-// The screen copy's renderer options: PTT's screen as it is, without the
-// article page's floating tools.
-const SCREEN_ENHANCE = {
-  pageState: 0, debugRecordButton: false, lightsButton: false, mergeCaptionButton: false
-};
 
 // What PTT's screen is now, for a kind's decide().
 export function screenFacts(buf) {
@@ -109,35 +99,13 @@ export function screenFacts(buf) {
   };
 }
 
-// The bytes a key on the page means to PTT, or null when it means none (a
-// modifier alone, an F-key). Alt+letter is the app's Ctrl+letter.
-export function screenPageKeyBytes(e) {
-  if (isAltRemapEvent(e)) return String.fromCharCode(altRemapCharCode(e));
-  return keyEventToBytes(e);
+// A strategy's send and continue through the command queue.
+export function sendStep(core, step) {
+  if (!core.commandQueue) return false;
+  // A flushed key is as unanswered as a timed-out one.
+  core.commandQueue.enqueue({ ...step, onFlushed: () => step.onFail('flushed') });
+  return true;
 }
-
-// The article list held under the page (#292): the list's own held steps
-// (ListSession.beginScreenPage) let it go for the native excursion and keep
-// its rows and selection; resumeAfterHelp gives it the frame back.
-export const LIST_UNDER = Object.freeze({
-  begin: (core, kind) => recordFor(core).begin(kind.record),
-  send: (core, step) => {
-    core.listSession.beginScreenPage([step]);
-    return true;
-  },
-  continue: (core, step) => !!core.listSession?.continueUserQuery?.(step),
-  back: (core) => !!core.listSession?.showsHeldList?.(),
-  entryBack: true,
-  lost: () => false,
-  takeBack: (core, end) => {
-    core.listSession?.resumeAfterHelp?.(true);
-    end();
-  },
-  drop: (core, bm) => recordFor(core).end(bm, 'fail'),
-  hold: () => {},
-  pageClass: '',
-  over: 'list'
-});
 
 export class ScreenPage {
   constructor(core, kind) {
@@ -243,16 +211,7 @@ export class ScreenPage {
       this._hint(i18n(kind.words.unavailable));
       return false;
     }
-    this._subtitle = kind.subtitle(core);
-    this._underAppBar = core._screenContext?.appBar || null;
-    this._bookmark = kind.under.begin(core, kind);
-    this.phase = 'asking';
-    // The system Back is the page's for the whole run (see _systemBack).
-    this._offBack = core.registerSheetDismiss ? core.registerSheetDismiss(() => this._systemBack()) : null;
-    // Terminal keys and taps stop until what is held is back: the screens
-    // under it are PTT's.
-    core.setModalOpen?.(kind.source, true);
-    core._refreshScreenContext?.();
+    this._begin();
     const sent = kind.under.send(core, {
       keys: kind.keys,
       kind: kind.step,
@@ -278,6 +237,22 @@ export class ScreenPage {
     });
     if (!sent) this._askFailed();
     return true;
+  }
+
+  // The run over what is on screen begins: that is held from here on.
+  _begin() {
+    const { core, kind } = this;
+    this._subtitle = kind.subtitle(core);
+    this._underAppBar = core._screenContext?.appBar || null;
+    // Before what is under it lets PTT's frames go: none of them is drawn there.
+    this.phase = 'asking';
+    this._bookmark = kind.under.begin(core, kind);
+    // The system Back is the page's for the whole run (see _systemBack).
+    this._offBack = core.registerSheetDismiss ? core.registerSheetDismiss(() => this._systemBack()) : null;
+    // Terminal keys and taps stop until what is held is back: the screens
+    // under it are PTT's.
+    core.setModalOpen?.(kind.source, true);
+    core._refreshScreenContext?.();
   }
 
   // PTT answered with a message that waits for a key (no page): the key goes
@@ -371,9 +346,7 @@ export class ScreenPage {
       canSwipe: () => this.pageShown,
       onSwipeLeave: () => this.dismiss()
     });
-    const root = document.createElement('div');
-    root.className = 'main screenPageScreen';
-    root.setAttribute('data-stack-layer', kind.source);
+    const root = createScreenCopy(kind.source);
     shell.el.appendChild(root);
     // A tap or a click on the page is a key when any key will do (_tap).
     shell.el.addEventListener('click', () => this._tap());
@@ -385,37 +358,9 @@ export class ScreenPage {
     }
   }
 
-  // The cell the copy is drawn at: the terminal's own on a desktop; on a
-  // phone the cell that fits PTT's 80 columns and rows in the page.
-  _cellPx() {
-    const view = this.core.view;
-    const page = this._shell && this._shell.el;
-    if (!this.core.mobile || !page) return view.chh;
-    const rect = page.getBoundingClientRect();
-    return gridCellPx({
-      width: rect.width, height: rect.height, rows: this.core.buf.rows, dpr: window.devicePixelRatio || 1
-    }) || view.chh;
-  }
-
-  // PTT's screen as it is now, on the page. The rows are copied: PTT's buffer
-  // is written in place as the next frame comes.
+  // PTT's screen as it is now, on the page.
   _draw() {
-    const root = this._screenRoot;
-    const buf = this.core.buf;
-    if (!root || !buf || !buf.lines) return;
-    if (buf.changed && typeof buf.updateCharAttr === 'function') buf.updateCharAttr();
-    const view = this.core.view;
-    const chh = this._cellPx();
-    const text = (view.textFontPx ? view.textFontPx(chh) : chh) + 'px';
-    root.style.fontSize = text;
-    root.style.lineHeight = text;
-    root.style.setProperty('--cell-h', chh + 'px');
-    root.style.width = (chh / 2) * buf.cols + 'px';
-    // The terminal's font (the fontFace pref, set inline on the real screen):
-    // its ASCII advance is the half cell the copy's columns are laid out on.
-    const face = view.mainDisplay && view.mainDisplay.style.getPropertyValue('font-family');
-    if (face) root.style.setProperty('font-family', face, 'important');
-    this._screen = renderScreen(buf.lines.map(cloneRow), chh, false, false, root, SCREEN_ENHANCE);
+    if (this._screenRoot) this._screen = drawScreenCopy(this.core, this._screenRoot, this._shell.el) || this._screen;
   }
 
   _stopFollowing() {
@@ -444,11 +389,14 @@ export class ScreenPage {
   // selection only selected.
   _tap() {
     if (!this.ownsInput()) return;
-    const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
-    if (sel && !sel.isCollapsed && String(sel).length) return;
-    if (this.phase === 'ended') return void this.dismiss();
+    if (endsSelection()) return;
+    if (this.phase === 'ended' || this._anyKey()) this.dismiss();
+  }
+
+  // Whether PTT waits for any key.
+  _anyKey() {
     const d = this._decision();
-    if (d.action === 'skip' && d.shape === 'pause') this.dismiss();
+    return d.action === 'skip' && d.shape === 'pause';
   }
 
   // ---- Leaving ----
@@ -611,41 +559,14 @@ export class ScreenPage {
     return true;
   }
 
-  // A key for the page: the keyboard's (the page's window listener), and the
-  // keys that are no keydown on window (term_view.sendKeyAsUser: the toolbar
-  // keypad's keys and a character the soft keyboard typed: `synthetic`). `e`
-  // needs key and the modifier flags. Returns whether the page took it.
+  // A key for the page (screen_copy.js#takeScreenKey). Returns whether the page took it.
   takeKey(e, synthetic) {
-    if (!this.ownsInput()) return false;
-    // A key that closed a sheet over the page (Esc on the More sheet) is
-    // already answered.
-    if (!synthetic && keyEventPredatesModalClose(e.timeStamp, this.core.anyModalClosedAt)) return false;
-    // The browser's: its clipboard keys, Meta combos.
-    if (e.metaKey || (!synthetic && isBrowserClipboardEvent(e))) return false;
-    const plain = !e.ctrlKey && !e.altKey;
-    if (plain && LEAVE_KEYS.includes(e.key)) {
-      this.dismiss();
-      return true;
-    }
-    const bytes = screenPageKeyBytes(e);
-    if (bytes == null) {
-      // A modifier alone, an F-key, Alt+← (the browser's Back): the browser's.
-      if (!synthetic) return false;
-      this._refuse(UNSUPPORTED_KEY_HINT);
-      return true;
-    }
-    // PTT shows what is held: the page only leaves.
-    if (this.phase === 'ended') {
-      this._refuse(UNSUPPORTED_KEY_HINT);
-      return true;
-    }
-    const d = this._decision();
-    // Pressanykey: any key ends the screen, so it leaves the page.
-    if (d.action === 'skip' && d.shape === 'pause') {
-      this.dismiss();
-      return true;
-    }
-    if (!this.core.sendMachineBytes || !this.core.sendMachineBytes(bytes)) this._refuse(this._failed());
-    return true;
+    return this.ownsInput() && takeScreenKey(this.core, e, synthetic, {
+      ended: () => this.phase === 'ended',
+      anyKey: () => this._anyKey(),
+      leave: () => this.dismiss(),
+      refuse: text => this._refuse(text),
+      failed: this._failed()
+    });
   }
 }

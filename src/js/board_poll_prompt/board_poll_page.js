@@ -26,7 +26,7 @@
 // 進板畫面 (`b`, board_notes.js) is followed by the same question
 // (bbs.c#b_notes): the board entry screen's page hands it to this prompt over
 // the article list (askOverList), which it gives back when PTT draws the list
-// again, as the board entry screen would (screen_page.js LIST_UNDER).
+// again, as the board entry screen would.
 //
 // The prompt holds PTT's frames while it runs (term_view draws none of them),
 // takes the keys first and keeps the wire: it is listed with the pages of
@@ -36,7 +36,8 @@ import { i18n } from '../i18n';
 import { HINT_ERROR } from '../status_hint';
 import { reportBug } from '../bug_event';
 import { OverListPage } from '../over_list_page';
-import { ScreenPage, screenFacts, screenPageKeyBytes } from '../screen_page';
+import { screenPageKeyBytes } from '../screen_copy';
+import { ScreenPage, screenFacts } from '../screen_page';
 import { boardNoteDecision } from '../board_note_skip';
 import { pollQuestion } from '../board_poll';
 import {

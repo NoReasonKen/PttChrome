@@ -1,4 +1,4 @@
-// Journey: look at a page over what is being read (進板畫面, 投票結果 or
+// Journey: look at a page over what is being read (進板畫面, still or animated, 投票結果 or
 // 查詢作者 over a board's list, 動畫 over an article), pull it aside with the
 // finger to see what is under it, let it go, and leave it: once by the right
 // swipe, once by Android's Back.

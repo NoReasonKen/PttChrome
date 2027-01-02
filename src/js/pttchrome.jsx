@@ -41,6 +41,7 @@ import { UserQuery } from './user_query';
 import { PostInfo } from './post_info';
 import { BoardInfo } from './board_info';
 import { BoardNotes } from './board_notes';
+import { BoardMovie } from './board_movie';
 import { PollResults } from './poll_results';
 import { ArticleMovie } from './article_movie';
 import { MovieQuestion } from './movie_question';
@@ -311,8 +312,10 @@ export const App = function() {
   this.userQuery = new UserQuery(this);
   this.postInfo = new PostInfo(this);
   this.boardInfo = new BoardInfo(this);
-  // The board entry screen page over the article list (#292, board_notes.js).
+  // The board entry screen, a page the app holds itself (#547, board_notes.js), and the
+  // page over the article list that plays an animated one (#292, board_movie.js).
   this.boardNotes = new BoardNotes(this);
+  this.boardMovie = new BoardMovie(this);
   // The poll results, a page the app holds itself (#301, #546, poll_results.js).
   this.pollResults = new PollResults(this);
   // An article's animation on the same kind of page, over the article (#300,
@@ -807,6 +810,7 @@ App.prototype.onClose = function() {
   this.postInfo?.reset();
   this.boardInfo?.reset();
   this.boardNotes?.reset();
+  this.boardMovie?.reset();
   this.pollResults?.reset();
   this.articleMovie?.reset();
   this.movieQuestion?.reset();

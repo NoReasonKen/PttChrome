@@ -98,10 +98,6 @@ describe("決策表", () => {
     ["user-query", "done", "none", "origin", "none"],
     ["user-query", "cancel", "none", "origin", "none"],
     ["user-query", "fail", "none", "origin", "none"],
-    // The board entry screen (#292): the list under its page is the same list.
-    ["board-notes", "done", "none", "origin", "none"],
-    ["board-notes", "cancel", "none", "origin", "none"],
-    ["board-notes", "fail", "none", "origin", "none"],
     // An article's animation (#300): the article under its page is the same
     // article, read on from the reader's line.
     ["article-movie", "done", "origin", "none", "none"],

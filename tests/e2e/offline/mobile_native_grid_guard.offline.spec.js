@@ -207,10 +207,10 @@ test.describe('native grid guard', () => {
   // its content an easy-reading presentation. Fixing one removes its ALLOWED
   // entry and its case here.
   const KNOWN_PAGES = [
-    { name: 'the board entry screen', key: '__boardNotes', kind: 'boardNotes', issue: '#547' },
+    { name: 'an animated board entry screen', key: '__boardNotes', kind: 'boardNotes', issue: '#547', state: { notes: 'movie' } },
     { name: "an article's animation", key: '__articleMovie', kind: 'articleMovie', issue: '#547', article: true },
   ];
-  for (const { name, key, kind, issue, article } of KNOWN_PAGES) {
+  for (const { name, key, kind, issue, article, state } of KNOWN_PAGES) {
     test(`${name} opened from More is a hit that waits on ${issue}`, async ({ page }) => {
       await atList(page);
       if (article) {
@@ -218,6 +218,7 @@ test.describe('native grid guard', () => {
         await waitArticle(page, 'Alpha');
         await page.waitForFunction(() => window.__app.articleMovie.offered());
       }
+      if (state) await page.evaluate((s) => Object.assign(window.__shortcutServer.state, s), state);
       expect(await hits(page)).toEqual([]);
       await openFromMore(page, key);
       await expect.poll(() => hits(page)).toEqual([expect.objectContaining({ surface: 'page', page: kind })]);
