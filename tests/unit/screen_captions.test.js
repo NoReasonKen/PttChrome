@@ -6,6 +6,7 @@
 //
 // PTT1/PTT2 上線時間不同，兩種格式會並存 ⇒ 舊格式這一組一條都不准刪。
 import {
+  EDITOR_CAPTION,
   footerCaption,
   isArticleListFooter,
   isBoardListFooter,
@@ -85,6 +86,34 @@ describe("footerCaption — 只認行首", () => {
     expect(footerCaption(" ".repeat(80))).toBe(null);
     expect(footerCaption("")).toBe(null);
     expect(footerCaption(null)).toBe(null);
+  });
+});
+
+// pttbbs 06bf083f, edit.c#edit_msg: the caption of a Markdown buffer is
+// "編輯 Markdown", of any other "編輯文章"; 803c4c33 turned the status box's
+// r/R into m/M. Built by hand from edit_msg.
+describe("footerCaption — the editor, in both formats", () => {
+  test.each(
+    ["編輯文章", "編輯 Markdown"].flatMap((caption) =>
+      ["aipr", "aipm", "aipM"].map(
+        (flags) => " " + caption + "  (^X)存檔 (^G)格式        ║插入│" + flags + "║  1:  1"
+      )
+    )
+  )("%s", (row) => {
+    expect(footerCaption(row)).toBe(EDITOR_CAPTION);
+  });
+
+  test.each([
+    " 編輯 文章",
+    " 編輯 Markdowner",
+    " Markdown 插入│aipM  1:  1",
+    " 心得 編輯 Markdown",
+  ])("「%s」is not the editor", (row) => {
+    expect(footerCaption(row)).toBe(null);
+  });
+
+  test("a list whose hints mention the editor keeps its own caption", () => {
+    expect(footerCaption(" 文章列表  (^P)編輯 Markdown")).toBe("文章列表");
   });
 });
 
