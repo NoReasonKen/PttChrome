@@ -17,6 +17,7 @@
 // 故本檔鎖的是**症狀**：「離開一個非選單畫面回到子選單時，pageState 必須回到 1」。
 import { TermBuf } from "../../src/js/term_buf";
 import { navKeyAllowed } from "../../src/js/nav_key_gate";
+import { decideInsertMode } from "../../src/js/image_upload";
 import { AnsiParser } from "../../src/js/ansi_parser";
 import { u2b } from "../../src/js/string_util";
 import { loadBig5Tables } from "./helpers/load_big5_tables";
@@ -272,15 +273,15 @@ describe("TermBuf.setPageState — menu.c 子選單", () => {
   //   ＋靠右 "(Esc-h)… (^Z)…"，整段右對齊到 t_columns-2。
   // 以前比對的是整段中段提示 ⇒ 新版一上線 pageState 6 就失效，編輯器內的圖片上傳
   // （image_upload.js 的 pageState 6 → send）會走錯路徑。
-  const editorScreen = (mid, status = "插入│aipr  3:  5") =>
+  const editorScreen = (mid, status = "插入│aipr  3:  5", caption = " 編輯文章 ") =>
     CLEAR +
     at(0, 0) +
     "作者: someuser  看板: Test" +
     at(2, 0) +
     "內文第一行" +
     at(ROWS - 1, 0) +
-    "\x1b[34;46m 編輯文章 \x1b[30;47m" +
-    padCols(mid, COLS - width(" 編輯文章 ") - width(status)) +
+    "\x1b[34;46m" + caption + "\x1b[30;47m" +
+    padCols(mid, COLS - width(caption) - width(status)) +
     status +
     "\x1b[m" +
     at(2, 4);
@@ -311,6 +312,47 @@ describe("TermBuf.setPageState — menu.c 子選單", () => {
     t.paint(
       CLEAR + at(0, 0) + "隨便一段內文" + at(ROWS - 1, 0) + " 編輯文章 的心得分享" + at(0, 0)
     );
+    expect(t.buf.pageState).not.toBe(6);
+  });
+
+  // Markdown (pttbbs 06bf083f): edit.c#edit_msg draws the caption
+  // "編輯 Markdown" while the buffer has EDITFLAG_MARKDOWN, "編輯文章" otherwise,
+  // and (803c4c33) ends the status box with m/M where r/R was. Built by hand from
+  // edit_msg: the screen generator cannot reach the Markdown editor.
+  // The screen before the editor is a sub menu (1), since setPageState keeps the
+  // previous page state for a screen it cannot classify (#622).
+  test.each(
+    [" 編輯文章 ", " 編輯 Markdown "].flatMap((caption) =>
+      ["║插入│aipr║  3:  5", "║插入│aipm║  3:  5", "║插入│aipM║  3:  5", "║取代│aIpM║120: 14"].map(
+        (status) => [caption, status]
+      )
+    )
+  )("editor caption「%s」with status box %s → 6: Back is not sent, an upload is typed", (caption, status) => {
+    const t = makeBuf();
+    t.paint(subMenuScreen());
+    t.paint(editorScreen(" (^X)存檔 (^G)格式 (^C)色碼", status, caption));
+    expect(t.buf.pageState).toBe(6);
+    const core = { modalShown: false, conn: { isConnected: true }, buf: t.buf };
+    expect(navKeyAllowed(core)).toBe(false);
+    expect(
+      decideInsertMode({
+        pageState: t.buf.pageState,
+        lastRowText: t.buf.getRowText(ROWS - 1, 0, COLS),
+        hasTextTarget: false,
+      })
+    ).toBe("send");
+  });
+
+  test.each([
+    " 編輯 Markdown 的心得分享",
+    " 文章列表  (^P)編輯 Markdown 插入│aipM  3:  5",
+    " 心得 編輯 Markdown 插入│aipM  3:  5",
+    " Markdown 插入│aipM  3:  5",
+    " 編輯 Markdowner 插入│aipM  3:  5",
+  ])("bottom row「%s」is not the editor", (row) => {
+    const t = makeBuf();
+    t.paint(subMenuScreen());
+    t.paint(CLEAR + at(0, 0) + "隨便一段內文" + at(ROWS - 1, 0) + row + at(0, 0));
     expect(t.buf.pageState).not.toBe(6);
   });
 
