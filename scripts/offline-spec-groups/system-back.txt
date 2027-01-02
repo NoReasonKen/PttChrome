@@ -1,5 +1,6 @@
 # The browser's and Android's Back.
 src/js/history_back_guard.js
+src/js/nav_key_gate.js
 src/js/self_navigation.js
 
 tests/e2e/offline/deep_link_landing.offline.spec.js

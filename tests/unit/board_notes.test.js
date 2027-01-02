@@ -1,617 +1,523 @@
 // @unit-env browser
-// The board entry screen (#292, src/js/board_notes.js): `b` on the easy-reading
-// article list, PTT's entry screen on a page of its own over the held list, the
-// keys that reach PTT raw and the way back. PTT's screens are fed through
-// PttChrome's own TermBuf/AnsiParser; the list session is a stub that records
-// the steps the page asks for. Every screen is invented; the shapes follow
-// bbs.c#b_notes (more(notes, NA), 「本看板尚無進板畫面。」 at (4,20), then
-// pressanykey) and pmore's movie footers.
-import { TermBuf } from "../../src/js/term_buf";
-import { AnsiParser } from "../../src/js/ansi_parser";
-import { u2b } from "../../src/js/string_util";
-import { loadBig5Tables } from "./helpers/load_big5_tables";
-import { BoardNotes, showBoardNotes } from "../../src/js/board_notes";
-import { pollHintText } from "../../src/js/board_note_skip";
-import { screenPageKeyBytes } from "../../src/js/screen_page";
-import { ListSession } from "../../src/js/list_session";
-import { inputPage } from "../../src/js/input_page";
-import { renderScreen } from "../../src/js/term_ui";
-import { i18n, setupI18n } from "../../src/js/i18n";
-import { serializedOpHint } from "../../src/js/serialized_op_gate";
-import { mobileToolbarContext } from "../../src/js/mobile_toolbar";
-import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint } from "../../src/js/unsupported_hint";
+// The board entry screen (#292, #547): what `b` sends to PTT, what the reader gets for
+// each screen PTT may answer with, and when the list under it is held. PTT is
+// helpers/entry_screen.js, which answers as bbs.c#b_notes does; the parser, buffer,
+// queue and list session are the real ones. An animated one: board_movie.test.js.
+import { BoardNotes, showBoardNotes } from '../../src/js/board_notes';
+import { BoardMovie } from '../../src/js/board_movie';
+import { screenPageHolding, shownLocalPage } from '../../src/js/input_page';
+import { pollHintText } from '../../src/js/board_note_skip';
+import { i18n, setupI18n } from '../../src/js/i18n';
+import { UNSUPPORTED_KEY_HINT, unsupportedPasteHint } from '../../src/js/unsupported_hint';
+import { loadBig5Tables } from './helpers/load_big5_tables';
+import { listScreen, pagerScreen } from './helpers/list_reader';
+import { connectLocalPage } from './helpers/local_page_ptt';
+import { createEntryScreen } from './helpers/entry_screen_browser';
 
-vi.mock("../../src/js/term_ui", async (importOriginal) => ({
-  ...(await importOriginal()),
-  renderScreen: vi.fn(() => ({ release: vi.fn() })),
-}));
+const NONE = '本看板尚無進板畫面';
+const DECLINE = '\x03';
+const rules = n => Array.from({ length: n }, (_, i) => `rule ${i + 1}`);
 
-const COLS = 80;
-const ROWS = 24;
-const at = (row, col = 0) => "\x1b[" + (row + 1) + ";" + (col + 1) + "H";
-const BAR = "\x1b[1;34;44m" + "▄".repeat(15) + " \x1b[37m請按任意鍵繼續\x1b[34m " + "▄".repeat(15) + "\x1b[m";
-const CLEAR = "\x1b[H\x1b[2J";
+const opened = [];
 
-// A coloured entry screen, then pressanykey.
-const PLAIN = CLEAR + at(3, 10) + "\x1b[1;33m歡迎來到測試板\x1b[m" + at(5, 10) + "\x1b[32m請先閱讀板規\x1b[m" +
-  at(ROWS - 1) + BAR + at(ROWS - 1, 79);
-// A board without one.
-const NONE = CLEAR + at(4, 20) + "本看板尚無進板畫面。" + at(ROWS - 1) + BAR + at(ROWS - 1, 79);
-// A movie frame and an interactive one.
-const movie = (n) => CLEAR + at(6, 10) + "\x1b[1;36m動畫第 " + n + " 幀\x1b[m" +
-  at(ROWS - 1) + " >>> 動畫播放中... 可按 q, Ctrl-C 或其它任意鍵停止" + at(ROWS - 1, 79);
-const INTERACTIVE = CLEAR + at(6, 10) + "請選擇 (1) 或 (2)" +
-  at(ROWS - 1) + " >> 請輸入選項:  (互動式動畫播放中，可按 q 或 Ctrl-C 中斷)" + at(ROWS - 1, 79);
-// A message of PTT's the page does not know to wait for a key.
-const VMSG = CLEAR + at(ROWS - 1) + " ◆ 系統忙碌中 [按任意鍵繼續]" + at(ROWS - 1, 79);
-// PTT's article list again (the stub list session says it shows the held list).
-const LIST = CLEAR + "【板主:someone】     看板《C_Chat》" + at(3) + ">  1234 + 1/01 tester   □ 測試";
+function connect({ results = false, ...file } = {}) {
+  const screens = createEntryScreen({ lines: rules(5), ...file });
+  const ptt = connectLocalPage({ results, screens, name: 'boardNotes', make: app => new BoardNotes(app) });
+  ptt.app._sheetDismissers = [];
+  ptt.app.setInputAreaFocus = () => {};
+  ptt.app.boardMovie = new BoardMovie(ptt.app);
+  Object.assign(ptt, { notes: ptt.page, movie: ptt.app.boardMovie, screens });
+  opened.push(ptt);
+  return ptt;
+}
 
-const key = (k, extra) => ({ key: k, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...extra });
-const flush = () => new Promise((r) => queueMicrotask(r));
+// PTT's screens as rows of text.
+const text = (...rows) => Object.assign(Array(24).fill(''), rows);
 
-describe("the board entry screen (#292)", () => {
+describe('The board entry screen', () => {
   beforeAll(() => {
     loadBig5Tables();
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['zh-TW']);
     setupI18n();
+    vi.restoreAllMocks();
   });
-  let main;
-  // Every controller a test made: its page and window listener go with the test.
-  const made = [];
-  beforeEach(() => {
-    vi.useFakeTimers();
-    renderScreen.mockClear();
-    main = document.createElement("div");
-    document.body.appendChild(main);
-  });
+  beforeEach(() => vi.useFakeTimers());
   afterEach(() => {
-    made.splice(0).forEach((notes) => notes.reset());
-    vi.runOnlyPendingTimers();
-    vi.useRealTimers();
-    main.remove();
-    document.querySelectorAll("[data-board-notes-page], [data-board-notes-leaving]").forEach((n) => n.remove());
-  });
-
-  // A core on a board's article list: `ls.held` says whether PTT's screen is
-  // the list again (ListSession.showsHeldList).
-  function liveCore({ board = "C_Chat" } = {}) {
-    const buf = new TermBuf(COLS, ROWS);
-    buf.setView({ update() {}, updateCursorPos() {}, refreshCursorVisibility() {}, charset: "big5", blinkOn: false });
-    buf.useMouseBrowsing = false;
-    buf.listRenderMode = "buffer";
-    const parser = new AnsiParser(buf);
-    const hints = [];
-    const modals = new Set();
-    const dismissers = [];
-    const ls = {
-      held: false,
-      boardNotesBoard: vi.fn(() => board),
-      showsHeldList() {
-        return this.held;
-      },
-      beginScreenPage: vi.fn(),
-      continueUserQuery: vi.fn(() => true),
-      resumeAfterHelp: vi.fn(),
-    };
-    const core = {
-      mobile: false,
-      buf,
-      listSession: ls,
-      activeListSession: () => ls,
-      _openModals: modals,
-      _screenContext: { appBar: { kind: "list", title: "C_Chat" } },
-      view: {
-        mainDisplay: main,
-        chh: 20,
-        textFontPx: (chh) => chh - 2,
-        flashListHint: (text, ms, level) => hints.push([text, level]),
-        navigationEnded: vi.fn(),
-      },
-      setModalOpen: (s, open) => (open ? modals.add(s) : modals.delete(s)),
-      registerSheetDismiss: (fn) => {
-        dismissers.push(fn);
-        return () => dismissers.splice(dismissers.indexOf(fn), 1);
-      },
-      _refreshScreenContext: vi.fn(),
-      sendMachineBytes: vi.fn(() => true),
-      readingRecord: { begin: vi.fn(() => ({ feature: "board-notes" })), end: vi.fn() },
-    };
-    core.boardNotes = new BoardNotes(core);
-    made.push(core.boardNotes);
-    // PTT draws a screen and goes quiet (the settle every follower waits for).
-    const feed = (screen) => {
-      parser.feed(u2b(screen));
-      vi.advanceTimersByTime(300);
-    };
-    main.style.setProperty("font-family", "MingLiu, SymMingLiu, monospace", "important");
-    feed(LIST);
-    currentBuf = buf;
-    return { core, ls, buf, feed, hints, modals, dismissers, notes: core.boardNotes };
-  }
-
-  // `b` sent and PTT's entry screen in: the page shows it.
-  function shown(screen = PLAIN, opts) {
-    const t = liveCore(opts);
-    expect(t.notes.start()).toBe(true);
-    const step = t.ls.beginScreenPage.mock.calls[0][0][0];
-    t.feed(screen);
-    const answer = step.expect();
-    expect(answer).toEqual({ page: true });
-    step.onDone(answer);
-    expect(t.notes.phase).toBe("shown");
-    return { ...t, step };
-  }
-
-  const pageEl = () => document.querySelector("[data-board-notes-page]");
-  const lastRender = () => renderScreen.mock.calls[renderScreen.mock.calls.length - 1];
-  // The copy's rows as text, read the way PTT's buffer reads its own.
-  let currentBuf = null;
-  const renderedText = (call) => call[0].map((_, r) => currentBuf.getRowText(r, 0, COLS, call[0])).join("\n");
-
-  test("`b` asks PTT once, holds the list and owns the wire until the list is back", () => {
-    const { core, ls, notes, modals, dismissers, hints } = liveCore();
-    expect(notes.available()).toBe(true);
-    expect(showBoardNotes(core)).toBe(true);
-    expect(ls.beginScreenPage).toHaveBeenCalledTimes(1);
-    const steps = ls.beginScreenPage.mock.calls[0][0];
-    expect(steps).toHaveLength(1);
-    expect(steps[0]).toMatchObject({ keys: "b", kind: "board-notes", fullRepaint: false });
-    expect(notes.phase).toBe("asking");
-    expect(notes.holding).toBe(true);
-    expect(notes.pageShown).toBe(false);
-    expect([...modals]).toEqual(["boardNotes"]);
-    expect(dismissers).toHaveLength(1);
-    expect(core.readingRecord.begin).toHaveBeenCalledWith("board-notes");
-    expect(serializedOpHint(core)).toBe(i18n("boardNotes_busy"));
-    expect(notes.available()).toBe(false);
-    // The list's App Bar until the page shows.
-    expect(notes.appBar()).toEqual({ kind: "list", title: "C_Chat" });
-    // A second `b` while it runs: the busy hint, nothing sent.
-    expect(showBoardNotes(core)).toBe(false);
-    expect(ls.beginScreenPage).toHaveBeenCalledTimes(1);
-    expect(hints).toEqual([[i18n("boardNotes_busy"), undefined]]);
-    // The system Back before the page shows: the busy hint, never a way out.
-    dismissers[0]();
-    expect(hints).toHaveLength(2);
-    expect(notes.phase).toBe("asking");
-  });
-
-  test("not on a board's article list (mailbox, user list), or another operation runs: a hint, nothing sent", () => {
-    const off = liveCore({ board: null });
-    expect(off.notes.available()).toBe(false);
-    expect(showBoardNotes(off.core)).toBe(false);
-    expect(off.hints).toEqual([[i18n("boardNotes_unavailable"), undefined]]);
-    const native = liveCore();
-    native.buf.listRenderMode = "native";
-    expect(native.notes.start()).toBe(false);
-    const busy = liveCore();
-    busy.core.searchInFlight = true;
-    expect(busy.notes.start()).toBe(false);
-    expect(busy.hints).toEqual([["搜尋中，請稍候…", undefined]]);
-    for (const t of [off, native, busy]) {
-      expect(t.ls.beginScreenPage).not.toHaveBeenCalled();
-      expect(t.notes.phase).toBe("idle");
-      expect(t.modals.size).toBe(0);
+    for (const ptt of opened.splice(0)) {
+      ptt.notes.reset();
+      ptt.movie.reset();
     }
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    document.body.replaceChildren();
+  });
+
+  for (const results of [false, true]) {
+    test(`over ${results ? 'search results' : 'the full list'}: whole from PTT's first screen, which gets its key at once; left with none`, () => {
+      const ptt = connect({ results });
+      expect(showBoardNotes(ptt.app)).toBe(true);
+      expect(ptt.sent).toEqual(['b']);
+      expect(ptt.notes.pageShown).toBe(false);
+      expect(screenPageHolding(ptt.app)).toBe(true);
+      ptt.answer();
+      // PTT still waits for its key here, and the page has all there is.
+      expect(ptt.notes.pageShown).toBe(true);
+      expect(shownLocalPage(ptt.app)).toBe(ptt.notes);
+      expect(ptt.notes.localPage()).toMatchObject({ doc: 'notes', board: 'Test' });
+      expect(ptt.rows()).toEqual(rules(5));
+      expect(ptt.end()).toBe('');
+      expect(ptt.sent).toEqual(['b', ' ']);
+      ptt.run();
+      expect(ptt.rows()).toEqual(rules(5));
+      vi.advanceTimersByTime(3000);
+      expect(ptt.list.state).toBe('functionMode');
+      ptt.notes.dismiss();
+      expect(ptt.notes.pageShown).toBe(false);
+      expect(screenPageHolding(ptt.app)).toBe(false);
+      expect(ptt.sent).toEqual(['b', ' ']);
+      expect(ptt.hints()).toEqual([]);
+      ptt.given();
+    });
+  }
+
+  test('a file longer than PTT\'s screen: the rows PTT sends, no sign that more is read', () => {
+    const ptt = connect({ lines: rules(60) });
+    ptt.notes.start();
+    ptt.run();
+    expect(ptt.rows()).toEqual(rules(23));
+    expect(ptt.end()).toBe('');
+    expect(ptt.sent).toEqual(['b', ' ']);
+  });
+
+  test('left before PTT took its key: nothing more is sent, and the list goes on once PTT is there', () => {
+    const ptt = connect();
+    ptt.notes.start();
+    ptt.answer();
+    ptt.notes.dismiss();
+    expect(ptt.notes.pageShown).toBe(false);
+    expect(ptt.list.state).toBe('functionMode');
+    ptt.run();
+    expect(ptt.sent).toEqual(['b', ' ']);
+    ptt.given();
+  });
+
+  for (const [what, file, key, hint] of [
+    ['a board without one', { lines: null }, ' ', () => NONE],
+    ['an entry screen with nothing on it', { lines: ['', ''] }, ' ', () => NONE],
+    ['a poll the reader has not answered', { poll: true }, DECLINE, () => pollHintText('Test')]
+  ]) {
+    test(`${what}: no page, one key, and the hint over the list as it was`, () => {
+      const ptt = connect(file);
+      ptt.notes.start();
+      ptt.answer();
+      expect(ptt.notes.pageShown).toBe(false);
+      expect(ptt.sent).toEqual(['b', key]);
+      ptt.run();
+      expect(ptt.hints()).toEqual([hint()]);
+      expect(ptt.notes.busy).toBe(false);
+      expect(ptt.sent).toEqual(['b', key]);
+      ptt.given();
+    });
+  }
+
+  test('a message of PTT\'s instead: its words are the hint', () => {
+    const ptt = connect();
+    ptt.notes.start();
+    ptt.wire.shift();
+    ptt.shows(Object.assign(listScreen(), { 23: ' ◆ 您沒有閱讀的權限！'.padEnd(54) + ' [按任意鍵繼續] ' }), 23, 79);
+    expect(ptt.sent).toEqual(['b', ' ']);
+    ptt.wire.shift();
+    ptt.show();
+    expect(ptt.hints()).toEqual(['您沒有閱讀的權限！']);
+    ptt.given();
+  });
+
+  for (const [what, screen, cursor] of [
+    ['an article', () => pagerScreen(), [23, 79]],
+    ['PTT\'s main menu', () => text('【主功能表】                批踢踢實業坊'), [5, 0]],
+    ['an entry screen without its last row yet', () => text(...rules(5)), [23, 0]]
+  ]) {
+    test(`${what} where the entry screen should be: no key is guessed, a message, and the list stays`, () => {
+      const ptt = connect();
+      ptt.notes.start();
+      ptt.wire.shift();
+      ptt.shows(screen(), ...cursor);
+      expect(ptt.sent).toEqual(['b']);
+      expect(ptt.notes.pageShown).toBe(false);
+      ptt.silence();
+      expect(ptt.sent).toEqual(['b']);
+      expect(ptt.notes.busy).toBe(false);
+      expect(ptt.list.failed()).toBe(true);
+      expect(ptt.app.buf.listLineNums).toEqual(ptt.before.rows);
+    });
+  }
+
+  test('an entry screen that comes in two parts shows once it is whole', () => {
+    const ptt = connect();
+    ptt.notes.start();
+    ptt.wire.shift();
+    ptt.shows(text(...rules(3)), 23, 0);
+    expect(ptt.notes.pageShown).toBe(false);
+    ptt.screens.press('b');
+    ptt.show();
+    expect(ptt.rows()).toEqual(rules(5));
+    expect(ptt.sent).toEqual(['b', ' ']);
+  });
+
+  test('PTT silent: the list stays, and a refresh leaves the entry screen it shows late', () => {
+    const ptt = connect();
+    ptt.notes.start();
+    ptt.silence();
+    expect(ptt.notes.busy).toBe(false);
+    expect(ptt.list.failed()).toBe(true);
+    ptt.answer();
+    expect(ptt.notes.pageShown).toBe(false);
+    expect(ptt.sent).toEqual(['b']);
+    expect(ptt.app.buf.listLineNums).toEqual(ptt.before.rows);
+    expect(ptt.list.retry()).toBe(true);
+    expect(ptt.sent).toEqual(['b', ' ']);
+    ptt.run();
+    expect(ptt.list.state).toBe('active');
+  });
+
+  test('PTT silent to the key it waits for: the page is whole and says nothing; a refresh asks for it again', () => {
+    const ptt = connect();
+    ptt.notes.start();
+    ptt.answer();
+    ptt.silence();
+    expect(ptt.rows()).toEqual(rules(5));
+    expect(ptt.end()).toBe('');
+    ptt.wire.splice(0);
+    ptt.sent.splice(0);
+    ptt.screens.set({ lines: rules(7) });
+    expect(ptt.notes.refresh()).toBe(true);
+    ptt.run();
+    expect(ptt.sent).toEqual([' ', 'b', ' ']);
+    expect(ptt.rows()).toEqual(rules(7));
+  });
+
+  describe('an animated one', () => {
+    test('goes to the page that plays it, from its first frame on, without a second `b`; the list comes back as it was', async () => {
+      const ptt = connect({ movie: true });
+      ptt.notes.start();
+      ptt.answer();
+      expect(ptt.notes.pageShown).toBe(false);
+      expect(ptt.notes.busy).toBe(false);
+      expect(ptt.movie.phase).toBe('shown');
+      expect(screenPageHolding(ptt.app)).toBe(true);
+      expect(shownLocalPage(ptt.app)).toBe(null);
+      expect(ptt.movie.appBar()).toMatchObject({ title: i18n('boardNotes_title'), subtitle: 'Test' });
+      expect(ptt.sent).toEqual(['b']);
+      ptt.movie.dismiss();
+      ptt.run();
+      vi.advanceTimersByTime(100);
+      expect(ptt.sent).toEqual(['b', 'q', ' ']);
+      await Promise.resolve();
+      expect(ptt.movie.phase).toBe('idle');
+      expect(ptt.hints()).toEqual([]);
+      ptt.given();
+    });
+
+    test('PTT silent as it is left: it comes back with a message, and can be left again', async () => {
+      const ptt = connect({ movie: true });
+      ptt.notes.start();
+      ptt.answer();
+      ptt.movie.dismiss();
+      ptt.silence();
+      expect(ptt.movie.phase).toBe('shown');
+      expect(ptt.hints()).toEqual([i18n('boardNotes_failed')]);
+      ptt.run();
+      ptt.movie.dismiss();
+      ptt.run();
+      await Promise.resolve();
+      expect(ptt.movie.phase).toBe('idle');
+      ptt.given();
+    });
+  });
+
+  describe('left before PTT answered', () => {
+    for (const [name, file, keys] of [
+      ['a still one', {}, ['b', ' ']],
+      ['a board without one', { lines: null }, ['b', ' ']],
+      ['an animated one', { movie: true }, ['b', 'q', ' ']],
+      ['the question of a poll', { poll: true }, ['b', DECLINE]]
+    ]) {
+      test(`${name}: only the keys that leave PTT's screen, no page and no hint`, () => {
+        const ptt = connect(file);
+        ptt.notes.start();
+        const settled = ptt.leave();
+        expect(ptt.sent).toEqual(['b']);
+        ptt.run();
+        expect(ptt.sent).toEqual(keys);
+        expect(settled).toHaveBeenCalledWith('left');
+        expect(ptt.notes.pageShown).toBe(false);
+        expect(ptt.movie.phase).toBe('idle');
+        expect(ptt.hints()).toEqual([]);
+        ptt.given();
+      });
+    }
+
+    test('the answer to what the list was reading comes first: it is no answer to `b`', () => {
+      const ptt = connect();
+      ptt.app.commandQueue.enqueue({ keys: '100\r', kind: 'prefetch', expect: () => true });
+      ptt.notes.start();
+      expect(ptt.sent).toEqual(['100\r', 'b']);
+      const settled = ptt.leave();
+      ptt.wire.shift();
+      ptt.shows(listScreen({ first: 81 }));
+      expect(settled).not.toHaveBeenCalled();
+      ptt.run();
+      expect(settled).toHaveBeenCalledWith('left');
+      expect(ptt.sent).toEqual(['100\r', 'b', ' ']);
+      ptt.given();
+    });
+
+    test('another screen than one of its own, or none: nothing is known, no key is guessed', () => {
+      for (const late of [null, pagerScreen()]) {
+        const ptt = connect();
+        ptt.notes.start();
+        const settled = ptt.leave();
+        ptt.wire.shift();
+        if (late) ptt.shows(late, 23, 79);
+        ptt.silence();
+        expect(settled).toHaveBeenCalledWith('failed');
+        expect(ptt.sent).toEqual(['b']);
+      }
+    });
+  });
+
+  describe('a refresh', () => {
+    const shown = file => {
+      const ptt = connect(file);
+      ptt.notes.start();
+      ptt.run();
+      ptt.sent.splice(0);
+      return ptt;
+    };
+
+    test('asks PTT again: the page stays until PTT shows what the board has now', () => {
+      const ptt = shown();
+      ptt.screens.set({ lines: ['new rule', ...rules(5)] });
+      expect(ptt.notes.refresh()).toBe(true);
+      expect(ptt.sent).toEqual(['b']);
+      expect(ptt.rows()).toEqual(rules(5));
+      ptt.run();
+      expect(ptt.rows()).toEqual(['new rule', ...rules(5)]);
+      expect(ptt.sent).toEqual(['b', ' ']);
+      ptt.notes.dismiss();
+      ptt.given();
+    });
+
+    for (const [what, change, keys, hint] of [
+      ['none any more', { lines: null }, ['b', ' '], () => NONE],
+      ['a poll in its place', { poll: true }, ['b', DECLINE], () => pollHintText('Test')]
+    ]) {
+      test(`finds ${what}: what was read stays, and a hint says so`, () => {
+        const ptt = shown();
+        ptt.screens.set(change);
+        ptt.notes.refresh();
+        ptt.run();
+        expect(ptt.sent).toEqual(keys);
+        expect(ptt.rows()).toEqual(rules(5));
+        expect(ptt.end()).toBe('');
+        expect(ptt.movie.phase).toBe('idle');
+        expect(ptt.hints()).toEqual([hint()]);
+        ptt.notes.dismiss();
+        ptt.given();
+      });
+    }
+
+    test('another page opened from the page before PTT answers: that one waits until PTT has left the new text', () => {
+      const ptt = shown();
+      const done = vi.fn();
+      ptt.app.listSession.beginExternalNavigation = vi.fn();
+      ptt.notes.refresh();
+      ptt.notes.giveWay(done);
+      expect(done).not.toHaveBeenCalled();
+      ptt.run();
+      expect(done).toHaveBeenCalledWith(true);
+      expect(ptt.sent).toEqual(['b', ' ']);
+    });
+
+    describe('finds an animation in its place', () => {
+      const frames = [['frame 2'], ['frame 3']];
+      const plays = (file = {}) => {
+        const ptt = shown();
+        ptt.app.sendMachineBytes = vi.fn(() => true);
+        ptt.screens.set({ lines: ['frame 1'], movie: true, frames, ...file });
+        ptt.notes.refresh();
+        ptt.answer();
+        return ptt;
+      };
+      const next = ptt => {
+        ptt.screens.tick();
+        ptt.show();
+      };
+      const screen = ptt => ptt.notes.element.querySelector('.screenPageScreen')?.textContent || '';
+
+      test('it plays on the page from PTT\'s first frame, without a second `b`; left as it plays, the list is as it was', () => {
+        const ptt = plays();
+        expect(ptt.notes.playing).toBe(true);
+        expect(ptt.movie.phase).toBe('idle');
+        expect(shownLocalPage(ptt.app)).toBe(ptt.notes);
+        expect(screen(ptt)).toContain('frame 1');
+        next(ptt);
+        expect(screen(ptt)).toContain('frame 2');
+        expect(ptt.sent).toEqual(['b']);
+        ptt.notes.dismiss();
+        ptt.run();
+        expect(ptt.sent).toEqual(['b', 'q', ' ']);
+        expect(ptt.notes.playing).toBe(false);
+        expect(ptt.hints()).toEqual([]);
+        ptt.given();
+      });
+
+      test('played to its end, it stays; any key leaves, and PTT gets the one it waits for', () => {
+        const ptt = plays();
+        for (const _ of [...frames, 'end']) next(ptt);
+        expect(screen(ptt)).toContain('frame 3');
+        expect(ptt.notes.playing).toBe(true);
+        expect(ptt.notes.takeKey(new KeyboardEvent('keydown', { key: 'x' }))).toBe(true);
+        expect(ptt.notes.pageShown).toBe(false);
+        ptt.run();
+        expect(ptt.sent).toEqual(['b', ' ']);
+        expect(ptt.app.sendMachineBytes).not.toHaveBeenCalled();
+        ptt.given();
+      });
+
+      test('a key typed as it plays goes to PTT; ←, Esc and q leave the page', () => {
+        for (const key of ['ArrowLeft', 'Escape', 'q']) {
+          const ptt = plays();
+          expect(ptt.notes.takeKey(new KeyboardEvent('keydown', { key: '2' }))).toBe(true);
+          expect(ptt.app.sendMachineBytes.mock.calls).toEqual([['2']]);
+          expect(ptt.notes.pageShown).toBe(true);
+          expect(ptt.notes.takeKey(new KeyboardEvent('keydown', { key }))).toBe(true);
+          expect(ptt.app.sendMachineBytes).toHaveBeenCalledTimes(1);
+          expect(ptt.notes.pageShown).toBe(false);
+          ptt.run();
+          ptt.given();
+        }
+      });
+
+      test('PTT back on the list by itself: the last frame stays, and it is left with no key', () => {
+        const ptt = plays();
+        ptt.shows(listScreen());
+        expect(screen(ptt)).toContain('frame 1');
+        expect(ptt.notes.takeKey(new KeyboardEvent('keydown', { key: '2' }))).toBe(true);
+        expect(ptt.app.sendMachineBytes).not.toHaveBeenCalled();
+        expect(ptt.hints()).toEqual([UNSUPPORTED_KEY_HINT]);
+        ptt.notes.dismiss();
+        expect(ptt.sent).toEqual(['b']);
+        ptt.given();
+      });
+
+      test('the question of a poll after it is declined, with the hint', () => {
+        const ptt = plays({ poll: true });
+        ptt.notes.dismiss();
+        ptt.run();
+        expect(ptt.sent).toEqual(['b', 'q', DECLINE]);
+        expect(ptt.hints()).toEqual([pollHintText('Test')]);
+        ptt.given();
+      });
+
+      test('a refresh as it plays asks again: a still one is the page\'s text', () => {
+        const ptt = plays();
+        ptt.screens.set({ movie: false, lines: ['still'] });
+        ptt.notes.refresh();
+        ptt.run();
+        expect(ptt.sent).toEqual(['b', 'q', ' ', 'b', ' ']);
+        expect(ptt.notes.playing).toBe(false);
+        expect(screen(ptt)).toBe('');
+        expect(ptt.rows()).toEqual(['still']);
+        ptt.notes.dismiss();
+        ptt.given();
+      });
+
+      test('the page left before PTT answers: the movie is only stopped', () => {
+        const ptt = shown();
+        ptt.screens.set({ movie: true });
+        ptt.notes.refresh();
+        ptt.notes.dismiss();
+        expect(ptt.notes.pageShown).toBe(false);
+        ptt.run();
+        expect(ptt.sent).toEqual(['b', 'q', ' ']);
+        expect(ptt.notes.playing).toBe(false);
+        expect(ptt.hints()).toEqual([]);
+        ptt.given();
+      });
+
+      for (const [when, start, keys] of [
+        ['before PTT answers', () => {
+          const ptt = shown();
+          ptt.screens.set({ movie: true });
+          ptt.notes.refresh();
+          return ptt;
+        }, ['b', 'q', ' ']],
+        ['as it plays', plays, ['b', 'q', ' ']]
+      ]) {
+        test(`another page opened from the page ${when}: the movie is stopped first, and the page has its text again`, () => {
+          const ptt = start();
+          const done = vi.fn();
+          ptt.app.listSession.beginExternalNavigation = vi.fn();
+          expect(ptt.notes.giveWay(done)).toBe(true);
+          expect(ptt.notes.playing).toBe(false);
+          expect(ptt.rows()).toEqual(rules(5));
+          ptt.run();
+          expect(done).toHaveBeenCalledWith(true);
+          expect(ptt.sent).toEqual(keys);
+          expect(ptt.notes.playing).toBe(false);
+          expect(ptt.hints()).toEqual([]);
+        });
+      }
+    });
+  });
+
+  test('PTT brought back to the list from an article over the page: by the list\'s address, no key of the entry screen\'s', () => {
+    const ptt = connect();
+    const startBring = vi.fn((_address, onEnd) => { onEnd({ ok: true }); return true; });
+    ptt.app.aidNavigation = { active: false, noteSettle: () => {}, startBring };
+    ptt.notes.start();
+    ptt.run();
+    ptt.shows(pagerScreen(), 23, 79);
+    const done = vi.fn();
+    ptt.notes.goHome(done);
+    expect(done).toHaveBeenCalledWith({ ok: true });
+    expect(startBring).toHaveBeenCalledWith(expect.objectContaining({ kind: 'articleList', board: 'Test' }), expect.any(Function));
+    expect(ptt.sent).toEqual(['b', ' ']);
+  });
+
+  test('is asked for once at a time, and only from a board\'s article list', () => {
+    const ptt = connect();
+    expect(ptt.notes.available()).toBe(true);
+    ptt.notes.start();
+    expect(ptt.notes.available()).toBe(false);
+    expect(showBoardNotes(ptt.app)).toBe(false);
+    expect(ptt.hints()).toEqual([i18n('boardNotes_busy')]);
+    expect(ptt.sent).toEqual(['b']);
+
+    for (const refuse of [
+      r => { r.list.boardNotesBoard = () => null; },
+      r => { r.buf.listRenderMode = 'native'; }
+    ]) {
+      const other = connect();
+      refuse(other);
+      expect(showBoardNotes(other.app)).toBe(false);
+      expect(other.hints()).toEqual([i18n('boardNotes_unavailable')]);
+      expect(other.sent).toEqual([]);
+    }
+    const busy = connect();
+    busy.app.searchInFlight = true;
+    expect(showBoardNotes(busy.app)).toBe(false);
+    expect(busy.hints()).toEqual(['搜尋中，請稍候…']);
     expect(showBoardNotes(null)).toBe(false);
   });
 
-  test("what answers `b`: the entry screen, the list, or a screen not yet known", () => {
-    const { ls, notes, feed } = liveCore();
-    notes.start();
-    const step = ls.beginScreenPage.mock.calls[0][0][0];
-    // The banner of a board without poll results (#301) is no entry screen either.
-    for (const screen of [VMSG, VMSG.replace("系統忙碌中", "目前沒有任何投票的結果。")]) {
-      feed(screen);
-      expect(step.expect()).toBe(false);
-    }
-    for (const screen of [PLAIN, NONE, movie(1), INTERACTIVE]) {
-      feed(screen);
-      expect(step.expect()).toEqual({ page: true });
-    }
-    ls.held = true;
-    expect(step.expect()).toEqual({ back: true });
-  });
-
-  test("the page shows PTT's whole screen, its colours and footer, copied from the buffer", () => {
-    const { core, buf, notes } = shown();
-    const page = pageEl();
-    expect(page).not.toBeNull();
-    expect(page.getAttribute("role")).toBe("dialog");
-    const root = page.querySelector(".screenPageScreen");
-    expect(root.getAttribute("data-stack-layer")).toBe("boardNotes");
-    expect(root.style.width).toBe((20 / 2) * COLS + "px");
-    expect(root.style.fontSize).toBe("18px");
-    // The terminal's own font face, which keeps ASCII at half a cell.
-    expect(root.style.getPropertyValue("font-family")).toContain("SymMingLiu");
-    expect(root.style.getPropertyPriority("font-family")).toBe("important");
-    const call = lastRender();
-    expect(call[1]).toBe(20);
-    expect(call[4]).toBe(root);
-    expect(call[5]).toMatchObject({ pageState: 0, debugRecordButton: false, lightsButton: false });
-    // The rows are copies: PTT's buffer is written in place by the next frame.
-    expect(call[0]).toHaveLength(ROWS);
-    expect(call[0][3]).not.toBe(buf.lines[3]);
-    expect(call[0][3][10]).not.toBe(buf.lines[3][10]);
-    const text = renderedText(call);
-    expect(text).toContain("歡迎來到測試板");
-    expect(text).toContain("請按任意鍵繼續");
-    // Colours come along: the greeting is bright yellow.
-    expect(call[0][3][10]).toMatchObject({ fg: 3, bright: true });
-    expect(notes.appBar()).toMatchObject({ kind: "other", title: i18n("boardNotes_title"), subtitle: "C_Chat" });
-    expect(notes.ownsInput()).toBe(true);
-    expect(inputPage(core)).toBe(notes);
-    expect(mobileToolbarContext(core)).toMatchObject({ queryPage: true, locked: false, boardNotes: false });
-  });
-
-  test("a board without an entry screen: PTT's own line on the page, any key leaves", async () => {
-    const { core, ls, notes, feed } = shown(NONE);
-    expect(renderedText(lastRender())).toContain("本看板尚無進板畫面。");
-    expect(notes.takeKey(key("x"))).toBe(true);
-    expect(core.sendMachineBytes).not.toHaveBeenCalled();
-    expect(notes.phase).toBe("leaving");
-    expect(pageEl()).toBeNull();
-    expect(ls.continueUserQuery).toHaveBeenCalledTimes(1);
-    const step = ls.continueUserQuery.mock.calls[0][0];
-    expect(step).toMatchObject({ keys: " ", kind: "board-notes-leave" });
-    feed(LIST);
-    ls.held = true;
-    step.onDone(step.expect());
-    await flush();
-    expect(notes.phase).toBe("idle");
-    expect(ls.resumeAfterHelp).toHaveBeenCalledWith(true);
-    expect(core.readingRecord.end).toHaveBeenCalledWith({ feature: "board-notes" }, "done");
-    expect(core.view.navigationEnded).toHaveBeenCalled();
-    expect(serializedOpHint(core)).toBe(null);
-  });
-
-  // PTT asks its poll question after the entry screen (bbs.c#b_notes, #416):
-  // the way back declines it (晚點再說, Ctrl-C) once it is seen, and the list
-  // comes back with the hint that the board, named, runs a poll.
-  const running = () => pollHintText("C_Chat");
-  const POLL = CLEAR + "本看板正在進行以下投票：" + at(2) + "(1) 板規修訂意見調查" +
-    at(ROWS - 2) + "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : " + at(ROWS - 2, 50);
-
-  test("the poll question on the way back: declined with Ctrl-C, then the list and the hint", async () => {
-    const { core, ls, notes, feed, hints } = shown(NONE);
-    expect(notes.takeKey(key("x"))).toBe(true);
-    const step = ls.continueUserQuery.mock.calls[0][0];
-    expect(step).toMatchObject({ keys: " " });
-    feed(POLL);
-    step.onDone(step.expect());
-    expect(ls.continueUserQuery).toHaveBeenCalledTimes(2);
-    const decline = ls.continueUserQuery.mock.calls[1][0];
-    expect(decline).toMatchObject({ keys: "\x03", kind: "board-notes-leave" });
-    feed(LIST);
-    ls.held = true;
-    decline.onDone(decline.expect());
-    await flush();
-    expect(notes.phase).toBe("idle");
-    expect(ls.resumeAfterHelp).toHaveBeenCalledWith(true);
-    expect(core.readingRecord.end).toHaveBeenCalledWith({ feature: "board-notes" }, "done");
-    expect(hints.map(([text]) => text)).toEqual([running()]);
-  });
-
-  test("the poll question answering `b` at once: declined, no page, the list back with the hint", async () => {
-    const { ls, notes, feed, hints } = liveCore();
-    expect(notes.start()).toBe(true);
-    const step = ls.beginScreenPage.mock.calls[0][0][0];
-    feed(POLL);
-    const answer = step.expect();
-    expect(answer).toEqual({ message: { key: "\x03", hint: running() } });
-    step.onDone(answer);
-    expect(pageEl()).toBeNull();
-    const decline = ls.continueUserQuery.mock.calls[0][0];
-    expect(decline).toMatchObject({ keys: "\x03", kind: "board-notes-leave" });
-    feed(LIST);
-    ls.held = true;
-    decline.onDone(decline.expect());
-    await flush();
-    expect(notes.phase).toBe("idle");
-    expect(ls.resumeAfterHelp).toHaveBeenCalledWith(true);
-    expect(hints.map(([text]) => text)).toEqual([running()]);
-  });
-
-  test("a movie: every settled frame is drawn again, keys reach PTT raw, q stops it, then one key for pressanykey", async () => {
-    const { core, ls, notes, feed, hints } = shown(movie(1));
-    expect(renderedText(lastRender())).toContain("動畫第 1 幀");
-    feed(movie(2));
-    expect(renderedText(lastRender())).toContain("動畫第 2 幀");
-    // Typed keys go to PTT as they are.
-    for (const [e, bytes] of [
-      [key("x"), "x"],
-      [key("ArrowUp"), "\x1b[A"],
-      [key("Enter"), "\r"],
-      [key("c", { altKey: true }), "\x03"],
-      [key("2"), "2"],
-    ]) {
-      expect(notes.takeKey(e)).toBe(true);
-      expect(core.sendMachineBytes).toHaveBeenLastCalledWith(bytes);
-    }
-    expect(notes.phase).toBe("shown");
-    expect(ls.continueUserQuery).not.toHaveBeenCalled();
-    expect(hints).toEqual([]);
-    // q leaves: PTT gets q, judged anew after each answer.
-    const sent = core.sendMachineBytes.mock.calls.length;
-    expect(notes.takeKey(key("q"))).toBe(true);
-    expect(core.sendMachineBytes).toHaveBeenCalledTimes(sent);
-    expect(pageEl()).toBeNull();
-    const first = ls.continueUserQuery.mock.calls[0][0];
-    expect(first.keys).toBe("q");
-    // A movie frame drawn before q arrived is no answer.
-    feed(movie(3));
-    expect(first.expect()).toBe(false);
-    feed(PLAIN);
-    const answer = first.expect();
-    expect(answer.again).toMatchObject({ action: "skip", key: " ", shape: "pause" });
-    first.onDone(answer);
-    const second = ls.continueUserQuery.mock.calls[1][0];
-    expect(second.keys).toBe(" ");
-    feed(LIST);
-    ls.held = true;
-    second.onDone(second.expect());
-    await flush();
-    expect(notes.phase).toBe("idle");
-    expect(ls.resumeAfterHelp).toHaveBeenCalledTimes(1);
-    // The page stopped following PTT's frames.
-    const renders = renderScreen.mock.calls.length;
-    feed(movie(4));
-    expect(renderScreen).toHaveBeenCalledTimes(renders);
-  });
-
-  test("an interactive movie takes the reader's choices; Esc and ← leave with q", () => {
-    const { core, ls, notes } = shown(INTERACTIVE);
-    expect(notes.takeKey(key("1"))).toBe(true);
-    expect(core.sendMachineBytes).toHaveBeenLastCalledWith("1");
-    expect(notes.takeKey(key("Escape"))).toBe(true);
-    expect(ls.continueUserQuery.mock.calls[0][0].keys).toBe("q");
-    // ← on another run.
-    const other = shown(INTERACTIVE);
-    expect(other.notes.takeKey(key("ArrowLeft"))).toBe(true);
-    expect(other.ls.continueUserQuery.mock.calls[0][0].keys).toBe("q");
-  });
-
-  test("a movie that ends in pressanykey keeps its last frame until the reader leaves; any key then leaves", () => {
-    const { core, ls, notes, feed } = shown(movie(1));
-    feed(PLAIN);
-    expect(notes.phase).toBe("shown");
-    expect(renderedText(lastRender())).toContain("請按任意鍵繼續");
-    expect(notes.takeKey(key("x"))).toBe(true);
-    expect(core.sendMachineBytes).not.toHaveBeenCalled();
-    expect(ls.continueUserQuery.mock.calls[0][0].keys).toBe(" ");
-  });
-
-  test("PTT draws the list by itself (a key stopped the movie): the list takes its frame back under the page, leaving only closes it", async () => {
-    const { core, ls, notes, feed, hints } = shown(movie(1));
-    const renders = renderScreen.mock.calls.length;
-    ls.held = true;
-    feed(LIST);
-    expect(notes.phase).toBe("ended");
-    // The page keeps the movie's last frame.
-    expect(renderScreen).toHaveBeenCalledTimes(renders);
-    await flush();
-    expect(ls.resumeAfterHelp).toHaveBeenCalledWith(true);
-    expect(core.readingRecord.end).toHaveBeenCalledWith({ feature: "board-notes" }, "done");
-    expect(notes.holding).toBe(false);
-    expect(notes.pageShown).toBe(true);
-    expect(pageEl()).not.toBeNull();
-    // Keys reach no one: PTT shows the list.
-    expect(notes.takeKey(key("x"))).toBe(true);
-    expect(core.sendMachineBytes).not.toHaveBeenCalled();
-    expect(hints).toEqual([[UNSUPPORTED_KEY_HINT, "error"]]);
-    expect(notes.takeKey(key("q"))).toBe(true);
-    expect(pageEl()).toBeNull();
-    expect(notes.phase).toBe("idle");
-    expect(ls.continueUserQuery).not.toHaveBeenCalled();
-    expect(ls.resumeAfterHelp).toHaveBeenCalledTimes(1);
-    expect(core.readingRecord.end).toHaveBeenCalledTimes(1);
-  });
-
-  test("leaving in the same task as the list came back resumes the list once", () => {
-    const { ls, notes, feed } = shown(movie(1));
-    ls.held = true;
-    feed(LIST);
-    notes.dismiss();
-    expect(notes.phase).toBe("idle");
-    expect(ls.resumeAfterHelp).toHaveBeenCalledTimes(1);
-  });
-
-  // A tap on the page (a click on a desktop; the page's click listener, real
-  // taps in the offline specs) is any key where any key will do.
-  test("a tap leaves on pressanykey and once PTT drew the list; during a movie it does nothing", () => {
-    const pause = shown(NONE);
-    pause.notes._tap();
-    expect(pause.notes.phase).toBe("leaving");
-    expect(pause.ls.continueUserQuery.mock.calls[0][0].keys).toBe(" ");
-    const playing = shown(movie(1));
-    playing.notes._tap();
-    playing.notes._tap();
-    expect(playing.notes.phase).toBe("shown");
-    expect(playing.ls.continueUserQuery).not.toHaveBeenCalled();
-    expect(playing.core.sendMachineBytes).not.toHaveBeenCalled();
-    // The movie ended in pressanykey: now a tap leaves.
-    playing.feed(PLAIN);
-    playing.notes._tap();
-    expect(playing.notes.phase).toBe("leaving");
-    const ended = shown(movie(1));
-    ended.ls.held = true;
-    ended.feed(LIST);
-    expect(ended.notes.phase).toBe("ended");
-    ended.notes._tap();
-    expect(ended.notes.phase).toBe("idle");
-    expect(ended.ls.continueUserQuery).not.toHaveBeenCalled();
-    expect(pageEl()).toBeNull();
-  });
-
-  test("a tap with a sheet over the page, or one that ended a text selection, does nothing", () => {
-    const { notes, modals, ls } = shown();
-    modals.add("more");
-    notes._tap();
-    expect(notes.phase).toBe("shown");
-    modals.delete("more");
-    const text = document.querySelector("[data-board-notes-page] .screenPageScreen");
-    text.textContent = "selected text";
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    window.getSelection().removeAllRanges();
-    window.getSelection().addRange(range);
-    notes._tap();
-    expect(notes.phase).toBe("shown");
-    window.getSelection().removeAllRanges();
-    notes._tap();
-    expect(notes.phase).toBe("leaving");
-    expect(ls.continueUserQuery).toHaveBeenCalledTimes(1);
-  });
-
-  test("a screen not known to wait for a key: leaving is refused with a hint, the page stays", () => {
-    const { ls, notes, feed, hints } = shown();
-    feed(VMSG);
-    expect(notes.takeKey(key("Escape"))).toBe(true);
-    expect(notes.phase).toBe("shown");
-    expect(pageEl()).not.toBeNull();
-    expect(ls.continueUserQuery).not.toHaveBeenCalled();
-    expect(hints).toEqual([[i18n("boardNotes_wait"), "error"]]);
-  });
-
-  test("a way back with no answer: the page comes back with the hint; with the list, the list takes it", async () => {
-    const { ls, notes, hints } = shown();
-    notes.dismiss();
-    ls.continueUserQuery.mock.calls[0][0].onFail();
-    expect(notes.phase).toBe("shown");
-    expect(pageEl()).not.toBeNull();
-    expect(hints).toEqual([[i18n("boardNotes_failed"), "error"]]);
-    // Leave again; this time PTT shows the list after all.
-    notes.dismiss();
-    ls.held = true;
-    ls.continueUserQuery.mock.calls[1][0].onFail();
-    expect(notes.phase).toBe("idle");
-    expect(ls.resumeAfterHelp).toHaveBeenCalledTimes(1);
-    expect(hints).toHaveLength(2);
-    // A leave that could not be sent at all.
-    const t = shown();
-    t.ls.continueUserQuery.mockReturnValue(false);
-    t.notes.dismiss();
-    expect(t.notes.phase).toBe("shown");
-  });
-
-  test("`b` with no answer: the list takes the frame back with the hint, or PTT's screen shows on the page", () => {
-    const a = liveCore();
-    a.notes.start();
-    a.ls.held = true;
-    a.ls.beginScreenPage.mock.calls[0][0][0].onFail();
-    expect(a.notes.phase).toBe("idle");
-    expect(a.ls.resumeAfterHelp).toHaveBeenCalledWith(true);
-    expect(a.core.readingRecord.end).toHaveBeenCalledWith({ feature: "board-notes" }, "fail");
-    expect(a.hints).toEqual([[i18n("boardNotes_failed"), "error"]]);
-    const b = liveCore();
-    b.notes.start();
-    b.feed(VMSG);
-    b.ls.beginScreenPage.mock.calls[0][0][0].onFail();
-    expect(b.notes.phase).toBe("shown");
-    expect(pageEl()).not.toBeNull();
-    expect(b.hints).toEqual([[i18n("boardNotes_failed"), "error"]]);
-  });
-
-  test("the keyboard: the browser keeps its own keys; the keypad's keys with no bytes are refused", () => {
-    const { core, notes, hints } = shown(movie(1));
-    expect(notes.takeKey(key("F5"))).toBe(false);
-    expect(notes.takeKey(key("Shift"))).toBe(false);
-    expect(notes.takeKey(key("c", { ctrlKey: true }))).toBe(false);
-    expect(notes.takeKey(key("ArrowLeft", { altKey: true }))).toBe(false);
-    expect(notes.takeKey(key("r", { metaKey: true }))).toBe(false);
-    expect(core.sendMachineBytes).not.toHaveBeenCalled();
-    expect(hints).toEqual([]);
-    // The keypad's Ctrl+C reaches PTT (q and Ctrl-C always stop a movie).
-    expect(notes.takeKey(key("c", { ctrlKey: true }), true)).toBe(true);
-    expect(core.sendMachineBytes).toHaveBeenLastCalledWith("\x03");
-    expect(notes.takeKey(key("F5"), true)).toBe(true);
-    expect(hints).toEqual([[UNSUPPORTED_KEY_HINT, "error"]]);
-    // Text that is no single key.
-    expect(notes.refuseText("abc", "paste")).toBe(true);
-    expect(hints[1]).toEqual([unsupportedPasteHint("進板畫面"), "error"]);
-    expect(screenPageKeyBytes(key("Home"))).toBe("\x1b[1~");
-  });
-
-  test("the page's window listener takes a typed key before the terminal", () => {
-    const { core } = shown(movie(1));
-    const e = new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true });
-    window.dispatchEvent(e);
-    expect(core.sendMachineBytes).toHaveBeenCalledWith("x");
-    expect(e.defaultPrevented).toBe(true);
-  });
-
-  test("a sheet over the page keeps its own keys", () => {
-    const { core, notes, modals } = shown();
-    modals.add("more");
-    expect(notes.ownsInput()).toBe(false);
-    expect(inputPage(core)).toBe(null);
-    expect(notes.takeKey(key("q"))).toBe(false);
-    expect(notes.phase).toBe("shown");
-  });
-
-  test("the system Back over the page leaves it", () => {
-    const { ls, notes, dismissers } = shown();
-    dismissers[0]();
-    expect(notes.phase).toBe("leaving");
-    expect(ls.continueUserQuery.mock.calls[0][0].keys).toBe(" ");
-  });
-
-  test("a disconnect drops the page and everything it holds without touching the list", () => {
-    const { core, ls, notes, modals, dismissers } = shown(movie(1));
-    notes.reset();
-    expect(pageEl()).toBeNull();
-    expect(notes.phase).toBe("idle");
-    expect(modals.size).toBe(0);
-    expect(dismissers).toHaveLength(0);
-    expect(ls.resumeAfterHelp).not.toHaveBeenCalled();
-    expect(core.readingRecord.end).toHaveBeenCalledWith({ feature: "board-notes" }, "fail");
-    expect(serializedOpHint(core)).toBe(null);
-    // Nothing more to drop.
-    notes.reset();
-    expect(core.readingRecord.end).toHaveBeenCalledTimes(1);
-  });
-});
-
-// The list session's quiet probe reads the screen as it is, settled or not.
-// While the page holds the list, PTT can draw the list on its own (a key on the
-// page stopped a movie) and the probe can read it before it settles: taking it
-// back there loses the held board (rebuilt and refilled, a jump sent behind
-// it). The page takes the list back itself on the settled frame (CI race).
-describe("the list session's quiet probe while the page holds the list", () => {
-  function heldSession(holding) {
-    return {
-      state: "functionMode",
-      _holdReason: "passthrough",
-      _core: { boardNotes: { holding } },
-      _autoResumeEnabled: () => true,
-      _lastServerActivityAt: -Infinity,
-      _lastUserByteAt: -Infinity,
-      _queue: { inFlightKind: null },
-      _termBuf: {},
-      _collectFacts: () => ({ kind: "clean-list" }),
-      _settleEvent: () => ({}),
-      _scheduleResumeProbe: vi.fn(),
-      _dispatch: vi.fn(function () {
-        this.state = "active";
-      }),
-      _view: { flashListHint: vi.fn() },
-    };
-  }
-
-  test("does not take the list back while the page holds it", () => {
-    const s = heldSession(true);
-    ListSession.prototype._tryResumeProbe.call(s);
-    expect(s._dispatch).not.toHaveBeenCalled();
-    expect(s._scheduleResumeProbe).not.toHaveBeenCalled();
-    expect(s.state).toBe("functionMode");
-  });
-
-  test("the page's own resume (landed) and a page no longer holding take it back", () => {
-    const landed = heldSession(true);
-    ListSession.prototype._tryResumeProbe.call(landed, true);
-    expect(landed.state).toBe("active");
-    const idle = heldSession(false);
-    ListSession.prototype._tryResumeProbe.call(idle);
-    expect(idle.state).toBe("active");
+  test('typed text is refused by the page\'s name', () => {
+    const ptt = connect();
+    ptt.notes.start();
+    ptt.run();
+    expect(ptt.notes.refuseText('abc', 'paste')).toBe(true);
+    expect(ptt.hints()).toEqual([unsupportedPasteHint('進板畫面')]);
+    expect(ptt.sent).toEqual(['b', ' ']);
   });
 });

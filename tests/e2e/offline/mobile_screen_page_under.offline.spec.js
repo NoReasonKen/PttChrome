@@ -7,9 +7,9 @@ const { PAGES, bootOver, pageRests } = require('../helpers/over_list_pages');
 const { beginArticleTouch } = require('../helpers/article_gestures');
 
 const CASES = [
-  // Read page by page, and PTT is brought out of it again (#546).
-  { name: '投票結果', state: {}, text: 'Lunch poll', keys: /^R(\x1b\[6~)+\x1b\[D$/ },
-  { name: '進板畫面', state: { notes: 'long' }, text: 'Entry screen, page', keys: /^b$/ }
+  // Read, and PTT is brought out of it again (#546, #547).
+  { name: '投票結果', text: 'Lunch poll', keys: /^R(\x1b\[6~)+\x1b\[D$/ },
+  { name: '進板畫面', text: 'Welcome to the Test board', keys: /^b $/ }
 ];
 const WAYS = {
   swipe: async (page, shown) => {
@@ -55,7 +55,7 @@ const readingState = page => page.evaluate(() => {
 const underText = (page, text) => page.evaluate(t =>
   [...document.querySelectorAll('.main:not(.screenPageScreen):not(.localPage)')].some(el => el.textContent.includes(t)), text);
 
-for (const { name, state, text, keys } of CASES) {
+for (const { name, text, keys } of CASES) {
   for (const read of [true, false]) {
     for (const way of Object.keys(WAYS)) {
       test(`${name}, ${read ? 'after reading an article' : 'no article read'}, ${way}`, async ({ page }) => {
@@ -65,9 +65,6 @@ for (const { name, state, text, keys } of CASES) {
           await waitList(page, { has: ['Alpha topic', 'Beta topic'] });
           await settled(page);
         }
-        await page.evaluate(s => {
-          Object.assign(window.__shortcutServer.state, s);
-        }, state);
         const before = await readingState(page);
         await page.evaluate(() => { window.__sentMark = window.__gestureSent.length; });
         await PAGES[name].open(page);

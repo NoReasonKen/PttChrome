@@ -1,5 +1,5 @@
 .main.articleHorizontalGestures,
-.mobileReflow.localPage {
+:is(.mobileReflow, [data-playing]).localPage {
   touch-action: pan-y pinch-zoom;
 }
 

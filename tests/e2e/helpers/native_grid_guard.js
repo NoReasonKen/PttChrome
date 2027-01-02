@@ -347,7 +347,7 @@ const ALLOWED = [
   // kind: easy reading gives their content no presentation of its own yet.
   { issue: '#547', why: "an article's animation plays on PTT's own screen",
     match: (hit) => hit.surface === 'page' && hit.page === 'articleMovie' },
-  { issue: '#547', why: "the board entry screen page shows PTT's own screen",
+  { issue: '#547', why: "an animated board entry screen plays on PTT's own screen",
     match: (hit) => hit.surface === 'page' && hit.page === 'boardNotes' },
 ];
 

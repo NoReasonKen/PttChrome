@@ -66,6 +66,11 @@
 //   whose pager answers the keys), `{aid:N}` standing for the bare code of the
 //   board's article N and `{aid:N@Other}` for `#<AID of N on Other> (Other)`; a board without
 //   has no results. `state.pollPager` is the pager open.
+// - A board's entry screen asked for with `b` (bbs.c#b_notes):
+//   `boards[name].entryScreen`, the lines of a still one, null for a board without
+//   (helpers/entry_screen.js), codes written as in `pollResults`, or { lines, … } with
+//   the fields of that file. `setEntryScreen` changes it; `entryScreenGoesOn` draws the
+//   next frame of a movie. A board that sets none does not answer `b`.
 // - Ctrl-Z m on an article list opens the mail list too (menu.c#ZA_Select).
 // - The main menu (menu.c#domenu, `home`): what the home dashboard sits on.
 //   Ctrl-Z f opens 原生我的最愛 (menu.c#ZA_Select), q or ← there goes back to
@@ -117,6 +122,7 @@ const { installPaintedFrameProbe, waitRectStable } = require('./layout');
 const { installPttAnswer } = require('./ptt_answer');
 const { MAIN_MENU, ART, FIRST_ITEM_ROW } = require('./main_menu');
 const { installPollPager } = require('./poll_pager');
+const { installEntryScreen } = require('./entry_screen');
 const { installArticleMoves } = require('./article_moves');
 const { ITEMS: HELP_ITEMS } = require('./help_menu');
 
@@ -147,6 +153,8 @@ function pttModel(opts) {
   const app = window.__app;
   const encode = text => [...text].map(ch => {
     const c = ch.charCodeAt(0);
+    // A byte by itself: half of a character of two colours (helpers/recorded_drawings.js).
+    if (c >= 0xf700 && c <= 0xf7ff) return String.fromCharCode(c - 0xf700);
     return c < 128 ? ch : String.fromCharCode(window.lib.u2bArray[2 * c], window.lib.u2bArray[2 * c + 1]);
   }).join('');
   const width = s => [...s].reduce((w, ch) => w + (ch.charCodeAt(0) < 0x80 ? 1 : 2), 0);
@@ -356,6 +364,10 @@ function pttModel(opts) {
       if (!texts.at(-1).includes('任意鍵')) {
         return screen(texts.map(window.__pollColored), [cursor.y + 1, cursor.x + 1], [BODY]);
       }
+    }
+    if (state.surface === 'entryScreen') {
+      const { texts, cursor } = state.entryScreen.screen();
+      return screen(texts, [cursor.y + 1, cursor.x + 1], []);
     }
     if (state.surface === 'query') {
       const id = state.queryUser;
@@ -682,7 +694,7 @@ function pttModel(opts) {
       : state.surface === 'notePager' ? encode(notePagerFrame(state.board.name))
       : VOTE_SURFACES.includes(state.surface) ? voteFrame()
       : state.surface === 'note' ? encode(noteFrame(state.board.name))
-      : state.board && ['articleList', 'article', 'listInfo', 'query', 'markReadPrompt', 'searchPrompt', 'listBox', 'pollResults'].includes(state.surface) ? articleListFrame()
+      : state.board && ['articleList', 'article', 'listInfo', 'query', 'markReadPrompt', 'searchPrompt', 'listBox', 'pollResults', 'entryScreen'].includes(state.surface) ? articleListFrame()
       : encode(boardListFrame(top()) + (state.surface === 'keyword'
         ? at(rowsNow() - 1) + '\x1b[K' + '請輸入看板中文關鍵字: ' + at(rowsNow() - 1, 23)
         : state.surface === 'vmsg'
@@ -970,6 +982,12 @@ function pttModel(opts) {
     if (searching(state.board)) leaveSearch(state.board, article);
     state.surface = 'articleList';
   };
+  // `lines` of a text of `board`'s, {aid:N} and {aid:N@Other} written out.
+  const withCodes = (board, lines) => lines.map(line => line.replace(/\{aid:(\d+)(?:@(\w+))?\}/g, (m, n, other) => {
+    const of = other ? boardOf(other) : board;
+    const aid = '#' + aidOf(of, of.articles[n - 1]);
+    return other ? `${aid} (${other})` : aid;
+  }));
   // Enter on the list's article at the cursor.
   const openAtCursor = board => {
     state.open = listOf(board)[board.cursor - 1];
@@ -993,6 +1011,13 @@ function pttModel(opts) {
       state.surface = opts.pollNotes.includes(board.name) ? 'notePager' : 'poll';
       return;
     }
+    if (token === 'b' && opts.boards?.[board.name]?.entryScreen !== undefined) {
+      const { entryScreen } = opts.boards[board.name];
+      const file = !entryScreen || Array.isArray(entryScreen) ? { lines: entryScreen } : entryScreen;
+      state.entryScreen = window.__createEntryScreen({ ...file, lines: file.lines && withCodes(board, file.lines), rows: rowsNow() });
+      state.entryScreen.press('b');
+      return void (state.surface = 'entryScreen');
+    }
     if (token === 's') return askBoard('articleList');
     if (/^#[\w-]{8}\r$/.test(token)) {
       const at = articles.findIndex(a => aidOf(board, a) === token.slice(1, 9));
@@ -1014,15 +1039,10 @@ function pttModel(opts) {
     if (token === '\x1a') return void (state.za = true);
     if (token === 'R') {
       const text = opts.boards?.[board.name]?.pollResults;
-      const code = (m, n, other) => {
-        const of = other ? boardOf(other) : board;
-        const aid = '#' + aidOf(of, of.articles[n - 1]);
-        return other ? `${aid} (${other})` : aid;
-      };
       // A pager still open belongs to a session that is gone.
       if (board.pollPager && !board.pollPager.left) board.pollPager = null;
       board.pollPager ||= window.__createPollPager({
-        lines: (text || []).map(line => line.replace(/\{aid:(\d+)(?:@(\w+))?\}/g, code)), rows: rowsNow(), empty: !text,
+        lines: withCodes(board, text || []), rows: rowsNow(), empty: !text,
         question: !!opts.boards?.[board.name]?.pollQuestion
       });
       board.pollPager.resize(rowsNow());
@@ -1131,6 +1151,10 @@ function pttModel(opts) {
         state.pollPager.press(token);
         if (state.pollPager.left) state.surface = 'articleList';
         return;
+      case 'entryScreen':
+        state.entryScreen.press(token);
+        if (state.entryScreen.left) state.surface = 'articleList';
+        return;
       case 'articleList': onArticleList(token); return;
       default: onBoardList(token);
     }
@@ -1182,6 +1206,11 @@ function pttModel(opts) {
     setSerial: ms => { state.serial = ms; },
     setDelivery: periods => { state.delivery = { periods, moments: [performance.now()] }; },
     setPollLines: (name, lines) => { opts.boards[name].pollResults = lines; boardOf(name).pollPager = null; },
+    setEntryScreen: (name, file) => { opts.boards[name].entryScreen = file; },
+    entryScreenGoesOn: () => {
+      state.entryScreen.tick();
+      app.onData(answer(frame(), ''));
+    },
     setFavorites: rows => { opts.home.favorites = rows; },
     // A new connection after a login: PTT is on the main menu, nothing opened,
     // and it asks each poll question again (bnote_lastbid is per connection).
@@ -1192,6 +1221,11 @@ function pttModel(opts) {
       });
       answer = window.__pttAnswer();
       app.onData(answer(frame(), '\f'));
+    },
+    // PTT says `text` over the article list by itself and waits for a key.
+    say: text => {
+      Object.assign(state, { surface: 'listBox', box: text });
+      app.onData(answer(frame(), ''));
     },
     // PTT's list the reader is on, as it stands now: the innermost board
     // list's rows, or the open board's articles.
@@ -1336,6 +1370,7 @@ async function bootPhonePtt(page, {
   await page.evaluate(readerProbe);
   await installPttAnswer(page);
   await installPollPager(page);
+  await installEntryScreen(page);
   await installArticleMoves(page);
   const menu = home && {
     title: MAIN_MENU.title, art: ART, items: MAIN_MENU.items, cursor: MAIN_MENU.cursor,
