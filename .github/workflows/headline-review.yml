@@ -1,0 +1,39 @@
+name: Headline Board Review
+
+# 頭條服務每月 1 日（台灣時間）自己檢討看板名單、自己改（docs/ptt-headlines.md「看板名單」）。
+# 這裡只讀它的結果，開一個 issue 通知擁有者；一個月一個，沒有變動也開（scripts/headline-review-report.mjs）。
+# GitHub 的排程會延遲也可能被丟 ⇒ 1–7 日每天兩次，寫過的月份不再寫。
+# `yarn ci:status` 不把它算進 push 的 CI（scripts/ci-status.mjs#isSideRun）。
+on:
+  schedule:
+    - cron: "23 1 1-7 * *" # 台灣時間 09:23
+    - cron: "47 5 1-7 * *" # 台灣時間 13:47
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 兩次排程擠在一起時排隊，第二個才看得到第一個開的 issue。
+concurrency:
+  group: headline-review
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/headline-review-report.mjs
+          sparse-checkout-cone-mode: false
+      - name: Open the issue for last month's review
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/headline-review-report.mjs
