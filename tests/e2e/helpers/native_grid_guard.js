@@ -100,7 +100,7 @@ function pageGuard({ tag, log, diagnostics }) {
         handoff: !!nav?.handoff, captured: nav?.captured?.filter(Boolean).length ?? 0 },
       homeVisible: app.homeDashboard?.state?.visible ?? null, modalShown: !!app.modalShown,
       main: geometry(main), content: geometry(main?.querySelector('#mainContainer')),
-      covers: [...document.querySelectorAll('#homeDashboard, [data-stack-layer]')].map(geometry), targets,
+      covers: [...document.querySelectorAll('#homeDashboard, .mainViewPage, [data-stack-layer]')].map(geometry), targets,
     };
   }
 
@@ -273,8 +273,8 @@ function pageGuard({ tag, log, diagnostics }) {
   }
 
   // A grid is visible and on top: not hidden, and not covered by the home
-  // dashboard, a page-stack layer or another page (the same test as the #169
-  // entry specs). `root`: the terminal's `.main`, or a page's screen root.
+  // dashboard, another tab of the main view, a page-stack layer or another page (the
+  // same test as the #169 entry specs). `root`: the terminal's `.main`, or a page's screen root.
   function shown(root) {
     const content = root.querySelector('#mainContainer');
     if (!content || !content.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
@@ -285,10 +285,13 @@ function pageGuard({ tag, log, diagnostics }) {
     const top = Math.max(0, rect.top, bar ? bar.getBoundingClientRect().bottom : 0);
     const bottom = Math.min(innerHeight, rect.bottom, toolbar ? toolbar.getBoundingClientRect().top : innerHeight);
     if (!(right > left && bottom > top)) return false;
+    // Two tabs of the main view moving side by side cover it, but the one that comes in
+    // takes no touch yet, and elementFromPoint looks through it.
+    if (document.querySelector('.mainViewMoving')) return false;
     return [0.25, 0.5, 0.75].some((f) => {
       const hit = document.elementFromPoint((left + right) / 2, top + (bottom - top) * f);
       if (!hit || !root.contains(hit)) return false;
-      const cover = hit.closest('#homeDashboard, [data-stack-layer]');
+      const cover = hit.closest('#homeDashboard, .mainViewPage, [data-stack-layer]');
       return !cover || cover.contains(root);
     });
   }

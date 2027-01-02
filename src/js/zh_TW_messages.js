@@ -782,6 +782,36 @@
   "searchHistoryManager_pinFull": {
     "message": "釘選最多 {0} 筆"
   },
+  "headlineBoardsManager_title": {
+    "message": "管理頭條看板"
+  },
+  "headlineBoardsManager_help": {
+    "message": "勾選後用下方的按鈕上移、下移、顯示或隱藏。頭條頁依「顯示」的順序列出看板；「隱藏」是其他可以選的看板，人氣高的在前面。"
+  },
+  "headlineBoardsManager_shown": {
+    "message": "顯示"
+  },
+  "headlineBoardsManager_hidden": {
+    "message": "隱藏"
+  },
+  "headlineBoardsManager_show": {
+    "message": "顯示"
+  },
+  "headlineBoardsManager_hide": {
+    "message": "隱藏"
+  },
+  "headlineBoardsManager_failed": {
+    "message": "抓不到看板清單，重新打開這一頁會再試一次"
+  },
+  "headlineBoardsManager_noOthers": {
+    "message": "所有看板都在「顯示」"
+  },
+  "headlineBoardsManager_retired": {
+    "message": "不再提供頭條"
+  },
+  "headlineBoardsManager_retiredHelp": {
+    "message": "這些看板以前有頭條，現在不再抓取。恢復抓取時，你原本顯示的看板會回到原來的位置。"
+  },
   "searchModal_cancel": {
     "message": "取消"
   },
@@ -1065,6 +1095,9 @@
   },
   "tooltip_recentBoardsManager": {
     "message": "釘選、排序或刪除首頁的最近看板紀錄"
+  },
+  "tooltip_headlineBoardsManager": {
+    "message": "選擇頭條頁顯示哪些看板，以及它們的順序"
   },
 
   // debug 錄製模式（關於分頁，runtime-only）
@@ -1786,6 +1819,9 @@
   },
   "headlines_showAll": {
     "message": "顯示全部 {n} 篇"
+  },
+  "headlines_noBoards": {
+    "message": "沒有顯示任何看板。到「{0}」選擇要顯示的看板。"
   },
   "headlines_showFewer": {
     "message": "隱藏至 {n} 篇"

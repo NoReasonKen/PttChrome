@@ -87,6 +87,7 @@ import {
 import { PrefSearchBox } from "./PrefSearchBox";
 import SearchHistoryManager from "./SearchHistoryManager";
 import RecentBoardsManager from "./RecentBoardsManager";
+import HeadlineBoardsManager from "./HeadlineBoardsManager";
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
 import "./PrefModal.css";
 import {
@@ -338,6 +339,8 @@ export const PrefModal = ({
   jumpTarget,
   registerBack,
   homeDashboard,
+  headlines,
+  headlineBoards,
 }) => {
   const [updateOfferOpen, setUpdateOfferOpen] = useState(false);
   const [navActiveKey, setNavActiveKey] = useState("general");
@@ -359,11 +362,8 @@ export const PrefModal = ({
   const credentialExitAction = useRef(null);
   // Local-data managers share the same settings sub-page and Back behavior.
   const [localSubpage, setLocalSubpage] = useState(null);
-  const localSubpageTitle = i18n(
-    localSubpage === "recentBoards"
-      ? "recentBoardsManager_title"
-      : "searchHistoryManager_title",
-  );
+  const localSubpageTitle =
+    localSubpage && i18n(`${localSubpage}Manager_title`);
   // 管理頁的工具列畫在右欄最底的這一格（portal），不在可捲動的內容裡。
   const [subpageFooter, setSubpageFooter] = useState(null);
   const localScrollTop = useRef(0);
@@ -2315,6 +2315,12 @@ export const PrefModal = ({
                     <legend>{localSubpageTitle}</legend>
                     {localSubpage === "searchHistory" ? (
                       <SearchHistoryManager toolbarTarget={subpageFooter} />
+                    ) : localSubpage === "headlineBoards" ? (
+                      <HeadlineBoardsManager
+                        boards={headlineBoards}
+                        headlines={headlines}
+                        toolbarTarget={subpageFooter}
+                      />
                     ) : (
                       <RecentBoardsManager
                         homeDashboard={homeDashboard}
@@ -2387,6 +2393,28 @@ export const PrefModal = ({
                         </span>
                         <span className="PrefModal__Category__Desc">
                           {i18n("tooltip_recentBoardsManager")}
+                        </span>
+                      </span>
+                      <IconChevronRight
+                        className="PrefModal__Category__Chevron"
+                        size={18}
+                        aria-hidden
+                      />
+                    </button>
+                  </PrefAnchor>
+                  <PrefAnchor anchorKey="ui:headlineBoardsManager">
+                    <button
+                      type="button"
+                      className="PrefModal__Category"
+                      data-pref-subpage="headlineBoards"
+                      onClick={() => openLocalSubpage("headlineBoards")}
+                    >
+                      <span className="PrefModal__Category__Text">
+                        <span className="PrefModal__Category__Title">
+                          {i18n("headlineBoardsManager_title")}
+                        </span>
+                        <span className="PrefModal__Category__Desc">
+                          {i18n("tooltip_headlineBoardsManager")}
                         </span>
                       </span>
                       <IconChevronRight

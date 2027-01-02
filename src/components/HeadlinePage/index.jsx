@@ -9,6 +9,7 @@ import {
 } from "../../js/headlines_data";
 import { i18n } from "../../js/i18n";
 import { needsReferer } from "../ImagePreviewer";
+import { NoBoards } from "./NoBoards";
 import { useHeadlines } from "./useHeadlines";
 import { useNearPictures, usePicture } from "./usePictures";
 import "./HeadlinePage.css";
@@ -134,7 +135,9 @@ export function HeadlinePage({ pttchrome, mobile }) {
   const sections = list ? sectionsOf(list, boards, expanded) : [];
   return (
     <div className="headlines" ref={ref}>
-      {sections.length ? (
+      {!boards.length ? (
+        <NoBoards mobile={mobile} />
+      ) : sections.length ? (
         sections.map((section) => (
           <Section
             key={section.board}

@@ -6,6 +6,9 @@ const PICTURES = 'https://pictures.example';
 const PAGE = '[data-main-view-page="headlines"]';
 const HOUR = 3600e3;
 const HALF_HOUR = HOUR / 2;
+// A round counts as finished 12 minutes after each half hour (finishedRound,
+// js/headlines_data.js).
+const ROUND_DONE = HOUR / 5;
 
 const COLORS = ['#5a7d9a', '#9a6b5a', '#5a9a74', '#8a5a9a', '#9a8f5a'];
 const picture = n => '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420">' +
@@ -35,9 +38,10 @@ function articles(board, count, { from = 1, now = Date.now() } = {}) {
   });
 }
 
-// What the service answers: six boards. Baseball, one of those the reader sees, has no
-// article, and LoL is not among those.
-function headlines({ from = 1, now = Date.now() } = {}) {
+// What the service answers: every board it fetches, and the boards it no longer does,
+// `retired`. Baseball, one of those the reader sees, has no article, and LoL is not among
+// those.
+function headlines({ from = 1, now = Date.now(), retired = [] } = {}) {
   const updated = new Date(Math.floor(now / HALF_HOUR) * HALF_HOUR + 42e3).toISOString();
   const board = (name, title, count) => ({ board: name, title, nuser: 100, updated, items: articles(name, count, { from, now }) });
   return {
@@ -45,9 +49,16 @@ function headlines({ from = 1, now = Date.now() } = {}) {
       board('Gossiping', '◎[八翻] 聖誕夜單人用餐大亂鬥，看置底公告', 8), board('Stock', '◎[股版] 台股討論', 8),
       board('C_Chat', '◎[希洽] 今天看什麼', 6), board('LoL', '◎[LoL] 世界賽', 6), board('NBA', '◎NBA 26-27 例行賽', 4),
       board('Baseball', '◎[棒球] 冬季聯盟', 0)
-    ]
+    ].filter(b => !retired.includes(b.board)),
+    retired: retired.map(name => ({ board: name, title: '◎' + name }))
   };
 }
+
+// Call before the app is opened: its clock is then up to half an hour ahead, at a minute
+// after a round, so no other round ends during the test, whenever it runs. Moved under a
+// running app, the clock would make it act as after a pause.
+const startAfterARound = page =>
+  page.addInitScript(moveClock, HALF_HOUR - (Date.now() - ROUND_DONE - 60e3) % HALF_HOUR);
 
 // Answers for the service from now on. `answer`: a list, or 'fail'; after hold(), requests
 // wait for release(). The pictures whose address `broken` matches are not there.
@@ -76,9 +87,10 @@ async function serveHeadlines(page, answer = headlines()) {
 }
 
 // The device's clock goes on `ms` later.
-const laterBy = (page, ms) => page.evaluate(ms => {
+const laterBy = (page, ms) => page.evaluate(moveClock, ms);
+function moveClock(ms) {
   const { now } = Date;
   Date.now = () => now.call(Date) + ms;
-}, ms);
+}
 
-module.exports = { PAGE, HOUR, aidOf, headlines, serveHeadlines, laterBy };
+module.exports = { PAGE, HOUR, aidOf, headlines, serveHeadlines, startAfterARound, laterBy };

@@ -2,6 +2,7 @@
 // (headlines.js), its page, and what it says over the page.
 import { HeadlinePage } from '../components/HeadlinePage';
 import { HeadlinePictures } from './headline_pictures';
+import { HeadlineBoards } from './headline_boards';
 import { Headlines } from './headlines';
 import { i18n } from './i18n';
 import { HINT_ERROR } from './status_hint';
@@ -12,8 +13,9 @@ const ICON = 'M4 6H2v14a2 2 0 0 0 2 2h14v-2H4zm16-4H8a2 2 0 0 0-2 2v12a2 2 0 0 0
 // What is said while a refresh runs (Headlines, `notify`).
 const WAITS = { updating: 'headlines_updating', slow: 'headlines_slow' };
 
-// Adds the tab to `core.mainView`. `opts`: what a test puts in place of the service, the
-// device's storage and the pictures' addresses.
+// Adds the tab to `core.mainView`, with the boards it shows in `core.headlineBoards`.
+// `opts`: what a test puts in place of the service, the device's storage and the pictures'
+// addresses.
 export function installHeadlines(core, { addressesOf, ...opts } = {}) {
   // The reader has the page in front of them.
   const watching = () => core.mainView.refreshTarget()?.id === HEADLINES_TAB;
@@ -28,7 +30,10 @@ export function installHeadlines(core, { addressesOf, ...opts } = {}) {
     if (kind === 'failed') core.view.flashListHint(i18n('headlines_updateFailed'), 3000, HINT_ERROR);
     if (WAITS[kind]) endHint = core.view.holdListHint(i18n(WAITS[kind]), watching);
   };
-  const headlines = core.headlines = new Headlines({ ...opts, notify, pictures: new HeadlinePictures(addressesOf) });
+  const boards = core.headlineBoards = new HeadlineBoards({ storage: opts.storage, changed: () => headlines.boardsChanged() });
+  const headlines = core.headlines = new Headlines({
+    ...opts, boards: () => boards.names, notify, pictures: new HeadlinePictures(addressesOf)
+  });
   core.mainView.register({
     id: HEADLINES_TAB,
     title: 'headlines_title',

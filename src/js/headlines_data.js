@@ -52,17 +52,28 @@ function itemsOf(items) {
   }));
 }
 
+const boardsOf = list => distinct(
+  (Array.isArray(list) ? list : []).filter(b => typeof b?.board === 'string' && BOARD_RE.test(b.board)),
+  b => b.board.toLowerCase()
+);
+const titleOf = ({ title }) => text(text(title).replace(/^◎/, ''));
+
 // The list in an answer of the service, or in one stored on the device; null when it
-// holds no board. Boards come most popular first.
+// holds no board. Boards come most popular first; `retired` are those the service fetched
+// once and does not now.
 export function parseHeadlines(answer) {
   if (!Array.isArray(answer?.boards)) return null;
-  const valid = answer.boards.filter(b => typeof b?.board === 'string' && BOARD_RE.test(b.board));
-  const boards = distinct(valid, b => b.board.toLowerCase()).map(b => ({
+  const boards = boardsOf(answer.boards).map(b => ({
     board: b.board,
-    title: text(text(b.title).replace(/^◎/, '')),
+    title: titleOf(b),
     items: itemsOf(b.items)
   }));
-  return boards.length ? { boards } : null;
+  if (!boards.length) return null;
+  const fetched = new Set(boards.map(b => b.board.toLowerCase()));
+  const retired = boardsOf(answer.retired)
+    .filter(b => !fetched.has(b.board.toLowerCase()))
+    .map(b => ({ board: b.board, title: titleOf(b) }));
+  return { boards, retired };
 }
 
 // The newest round finished at `time`, as a number that grows by one per round.
@@ -111,6 +122,17 @@ export function ageOf(createdAt, at) {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return { key: 'headlines_hoursAgo', n: hours };
   return { key: 'headlines_daysAgo', n: Math.floor(hours / 24) };
+}
+
+// `list` with the boards `names` of which it has no article taken from the list `newest`.
+// The others it has are not touched.
+export function withBoards(list, names, newest) {
+  const keyOf = b => b.board.toLowerCase();
+  const has = new Set(list.boards.filter(b => b.items.length).map(keyOf));
+  const wanted = new Set(names.map(name => name.toLowerCase()).filter(name => !has.has(name)));
+  const more = newest.boards.filter(b => b.items.length && wanted.has(keyOf(b)));
+  const taken = new Set(more.map(keyOf));
+  return more.length ? { ...list, boards: [...list.boards.filter(b => !taken.has(keyOf(b))), ...more] } : list;
 }
 
 // The page's sections: the boards `names` that have articles, in their order, each with the

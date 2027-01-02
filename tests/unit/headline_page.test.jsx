@@ -39,7 +39,7 @@ afterEach(() => {
   document.documentElement.style.removeProperty('--reader-font');
 });
 
-async function open({ json = answer(), stored, addressesOf, pictures = true, mobile = true, layer = false } = {}) {
+async function open({ json = answer(), stored, addressesOf, pictures = true, mobile = true, layer = false, boards = null } = {}) {
   vi.spyOn(Date, 'now').mockReturnValue(NOW);
   const heard = [];
   const home = {
@@ -57,7 +57,7 @@ async function open({ json = answer(), stored, addressesOf, pictures = true, mob
   const asked = [];
   installHeadlines(core, {
     fetch: () => new Promise((resolve, reject) => waiting.push({ resolve, reject })),
-    storage: { getItem: () => (stored ? JSON.stringify(stored) : null), setItem() {} },
+    storage: { getItem: key => (key === 'pttchrome.headlineBoards.v1' ? boards && JSON.stringify(boards) : stored ? JSON.stringify(stored) : null), setItem() {} },
     addressesOf: addressesOf || (async function* (href) {
       asked.push(href);
       yield PIXEL;
@@ -281,7 +281,9 @@ describe('colours', () => {
   });
 
   test('its texts stand out from what they are on', async () => {
-    const { page } = await open();
+    const json = answer();
+    json.boards.push(board('Baseball', '', []));
+    const { page } = await open({ json });
     const color = el => getComputedStyle(el).color;
     const on = (selector, under) => contrast(color(page.querySelector(selector)), getComputedStyle(under).backgroundColor);
     const small = page.querySelector('[data-size="small"]');
@@ -563,4 +565,89 @@ test('on a desktop the page asks for F5, not for a pull', async () => {
   enter();
   await fail();
   expect(text(page)).toBe('抓不到頭條，按 F5 再試');
+});
+
+describe('the boards the reader chose (#600)', () => {
+  const names = page => [...page.querySelectorAll('[data-headline-section]')].map(s => s.dataset.headlineSection);
+  const choose = (core, list) => act(() => void core.headlineBoards.change(() => list));
+  const rowTop = (page, name, n) => page.querySelector(`[data-main-view-row="${name}/${aid(name, n)}"]`).getBoundingClientRect().top;
+  const readDownTo = (page, name, n) => {
+    page.scrollTop += rowTop(page, name, n) - page.getBoundingClientRect().top + 30;
+    return rowTop(page, name, n);
+  };
+
+  test('the sections are the stored boards in their order, and a change shows at once without a request', async () => {
+    const { page, core, waiting } = await open({ boards: ['Stock', 'Gossiping'] });
+    expect(names(page)).toEqual(['Stock', 'Gossiping']);
+    choose(core, ['NBA', 'Stock']);
+    expect(names(page)).toEqual(['NBA', 'Stock']);
+    expect(waiting).toHaveLength(0);
+  });
+
+  test('with every board hidden the page says so and where to choose some, and nothing else', async () => {
+    const { page, enter, core, respond } = await open({ json: null, boards: [] });
+    const message = '沒有顯示任何看板。到「更多 → 設定 → 本機設定 → 管理頭條看板」選擇要顯示的看板。';
+    enter();
+    expect(text(page)).toBe(message);
+    await respond(answer());
+    expect(text(page)).toBe(message);
+    expect(page.querySelectorAll('button, a')).toHaveLength(0);
+    choose(core, ['Stock']);
+    expect(names(page)).toEqual(['Stock']);
+    expect(text(page)).not.toContain('沒有顯示任何看板');
+  });
+
+  test('with only boards the service no longer fetches the page says there are no headlines, not that none is shown', async () => {
+    const { page, enter, respond } = await open({ json: null, boards: ['Movie'] });
+    enter();
+    expect(text(page)).not.toContain('沒有顯示任何看板');
+    await respond(answer());
+    expect(text(page)).toBe('目前沒有頭條');
+  });
+
+  test('on a desktop the way starts at the right-click menu', async () => {
+    const { page } = await open({ boards: [], mobile: false });
+    expect(text(page)).toBe('沒有顯示任何看板。到「設定 → 本機設定 → 管理頭條看板」選擇要顯示的看板。');
+  });
+
+  test('the row being read stays when sections above it come, go or move', async () => {
+    const { page, core } = await open();
+    const before = readDownTo(page, 'C_Chat', 2);
+    for (const list of [['C_Chat', 'Stock', 'NBA'], ['Gossiping', 'NBA', 'C_Chat', 'Stock'], ['Stock', 'C_Chat', 'Gossiping', 'NBA']]) {
+      choose(core, list);
+      expect(Math.abs(rowTop(page, 'C_Chat', 2) - before), list.join()).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test('when its board is hidden the nearest row that is left stays instead', async () => {
+    const { page, core } = await open();
+    readDownTo(page, 'C_Chat', 3);
+    const next = rowTop(page, 'Stock', 1);
+    choose(core, ['Gossiping', 'Stock', 'NBA']);
+    expect(Math.abs(rowTop(page, 'Stock', 1) - next)).toBeLessThanOrEqual(1);
+  });
+
+  test('at the top the page stays at its top', async () => {
+    const { page, core } = await open();
+    choose(core, ['NBA', 'Gossiping']);
+    expect(page.scrollTop).toBe(0);
+  });
+
+  test('a board taken from a newer list: the rest of the page, its time and its expanded section stay', async () => {
+    const { page, core, respond } = await open();
+    fireEvent.click(section(page, 'Gossiping').querySelector('button'));
+    const { shownAt } = core.headlines.state;
+    const before = text(section(page, 'Gossiping'));
+    Date.now.mockReturnValue(NOW + 2 * 3600e3);
+    act(() => core.headlines.wantsBoards());
+    const newer = answer({ gossiping: items('Gossiping', 8, 21) });
+    newer.boards.push(board('LoL', '◎[LoL] 世界賽', items('LoL', 2)));
+    await respond(newer);
+    expect(text(section(page, 'Gossiping'))).toBe(before);
+    choose(core, ['LoL', 'Gossiping', 'Baseball']);
+    expect(text(section(page, 'Gossiping'))).toBe(before);
+    expect(cards(section(page, 'Gossiping'))).toHaveLength(8);
+    expect(core.headlines.state.shownAt, 'the time the ages count from').toBe(shownAt);
+    expect(cards(section(page, 'LoL'))).toHaveLength(2);
+  });
 });
