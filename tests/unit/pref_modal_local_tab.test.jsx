@@ -116,3 +116,31 @@ test("settings search indexes recent-board management under Local", () => {
     .find((item) => item.key === "ui:recentBoardsManager");
   expect(hit?.tab).toBe("local");
 });
+
+describe("the headline boards (#600)", () => {
+  const boardsManager = () => document.querySelector("[data-headline-boards-manager]");
+  const props = () => ({
+    headlines: { state: { asking: null, newest: null }, onChange: () => () => {}, wantsBoards() {} },
+    headlineBoards: { names: ["Stock"], change() {} },
+  });
+
+  test("a sub-page of Local after the recent boards; Back returns to Local", async () => {
+    let back;
+    render(modal(true, (handler) => { back = handler; return () => {}; }, props()));
+    fireEvent.click(screen.getByRole("tab", { name: i18n("options_local") }));
+    const rows = [...document.querySelectorAll("[data-pref-subpage]")];
+    expect(rows.map((r) => r.dataset.prefSubpage)).toEqual(["searchHistory", "recentBoards", "headlineBoards"]);
+    expect(rows[2].textContent).toContain(i18n("headlineBoardsManager_title"));
+    fireEvent.click(rows[2]);
+    await waitFor(() => expect(boardsManager()).not.toBeNull());
+    expect(document.querySelector("[data-headline-boards-manager]").closest("fieldset").querySelector("legend").textContent).toBe(i18n("headlineBoardsManager_title"));
+    back();
+    await waitFor(() => expect(boardsManager()).toBeNull());
+    expect(localContent()).not.toBeNull();
+  });
+
+  test("settings search finds it under Local", () => {
+    const hit = searchPrefSettings(i18n("headlineBoardsManager_title")).find((h) => h.key === "ui:headlineBoardsManager");
+    expect(hit?.tab).toBe("local");
+  });
+});

@@ -769,6 +769,36 @@ export const en_US = {
   "searchHistoryManager_pinFull": {
     "message": "Pinned holds up to {0} entries"
   },
+  "headlineBoardsManager_title": {
+    "message": "Manage headline boards"
+  },
+  "headlineBoardsManager_help": {
+    "message": "Select boards, then move them up or down, show or hide them with the buttons below. The headline page lists the boards in the order of “Shown”; “Hidden” has the other boards you can choose, most popular first."
+  },
+  "headlineBoardsManager_shown": {
+    "message": "Shown"
+  },
+  "headlineBoardsManager_hidden": {
+    "message": "Hidden"
+  },
+  "headlineBoardsManager_show": {
+    "message": "Show"
+  },
+  "headlineBoardsManager_hide": {
+    "message": "Hide"
+  },
+  "headlineBoardsManager_failed": {
+    "message": "The list of boards could not be fetched. Opening this page again tries again."
+  },
+  "headlineBoardsManager_noOthers": {
+    "message": "Every board is in “Shown”"
+  },
+  "headlineBoardsManager_retired": {
+    "message": "No longer available"
+  },
+  "headlineBoardsManager_retiredHelp": {
+    "message": "These boards had headlines before and are no longer fetched. When one is fetched again, a board you had shown returns to its old place."
+  },
   "searchModal_cancel": {
     "message": "Cancel"
   },
@@ -1053,6 +1083,9 @@ export const en_US = {
   },
   "tooltip_recentBoardsManager": {
     "message": "Pin, reorder or delete the recent boards shown on the home dashboard"
+  },
+  "tooltip_headlineBoardsManager": {
+    "message": "Choose which boards the headline page shows, and their order"
   },
 
   // debug recording mode (about tab, runtime-only)
@@ -1774,6 +1807,9 @@ export const en_US = {
   },
   "headlines_showAll": {
     "message": "Show all {n} articles"
+  },
+  "headlines_noBoards": {
+    "message": "No boards are shown. Choose the boards to show in {0}."
   },
   "headlines_showFewer": {
     "message": "Show only {n} articles"

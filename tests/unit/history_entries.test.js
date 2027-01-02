@@ -155,3 +155,14 @@ test("all operations return independent data and require no storage", () => {
   }
   expect(historyOrder(input)).toEqual(["A", "B", "recent"]);
 });
+
+test("a list without limits keeps every entry and pins any number", () => {
+  const unlimited = { caseInsensitive: true, limit: Infinity };
+  const names = (prefix) => Array.from({ length: 15 }, (_, i) => prefix + i);
+  const history = { pinned: names("P").map((text) => ({ text })), recent: names("R").map((text) => ({ text })) };
+  const after = pinHistoryEntries(history, names("r"), unlimited);
+  expect(after.pinned.map((e) => e.text)).toEqual([...names("P"), ...names("R")]);
+  expect(unpinHistoryEntries(after, names("P"), unlimited).recent).toHaveLength(15);
+  expect(moveHistoryEntries(after, ["R14"], -1, unlimited).pinned.at(-2).text).toBe("R14");
+  expect(pinRoom(after, unlimited)).toBe(Infinity);
+});

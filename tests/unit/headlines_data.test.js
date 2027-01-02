@@ -44,6 +44,14 @@ describe('parseHeadlines', () => {
 
   test.each([[null], ['<html>'], [{}], [{ boards: 'x' }], [{ boards: [] }], [{ boards: [board('!!')] }]])(
     'an answer without a board is none: %j', answer => expect(parseHeadlines(answer)).toBeNull());
+
+  test('the boards no longer fetched, without those that are', () => {
+    const boards = [board('A1')];
+    const retired = [{ board: 'B1', title: '◎[b] title' }, { board: 'a1', title: '' }, { board: 'b1' }, { board: '../x' }, null, { board: 'C1' }];
+    expect(parseHeadlines({ boards, retired }).retired).toEqual([{ board: 'B1', title: '[b] title' }, { board: 'C1', title: '' }]);
+    expect(parseHeadlines({ boards }).retired).toEqual([]);
+    expect(parseHeadlines({ boards, retired: 'x' }).retired).toEqual([]);
+  });
 });
 
 test('a round counts as finished 12 minutes after it began', () => {

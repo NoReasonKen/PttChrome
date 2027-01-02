@@ -3,10 +3,11 @@
 // for a newer list. The page (components/HeadlinePage) draws its state, twice when a live
 // copy of the main view is up, so nothing the reader does is kept there.
 //
-// It asks the service on two occasions only: the reader comes to the tab by a switch and a
-// newer round has finished since the stored list was fetched, or they refresh. Nothing else
-// changes the page (CONCEPTS.md, "A page changes only when the reader refreshes").
-import { finishedRound, parseHeadlines } from './headlines_data';
+// It asks the service for the page on two occasions only: the reader comes to the tab by a
+// switch and a newer round has finished since the stored list was fetched, or they refresh.
+// Nothing else changes the page (CONCEPTS.md, "A page changes only when the reader
+// refreshes"). The setting 管理頭條看板 asks too, for the boards there are.
+import { finishedRound, parseHeadlines, withBoards } from './headlines_data';
 
 export const HEADLINES_URL = 'https://ptt-headlines.ptt-headlines-worker.workers.dev/api/headlines';
 export const HEADLINES_KEY = 'pttchrome.headlines.v1';
@@ -49,6 +50,10 @@ export class Headlines {
       slow: false,
       // The last request failed; `list` is then an older one.
       failed: false,
+      // The newest list there is, as the setting last saw it, and how a request for a newer
+      // one goes, whoever made it: null, 'waiting', 'slow' or 'failed'.
+      newest: null,
+      asking: null,
       // The reader's setting for image previews.
       showPictures: true
     };
@@ -73,8 +78,8 @@ export class Headlines {
   // The reader comes to the page: by a 'switch' of tabs, or the main view is 'shown' again
   // with it, as after an article opened from it.
   entered(how) {
-    if (this._request) return;
-    const { list, failed } = this._state;
+    const { list, failed, loading } = this._state;
+    if (loading) return;
     if (how !== 'switch' && (list || failed)) return;
     const kept = this._load();
     if (kept && this._isNewest(kept)) {
@@ -86,7 +91,7 @@ export class Headlines {
 
   // Always asks. The page keeps its list meanwhile.
   refresh() {
-    if (!this._request) this._ask({});
+    if (!this._state.loading) this._ask({});
     return true;
   }
 
@@ -102,9 +107,26 @@ export class Headlines {
     this._set({ expanded });
   }
 
-  // The reader changed which boards show.
+  // The reader changed which boards show. One that was not shown and is not in the page's
+  // list comes from the newest list, which the reader chose it from.
   boardsChanged() {
-    this._set({ boards: this._boards() });
+    const { list, boards: before } = this._state;
+    const boards = this._boards();
+    const added = boards.filter(name => !before.some(b => b.toLowerCase() === name.toLowerCase()));
+    const newest = list && this._load()?.list;
+    this._set({ boards, list: newest ? withBoards(list, added, newest) : list });
+  }
+
+  // ---- The setting (管理頭條看板) ----
+
+  // It opens: `newest` is to hold the boards the service fetches now. A page with a list
+  // stays as it is.
+  wantsBoards() {
+    const kept = this._load();
+    this._set({ newest: kept?.list || null });
+    if (this._request) return;
+    if (kept && this._isNewest(kept)) this._set({ asking: null });
+    else this._ask(null);
   }
 
   showPictures(showPictures) {
@@ -136,23 +158,33 @@ export class Headlines {
   _keep(at, list) {
     this._kept = { at, list };
     try {
-      this._storage.setItem(HEADLINES_KEY, JSON.stringify({ at, boards: list.boards }));
+      this._storage.setItem(HEADLINES_KEY, JSON.stringify({ at, boards: list.boards, retired: list.retired }));
     } catch {
       // The page has it for this session.
     }
   }
 
-  async _ask(patch) {
+  // Asks the service for the page, which meanwhile shows `page`, or for the setting alone
+  // (null), of which the page says nothing. One request at a time: whoever comes while it
+  // runs waits for the same one.
+  _ask(page) {
+    const joins = !!this._request;
+    const asking = joins ? this._state.asking : 'waiting';
+    const slow = asking === 'slow';
+    this._set({ asking, ...(page && { ...page, loading: true, slow, failed: false }) });
+    if (page && this._state.list) this._notify(slow ? 'slow' : 'updating');
+    if (!joins) this._send();
+  }
+
+  async _send() {
     const at = Date.now();
     const request = new AbortController();
     this._request = request;
     this._load();
-    this._set({ ...patch, loading: true, slow: false, failed: false });
-    const refreshes = !!this._state.list;
-    if (refreshes) this._notify('updating');
     const slow = setTimeout(() => {
-      this._set({ slow: true });
-      if (refreshes) this._notify('slow');
+      const { loading, list } = this._state;
+      this._set({ asking: 'slow', slow: loading });
+      if (loading && list) this._notify('slow');
     }, SLOW_MS);
     // Also ends the wait for a body that never comes.
     let giveUp;
@@ -162,14 +194,16 @@ export class Headlines {
     clearTimeout(giveUp);
     request.abort();
     this._request = null;
-    if (list) {
-      this._keep(at, list);
-      this.pictures?.retry();
-    }
-    const shown = this._kept?.list || null;
-    this._set({ loading: false, slow: false, failed: !list, list: shown, shownAt: Date.now() });
-    if (!list && shown) this._notify('failed');
-    else if (refreshes) this._notify('done');
+    const { loading, list: shown } = this._state;
+    if (list) this._keep(at, list);
+    const newest = this._kept?.list || null;
+    const answered = { asking: list ? null : 'failed', newest };
+    // Asked for the setting alone: only a page with no list takes it.
+    if (!loading && (shown || !list)) return this._set(answered);
+    if (list) this.pictures?.retry();
+    this._set({ ...answered, loading: false, slow: false, failed: !list, list: newest, shownAt: Date.now() });
+    if (!list && newest) this._notify('failed');
+    else if (shown) this._notify('done');
   }
 
   // The list the service answers with, or null.

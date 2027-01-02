@@ -21,20 +21,39 @@ import {
 } from "../../js/history_entries";
 import "./HistoryManager.css";
 
-// Stores own persistence and visit/search counting. Both settings pages share
+const LABELS = {
+  pinned: "searchHistoryManager_pinned",
+  recent: "searchHistoryManager_recent",
+  pin: "searchHistoryManager_pin",
+  unpin: "searchHistoryManager_unpin",
+};
+
+// Stores own persistence and visit/search counting. The settings pages share
 // these sections, selection rules and batch actions.
+//   labels      i18n keys of the two sections and of the buttons between them
+//   noteKey     what the second section says under its heading
+//   limit       entries a section holds; the history's own limits without it
+//   removable   entries can be deleted
+//   counted     entries show their uses
+//   after       what follows the second section
 export default function HistoryManager({
   history,
   onChange,
   helpKey,
   emptyKey = "searchHistoryManager_empty",
+  labels = LABELS,
+  noteKey = null,
+  limit,
+  removable = true,
+  counted = true,
+  after = null,
   caseInsensitive = false,
   selectionKey = null,
   toolbarTarget = null,
   children,
   ...rootProps
 }) {
-  const options = { caseInsensitive };
+  const options = { caseInsensitive, limit };
   const { pinned, recent } = normalizeHistory(history, options);
   const [selected, setSelected] = useState([]);
   const keyOf = (text) => (caseInsensitive ? text.toLowerCase() : text);
@@ -49,7 +68,7 @@ export default function HistoryManager({
   useEffect(() => setSelected([]), [selectionKey]);
 
   useEffect(() => {
-    const entries = normalizeHistory(history, { caseInsensitive });
+    const entries = normalizeHistory(history, { caseInsensitive, limit });
     const key = (text) => (caseInsensitive ? text.toLowerCase() : text);
     const available = new Set(
       [...entries.pinned, ...entries.recent].map((item) => key(item.text)),
@@ -58,7 +77,7 @@ export default function HistoryManager({
       const remaining = current.filter((text) => available.has(key(text)));
       return remaining.length === current.length ? current : remaining;
     });
-  }, [history, caseInsensitive]);
+  }, [history, caseInsensitive, limit]);
 
   const canMove = (delta) => {
     const moved = moveHistoryEntries(history, selected, delta, options);
@@ -121,7 +140,7 @@ export default function HistoryManager({
       >
         <span className="searchHistoryManagerTextLabel">{text}</span>
       </ScrollArea>
-      <div className="searchHistoryManagerInfo">{info}</div>
+      {counted && <div className="searchHistoryManagerInfo">{info}</div>}
     </div>
   );
   const toolbar = (
@@ -162,7 +181,7 @@ export default function HistoryManager({
           }
           data-manager-action="pin"
         >
-          {i18n("searchHistoryManager_pin")}
+          {i18n(labels.pin)}
         </Button>
         <Button
           size="compact-sm"
@@ -175,28 +194,30 @@ export default function HistoryManager({
           }
           data-manager-action="unpin"
         >
-          {i18n("searchHistoryManager_unpin")}
+          {i18n(labels.unpin)}
         </Button>
-        <Button
-          size="compact-sm"
-          color="red"
-          ml="auto"
-          disabled={!selected.length}
-          onClick={() => {
-            onChange((current) =>
-              removeHistoryEntries(current, selected, options),
-            );
-            setSelected([]);
-          }}
-          data-manager-action="delete"
-        >
-          {selected.length
-            ? i18n("searchHistoryManager_delete").replace(
-                "{0}",
-                selected.length,
-              )
-            : i18n("searchHistoryManager_deleteNone")}
-        </Button>
+        {removable && (
+          <Button
+            size="compact-sm"
+            color="red"
+            ml="auto"
+            disabled={!selected.length}
+            onClick={() => {
+              onChange((current) =>
+                removeHistoryEntries(current, selected, options),
+              );
+              setSelected([]);
+            }}
+            data-manager-action="delete"
+          >
+            {selected.length
+              ? i18n("searchHistoryManager_delete").replace(
+                  "{0}",
+                  selected.length,
+                )
+              : i18n("searchHistoryManager_deleteNone")}
+          </Button>
+        )}
       </Group>
       {pinFull && (
         <Text size="xs" c="dimmed" mt={4} data-manager-pin-full>
@@ -214,13 +235,13 @@ export default function HistoryManager({
       <Text size="xs" c="dimmed">
         {i18n(helpKey)}
       </Text>
-      {!pinned.length && !recent.length && (
+      {emptyKey && !pinned.length && !recent.length && (
         <Text size="sm" c="dimmed" ta="center" data-manager-empty>
           {i18n(emptyKey)}
         </Text>
       )}
       <div data-manager-section="pinned">
-        {sectionHeader("pinned", "searchHistoryManager_pinned", pinned)}
+        {sectionHeader("pinned", labels.pinned, pinned)}
         {pinned.map((item) =>
           entryRow(
             item.text,
@@ -233,7 +254,12 @@ export default function HistoryManager({
         )}
       </div>
       <div data-manager-section="recent">
-        {sectionHeader("recent", "searchHistoryManager_recent", recent)}
+        {sectionHeader("recent", labels.recent, recent)}
+        {noteKey && (
+          <Text size="sm" c="dimmed" py="xs" role="status" data-manager-note>
+            {i18n(noteKey)}
+          </Text>
+        )}
         {recent.map((item) =>
           entryRow(
             item.text,
@@ -243,6 +269,7 @@ export default function HistoryManager({
           ),
         )}
       </div>
+      {after}
       {toolbarTarget ? createPortal(toolbar, toolbarTarget) : toolbar}
     </Stack>
   );

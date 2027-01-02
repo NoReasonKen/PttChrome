@@ -22,7 +22,7 @@ const ptt = require('../helpers/ptt');
 const { touchDrag } = require('../helpers/real_input');
 const { waitScrollStable } = require('../helpers/layout');
 const { mainViewSees, swipeAcross, stripTab } = require('../helpers/main_view');
-const { PAGE, HOUR, aidOf, headlines, laterBy, serveHeadlines } = require('../helpers/headlines');
+const { PAGE, HOUR, aidOf, headlines, serveHeadlines, startAfterARound, laterBy } = require('../helpers/headlines');
 const { reviewShot } = require('../helpers/shots');
 const { BOUNDS, LATENCY_MS } = require('./journey');
 const { readerHasRowMatching } = require('./page_predicates');
@@ -34,6 +34,7 @@ const REAL = `${PAGE}:not([data-stack-layer])`;
 const row = (board, n) => `${board}/${aidOf(board, n)}`;
 
 async function boot(page, answer) {
+  await startAfterARound(page);
   await bootPhonePtt(page, { home: { favorites: ['Fav01', 'Fav02'] }, boardSize: 30, latency: LATENCY_MS });
   return serveHeadlines(page, answer);
 }
@@ -76,6 +77,8 @@ test('swipe to the page, read down, expand a board, and go away and back', async
   await tapAt(page, more);
   await expect(gossiping.locator('[data-main-view-row]')).toHaveCount(8);
   await reviewShot(page, 'headlines-expanded');
+  const askedAgain = () => service.pictures.filter((url, i, all) => all.indexOf(url) < i);
+  expect(askedAgain(), 'each picture once').toEqual([]);
 
   // Down to the section's end, close it, and open it again.
   const fewer = gossiping.getByRole('button', { name: '隱藏至 5 篇' });
@@ -97,7 +100,8 @@ test('swipe to the page, read down, expand a board, and go away and back', async
   await expectPage(page, { first: read.first, offset: read.offset });
   await expect(gossiping.locator('[data-main-view-row]')).toHaveCount(8);
   expect(service.calls, 'no newer round').toBe(1);
-  expect(new Set(service.pictures).size, 'each picture once').toBe(service.pictures.length);
+  // The cards closed and opened again may ask anew: the browser can have dropped their pictures.
+  expect(askedAgain().filter(url => !/Gossiping\/[678]\.svg/.test(url)), 'each picture that stayed, once').toEqual([]);
 
   // Down to the page's end: Baseball, chosen, has no article today.
   const names = page.locator(`${REAL} h2`);
@@ -119,7 +123,10 @@ test('small cards are as high as their titles, whether their picture comes or fa
   await swipeAcross(page, -280);
   await expectPage(page, { first: row('Gossiping', 1) });
   const gossiping = page.locator(`${REAL} [data-headline-section="Gossiping"]`);
-  await gossiping.getByRole('button', { name: '顯示全部 8 篇' }).evaluate(button => button.click());
+  const more = gossiping.getByRole('button', { name: '顯示全部 8 篇' });
+  for (let i = 0; i < 4 && (await more.boundingBox()).y > 620; i++) await scrollDown(page, 260);
+  await tapAt(page, more);
+  await expect(gossiping.locator('[data-main-view-row]')).toHaveCount(8);
   const card = n => gossiping.locator(`[data-main-view-row="${row('Gossiping', n)}"]`);
   const seen = n => card(n).evaluate(el => {
     const title = el.querySelector('.headlineTitle');
