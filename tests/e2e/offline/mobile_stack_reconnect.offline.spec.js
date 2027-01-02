@@ -17,7 +17,8 @@ const MESSAGE = /PTT 沒有跟著回到這一頁|PTT did not follow/;
 // The list a row was tapped on is kept as shown; PTT no longer lists the
 // tapped article (list_session.js#_openNotLocated, #362).
 const ARTICLE_GONE = /這篇文章已經不在列表中|That article is no longer in the list/;
-const SHOWN = kind => `[data-stack-layer="${kind}"]:not([data-stack-parked])`;
+// The main view's copy has a page per tab and the strip: its dashboard.
+const SHOWN = kind => `[data-stack-layer="${kind}"]${kind === 'home' ? '[data-main-view-page="home"]' : ''}:not([data-stack-parked])`;
 // The page kept over the disconnect. A route under way (or one that did not
 // arrive) also holds the article PTT showed under its own cover, below it.
 const KEPT = kind => page => page.locator(SHOWN(kind)).last();

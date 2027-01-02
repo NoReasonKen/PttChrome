@@ -79,12 +79,13 @@ describe("Texts that ask for a refresh", () => {
     expect(offenders).toEqual([]);
   });
 
-  test.each(Object.entries(catalogs))("the next-article gesture is the only pull %s names", (_, catalog) => {
+  test.each(Object.entries(catalogs))("the next-article gesture and the empty headline page are the only pulls %s names", (_, catalog) => {
     const named = Object.keys(catalog).filter((key) => {
       const text = catalog[key].message;
       return PULL_ZH.test(text) || PULL_EN.test(text) || /\bpulling\b/i.test(text);
     });
-    expect(named).toEqual(["next_article_pull"]);
+    // The headline page without a list is always at its top, where a pull works.
+    expect(named.filter((key) => key !== "headlines_failed")).toEqual(["next_article_pull"]);
   });
 
   test("no string in the source asks for a pull", () => {

@@ -13,8 +13,10 @@
 //           is kept by the tab's own controller, so the copy and the real page draw the
 //           same. A row that can hold the reading position carries
 //           data-main-view-row="<its identity>".
-//   entered optional: called as the reader comes to the tab, by a switch or with the main
-//           view shown again, such as to load what it has never shown.
+//   entered optional: called as the reader comes to the tab, with how: 'switch', from
+//           another tab, or 'shown', when the main view is shown again with this one, as
+//           after a page opened from it. Only a switch may change what the page shows
+//           (CONCEPTS.md, "A page changes only when the reader refreshes").
 //   refresh what a pull, the toolbar and F5 do on it, given where the refresh came from.
 //           PTT's busy line and cooldown do not hold it.
 //   tapOf   optional: what a tap on `target` opens when that needs PTT, as
@@ -74,10 +76,10 @@ export class MainView {
   }
 
   _set(patch) {
-    const entered = patch.shown || patch.visible;
+    const how = patch.shown ? 'switch' : patch.visible ? 'shown' : null;
     this._state = { ...this._state, ...patch };
     this._listeners.forEach(fn => fn(this._state));
-    if (entered && this._onScreen()) this.shownTab.entered?.();
+    if (how && this._onScreen()) this.shownTab.entered?.(how);
   }
 
   register(tab) {

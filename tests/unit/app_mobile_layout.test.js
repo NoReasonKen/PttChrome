@@ -113,6 +113,8 @@ describe('App 手機模式：終端機尺寸', () => {
     app.view = {
       innerBounds: { width: 390, height: 750 },
       fixedResize: vi.fn(),
+      // No page text scaling here (TermView.textFontPx).
+      textFontPx: px => px,
       fontResize: vi.fn(),
       redraw: vi.fn(),
       setKeyboardInset: vi.fn(),
@@ -138,7 +140,9 @@ describe('App 手機模式：終端機尺寸', () => {
   afterEach(() => {
     input.remove();
     document.body.classList.remove('mobile-layout');
+    document.documentElement.style.removeProperty('--reader-font');
   });
+  const readerFont = () => document.documentElement.style.getPropertyValue('--reader-font');
 
   test('手機：無視同步來的 fixed-font-size 20px，80 欄塞進 390px', () => {
     const app = makeApp('on');
@@ -206,6 +210,8 @@ describe('App 手機模式：終端機尺寸', () => {
     // 沿用上一幀的 surface（文章）⇒ 字級就是 20
     expect(app.view.fixedResize.mock.calls.at(-1)[0]).toBe(20);
     expect(app.view.redraw).toHaveBeenCalled();
+    // Pages laid out by the reader's font take it too (the headline page).
+    expect(readerFont()).toBe('20px');
 
     // 存別的設定（字級沒變）不重排
     const n = app.view.fixedResize.mock.calls.length;
@@ -219,6 +225,9 @@ describe('App 手機模式：終端機尺寸', () => {
     app.onValuesPrefChange({ ...synced, mobileFontSize: 12 });
     expect(app.view.fixedResize).toHaveBeenLastCalledWith(20);
     expect(app.setTermSize).toHaveBeenLastCalledWith(80, 37);
+    expect(readerFont()).toBe('20px');
+    app.onValuesPrefChange({ ...synced, termSizeMode: 'fixed-term-size', mobileFontSize: 12 });
+    expect(readerFont()).toBe('16px');
   });
 
   test('Phase 3–4：手機模式關掉 ⇒ 換行版面／卡片一併收掉', () => {

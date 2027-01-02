@@ -145,7 +145,7 @@ const recordSends = page => page.evaluate(() => {
   const send = window.__stubWSSent;
   window.__sends = [];
   window.__stubWSSent = data => {
-    window.__sends.push([...document.querySelectorAll('[data-stack-layer]:not([data-stack-parked])')].map(el => el.dataset.stackLayer).join());
+    window.__sends.push([...document.querySelectorAll('[data-stack-layer]:not([data-stack-parked]):not(.mainViewTabs, .mainViewPage[inert])')].map(el => el.dataset.stackLayer).join());
     return send(data);
   };
 });

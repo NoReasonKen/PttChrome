@@ -88,6 +88,27 @@ test("switching tells who listens; the shown or an unknown tab changes nothing",
   expect(seen).toEqual(["home", "news"]);
 });
 
+test("a tab hears how the reader came to it: by a switch, or with the main view shown again", () => {
+  const how = [];
+  const news = tabOf("news", { entered: (h) => how.push(h) });
+  const { core, view } = mainView([news, tabOf("third")]);
+  view.switchTo("news");
+  expect(how).toEqual(["switch"]);
+  // An article opened from the tab, and the way back from it.
+  core.homeDashboard.show(false);
+  core.homeDashboard.show(true);
+  expect(how).toEqual(["switch", "shown"]);
+  view.switchTo("third");
+  view.switchTo("news");
+  expect(how).toEqual(["switch", "shown", "switch"]);
+  // On the live copy a Back revealed.
+  core.homeDashboard.show(false);
+  core.layer = { mainViewPage: () => null };
+  view.switchTo("third");
+  view.switchTo("news");
+  expect(how).toEqual(["switch", "shown", "switch", "switch"]);
+});
+
 test("nothing lies beside the first tab on the left or the last one on the right", () => {
   const { view } = mainView([tabOf("news"), tabOf("third")]);
   const beside = () => [view.neighbour(-1)?.id ?? null, view.neighbour(1)?.id ?? null];

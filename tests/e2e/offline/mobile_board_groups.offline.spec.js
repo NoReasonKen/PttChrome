@@ -119,7 +119,7 @@ async function sent(page, tail) {
 const cardsIn = (page, root) => page.locator(`${root} .listCard[data-list-board]`).evaluateAll(
   cards => cards.map(card => card.dataset.listBoard));
 const BOARD_LAYER = '[data-stack-layer="boardList"]:not([data-stack-parked])';
-const HOME_LAYER = '[data-stack-layer="home"]';
+const HOME_LAYER = '[data-stack-layer="home"][data-main-view-page="home"]';
 
 // An easy-reading board list fills its rows itself: past its last row PTT
 // clamps the jump (stuff.c#search_num), which tells the list its end.

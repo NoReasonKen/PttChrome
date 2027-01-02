@@ -222,7 +222,8 @@ async function holdLeaves(page) {
     window.__leaves = [];
     window.__stubWSSent = data => {
       if (data.indexOf('\x1b[D') < 0) return held.length ? held[held.length - 1].push(data) : send(data);
-      window.__leaves.push([...document.querySelectorAll('[data-stack-layer]:not([data-stack-parked])')].map(el => el.dataset.stackLayer));
+      // The main view counts once: its tab in view, not the strip or the other tabs.
+      window.__leaves.push([...document.querySelectorAll('[data-stack-layer]:not([data-stack-parked]):not(.mainViewTabs, .mainViewPage[inert])')].map(el => el.dataset.stackLayer));
       held.push([data]);
       // Ten minutes ahead, past any test. The handoff arms its wait after this.
       if (stack.handoff) stack.handoff.sentAt = performance.now() + 600000;

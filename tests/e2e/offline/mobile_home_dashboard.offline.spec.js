@@ -167,7 +167,7 @@ test.describe('手機首頁儀表板（離線重放）', () => {
     await drawMainMenu(page);
     await answerFetch(page);
     // A real tap is the user activation the history guard waits for.
-    await page.locator('#mobileAppBar [data-key="__title"]').tap();
+    await page.locator('#mobileAppBar [role="tab"][aria-selected="true"]').tap();
     await page.waitForFunction(() => !!window.history.state?.pttchromeBackGuard);
     await page.evaluate(() => {
       window.__sameDocument = true;
@@ -216,14 +216,15 @@ test.describe('手機首頁儀表板（離線重放）', () => {
     await answerFetch(page);
   });
 
-  // 手機的標題只有一行：App Bar 寫「首頁」，面板不再畫大標題。好讀開著時沒有切回原生主選單的
+  // 手機的標題只有一行：App Bar 的分頁列寫「首頁」（旁邊是頭條頁的圖示，#597），面板不再畫大標題。好讀開著時沒有切回原生主選單的
   // 控制項（#191）。
   test('App Bar 標題＝首頁；沒有「原生主選單」鈕', async ({ page }) => {
     await bootHome(page);
     await drawMainMenu(page);
     await answerFetch(page);
     const label = (k) => page.evaluate((key) => window.__i18n(key), k);
-    await expect(page.locator('#mobileAppBar [data-key="__title"]')).toHaveText(await label('home_title'));
+    await expect(page.locator('#mobileAppBar [role="tab"][aria-selected="true"]')).toHaveText(await label('home_title'));
+    await expect(page.locator('#mobileAppBar [role="tab"]')).toHaveCount(2);
     await expect(page.locator('#homeDashboard .homeTitle')).toHaveCount(0);
     await expect(page.locator('#homeDashboard [data-home-native]')).toHaveCount(0);
     // 第一排卡片緊接在 App Bar 下面（中間不再隔一行標題）：只隔「開信箱」（#196，一直都在）
@@ -237,15 +238,19 @@ test.describe('手機首頁儀表板（離線重放）', () => {
     expect(gaps.mail).toBeLessThan(24);
     expect(gaps.card).toBeLessThan(80);
     await expect(page.locator('#mobileAppBar [data-key="__homeNative"]')).toHaveCount(0);
-    await expect(page.locator('#mobileAppBar button')).toHaveCount(0);
+    await expect(page.locator('#mobileAppBar button:not([role="tab"])')).toHaveCount(0);
     expect(await takeCapture(page)).toBe('');
   });
 
-  // The main view with the dashboard as its only tab (#596).
+  // The main view with the dashboard as its only tab (#596), without the headline page.
   test('the dashboard alone has no tab strip, and a sideways drag moves nothing', async ({ page }) => {
     await bootHome(page);
     await drawMainMenu(page);
     await answerFetch(page);
+    await page.evaluate(() => {
+      const { mainView } = window.__app;
+      mainView._set({ tabs: mainView.state.tabs.slice(0, 1) });
+    });
     await expect(page.locator('[role="tablist"], .mainViewPage')).toHaveCount(0);
     const session = await cdp(page);
     const touch = (type, x) => session.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 420 }] });
@@ -260,7 +265,7 @@ test.describe('手機首頁儀表板（離線重放）', () => {
     expect(await takeCapture(page)).toBe('');
   });
 
-  test('點 App Bar 標題 ⇒ 面板捲回頂端，不送鍵', async ({ page }) => {
+  test('點 App Bar 上的「首頁」 ⇒ 面板捲回頂端，不送鍵', async ({ page }) => {
     await bootHome(page);
     await drawMainMenu(page);
     await answerFetch(page);
@@ -268,7 +273,7 @@ test.describe('手機首頁儀表板（離線重放）', () => {
     const x = box.left + box.width / 2;
     await touchDrag(page, { x, y: box.top + box.height - 30 }, { x, y: box.top + 30 });
     expect(await waitScrollStable(page, '#homeDashboard')).toBeGreaterThan(20);
-    await page.locator('#mobileAppBar [data-key="__title"]').tap();
+    await page.locator('#mobileAppBar [role="tab"][aria-selected="true"]').tap();
     await expect.poll(() => page.evaluate(() => document.getElementById('homeDashboard').scrollTop)).toBe(0);
     expect(await takeCapture(page)).toBe('');
   });
