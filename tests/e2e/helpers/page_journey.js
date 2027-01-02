@@ -51,11 +51,12 @@ async function toldOnce(page, matching) {
 }
 
 // The refresh, wherever the page shown is drawn: phone_ptt.js's pullToRefresh
-// pulls the live list, and a page kept is a layer over it.
+// pulls the live list, and a page kept is a layer over it. Beside the return
+// button, which takes the finger on it.
 async function pullPage(page) {
   const { x, y } = await page.evaluate(() => {
     const bar = document.getElementById('mobileAppBar').getBoundingClientRect();
-    return { x: innerWidth / 2, y: bar.bottom + 40 };
+    return { x: innerWidth / 8, y: bar.bottom + 40 };
   });
   await touchDrag(page, { x, y }, { x, y: y + 260 }, 10);
 }

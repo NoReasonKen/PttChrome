@@ -76,7 +76,7 @@ import { recordFor } from './reading_record';
 import { articlePresented } from './article_hold';
 import { clearSearchResultsContext, recordSearchResults, validateSearchResultsContext } from './search_results_context';
 import { repeatSearch } from './repeat_search';
-import { PAGE } from './page_stack';
+import { PAGE, backPastRevealed } from './page_stack';
 import { ADDRESS, articleAddress, articleListAddress } from './page_address';
 import { rowIdentity } from './row_identity';
 import { reportBug } from './bug_event';
@@ -500,7 +500,7 @@ AidNavigation.prototype = {
     const view = this._view;
     if (!view || !view.showBackButton || !view.hideBackButton) return;
     if (this.canGoBack()) {
-      const entry = this._core.navigationStack?.jumpOriginBelow?.() || this._history.peek();
+      const entry = this._originBelow() || this._history.peek();
       view.showBackButton(entry ? entry.label : '', this.backFromButton.bind(this));
     } else {
       view.hideBackButton();
@@ -511,6 +511,26 @@ AidNavigation.prototype = {
   // while the reader was browsing the results.
   noteStackPresented: function() {
     this._updateBackButton();
+  },
+
+  // The bars of the page shown changed, and the return button may with them: a
+  // Back revealed another page, or PTT's login screens came or went (#587).
+  // Otherwise PTT's screen tells the page only when it is that article: not
+  // another one it passes, nor what an operation over the article reads.
+  notePageShown: function() {
+    const { navigationStack: stack, threadJump, articleHold } = this._core;
+    const article = this._termBuf.pageState === 3 && !threadJump?.active && !articleHold?.holding;
+    if (article || stack?.answeringBack?.()) this._updateBackButton();
+  },
+
+  // The way back to the article a code was tapped in, where Back from the page
+  // shown leads to it, or null. An article shown while PTT is not on it, kept or
+  // revealed by a Back (#587), lies under a page that Back takes along: its own
+  // way back is that of the page below it.
+  _originBelow: function() {
+    const stack = this._core.navigationStack;
+    if (!stack?.answeringBack?.()) return stack?.jumpOriginBelow?.() || null;
+    return (stack.showsArticleLayer() && backPastRevealed(stack.stack)?.revealed?.jumpBack) || null;
   },
 
   // --- stack lifecycle notifications (pure: they must not touch the callers'
@@ -524,8 +544,14 @@ AidNavigation.prototype = {
     if (this.active || this._picking || !facts) return;
     if (facts.kind !== 'clean-list' && facts.kind !== 'menu') return;
     // A same-thread move passes lists; one that ends on its list says so.
-    if (this._core.threadJump?.active) return;
+    if (this._core.threadJump?.active || this._articleHeld()) return;
     this.leftForList();
+  },
+
+  // An operation that failed (a far same-thread move, #587) holds the article:
+  // PTT left it, and the reader did not.
+  _articleHeld: function() {
+    return !!this._core.articleHold?.held;
   },
 
   // The article was left for a list or a menu.
@@ -561,6 +587,7 @@ AidNavigation.prototype = {
       this._ownedLeave = false;
       return;
     }
+    if (this._articleHeld()) return;
     // 指定看板挑板中（preparePicked）：離開文章的是背景 `s` prompt，不是使用者。
     if (this._picking) return;
     this._history.invalidate();
@@ -1072,9 +1099,12 @@ AidNavigation.prototype = {
   },
 
   // A refresh of the held article opens it again by `post`'s code at the
-  // position `bookmark` holds; null: the hold is over, and nothing is.
+  // position `bookmark` holds; null: the hold is over, and nothing is. Unless
+  // PTT is on an article then, the reader sees the screen it left the held one
+  // for (noteSettle let that pass).
   recoverBy: function(post, bookmark) {
     this._recovery = this._wayBackTo(post, bookmark);
+    if (!post && !this.active && this._termBuf?.pageState !== 3) this.leftForList();
   },
 
   // Select a stable article identity in the full board list without opening
@@ -1587,12 +1617,13 @@ AidNavigation.prototype = {
   },
 
   // The return button and its shortcut use the same Back as the system when
-  // the source is a live layer. Without a layer, replay the saved origin.
+  // the source is a live layer, which needs no PTT where PTT is not on the page
+  // shown. Without a layer, replay the saved origin.
   backFromButton: function() {
     const core = this._core;
-    if (core.navigationStack?.jumpOriginBelow?.())
-      return core.sendNavKeyAsUser?.('ArrowLeft');
-    return this.back();
+    if (!this._originBelow()) return this.back();
+    if (core.navigationStack.answeringBack?.()) return core.articleGestures.backDuringHandoff();
+    return core.sendNavKeyAsUser?.('ArrowLeft');
   },
 
   // 重新整理本篇（screen_refresh.js 的文章分支；docs/screen-refresh.md）。
@@ -1753,9 +1784,12 @@ AidNavigation.prototype = {
 
   // Is a back run available right now (drives the button / the shortcut)? The
   // page stack keeps the page the article was jumped from right below it, or,
-  // without a stack, the back history holds the way back to that page.
+  // without a stack, the back history holds the way back to that page. While
+  // PTT is not on the page shown, Back needs neither that history nor the end of
+  // a run that brings PTT there.
   canGoBack: function() {
-    return !this.active && (!!this._core.navigationStack?.jumpOriginBelow?.() || this._history.canGoBack());
+    if (this._core.navigationStack?.answeringBack?.()) return !!this._originBelow();
+    return !this.active && (!!this._originBelow() || this._history.canGoBack());
   },
 
   // The anchor for the article we are leaving, by priority (nav_history

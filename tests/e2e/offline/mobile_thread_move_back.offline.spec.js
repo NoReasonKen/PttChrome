@@ -9,7 +9,7 @@
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
 const {
-  MAIN, bootPhonePtt, reconnectPhonePtt, quiet, articleListQuiet, cardWith, tapAt, tapCardPart, androidBack, holdPtt, releasePtt
+  MAIN, bootPhonePtt, reconnectPhonePtt, quiet, articleListQuiet, cardWith, tapAt, tapCardPart, androidBack, holdPtt, releasePtt, holdFrom, heldAnswers
 } = require('../helpers/phone_ptt');
 const { revealArticleDrawer } = require('../helpers/article_gestures');
 const { recordPages, pagesSeen, told: toldAll, pullPage } = require('../helpers/page_journey');
@@ -64,11 +64,12 @@ async function move(page, key, name) {
   if (name) await shows(page, name);
   await quiet(page);
 }
-// Back with PTT not answering: the page that shows, and nothing before it.
-async function backTo(page, name) {
+// Back (the system's, or `back`) with PTT not answering: the page that shows,
+// and nothing before it.
+async function backTo(page, name, back = androidBack) {
   const seen = (await pagesSeen(page)).length;
   await holdPtt(page);
-  await androidBack(page);
+  await back(page);
   await shows(page, name, 2000);
   expect((await pagesSeen(page)).slice(seen), 'the page below shows at once').toEqual([name]);
   await releasePtt(page);
@@ -80,6 +81,22 @@ const pttReads = page => page.evaluate(() => {
   return surface === 'article' ? `article ${board.name} ${open.id}` : surface;
 });
 const card = page => page.locator('#nextArticleCard');
+// The return button, to the article a code was tapped in.
+const returnButton = page => page.locator('#aidBackButton');
+const tapReturn = page => returnButton(page).tap();
+// Whenever the button goes or comes from now on: [] while it stays as it is.
+async function watchReturn(page) {
+  await page.evaluate(() => {
+    const shown = () => !!document.getElementById('aidBackButton');
+    const seen = window.__returnSeen = [];
+    let last = shown();
+    new MutationObserver(() => {
+      if (shown() === last) return;
+      seen.push(last = !last);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+}
+const returnSeen = page => page.evaluate(() => window.__returnSeen);
 const openRow = async (page, id) => {
   await tapCardPart(page, cardWith(page, `Plain topic ${id}`), '.listCardTitleText');
   await shows(page, at('Plain', id));
@@ -246,6 +263,109 @@ test.describe('the connection is lost', () => {
     await androidBack(page);
     await expect(page.locator('#homeDashboard [data-home-board="Plain"]')).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.__app.homeDashboard.state.visible)).toBe(true);
+  });
+});
+
+// The button shows on every article whose Back leads to the one a code was tapped
+// in, whether PTT is on it or not, and a tap is that Back.
+test.describe('the return button', () => {
+  const noLater = page => label(page, 'threadJump_noLater');
+  async function nothingLater(page) {
+    await openA(page);
+    await tapCode(page, CODE.last, at('Other', 12));
+    await expect(returnButton(page)).toBeVisible();
+    await watchReturn(page);
+    await move(page, ']');
+    await expect.poll(() => told(page)).toEqual([await noLater(page)]);
+  }
+
+  test('stays with nothing later in the thread; a tap shows the article the code was tapped in at once, without the button', async ({ page }) => {
+    await nothingLater(page);
+    await expect(returnButton(page)).toBeVisible();
+    expect(await returnSeen(page), 'it never went').toEqual([]);
+    await backTo(page, FROM, tapReturn);
+    await expect(returnButton(page)).toBeHidden();
+    expect(await returnSeen(page)).toEqual([false]);
+    await expect.poll(() => pttReads(page)).toBe(FROM);
+    await backTo(page, LIST);
+  });
+
+  test('stays while a refresh brings PTT back to the article, and after', async ({ page }) => {
+    await nothingLater(page);
+    await holdPtt(page);
+    await pullPage(page);
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await expect(returnButton(page)).toBeVisible();
+    await releasePtt(page);
+    await expect.poll(() => pttReads(page), { timeout: 20000 }).toBe(at('Other', 12));
+    await quiet(page);
+    await expect(returnButton(page)).toBeVisible();
+    await backTo(page, FROM, tapReturn);
+  });
+
+  test('a tap while a refresh brings PTT back shows the article the code was tapped in at once', async ({ page }) => {
+    await nothingLater(page);
+    await holdPtt(page);
+    await pullPage(page);
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await tapReturn(page);
+    await shows(page, FROM, 2000);
+    await expect(returnButton(page)).toBeHidden();
+    await releasePtt(page);
+    await quiet(page);
+    await shows(page, FROM);
+    await expect(returnButton(page)).toBeHidden();
+    await backTo(page, LIST);
+  });
+
+  test('stays after a far move PTT stopped answering', async ({ page }) => {
+    await openA(page);
+    await tapCode(page, CODE.far, at('Far', 10));
+    await watchReturn(page);
+    await holdFrom(page, { sent: 'S' });
+    await move(page, ']');
+    const failed = await label(page, 'threadJump_failed');
+    await expect.poll(() => told(page), { timeout: 30000 }).toEqual([failed]);
+    await expect(returnButton(page)).toBeVisible();
+    await tapReturn(page);
+    await shows(page, FROM, 2000);
+    await expect(returnButton(page)).toBeHidden();
+    expect(await returnSeen(page)).toEqual([false]);
+    await releasePtt(page);
+  });
+
+  test('stays over a lost connection, and leads back while it is down', async ({ page }) => {
+    await openA(page);
+    await tapCode(page, CODE.other, at('Other', 5));
+    await move(page, ']', at('Other', 8));
+    await reconnectPhonePtt(page, () => expect(returnButton(page)).toBeVisible());
+    await quiet(page);
+    await sees(page, 8);
+    await expect(returnButton(page)).toBeVisible();
+    await page.evaluate(() => window.__stubWS.close());
+    await page.locator('#reactAlert .mantine-Alert-closeButton').tap();
+    await expect(page.locator('#reactAlert .PageTopAlert')).toHaveCount(0);
+    await tapReturn(page);
+    await shows(page, FROM, 2000);
+    await expect(returnButton(page)).toBeHidden();
+  });
+
+  test('two taps follow two codes, with PTT answering neither yet', async ({ page }) => {
+    await openA(page);
+    await tapCode(page, CODE.plain, at('Plain', 44));
+    await move(page, ']', at('Plain', 48));
+    await tapCode(page, 0, at('Other', 5));
+    await holdPtt(page);
+    await tapReturn(page);
+    await shows(page, at('Plain', 48), 2000);
+    await expect(returnButton(page), 'the article shown came from a code too').toBeVisible();
+    await tapReturn(page);
+    await shows(page, FROM, 2000);
+    await expect(returnButton(page)).toBeHidden();
+    await releasePtt(page);
+    await quiet(page);
+    await expect.poll(() => pttReads(page), { timeout: 20000 }).toBe(FROM);
+    await backTo(page, LIST);
   });
 });
 

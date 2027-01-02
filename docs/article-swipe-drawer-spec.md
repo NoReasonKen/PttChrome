@@ -73,6 +73,8 @@ System Back, a right swipe, and the return button follow that same route.
 They reveal one page immediately, then PTT catches up by reopening the source article by code or by returning to the source list.
 The real page takes over at the position the reader has reached on the live layer.
 Further Backs reveal further pages and replay their own verified routes in order.
+The return button shows on every article whose Back leads to the one the code was tapped in, whether PTT is on the article or not: also after same-thread moves, with nothing later left in the thread, after a far move that failed, over a lost connection, and while a refresh brings PTT back ([#587](https://github.com/NoReasonKen/PttChrome/issues/587)).
+A tap then is that Back, at once; the article it shows has the button only when a code opened it too.
 If the source article was deleted, the revealed article stays readable over its verified board list.
 If no origin can be verified, no layer is added and the usual fallback applies.
 
