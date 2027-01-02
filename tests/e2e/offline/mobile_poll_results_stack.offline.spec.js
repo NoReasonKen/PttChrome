@@ -4,25 +4,18 @@
 // in mobile_poll_results.offline.spec.js.
 const { test, expect } = require('@playwright/test');
 const {
-  androidBack, quiet, tapAt, articleListQuiet, holdPtt, releasePtt, pttWhere, setLatency, reconnectPhonePtt, keysOnMenu, sentCount
+  androidBack, quiet, articleListQuiet, holdPtt, releasePtt, heldAnswers, pttWhere, setLatency, reconnectPhonePtt, keysOnMenu, sentCount
 } = require('../helpers/phone_ptt');
 const { recordSends, markStep, sendsSince } = require('../helpers/step_sends');
 const { recordHints, recordedHints } = require('../helpers/stack_routes');
 const {
   PAGE, LAYER, BOARD, OTHER, bootAtList, listPlace, openFromMore, readPages, pageShown, pageRows, endLine, readWhole, place, atEnd, settled, allRows,
-  watchFrames, framesSeen, swipePage, tapListCard, guardHits
+  watchFrames, framesSeen, swipePage, tapListCard, guardHits, tapCode, articleShown, backShowsPage
 } = require('../helpers/poll_page');
 const { openSearchField } = require('../helpers/search_sheet');
 const { revealArticleDrawer } = require('../helpers/article_gestures');
 
 const keysSince = async (page, mark) => (await sendsSince(page, mark)).map(bytes => bytes.replace(/\f/g, '')).filter(Boolean);
-const openId = page => page.evaluate(() => {
-  const { state } = window.__phonePtt;
-  return state.surface === 'article' ? `${state.board.name} ${state.open.id}` : null;
-});
-
-const code = (page, n) => page.locator(`${PAGE} a.aidLink`).nth(n);
-
 async function start(page, more) {
   await bootAtList(page, undefined, more);
   await recordSends(page);
@@ -30,42 +23,11 @@ async function start(page, more) {
   await watchFrames(page);
 }
 
-// Taps the `n`th article code of the page, brought in sight first.
-async function tapCode(page, n) {
-  const visible = () => code(page, n).evaluate((el, sel) => {
-    const a = el.getBoundingClientRect();
-    const box = el.closest(sel).getBoundingClientRect();
-    return a.top > box.top + 40 && a.bottom < box.bottom - 40;
-  }, PAGE);
-  await expect(code(page, n)).toHaveCount(1);
-  const above = await code(page, n).evaluate((el, sel) =>
-    el.getBoundingClientRect().top < el.closest(sel).getBoundingClientRect().top + 40, PAGE);
-  await swipePage(page, above ? 220 : -220, visible);
-  await tapAt(page, code(page, n));
-}
-async function articleShown(page, id) {
-  await expect.poll(() => openId(page)).toBe(id);
-  await settled(page);
-  await quiet(page);
-}
-
 // The article shown, scrolled to the end PTT has sent.
 async function readToEnd(page) {
   await page.waitForFunction(() => window.__app.easyReading.easyReadingReachedPageEnd);
   await page.locator('[data-key="__end"]').tap();
   await quiet(page);
-}
-
-// Back from the article over the page with PTT held: the first frame that does not
-// show the article shows the page, where it was.
-async function backShowsPage(page, at) {
-  await watchFrames(page);
-  await holdPtt(page);
-  await androidBack(page);
-  await expect(page.locator(LAYER)).toBeVisible();
-  await expect.poll(async () => (await framesSeen(page)).at(-1)).toBe('pollLayer');
-  expect((await framesSeen(page)).filter(kind => !/^(article|pollLayer)/.test(kind))).toEqual([]);
-  expect(await place(page)).toEqual(at);
 }
 
 test.describe('the poll results under other pages', () => {
@@ -174,6 +136,35 @@ test.describe('the poll results under other pages', () => {
     expect(await place(page)).toEqual(at);
     expect(await pageRows(page)).toEqual(await allRows(page));
     expect(await endLine(page)).toBe('');
+    expect(await guardHits(page)).toEqual([]);
+  });
+
+  test('a code tapped while a refresh waits for PTT: its article opens once PTT has left the results, and Back shows the page, then the list', async ({ page }) => {
+    await start(page);
+    const list = await listPlace(page);
+    await openFromMore(page);
+    await pageShown(page);
+    await readWhole(page);
+    const rows = await pageRows(page);
+    const mark = await markStep(page);
+    await watchFrames(page);
+    await holdPtt(page);
+    await page.locator('[data-key="__refresh"]').tap();
+    await expect.poll(() => heldAnswers(page)).toBeGreaterThan(0);
+    await tapCode(page, 1);
+    await releasePtt(page);
+    await articleShown(page, `${OTHER} 7`);
+    // The results PTT was sending are left before anything else is asked.
+    expect((await keysSince(page, mark)).slice(0, 2)).toEqual(['R', '\x1b[D']);
+    await androidBack(page);
+    await settled(page);
+    await quiet(page);
+    await pageShown(page);
+    expect(await pageRows(page)).toEqual(rows);
+    await androidBack(page);
+    await articleListQuiet(page);
+    expect(await listPlace(page)).toEqual(list);
+    expect(await framesSeen(page)).not.toContain('ptt');
     expect(await guardHits(page)).toEqual([]);
   });
 
@@ -408,6 +399,29 @@ test.describe('the poll results under other pages', () => {
       expect(await guardHits(page)).toEqual([]);
     });
   }
+
+  // A screen that waits for a key is none a Back sends ← to: this Back is the page's.
+  test('PTT waits for a key behind the page: Back shows the list, usable', async ({ page }) => {
+    await start(page, { world: { home: { favorites: [BOARD, OTHER] } } });
+    const list = await listPlace(page);
+    await openFromMore(page);
+    await pageShown(page);
+    await readWhole(page);
+    await page.evaluate(() => window.__phonePtt.say('  PTT has something to say'));
+    await page.waitForFunction(() => window.__app.buf.pageState === 5);
+    await quiet(page);
+    await androidBack(page);
+    await expect(page.locator(PAGE)).toHaveCount(0);
+    await expect.poll(() => listPlace(page)).toEqual(list);
+    await settled(page);
+    await articleListQuiet(page);
+    expect(await recordedHints(page)).toEqual([]);
+    const id = Number(list.top) + 2;
+    await tapListCard(page, id);
+    await articleShown(page, `${BOARD} ${id}`);
+    expect(await framesSeen(page)).not.toContain('ptt');
+    expect(await guardHits(page)).toEqual([]);
+  });
 
   test('asked from search results: Back from the page, also after an article over it, shows the results', async ({ page }) => {
     await start(page);

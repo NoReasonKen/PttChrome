@@ -3,12 +3,12 @@
 // shows, and when the list under it is held. PTT is poll_pager, which pages as
 // pmore.c does; the parser, buffer, queue and list session are the real ones.
 import { PollResults, showPollResults } from '../../src/js/poll_results';
-import { rowToText } from '../../src/js/comment_parse';
 import { screenPageHolding } from '../../src/js/input_page';
 import { i18n, setupI18n } from '../../src/js/i18n';
 import { unsupportedPasteHint, unsupportedTextHint } from '../../src/js/unsupported_hint';
 import { loadBig5Tables } from './helpers/load_big5_tables';
-import { listScreen, reader } from './helpers/list_reader';
+import { listScreen } from './helpers/list_reader';
+import { connectLocalPage } from './helpers/local_page_ptt';
 import { createPollPager } from './helpers/poll_pager_browser';
 
 const PGDN = '\x1b[6~';
@@ -24,49 +24,9 @@ const opened = [];
 // The list with PTT behind it, one answer at a time.
 function connect(options = {}) {
   const { results = false, ...text } = options;
-  const r = reader({ results });
   const pager = createPollPager({ rows: 24, ...text });
-  const wire = [];
-  const sent = [];
-  r.sent.mockImplementation(keys => { wire.push(keys); sent.push(keys); });
-  const home = document.createElement('div');
-  r.app.view.mainDisplay = home.appendChild(document.createElement('div'));
-  document.body.append(home);
-  r.app.view.syncLocalPageSurface = () => {};
-  r.app.view.renderReadingPage = (root, rows, id, endLine) => {
-    root.replaceChildren(...rows.map(row => {
-      const el = document.createElement('p');
-      el.textContent = rowToText(row).trimEnd();
-      return el;
-    }));
-    if (endLine) root.appendChild(document.createElement('div')).textContent = endLine;
-  };
-  const poll = r.app.pollResults = new PollResults(r.app);
-  const show = () => {
-    if (pager.left) return r.shows(listScreen({ results }));
-    const { texts, cursor } = pager.screen();
-    r.shows(texts, cursor.y, cursor.x);
-  };
-  const ptt = {
-    ...r, poll, pager, sent, wire, show,
-    before: r.shown(),
-    // PTT reads the oldest key and draws its answer.
-    answer() {
-      const keys = wire.shift();
-      if (keys !== '\f') pager.press(keys);
-      show();
-    },
-    // Until nothing more is sent.
-    run() {
-      for (let i = 0; wire.length && i < 50; ++i) ptt.answer();
-      expect(wire).toEqual([]);
-    },
-    silence: () => vi.advanceTimersByTime(4600),
-    rows: () => [...poll.element.querySelectorAll('p')].map(p => p.textContent),
-    end: () => poll.element.querySelector('div')?.textContent || '',
-    hints: () => r.app.view.flashListHint.mock.calls.map(([text]) => text),
-    given: () => expect(r.shown()).toEqual(ptt.before),
-  };
+  const ptt = connectLocalPage({ results, screens: pager, name: 'pollResults', make: app => new PollResults(app) });
+  Object.assign(ptt, { poll: ptt.page, pager });
   opened.push(ptt);
   return ptt;
 }
@@ -263,25 +223,12 @@ describe('The page of a board\'s poll results', () => {
   });
 
   describe('left before PTT answered', () => {
-    // What the reader's Back does on a phone (article_gestures.js#leaveHeld):
-    // the open is abandoned, and the list goes on once PTT is there.
-    const leave = ptt => {
-      const settled = vi.fn();
-      const owner = ptt.poll.asking;
-      expect(owner.abandon()).toBe(true);
-      owner.whenAbandonSettled(({ on }) => {
-        settled(on);
-        if (on === 'left') owner.resumeLeft();
-      });
-      return settled;
-    };
-
     test('a page the list was reading ahead comes first: it is no answer, and PTT is left from the results', () => {
       const ptt = connect({ lines: linesOf('poll', 60) });
       ptt.app.commandQueue.enqueue({ keys: '100\r', kind: 'prefetch', expect: () => true });
       ptt.poll.start();
       expect(ptt.sent).toEqual(['100\r', 'R']);
-      const settled = leave(ptt);
+      const settled = ptt.leave();
       ptt.wire.shift();
       ptt.shows(listScreen({ first: 81 }));
       expect(settled).not.toHaveBeenCalled();
@@ -300,7 +247,7 @@ describe('The page of a board\'s poll results', () => {
       test(`${name}: only the keys that leave PTT's screen, no page and no hint`, () => {
         const ptt = connect(options);
         ptt.poll.start();
-        const settled = leave(ptt);
+        const settled = ptt.leave();
         expect(settled).not.toHaveBeenCalled();
         ptt.run();
         expect(ptt.sent).toEqual(keys);
@@ -315,7 +262,7 @@ describe('The page of a board\'s poll results', () => {
     test('PTT silent: nothing is known, no key is guessed', () => {
       const ptt = connect({ lines: linesOf('poll', 60) });
       ptt.poll.start();
-      const settled = leave(ptt);
+      const settled = ptt.leave();
       ptt.silence();
       expect(settled).toHaveBeenCalledWith('failed');
       expect(ptt.sent).toEqual(['R']);

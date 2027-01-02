@@ -66,8 +66,11 @@ rules they met as specs.
      `poll` decision) instead of declining it. The decline is the `poll` skip shape in
      `boardNoteDecision`.
    - has the home batch's search accept the `poll` answer (`article_search.js`);
-   - hands 進板畫面's question to the prompt (`board_notes.js` `handsOff` / `handOff`, which
-     replace the live `entryMessage` and `decide` hint);
+   - hands 進板畫面's question to the prompt (`handsOff` / `handOff`, written for a
+     `board_notes.js` on `screen_page.js`). Since #547 a still entry screen is a page the app
+     holds itself and its list is held by `ListSession.pageHold`: the question is the `notice`
+     of `board_notes.js` `readEntryScreen`, and after an animated one the `decide` hint of
+     `board_movie.js`; `LIST_POLL_UNDER` needs the same hold;
    - adds the page-of-PTT's-screen options `handsOff`, `handOff`, `maxRounds`, `wide` and
      `start(keys)` (`screen_page.js`), and `wide` on `over_list_page.js`;
    - adds `whenArrived` and the poll hold (`entryHeld`) on `stack_entry.js`;

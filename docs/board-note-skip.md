@@ -106,16 +106,17 @@ the same board, show once. When the app walks PTT back under the page the reader
 stayed on after such a jump, the poll question of that page's board is declined
 with no hint. Voting stays on
 PTT's own screens with easy reading off.
-`b` (進板畫面) is followed by the same question (`bbs.c#b_notes`): the board
-entry screen's page declines it on its way back (`board_notes.js` `decide`),
-or at once when PTT answers `b` with the question (`entryMessage`, a short
-entry screen), and the article list comes back with the same hint. Entries the
+`b` (進板畫面) is followed by the same question (`bbs.c#b_notes`). PTT answers
+`b` with it in place of a still entry screen, which it never sends then: no
+page opens, the question is declined and the list shows the same hint
+(`board_notes.js` `readEntryScreen`). After an animated one the page declines it
+on its way back (`board_movie.js` `decide`). Entries the
 app routes itself (a page route's Back, a jump by article code, reconnect)
 answer entry screens on their own and decline it too (#430): the hint shows
 where the route ends on the board's list or the jump finds no article, not in
 an article nor after a reconnect.
 The prompt that let the reader answer and vote is dormant:
 [board-poll-prompt.md](board-poll-prompt.md).
-Coverage: `board_poll.test.js`, `board_note_skip.test.js`, `board_notes.test.js`
+Coverage: `board_poll.test.js`, `board_note_skip.test.js`, `board_notes.test.js`, `board_movie.test.js`
 and `mobile_board_poll.offline.spec.js` (the controlled PTT of
 `tests/e2e/helpers/phone_ptt.js`; no live recording).

@@ -294,13 +294,13 @@ async function installNestedServer(page, session) {
       // `boardInfoGarbled`: a row of the screen reads as nothing PTT prints.
       boardInfoAt: 0, boardInfoFails: false, boardInfoGarbled: false,
       // `b` on the list (bbs.c#b_notes, #292): more(notes, NA), then
-      // pressanykey. `notes`: 'plain' (a coloured screen), 'none' (「本看板尚無
+      // pressanykey. `notes`: 'plain' (a coloured screen, or `notesLines`), 'none' (「本看板尚無
       // 進板畫面。」 at (4,20)), 'movie' (`notesFrames` frames `notesFrameMs`
       // apart; any key stops it) or 'interactive' (keys other than q and
       // Ctrl-C are its choices, kept in `notesChoices`). A movie that ends or
       // is stopped waits in pressanykey over its last frame; `notesStop:
       // 'list'` draws the list at once instead, as pmore's READ_NEXT would.
-      notes: 'plain', notesStop: 'pause', notesFrame: 0, notesFrames: 4, notesFrameMs: 300, notesChoices: [],
+      notes: 'plain', notesLines: null, notesStop: 'pause', notesFrame: 0, notesFrames: 4, notesFrameMs: 300, notesManual: false, notesChoices: [],
       unread: new Set(session.readMarks ? articles.filter(article => !article.pinned).map(article => article.aid) : []),
       readAnswers: [],
       // `p`/`P` in an article (pmore.c#pmore_cmd_movie, #300). `articleMovie`:
@@ -495,12 +495,10 @@ async function installNestedServer(page, session) {
     // with pmore's movie footer or pressanykey's bar on the last row.
     const NOTES_BAR = '\x1b[1;34;44m' + '▄'.repeat(15) + ' \x1b[37m請按任意鍵繼續\x1b[34m ' + '▄'.repeat(15) + '\x1b[m';
     const notesRows = termRows => {
-      if (state.surface === 'notesPager') return {
-        1: `  Entry screen, page ${state.notesPage}`,
-        [termRows - 1]: `\x1b[34;46m  瀏覽 第 ${state.notesPage}/6 頁 (${String(Math.floor(100 * state.notesPage / 6)).padStart(3)}%)  \x1b[0;31;47m目前顯示: 第 01~23 行 \x1b[0;34;46m (h)說明 [←,q]結束 \x1b[m`
-      };
       if (state.surface === 'notes' && state.notes === 'none')
         return { 4: ' '.repeat(20) + '本看板尚無進板畫面。', [termRows - 1]: NOTES_BAR };
+      if (state.surface === 'notes' && state.notesLines)
+        return { ...state.notesLines.slice(0, termRows - 1), [termRows - 1]: NOTES_BAR };
       if (state.surface === 'notes')
         return {
           2: '\x1b[1;33m  Welcome to the Test board\x1b[m',
@@ -517,15 +515,20 @@ async function installNestedServer(page, session) {
     };
     // A playing movie draws its next frame by itself; after the last one PTT
     // waits in pressanykey.
+    // `notesManual`: no timer; the test draws each next frame with tickNotes().
     let notesTimer = null;
+    const tickNotes = () => {
+      if (state.surface !== 'notesMovie') return;
+      if (state.notesFrame >= state.notesFrames) state.surface = 'notesPause';
+      else state.notesFrame++;
+      app.onData(frame());
+    };
     const playNotes = () => {
       clearTimeout(notesTimer);
+      if (state.notesManual) return;
       notesTimer = setTimeout(() => {
         notesTimer = null;
-        if (state.surface !== 'notesMovie') return;
-        if (state.notesFrame >= state.notesFrames) state.surface = 'notesPause';
-        else state.notesFrame++;
-        app.onData(frame());
+        tickNotes();
         if (state.surface === 'notesMovie') playNotes();
       }, state.notesFrameMs);
     };
@@ -715,9 +718,9 @@ async function installNestedServer(page, session) {
         const shown = state.pollPager.screen();
         rows = Object.fromEntries(shown.texts.map((text, row) => [row, window.__pollColored(text)]));
         cursor = [shown.cursor.y + 1, shown.cursor.x + 1];
-      } else if (['notes', 'notesMovie', 'notesPause', 'notesPager'].includes(state.surface)) {
+      } else if (['notes', 'notesMovie', 'notesPause'].includes(state.surface)) {
         rows = notesRows(termRows);
-        cursor = [termRows, state.surface === 'notesPager' ? 80 : 1];
+        cursor = [termRows, state.surface === 'notesMovie' ? 1 : 80];
       } else if (state.surface === 'articleMovie') {
         rows = movieRows(termRows);
         cursor = [termRows, 1];
@@ -999,14 +1002,6 @@ async function installNestedServer(page, session) {
         if (state.pollPager.left) state.surface = 'list';
         return rest.slice(key.length);
       }
-      // A long entry screen in pmore's pager (b_notes: more()).
-      if (state.surface === 'notesPager') {
-        const sequence = /^\x1b\[[0-9;]*[~A-Za-z]/.exec(rest);
-        const key = sequence ? sequence[0] : rest[0];
-        if (key === '\x1b[D' || key === 'q') state.surface = 'notesPause';
-        else if (key === ' ' || key === '\x1b[6~') state.notesPage = Math.min(6, state.notesPage + 1);
-        return rest.slice(key.length);
-      }
       // pressanykey after the entry screen, or whereami's: any one key draws
       // the list.
       if (state.surface === 'notes' || state.surface === 'notesPause' || state.surface === 'whereAmI') {
@@ -1201,9 +1196,6 @@ async function installNestedServer(page, session) {
           state.notesFrame = 1;
           state.notesChoices = [];
           playNotes();
-        } else if (state.notes === 'long') {
-          state.surface = 'notesPager';
-          state.notesPage = 1;
         } else state.surface = 'notes';
       }
       else if ((head === '\x17' || head === '\x19') && state.surface === 'list') {
@@ -1351,6 +1343,7 @@ async function installNestedServer(page, session) {
     window.__shortcutServer = {
       state, frame, articles,
       releaseResponses() { state.holdResponses = false; drain(); },
+      tickNotes,
       // An article posted on PTT now: the newest, above the pinned ones.
       post(article) {
         const pinned = articles.findIndex(item => item.pinned);

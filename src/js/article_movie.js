@@ -20,7 +20,7 @@
 //                      not 24 rows it asks 「傳統動畫是以 24 行為單位設計的…[Yn]」
 //                      next, and Ctrl-C there still plays.
 // The animation is shown on the page of PTT's own screen (screen_page.js,
-// shared with the board entry screen, #292) over the article, which stays on
+// shared with an animated board entry screen, #292) over the article, which stays on
 // screen under it as an operation over the article (ARTICLE_UNDER,
 // article_hold.run): a copy of it at the reader's line covers the reading
 // area while easy reading mirrors PTT natively (functionMode) without drawing
@@ -36,7 +36,7 @@ import { functionModeExitDecision } from './easy_reading';
 import { articlePresented } from './article_hold';
 import { recordFor } from './reading_record';
 import { parseStatusRow } from './string_util';
-import { ScreenPage, screenFacts } from './screen_page';
+import { ScreenPage, screenFacts, sendStep } from './screen_page';
 
 const SOURCE = 'articleMovie';
 const KEY_HOME = '\x1b[1~';
@@ -89,13 +89,6 @@ function articleScreen(core) {
   });
 }
 
-function enqueue(core, step) {
-  if (!core.commandQueue) return false;
-  // A flushed key is as unanswered as a timed-out one.
-  core.commandQueue.enqueue({ ...step, onFlushed: () => step.onFail('flushed') });
-  return true;
-}
-
 // The article held under the page: the page runs as an operation over the
 // article (article_hold.run), which keeps a copy of the article at the
 // reader's line over the reading area. Easy reading mirrors PTT natively from
@@ -116,8 +109,8 @@ export const ARTICLE_UNDER = Object.freeze({
     core.easyReading._enterFunctionMode();
     return bm;
   },
-  send: enqueue,
-  continue: enqueue,
+  send: sendStep,
+  continue: sendStep,
   back: (core) => articleScreen(core) === 'resume',
   // The pager drawn by the asking key's Home is a frame on the way.
   entryBack: false,

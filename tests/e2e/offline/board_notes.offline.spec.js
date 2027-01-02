@@ -1,39 +1,39 @@
-// The board entry screen on the desktop (#292): `b` and 進板畫面 in the
-// context menu of the easy-reading article list. Either sends PTT's `b`
-// (bbs.c#b_notes: more(notes, NA), then pressanykey) and shows PTT's own
-// screen on a page that slides over the list, drawn live by a second instance
-// of the screen renderer. Keys on the page reach PTT as typed; ←, Esc and q
-// leave, and leaving sends what PTT waits for (q while a movie plays, then
-// one key for pressanykey), each after PTT answered the one before. The list
-// comes back with its selection and the next key goes to it. The phone's
-// entrance is in mobile_board_notes.offline.spec.js.
+// The board entry screen on the desktop (#292, #547): `b` and 進板畫面 in the context
+// menu of the easy-reading article list. Either sends PTT's `b` (bbs.c#b_notes:
+// more(notes, NA), then pressanykey); the app shows the still screen PTT answers with
+// as a text on a page of its own, 80 columns at the reader's size, and gives PTT the
+// key it waits for at once. PTT's screen and its footer never show. The phone:
+// mobile_board_notes.offline.spec.js; an animated one: board_movie.offline.spec.js.
 //
-// The list is the controlled PTT of helpers/article_shortcut_search.js, whose
-// `b` follows b_notes and pmore's movie footers.
+// The list is the controlled PTT of helpers/article_shortcut_search.js.
 const { test, expect } = require('@playwright/test');
 const ptt = require('../helpers/ptt');
-const { bootNestedShortcutSearch, waitList } = require('../helpers/article_shortcut_search');
-const { recordHints } = require('../helpers/stack_routes');
+const { bootNestedShortcutSearch, waitList, waitArticle, hinted } = require('../helpers/article_shortcut_search');
+const { recordHints, recordedHints } = require('../helpers/stack_routes');
+const { installPaintedFrameProbe, waitRectStable } = require('../helpers/layout');
 const { rightClickElement } = require('../helpers/real_input');
-const { waitRectStable } = require('../helpers/layout');
+const { reviewShot } = require('../helpers/shots');
 
 const text = (page, key) => page.evaluate((k) => window.__i18n(k), key);
-const notesPage = (page) => page.locator('[data-board-notes-page]');
+const notesPage = (page) => page.locator('[data-local-page="notes"]');
 const markSent = (page) => page.evaluate(() => { window.__sentMark = window.__gestureSent.length; });
 const sentSinceMark = (page) => page.evaluate(() =>
   window.__gestureSent.slice(window.__sentMark).map((s) => s.replace(/\f/g, '')).filter(Boolean));
 const selectedNum = (page) => page.evaluate(() => window.__app.listSession._selectedNum);
 const serverSurface = (page) => page.evaluate(() => window.__shortcutServer.state.surface);
-const setNotes = (page, fields) => page.evaluate((f) => Object.assign(window.__shortcutServer.state, f), fields);
+const setPtt = (page, fields) => page.evaluate((f) => Object.assign(window.__shortcutServer.state, f), fields);
 const listActive = (page) => expect.poll(() => page.evaluate(() =>
   window.__app.listSession.state === 'active' && !window.__app.boardNotes.busy)).toBe(true);
 const menuItem = (page, label) =>
   page.locator('.DropdownMenu').first().getByRole('menuitem').filter({ hasText: label });
+const pageRows = (page) => notesPage(page).evaluate((el) =>
+  [...el.querySelectorAll('[type="bbsrow"][srow]')].map((row) => row.textContent.trimEnd()));
+const PLAIN = ['', '', '  Welcome to the Test board', '', '  Please read the board rules first', '', '  A red notice line'];
 
 async function openList(page) {
   await bootNestedShortcutSearch(page, { startAtMain: true });
   // No background reads: the keys sent are the entry screen's alone.
-  await ptt.applyPrefs(page, { enableEasyReading: true, easyReadingListPrefetchCount: 0 });
+  await ptt.applyPrefs(page, { enableEasyReading: true, easyReadingListPrefetchCount: 0, refreshMinIntervalSec: 0 });
   await page.evaluate(() => {
     const server = window.__shortcutServer;
     server.state.surface = 'list';
@@ -49,14 +49,17 @@ async function openList(page) {
     return quiet;
   }, { intervals: [400] }).toBe(true);
   await recordHints(page);
+  await installPaintedFrameProbe(page);
+  // Whether a painted frame showed PTT's own screen.
+  await page.evaluate(() => {
+    window.__pttShown = false;
+    window.__paintedFrame.add(() => {
+      const main = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('.main');
+      if (main && /任意鍵|現在可以投票/.test(main.textContent)) window.__pttShown = true;
+    });
+  });
 }
-
-// The page shows PTT's screen and has finished sliding in.
-async function pageShown(page) {
-  await expect(notesPage(page)).toBeVisible();
-  await page.waitForFunction(() => window.__app.boardNotes.phase === 'shown' &&
-    document.querySelector('[data-board-notes-page]').getAnimations().length === 0);
-}
+const pttShown = (page) => page.evaluate(() => window.__pttShown);
 
 // Back on the list: the page is gone, PTT shows the list, the selection is
 // where it was and the next key goes to the list.
@@ -70,169 +73,122 @@ async function backOnList(page, num) {
 }
 
 test.describe('the board entry screen on the desktop', () => {
-  test('b shows the coloured entry screen with PTT\'s footer; Esc leaves with one key for pressanykey', async ({ page }) => {
+  test('b shows it as a coloured text over the list; Esc leaves with no key', async ({ page }) => {
     await openList(page);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await expect.poll(() => selectedNum(page)).toBe(3);
     await markSent(page);
     await page.keyboard.press('b');
-    await pageShown(page);
-    expect(await sentSinceMark(page)).toEqual(['b']);
-    // PTT's screen as it is: its colours and its pressanykey bar.
+    await expect(notesPage(page)).toBeVisible();
+    expect(await pageRows(page)).toEqual(PLAIN);
     await expect(notesPage(page).locator('.q11', { hasText: 'Welcome to the Test board' })).toBeVisible();
     await expect(notesPage(page).locator('.q9', { hasText: 'A red notice line' })).toBeVisible();
-    await expect(notesPage(page)).toContainText('請按任意鍵繼續');
+    await expect.poll(() => serverSurface(page)).toBe('list');
+    expect(await sentSinceMark(page)).toEqual(['b', ' ']);
     // The page covers the list's area.
-    const list = await waitRectStable(page, '.main:not([data-stack-layer])', { fullRect: true });
-    const box = await waitRectStable(page, '[data-board-notes-page]', { fullRect: true });
+    const list = await waitRectStable(page, '.main:not([data-stack-layer]):not(.localPage)', { fullRect: true });
+    const box = await waitRectStable(page, '[data-local-page="notes"]', { fullRect: true });
     expect(Math.abs(box.left - list.left)).toBeLessThan(2);
     expect(Math.abs(box.width - list.width)).toBeLessThan(2);
+    await reviewShot(page, 'entry-screen-desktop');
     await markSent(page);
     await page.keyboard.press('Escape');
     await expect(notesPage(page)).toHaveCount(0);
-    await listActive(page);
-    expect(await sentSinceMark(page)).toEqual([' ']);
+    expect(await sentSinceMark(page)).toEqual([]);
+    expect(await pttShown(page)).toBe(false);
     await backOnList(page, 3);
   });
 
-  test('a board without an entry screen: PTT\'s line on the page; q leaves', async ({ page }) => {
+  test('longer than PTT\'s screen: the rows PTT sends; End and Home read it with no key; q leaves', async ({ page }) => {
     await openList(page);
-    await setNotes(page, { notes: 'none' });
-    await markSent(page);
+    const lines = Array.from({ length: 40 }, (_, i) => `rule ${i + 1}`);
+    await setPtt(page, { notesLines: lines });
     await page.keyboard.press('b');
-    await pageShown(page);
-    await expect(notesPage(page)).toContainText('本看板尚無進板畫面。');
-    await page.keyboard.press('q');
-    await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['b', ' ']);
-    await backOnList(page, 1);
-  });
-
-  test('a movie plays on the page frame by frame; ← stops it with q, then one key for pressanykey', async ({ page }) => {
-    await openList(page);
-    await setNotes(page, { notes: 'movie', notesFrames: 30, notesFrameMs: 250 });
-    await markSent(page);
-    await page.keyboard.press('b');
-    await pageShown(page);
-    await expect(notesPage(page)).toContainText('動畫播放中');
-    await expect(notesPage(page)).toContainText('Movie frame 3');
-    await expect(notesPage(page)).toContainText('Movie frame 4');
-    await page.keyboard.press('ArrowLeft');
-    await expect(notesPage(page)).toHaveCount(0);
-    await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['b', 'q', ' ']);
-    await backOnList(page, 1);
-  });
-
-  test('a movie that ends waits on its last frame until the reader leaves; any key then leaves', async ({ page }) => {
-    await openList(page);
-    await setNotes(page, { notes: 'movie', notesFrames: 3, notesFrameMs: 200 });
-    await markSent(page);
-    await page.keyboard.press('b');
-    await pageShown(page);
-    await expect(notesPage(page)).toContainText('請按任意鍵繼續');
-    await expect(notesPage(page)).toContainText('Movie frame 3');
-    expect(await serverSurface(page)).toBe('notesPause');
-    // It stays: nothing more is sent until the reader leaves.
-    await page.waitForFunction(() => window.__app.commandQueue.idle && !window.__app.buf._settleTimer);
     await expect(notesPage(page)).toBeVisible();
-    expect(await page.evaluate(() => window.__app.boardNotes.phase)).toBe('shown');
-    expect(await sentSinceMark(page)).toEqual(['b']);
-    await page.keyboard.press('x');
-    await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['b', ' ']);
+    expect(await pageRows(page)).toEqual(lines.slice(0, 23));
+    await expect.poll(() => serverSurface(page)).toBe('list');
+    await markSent(page);
+    await page.keyboard.press('End');
+    await expect(notesPage(page).locator('[srow]').last()).toBeInViewport();
+    await page.keyboard.press('Home');
+    await expect(notesPage(page).locator('[srow]').first()).toBeInViewport();
+    await page.keyboard.press('q');
+    await expect(notesPage(page)).toHaveCount(0);
+    expect(await sentSinceMark(page)).toEqual([]);
     await backOnList(page, 1);
   });
 
-  test('a key typed during a plain movie reaches PTT and stops it; the page follows to pressanykey', async ({ page }) => {
+  test('F5 that finds an animation plays it on the page; a typed key goes to PTT, Esc leaves with q', async ({ page }) => {
     await openList(page);
-    await setNotes(page, { notes: 'movie', notesFrames: 30, notesFrameMs: 250 });
-    await markSent(page);
     await page.keyboard.press('b');
-    await pageShown(page);
-    await expect(notesPage(page)).toContainText('Movie frame 2');
-    await page.keyboard.press('x');
-    await expect(notesPage(page)).toContainText('請按任意鍵繼續');
-    expect(await sentSinceMark(page)).toEqual(['b', 'x']);
-    await page.keyboard.press('Escape');
-    await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['b', 'x', ' ']);
-    await backOnList(page, 1);
-  });
-
-  test('an interactive movie takes the reader\'s keys as typed; Esc leaves with q', async ({ page }) => {
-    await openList(page);
-    await setNotes(page, { notes: 'interactive', notesFrames: 60, notesFrameMs: 400 });
+    await expect(notesPage(page)).toBeVisible();
+    await expect.poll(() => serverSurface(page)).toBe('list');
+    await setPtt(page, { notes: 'interactive', notesFrames: 80, notesManual: true });
     await markSent(page);
-    await page.keyboard.press('b');
-    await pageShown(page);
-    await expect(notesPage(page)).toContainText('互動式動畫播放中');
+    await page.keyboard.press('F5');
+    const screen = notesPage(page).locator('.screenPageScreen');
+    await expect(screen).toContainText(/Movie frame 1(?!\d)/);
+    await page.evaluate(() => window.__shortcutServer.tickNotes());
+    await expect(screen).toContainText(/Movie frame 2(?!\d)/);
+    await expect(notesPage(page).getByText('Welcome to the Test board')).toBeHidden();
     await page.keyboard.press('1');
-    await page.keyboard.press('ArrowDown');
-    await expect(notesPage(page)).toContainText('Choices made: 2');
-    await expect.poll(() => page.evaluate(() => window.__shortcutServer.state.notesChoices)).toEqual(['1', '\x1b[B']);
-    expect(await page.evaluate(() => window.__app.boardNotes.phase)).toBe('shown');
+    await expect(screen).toContainText('Choices made: 1');
     await page.keyboard.press('Escape');
-    await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['b', '1', '\x1b[B', 'q', ' ']);
+    await expect(notesPage(page)).toHaveCount(0);
     await backOnList(page, 1);
+    expect((await sentSinceMark(page)).slice(0, 4)).toEqual(['b', '1', 'q', ' ']);
   });
 
-  test('PTT draws the list when a key stops the movie: the page keeps the last frame, leaving sends nothing', async ({ page }) => {
+  test('a board without one: the hint, and no page', async ({ page }) => {
     await openList(page);
-    await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selectedNum(page)).toBe(2);
-    await setNotes(page, { notes: 'movie', notesFrames: 30, notesFrameMs: 250, notesStop: 'list' });
+    await setPtt(page, { notes: 'none' });
     await markSent(page);
     await page.keyboard.press('b');
-    await pageShown(page);
-    await expect(notesPage(page)).toContainText('Movie frame 2');
-    await page.keyboard.press('x');
-    await expect.poll(() => page.evaluate(() => window.__app.boardNotes.phase)).toBe('ended');
-    await expect(notesPage(page)).toContainText('動畫播放中');
-    await expect.poll(() => page.evaluate(() => window.__app.listSession.state)).toBe('active');
-    await page.keyboard.press('Escape');
-    await expect(notesPage(page)).toHaveCount(0);
+    const none = await text(page, 'boardNotes_none');
+    await expect.poll(async () => hinted(page, none)).toBe(true);
     await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['b', 'x']);
-    await backOnList(page, 2);
-  });
-
-  test('a click leaves on pressanykey; during a movie it does nothing', async ({ page }) => {
-    await openList(page);
-    await setNotes(page, { notes: 'movie', notesFrames: 8, notesFrameMs: 300 });
-    await markSent(page);
-    await page.keyboard.press('b');
-    await pageShown(page);
-    await expect(notesPage(page)).toContainText('動畫播放中');
-    await notesPage(page).click();
-    expect(await page.evaluate(() => window.__app.boardNotes.phase)).toBe('shown');
-    // The movie ends in pressanykey; nothing was sent for the click.
-    await expect(notesPage(page)).toContainText('請按任意鍵繼續');
-    expect(await sentSinceMark(page)).toEqual(['b']);
-    await notesPage(page).click();
     await expect(notesPage(page)).toHaveCount(0);
-    await listActive(page);
     expect(await sentSinceMark(page)).toEqual(['b', ' ']);
+    expect(await pttShown(page)).toBe(false);
     await backOnList(page, 1);
   });
 
-  test('進板畫面 in the list\'s context menu shows it', async ({ page }) => {
+  test('left with Esc while PTT is asked: no page comes, PTT leaves by itself, and nothing is said', async ({ page }) => {
     await openList(page);
+    await setPtt(page, { holdResponses: true });
+    await markSent(page);
+    await page.keyboard.press('b');
+    await expect.poll(() => page.evaluate(() => window.__app.boardNotes.phase)).toBe('asking');
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.evaluate(() => window.__app.boardNotes.phase)).not.toBe('asking');
+    await page.evaluate(() => window.__shortcutServer.releaseResponses());
+    await expect.poll(() => sentSinceMark(page)).toEqual(['b', ' ']);
+    await backOnList(page, 1);
+    expect(await recordedHints(page)).toEqual([]);
+    expect(await pttShown(page)).toBe(false);
+  });
+
+  test('進板畫面 in the list\'s context menu shows it; a code in it opens its article', async ({ page }) => {
+    await openList(page);
+    const aid = await page.evaluate(() => window.__shortcutServer.state.pollLines.join('\n').match(/#[\w-]{8}(?: \(\w+\))?/)[0]);
+    await setPtt(page, { notesLines: ['  The rules:', `  ${aid}`] });
     await rightClickElement(page, 'span[type="bbsrow"][data-list-title*="Delta topic"]');
     const item = menuItem(page, await text(page, 'boardNotes_title'));
     await expect(item).toBeVisible();
     await markSent(page);
     await item.click();
-    await pageShown(page);
-    await expect(notesPage(page)).toContainText('Welcome to the Test board');
-    expect(await sentSinceMark(page)).toEqual(['b']);
+    await expect(notesPage(page)).toContainText('The rules:');
+    expect((await sentSinceMark(page))[0]).toBe('b');
     // The board's entry screen, not the row's: the selection did not move.
     expect(await selectedNum(page)).toBe(1);
-    await page.keyboard.press('Escape');
+    await expect.poll(() => serverSurface(page)).toBe('list');
+    await notesPage(page).locator('a.aidLink').first().click();
+    await expect(notesPage(page)).toHaveCount(0);
+    await waitArticle(page, 'Beta');
+    await page.keyboard.press('ArrowLeft');
     await listActive(page);
-    expect(await sentSinceMark(page)).toEqual(['b', ' ']);
-    await backOnList(page, 1);
+    expect(await serverSurface(page)).toBe('list');
+    expect(await pttShown(page)).toBe(false);
   });
 });
