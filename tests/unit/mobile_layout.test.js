@@ -8,6 +8,7 @@ import {
   MOBILE_FONT_PX_MIN,
   MOBILE_FONT_PX_MAX,
   normalizeMobileFontPx,
+  readerFontPx,
   mobileTermGeometry,
   gridCellPx,
   keyboardInset,
@@ -176,6 +177,13 @@ describe("mobileTermGeometry surface 'article'（Phase 3：好讀文章換行）
     expect(g.chh).toBeLessThanOrEqual(MOBILE_ROW_FONT_PX);
     expect(Math.abs(g.chh * dpr - Math.round(g.chh * dpr))).toBeLessThan(1e-9);
   });
+});
+
+test("a page sized by text takes the reader's own font setting, never the grid's cell", () => {
+  expect(readerFontPx({ mobile: true, mobileFontPx: 22, termSizeMode: "fixed-font-size", fontSize: 30 })).toBe(22);
+  expect(readerFontPx({ mobile: false, mobileFontPx: 22, termSizeMode: "fixed-font-size", fontSize: 24 })).toBe(24);
+  expect(readerFontPx({ mobile: false, mobileFontPx: 22, termSizeMode: "fixed-term-size", fontSize: 24 })).toBe(16);
+  expect(readerFontPx({ mobile: false }), "before the settings are read").toBe(16);
 });
 
 describe("pref mobileFontSize（C2：手機字級可調，列數跟著算）", () => {

@@ -136,7 +136,8 @@ async function backHeld(page, back = androidBack, { silent = true } = {}) {
   await back(page);
   await slideHeld(page);
 }
-const shownLayer = (page, kind) => page.locator(`[data-stack-layer="${kind}"]:not([data-stack-parked])`);
+// The main view's copy has a page per tab and the strip: its tab in view.
+const shownLayer = (page, kind) => page.locator(`[data-stack-layer="${kind}"]:not([data-stack-parked]):not(.mainViewTabs, .mainViewPage[inert])`);
 const noHints = async page => expect((await recordedHints(page)).filter(h => FORBIDDEN.test(h)), 'no message').toEqual([]);
 
 for (const [name, revealed] of Object.entries(REVEALED)) {

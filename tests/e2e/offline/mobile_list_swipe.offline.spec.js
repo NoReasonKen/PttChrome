@@ -14,7 +14,7 @@ const {
 // The handoff's bound (page_stack.js#HANDOFF_TIMEOUT_MS).
 const HANDOFF_TIMEOUT_MS = 5000;
 
-const HOME_LAYER = '[data-stack-layer="home"]';
+const HOME_LAYER = '[data-stack-layer="home"][data-main-view-page="home"]';
 const UNDERLAY = '[data-article-exit-underlay]';
 
 // C_Chat opened from the dashboard, with PTT's reply to any leave held.

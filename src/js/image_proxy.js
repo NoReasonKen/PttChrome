@@ -106,6 +106,13 @@ export const twimgCandidates = (id, ext, config) => {
   return uniq([`${normalizeImgurProxyBase(config.base)}/twimg/orig/${id}.${e}`, ...direct]);
 };
 
+// The small size (at most 680 px), which twimg makes in any format, for a card's picture.
+export const twimgSmallCandidates = (id, ext, config) => {
+  const direct = `https://pbs.twimg.com/media/${id}.${ext}:small`;
+  if (!siteProxyEnabled(config, "twimg") || !RE_TWIMG_ID.test(id) || !TWIMG_EXT.has(ext)) return [direct];
+  return [`${normalizeImgurProxyBase(config.base)}/twimg/small/${id}.${ext}`, direct];
+};
+
 // ---- catbox --------------------------------------------------------------
 // 對齊 Worker 的 RE_CATBOX_ASSET：/catbox/<name>.<jpg|jpeg|png|gif|webp>（影片不收）。
 const RE_CATBOX_NAME = /^[A-Za-z0-9]{1,16}$/;

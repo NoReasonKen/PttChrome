@@ -13,7 +13,7 @@ const {
 
 const homeArticle = loadCassette('scn-stack-home-article-back');
 const LIST_LAYER = '[data-stack-layer="articleList"]:not([data-stack-parked])';
-const HOME_LAYER = '[data-stack-layer="home"]';
+const HOME_LAYER = '[data-stack-layer="home"][data-main-view-page="home"]';
 
 const pressBack = page => ptt.sendKey(page, 'ArrowLeft');
 const sentSince = (page, n) => page.evaluate(n => window.__replay.sent.slice(n), n);

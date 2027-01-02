@@ -383,7 +383,7 @@ for (const [how, back] of [['Back', nativeBack], ['swipe', swipeRight]]) {
     const step = async (layer) => {
       await holdSends(page);
       await back(page);
-      await expect(page.locator(`[data-stack-layer="${layer}"]:not([data-stack-parked])`)).toBeVisible();
+      await expect(page.locator(layer === 'home' ? HOME_LAYER : `[data-stack-layer="${layer}"]:not([data-stack-parked])`)).toBeVisible();
       return layer;
     };
 
@@ -505,7 +505,7 @@ const countLefts = page => page.evaluate(() => {
   };
 });
 const lefts = page => page.evaluate(() => window.__lefts);
-const HOME_LAYER = '[data-stack-layer="home"]';
+const HOME_LAYER = '[data-stack-layer="home"][data-main-view-page="home"]';
 
 // Results whose search cannot be shown again give way to PTT's full list:
 // Back from a condition added to them lands on the full list as the real

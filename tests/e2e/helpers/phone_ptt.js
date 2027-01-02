@@ -1364,7 +1364,7 @@ const pttWhere = page => page.evaluate(() => {
 async function reconnectPhonePtt(page, whileDown = null) {
   await page.evaluate(() => window.__stubWS.close());
   await whileDown?.();
-  await page.locator('#reactAlert button', { hasText: 'Reconnect' }).tap();
+  await page.locator('#reactAlert button', { hasText: /Reconnect|重新連線/ }).tap();
   await waitConnected(page);
   await page.evaluate(() => window.__phonePtt.newSession());
 }
@@ -1989,7 +1989,7 @@ module.exports = {
   PHONE, MAIN, VIEW, BOARD_LAYER, ANY_LAYER, ON_TOP, usePhone,
   bootPhonePtt, reconnectPhonePtt, boardListQuiet, articleListQuiet, pttRows, pttWhere, pttPolls, pollHintText, POLL_HINT,
   setLatency, setSerial, setDelivery, firstArrival, setFavorites, holdPtt, releasePtt, holdFrom, stopLimits, stopHandoffLimit, heldAnswers, keysOnMenu, sentCount, sentSince, quiet,
-  readerSees, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
+  readerSees, leftPageGone, shownRows, topRow, visibleRows, appBar, boardCard, cardWith,
   tapCard, swipeList, flingList, swipeUntil, scrollTop, dragFollowing, traceScroll, tracedScroll, listRests, scrollToEnd, scrollToTop, pullToRefresh, pullHolding, androidBack, openHelp, closeHelp,
   watchFor, watched, expectContiguous,
   homeQuiet, pageSees, homeSees, tapCardPart, tapAt, flingFast, androidScrollWrites, droppedScrollWrites, swipeBack
