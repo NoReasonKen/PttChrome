@@ -139,7 +139,7 @@ expect 餘掉）。本專案的實作見 `term_buf.js#beginSyncUpdate` 與 `docs
   ⇒ 收到來回不一致的字＝server 內部是 UTF-8（`unicode_cells.noteServerCodePoint` 立閂，排除探針 U+0121 與 U+FFFD），
   之後 Big5 收得下但 `ucs_width` 1 的字（ｱ、✓、☺…）改存一格。
   已知限制：立閂前已畫的字不回頭改；0x80–0xFF 的半形字（À 等）與 Big5 位元組同值域，存不成 Unicode 格，
-  在 UTF-8 內部的 server 上仍佔 2 格；UTF-8 下送出的一字雙色降級為整字後半色。
+  在 UTF-8 內部的 server 上仍佔 2 格。
   上游已在做 UTF-8 化（`MB_IS_UTF8` 系統、`upgrade/convert_utf8` 站台資料遷移，2026-09 起）。
 
 ### SGR 66 一字雙色（2026-09-20 公告，全部 CONFIRMED）
@@ -160,11 +160,13 @@ expect 餘掉）。本專案的實作見 `term_buf.js#beginSyncUpdate` 與 `docs
 範圍外」），守護 `tests/unit/ansi_parser_sgr66.test.js`。真要做分色渲染的觸發條件與代價見
 `docs/deferred/sgr66-render.md`。
 
-**送出方向另有一個未爆彈**：公告第 3 階段「今年底前 PTT 編輯器關閉 Raw mode，強制新文章
-只能使用 SGR 66」。本專案貼 ASCII art 時走 `string_util.js#ansiHalfColorConv`，用的是
-`\x00` raw-mode 注入（配 `;50m` 這個 PttChrome 自有慣例），那條路屆時會失效。
-**現在不動**（PTT 編輯器的改動還沒進公開 source，照公告文字猜會違反本檔開頭的研究方法規範），
-觸發條件與作法見 `docs/deferred/ansi-half-color-send-raw-mode.md`。
+**送出方向（貼上一字雙色）一律用 SGR 66**：PTT 編輯器自 `803c4c33`（2026-12-30）起移除
+raw mode，輸入、貼上、刪除都只處理完整的字（`mbbsd/edit.c#insert_mb`、`#insert_char` 丟掉
+≥ 0x80 的單一 byte；`mbbsd/io.c#vkey_read` 遇到 lead byte 後面不是合法 trail 就回
+`KEY_UNKNOWN`），字中間插色碼的舊送法因此失效。`string_util.js#ansiHalfColorConv` 把剪貼簿的
+`Ctrl-U[<差異>;50m<字>`（`;50m` 是 PttChrome 自有慣例）送成 `Ctrl-U[66;<差異>m<字>`：Ctrl-U
+在編輯器插入 ESC（`edit.c#edit_cmd_esc_char`，讀碼確認、未以線上實測）；66 排在差異（含開頭的 reset）之前，快照到的才是
+前半色。`<字>` 的兩個 byte 永遠相鄰，Big5 與 UTF-8 線路皆然。
 
 ### ECMA-48 相容性要求（2026-09-20 公告）
 

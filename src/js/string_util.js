@@ -472,26 +472,20 @@ export function parseWaterball(str) {
   return null;
 };
 
+// 一字雙色的送出轉換。剪貼簿慣例（TermBuf.getText）：字前面放
+// `Ctrl-U[<前半→後半的差異>;50m`（`;50m` 是 PttChrome 自有的），差異之前生效中的
+// 顏色就是前半色。送給 PTT 的是 `Ctrl-U[66;<差異>m`＋完整的字：pfterm.c#fterm_param
+// 遇到 66 把當下累積的屬性留給下一個字的前半格，其後的參數成為後半格 ⇒ 66 必須排在
+// 差異（含開頭的 reset）之前。字的兩個 byte 之間不能插任何東西：PTT 編輯器只收完整
+// 的字（pttbbs 803c4c33）。
+// 後面沒有全形字（Big5 lead＋trail，或 Unicode 格）就原樣保留：懸著的 66 會套到別
+// 的字上，而 PTT 忽略 SGR 50。
+const HALF_COLOR_RE =
+  /\x15\[((?:\d*;)+)50m(?=[\x81-\xfe][\x40-\x7e\xa1-\xfe]|[^\x00-\xff])/g;
+
 export function ansiHalfColorConv(it) {
-  var str = '';
-  var regex = new RegExp('\x15\\[(([0-9]+)?;)+50m', 'g');
-  var result = null;
-  var indices = [];
-  while ((result = regex.exec(it))) {
-    indices.push(result.index + result[0].length - 4);
-  }
-
-  if (indices.length === 0) {
-    return it;
-  }
-
-  var curInd = 0;
-  for (var i = 0; i < indices.length; ++i) {
-    var ind = indices[i];
-    var preEscInd = it.substring(curInd, ind).lastIndexOf('\x15') + curInd;
-    str += it.substring(curInd, preEscInd) + '\x00' + it.substring(ind+4, ind+5) + it.substring(preEscInd, ind) + 'm';
-    curInd = ind+5;
-  }
-  str += it.substring(curInd);
-  return str;
-};
+  return it.replace(
+    HALF_COLOR_RE,
+    (match, changes) => '\x15[66;' + changes.slice(0, -1) + 'm'
+  );
+}
