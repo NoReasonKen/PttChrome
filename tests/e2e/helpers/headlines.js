@@ -16,7 +16,7 @@ const TITLES = [
   '[新聞] 日本人吃台灣鯛生魚片 崩潰喊「臭死了」', '[問卦] 為什麼半夜的泡麵特別香',
   '[新聞] 廚餘養豬元旦起全面禁止 餐飲業爆清運費，業者盼政府延後實施並提供補助',
   '[爆卦] 今天的夕陽是紫色的', '[問卦] 有沒有一輩子都在等紅綠燈的八卦', '[閒聊] 大家都怎麼整理書桌',
-  '[心得] 跑完人生第一場馬拉松', '[討論] 明年會更好嗎'
+  '[心得] 跑完人生第一場馬拉松，從報名到抵達終點之前所有的準備、受過的傷、花掉的錢和說不完的後悔，獻給明年也想跑的人', '[討論] 明年會更好嗎'
 ];
 const SCORES = [100, 99, 44, 29, 6, 1, 0, -20];
 
@@ -35,23 +35,24 @@ function articles(board, count, { from = 1, now = Date.now() } = {}) {
   });
 }
 
-// What the service answers: five boards. Baseball, one of the first the reader sees, has
-// none, and LoL is not among those.
+// What the service answers: six boards. Baseball, one of those the reader sees, has no
+// article, and LoL is not among those.
 function headlines({ from = 1, now = Date.now() } = {}) {
   const updated = new Date(Math.floor(now / HALF_HOUR) * HALF_HOUR + 42e3).toISOString();
   const board = (name, title, count) => ({ board: name, title, nuser: 100, updated, items: articles(name, count, { from, now }) });
   return {
     boards: [
       board('Gossiping', '◎[八翻] 聖誕夜單人用餐大亂鬥，看置底公告', 8), board('Stock', '◎[股版] 台股討論', 8),
-      board('C_Chat', '◎[希洽] 今天看什麼', 6), board('LoL', '◎[LoL] 世界賽', 6), board('NBA', '◎NBA 26-27 例行賽', 4)
+      board('C_Chat', '◎[希洽] 今天看什麼', 6), board('LoL', '◎[LoL] 世界賽', 6), board('NBA', '◎NBA 26-27 例行賽', 4),
+      board('Baseball', '◎[棒球] 冬季聯盟', 0)
     ]
   };
 }
 
 // Answers for the service from now on. `answer`: a list, or 'fail'; after hold(), requests
-// wait for release().
+// wait for release(). The pictures whose address `broken` matches are not there.
 async function serveHeadlines(page, answer = headlines()) {
-  const service = { answer, holding: false, calls: 0, pictures: [], waiting: [] };
+  const service = { answer, holding: false, calls: 0, pictures: [], waiting: [], broken: null };
   const headers = { 'access-control-allow-origin': '*' };
   await page.route(SERVICE, async route => {
     service.calls++;
@@ -63,6 +64,7 @@ async function serveHeadlines(page, answer = headlines()) {
   await page.route(PICTURES + '/**', route => {
     const url = route.request().url();
     service.pictures.push(url);
+    if (service.broken?.test(url)) return route.fulfill({ status: 404, body: '' });
     return route.fulfill({ contentType: 'image/svg+xml', body: picture(Number(/(\d+)\.svg/.exec(url)[1])) });
   });
   service.hold = () => { service.holding = true; };

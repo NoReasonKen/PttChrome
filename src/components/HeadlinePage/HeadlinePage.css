@@ -2,9 +2,9 @@
    Sized in em from the reader's font setting (App.syncReaderFont), never from the
    terminal's cells.
    Its greys, all lighter than the bars above and below it (--mobile-chrome-bar-background),
-   from dark to light: the page, the button of a section, the cards. */
+   from dark to light, in even steps: the page, the button of a section, the cards. */
 .mainViewPage[data-main-view-page="headlines"] {
-  background: #1e1e23;
+  background: #1a1a1e;
 }
 
 .headlines {
@@ -26,10 +26,8 @@
   color: #b0b0b6;
 }
 
-[data-headline-section] + [data-headline-section] {
-  margin-top: 0.75em;
-}
-
+/* The space above a board's name is this padding alone, under the bar as under the section
+   before. */
 .headlineBoardHead {
   padding: 0.5em 0.875em 0.625em;
 }
@@ -55,17 +53,14 @@
   gap: 0.625em;
   box-sizing: border-box;
   min-height: 44px;
-  margin-bottom: 0.375em;
-  padding: 0.625em;
+  padding: 0.3125em 0.625em;
   border-radius: 3px;
   overflow: hidden;
-  background: #37373e;
+  background: #26262a;
 }
 
-/* Room for a title of two lines, so neither the title nor the picture's coming or
-   failing moves the cards below. */
-.headlineCard[data-size="small"] {
-  height: 7.6em;
+.headlineCard + * {
+  margin-top: 0.375em;
 }
 
 .headlineCard[data-size="large"] {
@@ -76,13 +71,21 @@
 .headlineText {
   flex: 1;
   min-width: 0;
+  /* The author's line has room of its own below the letters. */
+  margin-bottom: -0.1875em;
 }
 
+/* The text alone makes the height of a small card: the picture is scaled to it, in a
+   column of one width, and that room stays when the picture fails. */
 .headlineCard[data-size="small"] .headlinePicture {
+  position: relative;
   flex: none;
   width: 5em;
-  height: 5em;
-  align-self: center;
+}
+
+.headlineCard[data-size="small"] .headlinePicture img {
+  position: absolute;
+  inset: 0;
 }
 
 .headlinePicture img {
@@ -108,8 +111,8 @@
 /* The text of a large card lies over its picture. */
 .headlineCard[data-size="large"] .headlineText {
   position: relative;
-  margin: -0.625em;
-  padding: 1.75em 0.625em 0.625em;
+  margin: -0.3125em -0.625em;
+  padding: 1.75em 0.625em 0.125em;
 }
 
 /* Once the picture is there: a short gradient leaves it to be seen, and on a bright one
@@ -150,21 +153,6 @@
   font-weight: 500;
 }
 
-.headlineScore {
-  flex: none;
-}
-
-/* PTT's colours on any picture, and its red and grey on a card, would be lost. */
-.headlineCard[data-pictured][data-size="large"] .headlineScore,
-.headlineScore:is(.q8, .q9) {
-  text-shadow:
-    0 0 1px #000,
-    0 0 2px #000,
-    0 0 3px #000,
-    0 0 4px #000,
-    0 0 5px #000;
-}
-
 .headlineAge {
   flex: none;
   color: #aaa;
@@ -180,8 +168,10 @@
   overflow-wrap: anywhere;
 }
 
+/* To the title as an article's author in the easy-reading list (main.css, .listCardMeta):
+   0.8. */
 .headlineAuthor {
-  font-size: 0.875em;
+  font-size: 0.85em;
   color: #aaa;
   white-space: nowrap;
   overflow: hidden;
@@ -196,10 +186,9 @@
   display: block;
   width: 100%;
   min-height: 44px;
-  margin: 0;
   border: 0;
   border-radius: 3px;
-  background: #2a2a30;
+  background: #202024;
   color: #9ec1ff;
   font: inherit;
   cursor: pointer;

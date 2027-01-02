@@ -47,8 +47,8 @@ function Picture({ pictures, picture, href, large }) {
   );
 }
 
-// `large`: one of its section's first. A card whose picture cannot be shown keeps the
-// height it had, and says the same without it.
+// `large`: one of its section's first. A card whose picture cannot be shown keeps the room
+// of the picture, so its text does not move.
 function Card({ section, item, large, at, pictures }) {
   const href = pictures && item.picture;
   const picture = usePicture(pictures, href, large);
@@ -64,9 +64,7 @@ function Card({ section, item, large, at, pictures }) {
       data-size={href ? (large ? "large" : "small") : "text"}
       data-pictured={picture?.loaded ? "" : undefined}
     >
-      {href && !picture?.failed && (
-        <Picture {...{ pictures, picture, href, large }} />
-      )}
+      {href && <Picture {...{ pictures, picture, href, large }} />}
       <div className="headlineText">
         <div className="headlineMeta">
           <span className="headlineBoard">
@@ -78,9 +76,7 @@ function Card({ section, item, large, at, pictures }) {
             </b>
             {shortName && <span>{section.board}</span>}
           </span>
-          {score.text && (
-            <span className={`headlineScore ${score.color}`}>{score.text}</span>
-          )}
+          {score.text && <span className={score.color}>{score.text}</span>}
           {age && <span className="headlineAge">{fmt(age.key, age)}</span>}
         </div>
         <div className="headlineTitle">{item.title}</div>
@@ -105,9 +101,6 @@ function Section({ section, at, pictures, expand, collapse }) {
           {...{ section, item, at, pictures }}
         />
       ))}
-      {!items.length && (
-        <p className="headlinesNone">{i18n("headlines_none")}</p>
-      )}
       {more + fewer > 0 && (
         <button
           type="button"
@@ -123,7 +116,8 @@ function Section({ section, at, pictures, expand, collapse }) {
   );
 }
 
-function nothingYet({ loading, slow, failed }, mobile) {
+function nothingThere({ list, loading, slow, failed }, mobile) {
+  if (list) return i18n("headlines_none");
   if (loading)
     return i18n(slow ? "headlines_loadingSlow" : "headlines_loading");
   if (failed)
@@ -137,10 +131,11 @@ export function HeadlinePage({ pttchrome, mobile }) {
   const state = useHeadlines(headlines, ref);
   useNearPictures(ref, mainView, headlines.pictures);
   const { list, boards, expanded } = state;
+  const sections = list ? sectionsOf(list, boards, expanded) : [];
   return (
     <div className="headlines" ref={ref}>
-      {list ? (
-        sectionsOf(list, boards, expanded).map((section) => (
+      {sections.length ? (
+        sections.map((section) => (
           <Section
             key={section.board}
             section={section}
@@ -152,7 +147,7 @@ export function HeadlinePage({ pttchrome, mobile }) {
         ))
       ) : (
         <p className="headlinesNone" role="status">
-          {nothingYet(state, mobile)}
+          {nothingThere(state, mobile)}
         </p>
       )}
     </div>

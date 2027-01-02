@@ -95,10 +95,15 @@ describe('sectionsOf', () => {
     expect(sections.map(s => s.fewer), 'what each shows again when closed').toEqual([0, 5, 0, 0, 0, 3]);
   });
 
-  test('no button when nothing is hidden, and a board without headlines keeps its place', () => {
-    const sections = sectionsOf(list, ['short', 'Nowhere'], new Set(['short', 'nowhere']));
-    expect(sections[0]).toMatchObject({ board: 'Short', more: 0, fewer: 0 });
-    expect(sections[1]).toEqual({ board: 'Nowhere', title: '', items: [], more: 0, fewer: 0 });
+  test('no button when nothing is hidden', () => {
+    expect(sectionsOf(list, ['short'], new Set(['short']))[0]).toMatchObject({ board: 'Short', more: 0, fewer: 0 });
     expect(sectionsOf(list, ['short'], new Set())[0]).toMatchObject({ more: 0, fewer: 0 });
+  });
+
+  test('a board without headlines has no section and takes none of the first five places', () => {
+    const some = parseHeadlines({ boards: [board('Empty', { items: [] }), ...list.boards] });
+    const sections = sectionsOf(some, ['Empty', 'B1', 'Nowhere', ...names.slice(1)], new Set(['empty', 'nowhere']));
+    expect(sections.map(s => [s.board, s.items.length])).toEqual([['B1', 5], ['B2', 5], ['B3', 5], ['B4', 5], ['B5', 5], ['B6', 3]]);
+    expect(sectionsOf(some, ['empty', 'nowhere'], new Set())).toEqual([]);
   });
 });

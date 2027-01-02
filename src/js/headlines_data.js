@@ -113,17 +113,17 @@ export function ageOf(createdAt, at) {
   return { key: 'headlines_daysAgo', n: Math.floor(hours / 24) };
 }
 
-// The page's sections: the boards `names` in their order, each with the articles shown and
-// what its button does: `more`, how many there are in all when some are hidden, or
-// `fewer`, how many stay when an expanded one is closed, else 0. `expanded` holds board
-// names in lower case.
+// The page's sections: the boards `names` that have articles, in their order, each with the
+// articles shown and what its button does: `more`, how many there are in all when some are
+// hidden, or `fewer`, how many stay when an expanded one is closed, else 0. `expanded`
+// holds board names in lower case.
 export function sectionsOf(list, names, expanded) {
   const byName = new Map(list.boards.map(b => [b.board.toLowerCase(), b]));
-  return names.map((name, at) => {
-    const { board, title, items } = byName.get(name.toLowerCase()) || { board: name, title: '', items: [] };
+  const shown = names.map(name => byName.get(name.toLowerCase())).filter(b => b?.items.length);
+  return shown.map(({ board, title, items }, at) => {
     const few = at < LONG_SECTIONS ? LONG : SHORT;
     const hides = items.length > few;
-    const open = expanded.has(name.toLowerCase());
+    const open = expanded.has(board.toLowerCase());
     return {
       board, title, items: open ? items : items.slice(0, few),
       more: hides && !open ? items.length : 0, fewer: hides && open ? few : 0

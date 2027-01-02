@@ -94,11 +94,25 @@ const text = el => el.textContent.replace(/\s+/g, ' ').trim();
 test('a section per board, five articles of each, with the board\'s title of today', async () => {
   const { page } = await open();
   const heads = [...page.querySelectorAll('[data-headline-section]')].map(s => [text(s.querySelector('h2')), text(s.querySelector('.headlineBoardTitle') || { textContent: '' })]);
-  expect(heads).toEqual([['Gossiping 頭條', '[八翻] 聖誕快樂'], ['C_Chat 頭條', '[希洽] 今天看什麼'], ['Stock 頭條', '沒有簡稱的標題'], ['NBA 頭條', ''], ['Baseball 頭條', '']]);
+  expect(heads).toEqual([['Gossiping 頭條', '[八翻] 聖誕快樂'], ['C_Chat 頭條', '[希洽] 今天看什麼'], ['Stock 頭條', '沒有簡稱的標題'], ['NBA 頭條', '']]);
   expect(cards(section(page, 'Gossiping'))).toHaveLength(5);
   expect(cards(section(page, 'C_Chat'))).toHaveLength(4);
-  expect(text(section(page, 'Baseball'))).toContain('目前沒有頭條');
   expect(text(page.querySelector('.headlines'))).toMatch(/^Gossiping 頭條/);
+});
+
+test('a chosen board without articles is not shown, and with none at all the page says so once', async () => {
+  const { page, core, respond } = await open();
+  // Baseball is missing from the answer; Stock is there without articles.
+  expect(section(page, 'Baseball')).toBeNull();
+  act(() => void core.headlines.refresh());
+  const json = answer();
+  json.boards[2].items = [];
+  await respond(json);
+  expect([...page.querySelectorAll('h2')].map(text)).toEqual(['Gossiping 頭條', 'C_Chat 頭條', 'NBA 頭條']);
+  expect(text(page)).not.toContain('目前沒有頭條');
+  act(() => void core.headlines.refresh());
+  await respond({ boards: answer().boards.map(b => ({ ...b, items: [] })) });
+  expect(text(page)).toBe('目前沒有頭條');
 });
 
 test('a card says the board, the score in PTT\'s colour, the age, the title and the author', async () => {
@@ -123,7 +137,19 @@ test('the first three are large, the rest small, and one without a picture is te
   expect(cards(section(page, 'NBA')).map(c => c.dataset.size)).toEqual(['text', 'text', 'text']);
   const [large, plain, , small] = cards(section(page, 'Gossiping')).map(c => c.getBoundingClientRect());
   expect(large.height).toBeGreaterThan(small.height);
-  expect(small.height).toBeGreaterThan(plain.height);
+  // A title of one line in both: the picture makes the card no higher.
+  expect(small.height).toBe(plain.height);
+});
+
+test('the space above a board\'s name is the same after a card, after a button and under the bar', async () => {
+  const { page } = await open();
+  const box = el => el.getBoundingClientRect();
+  const above = [...page.querySelectorAll('[data-headline-section]')].map(s => {
+    const before = s.previousElementSibling;
+    return box(s.querySelector('h2')).top - (before ? box(before.lastElementChild).bottom : box(page).top);
+  });
+  expect(above).toHaveLength(4);
+  above.forEach(space => expect(space).toBeCloseTo(above[0], 1));
 });
 
 test('the button shows the rest in place, then hides it again', async () => {
@@ -250,7 +276,7 @@ describe('colours', () => {
     const of = el => getComputedStyle(el).backgroundColor;
     const steps = [bar, page, page.querySelector('.headlinesMore'), page.querySelector('[data-size="small"]')].map(of).map(lightness);
     bar.remove();
-    steps.slice(1).forEach((step, i) => expect(step - steps[i]).toBeGreaterThan(4));
+    steps.slice(1).forEach((step, i) => expect(step - steps[i]).toBeGreaterThan(2.5));
     expect(of(page.querySelector('[data-size="text"]'))).toBe(of(page.querySelector('[data-size="small"]')));
   });
 
@@ -262,8 +288,14 @@ describe('colours', () => {
     for (const text of ['.headlineTitle', '.headlineAge', '.headlineAuthor']) {
       expect(on(`[data-size="small"] ${text}`, small), text).toBeGreaterThanOrEqual(4.5);
     }
-    for (const text of ['h2', '.headlineBoardTitle', '.headlinesNone']) expect(on(text, page), text).toBeGreaterThanOrEqual(4.5);
+    for (const text of ['h2', '.headlineBoardTitle']) expect(on(text, page), text).toBeGreaterThanOrEqual(4.5);
     expect(on('.headlinesMore', page.querySelector('.headlinesMore'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test('so does what it says when it has nothing to show', async () => {
+    const { page, enter } = await open({ json: null });
+    enter();
+    expect(contrast(getComputedStyle(page.querySelector('.headlinesNone')).color, getComputedStyle(page).backgroundColor)).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -315,12 +347,55 @@ describe('pictures', () => {
     let_go();
     await settle();
     const [failed, ok, , failedSmall] = cards(section(page, 'Gossiping'));
-    await vi.waitFor(() => expect(failed.querySelector('[data-headline-picture]')).toBeNull());
-    await vi.waitFor(() => expect(failedSmall.querySelector('[data-headline-picture]')).toBeNull());
+    await vi.waitFor(() => expect(failed.querySelector('img')).toBeNull());
+    await vi.waitFor(() => expect(failedSmall.querySelector('img')).toBeNull());
     expect(ok.querySelector('img').src).toBe(PIXEL);
     expect(text(failed)).toContain('Gossiping 1');
     expect(places()).toEqual(before);
     expect([dark(ok), dark(failed)]).toEqual([true, false]);
+  });
+
+  test('a small card is as high as its text; the whole picture fits beside it, whatever its shape', async () => {
+    const picture = (w, h) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"/>`);
+    const addresses = { 4: picture(200, 2000), 5: picture(2000, 200), 6: picture(200, 2000), 7: 'data:image/png;base64,broken', 8: 'data:image/png;base64,broken' };
+    let arrive;
+    const gate = new Promise(resolve => (arrive = resolve));
+    const list = items('Gossiping', 8);
+    const long = '這個標題寫得很長，'.repeat(12);
+    list[5].title = list[6].title = long;
+    const { page, settle, core } = await open({
+      json: answer({ gossiping: list }),
+      async *addressesOf(href) {
+        await gate;
+        const address = addresses[/Gossiping\/(\d)/.exec(href)?.[1]];
+        if (address) yield address;
+      }
+    });
+    act(() => core.headlines.expand('Gossiping'));
+    const small = cards(section(page, 'Gossiping')).slice(3);
+    const heights = () => small.map(c => c.getBoundingClientRect().height);
+    const before = heights();
+    const [one, , two] = before;
+    const lineOf = parseFloat(getComputedStyle(small[0].querySelector('.headlineTitle')).lineHeight);
+    expect(two - one, 'a second line of the title').toBeCloseTo(lineOf, 0);
+    expect(before.map(h => Math.round(h))).toEqual([one, one, two, two, one].map(h => Math.round(h)));
+    small[0].scrollIntoView();
+    arrive();
+    await settle();
+    await vi.waitFor(() => expect(small.map(c => !!c.querySelector('img'))).toEqual([true, true, true, false, false]));
+    await vi.waitFor(() => expect(small[2].querySelector('img').naturalHeight).toBe(2000));
+    expect(heights()).toEqual(before);
+    for (const card of small) {
+      const [outer, room] = [card, card.querySelector('[data-headline-picture]')].map(el => el.getBoundingClientRect());
+      expect(room.width).toBe(80);
+      const around = [room.left - outer.left, room.top - outer.top, outer.bottom - room.bottom];
+      around.forEach((space, i) => expect(space).toBeCloseTo([10, 5, 5][i], 1));
+      const img = card.querySelector('img');
+      if (!img) continue;
+      expect(getComputedStyle(img).objectFit).toBe('contain');
+      expect([img.getBoundingClientRect().width, img.getBoundingClientRect().height]).toEqual([room.width, room.height]);
+    }
+    expect(new Set(small.map(c => c.querySelector('.headlineTitle').getBoundingClientRect().left)).size, 'titles line up').toBe(1);
   });
 
   test('one that failed is tried again with a new list', async () => {
@@ -329,7 +404,6 @@ describe('pictures', () => {
       async *addressesOf() { if (!broken) yield PIXEL; }
     });
     expect(page.querySelectorAll('img')).toHaveLength(0);
-    expect(cards(page)[0].querySelector('[data-headline-picture]')).toBeNull();
     broken = false;
     act(() => void core.headlines.refresh());
     await respond(answer());
@@ -373,6 +447,19 @@ describe('where the reader is after a refresh', () => {
     const before = row();
     await refresh(s, answer({ gossiping: items('Gossiping', 2) }));
     expect(row()).toBeCloseTo(before, 0);
+  });
+
+  test('a board above it that has nothing any more, then has again, leaves it there', async () => {
+    const s = await open();
+    const row = () => s.page.querySelector(`[data-main-view-row="C_Chat/${aid('C_Chat', 2)}"]`).getBoundingClientRect().top;
+    s.page.scrollTop += row() - s.page.getBoundingClientRect().top + 30;
+    const before = row();
+    await refresh(s, answer({ gossiping: [] }));
+    expect(section(s.page, 'Gossiping')).toBeNull();
+    expect(Math.abs(row() - before), 'rounded each time').toBeLessThanOrEqual(1);
+    await refresh(s, answer());
+    expect(section(s.page, 'Gossiping')).not.toBeNull();
+    expect(Math.abs(row() - before), 'rounded each time').toBeLessThanOrEqual(1);
   });
 
   test('when that row is gone the page is at its top', async () => {

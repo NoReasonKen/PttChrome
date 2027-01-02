@@ -5,6 +5,8 @@
 // comes back.
 //
 // What the reader must see (docs/home-dashboard.md "Headline page"):
+// - a board of theirs without articles is not there;
+// - a small card is as high as its title needs, and its picture never moves the cards;
 // - the list is there at once when no newer round has finished, else 「讀取中」 and a new one;
 // - after that only a refresh changes the page, and the row being read stays put;
 // - closing a board leaves its button under the finger;
@@ -97,10 +99,11 @@ test('swipe to the page, read down, expand a board, and go away and back', async
   expect(service.calls, 'no newer round').toBe(1);
   expect(new Set(service.pictures).size, 'each picture once').toBe(service.pictures.length);
 
-  // Down to a chosen board without headlines.
-  await page.locator(`${REAL} [data-headline-section="Baseball"]`).scrollIntoViewIfNeeded();
-  await expect(page.locator(`${REAL} [data-headline-section="Baseball"]`)).toContainText('目前沒有頭條');
-  await reviewShot(page, 'headlines-board-without-any');
+  // Down to the page's end: Baseball, chosen, has no article today.
+  const names = page.locator(`${REAL} h2`);
+  await expect(names).toHaveText(['Gossiping 頭條', 'C_Chat 頭條', 'Stock 頭條', 'NBA 頭條']);
+  await names.last().scrollIntoViewIfNeeded();
+  await reviewShot(page, 'headlines-last-board');
 
   // A tap on the shown tab goes to the top; Back is the dashboard's.
   await tapAt(page, stripTab(page, 'headlines'));
@@ -108,6 +111,31 @@ test('swipe to the page, read down, expand a board, and go away and back', async
   await androidBack(page);
   await expectHome(page);
   expect(await sentCount(page), 'PTT was sent nothing').toBe(sent);
+});
+
+test('small cards are as high as their titles, whether their picture comes or fails', async ({ page }) => {
+  const service = await boot(page);
+  service.broken = /Gossiping\/7\.svg/;
+  await swipeAcross(page, -280);
+  await expectPage(page, { first: row('Gossiping', 1) });
+  const gossiping = page.locator(`${REAL} [data-headline-section="Gossiping"]`);
+  await gossiping.getByRole('button', { name: '顯示全部 8 篇' }).evaluate(button => button.click());
+  const card = n => gossiping.locator(`[data-main-view-row="${row('Gossiping', n)}"]`);
+  const seen = n => card(n).evaluate(el => {
+    const title = el.querySelector('.headlineTitle');
+    return {
+      lines: Math.round(title.clientHeight / parseFloat(getComputedStyle(title).lineHeight)),
+      height: el.offsetHeight, left: title.getBoundingClientRect().left, picture: !!el.querySelector('img')
+    };
+  });
+  for (let i = 0; i < 8 && (await card(7).boundingBox()).y > 500; i++) await scrollDown(page, 260);
+  // A title of one line beside its picture, and one of two whose picture is not there.
+  await expect.poll(async () => [await seen(6), await seen(7)]).toMatchObject([{ lines: 1, picture: true }, { lines: 2, picture: false }]);
+  await reviewShot(page, 'headlines-small-cards');
+  const [one, two] = [await seen(6), await seen(7)];
+  expect(two.left).toBe(one.left);
+  expect(two.height - one.height, 'the second line').toBeGreaterThan(15);
+  expect(two.height - one.height).toBeLessThan(35);
 });
 
 test('a newer round is fetched on coming to the page, with 「讀取中」 meanwhile', async ({ page }) => {
